@@ -4,6 +4,7 @@ import re
 import struct
 from pathlib import Path
 
+from voltlab.analysis.impedance.layout import pin_groups
 from voltlab.analysis.impedance.model import Circuit, ELEMENTS
 
 MAGIC=b'CHI_imp_sim'
@@ -121,7 +122,7 @@ def pack(model):
     if len(els)>18:
         raise ValueError('CHI 21.02 电路最多 18 个元件，建议保存为 VoltLab 电路')
     records={i:bytearray(276) for i in range(1,len(els)+3)}
-    pins={1:[1],0:[-2]}
+    pins=pin_groups(els)
     pos=layout(els)
     for i,rec in records.items():
         struct.pack_into('<ii',rec,16,*pos[i])
@@ -142,8 +143,6 @@ def pack(model):
             for off in [28,60,80]:
                 struct.pack_into('<f',rec,off+4*j,v)
             rec[52+j]=int(fixed)
-        pins.setdefault(e['a'],[]).append(-i)
-        pins.setdefault(e['b'],[]).append(i)
     wires=[]
     def xy(pin):
         x,y=pos[abs(pin)]

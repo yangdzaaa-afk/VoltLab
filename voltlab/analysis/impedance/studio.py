@@ -107,6 +107,9 @@ class Workspace:
     def call(self,cmd,p,api,frame,save):
         if cmd=='eisCatalog':
             return impedance.catalog()
+        if cmd=='eisLayout':
+            from voltlab.analysis.impedance.layout import position
+            return position(p['model'],p.get('mode'),p.get('direction'))
         if cmd=='eisSave':
             model=p['model']
             if p.get('format')=='imp':

@@ -28,7 +28,7 @@ python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
 | 类别 | 模块名 | 输入 | 输出 |
 |---|---|---|---|
 | [analysis](verify/analysis/) | autopeak、manual、baseline、polarity、processing、corrosion、graphs | EXE 和原厂样例所在目录 | CSV 文件 |
-| [analysis](verify/analysis/) | impedance、calibration、cv | EXE 文件 | CSV 文件 |
+| [analysis](verify/analysis/) | impedance、[circuit_layout](verify/analysis/circuit_layout.py)、calibration、cv | EXE 文件 | CSV 文件 |
 | [acquisition](verify/acquisition/) | adc、pulse_adc、potential_adc、charge_adc、fft_adc | EXE 文件 | CSV 文件 |
 | [formats](verify/formats/) | archive、recovery | EXE 和原厂样例所在目录 | CSV 文件 |
 | [formats](verify/formats/) | exports | 同名 BIN、TXT 所在目录 | CSV 文件 |

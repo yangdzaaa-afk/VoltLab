@@ -278,6 +278,13 @@
 <button id="ezSave" title="保留自定范围、公式和锁定状态">保存 JSON</button>
 <button id="ezImp" title="旧格式不保留自定范围，CD 按旧版计算">另存 IMP</button>
 <span class="spacer"></span>
+<div id="ezMove" role="group" aria-label="整组平移">
+<span>平移</span>
+<button data-move="left" title="整组左移 · Alt + ←" aria-label="整组左移">←</button>
+<button data-move="right" title="整组右移 · Alt + →" aria-label="整组右移">→</button>
+<button data-move="up" title="整组上移 · Alt + ↑" aria-label="整组上移">↑</button>
+<button data-move="down" title="整组下移 · Alt + ↓" aria-label="整组下移">↓</button>
+</div>
 <button id="ezClose" aria-label="返回" title="关闭">×</button>
 </div>
 <div class="ezMain">
@@ -285,7 +292,14 @@
 <div class="ezBar" id="ezActions">
 <select id="ezNew" aria-label="添加元件"></select>
 <button id="ezSeries">＋ 串联</button><button id="ezParallel">＋ 并联</button>
-<button id="ezRemove">删除</button><span class="spacer"></span><button id="ezLayout">整理</button>
+<button id="ezRemove">删除</button><span class="spacer"></span><select id="ezLayout" title="自动排列元件和连线，不改变电路参数" aria-label="自动排列电路">
+<option value="" disabled selected>自动排列</option>
+<option value="auto">自适应</option>
+<option value="1">排列 1</option>
+<option value="2">排列 2</option>
+<option value="3">排列 3</option>
+<option value="4">排列 4</option>
+</select>
 <button id="ezUndo" title="撤销">↶</button><button id="ezRedo" title="重做">↷</button>
 </div>
 <div id="ezPane"><svg id="ezDiagram" viewBox="0 0 840 320" xmlns="http://www.w3.org/2000/svg" aria-label="电路拓扑"></svg></div>

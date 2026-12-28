@@ -110,6 +110,39 @@ const circuits=(()=>{
   }))
   return auto
  }
+ let placing=false
+ async function positionCircuit(mode=null,direction=null){
+  if(working||drag||placing||!$('eisBox').open)return
+  if(mode==='auto'){
+   if(parts().some(e=>e.pos))update(arrange)
+   statusEz('已按拓扑自动排列。')
+   return
+  }
+  const source=JSON.stringify(model()),request=clone(model())
+  if(direction){
+   const shown=layout()
+   request.elements.forEach((e,i)=>{
+    if(!e.pos)e.pos=[Math.round(shown[i][0]/.084),Math.round(shown[i][1]/.032)]
+   })
+  }
+  placing=true
+  try{
+   const result=await api('eisLayout',{model:request,mode,direction})
+   if(!$('eisBox').open||working||drag||JSON.stringify(model())!==source)return
+   if(!result.moved){
+    statusEz('整组已到画布边缘。可先选择自动排列。')
+    return
+   }
+   const changed=parts().some((e,i)=>e.pos?.[0]!==result.positions[i][0]||e.pos?.[1]!==result.positions[i][1])
+   if(changed){
+    remember()
+    pending=null
+    parts().forEach((e,i)=>e.pos=result.positions[i])
+    diagram()
+   }
+   statusEz(direction?'已平移元件和连线，拟合参数不变。':'排列 '+mode+(result.adapted?' · 已将越界元件移回画布。':changed?' · 连接和参数不变。':' · 与当前布局一致。'))
+  }finally{placing=false}
+ }
  function connect(i,side){
   const h={i,side}
   if(pending==null){pending=h;diagram();text('ezTip','选择另一只引脚接线。再次点这只引脚取消。');return}
@@ -124,7 +157,15 @@ const circuits=(()=>{
   const g=$('ezDiagram'),positions=layout(),groups={1:[[33,160,1]],0:[[807,160,-1]]}
   const paths=[],points=[]
   const spread=Math.max(...Object.values(positions).map(([x])=>positions.filter(([xx])=>Math.abs(xx-x)<80).length))
-  const scale=Math.min(1.18,Math.max(.32,5/spread),Math.max(.4,5/Math.sqrt(parts().length*2)))
+  let scale=Math.min(1.18,Math.max(.32,5/spread),Math.max(.4,5/Math.sqrt(parts().length*2)))
+  // Keep labels, terminals and the pin targets visible on densely spaced layouts.
+  positions.forEach(([x,y],i)=>{
+   scale=Math.min(scale,Math.max(.42,(x-46)/53),Math.max(.42,(794-x)/53),y/44)
+   for(const [u,v] of positions.slice(0,i)){
+    const room=Math.max(Math.abs(u-x)/112,Math.abs(v-y)/66)
+    if(room>.18)scale=Math.min(scale,room)
+   }
+  })
   const width=48*scale
   parts().forEach((e,i)=>{
    const [x,y]=positions[i]
@@ -159,7 +200,7 @@ const circuits=(()=>{
    if(!d[e.kind])node.append(svg('text',{x:0,y:5,'text-anchor':'middle',class:'symbol'},e.kind))
    node.append(svg('text',{x:0,y:-27,'text-anchor':'middle'},e.name.length>11?e.name.slice(0,10)+'…':e.name))
    node.onpointerdown=evt=>{
-    if(evt.button!==0)return
+    if(evt.button!==0||placing)return
     drag={i,p:positions[i],start:loc(evt),before:state(),moved:false}
     g.setPointerCapture(evt.pointerId);evt.preventDefault()
    }
@@ -386,13 +427,25 @@ const circuits=(()=>{
   on('Close',close)
   $('eisBox').oncancel=evt=>{evt.preventDefault();if(!working)close()}
   $('eisBox').onkeydown=e=>{
-   if(e.target.tagName==='INPUT')return
+   if(['INPUT','SELECT'].includes(e.target.tagName))return
+   if(e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+    e.preventDefault()
+    safe(()=>positionCircuit(null,e.key.slice(5).toLowerCase()))()
+    return
+   }
    if(e.ctrlKey&&['z','y'].includes(e.key)){e.preventDefault();undo(e.key==='y')}
   }
   $('ezDiagram').onpointermove=handleDrag
   $('ezDiagram').onpointerup=$('ezDiagram').onpointercancel=endDrag
   on('Series',()=>add(true));on('Parallel',()=>add(false));on('Remove',remove)
-  on('Layout',()=>update(arrange))
+  $('ezLayout').onchange=safe(async()=>{
+   const mode=$('ezLayout').value
+   $('ezLayout').value=''
+   if(mode)await positionCircuit(mode)
+  })
+  for(const button of $('ezMove').querySelectorAll('button')){
+   button.onclick=safe(()=>positionCircuit(null,button.dataset.move))
+  }
   on('Undo',()=>undo());on('Redo',()=>undo(true))
   $('ezPreset').onchange=safe(async()=>{
    const key=$('ezPreset').value
