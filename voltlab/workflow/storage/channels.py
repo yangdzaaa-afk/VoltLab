@@ -10,6 +10,8 @@ from voltlab.data import TraceName
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.prefix import visible_name
 
+from . import waveforms
+
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -37,6 +39,7 @@ def describe_items(items, *, planned=None):
             or any(len(v) != len(x) for v in extra.values())
         ):
             raise ValueError("记录列数量或长度异常")
+        waveforms.check(waveforms.width(getattr(n, "metadata", None)), getattr(n, "frames", None), len(x))
         meta.append(
             (
                 str(n),
@@ -149,7 +152,7 @@ def read_channels(
             and (len(rows) == 1 or len(rows) == len(group_labels(name.technique, k)))
             and (
                 (k == "V" and name.technique == "OCPT")
-                or (k in ("E", "t", "C") and (name.metadata or {}).get("内置电阻") is True)
+                or (k in ("E", "t", "C", "ZE", "ZT") and (name.metadata or {}).get("内置电阻") is True)
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )
@@ -160,10 +163,15 @@ def read_channels(
             raise ValueError("记录包含非有限数值")
         if len(arr) > n or (complete and len(arr) != n):
             raise ValueError("记录长度与清单不匹配")
+        size = waveforms.width(name.metadata)
+        if size is not None:
+            name.frames = waveforms.read(db, i, len(arr), size)
         if counts is not None:
             if not isinstance(counts[i], int) or not 2 <= counts[i] <= len(arr):
                 raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
             arr = arr[: counts[i]]
+            if size is not None:
+                name.frames = name.frames[: len(arr)]
         if len(arr) < n:
             name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
         name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
@@ -182,7 +190,7 @@ def create_chunks(db):
 
 def write_chunks(db, meta, counts, blocks):
     next_counts = counts.copy()
-    for i, pos, matrix in blocks:
+    for i, pos, matrix, *extra in blocks:
         if not 0 <= i < len(meta) or next_counts[i] != pos:
             raise ValueError("记录块顺序或通道不符")
         a = np.asarray(matrix, dtype="<f8", order="C")
@@ -190,8 +198,14 @@ def write_chunks(db, meta, counts, blocks):
             raise ValueError("通道数或记录值异常")
         if pos + len(a) > meta[i][3]:
             raise ValueError("记录超过计划点数")
+        if len(extra) > 1:
+            raise ValueError("记录块含有额外的采样窗")
+        frames = extra[0] if extra else None
+        waveforms.check(waveforms.width(meta[i][6]) if len(meta[i]) > 6 else None, frames, len(a))
         raw = a.tobytes()
         db.execute("insert into chunks values (?,?,?,?)", (i, pos, raw, zlib.crc32(raw)))
+        if frames is not None:
+            waveforms.add(db, i, pos, frames)
         next_counts[i] += len(a)
     return next_counts
 
@@ -205,4 +219,7 @@ def iter_blocks(source, previous, counts):
             [x, y] + ([f] if f is not None else []) + list((getattr(name, "source", None) or {}).values())
         )
         for j in range(at, end, 32768):
-            yield i, j, np.column_stack([a[j : min(end, j + 32768)] for a in arrays])
+            stop = min(end, j + 32768)
+            block = i, j, np.column_stack([a[j:stop] for a in arrays])
+            frames = getattr(name, "frames", None)
+            yield block if frames is None else (*block, frames[j:stop])

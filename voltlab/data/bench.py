@@ -70,6 +70,19 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
+    if kind in ("ZT", "ZE") and name.technique in ("IMPE", "IMPT"):
+        mag = name.source.get("幅值 / Ω")
+        phase = name.source.get("相位 / °")
+        if mag is not None and phase is not None and len(mag) >= len(x) and len(phase) >= len(x):
+            result.update(
+                frequency=meta.get("频率 / Hz"),
+                label=meta.get("通道"),
+                impedance=float(mag[len(x) - 1]),
+                angle=float(phase[len(x) - 1]),
+                last=float(y[-1]),
+                mean=float(np.mean(y)),
+            )
+        return result
     if meta.get("周期 / ms") and name.technique in (
         "SWV",
         "NPV",

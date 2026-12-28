@@ -8,14 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def controls(window):
+def controls(window, *, timeout=12):
     """Wait for observable UI changes, never infer success from a fixed delay."""
     if not window.events.loaded.wait(15):
         raise TimeoutError("窗口未加载")
     evaluate = window.evaluate_js
 
     def until(condition, step):
-        deadline = time.monotonic() + 12
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if evaluate(f"Boolean({condition})"):
                 return

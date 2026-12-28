@@ -21,6 +21,8 @@ from voltlab.workflow.storage.channels import (
     write_chunks,
 )
 
+from . import waveforms
+
 APPLICATION = int.from_bytes(b"VLPR", "big")
 VERSION = 1
 
@@ -39,6 +41,7 @@ def _digest(db, manifest, count):
             raise ValueError("项目含有未登记的通道或数据块")
         digest.update(struct.pack("<QQQ", i, pos, len(raw)))
         digest.update(raw)
+    waveforms.include_in_digest(db, digest, count)
     return digest.hexdigest()
 
 

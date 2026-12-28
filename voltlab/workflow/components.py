@@ -2,11 +2,15 @@
 
 import numpy as np
 
+from voltlab.acquisition.checks import spectral
+from voltlab.acquisition.decoders.fft_adc import SPECTRAL_FIELDS
 from voltlab.acquisition.decoders.pulse_adc import GROUPS, TIMED, WIDTH
 from voltlab.data import TraceName
 
 
 def group_labels(method, kind):
+    if (method, kind) in (("IMPE", "ZE"), ("IMPT", "ZT")):
+        return spectral.LABELS
     if (method, kind) in (("SWV", "E"), ("DPA", "t"), ("DDPA", "t"), ("ACV", "E"), ("SHACV", "E")):
         return GROUPS[method]
     return ()
@@ -69,4 +73,37 @@ class Components:
                 name.metadata["通道"] = label
             name.source = dict(cols)
             items.append((name, (self.kind, view[0], view[j], None)))
+        return items
+
+
+class SpectralComponents(Components):
+    """Each plotted point has two ADC windows and the preceding range check."""
+
+    def __init__(self, plan, arrival):
+        self.method = plan.method
+        self.kind = "ZE" if self.method == "IMPE" else "ZT"
+        self.size = spectral.SAMPLE_SIZE
+        self.labels = spectral.LABELS
+        self.n = len(self.labels)
+        self.names = [arrival, *SPECTRAL_FIELDS, "试读上限 / V", "试读下限 / V", "试读均值 / V"]
+        self.values = np.empty((plan.count, 1 + self.n + len(self.names)), dtype=float)
+        self.frames = []
+
+    def append(self, index, x, point, raw, elapsed):
+        packet, pilot = point
+        self.values[index] = (
+            x,
+            packet.auxiliary[14],
+            *packet.values,
+            elapsed,
+            *packet.auxiliary,
+            *pilot,
+        )
+        self.frames.append(bytes(raw))
+
+    def items(self, title, count, meta):
+        items = super().items(title, count, meta)
+        frames = tuple(self.frames[:count])
+        for name, _ in items:
+            name.frames = frames
         return items

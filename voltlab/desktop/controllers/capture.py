@@ -114,7 +114,12 @@ def bench_info(api, cmd, p):
             cycleCounts=dummy.amperometric.REPEATS,
             alternating=list(dummy.alternating.WAVE_COUNTS),
             frequencies=list(dummy.alternating.AVERAGES),
-            channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA", *dummy.alternating.WAVE_COUNTS)},
+            spectral=dummy.spectral.METHODS,
+            probeFrequencies=list(dummy.spectral.CLOCKS),
+            probeSteps=dummy.spectral.STEPS,
+            probeCounts=dummy.spectral.REPEATS,
+            channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA", *dummy.alternating.WAVE_COUNTS)}
+            | dict.fromkeys(dummy.spectral.METHODS, dummy.spectral.LABELS),
         ),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )

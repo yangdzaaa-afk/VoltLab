@@ -18,6 +18,8 @@ def visible_name(name, count, *, bookmark=False):
     title = TraceName(label)
     title.scan = name.scan
     title.technique = name.technique
+    if getattr(name, "frames", None) is not None:
+        title.frames = name.frames[:count]
     title.source = {k: v[:count] for k, v in source.items()}
     if partial:
         info = dict(info)

@@ -8,8 +8,9 @@ import numpy as np
 from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
-from voltlab.workflow.components import Components
+from voltlab.workflow.components import Components, SpectralComponents
 from voltlab.workflow.sessions import Recorder, describe_items
+from voltlab.workflow.storage import waveforms
 from voltlab.workflow.streaming import Stream
 
 ARRIVAL = "主机收到时间 / s"
@@ -42,7 +43,14 @@ class InstrumentStream(Stream):
         self.check = dummy.resolve(self.internal, interval, points) if self.internal is not None else None
         if self.check:
             interval, points = self.check.interval, self.check.count
-        timing = self.check.timing if self.check else ocpt_run.plan(interval, points)
+        self.spectral = isinstance(self.check, dummy.spectral.Check)
+        timing = (
+            self.check
+            if self.spectral
+            else self.check.timing
+            if self.check
+            else ocpt_run.plan(interval, points)
+        )
         self.method = self.check.method if self.check else "OCPT"
         self.kind = {"OCPT": "V", "CA": "t", "i-t": "t", "CC": "C"}.get(self.method, "E")
         self.axis = None
@@ -58,6 +66,8 @@ class InstrumentStream(Stream):
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
         self.compound = Components(self.check, ARRIVAL) if self.check and self.check.pulse else None
+        if self.spectral:
+            self.compound = SpectralComponents(self.check, ARRIVAL)
         if self.compound:
             self.kind = self.compound.kind
         self.matrix = None if self.compound else np.empty((points, 9), dtype=float)
@@ -101,7 +111,29 @@ class InstrumentStream(Stream):
                         "设定值说明": "按采集计划标注，并非独立测得的端子电压",
                     }
                 )
-            if self.method in dummy.amperometric.MEASURED:
+            if self.spectral:
+                p = self.check
+                self.info.pop("采样间隔 / s")
+                self.info.update(
+                    {
+                        "频率 / Hz": p.frequency,
+                        "交流幅值 / mV": 5,
+                        "每路窗长": dummy.spectral.N,
+                        waveforms.FIELD: self.compound.size,
+                        "每点读取次数": 2 * dummy.spectral.N,
+                        "电压放大倍数": dummy.spectral.VOLTAGE_GAIN,
+                        "坐标来源": "电位为计划值，时间为 USB 实际收到完整采样窗的时间。",
+                    }
+                )
+                if p.method == "IMPE":
+                    self.info.update(
+                        {
+                            "扫描范围 / mV": "±10",
+                            "初始方向": "正向" if p.up else "负向",
+                            "电位增量 / mV": p.step_mv,
+                        }
+                    )
+            elif self.method in dummy.amperometric.MEASURED:
                 p = self.check
                 values = dummy.amperometric.levels(p.method, p.width, p.up)
                 self.info.update(
@@ -204,7 +236,22 @@ class InstrumentStream(Stream):
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")
-        if self.check:
+        if self.spectral:
+            if not isinstance(spec, dummy.spectral.Input) or spec != self.check.channel(
+                dict(zero=spec.adc_zero, gain=spec.adc_gain),
+                dict(zero=spec.second_zero, gain=spec.second_gain),
+            ):
+                raise ValueError("双通道设置与阻抗测试条件不符")
+            self.info.update(
+                {
+                    "第二通道满标度 / V": spec.second_scale,
+                    "第二通道零点 / V": spec.second_zero,
+                    "第二通道增益": spec.second_gain,
+                }
+            )
+            if self.method == "IMPE":
+                self.axis = self.check.positions()
+        elif self.check:
             if spec != self.check.channel(dict(zero=spec.adc_zero, gain=spec.adc_gain)):
                 raise ValueError("通道与内置电阻测试条件不符")
             self.axis = dummy.coordinates(self.check, spec)
@@ -212,7 +259,8 @@ class InstrumentStream(Stream):
         if self.trace.get("dac"):
             self.info["设备参考系数"] = self.trace["dac"]["ratio"]
             self.info["直流电位字"] = self.trace["dac"]["dc"]
-        self.decode = dummy.Decoder(spec)
+        if not self.spectral:
+            self.decode = dummy.Decoder(spec)
         self.info.update(
             {
                 "固件": self.trace["firmware"]["version"],
@@ -240,9 +288,13 @@ class InstrumentStream(Stream):
         i = self.count
         if self.spec is None or i >= self.total or not 0 <= elapsed < 3600 or elapsed < self.last_time:
             raise ValueError("采样点号或接收时间异常")
-        p = self.decode(raw, i)
-        self.overflows += bool(p.overflow)
-        x = next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval)
+        if self.spectral:
+            p = self.spec.sample(raw, i + 1)
+            x = next(self.axis) if self.axis is not None else elapsed
+        else:
+            p = self.decode(raw, i)
+            self.overflows += bool(p.overflow)
+            x = next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval)
         if self.compound:
             self.compound.append(i, x, p, raw, elapsed)
         else:

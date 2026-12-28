@@ -23,6 +23,7 @@ def catalog(_api, _cmd, _p):
         *dummy.pulses.PERIODS,
         *dummy.amperometric.MEASURED,
         *dummy.alternating.WAVE_COUNTS,
+        *dummy.spectral.METHODS,
     )
     return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS, checks]
 

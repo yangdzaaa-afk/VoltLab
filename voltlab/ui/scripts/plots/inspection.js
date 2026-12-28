@@ -55,6 +55,10 @@ function showResistorStats(s) {
     text('resistorPlan', s.method + '　' + s.traces + ' 个通道')
     value.textContent = s.channels.join(' · ')
     value.title = '来自同一次检查，按相同的点号对齐。'
+  } else if (s.impedance != null) {
+    text('resistorPlan', s.method + '　' + s.frequency / 1000 + ' kHz · ' + s.label)
+    value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'
+    value.title = '最新 ' + s.label + ' 为 ' + s.last.toFixed(3) + ' Ω，当前 ' + s.n + ' 点均值 ' + s.mean.toFixed(3) + ' Ω。'
   } else if (s.pulse) {
     const speed = s.frequency ? s.frequency + ' Hz' : s.pulse + ' ms'
     const span = s.sequence ? s.sequence.join(' → ') : s.width
