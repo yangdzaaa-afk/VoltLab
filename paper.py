@@ -165,6 +165,17 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
                     ax.axvspan(v[0],v[-1],color='#197769',alpha=.09)
                     for edge in (v[0],v[-1]):
                         ax.axvline(edge,color='#197769',linewidth=1.4,linestyle='--')
+            if getattr(rows,'windows',None) and len(rows.windows)<=32:
+                for left,right in rows.windows:
+                    ax.axvspan(left,right,color='#1a907f',alpha=.14,zorder=0)
+            if getattr(rows,'gaps',None):
+                x,y=np.asarray(x),np.asarray(y)
+                missing=np.zeros(len(x)-1,dtype=bool)
+                for left,right in rows.gaps:
+                    missing|=(x[:-1]<=left)&(x[1:]>=right)
+                    ax.axvspan(left,right,color='#a8b2b6',alpha=.12,zorder=0)
+                breaks=np.flatnonzero(missing)+1
+                x,y=np.insert(x,breaks,np.nan),np.insert(y,breaks,np.nan)
             ax.plot(x,y,color=color,label=label,marker='o' if marker else None,
                     linestyle='none' if name=='ΔI/2' else '-')
             if name=='ΔI/2':

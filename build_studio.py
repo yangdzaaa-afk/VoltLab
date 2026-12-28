@@ -11,10 +11,10 @@ with TemporaryDirectory(dir=base/'work') as t:
  cmd=[sys.executable,'-X','utf8','-m','PyInstaller','--noconfirm','--log-level','ERROR','--onefile','--windowed','--name','VoltLab','--workpath',t+'/build','--specpath',t,'--distpath',t+'/out','--paths',str(preset)]
  for backend in ['svg','pdf','agg']:
   cmd+=['--hidden-import','matplotlib.backends.backend_'+backend]
- for path in [preset/'electrodesk.json',Path.cwd()/'index.html',Path.cwd()/'ui.js',Path.cwd()/'station.css',Path.cwd()/'studio.js']:
+ for path in [preset/'electrodesk.json',Path.cwd()/'index.html',Path.cwd()/'station.css',*sorted(Path.cwd().glob('*.js'))]:
   cmd+=['--add-data',str(path)+';.']
  for mod in 'PyQt5 pandas IPython pytest tkinter torch sympy jupyter notebook skimage sklearn'.split():
   cmd+=['--exclude-module',mod]
  subprocess.run(cmd+['app.py'],check=True)
  subprocess.run([str(Path(t)/'out/VoltLab.exe'),'--check-renderers'],check=True,timeout=120)
- os.replace(Path(t)/'out/VoltLab.exe',base/'outputs/VoltLab Studio 0.5.exe')
+ os.replace(Path(t)/'out/VoltLab.exe',base/'outputs/VoltLab Studio 0.6.exe')

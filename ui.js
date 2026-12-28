@@ -26,11 +26,11 @@ function select(pairs){
 }
 function signed(v){return (v>=0?'+':'')+v.toFixed(4)}
 function time(s){return s==null?'—':s>=60?Math.floor(s/60)+' min '+(s%60).toFixed(1)+' s':+s.toFixed(5)+' s'}
-let groups,methods,defs,codes,tech='cv',queue=[],edit=-1,files=[],view='wave',revision=0,timer,watching=false,busy=false
+let groups,methods,defs,codes,choices,labelsByMethod,tech='cv',queue=[],edit=-1,files=[],view='wave',revision=0,timer,watching=false,busy=false
 const code=k=>codes[k]||k.toUpperCase()
 const ref=()=>Object.fromEntries(['kind','offset','ph','temp'].map(k=>[k,$(k).value]))
 const fields=()=>Object.fromEntries(new FormData($('form')))
-const row=()=>({name:$('name').value.trim(),ref:ref(),area:$('area').value,tech,basis:$('basis').value,fields:fields()})
+const row=()=>({version:2,...(legacyFields?{legacyFields}:{}),name:$('name').value.trim(),ref:ref(),area:$('area').value,tech,basis:$('basis').value,fields:fields()})
 function reflayout(){
  const k=$('kind').value
  $('manual').hidden=!['total','she'].includes(k)
@@ -43,13 +43,21 @@ function method(k,values={}){
  text('caption',code(k)+'　'+title)
  $('inputs').replaceChildren()
  for(const key of keys){
-  const [label,initial]=defs[key]
-  const node=key==='pn'?select([['p','正向'],['n','负向']]):el('input','')
+  const label=fieldName(k,key),initial=defs[key][1]
+  const node=choices[key]?select(choices[key]):el('input','')
   node.name=key;node.value=values[key]??initial
   node.id='field_'+key
   const wrap=line(label,node)
   wrap.firstChild.htmlFor=node.id
-  if(key==='charge')node.placeholder='选填'
+  if(['charge','endE'].includes(key))node.placeholder='选填'
+  if(['steps','currents','sequence'].includes(key)){
+   const change=btn('编辑分步表',()=>editSequence(key))
+   change.className='editSteps'
+   wrap.append(change)
+   wrap.classList.add('hasSteps')
+   node.className='sequenceValue'
+   node.title='可直接编辑，或打开表格'
+  }
   $('inputs').append(wrap)
  }
  $('methods').replaceChildren()
@@ -72,7 +80,12 @@ function catalog(){
  dialog('实验方法 · 离线编排',body)
 }
 function pick(k){
- edit=-1;method(k);text('enqueue','加入实验序列')
+ if(pendingScale)return
+ rememberPlan()
+ const draft=drafts.get(k)
+ legacyFields=null
+ edit=-1;planDetails='full';method(k,draft?.fields);setBasis(draft?.basis||'rhe')
+ text('enqueue','加入实验序列')
  $('name').value=code(k)+'_'+String(queue.length+1).padStart(2,'0')
  switchView('wave')
 }
@@ -91,7 +104,7 @@ function switchView(v){
  for(const id of ['wave','curve'])$(id).classList.toggle('selected',v===id)
  text('analysisTab',v==='wave'?'实验条件':'分析')
  $('windowBar').hidden=v!=='curve'||$('mode').value!=='window'
- if(v==='curve')updateSelection()
+ if(v==='curve'){$('detail').hidden=true;updateSelection()}
  else {
   $('next').hidden=false;$('resultTitle').hidden=false;$('measureNote').hidden=true
   text('plotName',methods[tech][0]+' · 设定波形')
@@ -126,7 +139,7 @@ function schedule(ms=220){
    if(r!==revision)return
    text('shift',needsRef?'RHE = E参比 '+signed(shift)+' V':'当前数据不换算电位')
    if(view==='wave'){
-    const d=await api('wave',{...row(),paper:paper()})
+    const d=await api('wave',{...row(),paper:paper(),detail:planDetails})
     if(r!==revision)return
     image(d.img)
     text('resultTitle','电位对照 / V')
@@ -134,12 +147,13 @@ function schedule(ms=220){
     table.innerHTML='<tr><th>设定</th><th>RHE</th><th>参比</th></tr>'
     for(const [key,vs] of Object.entries(d.values)){
      const tr=table.insertRow()
-     for(const s of [defs[key][0].split(' /')[0],...vs.map(v=>v.toFixed(4))])tr.insertCell().textContent=s
+     for(const s of [fieldName(tech,key).split(' /')[0],...vs.map(v=>(Math.abs(v)<.00005?0:v).toFixed(4))])tr.insertCell().textContent=s
     }
     if(Object.keys(d.values).length)$('notes').append(table)
     else text('notes','当前方法无固定电位设定')
+    planReport(d)
     $('readout').append(el('b',code(tech)),el('span',d.note),el('b',time(d.duration)))
-    text('hint','波形按 RHE 显示。此处仅预览设定，未向仪器发送指令。')
+    text('hint','仅显示实验设定，未向仪器发送指令。')
     status('离线编排　·　'+methods[tech][0]+'　·　'+d.axis)
    }else{
     text('resultTitle',$('mode').value==='window'?'区间结果':'分析结果')
@@ -176,9 +190,11 @@ function table(rows,info){
   for(const t of [r.name,code(r.tech),info[i].note,time(info[i].duration)])tr.insertCell().textContent=t
   const ops=tr.insertCell()
   ops.append(btn('编辑',()=>{
-   edit=i;method(r.tech,r.fields)
+   if(pendingScale)return
+   rememberPlan();legacyFields=r.legacyFields||null
+   edit=i;planDetails='full';method(r.tech,r.fields)
    applySettings(r);linked=null;text('connect','套用实验条件')
-   reflayout();$('basis').value=r.basis;$('name').value=r.name;text('enqueue','保存修改');switchView('wave')
+   reflayout();setBasis(r.basis);$('name').value=r.name;text('enqueue','保存修改');switchView('wave')
   }),btn('移除',()=>replace(rows.filter((_,j)=>j!==i))))
   if(i)ops.append(btn('↑',()=>{let a=rows.slice();a.splice(i,1);a.splice(i-1,0,r);return replace(a)}))
  })
@@ -190,13 +206,14 @@ async function replace(rows){
  $('name').value=code(tech)+'_'+String(queue.length+1).padStart(2,'0')
 }
 async function submit(){
+ if(pendingScale)return
  const a=queue.slice();a[edit<0?a.length:edit]=row()
  await replace(a);status('已保存实验条件和参比设置')
 }
 function series(){
  const n=el('input','');n.value='3'
- const rates=el('input','');rates.value='10,20,40,60,80,100'
- const scan='v' in fields()
+ const rates=el('input','');rates.value=tech==='tafel'?'0.5,1,2,5,10':'10,20,40,60,80,100'
+ const scan='v' in fields()||'slow' in fields()
  const use=select([['repeat','重复当前条件'],...(scan?[['rates','不同扫速']]:[])])
  const input=line('重复次数',n),ratesLine=line('扫速 / mV s⁻¹',rates)
  ratesLine.hidden=true
@@ -205,7 +222,7 @@ function series(){
   const count=Number(n.value)
   if(use.value==='repeat'&&(!Number.isInteger(count)||count<1||count>500))throw Error('重复次数限 1 至 500')
   const a=use.value==='rates'?rates.value.replaceAll('，',',').split(','):Array(count).fill(null)
-  const rows=a.map((v,i)=>{const r=row();if(v!==null)r.fields.v=v.trim();r.name+='_'+(i+1);return r})
+  const rows=a.map((v,i)=>{const r=row();if(v!==null)r.fields['v' in r.fields?'v':'slow']=v.trim();r.name+='_'+(i+1);return r})
   await replace([...queue,...rows]);$('box').close()
  })])
 }
@@ -378,7 +395,7 @@ function tools(){
   el('p','预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。')])
 }
 async function init(){
- ;[groups,methods,defs,codes]=await api('catalog')
+ ;[groups,methods,defs,codes,choices,labelsByMethod]=await api('catalog')
  $('limit').oninput=()=>{text('pct',$('limit').value+'%');schedule(90)}
  bind('ports',ports);bind('more',tools)
  bind('wave',()=>switchView('wave'));bind('curve',()=>switchView('curve'))
@@ -411,26 +428,12 @@ async function init(){
  bind('clear',async()=>{await stop();await api('clear');$('options').reset();mode('raw');drawFiles([],[],[])})
  for(const k of ['xlsx','png','pdf'])bind(k,async()=>status(await api(k,payload())))
  $('strip').oninput=()=>{linked=null;text('connect','套用实验条件');reflayout();schedule()}
- $('form').oninput=()=>view==='wave'?schedule():switchView('wave')
+ $('form').oninput=e=>{if(e.target.id!=='basis')view==='wave'?schedule():switchView('wave')}
  $('form').onsubmit=e=>{e.preventDefault();guard(submit)}
  $('options').onsubmit=e=>e.preventDefault()
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
- let prior='rhe'
- $('basis').onfocus=()=>{prior=$('basis').value}
- $('basis').onchange=async()=>{
-  const next=$('basis').value
-  if(prior===next)return
-  try{
-   const needsRef=view==='wave'||(['E','V','ZE'].includes(files[checked()[0]]?.[1])&&$('options').elements.basis.value==='raw')
-   const shift=needsRef?await api('reference',ref()):null*(next==='raw'?-1:1)
-   const adjust=v=>String(+(Number(v)+shift).toFixed(9))
-   for(const node of $('inputs').querySelectorAll('input')){
-    if(['ei','ef','el','eh','e3'].includes(node.name)&&node.value.trim())node.value=adjust(node.value)
-    if(node.name==='steps')node.value=node.value.replaceAll('，',',').split(',').map(s=>{const [v,t]=s.split(':');return adjust(v)+':'+t}).join(',')
-   }
-   prior=next;schedule(0)
-  }catch(e){$('basis').value=prior;issue(e)}
- }
+ $('basis').onchange=changeScale
+ bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
  setupStudio();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }

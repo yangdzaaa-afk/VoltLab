@@ -14,8 +14,8 @@ from analysis_core import process
 from dataio import bundle
 from usb_info import port_report
 from link660 import candidates, probe
-from methods import GROUPS, METHODS, FIELDS, CODES
-from station import reference, program, validate
+from methods import GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS
+from station import reference, program, validate, rebase, upgrade_plan
 
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
@@ -75,7 +75,12 @@ def book(result,items,o):
 
 def waveform(row):
     d=program(row)
-    data=((d['unit'],d['axis']),[('plan',d.pop('x'),d.pop('y'),None)],[])
+    class PlanRows(list):
+        pass
+    rows=PlanRows([('plan',d.pop('x'),d.pop('y'),None)])
+    rows.gaps=d.pop('gaps')
+    rows.windows=d.pop('windows')
+    data=((d['unit'],d['axis']),rows,[])
     d['img']=base64.b64encode(chart(data,'svg',row.get('paper'))).decode()
     return d
 
@@ -206,7 +211,9 @@ class Api:
                     info['waiting']=str(e)
             return info
         if cmd=='catalog':
-            return [GROUPS,METHODS,FIELDS,CODES]
+            return [GROUPS,METHODS,FIELDS,CODES,OPTIONS,LABELS]
+        if cmd=='rebase':
+            return rebase(p['row'],p['target'])
         if cmd=='ports':
             return [port_report(),candidates()]
         if cmd=='probe':
@@ -301,6 +308,7 @@ class Api:
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,file_types=('VoltLab (*.json)',))
             if paths:
                 rows=json.loads(Path(paths[0]).read_text(encoding='utf-8-sig'))
+                rows=[upgrade_plan(row) for row in rows]
                 validate(rows)
                 return rows
             return
@@ -338,7 +346,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab 0.5  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.6  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     if api._session:

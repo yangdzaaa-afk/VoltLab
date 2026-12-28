@@ -36,153 +36,78 @@ def reference(ref):
     return e+math.log(10)*8.31446261815324*(273.15+t)*ph/96485.33212331
 
 
-def program(row):
-    """Build an ideal setpoint profile, never a synthetic measured response."""
-    d=row['fields']
-    tech=row['tech']
-    shift=reference(row['ref'])
-    if row['basis'] not in ('raw','rhe'):
+def program(row,summary=False):
+    """Ideal setpoints only. There is no device traffic in this module."""
+    from profiles import Profile
+    if not isinstance(row,dict) or not isinstance(row.get('fields'),dict) or row.get('tech') not in METHODS:
+        raise ValueError('请检查方法和参数表')
+    if row.get('basis') not in ('raw','rhe'):
         raise ValueError('未知电位标度')
-    def num(key):
-        return value(d,key,1e-9,1e10)
-    potentials={}
-    def voltage(key):
-        v=value(d,key)
-        raw=v-shift if row['basis']=='rhe' else v
-        if abs(raw)>10:
-            raise ValueError('换算后参比电位超出 ±10 V')
-        potentials[key]=[raw+shift,raw]
-        return raw+shift
-    keys=METHODS[tech][1]
-    qt=value(d,'qt',0,100000) if 'qt' in keys else 0
-    for key in keys:
-        if key in ('ei','ef','el','eh','e3'):
-            voltage(key)
-        elif key in ('current','final'):
-            value(d,key)
-        elif key not in ('pn','qt','steps','currents','charge'):
-            num(key)
-    if 'width' in keys and num('period')<=num('width'):
-        raise ValueError('脉宽必须小于周期')
-    x=[0,qt]
-    unit='Time (s)'
-    axis='Potential (V vs. RHE)'
-    if tech in ('step','istep','ssf','ipad'):
-        current=tech=='istep'
-        key='currents' if current else 'steps'
-        x,y=[],[]
-        t=qt
-        if current:
-            axis='Current (mA)'
-        if tech=='ssf':
-            x=[0,qt]
-            y=[voltage('ei')]*2
-            t+=abs(voltage('ef')-voltage('ei'))*1000/num('v')
-            x.append(t)
-            y.append(voltage('ef'))
-        for pair in d[key].replace('，',',').split(','):
-            if pair.count(':')!=1:
-                raise ValueError('请按 数值:秒,数值:秒 填写')
-            u,dt=map(float,pair.split(':'))
-            if not math.isfinite(dt) or dt<=0 or not math.isfinite(u):
-                raise ValueError('检查各步数值和时长')
-            if not current:
-                u+=shift if row['basis']=='raw' else 0
-                if abs(u-shift)>10:
-                    raise ValueError('检查各步电位')
-            if not x:
-                x.append(0)
-                y.append(u)
-            x.extend([t,t+dt])
-            y.extend([u,u])
-            t+=dt
-        note='阶跃序列' if tech!='ipad' else '单周期草稿'
-    elif tech in ('cp','cpcr','psa'):
-        if tech=='cp' and voltage('el')>=voltage('eh'):
-            raise ValueError('低电位必须小于高电位')
-        x=[0,num('duration')]
-        y=[value(d,'current'),value(d,'final' if tech=='cpcr' else 'current')]
-        axis='Current (mA)'
-        note='电流设定草稿'
-    elif tech in ('dpa','ddpa','tpa'):
-        vals=[voltage(k) for k in ('ei','ef','e3') if k in keys]
-        if (len(vals)-1)*num('width')>=num('period'):
-            raise ValueError('脉冲总宽度超过周期')
-        x,y=[],[]
-        t=0
-        for j,u in enumerate(vals):
-            stop=t+num('width') if j else num('period')-(len(vals)-1)*num('width')
-            x.extend([t,stop])
-            y.extend([u,u])
-            t=stop
-        note='单周期草稿'
-    elif tech in ('scv','dpv','npv','dnpv','swv','acv','shacv','hmv','impe'):
-        a,b=voltage('ei'),voltage('ef')
-        n=math.ceil(round(abs(a-b)*1000/num('si'),9))
-        if n<1 or n>2000000:
-            raise ValueError('电位区间或步长不合适')
-        x=[0,n]
-        y=[a,b]
-        unit='Step'
-        note=f'{n} 步 · 基线草稿，不含叠加激励'
-    elif tech in ('cv','lsv','tafel','ftacv'):
-        a=voltage('ei')
-        if tech=='cv':
-            lo,hi=voltage('el'),voltage('eh')
-            count=value(d,'cl',1,1000)
-            if not count.is_integer() or not lo<=a<=hi or lo>=hi or d['pn'] not in ('p','n'):
-                raise ValueError('检查电位上下限、起点及整数段数')
-            pair=[hi,lo] if d['pn']=='p' else [lo,hi]
-            targets=(pair*int(count))[:int(count)]
-            span=hi-lo
-        else:
-            targets=[voltage('ef')]
-            span=abs(a-targets[0])
-        if a==targets[0] or num('si')/1000>=span:
-            raise ValueError('检查起扫方向、起止电位与采样间隔')
-        rate=num('v')
-        y=[a,a]
-        for target in targets:
-            x.append(x[-1]+abs(target-y[-1])*1000/rate)
-            y.append(target)
-        note=f'{rate:g} mV/s · {len(targets)} 段'
-        if tech=='ftacv':
-            note+=' · 仅基线'
-    elif tech in ('it','ca','cc','be','ocp','ecn','impt'):
-        duration=num('duration')
-        if num('dt')>duration:
-            raise ValueError('采样周期超过时长')
-        note=f'每 {num("dt"):g} s 采样'
-        if tech in ('ocp','ecn'):
-            x=[0,duration]
-            y=[0,math.floor(duration/num('dt'))]
-            axis='Sampling intervals'
-        else:
-            a=voltage('ei')
-            y=[a,a]
-            if tech in ('ca','cc'):
-                b=voltage('ef')
-                x.append(qt)
-                y.append(b)
-            elif 'charge' in keys and d.get('charge'):
-                note+=f' · 电量限值 {num("charge"):g} C'
-            x.append(qt+duration)
-            y.append(y[-1])
-    elif tech=='eis':
-        voltage('ei')
-        high,low=num('high'),num('low')
-        ppd=value(d,'ppd',1,100)
-        if low>=high or not ppd.is_integer():
-            raise ValueError('检查频率范围及每十倍频点数')
-        n=math.ceil(math.log10(high/low)*ppd)+1
-        x=list(range(1,n+1))
-        y=np.geomspace(high,low,n).tolist()
-        unit,axis='Point','Frequency (Hz)'
-        note=f'{n} 个频点 · {num("amp"):g} mV'
-    else:
-        raise ValueError('未知方法')
-    return dict(shift=shift,values=potentials,note=note,duration=None if unit!='Time (s)' else (num('duration') if tech in ('ipad','dpa','ddpa','tpa') else x[-1]),
-                x=x,y=y,unit=unit,axis=axis)
+    if not isinstance(row.get('ref'),dict):
+        raise ValueError('缺少参比条件')
+    data=Profile(row,reference(row['ref']),summary).render()
+    if row.get('legacyFields') is not None:
+        data['warnings'].insert(0,'旧版方案包含简化参数，已保留旧值供核对，请先复核补充项')
+    return data
+
+
+def rebase(row,target):
+    """Change just the input scale, preserving physical setpoints and increments."""
+    from methods import VOLTAGES
+    from profiles import steps
+    if row.get('basis') not in ('raw','rhe') or target not in ('raw','rhe'):
+        raise ValueError('未知电位标度')
+    data=dict(row['fields'])
+    if target==row['basis']:
+        return data
+    shift=reference(row['ref'])*(-1 if target=='raw' else 1)
+    def converted(a):
+        v=float(a)+shift
+        if not math.isfinite(v):
+            raise ValueError('请先核对电位输入')
+        return format(v,'.9f').rstrip('0').rstrip('.') if abs(v)>=5e-10 else '0'
+    for key in METHODS[row['tech']][1]:
+        if key in VOLTAGES and str(data.get(key,'')).strip():
+            data[key]=converted(data[key])
+        if key in ('steps','sequence'):
+            simple=key=='steps'
+            rows=steps(data[key],2 if simple else 5,12 if simple else 6)
+            columns=(0,) if simple else (0,1,3)
+            data[key]=','.join(':'.join(converted(v) if i in columns else format(v,'.14g')
+                                        for i,v in enumerate(r)) for r in rows)
+    return data
+
+
+def upgrade_plan(row):
+    """Retain original simplified inputs and make changed fields reviewable."""
+    from methods import FIELDS
+    if not isinstance(row,dict) or not isinstance(row.get('fields'),dict) or row.get('tech') not in METHODS:
+        raise ValueError('无法识别方案结构')
+    k=row['tech']
+    old=row['fields']
+    keys=METHODS[k][1]
+    if row.get('version',0)>=2:
+        return row
+    fields={key:old.get(key,FIELDS[key][1]) for key in keys}
+    if k in ('ca','cc') and 'duration' in old:
+        fields.update(count='1',pulse=old['duration'],fast=old['dt'])
+        if k=='ca':
+            start,stop=map(float,(old['ei'],old['ef']))
+            fields.update(el=min(start,stop),eh=max(start,stop),pn='p' if start<stop else 'n')
+    if k=='impt' and 'dt' in old:
+        fields.update(zdt=str(max(1.,float(old['dt']))))
+    if k=='tafel' and 'v' in old:
+        fields.update(slow=str(min(10.,float(old['v']))))
+    if k=='cp' and 'duration' in old:
+        fields.update(cathTime=old['duration'])
+    if k=='cpcr' and 'duration' in old:
+        fields.update(rate=abs(float(old['current'])-float(old['final']))/float(old['duration']))
+    if k=='ssf' and 'steps' in old:
+        from profiles import steps
+        parts=steps(old['steps'],2,6)
+        fields.update(sequence=','.join(f'{old["ei"]}:{old["ef"] if not i else old["ei"]}:{old["v"]}:{v}:{t}'
+                                        for i,(v,t) in enumerate(parts)))
+    return dict(row,version=2,legacyFields=old,fields=fields)
 
 
 def validate(rows):
@@ -196,6 +121,6 @@ def validate(rows):
             raise ValueError('请填写实验名称')
         if str(row.get('area','')).strip() and value(row,'area')<=0:
             raise ValueError('请填写正的电极面积')
-        data=program(row)
-        summaries.append({k:data[k] for k in ('values','shift','note','duration')})
+        data=program(row,summary=True)
+        summaries.append({k:data[k] for k in ('values','shift','note','duration','warnings','samples')})
     return summaries

@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站 0.5</title>
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站 0.6</title>
 <link rel="stylesheet" href="station.css">
 <header>
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
@@ -29,7 +29,7 @@
 <div class="foot"><button id="enqueue" class="primary">加入实验序列</button><button type="button" id="series">批量设置</button></div></form>
 </aside>
 <div id="middle">
-<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="focus" title="展开绘图区">展开</button></div>
+<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
 <div id="figure">
 <div id="windowBar" hidden>
 <label id="anchorStart">区间<input form="options" name="fromX" id="fromX" aria-label="区间下限" placeholder="起点"></label>
@@ -92,4 +92,4 @@
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
-<script src="ui.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="studio.js"></script></html>
