@@ -1,4 +1,4 @@
-"""One-shot CHI660E echo test and optional firmware query. No experiments or retries."""
+"""One explicit CHI660E bench operation, without retries or background polling."""
 
 import argparse
 import json
@@ -7,6 +7,7 @@ from time import perf_counter
 
 from voltlab import __version__
 from voltlab.acquisition.link660 import candidates, probe
+from voltlab.acquisition.spot import isolated_spot
 
 
 def main(argv=None):
@@ -14,6 +15,11 @@ def main(argv=None):
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--ocp",
+        action="store_true",
+        help="One isolated open circuit input check. Switches measurement paths. No cell connected.",
+    )
     group.add_argument(
         "--adc",
         action="store_true",
@@ -29,12 +35,14 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if not args.isolated:
-        if args.port is not None or args.baud is not None or args.firmware or args.adc:
+        if args.port is not None or args.baud is not None or args.firmware or args.adc or args.ocp:
             parser.error("Testing requires --isolated. No port opened.")
         print(json.dumps({"candidates": candidates(), "opened": False}))
         return 0
     if not args.port or not args.baud:
         parser.error("Specify both --port and --baud. No port opened.")
+    if args.ocp and args.baud != 115200:
+        parser.error("The isolated input check requires 115200 baud.")
     trace = dict(
         version=__version__,
         utc=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -44,10 +52,15 @@ def main(argv=None):
     )
     start = perf_counter()
     try:
-        probe(
-            dict(port=args.port, baud=args.baud, confirmed=True, firmware=args.firmware, adc=args.adc),
-            trace=trace,
-        )
+        if args.ocp:
+            isolated_spot(args.port, confirmed=args.isolated, trace=trace)
+        else:
+            probe(
+                dict(
+                    port=args.port, baud=args.baud, confirmed=True, firmware=args.firmware, adc=args.adc
+                ),
+                trace=trace,
+            )
         trace["ok"] = True
     except (ValueError, RuntimeError, OSError) as error:
         trace["error"] = str(error)

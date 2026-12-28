@@ -1,0 +1,116 @@
+"""Bounded exchanges for the CHI660E 21.02 protocol on verified 22.02 hardware.
+
+No serial port is opened at import. Operations are explicit, synchronous and
+exclusive. A byte echo is not a command acknowledgement or an output monitor.
+"""
+
+from contextlib import contextmanager
+from time import perf_counter, sleep
+
+import serial
+from serial.tools import list_ports
+
+from .calibration import adc_fields, check_prefix
+from .decoders.adc import single
+from .link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, TIMEOUT, _firmware, exchange
+
+RATIO_QUERY = bytes((112, 0, 2, 0, 136, 0, 4, 0))
+PROFILE_QUERY = bytes((63, 0, 0, 0))
+
+
+def ratio_value(reply):
+    if len(reply) != 4:
+        raise ValueError("参考系数长度不符")
+    value = single(int.from_bytes(reply, "little")) / (1 << 31)
+    if not 0.98 <= value <= 1.02:
+        raise ValueError("参考系数超出检查范围，未用默认值代替")
+    return value
+
+
+class Link:
+    def __init__(self, port, trace):
+        self.port = port
+        self.trace = trace
+        self.steps = trace["steps"] = []
+        self.aligned = True
+
+    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT):
+        """Perform one internally selected transaction. Never infer a missing echo."""
+        if not self.aligned:
+            raise IOError("通信边界未确认，已停止")
+        p = self.port
+        self.aligned = False
+        slot = int.from_bytes(packet[:2], "little")
+        step = {"slot": slot, "complete": False}
+        self.steps.append(step)
+        start = perf_counter()
+        try:
+            p.timeout = TIMEOUT
+            exchange(p)
+            if p.write(packet) != len(packet):
+                raise IOError("请求只写入了部分字节")
+            if size:
+                p.timeout = timeout
+                began = perf_counter()
+                data = p.read(size)
+                step["bytes"] = len(data)
+                if len(data) != size or perf_counter() - began > timeout:
+                    raise TimeoutError(f"读数超时，收到 {len(data)} / {size} 字节")
+            else:
+                data = b""
+            if wait_ms:
+                sleep(wait_ms / 1000)
+            if p.in_waiting:
+                raise IOError("发现额外数据，无法确定下一条记录的起点")
+            self.aligned = True
+            step["complete"] = True
+            return data
+        except (RuntimeError, OSError) as exc:
+            raise IOError(f"第 {len(self.steps)} 步通信失败（{slot}），{exc}") from exc
+        finally:
+            step["ms"] = round(1000 * (perf_counter() - start), 3)
+
+    def read_calibration(self):
+        ratio = ratio_value(self.request(RATIO_QUERY, size=4))
+        prefix = self.request(ADC_PREFIX_QUERY, size=4)
+        check_prefix(prefix)
+        data = self.request(ADC_RECORD_QUERY, size=72)
+        return ratio, adc_fields(prefix, data)
+
+    def profile(self):
+        code = self.request(PROFILE_QUERY, size=1)[0]
+        if code not in (0, 1, 2, 3):
+            raise ValueError(f"未识别设备配置码 {code}，已取消测量")
+        return code
+
+
+@contextmanager
+def isolated(port_name, *, confirmed, trace):
+    """Restrict the first hardware path to a single matching lab setup."""
+    if (
+        confirmed is not True
+        or not isinstance(port_name, str)
+        or not (port_name.startswith("COM") and port_name[3:].isascii() and port_name[3:].isdigit())
+    ):
+        raise ValueError("需确认电极夹已脱离电解池且仪器空闲，再选择串口")
+    match = [
+        p for p in list_ports.comports() if p.device == port_name and (p.vid, p.pid) == (0x10C4, 0xEA60)
+    ]
+    if len(match) != 1:
+        raise ValueError("未找到唯一匹配的 CP210x 端口")
+    port = serial.Serial(port=None, baudrate=115200, timeout=TIMEOUT, write_timeout=TIMEOUT)
+    port.dtr = port.rts = False
+    port.port = port_name
+    try:
+        with port:
+            sleep(0.030)
+            exchange(port)
+            fw = _firmware(port)
+            trace["firmware"] = fw
+            if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
+                raise ValueError("固件版本或日期与已核查工作站不一致")
+            yield Link(port, trace)
+    finally:
+        trace["closed"] = not port.is_open
+    if not trace["closed"]:
+        raise IOError("串口未正常关闭")
