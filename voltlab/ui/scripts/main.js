@@ -62,6 +62,7 @@ async function init() {
   setupEditor()
   setupStudio()
   desk.attach()
+  helpDesk.attach()
   batches.attach()
   circuits.attach()
   quant.attach()

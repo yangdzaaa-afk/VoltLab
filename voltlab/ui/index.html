@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles/workflow/editor.css" />
   <link rel="stylesheet" href="styles/workflow/grid.css" />
   <link rel="stylesheet" href="styles/workflow/conditions.css" />
+  <link rel="stylesheet" href="styles/guide.css" />
   <link rel="stylesheet" href="styles/workflow/macro.css" />
   <link rel="stylesheet" href="styles/analysis/circuits.css" />
   <link rel="stylesheet" href="styles/analysis/quant.css" />
@@ -685,7 +686,30 @@
   </main>
   <footer>
     <span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span>
+    <button id="helpOpen" title="查看当前操作的帮助与公式">帮助 <kbd>F1</kbd></button>
   </footer>
+  <dialog id="helpWindow" aria-labelledby="helpLabel">
+    <div class="guideTop">
+      <strong id="helpLabel">使用帮助与方程</strong>
+      <span class="spacer"></span>
+      <button id="helpCurrent">当前操作</button>
+      <button id="helpAbout">关于 VoltLab</button>
+      <button id="helpClose" aria-label="关闭帮助">×</button>
+    </div>
+    <div class="guideLayout">
+      <nav aria-label="离线帮助目录">
+        <input
+          type="search"
+          id="helpSearch"
+          aria-label="查找方法、操作或公式"
+          placeholder="搜索方法、操作或公式"
+        />
+        <div id="helpCategories"></div>
+        <div id="helpList"></div>
+      </nav>
+      <article id="helpArticle" tabindex="0"></article>
+    </div>
+  </dialog>
   <dialog id="box">
     <form method="dialog"><button class="close">×</button></form>
     <h3 id="title"></h3>
@@ -976,6 +1000,7 @@
   <script src="scripts/workflow/sequence.js"></script>
   <script src="scripts/shell/library.js"></script>
   <script src="scripts/shell/tools.js"></script>
+  <script src="scripts/shell/guide.js"></script>
   <script src="scripts/main.js"></script>
   <script src="scripts/workflow/planning.js"></script>
   <script src="scripts/workflow/baseline.js"></script>

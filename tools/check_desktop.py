@@ -28,6 +28,24 @@ def exercise(window, inbox):
 
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
+    click("#helpOpen")
+    until(
+        "$('helpArticle').dataset.topic==='method-cv' && document.querySelector('.guideSetting strong')",
+        "当前方法帮助",
+    )
+    click(".guideLinks button")
+    until("$('estimateResult')?.querySelector('strong')", "方程试算")
+    evaluate("""
+        const speedInput = document.querySelector('.estimateFields input[name=rate]')
+        speedInput.value='200'
+        speedInput.dispatchEvent(new Event('input',{bubbles:true}))
+        true
+    """)
+    until(
+        "$('estimateResult')?.textContent.includes('74.46555') && $('field_v').value==='50'",
+        "试算与实验隔离",
+    )
+    click("#helpClose")
     click("#demo")
     until(loaded + " && files.length === 3 && !$('snapshot').disabled", "模拟 CV")
     evaluate("[...$('modes').children].find(b => b.textContent.includes('自动寻峰')).click(); true")
@@ -39,6 +57,10 @@ def exercise(window, inbox):
     peaks = evaluate("JSON.stringify(axes.metrics)")
     click("#compareConditions")
     until("$('conditionsTable')?.textContent.includes('扫速')", "采集条件对照")
+    evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'F1',bubbles:true}));true")
+    until("$('helpWindow').open && $('helpArticle').dataset.topic==='tables'", "弹窗上下文帮助")
+    click("#helpClose")
+    until("$('box').open && $('conditionReview')", "回到原对照表")
     click("#conditionReview [data-mode='changed']")
     speed = "Array.from($('conditionsTable').querySelectorAll('tbody tr')).find(n=>n.cells[0].textContent.includes('扫速'))"
     if evaluate(f"Array.from({speed}.cells).slice(1).map(c=>c.textContent).join()") != "20,50,100":
@@ -68,7 +90,7 @@ def exercise(window, inbox):
         raise RuntimeError("恢复后的寻峰结果不一致")
     check_folder_workflow(inbox, evaluate, until, click, loaded)
     check_stream(inbox, evaluate, until, click, loaded)
-    return "模拟 CV、寻峰与标注、保存重开、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
+    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、保存重开、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):

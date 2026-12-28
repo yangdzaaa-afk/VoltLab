@@ -144,6 +144,7 @@ function tools() {
     btn('离线分块接收…', signalInput.open),
     btn('离线接收核对…', receiveTests),
     btn('USB 端口检查', ports),
+    btn('使用帮助与公式试算　F1', () => helpDesk.open('start')),
     el('p', '期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
     el('p', '回放来自已打开的数据，回放时自动保存在本机。工作站尚未接通实验采集。'),
     el('p', '预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。'),

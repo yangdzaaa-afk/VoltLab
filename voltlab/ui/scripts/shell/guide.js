@@ -1,0 +1,339 @@
+'use strict'
+
+const helpDesk = (() => {
+  let topics, byId
+  let category = '',
+    current = '',
+    active = '',
+    revision = 0
+  let loading = null
+  const drafts = new Map()
+  const categories = ['使用帮助', '实验方法', '公式试算']
+  const labels = ['使用', '方法', '试算']
+  const phrases = {
+    reference: 'SCE Ag/AgCl 甘汞 氯化银 SHE 标准氢电极 可逆氢电极 总偏移 电阻 正负号',
+    peaks: '峰高 峰面积 Ep ip 波高 高斯 扩散 半峰电位 计时',
+    record: '历史 暂停 保存 VLT TMP 存档 标记',
+    tables: '灵敏度 字段 量程 原始数据 csv 通道',
+    capture: '跟随 VLRX 文件 USB 工作站 连接 采集',
+    simulation: 'SIM 模型 多扫速 机理',
+    impedance: 'EIS IMP Nyquist Bode 虚部 相位 拟合 电路',
+    'method-eis': 'EIS 阻抗谱',
+    'method-ocp': 'OCP 开路',
+    'calc-randles': 'Randles Sevcik RS 循环伏安',
+    'calc-anson': '安森 电量',
+    'calc-levich': '旋转电极 RDE',
+    'calc-cottrell': '科特雷尔 计时电流',
+    about: '版本号 快捷键',
+  }
+  const methodsFor = { IMP: 'eis', OCPT: 'ocp', 'I-T': 'it' }
+  const modeTopic = {
+    autopeak: 'peaks',
+    manual: 'peaks',
+    window: 'peaks',
+    table: 'tables',
+    cvmodel: 'simulation',
+    report: 'quant',
+    bode: 'impedance',
+    phase: 'impedance',
+    eis: 'impedance',
+    circuit: 'impedance',
+    tafel: 'method-tafel',
+    corrosion: 'method-tafel',
+    transform: 'processing',
+    special: 'plots',
+    cap: 'reference',
+  }
+  const norm = (s) =>
+    s
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f\s\-–_]/g, '')
+      .toLowerCase()
+
+  function context() {
+    if ($('box').open) {
+      const title = $('title').textContent
+      if (/数据表|条件对照|转换|原厂设置/.test(title)) return 'tables'
+      if (/接收|监测/.test(title)) return 'capture'
+      if (/标记|恢复|历史/.test(title)) return 'record'
+      if (/批量|宏|序列|配对/.test(title)) return 'batch'
+      if (/图形|坐标|标注|比较|图例/.test(title)) return 'plots'
+      if (/改点|处理|基线|采样点|裁剪/.test(title)) return 'processing'
+    }
+    if ($('cvBox').open) return 'simulation'
+    if ($('eisBox').open) return 'impedance'
+    if ($('quantBox').open) return 'quant'
+    if (['kind', 'temp', 'ph', 'area', 'offset', 'basis'].includes(document.activeElement?.id))
+      return 'reference'
+    if (signalInput.active) return 'capture'
+    if (playing) return 'record'
+    if (view === 'wave') return 'method-' + tech
+    if (!$('styleForm').hidden) return 'plots'
+    const m = files[checked()[0]]?.[4]?.toUpperCase()
+    return modeTopic[$('mode').value] || (m ? 'method-' + (methodsFor[m] || m.toLowerCase()) : 'start')
+  }
+
+  function sections(main, title, body) {
+    main.append(el('h3', title), el('p', body))
+  }
+
+  function formula(text) {
+    const p = el('div', '')
+    p.className = 'guideEquation'
+    const parts = text.split(/([A-Za-zΔτ])([\u4e00-\u9fff]+)/gu)
+    p.append(parts[0])
+    for (let i = 1; i < parts.length; i += 3) {
+      // A Chinese word after a variable names the stage, except in phrases about timing.
+      p.append(parts[i], el('sub', parts[i + 1]), parts[i + 2])
+    }
+    return p
+  }
+
+  function calculator(main, rule) {
+    main.append(formula(rule.expression), el('p', rule.condition))
+    const fields = el('div', '')
+    fields.className = 'estimateFields'
+    const output = el('div', '')
+    output.id = 'estimateResult'
+    output.setAttribute('aria-live', 'polite')
+    const hint = el('p', '试算使用下方数值，与实验参数、曲线和保存记录相互独立。')
+    const refs = []
+    for (const field of rule.fields) {
+      const label = el('label', '')
+      const input = el('input', '')
+      input.name = field.key
+      input.value = drafts.get(rule.key)?.[field.key] ?? field.example
+      input.autocomplete = 'off'
+      const wording = field.label + (field.unit ? ' / ' + field.unit : '')
+      label.append(el('span', wording), input)
+      refs.push(input)
+      fields.append(label)
+    }
+    let timer,
+      request = 0
+    function scheduleEstimate(ms = 140) {
+      clearTimeout(timer)
+      const ticket = ++request
+      output.classList.remove('invalid')
+      output.textContent = '计算中…'
+      timer = setTimeout(async () => {
+        if (!fields.isConnected) return
+        const values = Object.fromEntries(refs.map((input) => [input.name, input.value]))
+        try {
+          const result = await api('estimate', { rule: rule.key, values })
+          if (ticket !== request || !fields.isConnected) return
+          const sample = refs.every((field, i) => field.value === rule.fields[i].example)
+          const value = Number(result.value.toPrecision(7)) + ' ' + result.unit
+          output.replaceChildren(
+            el('span', (sample ? '示例 · ' : '试算 · ') + result.label),
+            el('strong', value),
+          )
+          if (result.note) output.append(el('small', result.note))
+        } catch (e) {
+          if (ticket !== request || !fields.isConnected) return
+          output.classList.add('invalid')
+          output.textContent = e.message
+        }
+      }, ms)
+    }
+    fields.oninput = () => {
+      drafts.set(rule.key, Object.fromEntries(refs.map((input) => [input.name, input.value])))
+      scheduleEstimate()
+    }
+    const reset = btn('恢复示例', () => {
+      drafts.delete(rule.key)
+      refs.forEach((node, i) => {
+        node.value = rule.fields[i].example
+      })
+      scheduleEstimate(0)
+    })
+    reset.id = 'estimateReset'
+    const header = el('div', '')
+    header.className = 'estimateHeader'
+    header.append(el('h3', '输入与单位'), reset)
+    main.append(header, hint, fields, output)
+    scheduleEstimate(0)
+  }
+
+  async function methodHelp(main, page, ticket) {
+    main.append(formula(page.relation), el('p', page.note))
+    if (view === 'wave' && page.id === 'method-' + tech) {
+      const contextBox = el('div', '')
+      contextBox.className = 'guideSetting'
+      contextBox.append(el('h3', '当前方案预览'))
+      main.append(contextBox)
+      try {
+        const info = await api('guideSetting', row())
+        if (ticket !== revision || !contextBox.isConnected) return
+        const count = info.samples == null ? '点数待定' : info.samples.toLocaleString() + ' 点'
+        const duration = info.duration == null ? '用时待定' : time(info.duration)
+        contextBox.append(el('strong', [duration, count, info.note].filter(Boolean).join('　')))
+        for (const n of [...info.notes, ...info.warnings]) contextBox.append(el('p', n))
+      } catch (e) {
+        const p = el('p', e.message)
+        p.className = 'error'
+        contextBox.append(p)
+      }
+    }
+  }
+
+  function show(id) {
+    const ticket = ++revision
+    const page = byId.get(id)
+    if (!page) return
+    active = id
+    const main = $('helpArticle')
+    const label = page.page
+      ? [page.group, 'CHI600E 手册第 ' + page.page + ' 页'].join('　·　')
+      : page.category
+    main.replaceChildren(el('small', label), el('h2', page.title))
+    main.dataset.topic = id
+    const row = document.createElement('div')
+    main.append(row)
+    if (page.calculator) calculator(row, page.calculator)
+    else if (page.relation) methodHelp(row, page, ticket)
+    else for (const [title, body] of page.articles) sections(row, title, body)
+    if (page.related?.length) {
+      const links = el('div', '')
+      links.className = 'guideLinks'
+      for (const key of page.related) links.append(btn(byId.get(key).title, () => navigate(key)))
+      main.append(el('h3', page.relation ? '相关试算' : '相关内容'), links)
+    }
+    main.scrollTop = 0
+    for (const node of $('helpList').querySelectorAll('button')) {
+      node.classList.toggle('selected', node.dataset.topic === id)
+      node.setAttribute('aria-current', String(node.dataset.topic === id))
+    }
+  }
+
+  function list() {
+    const query = norm($('helpSearch').value)
+    const rows = !query
+      ? topics.filter((t) => t.category === category)
+      : topics
+          .filter((t) => t.search.includes(query))
+          .sort((a, b) => Number(norm(b.title).includes(query)) - Number(norm(a.title).includes(query)))
+    const list = $('helpList')
+    list.replaceChildren()
+    for (const [i, b] of Array.from($('helpCategories').children).entries()) {
+      b.classList.toggle('selected', !query && categories[i] === category)
+    }
+    let section
+    for (const topic of rows) {
+      const group = query ? topic.category : topic.group
+      if (group && group !== section) list.append(el('small', group))
+      section = group
+      const b = btn(topic.title, () => show(topic.id))
+      b.dataset.topic = topic.id
+      list.append(b)
+    }
+    if (!rows.length) {
+      ++revision
+      list.append(el('p', '没有匹配内容'))
+      $('helpArticle').replaceChildren(
+        el('p', '试试方法缩写，如 SWV，或输入“标记”“参比”“扩散”等关键词。'),
+      )
+      $('helpArticle').dataset.topic = ''
+      return
+    }
+    show(rows.some((r) => r.id === active) ? active : rows[0].id)
+    list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function navigate(id) {
+    active = byId.has(id) ? id : 'start'
+    category = byId.get(active).category
+    $('helpSearch').value = ''
+    list()
+  }
+
+  async function load() {
+    topics = await api('guide')
+    byId = new Map(topics.map((t) => [t.id, t]))
+    for (const topic of topics) {
+      const t = topic.calculator
+      const fieldNames = t ? t.fields.map((x) => x.label + ' ' + x.unit) : []
+      topic.search = norm(
+        [
+          topic.title,
+          phrases[topic.id],
+          topic.group,
+          topic.code,
+          topic.note,
+          topic.relation,
+          topic.articles?.flat().join(' '),
+          t?.expression,
+          t?.condition,
+          ...fieldNames,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      )
+    }
+    labels.forEach((label, i) => {
+      const tab = btn(label, () => navigate(topics.find((t) => t.category === categories[i]).id))
+      tab.title = categories[i]
+      $('helpCategories').append(tab)
+    })
+  }
+  async function open(id) {
+    if ($('helpWindow').open) return
+    const from = context()
+    if (!loading)
+      loading = load().catch((e) => {
+        loading = null
+        throw e
+      })
+    await loading
+    if ($('helpWindow').open) return
+    current = byId.has(from) ? from : 'start'
+    $('helpWindow').showModal()
+    navigate(id || current)
+    $('helpSearch').focus()
+  }
+  function attach() {
+    $('helpWindow').addEventListener('close', () => {
+      ++revision
+      drafts.clear()
+      $('helpArticle').replaceChildren()
+    })
+    bind('helpOpen', () => open())
+    bind('helpCurrent', () => navigate(current))
+    bind('helpClose', () => $('helpWindow').close())
+    bind('helpAbout', () => navigate('about'))
+    $('helpSearch').oninput = () => {
+      active = ''
+      list()
+    }
+    $('helpSearch').onkeydown = (e) => {
+      if (e.isComposing) return
+      if (['ArrowDown', 'Enter'].includes(e.key)) {
+        e.preventDefault()
+        $('helpList').querySelector('button')?.focus()
+      }
+    }
+    $('helpList').onkeydown = (e) => {
+      if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+      e.preventDefault()
+      const results = Array.from($('helpList').querySelectorAll('button'))
+      const to = results.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1)
+      if (to < 0) $('helpSearch').focus()
+      else if (results[to]) {
+        results[to].focus()
+        results[to].click()
+      }
+    }
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'F1' && !e.isComposing) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!e.repeat) guard(() => open())
+        }
+      },
+      true,
+    )
+  }
+  return { attach, open }
+})()

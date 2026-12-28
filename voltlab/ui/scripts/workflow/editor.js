@@ -329,7 +329,12 @@ function setupEditor() {
   bind('redoStep', () => undoRecipe(true))
   $('transformOptions').oninput = configureTransform
   document.addEventListener('keydown', (e) => {
-    if (view !== 'curve' || !e.ctrlKey || $('box').open || e.target.matches('input,textarea,select'))
+    if (
+      view !== 'curve' ||
+      !e.ctrlKey ||
+      document.querySelector('dialog[open]') ||
+      e.target.matches('input,textarea,select')
+    )
       return
     if (['z', 'y'].includes(e.key.toLowerCase())) {
       e.preventDefault()

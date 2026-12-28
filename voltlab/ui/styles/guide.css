@@ -1,0 +1,285 @@
+#helpOpen {
+  flex: none;
+  font-size: 12px;
+  padding: 0 0 0 13px;
+  margin-left: 14px;
+  border: 0;
+  border-left: 1px solid #cbd7dd;
+  background: none;
+  color: var(--key);
+  border-radius: 0;
+  line-height: 1.45;
+}
+#helpOpen kbd {
+  font: inherit;
+  color: var(--dim);
+}
+#helpOpen:hover {
+  text-decoration: underline;
+}
+#helpWindow {
+  width: min(1000px, 94vw);
+  max-width: 96vw;
+  height: min(720px, 90vh);
+  max-height: 92vh;
+  padding: 0;
+  overflow: hidden;
+}
+#helpWindow[open] {
+  display: grid;
+  grid-template-rows: 55px minmax(0, 1fr);
+}
+#helpWindow .guideTop {
+  display: flex;
+  align-items: center;
+  padding: 0 18px 0 22px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+#helpLabel {
+  font-size: 16px;
+}
+#helpWindow .guideTop button,
+#estimateReset {
+  background: transparent;
+  border: none;
+  color: var(--key);
+  font-size: 13px;
+  padding: 6px 10px;
+}
+#helpWindow .guideTop button:hover,
+#estimateReset:hover {
+  background: var(--tint);
+}
+#helpWindow #helpClose {
+  font-size: 22px;
+  line-height: 1;
+  color: var(--ink);
+}
+.guideLayout {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: 262px minmax(0, 1fr);
+}
+.guideLayout nav {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 18px 0 10px;
+  background: #f5f8f9;
+  border-right: 1px solid var(--line);
+  min-height: 0;
+}
+#helpSearch {
+  margin-inline: 15px;
+  width: calc(100% - 30px);
+  padding: 8px 10px;
+  background: white;
+}
+#helpCategories {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0 15px;
+  background: #e3ebee;
+  padding: 3px;
+  border-radius: 6px;
+}
+#helpCategories button {
+  border: none;
+  background: none;
+  padding: 5px;
+  font-size: 13px;
+}
+#helpCategories button.selected {
+  color: var(--key);
+  background: white;
+  box-shadow: 0 1px 3px #15384e22;
+  font-weight: 600;
+}
+#helpList {
+  min-height: 0;
+  overflow: auto;
+  padding-inline: 9px 12px;
+}
+#helpList small {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #59727e;
+  padding: 12px 12px 6px;
+}
+#helpList button {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+}
+#helpList button:hover {
+  background: #e9eff1;
+}
+#helpList button.selected {
+  background: #dceeea;
+  color: #0d5f58;
+  font-weight: 600;
+}
+#helpArticle {
+  min-height: 0;
+  overflow: auto;
+  padding: 27px 34px 36px;
+  user-select: text;
+  outline-offset: -2px;
+}
+#helpArticle > small {
+  font-size: 12px;
+  color: var(--dim);
+}
+#helpArticle h2 {
+  margin: 6px 0 20px;
+  font-size: 24px;
+  color: #112e3f;
+  line-height: 1.35;
+}
+#helpArticle h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 21px 0 7px;
+  padding: 0;
+}
+#helpArticle p {
+  font-size: 14px;
+  color: #425767;
+  margin: 0;
+  line-height: 1.84;
+  white-space: normal;
+}
+#helpArticle .error,
+#estimateResult.invalid {
+  color: #973e11;
+}
+.guideEquation sub {
+  font-size: 0.68em;
+  line-height: 0;
+}
+.guideEquation {
+  font-size: 20px;
+  line-height: 1.6;
+  font-family: 'Cambria Math', 'Cambria', 'Microsoft YaHei UI', sans-serif;
+  padding: 12px 17px;
+  margin-bottom: 14px;
+  background: #f0f5f7;
+  color: #153946;
+  overflow-wrap: anywhere;
+}
+#helpArticle .guideSetting {
+  margin-top: 20px;
+  padding: 11px 18px 12px;
+  border-left: 3px solid var(--key);
+  background: #f1f8f7;
+}
+#helpArticle .guideSetting h3 {
+  font-size: 13px;
+  color: var(--key);
+  margin-top: 0;
+}
+#helpArticle .guideSetting p {
+  font-size: 13px;
+  margin-top: 5px;
+}
+#helpArticle .guideLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+#helpArticle .guideLinks button {
+  font-size: 13px;
+  color: var(--key);
+  border-color: #c9dcd9;
+  white-space: normal;
+  text-align: left;
+}
+#helpArticle .estimateHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 19px;
+}
+#helpArticle .estimateHeader h3 {
+  margin: 0;
+}
+#helpArticle .estimateHeader + p {
+  font-size: 13px;
+  color: var(--dim);
+}
+.estimateFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+  margin-top: 16px;
+  align-items: end;
+}
+.estimateFields label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #455f6e;
+}
+.estimateFields input {
+  width: 100%;
+  padding: 6px 9px;
+  font-size: 15px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+#estimateResult {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: #e6f3f0;
+  color: #0e6259;
+  min-height: 46px;
+}
+#estimateResult strong {
+  font-size: 18px;
+}
+#estimateResult small {
+  display: block;
+  width: 100%;
+  color: var(--dim);
+}
+#estimateResult.invalid {
+  background: #fff1e5;
+}
+@media (max-height: 760px) {
+  #helpArticle {
+    padding: 17px 26px 24px;
+  }
+  #helpArticle h2 {
+    font-size: 21px;
+    margin: 4px 0 12px;
+  }
+  #helpArticle h3 {
+    margin-top: 15px;
+  }
+  .guideEquation {
+    font-size: 18px;
+    padding-block: 7px;
+    margin-bottom: 8px;
+  }
+  #helpArticle .estimateHeader {
+    margin-top: 9px;
+  }
+  .estimateFields {
+    margin-top: 8px;
+    gap: 7px 15px;
+  }
+}
