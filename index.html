@@ -4,7 +4,7 @@
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
 <nav><button id="wave">实验设计</button><button id="curve">数据分析</button></nav>
 <button id="open">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
-<button id="quant">定量分析</button><button id="circuits">等效电路</button><button id="more">工具</button>
+<button id="quant">定量分析</button><button id="circuits">等效电路</button><button id="cvSim">CV 模拟</button><button id="more">工具</button>
 <span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
 </header>
 <div id="strip"><strong>参比电极</strong><select id="kind">
@@ -62,6 +62,7 @@
 <form id="options">
 <div id="modes"></div>
 <button type="button" hidden id="toQuant">用于标定与定量…</button>
+<section id="cvModelTools" hidden><button type="button" id="cvReopen">编辑机理与拟合…</button><label>查看<select name="cvViewMain" id="cvViewMain"></select></label></section>
 <section id="circuitTools" hidden>
 <button type="button" id="editCircuit">编辑电路与拟合…</button>
 <label>显示内容<select id="circuitView"></select></label>
@@ -127,6 +128,62 @@
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
+<dialog id="cvBox" aria-label="CV 模拟与拟合">
+<div class="cvBar cvTop"><strong>CV 模拟与拟合</strong>
+<select id="cvData" aria-label="实验数据"></select>
+<button id="cvLoad">读取设置</button><button id="cvSave">保存设置</button><button id="cvLegacy">另存 SIM</button>
+<span class="spacer"></span><button id="cvExit" aria-label="离开模拟">×</button></div>
+<div id="cvSplit">
+<section id="cvLeft">
+<div class="cvBar" id="cvTabs"><button data-pane="model">反应与条件</button><button data-pane="fit">拟合参数</button><button data-pane="result">结果</button></div>
+<div id="cvEntry">
+<div id="cvModelPage">
+<div class="cvBar">
+<select id="cvSystem" aria-label="体系"><option value="diffusion">平面扩散</option><option value="surface">固定吸附层</option></select>
+<select id="cvPreset" aria-label="反应机理"></select>
+<button id="cvEdit">编辑反应式</button></div>
+<div id="cvCustom" hidden><textarea id="cvText" rows="4" spellcheck="false" aria-label="反应方程式"></textarea>
+<div class="cvBar"><p>每行一步，如 A+e=B 或 B+C=D。</p><span class="spacer"></span><button id="cvParse">更新物种与步骤</button></div></div>
+<div class="cvBar cvOver"><h3>反应动力学</h3><span class="spacer"></span>
+<label>电位标度<select id="cvScale" aria-label="电位标度"><option value="rhe">RHE</option><option value="raw">参比</option></select></label></div>
+<div id="cvKinetics"></div>
+<p id="cvKUnit"></p>
+<div class="cvBar cvOver"><h3>物种与初态</h3><span class="spacer"></span><button id="cvEquil">查看平衡浓度</button></div>
+<div id="cvSpecies"></div>
+<div class="cvChecks"><label><input type="checkbox" id="cvEq">先求平衡浓度</label><label><input type="checkbox" id="cvResolve">推算闭合回路中的相关参数</label></div>
+<div id="cvEqList" hidden></div>
+<h3>实验条件</h3>
+<div class="cvGrid" id="cvWave"></div>
+<div class="cvGrid" id="cvVars"></div>
+<div class="cvBar cvOptions"><select id="cvSign" aria-label="正电流方向"><option value="cathodic">还原为正</option><option value="anodic">氧化为正</option></select>
+<select id="cvGrid" aria-label="网格"><option value="fast">粗网格</option><option value="normal">标准网格</option><option value="fine">细网格</option></select>
+<label><input type="checkbox" id="cvDim">无量纲</label></div>
+<p id="cvRef"></p>
+</div>
+<div id="cvFitPage" hidden>
+<div class="cvBar"><h3>纳入拟合的点</h3><span class="spacer"></span><button id="cvSuggest">按两峰估计范围和 E°′</button></div>
+<div class="cvGrid" id="cvBounds"></div>
+<p id="cvFitInfo">完整扫描参与模拟。仅选区内的取样点参与误差计算。多条曲线共用反应参数。</p>
+<div class="cvBar cvOver"><h3>勾选要调整的量</h3><span class="spacer"></span><button id="cvFixAll">全部固定</button></div>
+<div id="cvParams"></div>
+<p>未勾选项保持固定。速率和浓度使用对数变化，初值必须大于零。留空使用内置上下限。</p>
+</div>
+<div id="cvResults" hidden></div>
+</div></section>
+<section id="cvRight">
+<div class="cvBar"><select id="cvView" aria-label="曲线视图"><option value="current">循环伏安图</option><option value="components">法拉第与充电电流</option><option value="surface">电极表面浓度</option><option value="profile">扩散层浓度分布</option><option value="potential">施加与界面电位</option><option value="residual">电流残差</option></select>
+<select id="cvFocus" hidden aria-label="查看扫描"></select>
+<span class="spacer"></span><button id="cvExcel">Excel</button><button id="cvPdf">PDF</button><button id="cvSvg">SVG</button></div>
+<div id="cvChart"><img alt="CV 数值结果" id="cvImage" hidden><p id="cvEmpty">还没有计算结果</p></div>
+<div id="cvTime" class="cvBar" hidden><button id="cvAnimate">播放</button><input type="range" id="cvSlide" min="0" max="120" value="60" aria-label="时刻"><output id="cvClock"></output></div>
+<div id="cvInfo"></div>
+</section>
+</div>
+<div id="cvFoot" class="cvBar">
+<div id="cvStatus" role="status"></div><span class="spacer"></span>
+<button id="cvCancel" hidden>停止</button><button id="cvCompute">计算</button><button id="cvFit">开始拟合</button>
+<button id="cvUse" class="primary">加入数据分析</button></div>
+</dialog>
 <dialog id="quantBox" aria-label="定量分析">
 <div class="qTop"><strong>定量分析</strong>
 <select id="qMethod" aria-label="定量方式"><option value="external">外标法</option><option value="addition">标准加入法</option><option value="volume">加标 · 体积校正</option><option value="report">多组分报告</option><option value="time">时间趋势</option><option value="xy">自定 X–Y</option></select>
@@ -198,4 +255,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="studio.js"></script></html>

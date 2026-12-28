@@ -2,7 +2,7 @@
 let livePending=false,liveIssue='',livePointCount=0,liveShown={points:-1,revision:-1}
 function freeze(on){
  playing=on
- for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','quant','circuits','ports','speed','demo'])$(id).inert=on
+ for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','quant','circuits','cvSim','ports','speed','demo'])$(id).inert=on
  for(const id of ['png','pdf','xlsx','vlt'])$(id).disabled=on
  $('snapshot').disabled=false
  text('snapshot',on?'标记当前时刻':'保存分析到历史记录')
@@ -131,7 +131,7 @@ function pinLive(){
  })
 }
 
-const modeName=m=>({raw:'原始曲线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',corrosion:'腐蚀分析',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
+const modeName=m=>({raw:'原始曲线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',corrosion:'腐蚀分析',cvmodel:'CV 模型',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
 function stampText(name){
  return name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
 }
@@ -150,6 +150,7 @@ async function restoreRecord(config=null){
  assignRecipe(ids,o.recipe)
  if(o.quant)quant.restore(o.quant)
  if(o.circuit)circuits.restore(o.circuit)
+ if(o.cvmodel)cvSim.restore(o.cvmodel)
  reflayout();mode(o.mode||'raw');drawFiles(all,ids,[],true)
  panel(false)
  text('live',state==='complete'?'已恢复记录':state==='bookmark'?'已恢复至标记点':'记录未完成 · 仅加载已保存点')

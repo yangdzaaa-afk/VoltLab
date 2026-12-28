@@ -1,0 +1,114 @@
+"""Check .sim interoperability in isolated memory and numerical CV benchmarks.
+
+No native CV simulation, device access, model verification or UI is run.
+"""
+import csv
+import sys
+import struct
+from pathlib import Path
+
+import numpy as np
+import pefile
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_ESP,UC_X86_REG_EAX
+from verify_archive import Archive
+from cv_chemistry import PRESETS,preset
+from cv_file import pack,unpack,SIZE,HEADER
+from cv_model import simulate
+
+
+class Record(Archive):
+    def __init__(self,exe):
+        super().__init__(exe)
+        a=pefile.PE(str(exe),fast_load=True).get_memory_mapped_image()
+        self.em.mem_map(0x7f7000,4096)
+        self.em.mem_write(0x7f7000,a[0x3f7000:0x3f8000])
+        self.em.mem_map(0xba4000,4096)
+        self.em.mem_write(0xba4270,bytes.fromhex('c3'))
+        self.em.mem_write(0x7f7570,bytes.fromhex('c20800'))
+        self.em.hook_add(UC_HOOK_CODE,self.transfer,None,0x7f7570,0x7f7570)
+        self.em.hook_add(UC_HOOK_CODE,self.length,None,0xba4270,0xba4270)
+
+    def transfer(self,em,addr,size,unused):
+        if not self.saving:
+            return self.copy(em,addr,size,unused)
+        ptr=em.reg_read(UC_X86_REG_ESP)
+        src,n=struct.unpack('<II',em.mem_read(ptr+4,8))
+        assert self.obj<=src<self.obj+0x200000-n and 0<=n<200
+        self.output.extend(em.mem_read(src,n))
+
+    def length(self,em,addr,size,unused):
+        p=em.reg_read(UC_X86_REG_ESP)
+        src=struct.unpack('<I',em.mem_read(p+4,4))[0]
+        assert src==self.bp-0x80654
+        em.reg_write(UC_X86_REG_EAX,bytes(em.mem_read(src,200)).index(0))
+
+    def compare(self,content):
+        self.reset()
+        self.saving=False
+        self.raw=content
+        self.trace=[]
+        self.pos=0
+        self.set(self.bp-0x430,self.obj)
+        self.start(0x7f7087,0x7f73ee)
+        assert len(self.raw)==self.pos
+        header=HEADER.unpack_from(content)
+        for off,n in zip([0x7c,0x74,0xb0,0xac,0xb8,0xbc,0xa8],header[:7]):
+            assert (self.read(off)&65535)==n
+        for off,x in zip([0x35c,0x360,0x364,0x368,0x334,0x338,0x33c,0x344,0x348,0x34c,0x350,0x354,0x358],header[7:]):
+            assert self.read(off,'f')==x
+        cfg=unpack(content)
+        for i,s in enumerate(cfg['species'],1):
+            np.testing.assert_allclose([self.read(base+i*4,'f') for base in [0x414,0x43c]],[s['c'],s['d']])
+        for i,s in enumerate(cfg['steps'],1):
+            np.testing.assert_allclose([self.read(base+i*4,'f') for base in [0x36c,0x3a4,0x3dc]],[s['k'],s['p'],s['alpha']])
+        text=bytes(self.em.mem_read(self.bp-0x424,len(content)-SIZE))
+        assert text==content[SIZE:]
+        self.saving=True
+        self.output=bytearray()
+        self.em.mem_write(self.bp-0x80654,text+b'\0')
+        self.set(self.bp-0x80668,self.obj)
+        self.start(0x7f7b04,0x7f7e76)
+        assert bytes(self.output)==content
+        return len(self.trace)
+
+
+def benchmark():
+    for system in ('diffusion','surface'):
+        for grid in ('fast','normal','fine'):
+            for rate in [.01,.1,1,10]:
+                o=preset('E',system)
+                o.update(grid=grid,equilibrium=True,rate=rate)
+                o['steps'][0]['k']=1.e4 if system=='diffusion' else 1.e7
+                q=simulate(o)
+                value=float(max(q['i'])/q['factor'])
+                target=.4463 if system=='diffusion' else .25
+                error=abs(value/target-1)
+                balance=max(abs(q['profiles'].sum(axis=2).flatten()/q['initial'].sum()-1))
+                assert error<dict(fast=.002,normal=.0006,fine=.00015)[grid],error
+                assert balance<1.e-7,balance
+                yield [system,grid,rate,value,target,error,balance]
+
+
+def main(exe,path):
+    ref=Record(exe)
+    count=0
+    for key in PRESETS:
+        for system in ('diffusion','surface'):
+            if system=='surface' and key=='EC₂':
+                continue
+            o=preset(key,system)
+            o.update(ru=57.,cdl=1.5,dimensionless=bool(count%3),step=.004)
+            n=ref.compare(pack(o))
+            count+=1
+    print(count,'constructed .sim records,',n,'read fields each. 21.02 numerical read/write exact')
+    values=list(benchmark())
+    with path.open('w',newline='',encoding='utf-8-sig') as f:
+        out=csv.writer(f)
+        out.writerow(['system','grid','V/sec','computed','reference','relative error','max conservation error'])
+        out.writerows(values)
+    print(len(values),'benchmarks against ideal limits. Largest relative error',max(v[5] for v in values))
+
+
+if __name__=='__main__':
+    main(Path(sys.argv[1]),Path(sys.argv[2]))

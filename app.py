@@ -24,6 +24,7 @@ import sessions
 import eis_studio
 import quant_studio
 import corrosion
+import cv_studio
 from macro_import import parse_macro
 from thresholds import check_limit,differences
 from datagrid import choose,columns,delimited,literal,page,table_of
@@ -78,6 +79,8 @@ def book(result,items,o):
         for i,p in enumerate(o['recipe'],1):
             steps.append([i,NAMES[p['op']],json.dumps(p,ensure_ascii=False)])
 
+    if hasattr(rows,'cv'):
+        cv_studio.spreadsheet(wb,rows)
     if hasattr(rows,'corrosion'):
         corrosion.spreadsheet(wb,rows)
     if hasattr(rows,'entries'):
@@ -145,6 +148,8 @@ def prepare(items,o,preview=False):
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
+    if o.get('mode')=='cvmodel':
+        return cv_studio.calculate(items,o)
     if o.get('mode')=='corrosion':
         return corrosion.calculate(items,o)
     if o.get('mode')=='report':
@@ -172,6 +177,8 @@ def prepare(items,o,preview=False):
 
 def frame(result,o,bounds=None):
     geom={}
+    if hasattr(result[1],'cv'):
+        geom['cvmodel']=result[1].summary
     if hasattr(result[1],'corrosion'):
         geom['corrosion']=result[1].corrosion
     if hasattr(result[1],'entries'):
@@ -193,6 +200,7 @@ class Api:
         self._session=None
         self._imported_macro=None
         self._eis=eis_studio.Workspace()
+        self._cv=cv_studio.Workspace()
         self._chart=None
         self._watch=None
 
@@ -217,6 +225,8 @@ class Api:
     def _dispatch(self,cmd,p):
         if cmd.startswith('quant'):
             return quant_studio.dispatch(cmd,p,self,frame,save_as)
+        if cmd.startswith('cv'):
+            return self._cv.call(cmd,p,self,frame,save_as,book)
         if cmd.startswith('eis'):
             return self._eis.call(cmd,p,self,frame,save_as)
         if cmd=='point':
@@ -451,6 +461,7 @@ class Api:
             return [self._list(),errors]
         if cmd=='clear':
             self._eis.stop()
+            self._cv.stop()
             self._watch=None
             self._chart=None
             self._examples=None
@@ -521,6 +532,10 @@ def check_renderers():
     corr=prepare([('test',('E',xx,cy,None))],dict(mode='corrosion',corrStyle='fit'))
     if not frame(corr,{})[-1]['corrosion'][0]['icorr']:
         raise RuntimeError('Corrosion fit')
+    model=cv_studio.preset('E')
+    cv=cv_studio.evaluate(dict(settings=model),[])
+    if not frame(cv_studio.graph(cv,dict(view='profile'),.1),{})[0]:
+        raise RuntimeError('CV model')
     sheet=quant_studio.compute(dict(method='addition',rule='chi21',
                              rows=[dict(x=i,y=i+2) for i in range(4)]))
     if abs(sheet[1].stats['value']-2)>1e-5 or not frame(sheet,{})[0]:
@@ -547,5 +562,6 @@ if __name__=='__main__':
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     api._eis.stop()
+    api._cv.stop()
     if api._session:
         api._session.close()

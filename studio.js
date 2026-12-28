@@ -46,6 +46,7 @@ function display([img,notes,names,last,labels,geometry]){
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if(geometry.cvmodel)return cvSim.render(geometry.cvmodel)
  if(geometry.corrosion)return corrosion.render(geometry.corrosion,names,colors)
  if(geometry.report)return quant.render(geometry.report)
  if(geometry.circuits?.length)return circuits.render(geometry)
