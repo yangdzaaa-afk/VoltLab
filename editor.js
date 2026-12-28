@@ -27,7 +27,7 @@ function commitRecipe(changed){
  schedule(0)
 }
 function undoRecipe(reverse=false){
- if(!recipe||playing)return
+ if(!recipe)return
  const source=reverse?recipe.redo:recipe.undo,target=reverse?recipe.undo:recipe.redo
  if(!source.length)return
  target.push(recipe.steps);recipe.steps=source.pop()
@@ -168,7 +168,7 @@ function setupEditor(){
  bind('redoStep',()=>undoRecipe(true))
  $('transformOptions').oninput=configureTransform
  document.addEventListener('keydown',e=>{
-  if(view!=='curve'||!e.ctrlKey||playing||$('box').open||e.target.matches('input,textarea,select'))return
+  if(view!=='curve'||!e.ctrlKey||$('box').open||e.target.matches('input,textarea,select'))return
   if(['z','y'].includes(e.key.toLowerCase())){e.preventDefault();undoRecipe(e.key.toLowerCase()==='y'||e.shiftKey)}
  })
 }

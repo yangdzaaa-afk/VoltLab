@@ -1,0 +1,208 @@
+'use strict'
+let livePending=false,liveIssue='',livePointCount=0,liveShown={points:-1,revision:-1}
+function freeze(on){
+ playing=on
+ for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
+ for(const id of ['png','pdf','xlsx','vlt'])$(id).disabled=on
+ $('snapshot').disabled=false
+ text('snapshot',on?'标记当前时刻':'保存分析到历史记录')
+ $('limit').disabled=on;$('finish').hidden=!on
+ $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
+ livePending=false;liveIssue=''
+ if(!on){
+  clearTimeout(timer)
+  $('limit').value=100;text('pct','100%')
+ }
+}
+function configureLive(delay){
+ const id=++revision
+ clearTimeout(timer)
+ livePending=true
+ liveIssue=''
+ $('snapshot').disabled=true
+ timer=setTimeout(async()=>{
+  if(!playing||id!==revision)return
+  try{
+   const p=payload()
+   const state=await api('configureLive',p)
+   if(!playing||id!==revision)return
+   liveShown={points:-1,revision:-1}
+   if(state.shift!=null)text('shift',p.o.basis==='raw'?'RHE = E参比 '+signed(+state.shift)+' V':'数据已是 RHE')
+   $('snapshot').disabled=false
+   status('分析条件已更新 · 原始记录继续写入')
+  }catch(e){
+   if(id===revision&&playing){
+    liveIssue=e.message
+    issue(e);text('measureNote',e.message)
+    text('readout','输入尚未生效，保留上次有效图形')
+   }
+  }finally{if(id===revision)livePending=false}
+ },delay)
+}
+async function poll(token){
+ liveShown={points:-1,revision:-1}
+ try{
+  while(playing&&token===serial){
+   const id=revision
+   const info=await api('poll',liveShown)
+   if(!playing||token!==serial)return
+   if(info.error)throw Error(info.error)
+   if(id===revision&&!livePending&&!liveIssue&&$('selection').hidden){
+    if(info.frame)display(info.frame)
+    if(info.waiting){
+     clearMetrics()
+     text('readout','显示原始数据，等待满足分析条件')
+     text('notes',info.waiting)
+     if(info.raw){
+      axes=info.raw.at(-1)
+      image(info.raw[0]);text('plotName','原始数据')
+     }
+    }
+    liveShown={points:info.points,revision:info.revision}
+   }
+   livePointCount=info.points
+   const pct=Math.floor(info.points/info.total*100)
+   $('limit').value=Math.max(1,pct);text('pct',pct+'%')
+   text('source',(paused?'已暂停':'文件回放')+' · '+info.points.toLocaleString()+' 点')
+   text('live','已存 '+info.points.toLocaleString()+' / '+info.total.toLocaleString()+' 点 · '+info.saved+' 次修改或标记')
+   if(info.state!=='running'){
+    freeze(false);schedule(0)
+    text('live','回放已存档 · 未连接仪器')
+    status('已保存原始点和分析变更，可在历史记录中按时间查看')
+    return
+   }
+   await new Promise(r=>setTimeout(r,135))
+  }
+ }catch(e){
+  if(token===serial){
+   await api('end',null).catch(()=>{})
+   freeze(false);schedule(0);issue(e);text('live','回放异常，检查历史记录')
+  }
+ }
+}
+async function play(){
+ if(playing){
+  await api('pause',!paused);paused=!paused
+  text('play',paused?'▶　继续':'Ⅱ　暂停')
+  return
+ }
+ const p=payload()
+ if(!p.ids.length||view!=='curve')throw Error('请先选择曲线')
+ await stop()
+ $('play').disabled=true
+ try{
+  const name=await api('begin',{...p,seconds:+$('speed').value})
+  clearTimeout(timer);revision++
+  paused=false;livePointCount=0;freeze(true)
+  status('按文件点数等比例回放 · '+name)
+  text('hint','可在回放中修改分析或标记时刻。原始数据独立保存。')
+  $('plot').removeAttribute('src');text('notes','');text('readout','')
+  clearMetrics()
+  poll(++serial)
+ }finally{$('play').disabled=false}
+}
+async function finishReplay(){
+ ++serial
+ clearTimeout(timer)
+ const info=await api('end').finally(()=>freeze(false))
+ if(info.error)throw Error(info.error)
+ if(info.state==='complete'){schedule(0);return}
+ await restoreRecord(info.record)
+ text('live','已结束 · 保留 '+info.points.toLocaleString()+' 个已保存点')
+ status('当前显示中止时的数据，原文件仍在左侧列表')
+}
+function pinLive(){
+ const field=el('input','')
+ field.id='pinName';field.maxLength=240;field.placeholder='例如 还原峰出现'
+ const resume=!paused
+ return guard(async()=>{
+  if(resume)await play()
+  if(!playing)return
+  const save=btn('保存标记',async()=>{
+   await api('pin',{note:field.value.trim()})
+   $('box').close()
+   status('已标记当前数据和分析条件，可从历史记录恢复')
+  })
+  save.className='primary'
+  dialog('标记当前时刻',[el('p','回放暂停，保留当前位置和当前分析设置。关闭后恢复原来的播放状态。'),line('说明',field),save])
+  field.onkeydown=e=>{if(e.key==='Enter')save.click()}
+  field.focus()
+  $('box').addEventListener('close',()=>{if(resume&&playing&&paused)guard(play)},{once:true})
+ })
+}
+
+const modeName=m=>({raw:'原始曲线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
+function stampText(name){
+ return name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
+}
+async function restoreRecord(config=null){
+ await stop()
+ const data=await api(config?'restore':'importRecord',config)
+ if(!data)return
+ const [[all,ids],o,state]=data
+ if($('box').open)$('box').close()
+ if(view!=='curve')switchView('curve')
+ linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
+ $('options').reset();$('styleForm').reset()
+ formSet($('options'),o);formSet($('styleForm'),o.paper||{})
+ if(o.ref)for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
+ $('area').value=o.area??''
+ assignRecipe(ids,o.recipe)
+ reflayout();mode(o.mode||'raw');drawFiles(all,ids,[],true)
+ panel(false)
+ text('live',state==='complete'?'已恢复记录':state==='bookmark'?'已恢复至标记点':'记录未完成 · 仅加载已保存点')
+}
+async function timelineView(item){
+ const table=el('div','');table.className='recordEvents'
+ const changes=await api('timeline',item.file)
+ for(const change of changes){
+  const row=el('div','')
+  const detail=el('div','')
+  detail.append(el('strong',change.note||(!change.seq?'开始记录':'调整分析')+' · '+modeName(change.mode)),
+                el('small',change.stamp.slice(11,19)+'　'+change.points.toLocaleString()+' 点　'+change.steps+' 个处理步骤'))
+  const params={file:item.file,revision:change.seq}
+  row.append(detail)
+  if(change.available)row.append(btn('回到此时',()=>restoreRecord({...params,cut:true})))
+  row.append(btn('应用到整条记录',()=>restoreRecord(params)))
+  table.append(row)
+ }
+ const box=el('div','');box.id='eventPane'
+ box.append(el('p',item.first+'　'+stampText(item.file)),table,btn('返回历史记录',historyList))
+ dialog('标记和分析变更',[box])
+}
+async function historyList(){
+ const list=await api('recordings')
+ const outer=el('div',''),search=el('input',''),records=el('div','')
+ outer.id='recordPane';records.className='historyList'
+ search.type='search';search.placeholder='按日期、文件、方案或方法查找';search.id='historyQuery'
+ for(const item of list){
+  const name=item.file
+  if(item.state==='unavailable'){records.append(el('p',name+' · 无法读取记录'));continue}
+  const stamp=stampText(name)
+  const label=[item.sample,item.plan,item.first,item.count>1?item.count+' 条':''].filter(Boolean).join(' · ')
+  const row=el('div','')
+  const button=btn('',()=>restoreRecord(name))
+  const state=item.state==='complete'?'':' · 未完成'
+  const source=item.source==='analysis'?'分析':item.source==='replay'?'回放':'记录'
+  const desc=[stamp,source+state,item.technique,modeName(item.mode)].filter(Boolean).join('　')
+  button.className='record';button.append(el('strong',label),el('small',desc));row.append(button)
+  if(item.changes){
+   const more=btn(item.marks?'标记 '+item.marks+' · 变更 '+(item.changes-item.marks):'查看 '+item.changes+' 次变更',()=>timelineView(item))
+   more.className='eventLink';row.append(more)
+  }
+  records.append(row)
+ }
+ const note=el('p','')
+ const update=()=>{
+  let visible=0
+  for(const row of records.children){
+   row.hidden=!row.textContent.toLowerCase().includes(search.value.trim().toLowerCase())
+   if(!row.hidden)visible++
+  }
+  note.textContent=!list.length?'还没有记录。保存分析或回放文件后可在此查看。':visible?'':'找不到符合条件的记录'
+  note.hidden=!note.textContent
+ }
+ search.oninput=update;update()
+ outer.append(search,records,note,btn('打开其他位置的 VLT 记录',()=>restoreRecord()))
+ dialog('历史记录',[outer])
+}

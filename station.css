@@ -311,3 +311,16 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 .mismatch:not(:empty){background:#fff6e7;color:#774816;padding:10px 14px;border-left:3px solid #c69740;max-height:200px;overflow:auto}
 .macroList td:nth-child(5){max-width:165px;overflow:hidden;text-overflow:ellipsis}
 .macroList td:nth-child(4){max-width:138px}
+
+#box:has(#recordPane,#eventPane){width:min(700px,90vw)}
+.historyList,.recordEvents{max-height:56vh;overflow:auto;margin-top:12px;padding-right:8px}
+.historyList>div,.recordEvents>div{display:flex;gap:8px;align-items:center}
+#historyQuery{width:100%}
+#body .historyList .record{min-width:0;flex:1;background:#f8fafb}
+#body .historyList .record:hover{border-color:var(--key);background:#f1f8f7}
+#body .eventLink{min-width:130px}
+.recordEvents>div{padding:10px 0;border-bottom:1px solid var(--line)}
+.recordEvents>div>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.recordEvents small{display:block;margin-top:3px}
+#export>.foot{grid-template-columns:repeat(4,1fr)}
+#export>.foot button{font-size:12px;padding:6px 5px}

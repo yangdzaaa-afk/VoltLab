@@ -36,7 +36,7 @@ function display([img,notes,names,last,labels,geometry]){
   text('measureNote',geometry.warning||(geometry.fit?'等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。':scan?peakHelp:'阴影为选定区间，端点线性插值。'))
   text('plotName',geometry.fit?'扫速关系':scan?'两点基线 · 第 '+$('segment').value+' 段 / '+geometry.segments:'区间统计')
   $('measureNote').classList.toggle('pending',!!geometry.warning)
-  $('play').disabled=!playing&&!!geometry.warning
+  $('play').disabled=false
  }
  const colors=geometry.colors||[]
  const colorAt=i=>geometry.fit||$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
@@ -76,94 +76,8 @@ function display([img,notes,names,last,labels,geometry]){
   $('readout').append(el('b',fmt(v)+' '+unit))
  })
 }
-function freeze(on){
- playing=on
- for(const id of ['strip','windowBar','recipeBar','editSignal','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
- for(const id of ['png','pdf','xlsx','snapshot'])$(id).disabled=on
- $('limit').disabled=on;$('finish').hidden=!on
- $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
-}
-async function poll(token){
- let seen=-1
- try{
-  while(playing&&token===serial){
-   const info=await api('poll',seen)
-   if(!playing||token!==serial)return
-   if(info.error)throw Error(info.error)
-   if(info.frame)display(info.frame)
-   if(info.waiting){
-    clearMetrics();text('readout','')
-    text('notes','等待更多数据 · '+info.waiting)
-    $('plot').removeAttribute('src')
-   }
-   seen=info.points
-   const pct=Math.floor(seen/info.total*100)
-   $('limit').value=pct;text('pct',pct+'%')
-   text('source',(paused?'已暂停':'文件回放')+' · '+seen.toLocaleString()+' 点')
-   text('live','回放记录已写入 '+seen.toLocaleString()+' / '+info.total.toLocaleString()+' 点')
-   if(info.state!=='running'){
-    freeze(false);text('source','回放完成');schedule(0)
-    text('live','回放已存档 · 未连接仪器')
-    status('已保存全部点和分析条件，可在历史记录中重新打开')
-    return
-   }
-   await new Promise(r=>setTimeout(r,115))
-  }
- }catch(e){
-  if(token===serial){
-   await api('end',null).catch(()=>{})
-   freeze(false);schedule(0);issue(e);text('live','回放异常，检查历史记录')
-  }
- }
-}
-async function play(){
- if(playing){
-  await api('pause',!paused);paused=!paused
-  text('play',paused?'▶　继续':'Ⅱ　暂停')
-  return
- }
- const p=payload()
- if(!p.ids.length||view!=='curve')throw Error('请先选择曲线')
- await stop()
- $('play').disabled=true
- try{
-  const name=await api('begin',{...p,seconds:+$('speed').value})
-  clearTimeout(timer);revision++
-  paused=false;freeze(true)
-  status('文件回放 · 按点数等比例推进 · '+name)
-  text('hint','回放按文件顺序逐块写入。在历史记录中可打开已保存的部分。')
-  $('plot').removeAttribute('src');text('notes','');text('readout','')
-  clearMetrics()
-  poll(++serial)
- }finally{$('play').disabled=false}
-}
 function formSet(form,data){
  for(const node of form.elements)if(node.name&&Object.hasOwn(data,node.name))node.value=data[node.name]
-}
-async function historyList(){
- const list=await api('recordings')
- const nodes=[el('p',list.length?'打开记录将恢复所选曲线、参比条件和图形设置。':'还没有记录。在数据分析中保存一次分析，或回放文件。')]
- for(const item of list){
-  const name=item.file
-  if(item.state==='unavailable'){nodes.push(el('p',name+' · 无法读取记录'));continue}
-  const stamp=name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
-  const label=[item.plan,item.first,item.count+' 条',item.source==='analysis'?'分析':'回放',item.state!=='complete'?'未完成':''].filter(Boolean).join(' · ')
-  const button=btn('',async()=>{
-   await stop()
-   const [[all,ids],o,state]=await api('restore',name)
-   $('box').close()
-   if(view!=='curve')switchView('curve')
-   linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
-   $('options').reset();formSet($('options'),o);formSet($('styleForm'),o.paper)
-   for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
-   $('area').value=o.area??''
-   assignRecipe(ids,o.recipe);reflayout();mode(o.mode);drawFiles(all,ids,[],true)
-   panel(false)
-   text('live',state==='complete'?'已恢复 · '+stamp:'历史回放 · 不完整记录')
-  })
-  button.className='record';button.append(el('strong',label),el('small',stamp));nodes.push(button)
- }
- dialog('历史记录',nodes)
 }
 function panel(show){
  $('styleForm').hidden=!show;$('analysisBody').hidden=show
@@ -178,7 +92,7 @@ function inspectPoints(){
  function hide(){dot.hidden=true;seq++}
  box.onmouseleave=hide
  box.onmousemove=async e=>{
-  if(!$('selection').hidden||pending||playing||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
+  if(!$('selection').hidden||pending||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
   const {width:w,height:h,left,top}=box.getBoundingClientRect()
   const scale=Math.min(w/$('plot').naturalWidth,h/$('plot').naturalHeight)
   const W=scale*$('plot').naturalWidth,H=scale*$('plot').naturalHeight
@@ -190,7 +104,7 @@ function inspectPoints(){
   pending=true
   try{
    const pt=await api('point',{x,y,w:du*W,h:dv*H})
-   if(token!==seq||r!==revision||playing)return
+   if(token!==seq||r!==revision)return
    if(!pt)return hide()
    dot.hidden=false
    dot.style.left=x0+pt[5]*du*W+'px';dot.style.top=y0-pt[6]*dv*H+'px'
@@ -224,6 +138,7 @@ function setupStudio(){
  bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
  bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开')})
  bind('snapshot',async()=>{
+  if(playing)return pinLive()
   $('snapshot').disabled=true
   try{
    await api('snapshot',payload())
@@ -231,10 +146,8 @@ function setupStudio(){
   }finally{$('snapshot').disabled=false}
  })
  bind('archive',historyList);bind('play',play)
- bind('finish',async()=>{
-  serial++
-  try{await api('end',null)}finally{freeze(false);$('limit').value=100;text('pct','100%');schedule(0);text('live','已结束 · 返回源文件')}
- })
+ bind('finish',finishReplay)
+ bind('vlt',async()=>status(await api('exportRecord',payload())))
  bind('demo',async()=>{
   await stop()
   const [all,ids]=await api('examples')
@@ -258,7 +171,7 @@ function setupInterval(){
  })
  $('fromX').oninput=$('toX').oninput=refresh
  box.addEventListener('pointerdown',e=>{
-  if(e.button!==0||playing||view!=='curve'||$('mode').value!=='window'||!axes||axes.fit||!$('plot').hasAttribute('src'))return
+  if(e.button!==0||view!=='curve'||$('mode').value!=='window'||!axes||axes.fit||!$('plot').hasAttribute('src'))return
   const {width:w,height:h,left,top}=box.getBoundingClientRect()
   const img=$('plot')
   if(!img.naturalWidth)return

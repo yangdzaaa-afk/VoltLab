@@ -1,4 +1,5 @@
 from pathlib import Path
+from copy import deepcopy
 import base64
 import io
 import numpy as np
@@ -30,14 +31,21 @@ ROOT=Path(__file__).resolve().parent
 lock=threading.Lock()
 
 
-def save_as(name,content):
+def select_destination(name):
     paths=webview.windows[0].create_file_dialog(webview.FileDialog.SAVE,save_filename=name)
     if not paths:
-        return '已取消'
+        return None
     path=Path(paths if isinstance(paths,str) else paths[0])
     ext=Path(name).suffix
     if path.suffix.lower()!=ext:
         path=Path(str(path)+ext)
+    return path
+
+
+def save_as(name,content):
+    path=select_destination(name)
+    if path is None:
+        return '已取消'
     with path.open('xb') as fp:
         fp.write(content)
     return '已保存到 '+str(path)
@@ -112,6 +120,11 @@ def portion(items,percent):
         n=max(2,len(x)*percent//100)
         out.append((name,(k,x[:n],y[:n],None if f is None else f[:n])))
     return out
+
+
+def raw_view(o):
+    return dict(o,mode='raw',recipe=[],cycle='',scan='',r='',limit=100,
+                paper={k:v for k,v in o.get('paper',{}).items() if k in ('unit','layout','theme')})
 
 
 def prepare(items,o,preview=False):
@@ -237,29 +250,73 @@ class Api:
                 except Exception:
                     records.append(dict(file=path.name,state='unavailable'))
             return records
+        if cmd=='exportRecord':
+            if int(p['o'].get('limit') or 100)!=100:
+                raise ValueError('请先回到 100% 再导出')
+            items=[self._items[i] for i in p['ids']]
+            prepare(items,p['o'])
+            path=select_destination('VoltLab.vlt')
+            if path is None:
+                return '已取消'
+            if path.exists():
+                raise FileExistsError
+            run=sessions.Session(items,p['o'],1,folder=path.parent,destination=path)
+            run.save_analysis()
+            return '已保存到 '+str(path)
         if cmd=='snapshot':
             if int(p['o'].get('limit') or 100)!=100:
                 raise ValueError('请先回到 100% 再保存分析')
             items=[self._items[i] for i in p['ids']]
             prepare(items,p['o'])
             return sessions.Session(items,p['o'],1).save_analysis()
-        if cmd=='restore':
-            path=sessions.home()/Path(p).name
-            if path.suffix!='.vlt' or not path.is_file():
-                raise ValueError('找不到回放记录')
-            items,o,state=sessions.load(path)
+        if cmd in ('restore','timeline','importRecord'):
+            if cmd=='importRecord':
+                selected=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,file_types=('VoltLab 记录 (*.vlt)',))
+                if not selected:
+                    return
+                path=Path(selected[0])
+                options={}
+            else:
+                options=p if isinstance(p,dict) else {'file':p}
+                path=sessions.home()/Path(options['file']).name
+            if path.suffix.lower()!='.vlt' or not path.is_file():
+                raise ValueError('找不到实验记录')
+            if cmd=='timeline':
+                return sessions.timeline(path)
+            items,o,state=sessions.load(path,options.get('revision'),options.get('cut',False))
+            if state!='complete':
+                try:
+                    prepare(items,deepcopy(o),preview=True)
+                except (ValueError,ArithmeticError):
+                    o=raw_view(o)
             return self._add(items),o,state
         if cmd=='begin':
             if self._session and self._session.thread.is_alive():
                 raise ValueError('已有回放')
             items=[self._items[i] for i in p['ids']]
-            o=p['o']
+            o=deepcopy(p['o'])
             o['limit']=100
-            result=prepare(items,o)
+            result=prepare(items,o,preview=True)
             self._bounds=get_bounds(result,o.get("paper"))
             self._session=sessions.Session(items,o,float(p['seconds']))
             self._session.start()
             return self._session.path.name
+        if cmd in ('configureLive','pin'):
+            run=self._session
+            if not run:
+                raise ValueError('没有正在进行的回放')
+            if cmd=='pin':
+                note=str(p.get('note','')).strip()
+                return run.change(run.settings,note or '数据标记')
+            # Validate against the full source before changing the replay.
+            # Only the committed prefix is drawn by poll.
+            o=deepcopy(p['o'])
+            o['limit']=100
+            result=prepare(run.items,o,preview=True)
+            bounds=get_bounds(result,o.get('paper'))
+            seq=run.change(o)
+            self._bounds=bounds
+            return dict(revision=seq,shift=o.get('shift'))
         if cmd in ('poll','pause','end'):
             run=self._session
             if not run:
@@ -273,13 +330,21 @@ class Api:
             if cmd=='end':
                 run.close()
             items,info=run.snapshot()
-            if items and info['points']!=p:
-                o=run.settings
+            info['record']=run.path.name
+            known=p if isinstance(p,dict) else dict(points=p,revision=0)
+            changed=info['points']!=known.get('points') or info['revision']!=known.get('revision')
+            if items and changed and cmd=='poll':
+                o=deepcopy(run.settings)
                 try:
-                    show_partial=o.get('mode')=='window' and o.get('relationship','curve')=='curve'
-                    info['frame']=frame(prepare(items,o,preview=show_partial),o,self._bounds)
-                except (ValueError,ArithmeticError) as e:
+                    result=prepare(items,o,preview=True)
+                    info['frame']=frame(result,o,self._bounds)
+                    self._chart=(result[1],info['frame'][-1])
+                except (ValueError,ArithmeticError,IndexError,np.linalg.LinAlgError) as e:
                     info['waiting']=str(e)
+                    base=raw_view(o)
+                    fallback=prepare(items,base)
+                    info['raw']=frame(fallback,base)
+                    self._chart=(fallback[1],info['raw'][-1])
             return info
         if cmd=='checkRecipe':
             items=[self._items[i] for i in p['ids']]

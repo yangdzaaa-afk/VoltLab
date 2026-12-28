@@ -126,9 +126,10 @@ function payload(){
  return {ids,o}
 }
 function schedule(ms=220){
+ if(playing)return configureLive(ms)
  clearTimeout(timer)
  const r=++revision
- for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=true
+ for(const id of ['xlsx','png','pdf','snapshot','vlt'])$(id).disabled=true
  $('plot').removeAttribute('src');$('empty').hidden=false
  text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
  clearMetrics()
@@ -172,7 +173,7 @@ function schedule(ms=220){
     display(result)
     text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+(axes.fit?p.ids.length+' 组数据':names.length+' 条曲线'))
 
-    for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=+p.o.limit<100||!!axes.warning
+    for(const id of ['xlsx','png','pdf','snapshot','vlt'])$(id).disabled=+p.o.limit<100||!!axes.warning
     if(axes.warning){status(axes.warning);return}
     status(labels.join('　/　')+'　　'+names.map((n,i)=>(i+1)+' · '+n).join('　'))
    }
