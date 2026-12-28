@@ -1,0 +1,43 @@
+#box:has(#inputPane) {
+  width: min(494px, 95vw);
+}
+#inputPane {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+#inputPane .line {
+  grid-template-columns: 88px minmax(0, 1fr);
+  margin: 0;
+}
+#inputPane p {
+  margin: 0;
+  color: var(--dim);
+  line-height: 1.65;
+}
+#inputPane > button {
+  justify-self: end;
+}
+#inputPane .streamReference {
+  color: var(--key);
+}
+.streamSummary {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  background: var(--sub);
+  border-left: 3px solid var(--key);
+  overflow-wrap: anywhere;
+}
+.streamSummary span,
+.streamActions span {
+  color: var(--dim);
+  font-size: 13px;
+}
+.streamActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}

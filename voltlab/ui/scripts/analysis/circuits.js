@@ -745,7 +745,7 @@ const circuits = (() => {
     $('eisBox').close()
   }
   async function open() {
-    if (playing) throw Error('回放中可切换阻抗视图，结束后可编辑电路和重新拟合')
+    if (playing) throw Error('记录中可切换阻抗视图，结束后可编辑电路和重新拟合')
     if (!loaded) {
       catalog = await api('eisCatalog')
       loaded = true

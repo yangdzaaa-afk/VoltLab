@@ -252,7 +252,7 @@ function signalEditor(initial = 'smooth') {
   menu.onchange()
   journal.append(el('h2', '处理顺序'))
   if (!recipe.steps.length)
-    journal.append(el('p', '尚未添加步骤。处理将随回放更新，保存分析时一同归档。'))
+    journal.append(el('p', '尚未添加步骤。处理结果随数据更新，保存分析时一同归档。'))
   recipe.steps.forEach((step, i) => {
     const r = el('div', '')
     r.append(el('span', i + 1 + '　' + operationSummary(step)))

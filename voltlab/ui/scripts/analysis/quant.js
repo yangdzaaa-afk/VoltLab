@@ -687,7 +687,7 @@ const quant = (() => {
     panel(false)
   }
   async function open(take = false) {
-    if (playing) throw Error('结束回放后可编辑报告，已应用的窗口会随回放刷新')
+    if (playing) throw Error('结束记录后可编辑报告，已应用的窗口会随数据刷新')
     if (watching) await stop()
     source = payload()
     const yes = take && source.o.mode !== 'report'

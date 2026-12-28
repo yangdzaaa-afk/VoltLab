@@ -30,6 +30,17 @@ function freeze(on) {
   text('snapshot', on ? '标记当前时刻' : '保存分析到历史记录')
   $('limit').disabled = on
   $('finish').hidden = !on
+  $('speed').hidden = on && signalInput.active
+  text('finish', on && signalInput.active ? '结束接收' : '结束回放')
+  if (on) {
+    $('play').disabled = false
+    $('live').title = ''
+    $('snapshot').disabled = signalInput.active
+    if (signalInput.active) {
+      $('limit').value = 1
+      text('pct', '0%')
+    }
+  }
   $('play').textContent = on ? 'Ⅱ　暂停' : '▶　回放'
   livePending = false
   liveIssue = ''
@@ -75,6 +86,7 @@ async function poll(token) {
       const id = revision
       const info = await api('poll', liveShown)
       if (!playing || token !== serial) return
+      if (info.capture && info.state !== 'running') return signalInput.finish(info)
       if (info.error) throw Error(info.error)
       if (
         id === revision &&
@@ -102,17 +114,20 @@ async function poll(token) {
       const pct = Math.floor((info.points / info.total) * 100)
       $('limit').value = Math.max(1, pct)
       text('pct', pct + '%')
-      text('source', (paused ? '已暂停' : '文件回放') + ' · ' + info.points.toLocaleString() + ' 点')
-      text(
-        'live',
-        '已存 ' +
-          info.points.toLocaleString() +
-          ' / ' +
-          info.total.toLocaleString() +
-          ' 点 · ' +
-          info.saved +
-          ' 次修改或标记',
-      )
+      if (info.capture) signalInput.progress(info)
+      else {
+        text('source', (paused ? '已暂停' : '文件回放') + ' · ' + info.points.toLocaleString() + ' 点')
+        text(
+          'live',
+          '已存 ' +
+            info.points.toLocaleString() +
+            ' / ' +
+            info.total.toLocaleString() +
+            ' 点 · ' +
+            info.saved +
+            ' 次修改或标记',
+        )
+      }
       if (info.state !== 'running') {
         if (batches.active) return await batches.finish()
         freeze(false)
@@ -130,7 +145,12 @@ async function poll(token) {
         issue(e)
         return
       }
-      await api('end', null).catch(() => {})
+      const stopped = await api('end', null).catch(() => null)
+      if (signalInput.active) {
+        signalInput.finish(stopped)
+        issue(e)
+        return
+      }
       freeze(false)
       schedule(0)
       issue(e)
@@ -162,8 +182,16 @@ function startPlayback(name) {
   paused = false
   livePointCount = 0
   freeze(true)
-  status('按文件点数等比例回放 · ' + name)
-  text('hint', '可在回放中修改分析或标记时刻。原始数据独立保存。')
+  if (signalInput.active) {
+    status('离线分块接收 · 完整采样点自动保存')
+    text('hint', '接收时可调整分析和标记时刻。暂停只影响文件读取。')
+    text('source', '等待首批完整采样点')
+    text('empty', '等待首批完整采样点…')
+    text('live', '离线接收 · 未连接仪器')
+  } else {
+    status('按文件点数等比例回放 · ' + name)
+    text('hint', '可在回放中修改分析或标记时刻。原始数据独立保存。')
+  }
   $('plot').removeAttribute('src')
   text('notes', '')
   text('readout', '')
@@ -175,6 +203,7 @@ async function finishReplay() {
 
   ++serial
   clearTimeout(timer)
+  if (signalInput.active) return signalInput.finish(await api('end'))
   const info = await api('end').finally(() => freeze(false))
   if (info.error) throw Error(info.error)
   if (info.state === 'complete') {
@@ -194,14 +223,35 @@ function pinLive() {
   return guard(async () => {
     if (resume) await play()
     if (!playing) return
+    const token = serial
+    let left = false
+    const leave = () => {
+      if (left || $('box').open) return
+      left = true
+      $('box').removeEventListener('close', leave)
+      if (resume && playing && token === serial && paused) return guard(play)
+    }
     const save = btn('保存标记', async () => {
-      await api('pin', { note: field.value.trim() })
-      $('box').close()
-      status('已标记当前数据和分析条件，可从历史记录恢复')
+      save.disabled = true
+      try {
+        await api('pin', { note: field.value.trim() })
+        if (!field.isConnected) return
+        $('box').close()
+        // WebView2 may defer a dialog's close event when the window is hidden.
+        await leave()
+        status('已标记当前数据和分析条件，可从历史记录恢复')
+      } finally {
+        save.disabled = false
+      }
     })
     save.className = 'primary'
     dialog('标记当前时刻', [
-      el('p', '回放暂停，保留当前位置和当前分析设置。关闭后恢复原来的播放状态。'),
+      el(
+        'p',
+        signalInput.active
+          ? '读取暂停。保存当前已存点的位置和分析设置。'
+          : '回放暂停，保留当前位置和当前分析设置。关闭后恢复原来的播放状态。',
+      ),
       line('说明', field),
       save,
     ])
@@ -209,13 +259,7 @@ function pinLive() {
       if (e.key === 'Enter') save.click()
     }
     field.focus()
-    $('box').addEventListener(
-      'close',
-      () => {
-        if (resume && playing && paused) guard(play)
-      },
-      { once: true },
-    )
+    $('box').addEventListener('close', leave)
   })
 }
 
@@ -332,7 +376,9 @@ async function historyList() {
     const row = el('div', '')
     const button = btn('', () => restoreRecord(name))
     const state = item.state === 'complete' ? '' : ' · 未完成'
-    const source = { analysis: '分析', replay: '回放', monitor: '目录监测' }[item.source] || '记录'
+    const source =
+      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收' }[item.source] ||
+      '记录'
     const desc = [stamp, source + state, item.technique, modeName(item.mode)].filter(Boolean).join('　')
     button.className = 'record'
     button.append(el('strong', label), el('small', desc))

@@ -551,7 +551,7 @@ const cvSim = (() => {
     text('hint', '拟合参数按原始参比保存，曲线显示 RHE。Excel 含剖面、参数与残差。')
   }
   async function open() {
-    if (playing) throw Error('回放结束后可编辑模拟机理')
+    if (playing) throw Error('记录结束后可编辑模拟机理')
     if (working) throw Error('正在停止上一轮，请稍后打开')
     const options = checked().filter(
       (i) => files[i][1] === 'E' && (!files[i][4] || ['CV', 'LSV', 'TAFEL'].includes(files[i][4])),

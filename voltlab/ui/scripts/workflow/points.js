@@ -82,7 +82,7 @@ function pointBench(panel, journal, menu, args, apply) {
     trace.replaceChildren()
     part.replaceChildren()
     if (field('note')) field('note').maxLength = 240
-    if (playing) return error('请在完整数据上修改采样点。结束回放后再试。')
+    if (playing) return error('请先结束当前记录，再修改采样点。')
     render(1)
   }
   function error(message) {

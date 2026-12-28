@@ -378,7 +378,7 @@ function autoResults(metrics, names, colors) {
   text('plotName', waves ? '波位与波高' : '自动寻峰')
   text(
     'readout',
-    (partial ? '回放暂算 · ' : '') +
+    (signalInput.active ? '接收中暂算 · ' : partial ? '回放暂算 · ' : '') +
       names.length +
       ' 条曲线　' +
       metrics.length +

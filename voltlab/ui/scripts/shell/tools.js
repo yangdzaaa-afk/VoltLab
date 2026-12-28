@@ -141,6 +141,7 @@ function tools() {
     btn('批量转换 BIN…', convertBin),
     btn('恢复中断的实验…', recoveryDialog),
     btn('查看原厂设置…', inspectPreferences),
+    btn('离线分块接收…', signalInput.open),
     btn('离线接收核对…', receiveTests),
     btn('USB 端口检查', ports),
     el('p', '期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),

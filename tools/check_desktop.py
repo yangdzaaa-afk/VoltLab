@@ -57,7 +57,8 @@ def exercise(window, inbox):
     if evaluate("JSON.stringify(axes.metrics)") != peaks:
         raise RuntimeError("恢复后的寻峰结果不一致")
     check_folder_workflow(inbox, evaluate, until, click, loaded)
-    return "模拟 CV → 六个峰与标注 → 保存、重开 → 监测新 BIN → 自动存档 → 转文本、回读，检查通过"
+    check_stream(inbox, evaluate, until, click, loaded)
+    return "模拟 CV、寻峰与标注、保存重开、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -103,6 +104,57 @@ def check_folder_workflow(inbox, evaluate, until, click, loaded):
             raise RuntimeError("原始数据与转换表不一致")
 
 
+def check_stream(inbox, evaluate, until, click, loaded):
+    """Exercise an actual growing file. No suffix exists until a bookmark is saved."""
+    from voltlab.acquisition.examples import pulse_demo
+    from voltlab.acquisition.framing import HEADER, MAGIC, pack
+    from voltlab.workflow import sessions
+
+    evaluate("$('box').close(); true")
+    click("#clear")
+    until("files.length === 0 && !$('box').open", "准备离线接收")
+    data = pulse_demo()
+    head = len(MAGIC) + HEADER.size + HEADER.unpack_from(data, len(MAGIC))[0]
+    # 24 blocks, 13 bytes per block, 4 bytes per sample. Leave an incomplete header.
+    at = head + 24 * len(pack(bytes(13))) + 3
+    filename = inbox / "信号.vlrx"
+    filename.write_bytes(data[:at])
+    click("#more")
+    evaluate(
+        "[...$('body').querySelectorAll('button')].find(b=>b.textContent.includes('分块接收')).click(); true"
+    )
+    until("$('inputBegin') && !$('inputBegin').disabled", "接收入口")
+    evaluate("$('inputSource').value='file'; $('inputSource').onchange(); true")
+    until("$('inputPane')?.textContent.includes('信号.vlrx') && !$('inputBegin').disabled", "探查通道")
+    evaluate(
+        "$('inputChannel').value='2'; $('inputChannel').onchange(); $('inputSpeed').value='follow'; true"
+    )
+    click("#inputBegin")
+    until(loaded + " && playing && livePointCount===78 && checked().join()==='2'", "分块首帧")
+    click("#snapshot")
+    until("paused && $('pinName')", "暂停并标记")
+    evaluate("$('pinName').value='反向电流'; $('body').querySelector('.primary').click(); true")
+    until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "标记写入")
+    with filename.open("ab") as fp:
+        fp.write(data[at:])
+    until(loaded + " && !playing && files.length===3 && files.every(r=>r[2]===240)", "追加并收齐")
+    if filename.read_bytes() != data or evaluate("checked().join()") != "2":
+        raise RuntimeError("输入文件或显示通道发生变化")
+    (saved,) = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "capture"]
+    changes = sessions.timeline(saved)
+    if changes[0]["points"] != 78 or changes[0]["note"] != "反向电流":
+        raise RuntimeError("标记内容或采样位置不符")
+    click("#archive")
+    until("$('recordPane')?.querySelector('.eventLink')", "接收历史")
+    click("#recordPane .eventLink")
+    until("$('eventPane')?.textContent.includes('反向电流')", "读取接收标记")
+    click("#eventPane .recordEvents button")
+    until(
+        loaded + " && files.length===6 && files.slice(3).every(r=>r[2]===78) && checked().join()==='5'",
+        "按标记重开三路信号",
+    )
+
+
 def main():
     if sys.platform != "win32":
         raise SystemExit("此命令需要 Windows 和 Edge WebView2")
@@ -119,6 +171,7 @@ def main():
         patch.object(sessions, "home", return_value=Path(temp)),
         patch.object(files, "example_files", return_value=[]),
         patch.object(dialogs, "folder", return_value=Path(temp) / "inbox"),
+        patch.object(dialogs, "open_file", return_value=Path(temp) / "inbox" / "信号.vlrx"),
         patch.object(dialogs, "open_files", return_value=[Path(temp) / "inbox" / "样品.bin"]),
     ):
         inbox = Path(temp) / "inbox"
@@ -144,7 +197,7 @@ def main():
             api._cv.stop()
             if api._session:
                 api._session.close()
-        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 2:
+        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 3:
             raise SystemExit("桌面自检没有完成")
         print(outcome[0])
 
