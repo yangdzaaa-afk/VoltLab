@@ -139,7 +139,8 @@ def exercise(host, api, inbox):
     check_folder_workflow(inbox, evaluate, until, click, loaded)
     check_stream(inbox, evaluate, until, click, loaded)
     check_instrument(evaluate, until, click, loaded)
-    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载模拟采集和中止通过"
+    check_resistor(evaluate, until, click, loaded)
+    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -241,6 +242,7 @@ def check_stream(inbox, evaluate, until, click, loaded):
 def check_instrument(evaluate, until, click, loaded):
     from voltlab.workflow import sessions
 
+    click("#wave")
     evaluate("method('ocp'); true")
     click("#benchStart")
     until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
@@ -277,6 +279,77 @@ def check_instrument(evaluate, until, click, loaded):
     assert sessions.timeline(file)[0]["note"] == "空载采集标记"
 
 
+def check_resistor(evaluate, until, click, loaded):
+    click("#wave")
+    evaluate("method('cv'); $('area').value='0.196'; $('ph').value='14'; true")
+    until(loaded + " && $('benchStart').getBoundingClientRect().height > 20", "可见的内置电阻入口")
+    click("#benchStart")
+    until(
+        "$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled && $('benchSpot').hidden", "检查设置"
+    )
+    click("#benchIsolated")
+    evaluate("""
+        $('benchMethod').value='SCV'
+        $('benchMethod').onchange()
+        true
+    """)
+    until(
+        "$('benchRate').disabled && !$('benchIsolated').checked && $('benchBegin').disabled",
+        "切换检查后重置",
+    )
+    evaluate("""
+        $('benchMethod').value='CV'
+        $('benchMethod').onchange()
+        $('benchWidth').value='20'
+        $('benchRate').value='10'
+        $('benchRate').onchange()
+        true
+    """)
+    click("#benchIsolated")
+    until("$('benchPlan').textContent.includes('60 点') && !$('benchBegin').disabled", "CV 内置电阻")
+    click("#benchBegin")
+    until(
+        loaded
+        + " && playing && signalInput.internal && livePointCount>=4 && $('resistorStats').textContent.includes('拟合电阻')",
+        "绘图和电阻拟合",
+    )
+    until(
+        "!playing && "
+        + loaded
+        + " && files.at(-1)[2]===60 && files.at(-1)[3]===10 && axes.bench?.n===60",
+        "收齐及恢复扫速",
+    )
+    until(
+        "!$('resistorStatus').hidden && !$('kind').offsetWidth && $('connect').hidden && !$('options').elements.basis.offsetWidth && !payload().o.area",
+        "隔离参比和面积",
+    )
+    click("#wave")
+    until(
+        loaded
+        + " && $('kind').offsetWidth && $('area').value==='0.196' && $('ph').value==='14' && $('resistorStatus').hidden",
+        "保留样品条件",
+    )
+
+
+def simulated_resistor(port, *, confirmed, interval, points, trace, ready, received, cancel, internal):
+    from voltlab.acquisition import dummy
+
+    assert (port, confirmed, interval, points) == ("COM8", True, 0.1, 60)
+    plan = dummy.resolve(internal, interval, points)
+    spec = plan.channel(dict(zero=0, gain=1))
+    trace.update(firmware=dict(version="22.02"), exit_sequence="pending")
+    ready(spec)
+    for i, e in enumerate(dummy.coordinates(plan, spec)):
+        if cancel():
+            break
+        code = round((32768 + e * 32768) * spec.divider)
+        received(code.to_bytes(spec.size, "little"), 0.15 + i * 0.1)
+        time.sleep(0.035)
+    trace.update(
+        series={"state": "cancelled" if cancel() else "complete"}, closed=True, exit_sequence="sent"
+    )
+
+
 def simulated_usb(port, *, confirmed, interval, points, trace, ready, received, cancel):
     from voltlab.acquisition.decoders.adc import Channel, single
 
@@ -298,7 +371,7 @@ def main():
         raise SystemExit("此命令需要 Windows 和 Edge WebView2")
     import webview
 
-    from voltlab.acquisition import ocpt_run
+    from voltlab.acquisition import dummy, ocpt_run
     from voltlab.desktop import dialogs
     from voltlab.desktop.controllers import capture, files, planning
     from voltlab.desktop.windows import Windows
@@ -323,6 +396,7 @@ def main():
             capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}
         ),
         patch.object(ocpt_run, "acquire", side_effect=simulated_usb),
+        patch.object(dummy, "acquire", side_effect=simulated_resistor),
         patch.object(planning, "candidates", return_value=["COM8"]),
         patch.object(planning, "port_report", return_value="模拟串口"),
         patch.object(planning, "probe", side_effect=dummy_probe),
@@ -352,7 +426,7 @@ def main():
             webview.start(run, gui="edgechromium", private_mode=True)
         finally:
             host.shutdown()
-        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 4:
+        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 5:
             raise SystemExit("桌面自检没有完成")
         print(outcome[0])
 

@@ -8,6 +8,7 @@ import numpy as np
 from voltlab.analysis.core import number
 from voltlab.analysis.points import moved, nearest
 from voltlab.analysis.processing import derive, integer, required, slices
+from voltlab.data.bench import internal
 from voltlab.data.units import display_gain, scale_current
 from voltlab.reporting.paper import chart
 
@@ -77,7 +78,7 @@ class Segment:
             self.display_x = np.arange(1, len(self.x) + 1, dtype=float)
             self.raw_y = np.hypot(self.x, self.y)
         self.xlabel = (
-            "Potential (V vs. RHE)"
+            ("Applied potential (V)" if internal(items[0][0]) else "Potential (V vs. RHE)")
             if k in ("E", "ZE")
             else "Point"
             if k in ("index", "Z")

@@ -45,14 +45,52 @@
   border-top: 1px solid var(--line);
 }
 
-#benchStart {
-  margin-top: 12px;
-  color: var(--key);
-  border-color: var(--key);
+.planView #next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#next #benchStart {
+  grid-column: 1 / -1;
   width: 100%;
+  height: 36px;
+  font-weight: 600;
+}
+.planView #next > button {
+  margin: 0;
+  min-width: 0;
+}
+body:not(.planView) #benchStart,
+#strip.resistor > :not(#resistorStatus, .spacer, #shift),
+#resistorStatus[hidden] {
+  display: none;
+}
+#resistorStatus {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2vw, 36px);
+  font-variant-numeric: tabular-nums;
+}
+#resistorStatus b {
+  color: var(--key);
+}
+#resistorStats:not(:empty) {
+  border-left: 1px solid var(--line);
+  padding-left: 20px;
+  font-weight: 600;
+  cursor: help;
+}
+#strip.resistor #shift {
+  font-weight: 400;
+  color: var(--dim);
+}
+@media (max-width: 1080px) {
+  #resistorStatus, #strip.resistor #shift {
+    font-size: 12px;
+  }
 }
 #box:has(#benchPane) {
-  width: min(470px, 95vw);
+  width: min(510px, 95vw);
 }
 #benchPane {
   display: grid;
@@ -66,7 +104,31 @@
 }
 #benchPane .line {
   margin: 0;
-  grid-template-columns: 105px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+.benchSettings, .benchLink {
+  display: grid;
+  gap: 10px;
+}
+.benchLink {
+  grid-template-columns: 3fr 2fr;
+}
+.benchLink select {
+  min-width: 0;
+}
+#benchIssue:empty {
+  display: none;
+}
+#benchPane #benchIssue {
+  color: #a13523;
+}
+#benchPlan {
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+#benchPane .benchHead button {
+  color: var(--key);
+  font-size: 12px;
 }
 .benchHead, .benchVerify, .benchActions {
   display: flex;
@@ -105,9 +167,7 @@
 .benchActions {
   padding-top: 12px;
   border-top: 1px solid var(--line);
-}
-.benchActions button:first-child {
-  margin-right: auto;
+  justify-content: flex-end;
 }
 header #ports.isReading em {
   background: #62ddba;

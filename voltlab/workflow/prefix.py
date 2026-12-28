@@ -26,6 +26,7 @@ def visible_name(name, count, *, bookmark=False):
         if info.get("格式") == "VoltLab USB":
             info.pop("退出序列", None)
             info.pop("端口关闭", None)
+            info.pop("启动检查", None)
         if "溢出标志" in title.source:
             info["溢出点数"] = int(np.count_nonzero(title.source["溢出标志"]))
         info.update(接收状态="标记时刻" if bookmark else "已读片段", 有效点数=count)

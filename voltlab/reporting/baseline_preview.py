@@ -4,6 +4,7 @@ import base64
 
 from voltlab.analysis.core import number
 from voltlab.analysis.processing import compute_baseline, derive, integer, slices
+from voltlab.data.bench import internal
 from voltlab.data.units import display_gain, scale_current
 from voltlab.reporting.paper import chart
 
@@ -31,7 +32,11 @@ def preview(items, options, request):
     shift = number(options, "shift") if kind in ("E", "ZE") else 0.0
     z = x + shift
     xlabel = (
-        "Potential (V vs. RHE)" if kind in ("E", "ZE") else "Point" if kind == "index" else "Time (s)"
+        ("Applied potential (V)" if internal(items[0][0]) else "Potential (V vs. RHE)")
+        if kind in ("E", "ZE")
+        else "Point"
+        if kind == "index"
+        else "Time (s)"
     )
     ylabel = {
         "E": "Current (A)",

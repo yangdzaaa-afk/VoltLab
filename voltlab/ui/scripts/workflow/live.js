@@ -68,7 +68,8 @@ function configureLive(delay) {
       const state = await api('configureLive', p)
       if (!playing || id !== revision) return
       liveShown = { points: -1, revision: -1 }
-      if (state.shift != null)
+      if (signalInput.internal) text('shift', '内置电阻 · 不换算 RHE')
+      else if (state.shift != null)
         text('shift', p.o.basis === 'raw' ? 'RHE = E参比 ' + signed(+state.shift) + ' V' : '数据已是 RHE')
       $('snapshot').disabled = false
       status('分析条件已更新 · 原始记录继续写入')
@@ -190,6 +191,10 @@ function startPlayback(name) {
   if (signalInput.active) {
     status(signalInput.device ? 'USB 采集 · 电极夹保持断开' : '离线分块接收 · 完整采样点自动保存')
     text('hint', signalInput.device ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。' : '接收时可调整分析和标记时刻。暂停只影响文件读取。')
+    if (signalInput.internal) {
+      status('内置电阻检查 · 电极夹保持断开')
+      text('hint', '测试按设定电位显示，原码与到达时间逐点保存。')
+    }
     text('source', '等待首批完整采样点')
     text('empty', '等待首批完整采样点…')
     text('live', signalInput.device ? '正在核对固件与标定' : '离线接收 · 未连接仪器')
@@ -233,7 +238,7 @@ async function finishReplay() {
 function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
-      const mark = await api('pin', { note: '空载采集标记' })
+      const mark = await api('pin', { note: signalInput.internal ? '内置电阻检查标记' : '空载采集标记' })
       status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
     })
   }
@@ -314,8 +319,10 @@ function presentRecord(all, ids, o) {
   formSet($('options'), o)
   formSet($('styleForm'), o.paper || {})
   if (!o.currentSign && +o.r) $('options').elements.currentSign.value = 'anodic'
-  if (o.ref) for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = o.ref[k] ?? ''
-  $('area').value = o.area ?? ''
+  if (all[ids[0]]?.[5] !== 'internal') {
+    if (o.ref) for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = o.ref[k] ?? ''
+    $('area').value = o.area ?? ''
+  }
   assignRecipe(ids, o.recipe)
   if (o.quant) quant.restore(o.quant)
   if (o.circuit) circuits.restore(o.circuit)
@@ -338,7 +345,7 @@ async function restoreRecord(config = null) {
     pane.append(el('p', data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'))
     if (data.warning) pane.append(el('p', data.warning))
     pane.append(btn('返回历史记录', historyList))
-    dialog('单点空载记录', [pane])
+    dialog('USB 单点读数', [pane])
     return
   }
   const [[all, ids], o, state] = data
@@ -410,7 +417,7 @@ async function historyList() {
     const button = btn('', () => restoreRecord(name))
     const state = item.state === 'complete' ? '' : ' · 未完成'
     const source =
-      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: 'USB 空载' }[item.source] ||
+      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: '工作站检查' }[item.source] ||
       '记录'
     const desc = [stamp, source + state, item.technique, modeName(item.mode)].filter(Boolean).join('　')
     button.className = 'record'

@@ -74,6 +74,11 @@
     <p id="projectHint"></p>
   </section>
   <div id="strip">
+    <div id="resistorStatus" hidden>
+      <b>内置 1 kΩ 电阻</b>
+      <span id="resistorPlan"></span>
+      <span id="resistorStats"></span>
+    </div>
     <strong>参比电极</strong
     ><select id="kind">
       <option value="ags">Ag/AgCl · 饱和 KCl</option>
@@ -133,7 +138,6 @@
           </select>
         </div>
         <div id="inputs"></div>
-        <button id="benchStart" type="button" hidden>USB 空载采集…</button>
       </form>
       <div class="foot" id="planActions">
         <button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter">
@@ -700,14 +704,14 @@
       </div>
       <div id="hint"></div>
       <div id="next">
-        <h2>查看实验数据</h2>
-        <button id="bring" class="primary">导入 BIN / TXT / CSV</button>
-        <button id="demo">试用三组 CV 示例</button>
+        <button id="benchStart" type="button" class="primary" hidden>USB 空载采集…</button>
+        <button id="bring" title="导入 BIN、TXT、CSV、TMP 等文件">导入数据…</button>
+        <button id="demo" title="试用三组 CV 示例">查看 CV 示例</button>
       </div>
     </aside>
   </main>
   <footer>
-    <span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span>
+    <span id="status">就绪</span><span class="spacer"></span><span id="live">未开始采集</span>
     <button id="helpOpen" title="查看当前操作的帮助与公式">帮助 <kbd>F1</kbd></button>
   </footer>
   <dialog id="helpWindow" aria-labelledby="helpLabel">

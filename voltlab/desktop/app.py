@@ -81,6 +81,7 @@ class Api:
     def _list(self, items=None):
         return [
             (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
+            + (("internal",) if (getattr(name, "metadata", None) or {}).get("内置电阻") is True else ())
             for name, d in (self._items if items is None else items)
         ]
 

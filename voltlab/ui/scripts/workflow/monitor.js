@@ -255,7 +255,7 @@ const folderMonitor = (() => {
     $('watchLog').hidden = true
     text('watch', '监测 BIN 目录')
     desk.decorate($('watch'))
-    text('live', '仪器采集未接通')
+    text('live', '未开始采集')
   }
   return { show, poll, end, toggle: () => (watching ? end() : options()) }
 })()

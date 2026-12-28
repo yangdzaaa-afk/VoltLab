@@ -25,6 +25,8 @@ def waveform(row):
 
 def frame(result, o, bounds=None):
     geom = dict(currentRule=o.get("currentRule", ""), checks=getattr(result, "checks", []))
+    if hasattr(result, "bench"):
+        geom["bench"] = result.bench
     if hasattr(result[1], "cv"):
         geom["cvmodel"] = result[1].summary
     if hasattr(result[1], "special"):

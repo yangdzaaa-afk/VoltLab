@@ -45,7 +45,24 @@ function renderChecks(checks = []) {
   box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
+function showResistorStats(s) {
+  if (!s || !internalSelection()) return
+  const plan = s.rate ? s.width + ' mV · ' + s.rate + ' mV/s' : s.start + ' mV · ' + +(s.step * 1000).toFixed(3) + ' ms'
+  text('resistorPlan', s.traces > 1 ? s.traces + ' 组检查' : s.method + '　' + plan)
+  const value = $('resistorStats')
+  value.title = ''
+  if (s.resistance != null) {
+    value.textContent = '拟合电阻 ' + s.resistance.toFixed(1) + ' Ω　截距 ' + s.intercept.toFixed(3) + ' µA'
+    value.title = '按当前可见的 ' + s.n + ' 个原始点拟合 I = G × E + b，电阻取 1/G。含仪器响应与扫描滞后，仅用于检查。'
+  } else if (s.mean != null) {
+    value.textContent = '平均电流 ' + s.mean.toFixed(3) + ' µA' + (s.sigma == null ? '' : '　标准差 ' + s.sigma.toFixed(3) + ' µA')
+    value.title = '按当前可见的 ' + s.n + ' 个原始点计算平均值和样本标准差。'
+  } else {
+    value.textContent = s.target || ''
+  }
+}
 function display([img, notes, names, last, labels, geometry]) {
+  showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
   plotNav.shown(geometry, labels)
   text('currentRule', geometry.currentRule || '')

@@ -9,6 +9,7 @@ from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
+from voltlab.data import bench
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -49,7 +50,8 @@ class Prepared(tuple):
 def prepare(items, o, preview=False):
     if not items:
         raise ValueError("请选择曲线")
-    if items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
+    resistor = bench.guard(items, o)
+    if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
         o["shift"] = str(reference(o["ref"])) if o["basis"] == "raw" else "0"
     plan = o.get("conditionsFrom")
     events = [(name, check_limit(name, d, plan), differences(name, plan)) for name, d in items]
@@ -63,7 +65,20 @@ def prepare(items, o, preview=False):
             checks.append(str(name) + "  ·  条件差异 · " + " · ".join(diff))
         if event:
             checks.append("离线试算 · " + str(name) + "  ·  " + event["text"])
-    return Prepared(analyze(items, o, preview), checks)
+    result = analyze(items, o, preview)
+    if resistor:
+        labels, rows, notes = result
+        labels = tuple(
+            label.replace("Potential (V, raw ref)", "Applied potential (V)").replace(
+                "Potential (V vs. RHE)", "Applied potential (V)"
+            )
+            for label in labels
+        )
+        result = labels, rows, notes
+    report = Prepared(result, checks)
+    if resistor:
+        report.bench = bench.statistics(items)
+    return report
 
 
 def analyze(items, o, preview):

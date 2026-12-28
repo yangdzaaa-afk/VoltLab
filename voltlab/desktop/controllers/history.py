@@ -65,9 +65,12 @@ def restore(api, cmd, p):
         path, options.get("revision"), options.get("cut", False), single_input=True
     )
     if len(items) == 1 and len(items[0][1][1]) == 1:
-        name, (_, times, volts, _) = items[0]
+        name, (kind, x, y, _) = items[0]
         meta = name.metadata or {}
-        cols = [["采样时间 / s", float(times[0])], ["空载输入 / V", float(volts[0])]]
+        cols = [
+            ["设定电位 / V" if kind == "E" else "采样时间 / s", float(x[0])],
+            ["空载输入 / V" if kind == "V" else "电流 / A", float(y[0])],
+        ]
         cols.extend([key, float(values[0])] for key, values in name.source.items())
         return dict(
             single=cols,

@@ -188,14 +188,14 @@ const signalInput = (() => {
   }
 
   async function present(reply, last, device = false) {
-    active = { last, offset: reply.offset, device, record: reply.record }
+    active = { last, offset: reply.offset, device, record: reply.record, internal: reply.options.capture?.origin === 'internal' }
     $('box').close()
     try {
       presentRecord(reply.files, reply.ids, reply.options)
       startPlayback(reply.record)
       text(
         'shift',
-        reply.options.shift == null
+        active.internal ? '内置电阻 · 不换算 RHE' : reply.options.shift == null
           ? '当前数据不换算电位'
           : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
       )
@@ -211,7 +211,7 @@ const signalInput = (() => {
     const s = info.capture
     const count = info.points.toLocaleString()
     const action = active.device
-      ? s.waiting || 'USB 空载采集'
+      ? s.waiting || (active.internal ? '内置电阻' : 'USB 空载采集')
       : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
     text('source', action + ' · ' + s.method + ' · ' + count + ' 点')
     text(
@@ -238,7 +238,7 @@ const signalInput = (() => {
 
   function finish(info) {
     if (!active) return
-    const { last, offset, device } = active
+    const { last, offset, device, internal } = active
     active = null
     freeze(false)
     const library = info?.library
@@ -265,8 +265,9 @@ const signalInput = (() => {
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
-    $('live').title = problem || (device ? '空载读数已写入历史记录' : '离线接收记录已保存到历史')
-    const saved = device ? '空载检查已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
+    const label = internal ? '内置电阻检查' : '空载检查'
+    $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
+    const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
     status(problem || (data ? saved : empty), !!problem)
   }
@@ -274,6 +275,9 @@ const signalInput = (() => {
   return {
     open,
     present,
+    get internal() {
+      return !!active?.internal
+    },
     get record() {
       return active?.record
     },

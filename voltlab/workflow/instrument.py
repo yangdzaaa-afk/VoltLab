@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition import ocpt_run
+from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
 from voltlab.workflow.sessions import Recorder, describe_items
@@ -18,7 +18,17 @@ class InstrumentStream(Stream):
     """Own the device on the recording thread. Never wait for the GUI or chart."""
 
     def __init__(
-        self, *, port, confirmed, interval, points, settings, folder=None, driver=None, remote=False
+        self,
+        *,
+        port,
+        confirmed,
+        interval,
+        points,
+        settings,
+        folder=None,
+        driver=None,
+        remote=False,
+        internal=None,
     ):
         if (
             confirmed is not True
@@ -26,16 +36,26 @@ class InstrumentStream(Stream):
             or not (port.startswith("COM") and port[3:].isascii() and port[3:].isdigit())
         ):
             raise ValueError("请核实仪器空闲、端口正确且电极夹已断开")
-        timing = ocpt_run.plan(interval, points)
+        self.internal = None if internal is None else dict(internal)
+        self.check = dummy.resolve(self.internal, interval, points) if self.internal is not None else None
+        if self.check:
+            interval, points = self.check.interval, self.check.count
+        timing = self.check.timing if self.check else ocpt_run.plan(interval, points)
+        self.method = self.check.method if self.check else "OCPT"
+        self.kind = "V" if not self.check else "t" if self.method == "i-t" else "E"
+        self.axis = None
+        self.charge = 0.0
+        self.overflows = 0
         self.port = port
         self.interval = interval
-        self.driver = driver or ocpt_run.acquire
+        self.driver = driver or (dummy.acquire if self.check else ocpt_run.acquire)
         self.trace = {}
         self.recorder = None
         self.spec = None
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
-        self.title = "OCPT · 空载检查 " + self.created[11:19].replace(":", "-")
-        self.matrix = np.empty((points, 5), dtype=float)
+        label = "内置电阻" if self.check else "空载检查"
+        self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
+        self.matrix = np.empty((points, 7), dtype=float)
         self.count = 0
         self.raw_key = f"原码字节 1–{timing.mode} / LE"
         self.info = {
@@ -51,11 +71,33 @@ class InstrumentStream(Stream):
             "坐标来源": "按原厂结束时的点号 × 间隔。另存主机收到时间。",
             "电位说明": "空载输入，非样品电位。RHE 换算仅供显示检查。",
         }
+        if self.check:
+            self.info.update(
+                {
+                    "方法": self.method,
+                    "内置电阻": True,
+                    "检查设置": self.internal,
+                    "来源": "CHI660E · 内置 1 kΩ 电阻 · 电极夹断开",
+                    "电位说明": "内置电阻测试，不代表电解池。不做 RHE 或面积换算。",
+                    "坐标来源": "按原厂采集顺序计算，另存 USB 收到时间。",
+                    "电流方向": "氧化为正",
+                    "灵敏度 / (A/V)": self.check.sensitivity,
+                    "起始电位 / mV": self.check.mv,
+                }
+            )
+            if self.kind == "E":
+                self.info.update(
+                    {
+                        "扫描范围 / mV": f"±{self.check.width}",
+                        "扫速 / (mV/s)": self.check.rate,
+                        "初始方向": "正向" if self.check.up else "负向",
+                    }
+                )
         src = SimpleNamespace(
             items=self._items("等待连接"),
-            method="OCPT",
+            method=self.method,
             planned=points,
-            origin="isolated",
+            origin="internal" if self.check else "isolated",
             sample_bytes=timing.mode,
             path=None,
         )
@@ -65,23 +107,32 @@ class InstrumentStream(Stream):
 
     def _items(self, state):
         name = TraceName(self.title)
-        name.technique = "OCPT"
-        name.scan = None
+        name.technique = self.method
+        name.scan = self.check.rate if self.kind == "E" else None
         name.metadata = dict(self.info, 接收状态=state, 有效点数=self.count)
         a = self.matrix[: self.count].T.view()
         a.flags.writeable = False
         name.source = {self.raw_key: a[2], ARRIVAL: a[3], "ADC 校正电压 / V": a[4]}
-        return [(name, ("V", a[0], a[1], None))]
+        if self.check:
+            name.metadata["溢出点数"] = self.overflows
+            name.source["溢出标志"] = a[6]
+            if self.method in ("CV", "LSV", "i-t"):
+                name.source["接收累积电量 / C"] = a[5]
+        return [(name, (self.kind, a[0], a[1], None))]
 
     def _ready(self, spec):
         if (
             self.spec is not None
-            or spec.method != "OCPT"
+            or spec.method != self.method
             or spec.length != self.total
             or spec.interval != single(self.interval)
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")
+        if self.check:
+            if spec != self.check.channel(dict(zero=spec.adc_zero, gain=spec.adc_gain)):
+                raise ValueError("通道与内置电阻测试条件不符")
+            self.axis = dummy.coordinates(self.check, spec)
         self.spec = spec
         self.info.update(
             {
@@ -112,13 +163,17 @@ class InstrumentStream(Stream):
             or (i and elapsed < self.matrix[i - 1, 3])
         ):
             raise ValueError("采样点号或接收时间异常")
-        p = self.spec.sample(raw, i, 0)
+        p = self.spec.sample(raw, i, self.charge)
+        self.charge = p.charge or 0.0
+        self.overflows += bool(p.overflow)
         self.matrix[i] = (
-            single((i + 1) * self.spec.interval),
+            next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval),
             p.value,
             int.from_bytes(raw, "little"),
             elapsed,
             p.adc,
+            self.charge,
+            int(bool(p.overflow)),
         )
         self.count += 1
         self._save("采集中")
@@ -148,6 +203,7 @@ class InstrumentStream(Stream):
                     ready=self._ready,
                     received=self._sample,
                     cancel=self.stop.is_set,
+                    **(dict(internal=self.internal) if self.check else {}),
                 )
             except Exception as exc:
                 problem = str(exc) or type(exc).__name__
@@ -162,6 +218,8 @@ class InstrumentStream(Stream):
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
+            if self.check and self.trace.get("connection_check"):
+                self.info["启动检查"] = self.trace["connection_check"]
             if problem:
                 self.info["恢复提示"] = problem
             with self.lock:

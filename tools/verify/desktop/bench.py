@@ -15,11 +15,11 @@ from voltlab.acquisition.station import configured
 from voltlab.workflow import sessions
 
 
-def exercise(api, port, stop, with_spot):
+def exercise(api, port, stop, with_spot, internal=None):
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
-    evaluate("method('ocp'); true")
+    evaluate("method('cv'); true" if internal else "method('ocp'); true")
     click("#benchStart")
     until("$('benchTarget')?.value==='remote' && $('benchPort')", "实验电脑入口")
     if evaluate("$('benchPort').value") != port:
@@ -30,20 +30,45 @@ def exercise(api, port, stop, with_spot):
         until("$('benchValue')?.textContent.includes('端口已关闭')", "单次空载读数")
         if evaluate("$('benchIsolated').checked"):
             raise ValueError("单次读数后没有清除确认状态")
-    evaluate("""
-        $('benchDuration').value='6'
-        $('benchInterval').value='0.05'
-        $('benchInterval').onchange()
-        true
-    """)
+    if internal:
+        if with_spot or internal not in ("CV", "i-t"):
+            raise ValueError("此验收只适用于 CV 或 i-t")
+        click("#benchIsolated")
+        evaluate(f"""
+            $('benchMethod').value='{internal}'
+            $('benchMethod').onchange()
+            true
+        """)
+        until(
+            "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
+        )
+    if internal == "CV":
+        evaluate("""
+            $('benchWidth').value='20'
+            $('benchRate').value='10'
+            $('benchRate').onchange()
+            true
+        """)
+    else:
+        evaluate("""
+            if ($('benchLevel')) $('benchLevel').value='5'
+            $('benchDuration').value='6'
+            $('benchInterval').value='0.05'
+            $('benchInterval').onchange()
+            true
+        """)
+    count = 60 if internal == "CV" else 120
+    title = "内置电阻" if internal else "空载"
     click("#benchIsolated")
     until(
-        "$('benchTarget').value==='remote' && $('benchPlan').textContent.includes('120 点')"
+        f"$('benchTarget').value==='remote' && $('benchPlan').textContent.includes('{count} 点')"
         " && !$('benchBegin').disabled",
         "校验计划",
     )
     click("#benchBegin")
     until(loaded + " && playing && signalInput.device && livePointCount >= 4", "收到首帧")
+    if evaluate("signalInput.internal") != bool(internal):
+        raise ValueError("工作站检查来源不符")
     run = api._session
     if sessions.load(run.path)[2] != "incomplete":
         raise ValueError("实时记录状态异常")
@@ -51,7 +76,19 @@ def exercise(api, port, stop, with_spot):
     until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "实时标记")
     if stop:
         click("#finish")
-    until(loaded + " && !playing && !signalInput.active && files.at(-1)[0].includes('空载')", "结束")
+    until(loaded + f" && !playing && !signalInput.active && files.at(-1)[0].includes('{title}')", "结束")
+    if internal:
+        until(
+            "files.at(-1)[5] === 'internal' && $('shift').textContent.includes('内置电阻')",
+            "检查数据标记",
+        )
+        metric = "拟合电阻" if internal == "CV" else "平均电流"
+        until(
+            f"$('resistorStats').textContent.includes('{metric}') && axes.bench?.n===files.at(-1)[2]",
+            "复核实时统计",
+        )
+        if internal == "CV" and evaluate("files.at(-1)[3]") != 10:
+            raise ValueError("界面扫速单位错误")
     items, settings, state = sessions.load(run.path)
     name, (_, times, _, _) = items[0]
     (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
@@ -59,14 +96,17 @@ def exercise(api, port, stop, with_spot):
     if (
         state != ("stopped" if stop else "complete")
         or len(history) != mark["points"]
-        or mark["note"] != "空载采集标记"
-        or not 2 <= len(history) <= len(times) <= 120
-        or (len(times) == 120) == stop
+        or mark["note"] != ("内置电阻检查标记" if internal else "空载采集标记")
+        or not 2 <= len(history) <= len(times) <= count
+        or (len(times) == count) == stop
         or name.metadata.get("连接位置") != "实验电脑 USB"
         or name.metadata.get("退出序列") != "已发送"
         or name.metadata.get("端口关闭") is not True
         or name.metadata.get("恢复提示")
-        or settings["capture"]["origin"] != "isolated"
+        or settings["capture"]["origin"] != ("internal" if internal else "isolated")
+        or name.technique != (internal or "OCPT")
+        or (internal and name.metadata.get("启动检查", {}).get("passed") is not True)
+        or (internal and (settings.get("shift") or settings.get("area")))
     ):
         raise ValueError("恢复记录、实时标记、退出检查或点数与预期不符")
     return dict(
@@ -79,6 +119,7 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--isolated", required=True, action="store_true")
     parser.add_argument("--stop", action="store_true", help="Stop after the first live bookmark.")
+    parser.add_argument("--internal", choices=("CV", "i-t"), help="Test only the built-in resistor.")
     parser.add_argument("--spot", action="store_true", help="First take a separate input reading.")
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()
@@ -96,7 +137,7 @@ def main():
 
         def verify():
             try:
-                outcome.append(exercise(api, args.port, args.stop, args.spot))
+                outcome.append(exercise(api, args.port, args.stop, args.spot, args.internal))
             except Exception:
                 traceback.print_exc()
             finally:

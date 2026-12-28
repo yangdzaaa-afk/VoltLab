@@ -1,79 +1,162 @@
 'use strict'
 
-// No port is opened until the operator picks an action for this run.
+// Only the approved, finite station checks are listed here. The experiment
+// editor's sample potentials never become physical output in this dialog.
 async function instrumentDialog() {
   if (playing || watching) throw Error('请先结束当前记录或目录监测')
   const pane = el('div', '')
   pane.id = 'benchPane'
-  dialog('开路电位 · 空载检查', [pane])
-  pane.append(el('p', '正在列出工作站端口…'))
+  dialog('工作站检查', [pane])
+  pane.append(el('p', '正在读取可用端口…'))
   const info = await api('instrumentInfo')
   if (!pane.isConnected || !$('box').open) return
-  const head = el('div', '')
-  head.className = 'benchHead'
-  head.append(el('strong', 'CHI660E'), el('span', '115200 baud　·　50 Hz'))
-  const target = select(info.remote
-    ? [['remote', '实验电脑 USB'], ['local', info.target]]
-    : [['local', info.target]])
-  target.id = 'benchTarget'
-  const port = select([])
-  port.id = 'benchPort'
-  const dt = select(info.intervals.map((v) => [String(v), v >= 1 ? v + ' s' : Math.round(v * 1000) + ' ms']))
-  dt.id = 'benchInterval'
-  const plan = tech === 'ocp' ? fields() : {}
-  const follow = info.intervals.includes(Number(plan.dt))
-  dt.value = follow ? String(Number(plan.dt)) : '0.1'
-  const duration = el('input', '')
-  duration.type = 'number'
-  duration.id = 'benchDuration'
-  duration.min = '0'
-  duration.max = '300'
-  duration.step = 'any'
-  duration.value = tech === 'ocp' ? plan.duration : '10'
-  const hint = el('p', '')
-  const summary = el('output', '')
-  summary.id = 'benchPlan'
-  const row = (label, control) => {
-    const r = line(label, control)
-    r.firstChild.htmlFor = control.id
+  const types = {
+    OCPT: '开路电位',
+    'i-t': '计时电流',
+    CV: '循环伏安',
+    LSV: '线性扫描伏安',
+    SCV: '阶梯伏安',
+    TAFEL: 'Tafel 扫描',
+  }
+  const identify = (node, id) => {
+    node.id = 'bench' + id
+    return node
+  }
+  function field(label, node) {
+    const r = line(label, node)
+    r.firstChild.htmlFor = node.id
     return r
   }
+  const head = el('div', '')
+  head.className = 'benchHead'
+  const detect = btn('重新检测', instrumentDialog)
+  head.append(el('strong', 'CHI660E'), el('span', '固件 22.02　·　115200 baud　·　50 Hz'), detect)
+  const target = identify(select(info.remote
+    ? [['remote', '实验电脑 USB'], ['local', info.target]]
+    : [['local', info.target]]), 'Target')
+  const port = identify(select([]), 'Port')
+  const methods = ['OCPT', 'i-t', ...info.internal.sweeps]
+  const choose = identify(select(methods.map((m) => [m, m + '　' + types[m]])), 'Method')
+  choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
+  const dt = identify(select([]), 'Interval')
+  const duration = identify(el('input', ''), 'Duration')
+  duration.type = 'number'
+  duration.min = '0'
+  duration.step = 'any'
+  duration.value = tech === 'ocp' ? fields().duration : '5'
+  const numbers = (values, unit) => select(values.map((v) => [String(v), v + ' ' + unit]))
+  const level = identify(numbers(info.internal.levels, 'mV'), 'Level')
+  level.value = '0'
+  const width = identify(select(info.internal.widths.map((v) => [String(v), '±' + v + ' mV'])), 'Width')
+  const rate = identify(numbers(info.internal.rates, 'mV/s'), 'Rate')
+  rate.value = '20'
+  const direction = identify(select([['up', '先正扫'], ['down', '先负扫']]), 'Direction')
+  const settings = el('div', '')
+  settings.className = 'benchSettings'
+  const summary = identify(el('output', ''), 'Plan')
+  const description = identify(el('p', ''), 'Detail')
+  const issueRow = identify(el('p', ''), 'Issue')
   const confirm = el('label', '')
-  const isolated = el('input', '')
-  isolated.id = 'benchIsolated'
+  const isolated = identify(el('input', ''), 'Isolated')
   isolated.type = 'checkbox'
   confirm.className = 'benchVerify'
-  confirm.append(isolated, el('span', '已核对端口，仪器空闲，电极夹已脱离电解池'))
-  const feedback = el('output', '')
-  feedback.id = 'benchValue'
+  confirm.append(isolated, el('span', '端口正确、仪器空闲，电极夹已脱离电解池'))
+  const feedback = identify(el('output', ''), 'Value')
   feedback.setAttribute('aria-live', 'polite')
-  const one = btn('单次读数', () => begin(false))
-  const start = btn('开始连续采集', () => begin(true))
-  start.id = 'benchBegin'
-  one.id = 'benchSpot'
+  const one = identify(btn('单次读数', () => begin(false)), 'Spot')
+  const start = identify(btn('', () => begin(true)), 'Begin')
   start.className = 'primary'
-  const refresh = btn('重新检测', instrumentDialog)
   const footer = el('div', '')
   footer.className = 'benchActions'
-  footer.append(refresh, one, start)
+  footer.append(one, start)
   const reference = $('kind').value === 'total'
     ? 'RHE 总偏移 ' + $('offset').value + ' V'
     : [$('kind').selectedOptions[0]?.textContent, 'pH ' + $('ph').value, $('temp').value + ' °C'].join(' · ')
-  let count = 0
   let busy = false
+  const isScan = () => info.internal.sweeps.includes(choose.value)
+  function plan() {
+    const method = choose.value
+    if (isScan()) {
+      const span = +width.value
+      const staircase = method === 'SCV'
+      const up = direction.value === 'up'
+      const step = staircase ? 4 : 1
+      const points = (method === 'CV' ? 3 : 2) * span / step
+      return {
+        internal: { method, width: span, rate: +rate.value, up },
+        points, interval: step / +rate.value,
+      }
+    }
+    const points = Math.round(+duration.value / +dt.value)
+    const internal = method === 'i-t' ? { method, mv: +level.value } : null
+    return { points, interval: +dt.value, internal }
+  }
   function validate() {
-    const n = +duration.value / +dt.value
-    count = Math.round(n)
-    const valid = count >= 2 && count <= 3000 && +duration.value <= 300 && Math.abs(n - count) < 1e-6
+    const p = plan()
+    const max = p.internal ? 600 : 3000
+    const seconds = +(p.points * p.interval).toFixed(6)
+    const valid = isScan() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+      Math.abs(+duration.value / p.interval - p.points) < 1e-6)
+    const method = choose.value
+    const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
     summary.textContent = valid
-      ? 'OCPT　' + count.toLocaleString() + ' 点　·　原始读数逐点保存'
-      : '请选择间隔的整数倍，2 至 3,000 点，最多 300 秒。'
+      ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + ' 点'
+      : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。'
     summary.classList.toggle('invalid', !valid)
-    one.disabled = busy || !isolated.checked || !port.value
-    start.disabled = one.disabled || !valid
-    for (const c of [target, dt, duration, refresh]) c.disabled = busy
+    let path = ''
+    if (isScan()) {
+      const v = p.internal.width * (p.internal.up ? 1 : -1)
+      path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
+        (method === 'SCV' ? '4' : '1') + ' mV / 点。'
+    } else if (p.internal) {
+      path = '恒电位 ' + p.internal.mv + ' mV。'
+    }
+    description.textContent = p.internal
+      ? path + '不套用样品条件，不换算 RHE 或电流密度。'
+      : '显示换算　' + reference + '。悬空读数不能作为样品电位。'
+    one.hidden = !!p.internal
+    one.disabled = busy || !isolated.checked || !port.value || !!p.internal
+    start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
+    start.disabled = busy || !isolated.checked || !port.value || !valid
+    for (const control of [choose, dt, duration, width, rate, direction, level, detect]) control.disabled = busy
+    target.disabled = busy || !info.remote
+    if (method === 'SCV') rate.disabled = true
     port.disabled = busy || port.options.length < 2
     isolated.disabled = busy || !port.value
+  }
+  function reset() {
+    isolated.checked = false
+    feedback.textContent = ''
+    validate()
+  }
+  function layout() {
+    const method = choose.value
+    const rows = [field('检查方法', choose)]
+    if (isScan()) {
+      if (method === 'SCV') rate.value = '20'
+      rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
+    } else {
+      const current = dt.value || (tech === 'ocp' ? fields().dt : '')
+      const it = method === 'i-t'
+      const values = info.intervals.filter((v) => !it || v <= 0.5)
+      dt.replaceChildren(...values.map((v) => new Option(v >= 1 ? v + ' s' : Math.round(v * 1000) + ' ms', String(v))))
+      dt.value = values.includes(+current) ? String(+current) : '0.1'
+      duration.max = it ? '30' : '300'
+      if (it) rows.push(field('测试电位', level))
+      rows.push(field('采样间隔', dt), field('时长 / s', duration))
+    }
+    settings.replaceChildren(...rows)
+    reset()
+  }
+  target.onchange = () => {
+    const remote = target.value === 'remote'
+    const ports = remote ? (info.remote.available ? [info.remote.port] : []) : info.ports
+    port.replaceChildren(new Option(ports.length ? '选择端口' : '未连接', ''))
+    for (const name of ports) port.add(new Option(name, name))
+    if (ports.length === 1) port.value = ports[0]
+    issueRow.textContent = ports.length ? ''
+      : remote ? info.remote.issue : '未发现可用的 CP210x。请检查工作站供电和 USB 连接，再点重新检测。'
+    reset()
   }
   async function begin(series) {
     validate()
@@ -92,7 +175,7 @@ async function instrumentDialog() {
       }
       const last = { files, view, ...payload() }
       const reply = await api('instrumentStart', {
-        ...common, interval: +dt.value, points: count,
+        ...common, ...plan(),
         options: { ref: ref(), area: $('area').value, paper: paper() },
       })
       await signalInput.present(reply, last, true)
@@ -105,26 +188,15 @@ async function instrumentDialog() {
       validate()
     }
   }
-  target.onchange = () => {
-    const remote = target.value === 'remote'
-    const ports = remote ? (info.remote.available ? [info.remote.port] : []) : info.ports
-    port.replaceChildren(new Option(ports.length ? '选择已核对的端口' : '未连接', ''))
-    for (const name of ports) port.add(new Option(name, name))
-    if (ports.length === 1) port.value = ports[0]
-    hint.textContent = ports.length
-      ? (remote ? '记录保存在本机。' : '') + '检查会切换测量通道。仅限固件 22.02，悬空读数不能作为样品电位。'
-      : remote ? info.remote.issue : '未发现可用的 CP210x 端口。请检查工作站供电和 USB 连接，再点重新检测。'
-    port.onchange()
-  }
-  port.onchange = () => {
-    isolated.checked = false
-    feedback.textContent = ''
-    validate()
-  }
-  duration.oninput = dt.onchange = isolated.onchange = validate
-  pane.replaceChildren(head, ...(info.remote ? [row('工作站连接', target)] : []), row('串口', port), row('采样间隔', dt), row('采集时长 / s', duration),
-    summary, el('p', '显示换算　' + reference), hint, confirm, feedback, footer)
-  if (tech === 'ocp' && !follow)
-    summary.after(el('p', '原设置的间隔未经台架验证，当前选中 100 ms。'))
+  port.onchange = level.onchange = width.onchange = rate.onchange = direction.onchange = reset
+  duration.oninput = dt.onchange = reset
+  isolated.onchange = validate
+  choose.onchange = layout
+  const link = el('div', '')
+  link.className = 'benchLink'
+  link.append(target, port)
+  pane.replaceChildren(head, field('连接', link), issueRow, settings, summary, description, confirm, feedback, footer)
+  link.previousElementSibling.htmlFor = target.id
+  layout()
   target.onchange()
 }

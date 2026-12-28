@@ -23,6 +23,7 @@ function switchView(v) {
     $('detail').hidden = true
     updateSelection()
   } else {
+    showResistor(false)
     $('next').hidden = false
     $('resultTitle').hidden = false
     $('measureNote').hidden = true
@@ -39,6 +40,13 @@ function payload() {
     limit: $('limit').value,
     ref: ref(),
     paper: paper(),
+  }
+  if (internalSelection(ids)) {
+    o.area = ''
+    o.r = ''
+    o.currentSign = 'record'
+    delete o.basis
+    delete o.ref
   }
   if (k !== 'E') {
     o.r = ''
@@ -63,7 +71,7 @@ function payload() {
     if (k !== 'E') o.relationship = 'curve'
   }
   if (activeSteps().length) o.recipe = activeSteps()
-  if (linked) o.conditionsFrom = linked
+  if (linked && !internalSelection(ids)) o.conditionsFrom = linked
   return { ids, o }
 }
 function schedule(ms = 220, retain = false) {
@@ -84,20 +92,21 @@ function schedule(ms = 220, retain = false) {
   text('empty', '正在更新…')
   text('readout', '')
   text('notes', '')
-  text('shift', 'RHE …')
+  text('shift', internalSelection() ? '内置电阻 · 不换算 RHE' : 'RHE …')
   clearMetrics()
   for (const line of $('files').children) line.style.removeProperty('--series')
   text('source', view === 'wave' ? '设定值 · 未采集' : '文件数据')
   $('play').disabled = view === 'wave' || !payload().ids.length
   timer = setTimeout(async () => {
     try {
-      const needsRef =
+      const internal = internalSelection()
+      const needsRef = !internal && (
         view === 'wave' ||
         (['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
-          $('options').elements.basis.value === 'raw')
+          $('options').elements.basis.value === 'raw'))
       const shift = needsRef ? await api('reference', ref()) : null
       if (r !== revision) return
-      text('shift', needsRef ? 'RHE = E参比 ' + signed(shift) + ' V' : '当前数据不换算电位')
+      text('shift', internal ? '内置电阻 · 不换算 RHE' : needsRef ? 'RHE = E参比 ' + signed(shift) + ' V' : '当前数据不换算电位')
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
         if (r !== revision) return

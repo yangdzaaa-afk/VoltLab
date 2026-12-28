@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from voltlab.acquisition import station
+from voltlab.acquisition import dummy, station
 from voltlab.acquisition.examples import demonstration
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
@@ -98,6 +98,7 @@ def bench_info(api, cmd, p):
         ports=candidates(),
         intervals=sorted(FILTER),
         target="本机 USB",
+        internal=dict(levels=dummy.LEVELS, widths=dummy.SPANS, rates=dummy.RATES, sweeps=dummy.SWEEPS),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )
 
@@ -170,6 +171,11 @@ def bench(api, cmd, p):
     ports = [remote.port] if remote else candidates()
     if p.get("confirmed") is not True or p.get("port") not in ports:
         raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
+    internal = p.get("internal")
+    if internal is not None:
+        if cmd == "instrumentSpot":
+            raise ValueError("单次读数只用于开路输入")
+        dummy.resolve(internal, p.get("interval"), p.get("points"))
     if cmd == "instrumentSpot":
         trace = {}
         try:
@@ -180,17 +186,23 @@ def bench(api, cmd, p):
                 raise ValueError(f"{exc}。退出未确认，请保持断开并现场核实仪器状态") from exc
             raise
     options = p["options"]
-    settings = profile(dict(options, basis="raw", currentSign="record"))
-    settings.update(
-        mode="raw", paper=preferences(options.get("paper", {})), shift=str(reference(settings["ref"]))
-    )
+    if internal is not None:
+        settings = profile(dict(options, area="", basis="raw", currentSign="record"), has_potential=False)
+        settings.pop("ref", None)
+        settings.update(mode="raw", paper=preferences(options.get("paper", {})), shift="")
+    else:
+        settings = profile(dict(options, basis="raw", currentSign="record"))
+        settings.update(
+            mode="raw", paper=preferences(options.get("paper", {})), shift=str(reference(settings["ref"]))
+        )
     return _start_record(
         api,
         InstrumentStream(
             port=p["port"],
             confirmed=True,
-            interval=p["interval"],
-            points=p["points"],
+            interval=p.get("interval"),
+            points=p.get("points"),
+            internal=internal,
             settings=settings,
             driver=remote.acquire if remote else None,
             remote=remote is not None,

@@ -36,7 +36,10 @@ function reflayout() {
 }
 function method(k, values = {}) {
   tech = k
-  $('benchStart').hidden = k !== 'ocp'
+  $('benchStart').hidden = false
+  const resistor = ['cv', 'lsv', 'scv', 'tafel', 'it'].includes(k)
+  text('benchStart', k === 'ocp' ? '开路输入检查…' : resistor ? code(k) + ' · 内置电阻检查…' : '工作站检查…')
+  $('benchStart').title = '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]
   text('caption', code(k) + '　' + title)
   $('inputs').replaceChildren()

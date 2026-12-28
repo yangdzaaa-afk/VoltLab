@@ -14,7 +14,7 @@ async function ports() {
   profile.hidden = true
   const nodes = [
     el('p', report),
-    btn('单次读数与 OCPT 空载采集…', instrumentDialog),
+    btn('开路输入与内置电阻检查…', instrumentDialog),
     el('p', '下方诊断使用本机 USB 串口。实测前请保持电极夹脱离电解池。'),
     btn('对照原厂 CFG…', async () => {
       const data = await api('preferences')
@@ -207,7 +207,7 @@ function tools() {
     btn('USB 端口检查', ports),
     btn('使用帮助与公式试算　F1', () => helpDesk.open('start')),
     el('p', '期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
-    el('p', '回放来自已打开的数据，回放时自动保存在本机。工作站尚未接通实验采集。'),
+    el('p', '回放使用已打开的数据。USB 可检查开路输入或内置电阻，请保持电极夹断开。'),
     el('p', '预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。'),
   ])
 }

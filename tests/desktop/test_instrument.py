@@ -177,3 +177,158 @@ def test_one_point_is_recoverable_without_creating_a_curve(bench, monkeypatch):
     assert not api._items and reading["closed"]
     assert dict(reading["single"])[ARRIVAL] == 0.191
     assert dict(reading["single"])["原码字节 1–4 / LE"] == 32768 * 40000
+
+
+@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "SCV", "TAFEL"])
+@pytest.mark.parametrize("single_point", [False, True])
+def test_resistor_desktop(bench, monkeypatch, method, single_point):
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.pipeline import prepare
+
+    api, _ = bench
+    req = (
+        dict(method=method, mv=5) if method == "i-t" else dict(method=method, width=20, rate=20, up=False)
+    )
+    plan = dummy.resolve(req, *((0.1, 12) if method == "i-t" else (None, None)))
+    spec = plan.channel(dict(zero=0.0, gain=1.0))
+    count = 1 if single_point else plan.count
+    check = dict(passed=True, potential_V=0.0)
+
+    def driver(port, *, confirmed, internal, interval, points, trace, received, ready, cancel):
+        assert port == "COM8" and confirmed is True and internal == req and not cancel()
+        assert dummy.resolve(internal, interval, points) == plan
+        trace.update(firmware=dict(version="22.02"), connection_check=check)
+        ready(spec)
+        for i in range(count):
+            received(((32768 + i) * spec.divider).to_bytes(spec.size, "little"), 0.1 + i * plan.interval)
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            series=dict(state="cancelled" if single_point else "complete"),
+        )
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    start = call(
+        api,
+        "instrumentStart",
+        dict(
+            PAYLOAD,
+            interval=plan.interval,
+            points=plan.count,
+            internal=req,
+            options=dict(PAYLOAD["options"], area="2", r=15),
+        ),
+    )
+    assert start["files"][0][5] == "internal" and start["options"]["capture"]["origin"] == "internal"
+    assert (
+        not start["options"]["shift"]
+        and not start["options"].get("area")
+        and not start["options"].get("ref")
+    )
+    run = api._session
+    run.thread.join(2)
+    data = call(api, "poll")
+    assert data["points"] == count and data["state"] == ("stopped" if single_point else "complete")
+    if single_point:
+        assert not api._items
+        result = call(api, "restore", start["record"])
+        assert result["closed"] and "内置电阻" in result["title"]
+        assert dict(result["single"])["电流 / A"] == 0
+        return
+    assert data["frame"] and not data["capture"]["issue"]
+    items, o, state = sessions.load(run.path)
+    name, (kind, x, y, _) = items[0]
+    assert name.technique == method and name.metadata["内置电阻"] is True
+    assert name.metadata["启动检查"] == check and name.metadata["溢出点数"] == 0
+    assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t"))
+    assert np.array_equal(x, list(dummy.coordinates(plan, spec)))
+    assert np.array_equal(name.source[run.raw_key], (32768 + np.arange(count)) * spec.divider)
+    assert len(y) == count and kind == ("t" if method == "i-t" else "E")
+    opts = dict(o, area="2", shift="0.6", r="10", currentSign="cathodic")
+    labels, _, _ = prepare(items, opts)
+    assert not opts["area"] and not opts["shift"] and not opts["r"] and opts["currentSign"] == "record"
+    assert not any("RHE" in key for key in labels)
+    if kind == "E":
+        assert labels[0] == "Applied potential (V)"
+        assert name.scan == plan.rate == start["files"][0][3]
+    with pytest.raises(ValueError, match="分开"):
+        prepare([items[0], ("sample", items[0][1])], o)
+    (files, ids), restored, final_state = call(api, "restore", start["record"])
+    assert files[ids[0]][5] == "internal" and final_state == state
+    assert restored["capture"]["origin"] == "internal"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(method="i-t", mv=100),
+        dict(method="cc"),
+        dict(method="CV", width=20, rate=10, up=1),
+        dict(method="i-t", mv=5, external=True),
+    ],
+)
+def test_invalid_internal_desktop_is_not_an_ocpt_fallback(bench, bad):
+    api, _ = bench
+    for command in ("instrumentSpot", "instrumentStart"):
+        assert not api.call(command, dict(PAYLOAD, internal=bad))["ok"]
+    assert api._session is None and not api._capture.pending
+
+
+def test_bench_regression_uses_visible_prefix_and_rejects_overflow():
+    from voltlab.data import TraceName, bench
+    from voltlab.workflow.pipeline import portion, prepare
+
+    name = TraceName("check")
+    name.technique = "CV"
+    name.scan = 10
+    name.metadata = {
+        "内置电阻": True,
+        "扫速 / (mV/s)": 10,
+        "溢出点数": 0,
+        "有效点数": 10,
+        "格式": "VoltLab USB",
+    }
+    name.source = {"溢出标志": np.zeros(10)}
+    x = np.arange(10) * 0.001
+    y = x * 0.001 - 2e-7
+    y[7:] += 5e-6
+    item = [(name, ("E", x, y, None))]
+    result = prepare(portion(item, 50), {"mode": "raw"})
+    assert result.bench["resistance"] == pytest.approx(1000)
+    assert result.bench["intercept"] == pytest.approx(-0.2)
+    assert result.bench["n"] == 5
+    assert "resistance" not in bench.statistics(portion(item, 20))
+    assert bench.statistics(item)["resistance"] != pytest.approx(1000)
+    name.metadata["溢出点数"] = 1
+    assert "resistance" not in bench.statistics(item)
+    name.metadata["溢出点数"] = 0
+    time = bench.statistics([(name, ("t", x, y, None))])
+    assert time["mean"] == pytest.approx(y.mean() * 1e6)
+    assert time["sigma"] == pytest.approx(y.std(ddof=1) * 1e6)
+    assert bench.statistics(item + item) == {"traces": 2}
+
+
+def test_pilot_usb_scan_units_only_fix_verified_match(tmp_path):
+    from voltlab.data import TraceName
+    from voltlab.workflow.sessions import Recorder, describe_items
+
+    name = TraceName("CV")
+    name.technique = "CV"
+    name.scan = 0.01
+    name.metadata = {
+        "内置电阻": True,
+        "格式": "VoltLab USB",
+        "扫速 / (mV/s)": 10,
+        "检查设置": dict(rate=10),
+    }
+    items = [(name, ("E", np.array([0.001, 0.002]), np.array([1e-6, 2e-6]), None))]
+    for enabled in (True, False):
+        name.metadata["内置电阻"] = enabled
+        path = tmp_path / f"pilot-{enabled}.vlt"
+        recorder = Recorder(path, describe_items(items), "{}", "instrument")
+        try:
+            recorder.write(sessions.iter_blocks(items, [0], [2]), state="complete")
+        finally:
+            recorder.close()
+        n = sessions.load(path)[0][0][0]
+        assert n.scan == (10 if enabled else 0.01)

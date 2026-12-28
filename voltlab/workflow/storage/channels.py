@@ -66,6 +66,22 @@ def read_channels(
         name.scan = rate
         name.technique = extra[0] if extra else None
         name.metadata = extra[1] if len(extra) > 1 and isinstance(extra[1], dict) else None
+        # Early USB resistor recordings stored the list hint in V/s. Only
+        # correct that field when both original mV/s settings agree.
+        meta = name.metadata or {}
+        check = meta.get("检查设置")
+        speed = meta.get("扫速 / (mV/s)")
+        if (
+            k == "E"
+            and meta.get("格式") == "VoltLab USB"
+            and meta.get("内置电阻") is True
+            and isinstance(check, dict)
+            and type(speed) is int
+            and speed > 0
+            and speed == check.get("rate")
+            and rate == speed / 1000
+        ):
+            name.scan = speed
         labels = extra[2] if len(extra) > 2 else []
         primary = 3 if k == "Z" else 2
         if (
@@ -91,8 +107,10 @@ def read_channels(
             and not complete
             and counts is None
             and len(rows) == 1
-            and k == "V"
-            and name.technique == "OCPT"
+            and (
+                (k == "V" and name.technique == "OCPT")
+                or (k in ("E", "t") and (name.metadata or {}).get("内置电阻") is True)
+            )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )
         if len(buf) < (8 if one else 16) * cols:
