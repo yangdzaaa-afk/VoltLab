@@ -341,3 +341,98 @@ def test_timed_amperometry_rejects_unverified_plans(bad):
     trial = dict(method="DPA", width=5, phase_ms=50, cycles=10, up=False)
     with pytest.raises(ValueError):
         dummy.resolve(dict(trial, **bad))
+
+
+class AlternatingPeer(Replies):
+    def __init__(self, p, raw, mode):
+        ac = dummy.alternating
+        key = ac.identifier(p).to_bytes(2, "little")
+        self.write_timeout = 0.11
+        self.buffers = []
+        self.table_next = False
+        self.acks = 0
+        self.stops = 0
+        init = []
+        response = {
+            dummy.CHECK: check_input(0),
+            ac.PROFILE: b"\3" if mode == "profile" else b"\0",
+            ac.WAVE_QUERY: key if mode == "cached" else b"\0\0",
+        }
+        for cmd, _ in p.setup:
+            init.append((cmd, response.get(cmd, b"")))
+            if cmd == ac.WAVE_QUERY and mode != "cached":
+                for header, buf in ac.tables(p):
+                    init.append((header, b""))
+                    self.buffers.append(buf)
+                init.append((ac.WAVE_QUERY, key if mode != "mismatch" else b"\0\0"))
+                if mode == "mismatch":
+                    break
+            if cmd == ac.PROFILE and mode == "profile":
+                break
+        if mode not in ("mismatch", "profile"):
+            init.append((p.request, raw))
+        init.extend((cmd, b"") for cmd, _ in p.finish)
+        super().__init__([(b"\x55\xaa" + a, b) for a, b in init])
+
+    def write(self, value):
+        if self.table_next:
+            assert self.write_timeout == 1
+            assert value == self.buffers.pop(0)
+            self.rx += b"\0"
+            self.table_next = False
+            return len(value)
+        if value == b"\x1b":
+            self.stops += 1
+            return 1
+        if value == b"\0":
+            self.acks += 1
+            return 1
+        self.table_next = value.startswith(b"\x17\x00")
+        return super().write(value)
+
+
+@pytest.mark.parametrize("method", ["ACV", "SHACV"])
+@pytest.mark.parametrize("frequency", [25, 50, 100])
+@pytest.mark.parametrize(
+    "mode", ["cached", "send", "stop", "mismatch", "profile", "common", "extreme", "corrupt"]
+)
+def test_ac_wave_interlocks_and_point_ack(bench, method, frequency, mode):
+    go, points, log = bench
+    p = dummy.resolve(dict(method=method, width=10, frequency=frequency, up=mode != "send"))
+    spec = p.channel(COEFF)
+    d = spec.divider * (spec.cycles >> 2)
+    normal = (32768 * d).to_bytes(5, "little")
+    level = {"common": 38000, "corrupt": 65536}.get(mode, 32768)
+    aux = 42000 if mode == "extreme" else 32768
+    row = (level * d).to_bytes(5, "little") * 4 + aux.to_bytes(2, "little") + b"\0\x80"
+    port = AlternatingPeer(p, row * p.count, mode)
+    if mode in ("mismatch", "profile", "common", "extreme", "corrupt"):
+        with pytest.raises((IOError, ValueError)):
+            go(port, p)
+        assert not port.acks and len(points) == (1 if mode in ("common", "extreme") else 0)
+        assert not (mode in ("mismatch", "profile") and port.stops)
+    else:
+        go(port, p, 4 if mode == "stop" else None)
+        assert points == [normal * 4 + b"\0\x80" * 2] * (4 if mode == "stop" else p.count)
+        assert port.acks == (3 if mode == "stop" else p.count)
+        assert log["series"]["state"] == ("cancelled" if mode == "stop" else "complete")
+        assert port.stops == 2
+    assert not port.steps and not port.buffers and port.write_timeout == 0.11
+    assert log["exit_sequence"] == "sent"
+    assert not any(r["slot"] == 2 for r in log["steps"])
+
+
+def test_ac_request_is_finite():
+    args = dict(method="ACV", width=10, frequency=25, up=False)
+    for bad in [
+        dict(method="CV"),
+        dict(width=True),
+        dict(frequency=40),
+        dict(frequency=25.0),
+        dict(up=1),
+        dict(width=30),
+        dict(amplitude=50),
+        dict(table=b""),
+    ]:
+        with pytest.raises(ValueError):
+            dummy.resolve(dict(args, **bad))

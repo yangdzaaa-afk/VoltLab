@@ -181,6 +181,8 @@ def validate_counts(raw, spec):
         raise ValueError("每点接收的原码字节数异常")
     offset = 0
     divisors = getattr(spec, "divisors", ()) or (spec.divider,) * len(widths)
+    if spec.method in ("ACV", "SHACV"):
+        divisors = (spec.divider * (spec.cycles >> 2),) * 4 + (1, 1)
     for size, divider in zip(widths, divisors, strict=True):
         if int.from_bytes(raw[offset : offset + size], "little") > 65535 * divider:
             raise ValueError("采样原码超出累加范围")
@@ -192,6 +194,7 @@ def _collect(link, spec, received, cancel):
     port.timeout = 0.05
     series = link.trace["series"]
     start = perf_counter()
+    ack_at = start + spec.interval
     for index in range(spec.length):
         partial = bytearray()
         # One bounded waiting period per point, including short reads.
@@ -214,6 +217,19 @@ def _collect(link, spec, received, cancel):
             raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)
         series["received"] = index + 1
+        if spec.method in ("ACV", "SHACV"):
+            # Fixed range. The next point waits for a single host byte,
+            # sent no earlier than one period after the previous byte.
+            while (left := ack_at - perf_counter()) > 0:
+                if cancel():
+                    return False
+                sleep(min(left, 0.01))
+            if cancel():
+                return False
+            if port.write(b"\x00") != 1:
+                raise IOError("交流采样确认字节未完整写入")
+            series["acknowledged"] = index + 1
+            ack_at = perf_counter() + spec.interval
     return True
 
 

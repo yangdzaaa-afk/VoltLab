@@ -8,7 +8,7 @@ automatic retry. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import amperometric, pulses
+from .checks import alternating, amperometric, pulses
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -48,15 +48,21 @@ class Decoder:
     def __call__(self, raw, index):
         if isinstance(self.spec, Pulse):
             pkt = self.spec.sample(raw, index + 1, self.charge)
-            strongest = max(pkt.volts, key=abs)
+            components = pkt.volts + pkt.auxiliary
+            if self.spec.method in alternating.WAVE_COUNTS:
+                # Do not let cancellation in the two differences conceal
+                # an out-of-bounds DC input or extrema at the converter.
+                strongest = max((*(4 * v for v in pkt.volts), *pkt.auxiliary), key=abs)
+            else:
+                strongest = max(pkt.volts, key=abs)
             return Reading(
                 pkt.values[0],
                 pkt.volts[0],
-                pkt.overflow,
+                abs(strongest) > self.spec.overflow_at if pkt.overflow is None else pkt.overflow,
                 pkt.charge,
                 single(strongest * pkt.sensitivity),
                 pkt.values,
-                pkt.volts,
+                components,
             )
         if self.cc is not None:
             pkt = self.cc(raw, index + 1, self.charge)
@@ -210,6 +216,8 @@ def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
+    elif plan.method in alternating.WAVE_COUNTS:
+        yield from alternating.coordinates(plan)
     elif plan.method in amperometric.MEASURED:
         yield from amperometric.coordinates(plan)
     elif plan.method in pulses.PERIODS:
@@ -245,6 +253,7 @@ def execute(link, plan, coeff, ready, received, cancel):
         hold_ms=plan.hold_ms,
         segments=plan.segments,
         period_ms=plan.period_ms,
+        frequency_Hz=plan.frequency,
         up=plan.up,
         received=0,
         state="initializing",
@@ -271,7 +280,12 @@ def execute(link, plan, coeff, ready, received, cancel):
         for packet, delay in plan.setup:
             if cancel():
                 break
-            if packet == CHECK:
+            if packet == alternating.WAVE_QUERY:
+                alternating.prepare(link, plan)
+            elif packet == alternating.PROFILE:
+                if link.profile() != 0:
+                    raise IOError("交流采集前的配置码发生变化，已取消测量")
+            elif packet == CHECK:
                 raw = link.request(packet, size=4, timeout=0.55)
                 result = preflight(raw, coeff, plan.mv)
                 link.trace["connection_check"] = result
@@ -319,6 +333,8 @@ def resolve(settings, interval=None, points=None):
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
         p = step_check(**settings)
+    elif set(settings) == {"method", "width", "frequency", "up"}:
+        p = alternating.alternating_check(**settings)
     elif set(settings) == {"method", "width", "phase_ms", "cycles", "up"}:
         p = amperometric.cycle_check(**settings)
     elif set(settings) == {"method", "width", "period_ms", "up"}:

@@ -77,7 +77,7 @@ class Link:
                     break
         raise TimeoutError("退出回显超时")
 
-    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False):
+    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False, table=None):
         """Perform one internally selected transaction. Never infer a missing echo."""
         if not self.aligned:
             raise IOError("通信边界未确认，已停止")
@@ -90,13 +90,34 @@ class Link:
         try:
             p.timeout = TIMEOUT
             if self.stop_reply:
-                if packet != bytes((1, 0, 0, 0)):
+                if packet != bytes((1, 0, 0, 0)) and not (
+                    packet == bytes((11, 0, 1, 0, 0, 128))
+                    and self.trace.get("series", {}).get("spec", {}).get("method") in ("ACV", "SHACV")
+                ):
                     raise IOError("需先发送退出请求")
                 self._resume()
             else:
                 exchange(p)
+            if table is not None and (
+                slot != 23
+                or len(packet) != 10
+                or size != 1
+                or len(table) != 2 * int.from_bytes(packet[4:6], "little")
+            ):
+                raise ValueError("交流波形表长度异常")
             if p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
+            if table is not None:
+                # 2200 bytes take about 191 ms at 115200 baud, longer
+                # than the single-echo timeout. Never retry a short write.
+                previous = p.write_timeout
+                try:
+                    p.write_timeout = 1.0
+                    if p.write(table) != len(table):
+                        raise IOError("交流波形表只写入了部分字节")
+                finally:
+                    p.write_timeout = previous
+                step["table_bytes"] = len(table)
             if size:
                 p.timeout = timeout
                 began = perf_counter()

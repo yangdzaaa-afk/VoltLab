@@ -35,10 +35,12 @@ class Internal:
     segments: int = 0
     period_ms: int = 0
     divisors: tuple = ()
+    frequency: int = 0
+    phase_count: int = 0
 
     @property
     def pulse(self):
-        return self.method in PERIODS or bool(self.divisors)
+        return self.method in PERIODS or bool(self.divisors or self.phase_count)
 
     def __post_init__(self):
         if self.range_code != RANGE or self.sensitivity != SENSITIVITY:
@@ -62,6 +64,7 @@ class Internal:
                 sensitivity=self.sensitivity,
                 divider=t.low,
                 divisors=self.divisors,
+                cycles=self.phase_count or None,
                 pulse=single(0.005) if self.method == "DPV" else None,
             )
         if self.method == "CC":

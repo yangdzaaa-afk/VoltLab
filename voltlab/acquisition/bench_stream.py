@@ -157,6 +157,7 @@ def serve(port, interval, points, control, emit, *, internal=None):
         closed=trace.get("closed", False),
         exit_sequence=trace.get("exit_sequence"),
         stop=trace.get("stop"),
+        wave=trace.get("wave"),
         connection_check=trace.get("connection_check"),
         reason=control.reason,
         error=error,

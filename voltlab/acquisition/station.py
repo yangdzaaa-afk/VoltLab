@@ -264,6 +264,8 @@ class Station:
                 )
                 if trial.method in dummy.amperometric.MEASURED:
                     selection.extend(["--phase-ms", str(trial.hold_ms)])
+                elif trial.method in dummy.alternating.WAVE_COUNTS:
+                    selection.extend(["--frequency", str(trial.frequency)])
                 elif trial.method in dummy.pulses.PERIODS:
                     selection.extend(["--period-ms", str(trial.period_ms)])
                 elif trial.method in dummy.STEPS:

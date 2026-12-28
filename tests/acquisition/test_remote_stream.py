@@ -264,3 +264,31 @@ def test_independent_pulse_words_survive_serialization(monkeypatch, method):
     rows[2]["raw"] = raw[:-4].hex() + "ffffffff"
     with pytest.raises(ValueError, match="累加范围"):
         receive(rows, **opts)
+
+
+@pytest.mark.parametrize("method", ["ACV", "SHACV"])
+def test_ac_phase_groups_and_cache_verified_on_both_hosts(monkeypatch, method):
+    from voltlab.acquisition import dummy
+
+    request = dict(method=method, width=10, frequency=50, up=False)
+    p = dummy.resolve(request)
+    spec = p.channel(COEFF)
+    key = dummy.alternating.identifier(p)
+    d = spec.divider * (spec.cycles >> 2)
+    raw = (32768 * d + 1).to_bytes(5, "little") * 4 + b"\x00\x80" * 2
+    rows = internal_rows(monkeypatch, request, p.interval, p.count, raw)
+    opts = dict(internal=request, dt=p.interval, count=p.count)
+    for wave in (None, dict(previous=key, selected=99), dict(previous=0, selected=key, verified=key + 1)):
+        rows[-1]["wave"] = wave
+        with pytest.raises(ValueError, match="波形编号"):
+            receive(rows, **opts)
+    for wave in (
+        dict(previous=key, selected=key, replies=[]),
+        dict(previous=0, selected=key, verified=key, replies=[87, 87]),
+    ):
+        rows[-1]["wave"] = wave
+        trace, points, specs, _ = receive(rows, **opts)
+        assert trace["wave"] == wave and len(points) == p.count and specs == [spec]
+    rows[2]["raw"] = (raw[:15] + b"\xff" * 5 + raw[20:]).hex()
+    with pytest.raises(ValueError, match="累加范围"):
+        receive(rows, **opts)

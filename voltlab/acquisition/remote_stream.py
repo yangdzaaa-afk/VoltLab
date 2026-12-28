@@ -81,6 +81,7 @@ def _finish(message, trace, count, points, stopped):
         closed=message.get("closed") is True,
         exit_sequence=exited,
         stop=message.get("stop"),
+        wave=message.get("wave"),
         series=dict(state=state, received=count),
         remote_stop=message.get("reason"),
     )
@@ -187,6 +188,15 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     if not checked["passed"] or checked != check:
                         raise ValueError("实验电脑启动检查结果不一致")
                     trace["connection_check"] = checked
+                    if timing.method in dummy.alternating.WAVE_COUNTS:
+                        wave = trace["wave"]
+                        key = dummy.alternating.identifier(timing)
+                        if (
+                            not isinstance(wave, dict)
+                            or wave.get("selected") != key
+                            or (wave.get("previous") != key and wave.get("verified") != key)
+                        ):
+                            raise ValueError("实验电脑的交流波形编号不匹配")
                 try:
                     if inbox.get(timeout=8) is not None or process.wait(timeout=3) != 0:
                         raise IOError("采集程序退出异常或有多余的采样数据")
