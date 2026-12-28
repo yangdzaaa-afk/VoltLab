@@ -11,8 +11,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
 import appearance
-from paper import chart,get_bounds,chart_style,STYLE,curve_colors,charge_unit
-from matplotlib_style import PRESET
+from paper import chart,get_bounds,chart_style,STYLE,curve_colors,charge_unit,PRESET
 
 
 @dataclass

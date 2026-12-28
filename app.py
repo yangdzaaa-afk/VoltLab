@@ -18,7 +18,6 @@ from link660 import candidates, probe
 from methods import GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS
 from station import reference, program, validate, rebase, upgrade_plan
 
-sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
 import appearance
@@ -314,9 +313,15 @@ class Api:
                 return self._list(),self._examples
             root=Path.home()/'Desktop/chi660/chi660e'
             files=[root/f'cv{i}.bin' for i in (4,5,6)]
-            if not all(f.is_file() for f in files):
-                raise ValueError('未找到桌面示例，可用“打开数据”选择自己的文件')
-            rows,self._examples=self._add([entry for f in files for entry in bundle(f)])
+            if all(f.is_file() for f in files):
+                samples=[entry for f in files for entry in bundle(f)]
+            else:
+                samples=[]
+                for speed in (20,50,100):
+                    cfg=cv_studio.preset('E')
+                    cfg.update(name=f'{speed} mV/s',rate=speed/1000)
+                    samples.append(cv_studio.trace(cv_studio.simulate(cfg)))
+            rows,self._examples=self._add(samples)
             return rows,self._examples
         if cmd=='recordings':
             records=[]
@@ -636,7 +641,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab 0.9  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.10  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     api._eis.stop()

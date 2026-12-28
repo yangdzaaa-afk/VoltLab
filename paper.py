@@ -7,10 +7,17 @@ import appearance
 from decimal import Decimal
 import numpy as np
 from matplotlib.figure import Figure
-preset_dir=str(Path.home()/'.codex/chart-presets')
-if preset_dir not in sys.path:
-    sys.path.append(preset_dir)
-from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STYLE
+preset_dir=Path.home()/'.codex/chart-presets'
+if getattr(sys,'frozen',False):
+    use_shared=(Path(__file__).resolve().parent/'electrodesk.json').is_file()
+else:
+    use_shared=all((preset_dir/n).is_file() for n in ('matplotlib_style.py','electrodesk.json'))
+    if use_shared and str(preset_dir) not in sys.path:
+        sys.path.append(str(preset_dir))
+if use_shared:
+    from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STYLE,PRESET
+else:
+    from portable_plot import chart_style,finish_axes,curve_colors,add_legend,STYLE,PRESET
 
 
 from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator, FixedLocator, NullFormatter

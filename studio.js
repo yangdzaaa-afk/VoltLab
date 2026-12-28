@@ -181,7 +181,8 @@ function setupStudio(){
   const [all,ids]=await api('examples')
   $('options').reset();mode('raw');panel(false)
   drawFiles(all,ids,[])
-  text('live','本机 CV 示例 · 参比条件为界面设定')
+  const generated=all[ids[0]]?.[0].startsWith('模拟 CV')
+  text('live',generated?'独立模拟 CV · 非仪器采集':'本机 CV 示例 · 参比条件为界面设定')
  })
 }
 
