@@ -3,10 +3,11 @@
 import io
 from pathlib import Path
 
-from voltlab.analysis.quantitation import studio as quant_studio
-from voltlab.analysis.simulation import studio as cv_studio
+from voltlab.analysis.simulation.chemistry import preset
+from voltlab.analysis.simulation.model import simulate
+from voltlab.analysis.simulation.results import trace
 from voltlab.desktop import dialogs
-from voltlab.formats import cv_file, imp_file
+from voltlab.formats import cal_file, cv_file, imp_file
 from voltlab.formats.dataio import bundle
 
 
@@ -28,9 +29,9 @@ def examples(api, _cmd, _p):
     else:
         samples = []
         for speed in (20, 50, 100):
-            cfg = cv_studio.preset("E")
+            cfg = preset("E")
             cfg.update(name=f"{speed} mV/s", rate=speed / 1000)
-            samples.append(cv_studio.trace(cv_studio.simulate(cfg)))
+            samples.append(trace(simulate(cfg)))
     rows, api._examples = api._add(samples)
     return rows, api._examples
 
@@ -104,7 +105,7 @@ def open_cv_model(_api, _cmd, _p):
 def open_quantitation(_api, _cmd, _p):
     path = dialogs.open_file("定量与报告 (*.json;*.cal;*.sa;*.xy;*.rep;*.td)")
     if path:
-        return quant_studio.read(path)
+        return cal_file.load(path)
 
 
 COMMANDS = {

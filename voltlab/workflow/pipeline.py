@@ -2,13 +2,13 @@
 
 from voltlab.analysis import convention, corrosion
 from voltlab.analysis.core import process
-from voltlab.analysis.impedance import studio as eis_studio
+from voltlab.analysis.impedance import results as eis_results
 from voltlab.analysis.measure import automatic, measure
 from voltlab.analysis.peaks import manual as manual_studio
 from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
-from voltlab.analysis.quantitation import studio as quant_studio
-from voltlab.analysis.simulation import studio as cv_studio
+from voltlab.analysis.quantitation import report as quant_report
+from voltlab.analysis.simulation import results as cv_results
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -75,15 +75,15 @@ def analyze(items, o, preview):
     else:
         o.pop("currentRule", None)
     if o.get("mode") == "cvmodel":
-        return cv_studio.calculate(items, o)
+        return cv_results.calculate(items, o)
     if o.get("mode") == "special":
         return graph_studio.calculate(items, o)
     if o.get("mode") == "corrosion":
         return corrosion.calculate(items, o)
     if o.get("mode") == "report":
-        return quant_studio.calculate(items, o)
+        return quant_report.calculate(items, o)
     if o.get("mode") == "circuit":
-        return eis_studio.evaluate(items, o["circuit"], preview)
+        return eis_results.evaluate(items, o["circuit"], preview)
     if o.get("mode") == "transform":
         return transform(items, o)
     if o.get("mode") == "autopeak":

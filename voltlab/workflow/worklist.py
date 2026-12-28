@@ -524,31 +524,31 @@ class Workspace:
             group["state"] = "ready"
             raise
 
-    def begin(self, key, api, seconds, prepare, bounds):
+    def begin(self, key, sources, seconds, prepare, bounds):
         group = self.expect(key)
         if group["state"] != "running" or self.current is not None:
             raise ValueError("当前不能开始下一项")
-        if api._session and api._session.thread.is_alive():
-            raise ValueError("已有回放")
         step = group["steps"][self.position]
         idx = step["id"]
-        if idx >= len(api._items) or fingerprint(api._items[idx]) != step["digest"]:
+        if idx >= len(sources) or fingerprint(sources[idx]) != step["digest"]:
             raise ValueError("回放源已变化，请重新核对")
-        items = [api._items[idx]]
+        items = [sources[idx]]
         o = deepcopy(step["settings"])
         result = prepare(items, o)
-        api._bounds = bounds(result, o.get("paper"))
+        limits = bounds(result, o.get("paper"))
         run = sessions.Session(items, o, seconds or 1.0)
         step["file"] = run.path.name
         step["state"] = "recording"
-        self.run = api._session = run
+        self.run = run
         self.current = step
         save(group)
         if seconds:
             run.start()
-            return dict(index=self.position, id=idx, settings=o, record=run.path.name)
-        run.save_analysis()
-        return self.finish(key, prepare)
+            answer = dict(index=self.position, id=idx, settings=o, record=run.path.name)
+        else:
+            run.save_analysis()
+            answer = self.finish(key, prepare)
+        return answer, run, limits
 
     def finish(self, key, prepare, stop=False):
         group = self.expect(key)
@@ -597,30 +597,3 @@ class Workspace:
             total=len(group["steps"]),
             error=step.get("error", "") if step else "",
         )
-
-    def dispatch(self, cmd, p, api, prepare, bounds, save_as):
-        if cmd == "batchSuggest":
-            if not p.get("rows"):
-                return dict(choices=[], modes=[allowed(item) for item in api._items])
-            return propose(p["rows"], api._items, p.get("order"))
-        if cmd == "batchReview":
-            return self.review(p, api._items, prepare)
-        if cmd == "batchConfirm":
-            return self.start(p)
-        if cmd == "batchNext":
-            return self.begin(p["key"], api, p["seconds"], prepare, bounds)
-        if cmd in ("batchFinish", "batchStop"):
-            return self.finish(p["key"], prepare, cmd == "batchStop")
-        if cmd == "batchHistory":
-            return index()
-        if cmd == "batchDetails":
-            return details(load(p["key"]))
-        if cmd == "batchResume":
-            return reopen(p["key"], api._items)
-        if cmd in ("batchExcel", "batchPdf"):
-            from voltlab.reporting.worklist_report import export
-
-            kind = "xlsx" if cmd == "batchExcel" else "pdf"
-            content = export(load(p["key"]), kind, prepare)
-            return save_as("VoltLab-Sequence." + kind, content)
-        raise ValueError("未知序列操作")

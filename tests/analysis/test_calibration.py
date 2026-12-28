@@ -5,7 +5,6 @@ import numpy as np
 import openpyxl
 import pytest
 
-from voltlab.analysis.quantitation import studio as quant_studio
 from voltlab.analysis.quantitation.calibration import compute, fit_curve, pick_index
 from voltlab.analysis.quantitation.report import report, responses
 from voltlab.desktop.app import Api
@@ -134,7 +133,7 @@ def test_legacy(key, tmp_path):
             cal_file.unpack(bad)
     path = tmp_path / ("read." + cal_file.EXT[key])
     path.write_bytes(raw)
-    assert quant_studio.read(path)["config"] == other
+    assert cal_file.load(path)["config"] == other
 
 
 def test_missing_and_chronology():

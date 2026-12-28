@@ -8,8 +8,17 @@ import numpy as np
 from voltlab.analysis.measure import automatic, measure
 from voltlab.analysis.peaks.autopeak import detect
 from voltlab.analysis.processing import axis_step, slices
-from voltlab.analysis.quantitation.calibration import QuantRows, clean, inverse, label, pick_index, scalar
+from voltlab.analysis.quantitation.calibration import (
+    QuantRows,
+    clean,
+    compute,
+    inverse,
+    label,
+    pick_index,
+    scalar,
+)
 from voltlab.analysis.signals import local, semi
+from voltlab.data.reference import reference
 
 UNIT = {"raw": "A", "derivative": "A/V", "semi": "A/V½"}
 POTENTIAL = "电位窗口 / V"
@@ -283,3 +292,18 @@ def responses(items, o, source):
         rows=[dict(name=str(name), choices=hits) for (name, _), hits in zip(items, candidates)],
         unit=next(iter(units)),
     )
+
+
+def calculate(items, o, allow_empty=False):
+    config = o["quant"]
+    if config["method"] not in ("time", "report"):
+        return compute(config)
+    shift = (
+        reference(o["ref"]) if config.get("scale") == "rhe" and o.get("basis", "raw") == "raw" else 0.0
+    )
+    if config.get("scale") == "reference" and o.get("basis") == "rhe":
+        raise ValueError("原始数据已标为 RHE，请将报告窗口设为 RHE")
+    result = report(items, config, shift)
+    if not result[1] and not allow_empty:
+        raise ValueError(result[2][1] if len(result[2]) > 1 else "没有可显示的报告项目")
+    return result

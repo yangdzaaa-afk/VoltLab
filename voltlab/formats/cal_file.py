@@ -4,6 +4,7 @@ Names, titles and units from a legacy program must be reviewed. Several
 21.02 writers count wide characters but pass that count to a byte writer.
 """
 
+import json
 import struct
 
 import numpy as np
@@ -266,3 +267,21 @@ def pack(o):
         )
         values.extend([o.get("title", ""), o.get("note", "")])
     return raw + b"".join(_string(s) for s in values) + bytes(20)
+
+
+def load(path):
+    if path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("定量文件过大")
+    raw = path.read_bytes()
+    if path.suffix.lower() == ".json":
+        d = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(d, dict) or d.get("format") != "VoltLab.Quant.1":
+            raise ValueError("请选择 VoltLab 定量文件")
+        config = d.get("config", {})
+        if config.get("method") not in (*EXT, "volume"):
+            raise ValueError("未识别的定量方式")
+        if len(config.get("rows", [])) > 20000 or len(config.get("species", [])) > 12:
+            raise ValueError("定量文件超过支持行数")
+        return dict(config=config, notice="已载入 " + path.name)
+    d = unpack(raw)
+    return dict(config=d, notice="已读旧格式。请核对单位和文字，旧版本保存时可能截短文本。")

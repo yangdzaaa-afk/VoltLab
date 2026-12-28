@@ -4,9 +4,11 @@ import io
 
 import numpy as np
 
-from voltlab.analysis.impedance import studio as eis_studio
-from voltlab.analysis.quantitation import studio as quant_studio
-from voltlab.analysis.simulation import studio as cv_studio
+from voltlab.analysis.impedance import model as impedance
+from voltlab.analysis.impedance import results as eis_results
+from voltlab.analysis.quantitation.calibration import compute
+from voltlab.analysis.simulation import results as cv_results
+from voltlab.analysis.simulation.chemistry import preset
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame
 from voltlab.reporting.workbook import book
@@ -52,19 +54,17 @@ def check_renderers():
     corr = prepare([("test", ("E", xx, cy, None))], dict(mode="corrosion", corrStyle="fit"))
     if not frame(corr, {})[-1]["corrosion"][0]["icorr"]:
         raise RuntimeError("Corrosion fit")
-    model = cv_studio.preset("E")
-    cv = cv_studio.evaluate(dict(settings=model), [])
-    if not frame(cv_studio.graph(cv, dict(view="profile"), 0.1), {})[0]:
+    model = preset("E")
+    cv = cv_results.evaluate(dict(settings=model), [])
+    if not frame(cv_results.graph(cv, dict(view="profile"), 0.1), {})[0]:
         raise RuntimeError("CV model")
-    sheet = quant_studio.compute(
-        dict(method="addition", rule="chi21", rows=[dict(x=i, y=i + 2) for i in range(4)])
-    )
+    sheet = compute(dict(method="addition", rule="chi21", rows=[dict(x=i, y=i + 2) for i in range(4)]))
     if abs(sheet[1].stats["value"] - 2) > 1e-5 or not frame(sheet, {})[0]:
         raise RuntimeError("Standard addition")
-    circuit = eis_studio.impedance.preset("rqw")
-    simulated = eis_studio.simulate(circuit, {})
-    fit = eis_studio.solve(simulated, dict(model=circuit), None, None)
-    fitted = eis_studio.evaluate([simulated], fit)
+    circuit = impedance.preset("rqw")
+    simulated = eis_results.simulate(circuit, {})
+    fit = eis_results.solve(simulated, dict(model=circuit), None, None)
+    fitted = eis_results.evaluate([simulated], fit)
     if not fitted[1].fitted or not frame(fitted, {})[0]:
         raise RuntimeError("Impedance circuit")
     if not book(measured, items, o).startswith(b"PK"):

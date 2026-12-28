@@ -25,7 +25,7 @@
 1. [dataio.bundle](../voltlab/formats/dataio.py) 读取文件及通道。各通道携带原始数组、方法、来源和条件，后处理按配方派生数列。
 2. [sessions](../voltlab/workflow/sessions.py) 管理原始点、历史选项与标记点。[worklist](../voltlab/workflow/worklist.py) 负责批量配对、预检和续做。
 3. [workflow.pipeline](../voltlab/workflow/pipeline.py) 的 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
-4. [paper](../voltlab/reporting/paper.py) 负责坐标、单位、图形和几何数据。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
+4. [paper](../voltlab/reporting/paper.py) 负责刻度、图形和几何数据。单位由 [data.units](../voltlab/data/units.py) 同时换算数值与列名。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
 
 图中标注的[鼠标和编辑操作](../voltlab/ui/scripts/plots/annotations.js)与[坐标校验和渲染](../voltlab/reporting/annotations.py)分别维护。[标注测试](../tests/reporting/test_annotations.py)包含缩放、对数轴、反向轴、历史记录和回放前缀。
 
@@ -41,8 +41,12 @@
 | 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |
 | 记录、标记、还原、回放 | [history](../voltlab/desktop/controllers/history.py) | [记录存储](../voltlab/workflow/sessions.py) |
 | 数据表、图中读点、预览、导出 | [plotting](../voltlab/desktop/controllers/plotting.py) | [预览](../voltlab/reporting/preview.py)、[Excel](../voltlab/reporting/workbook.py) |
+| 批次核对、开始、停止和导出 | [batch](../voltlab/desktop/controllers/batch.py) | [状态和记录](../voltlab/workflow/worklist.py) · [批次报告](../voltlab/reporting/worklist_report.py) |
+| 等效电路、拟合和生成阻抗谱 | [impedance](../voltlab/desktop/controllers/impedance.py) | [模型](../voltlab/analysis/impedance/model.py) · [结果](../voltlab/analysis/impedance/results.py) |
+| 标准加入、外标与定量报告 | [quantitation](../voltlab/desktop/controllers/quantitation.py) | [标定](../voltlab/analysis/quantitation/calibration.py) · [响应与报告](../voltlab/analysis/quantitation/report.py) |
+| CV 模拟和拟合 | [simulation](../voltlab/desktop/controllers/simulation.py) | [求解](../voltlab/analysis/simulation/model.py) · [结果](../voltlab/analysis/simulation/results.py) |
 
-批次、阻抗、定量和 CV 模拟由各自的工作区处理。模型选择和保存路径通过 [dialogs](../voltlab/desktop/dialogs.py) 与系统交互。数值模块不依赖 Windows 窗口。用于可执行文件的[渲染自检](../voltlab/desktop/checks.py)与[真实桌面流程测试](../tools/check_desktop.py)分别维护。
+模型选择和保存路径通过 [dialogs](../voltlab/desktop/dialogs.py) 与系统交互。数值模块不依赖 Windows 窗口。用于可执行文件的[渲染自检](../voltlab/desktop/checks.py)与[真实桌面流程测试](../tools/check_desktop.py)分别维护。
 
 ## 开发和测试
 

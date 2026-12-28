@@ -2,23 +2,37 @@
 
 import threading
 
-from voltlab.analysis.impedance import studio as eis_studio
-from voltlab.analysis.quantitation import studio as quant_studio
-from voltlab.analysis.simulation import studio as cv_studio
-from voltlab.desktop import dialogs
-from voltlab.desktop.controllers import conversion, files, history, monitor, planning, plotting
-from voltlab.reporting.paper import get_bounds
-from voltlab.reporting.preview import frame
-from voltlab.reporting.workbook import book
+from voltlab.desktop.controllers import (
+    batch,
+    conversion,
+    files,
+    history,
+    impedance,
+    monitor,
+    planning,
+    plotting,
+    quantitation,
+    simulation,
+)
 from voltlab.workflow import worklist
-from voltlab.workflow.pipeline import prepare
 
 lock = threading.Lock()
 
 
 def _routes():
     result = {}
-    for module in (conversion, files, history, monitor, planning, plotting):
+    for module in (
+        batch,
+        conversion,
+        files,
+        history,
+        impedance,
+        monitor,
+        planning,
+        plotting,
+        quantitation,
+        simulation,
+    ):
         duplicates = result.keys() & module.COMMANDS.keys()
         if duplicates:
             raise RuntimeError(f"Duplicate desktop commands: {sorted(duplicates)}")
@@ -36,8 +50,8 @@ class Api:
         self._examples = None
         self._session = None
         self._imported_macro = None
-        self._eis = eis_studio.Workspace()
-        self._cv = cv_studio.Workspace()
+        self._eis = impedance.Workspace()
+        self._cv = simulation.Workspace()
         self._chart = None
         self._editor = None
         self._watch = None
@@ -67,12 +81,4 @@ class Api:
         action = COMMANDS.get(cmd)
         if action is not None:
             return action(self, cmd, p)
-        if cmd.startswith("batch"):
-            return self._batch.dispatch(cmd, p, self, prepare, get_bounds, dialogs.save_as)
-        if cmd.startswith("quant"):
-            return quant_studio.dispatch(cmd, p, self, frame, dialogs.save_as)
-        if cmd.startswith("cv"):
-            return self._cv.call(cmd, p, self, frame, dialogs.save_as, book)
-        if cmd.startswith("eis"):
-            return self._eis.call(cmd, p, self, frame, dialogs.save_as)
         raise ValueError("未知请求")

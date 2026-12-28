@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from voltlab.analysis.simulation.chemistry import PRESETS, F, Network, mechanism, parse, preset, validate
 from voltlab.analysis.simulation.fit import fit, measured, selection, signature
 from voltlab.analysis.simulation.model import simulate
-from voltlab.analysis.simulation.studio import evaluate, graph, trace
+from voltlab.analysis.simulation.results import evaluate, graph, trace
 from voltlab.formats.cv_file import pack, unpack
 from voltlab.reporting.preview import frame
 from voltlab.reporting.workbook import book

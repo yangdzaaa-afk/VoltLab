@@ -242,7 +242,7 @@ def test_simulator_and_sign():
 
 
 def test_safe_cancel():
-    from voltlab.analysis.fitting import FitJob
+    from voltlab.desktop.fitting import FitJob
 
     def worker(*, notify, cancel):
         notify({"count": 1})

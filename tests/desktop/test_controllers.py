@@ -5,7 +5,7 @@ import json
 import pytest
 
 from voltlab.analysis.impedance import model
-from voltlab.analysis.simulation import studio
+from voltlab.analysis.simulation.chemistry import preset
 from voltlab.desktop import dialogs
 from voltlab.desktop.app import COMMANDS, Api
 from voltlab.formats import cv_file, imp_file
@@ -30,7 +30,7 @@ def test_formats_can_be_opened_at_the_desktop_boundary(tmp_path, monkeypatch):
     c = tmp_path / "等效电路.imp"
     c.write_bytes(imp_file.pack(model.preset("rqw")))
     v = tmp_path / "机理.sim"
-    v.write_bytes(cv_file.pack(studio.preset("E")))
+    v.write_bytes(cv_file.pack(preset("E")))
     q = tmp_path / "定量.json"
     cfg = {"method": "volume", "rows": []}
     q.write_text(json.dumps({"format": "VoltLab.Quant.1", "config": cfg}), encoding="utf8")

@@ -7,7 +7,7 @@ import pytest
 
 from voltlab.analysis.impedance.layout import X_BOUNDS, Y_BOUNDS, move, position, ranked
 from voltlab.analysis.impedance.model import PRESETS, Circuit, grid, preset
-from voltlab.analysis.impedance.studio import signature
+from voltlab.analysis.impedance.results import signature
 from voltlab.desktop.app import Api
 from voltlab.formats.imp_file import pack, unpack
 
