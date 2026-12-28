@@ -22,6 +22,7 @@ sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
 import appearance
+import panels
 import worklist
 import eis_studio
 import quant_studio
@@ -140,7 +141,7 @@ def portion(items,percent):
 
 def raw_view(o):
     return dict(o,mode='raw',recipe=[],cycle='',scan='',r='',limit=100,
-                paper={k:v for k,v in o.get('paper',{}).items() if k in ('unit','layout','theme')})
+                paper={k:v for k,v in o.get('paper',{}).items() if k in ('unit','chargeUnit','layout','theme')})
 
 
 class Prepared(tuple):
@@ -243,6 +244,8 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd=='panels':
+            return panels.dispatch(p,self._items,prepare,save_as)
         if cmd=='plotClipboard':
             return appearance.clipboard(p)
         if cmd in ('readPlotStyle','savePlotStyle'):

@@ -352,6 +352,7 @@ function drawFiles(list,ids,errors,restore=false){
 }
 function setupLibrary(){
  bind('gridOpen',openGrid)
+ bind('panelsOpen',panelView.open)
  bind('connect',conditions)
  bind('bring',()=>$('open').click())
  bind('single',()=>selectFiles(checked().slice(0,1)))

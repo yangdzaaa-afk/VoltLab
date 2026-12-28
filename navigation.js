@@ -11,7 +11,7 @@ const plotNav=(()=>{
   if(view==='wave')return [tech,planDetails].join(':')
   const o=$('options').elements
   return JSON.stringify([checked(),$('mode').value,$('transform').value,$('relationship').value,
-    o.basis.value,$('area').value.trim(),val('unit').value,activeSteps()])
+    o.basis.value,$('area').value.trim(),val('unit').value,val('chargeUnit').value,activeSteps()])
  }
  function buttons(){
   $('previousRange').disabled=!stacks[view]?.length

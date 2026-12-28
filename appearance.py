@@ -9,6 +9,7 @@ import sessions
 
 CHOICES={
     'layout':('single','double'),
+    'chargeUnit':('auto','C','mC','µC','nC','pC'),
     'unit':('auto','A','mA','µA','nA','pA'),
     'legend':('auto','off','on'),
     'legendPos':('best','upper right','upper left','lower left','lower right','center right','center left'),

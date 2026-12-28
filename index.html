@@ -17,7 +17,7 @@
 <main>
 <aside id="library">
 <div class="head"><h2>数据与通道</h2><button id="clear">清空</button></div>
-<div id="find"><input id="filter" placeholder="搜索文件或通道" type="search"><div class="foot"><button id="same">叠加同类</button><button id="single">仅保留首条</button></div></div>
+<div id="find"><input id="filter" placeholder="搜索文件或通道" type="search"><div class="foot"><button id="same">叠加同类</button><button id="single" title="仅保留首条">只看首条</button><button id="panelsOpen" title="跨方法并排比较">并排比较</button></div></div>
 <div class="scroll"><div id="errors"></div><div id="files"></div></div>
 <div id="link"><button id="batchFiles">批量分析所选数据</button><small id="selected"></small><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button></div>
 </aside>
@@ -59,7 +59,8 @@
 <form id="styleForm" hidden>
 <h2>期刊图预设</h2>
 <label>版式<select name="layout"><option value="single">单栏</option><option value="double">双栏</option></select></label>
-<label>电流单位<select name="unit"><option value="auto">自动选择</option><option>mA</option><option>µA</option><option>nA</option><option>pA</option><option>A</option></select></label>
+<label id="currentUnits">电流单位<select name="unit"><option value="auto">自动选择</option><option>mA</option><option>µA</option><option>nA</option><option>pA</option><option>A</option></select></label>
+<label id="chargeUnits" hidden>电量单位<select name="chargeUnit"><option value="auto">自动选择</option><option>mC</option><option>µC</option><option>nC</option><option>pC</option><option>C</option></select></label>
 <div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
 <input hidden name="series"><button id="curveAppearance" type="button">编辑曲线和图例</button>
 <div class="pair"><label>图例位置<select name="legendPos"><option value="best">自动</option><option value="upper left">左上</option><option value="upper right">右上</option><option value="lower left">左下</option><option value="lower right">右下</option><option value="center left">靠左</option><option value="center right">靠右</option></select></label>
@@ -279,4 +280,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="panels.js"></script><script src="studio.js"></script></html>

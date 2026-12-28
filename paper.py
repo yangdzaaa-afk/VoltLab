@@ -16,8 +16,24 @@ from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STY
 from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator, FixedLocator, NullFormatter
 
 
+def charge_unit(peak):
+    return 'C' if peak==0 or peak>=1 else 'mC' if peak>=1.e-3 else 'µC' if peak>=1.e-6 else 'nC' if peak>=1.e-9 else 'pC'
+
+
 def scale_current(result,settings):
     labels,rows,notes=result
+    if labels[1]=='Charge (C)':
+        legacy=any(settings.get(k) for k in ('ymin','ymax','ystep')) and not settings.get('rangeY')
+        unit=settings.get('chargeUnit','C' if legacy else 'auto')
+        if unit=='auto':
+            unit=charge_unit(max(float(np.max(np.abs(r[2]))) for r in rows))
+            settings['chargeUnit']=unit
+        scale={'C':1.,'mC':1.e3,'µC':1.e6,'nC':1.e9,'pC':1.e12}[unit]
+        adjusted=list(notes)
+        for i,(name,x,y,f) in enumerate(rows[:len(notes)]):
+            adjusted[i]=notes[i].replace(f'最小 {y.min():.5g} / 最大 {y.max():.5g} C',
+                          f'最小 {y.min()*scale:.5g} / 最大 {y.max()*scale:.5g} {unit}')
+        return ((labels[0],f'Charge ({unit})'),[(n,x,y*scale,f) for n,x,y,f in rows],adjusted)
     density=labels[1]=='Current density (mA cm⁻²)'
     if labels[1]!='Current (A)' and not density:
         return result
@@ -147,7 +163,7 @@ def set_ticks(axis,step):
     axis.set_minor_locator(AutoMinorLocator(STYLE['minorTicks']+1))
 
 
-def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,caption=None):
+def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,caption=None,panel=None):
     labels,rows,_=result
     cfg=range_config(labels,settings,geometry)
     buf=io.BytesIO()
@@ -159,10 +175,20 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
         # Latin family and let the installed CJK face supply missing glyphs.
         matplotlib.rcParams['font.family']=[*matplotlib.rcParams['font.family'],'Microsoft YaHei']
         appearance.configure(matplotlib,cfg)
-        fig=Figure()
-        if getattr(rows,'title','') or caption or cfg.get('chartTitle'):
-            fig.subplots_adjust(top=min(fig.subplotpars.top,.89))
-        ax=fig.subplots()
+        scale=1.
+        if panel is None:
+            fig=Figure()
+            if getattr(rows,'title','') or caption or cfg.get('chartTitle'):
+                fig.subplots_adjust(top=min(fig.subplotpars.top,.89))
+            ax=fig.subplots()
+        else:
+            fig,rect,scale=panel
+            for name in ('axes.labelsize','legend.fontsize','xtick.labelsize','ytick.labelsize',
+                         'lines.linewidth','lines.markersize','lines.markeredgewidth',
+                         'xtick.major.size','ytick.major.size','xtick.minor.size','ytick.minor.size',
+                         'xtick.major.pad','ytick.major.pad','axes.titlepad'):
+                matplotlib.rcParams[name]*=scale
+            ax=fig.add_axes(rect)
         for idx,key in enumerate(('x','y')):
             low,high,step=bounds[idx]
             if cfg.get(key+'min','')!='':
@@ -209,7 +235,7 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
             ax.invert_yaxis()
         if cfg.get('grid','off')!='off':
             ax.set_axisbelow(True)
-            ax.grid(visible=True,axis=cfg['grid'],color='#a3b6c0',linewidth=.85,alpha=.48,linestyle='--')
+            ax.grid(visible=True,axis=cfg['grid'],color='#a3b6c0',linewidth=.85*scale,alpha=.48,linestyle='--')
         if geometry is not None:
             geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
                             y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
@@ -312,10 +338,18 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
         title=caption or appearance.plain(cfg.get('chartTitle','')) or getattr(rows,'title','')
         if title:
             size=sum(2 if ord(ch)>255 else 1 for ch in title)
-            ax.set_title(title[:60],fontsize=max(11,min(25,690/max(1,size))),parse_math=False)
+            ax.set_title(title[:60],fontsize=scale*max(11,min(25,690/max(1,size))),parse_math=False)
         if getattr(rows,'edge',None) is None:
             appearance.legend(ax,cfg,len(rows),add_legend)
         finish_axes(ax)
+        if panel is not None:
+            for spine in ax.spines.values():
+                spine.set_linewidth(spine.get_linewidth()*scale)
+            for axis in (ax.xaxis,ax.yaxis):
+                for tick in [*axis.get_major_ticks(),*axis.get_minor_ticks()]:
+                    for line in (tick.tick1line,tick.tick2line):
+                        line.set_markeredgewidth(line.get_markeredgewidth()*scale)
+            return ax
         if pages is not None:
             pages.savefig(fig,dpi=160)
         else:
