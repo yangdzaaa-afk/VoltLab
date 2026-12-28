@@ -455,11 +455,12 @@ class Api:
                 return [self._list(),added,errors]
             return None
         if cmd=='receiveTest':
-            from rx_capture import read,demo
+            from rx_capture import read,demo,pulse_demo
             from dataio import TraceName
-            if p not in ('truncated','whole'):
+            if p not in ('truncated','whole','swv'):
                 raise ValueError('请指定自检类型')
-            trace=read(io.BytesIO(demo(p=='truncated')),'i-t 接收测试',TraceName)
+            raw=pulse_demo() if p=='swv' else demo(p=='truncated')
+            trace=read(io.BytesIO(raw),('SWV' if p=='swv' else 'i-t')+' 接收测试',TraceName)
             self._items.extend(trace)
             return [self._list(),[]]
         if cmd=='preferences':

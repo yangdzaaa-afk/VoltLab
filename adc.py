@@ -92,6 +92,9 @@ class Channel:
         elif self.rate is not None or self.step is not None:
             raise ValueError('该模式的接收换算不使用扫描参数')
 
+    def sample(self,raw,index,charge):
+        return decode(self,raw,index,charge)
+
     @property
     def size(self):
         return WIDTH[self.method][self.mode]*self.reads
@@ -199,7 +202,7 @@ class Receiver:
         offset=0
         while self.count<self.spec.length and len(self.pending)-offset>=step:
             try:
-                p=decode(self.spec,self.pending[offset:offset+step],self.count+1,self.charge)
+                p=self.spec.sample(self.pending[offset:offset+step],self.count+1,self.charge)
             except (ValueError,OverflowError) as exc:
                 self.state='invalid'
                 self.detail=f'第 {self.count+1} 点 · {exc}'

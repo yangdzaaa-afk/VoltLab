@@ -14,6 +14,7 @@ import zlib
 import numpy as np
 
 from adc import Channel,Receiver,single,sweep,timed
+from pulse_adc import Pulse, WIDTH as PULSE_METHODS
 
 MAGIC=b'VLRX/1\n'
 HEADER=struct.Struct('<II')
@@ -58,7 +59,7 @@ def coordinates(spec,axis):
         if set(axis)!={'start','low','high','up'}:
             raise ValueError('请指定扫描起点、上下限和方向')
         return sweep(spec,**axis)
-    if spec.method in ('SCV','TAFEL'):
+    if spec.method in ('SCV','TAFEL') or (isinstance(spec,Pulse) and spec.kind=='E'):
         # Start each recorded linear run from its own resolved initial value.
         rows=axis.get('segments')
         if set(axis)!={'segments'} or type(rows) is not list or not 0<len(rows)<=10000:
@@ -82,6 +83,8 @@ def coordinates(spec,axis):
         return steps()
     if axis:
         raise ValueError('计时记录使用采样间隔')
+    if isinstance(spec,Pulse):
+        return (j*spec.interval for j in range(1,spec.length+1))
     return timed(spec)
 
 
@@ -95,7 +98,9 @@ def _descriptor(stream):
             raise ValueError('离线接收记录的描述不完整')
         if d['origin'] not in ('synthetic','external'):
             raise ValueError('需标明是合成数据还是外部字节')
-        spec=Channel(**d['channel'])
+        channel=d['channel']
+        cls=Pulse if channel.get('method') in PULSE_METHODS else Channel
+        spec=cls(**channel)
         return spec,d['axis'],d['origin']
     except (AttributeError,TypeError,EOFError,OverflowError,RecursionError,UnicodeError,json.JSONDecodeError):
         raise ValueError('无法读取离线接收记录的描述') from None
@@ -106,19 +111,31 @@ def read(stream,title,name_type):
     xs=coordinates(spec,axis)
     rec=Receiver(spec)
     h=hashlib.sha256()
-    with_q=spec.method in ('CV','LSV','CA','i-t')
+    multi=isinstance(spec,Pulse)
+    with_q=spec.charge if multi else spec.method in ('CV','LSV','CA','i-t')
+    labels=spec.labels if multi else ('',)
+    has_code=spec.mode==14 or spec.method=='BE'
+    has_overflow=spec.method not in ('OCPT','ACV','SHACV','BE')
     cols=['ADC 计数','校准后 / V']
+    if multi:
+        probe=spec.sample(bytes(spec.size),1,0.)
+        cols=[f'ADC 计数 {j+1}' for j in range(len(probe.counts))]
+        cols+=[f'换算电压 {j+1} / V' for j in range(len(probe.volts))]
+        cols+=['状态字节' if spec.method=='HMV' else f'辅助电压 {j+1} / V' for j in range(len(probe.auxiliary))]
     if spec.method!='OCPT':
-        cols+=['灵敏度 / (A V⁻¹)','溢出标志']
-    if spec.mode==14:
+        cols.append('灵敏度 / (A V⁻¹)')
+    if has_overflow:
+        cols.append('溢出标志')
+    if has_code:
         cols.append('量程码')
     if with_q:
         cols.append('接收累积电量 / C')
+    nbase=len(labels)+1
     # Split the exact original bytes into integers of <= 5 bytes. Each
     # has an exact roundtrip through numeric tables and VLT floating columns.
     groups=[(j,min(j+5,spec.size)) for j in range(0,spec.size,5)] if spec.size<=80 else []
     cols.extend(f'原码字节 {i+1}–{j} / LE' for i,j in groups)
-    if spec.length*(len(cols)+2)>24_000_000:
+    if spec.length*(len(cols)+nbase)>24_000_000:
         raise ValueError('接收记录超过当前一次导入的容量')
     blocks=0
     issue=''
@@ -147,12 +164,15 @@ def read(stream,title,name_type):
             before=rec.count
             ps=rec.feed(block[start:start+65536])
             if ps:
-                rows=np.empty((len(ps),2+len(cols)),dtype=float)
+                rows=np.empty((len(ps),nbase+len(cols)),dtype=float)
                 for j,p in enumerate(ps):
-                    row=[next(xs),p.value,p.adc,p.volts]
+                    row=([next(xs),*p.values,*p.counts,*p.volts,*p.auxiliary] if multi else
+                         [next(xs),p.value,p.adc,p.volts])
                     if spec.method!='OCPT':
-                        row.extend((p.sensitivity,p.overflow))
-                    if spec.mode==14:
+                        row.append(p.sensitivity)
+                    if has_overflow:
+                        row.append(p.overflow)
+                    if has_code:
                         row.append(p.code)
                     if with_q:
                         row.append(p.charge)
@@ -172,14 +192,13 @@ def read(stream,title,name_type):
     a=np.vstack(pieces).T
     state='异常截断' if issue or status!='payload' else '收齐预期字节'
     origin_text='合成自检' if origin=='synthetic' else '外部字节 · 未验证'
-    name=name_type(f'{title} · {origin_text}'+(' · 片段' if state=='异常截断' else ''))
-    name.technique=spec.method
-    name.scan=spec.rate*1000 if spec.rate else None
-    name.source=dict(zip(cols,a[2:],strict=True))
+    title=f'{title} · {origin_text}'+(' · 片段' if state=='异常截断' else '')
+    source=dict(zip(cols,a[nbase:],strict=True))
+    scan=spec.rate*1000 if not multi and spec.rate else None
     info={'格式':'VoltLab 接收记录 VLRX/1','来源':origin_text,'方法':spec.method,'接收状态':state,
           '设备结束':'没有设备确认','采样模式':spec.mode,'有效点数':rec.count,'计划点数':spec.length,
           '输入块数':blocks,'换算字节数':rec.offset,'每点字节数':spec.size,
-          '每点读取次数':spec.reads,'累积除数':spec.divider,'ADC 满标度 / V':spec.full_scale,
+          '每点读取次数':len(spec.widths) if multi else spec.reads,'累积除数':spec.divider,'ADC 满标度 / V':spec.full_scale,
           'ADC 零点 / V':spec.adc_zero,'ADC 增益':spec.adc_gain,'采样间隔 / s':spec.interval,
           '坐标来源':'按给定实验参数推算','完整输入块 SHA-256':h.hexdigest()}
     if not groups:
@@ -188,19 +207,44 @@ def read(stream,title,name_type):
         info['恢复提示']=issue or rec.detail
     if spec.positive:
         info['电流方向']='氧化为正' if spec.positive=='anodic' else '还原为正'
+    if has_overflow:
         info['溢出点数']=rec.overflows
         info['溢出阈值 / V']=spec.overflow_at
-    if name.scan:
-        info['扫速 / mV s⁻¹']=name.scan
+    if scan:
+        info['扫速 / mV s⁻¹']=scan
         info['电位间隔 / V']=spec.step
         info['起始电位 / V']=axis['start']
         info['上限电位 / V']=axis['high']
         info['下限电位 / V']=axis['low']
-    if spec.mode==14:
+    if has_code:
         info['特殊量程分支']=int(spec.special_range)
-    name.metadata=info
-    k='V' if spec.method=='OCPT' else 't' if spec.method in ('CA','i-t') else 'E'
-    return [(name,(k,a[0],a[1],None))]
+    if multi:
+        if spec.pulse is not None:
+            info['脉冲幅度 / V']=spec.pulse
+        if spec.divisors:
+            info['各分量除数']=list(spec.divisors)
+        if spec.cycles:
+            info['相位分组前计数']=spec.cycles
+        if spec.method in ('ACV','SHACV','BE'):
+            info['溢出说明']='此分支未判定溢出'
+        k=spec.kind
+    else:
+        k='V' if spec.method=='OCPT' else 't' if spec.method in ('CA','i-t') else 'E'
+    out=[]
+    def emit(label,kind,y):
+        name=name_type(title+(' · '+label if label else ''))
+        name.technique=spec.method
+        name.scan=scan
+        name.source=source
+        name.metadata=dict(info)
+        if label:
+            name.metadata['通道']=label
+        out.append((name,(kind,a[0],y,None)))
+    for j,label in enumerate(labels,1):
+        emit(label,k,a[j])
+    if spec.method=='BE':
+        emit('电量','C',source['接收累积电量 / C'])
+    return out
 
 
 def bundle(path,name_type):
@@ -226,3 +270,14 @@ def demo(interrupt=False):
     for i in range(0,len(data),57):
         out.write(pack(data[i:i+57]))
     return out.getvalue()
+
+def pulse_demo():
+    """Square-wave two-channel signal split at different byte offsets."""
+    spec=Pulse('SWV',1,240,2.5,0.,1.,2.4,.04,'anodic',1e-5)
+    e=-.38+np.arange(spec.length)*.004
+    peak=np.exp(-.5*((e-.014)/.042)**2)+.53*np.exp(-.5*((e-.277)/.035)**2)
+    drift=e*.11+.33
+    values=np.rint((1+np.column_stack((drift+peak,-.02+drift-.44*peak))/spec.full_scale)*32768).astype('<u2')
+    data=values.tobytes()
+    return (header(spec,{'segments':[[-.38,.004,spec.length]]},'synthetic')
+            +b''.join(pack(data[i:i+13]) for i in range(0,len(data),13)))
