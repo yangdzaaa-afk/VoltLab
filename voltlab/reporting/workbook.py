@@ -5,12 +5,9 @@ import json
 
 from openpyxl import Workbook
 
-from voltlab.analysis import corrosion
-from voltlab.analysis.impedance import studio as eis_studio
 from voltlab.analysis.processing import NAMES, integer
-from voltlab.analysis.quantitation import studio as quant_studio
-from voltlab.analysis.simulation import studio as cv_studio
 from voltlab.data.tables import columns, literal
+from voltlab.reporting.sheets import corrosion, impedance, quantitation, simulation
 
 
 def book(result, items, o):
@@ -44,7 +41,7 @@ def book(result, items, o):
             steps.append([i, NAMES[p["op"]], json.dumps(p, ensure_ascii=False)])
 
     if hasattr(rows, "cv"):
-        cv_studio.spreadsheet(wb, rows)
+        simulation.spreadsheet(wb, rows)
     changes = [(i, p) for i, p in enumerate(o.get("recipe") or [], 1) if p["op"] == "replace"]
     if changes:
         audit = wb.create_sheet("单点修改")
@@ -70,9 +67,9 @@ def book(result, items, o):
     if hasattr(rows, "corrosion"):
         corrosion.spreadsheet(wb, rows)
     if hasattr(rows, "entries"):
-        quant_studio.spreadsheet(wb, result)
+        quantitation.spreadsheet(wb, result)
     if hasattr(rows, "spectra"):
-        eis_studio.spreadsheet(wb, rows)
+        impedance.spreadsheet(wb, rows)
     if hasattr(rows, "special"):
         detail = wb.create_sheet("特征图逐点")
         detail.freeze_panes = "A2"

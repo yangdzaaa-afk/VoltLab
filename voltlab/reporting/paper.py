@@ -16,7 +16,7 @@ from matplotlib.ticker import (
     NullFormatter,
 )
 
-from voltlab.reporting import annotations, appearance
+from voltlab.reporting import annotations, appearance, layers
 
 preset_dir = Path.home() / ".codex/chart-presets"
 if getattr(sys, "frozen", False):
@@ -290,19 +290,13 @@ def chart(
                 cfg.get("points") != "off" and (f is not None or name == "ΔI/2")
             )
             if hasattr(rows, "baseline"):
-                from voltlab.reporting.baseline_preview import plot
-
-                plot(ax, rows, i, x, y, name)
+                layers.baseline(ax, rows, i, x, y, name)
                 continue
             if hasattr(rows, "cv"):
-                from voltlab.analysis.simulation import studio as cv_studio
-
-                cv_studio.render_trace(ax, rows, i, x, y, color, label)
+                layers.simulation(ax, rows, i, x, y, color, label)
                 continue
             if hasattr(rows, "corrosion"):
-                from voltlab.analysis import corrosion
-
-                corrosion.plot(ax, rows.corrosion[i], color, x, y, len(rows) == 1, label)
+                layers.corrosion(ax, rows.corrosion[i], color, x, y, len(rows) == 1, label)
                 continue
             if getattr(rows, "tags", None):
                 tag = rows.tags[i]
@@ -441,9 +435,7 @@ def chart(
                 xx = np.array([min(x), max(x)])
                 ax.plot(xx, np.polyval(np.polyfit(x, y, 1), xx), color=color)
         if hasattr(rows, "hand"):
-            from voltlab.analysis.peaks import manual as manual_studio
-
-            manual_studio.plot(ax, rows, colors)
+            layers.manual(ax, rows, colors)
         ax.set_xlabel(appearance.plain(cfg.get("xLabel", "")) or labels[0], parse_math=False)
         ax.set_ylabel(appearance.plain(cfg.get("yLabel", "")) or labels[1], parse_math=False)
         title = caption or appearance.plain(cfg.get("chartTitle", "")) or getattr(rows, "title", "")

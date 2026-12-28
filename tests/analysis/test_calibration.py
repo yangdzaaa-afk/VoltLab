@@ -13,6 +13,7 @@ from voltlab.formats import cal_file
 from voltlab.formats.dataio import TraceName
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame
+from voltlab.reporting.sheets.quantitation import workbook
 from voltlab.reporting.workbook import book
 from voltlab.workflow.pipeline import prepare
 
@@ -166,7 +167,7 @@ def test_report_rhe_and_export():
     row = result[1].entries[0]
     assert row["E"] == pytest.approx(0.4, abs=0.002) and row["original"] == pytest.approx(-0.2, abs=0.002)
     assert frame(result, {})[-1]["report"][0]["count"] == 1
-    for content in (quant_studio.workbook(result, o), book(result, source, dict(mode="report", quant=o))):
+    for content in (workbook(result, o), book(result, source, dict(mode="report", quant=o))):
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True)
         values = list(wb["定量数据"].values)
         assert len(values) == 3

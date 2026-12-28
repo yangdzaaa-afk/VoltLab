@@ -2,8 +2,6 @@
 
 import base64
 
-import numpy as np
-
 from voltlab.analysis.core import number
 from voltlab.analysis.processing import compute_baseline, derive, integer, slices
 from voltlab.data.units import display_gain, scale_current
@@ -94,41 +92,3 @@ def preview(items, options, request):
         view=view,
         trace=trace,
     )
-
-
-def plot(ax, rows, i, x, y, label):
-    fit = rows.baseline
-    if label == "Baseline":
-        if rows.operation == "drawLine":
-            show = fit.included
-            ax.plot(x[show], y[show], color="#c6482a", linewidth=2.0, linestyle="--", zorder=4)
-        else:
-            ax.plot(x, y, color="#c6482a", linewidth=2.0, linestyle="--", zorder=4)
-        if fit is not None and fit.anchors is not None:
-            idx = fit.anchors[fit.included[fit.anchors]]
-            ax.plot(x[idx], y[idx], "o", color="#c6482a", markeredgecolor="white", zorder=5)
-        return
-    ax.plot(x, y, color="#175c97" if label == "Input" else "#05695e", linewidth=2.2)
-    if label == "Difference":
-        ax.axhline(0.0, color="#8396a0", linewidth=1.0, linestyle="--")
-    if fit is not None and rows.operation == "baseline":
-        # A point at a window boundary is retained by both CHI algorithms.
-        keep = np.flatnonzero(fit.included)
-        subset = keep[:: max(1, len(keep) // 240)]
-        ax.plot(
-            x[subset],
-            y[subset],
-            "o",
-            color="#175c97" if label == "Input" else "#05695e",
-            markersize=4.0,
-            zorder=3,
-        )
-        edges = np.flatnonzero(np.diff(np.r_[0, ~fit.included, 0]))
-        for start, stop in edges.reshape(-1, 2):
-            ax.axvspan(
-                min(x[start], x[stop - 1]),
-                max(x[start], x[stop - 1]),
-                color="#b66e12",
-                alpha=0.10,
-                zorder=0,
-            )
