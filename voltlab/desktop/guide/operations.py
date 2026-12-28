@@ -21,7 +21,7 @@ ARTICLES = {
             ),
             (
                 "离线范围",
-                "保持电极夹断开。点实验设计页右下角的检查按钮，选择本机或实验电脑 USB。开路可读一次或连续采集。内置 1 kΩ 电阻支持 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA 和 TPA 的低幅检查。检查参数与样品分开。",
+                "保持电极夹断开。点实验设计页右下角的检查按钮，选择本机或实验电脑 USB。开路可读一次或连续采集。内置 1 kΩ 电阻支持 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV 和 SHACV 的低幅检查。检查参数与样品分开。",
             ),
         ],
     ),

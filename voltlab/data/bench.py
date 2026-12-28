@@ -70,9 +70,21 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
-    if meta.get("周期 / ms") and name.technique in ("SWV", "NPV", "DPV", "DNPV", "DPA", "DDPA", "TPA"):
+    if meta.get("周期 / ms") and name.technique in (
+        "SWV",
+        "NPV",
+        "DPV",
+        "DNPV",
+        "DPA",
+        "DDPA",
+        "TPA",
+        "ACV",
+        "SHACV",
+    ):
         result.update(
             pulse=meta["周期 / ms"],
+            frequency=meta.get("频率 / Hz"),
+            harmonic=meta.get("提取谐波"),
             sequence=meta.get("电位序列 / mV"),
             label=meta.get("通道"),
             mean=float(np.mean(y) * 1e6),

@@ -546,3 +546,65 @@ def test_amperometric_switch_mark_and_interruption(bench, monkeypatch, method, e
         for q in range(len(spec.divisors)):
             col = name.source[f"原码字节 {q * 5 + 1}–{q * 5 + 5} / LE"]
             assert np.array_equal(col, [int.from_bytes(buf[q * 5 : q * 5 + 5], "little") for buf in raw])
+
+
+@pytest.mark.parametrize("method", ["ACV", "SHACV"])
+def test_ac_channels_and_tail_on_stop(bench, monkeypatch, method):
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.pipeline import prepare
+
+    api, _ = bench
+    request = dict(method=method, width=20, frequency=50, up=True)
+    plan = dummy.resolve(request)
+    spec = plan.channel(dict(zero=0.007, gain=0.99))
+    d = spec.divider * (spec.cycles >> 2)
+    blocks = [
+        b"".join((d * (32768 + 11 * i + j) + i).to_bytes(5, "little") for j in (15, 26, -5, -27))
+        + (32868 + i).to_bytes(2, "little")
+        + (32668 + i).to_bytes(2, "little")
+        for i in range(7)
+    ]
+    trailer = "1234" * 12
+
+    def driver(port, *, trace, received, ready, **kw):
+        trace.update(
+            firmware=dict(version="22.02"), wave=dict(selected=dummy.alternating.identifier(plan))
+        )
+        ready(spec)
+        for i, buf in enumerate(blocks):
+            received(buf, (i + 1) * plan.interval)
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            series=dict(state="cancelled"),
+            stop=dict(excess_bytes=24, tail_hex=trailer),
+        )
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    payload = dict(PAYLOAD, internal=request, channel=2, points=plan.count, interval=plan.interval)
+    call(api, "instrumentStart", payload)
+    run = api._session
+    run.thread.join(3)
+    poll = call(api, "poll")
+    assert poll["points"] == 7 and poll["capture"]["sampleBytes"] == 24
+    items, options, state = sessions.load(run.path)
+    assert state == "stopped" and len(items) == 3 and options["capture"]["channel"] == 2
+    assert prepare(items, dict(options)).bench["channels"] == spec.labels
+    for idx, (name, (kind, x, y, _)) in enumerate(items):
+        meta = name.metadata
+        assert kind == "E" and np.array_equal(x, list(dummy.coordinates(plan, spec))[:7])
+        assert meta["停止通信"]["tail_hex"] == trailer and meta["提取谐波"] == (
+            1 if method == "ACV" else 2
+        )
+        assert meta["通道"] == spec.labels[idx] and meta["频率 / Hz"] == 50
+        assert meta["交流波形核对"]["selected"] == dummy.alternating.identifier(plan)
+        assert np.array_equal(y, [spec.sample(b, i + 1, 0).values[idx] for i, b in enumerate(blocks)])
+        columns = [col for key, col in name.source.items() if key.startswith("原码字节")]
+        assert [
+            b"".join(
+                int(col[i]).to_bytes(w, "little") for w, col in zip(spec.widths, columns, strict=True)
+            )
+            for i in range(7)
+        ] == blocks
+        bench_info = prepare([items[idx]], dict(options)).bench
+        assert bench_info["frequency"] == 50 and "resistance" not in bench_info

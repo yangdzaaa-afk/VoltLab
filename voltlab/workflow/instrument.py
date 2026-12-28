@@ -116,6 +116,22 @@ class InstrumentStream(Stream):
                         "设定值说明": "电位按采集计划标注，未独立测量端子。",
                     }
                 )
+            elif self.method in dummy.alternating.WAVE_COUNTS:
+                p = self.check
+                self.info.update(
+                    {
+                        "扫描范围 / mV": f"±{p.width}",
+                        "初始方向": "正向" if p.up else "负向",
+                        "周期 / ms": p.period_ms,
+                        "电位增量 / mV": 2,
+                        "正弦幅度 / mV": 5,
+                        "频率 / Hz": p.frequency,
+                        "提取谐波": 2 if self.method == "SHACV" else 1,
+                        "每点读数": len(self.compound.widths),
+                        "每组相位计数": p.phase_count // 4,
+                        "电压说明": "相位组电压为各分量平均电压的四分之一，与原厂求和前的数值相同。辅助读数单独保留。",
+                    }
+                )
             elif self.compound:
                 self.info.update(
                     {
@@ -282,6 +298,11 @@ class InstrumentStream(Stream):
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
+            if self.trace.get("stop"):
+                # Preserve bounded tail diagnostics separately from samples.
+                self.info["停止通信"] = self.trace["stop"]
+            if self.check and self.trace.get("wave"):
+                self.info["交流波形核对"] = self.trace["wave"]
             if self.check and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
             if problem:

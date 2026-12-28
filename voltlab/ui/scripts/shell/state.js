@@ -6,6 +6,7 @@ let groups,
   codes,
   choices,
   labelsByMethod,
+  resistorChecks,
   tech = 'cv',
   queue = [],
   edit = -1,
@@ -37,7 +38,7 @@ function reflayout() {
 function method(k, values = {}) {
   tech = k
   $('benchStart').hidden = false
-  const resistor = ['cv', 'lsv', 'scv', 'tafel', 'it', 'ca', 'cc', 'dpv', 'npv', 'swv', 'dnpv', 'dpa', 'ddpa', 'tpa'].includes(k)
+  const resistor = resistorChecks.includes(code(k))
   text('benchStart', k === 'ocp' ? '开路输入检查…' : resistor ? code(k) + ' · 内置电阻检查…' : '工作站检查…')
   $('benchStart').title = '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]

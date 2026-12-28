@@ -112,7 +112,9 @@ def bench_info(api, cmd, p):
             phaseWidths=dummy.amperometric.WIDTHS,
             phaseMs=dummy.amperometric.HOLD_MS,
             cycleCounts=dummy.amperometric.REPEATS,
-            channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA")},
+            alternating=list(dummy.alternating.WAVE_COUNTS),
+            frequencies=list(dummy.alternating.AVERAGES),
+            channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA", *dummy.alternating.WAVE_COUNTS)},
         ),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )

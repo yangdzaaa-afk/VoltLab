@@ -223,7 +223,8 @@ def process(items, o):
                     else:
                         msg += " · 电位间隔不一，未按固定步长积分"
             if k == "E":
-                msg += f" · 对应电位 {x[y.argmin()]:.5g} / {x[y.argmax()]:.5g} V"
+                scale, unit = (1000, "mV") if meta.get("内置电阻") is True and mode == "raw" else (1, "V")
+                msg += f" · 对应电位 {scale * x[y.argmin()]:.5g} / {scale * x[y.argmax()]:.5g} {unit}"
             notes.append(prefix + msg)
         out.append((name, x, y, f))
     if mode == "cap":

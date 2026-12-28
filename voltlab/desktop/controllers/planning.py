@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from voltlab.acquisition import dummy
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.usb_info import port_report
 from voltlab.data.reference import reference
@@ -15,7 +16,15 @@ from voltlab.reporting.preview import waveform
 
 
 def catalog(_api, _cmd, _p):
-    return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS]
+    checks = (
+        "i-t",
+        *dummy.STEPS,
+        *dummy.SWEEPS,
+        *dummy.pulses.PERIODS,
+        *dummy.amperometric.MEASURED,
+        *dummy.alternating.WAVE_COUNTS,
+    )
+    return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS, checks]
 
 
 def change_basis(_api, _cmd, p):

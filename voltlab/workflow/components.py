@@ -7,7 +7,7 @@ from voltlab.data import TraceName
 
 
 def group_labels(method, kind):
-    if (method, kind) in (("SWV", "E"), ("DPA", "t"), ("DDPA", "t")):
+    if (method, kind) in (("SWV", "E"), ("DPA", "t"), ("DDPA", "t"), ("ACV", "E"), ("SHACV", "E")):
         return GROUPS[method]
     return ()
 
@@ -32,6 +32,11 @@ class Components:
             + [f"原码字节 {a + 1}–{b} / LE" for a, b in self.parts]
             + [f"换算电压 {j + 1} / V" for j in range(len(self.parts))]
         )
+        if self.method in ("ACV", "SHACV"):
+            self.names[-6:] = [f"相位组 {i + 1} 电压 / V" for i in range(4)] + [
+                "辅助电压 1 / V",
+                "辅助电压 2 / V",
+            ]
         self.values = np.empty((plan.count, 1 + self.n + len(self.names)), dtype=float)
 
     def append(self, index, x, point, raw, elapsed):

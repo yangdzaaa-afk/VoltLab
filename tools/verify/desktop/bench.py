@@ -16,7 +16,8 @@ from voltlab.workflow import sessions
 
 PULSES = ("DPV", "NPV", "SWV", "DNPV")
 TIMED = ("DPA", "DDPA", "TPA")
-METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED)
+ALTERNATING = ("ACV", "SHACV")
+METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED, *ALTERNATING)
 
 
 def exercise(api, port, stop, with_spot, internal=None):
@@ -47,7 +48,16 @@ def exercise(api, port, stop, with_spot, internal=None):
         until(
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
-    if internal in TIMED:
+    if internal in ALTERNATING:
+        evaluate("""
+            $('benchWidth').value='20'
+            $('benchFrequency').value='50'
+            $('benchDirection').value='down'
+            $('benchChannel').value='1'
+            $('benchFrequency').onchange()
+            true
+        """)
+    elif internal in TIMED:
         evaluate("""
             $('benchPhaseWidth').value='10'
             $('benchCycles').value='20'
@@ -92,7 +102,7 @@ def exercise(api, port, stop, with_spot, internal=None):
         """)
     count = (
         20
-        if internal in TIMED
+        if internal in (*TIMED, *ALTERNATING)
         else 30
         if internal in PULSES
         else 200
@@ -115,9 +125,9 @@ def exercise(api, port, stop, with_spot, internal=None):
     run = api._session
     if sessions.load(run.path)[2] != "incomplete":
         raise ValueError("实时记录状态异常")
-    switched = internal in ("DPA", "DDPA", "SWV")
+    switched = internal in ("DPA", "DDPA", "SWV", *ALTERNATING)
     if switched:
-        expected = "通道 3" if internal == "DDPA" else "反向"
+        expected = "通道 3" if internal == "DDPA" else "正交" if internal in ALTERNATING else "反向"
         until(
             "!$('liveChannel').hidden && !$('liveChannel').disabled && $('liveChannel').value==='1'",
             "首次显示通道",
@@ -141,7 +151,7 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
         metric = (
             "最新"
-            if internal in (*PULSES, *TIMED)
+            if internal in (*PULSES, *TIMED, *ALTERNATING)
             else "段均值"
             if internal in ("CA", "CC")
             else "拟合电阻"
