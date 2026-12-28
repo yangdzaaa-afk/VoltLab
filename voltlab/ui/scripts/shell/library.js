@@ -23,6 +23,12 @@ function associate(plan, ids = checked()) {
   text('connect', linked ? '条件 · ' + linked.name : '套用实验条件')
   desk.decorate($('connect'))
 }
+function resetAnalysis() {
+  hand.leave()
+  $('options').reset()
+  mode('raw')
+  panel(false)
+}
 function applySettings(r) {
   for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = r.ref[k] ?? ''
   $('area').value = r.area ?? ''

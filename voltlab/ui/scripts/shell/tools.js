@@ -48,9 +48,7 @@ async function importFiles(retrieve = false, noise = null, test = null) {
   if (added.length && !ids.length) ids.push(files.length)
   if (added.length) {
     associate(null)
-    $('options').reset()
-    mode('raw')
-    panel(false)
+    resetAnalysis()
     text(
       'live',
       test

@@ -18,7 +18,7 @@ def test_complete_search_index_links_and_calculations(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions, "home", lambda: tmp_path)
     api = Api()
     topics = api._dispatch("guide", None)
-    assert Counter(t["category"] for t in topics) == {"使用帮助": 13, "实验方法": 31, "公式试算": 14}
+    assert Counter(t["category"] for t in topics) == {"使用帮助": 14, "实验方法": 31, "公式试算": 14}
     by_id = {t["id"]: t for t in topics}
     assert len(by_id) == len(topics)
     assert __version__ in by_id["about"]["articles"][0][0]

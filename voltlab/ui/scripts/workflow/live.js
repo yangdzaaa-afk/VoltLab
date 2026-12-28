@@ -5,6 +5,7 @@ let livePending = false,
   liveShown = { points: -1, revision: -1 }
 function freeze(on) {
   playing = on
+  projectMenu.check()
   for (const id of [
     'set',
     'library',

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def exercise(window, inbox):
+def controls(window):
     """Wait for observable UI changes, never infer success from a fixed delay."""
     if not window.events.loaded.wait(15):
         raise TimeoutError("窗口未加载")
@@ -26,6 +26,13 @@ def exercise(window, inbox):
     def click(selector):
         evaluate(f"""document.querySelector("{selector}").click(); true""")
 
+    return evaluate, until, click
+
+
+def exercise(host, api, inbox):
+    from tools.verify.desktop.projects import check_project
+
+    evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
     click("#helpOpen")
@@ -88,9 +95,10 @@ def exercise(window, inbox):
     )
     if evaluate("JSON.stringify(axes.metrics)") != peaks:
         raise RuntimeError("恢复后的寻峰结果不一致")
+    check_project(host, inbox.parent / "混合实验 01.vlproj", api, controls, peaks, loaded)
     check_folder_workflow(inbox, evaluate, until, click, loaded)
     check_stream(inbox, evaluate, until, click, loaded)
-    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、保存重开、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
+    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -193,9 +201,8 @@ def main():
     import webview
 
     from voltlab.desktop import dialogs
-    from voltlab.desktop.app import Api
-    from voltlab.desktop.assets import index_path
     from voltlab.desktop.controllers import files
+    from voltlab.desktop.windows import Windows
     from voltlab.workflow import sessions
 
     with (
@@ -208,27 +215,23 @@ def main():
     ):
         inbox = Path(temp) / "inbox"
         inbox.mkdir()
-        api = Api()
-        window = webview.create_window(
-            "VoltLab 自检", str(index_path()), js_api=api, width=1300, height=850, hidden=True
-        )
+        host = Windows(hidden=True)
+        api = host.create()
         outcome = []
 
         def run():
             try:
-                outcome.append(exercise(window, inbox))
+                outcome.append(exercise(host, api, inbox))
             except Exception:
                 traceback.print_exc()
             finally:
-                window.destroy()
+                for window in reversed(list(webview.windows)):
+                    window.destroy()
 
         try:
             webview.start(run, gui="edgechromium", private_mode=True)
         finally:
-            api._eis.stop()
-            api._cv.stop()
-            if api._session:
-                api._session.close()
+            host.shutdown()
         if not outcome or len(list(Path(temp).glob("*.vlt"))) != 3:
             raise SystemExit("桌面自检没有完成")
         print(outcome[0])

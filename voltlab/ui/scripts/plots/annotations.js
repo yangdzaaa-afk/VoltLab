@@ -396,5 +396,19 @@ const chartNotes = (() => {
     canvas.addEventListener('lostpointercapture', cancel)
     window.addEventListener('resize', cancel)
   }
-  return { sync, settings, restore, clear, cancel, attach, dragging: () => !!drag }
+  function loadProject(layers) {
+    clear()
+    for (const [key, value] of layers) entries.set(key, value)
+  }
+  return {
+    project: () => [...entries],
+    loadProject,
+    sync,
+    settings,
+    restore,
+    clear,
+    cancel,
+    attach,
+    dragging: () => !!drag,
+  }
 })()

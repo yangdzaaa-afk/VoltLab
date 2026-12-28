@@ -67,6 +67,7 @@ function payload() {
   return { ids, o }
 }
 function schedule(ms = 220, retain = false) {
+  projectMenu.check()
   if (view === 'curve') hand.sync()
   plotNav.before()
   chartNotes.sync()

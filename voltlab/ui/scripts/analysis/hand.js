@@ -43,7 +43,7 @@ const hand = (() => {
         $('manualData').value = data.length ? JSON.stringify(data) : ''
         $('manualCurve').value = String(trace)
         $('manualSegment').value = bank.get(keys[trace])?.segment || '1'
-      } else {
+      } else if (restoring === true) {
         const data = list()
         for (const t of data) t.order = ++serial
         $('manualData').value = data.length ? JSON.stringify(data) : ''
@@ -109,11 +109,16 @@ const hand = (() => {
     }
     if (changed) $('manualData').value = JSON.stringify(annotations)
   }
-  function restore() {
+  function leave() {
+    // The hidden manualData field still belongs to the old curves until the form resets.
     remember()
     context = null
-    restoring = true
+    restoring = false
     cancel()
+  }
+  function restore() {
+    leave()
+    restoring = true
   }
   function clear() {
     bank.clear()
@@ -294,5 +299,17 @@ const hand = (() => {
     bind('handUndo', undo)
     bind('handEdit', edit)
   }
-  return { attach, clear, restore, sync, render, busy: () => !!drag }
+  function project() {
+    remember()
+    return [...bank]
+  }
+  function loadProject(layers) {
+    clear()
+    for (const [key, value] of layers) {
+      bank.set(key, value)
+      for (const entry of value.entries) serial = Math.max(serial, entry.order || 0)
+    }
+    restoring = 'project'
+  }
+  return { project, loadProject, attach, clear, leave, restore, sync, render, busy: () => !!drag }
 })()

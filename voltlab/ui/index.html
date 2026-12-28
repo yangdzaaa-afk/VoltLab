@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="styles/workflow/monitor.css" />
   <link rel="stylesheet" href="styles/workflow/stream.css" />
   <link rel="stylesheet" href="styles/workflow/points.css" />
+  <link rel="stylesheet" href="styles/projects.css" />
   <header>
     <b id="brand"
       ><svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
@@ -45,6 +46,15 @@
         /></svg
       >VoltLab</b
     >
+    <button
+      id="project"
+      aria-haspopup="true"
+      aria-expanded="false"
+      aria-controls="projectMenu"
+      title="项目 · 新建、打开或保存整个工作区"
+    >
+      项目
+    </button>
     <nav>
       <button id="wave" title="实验设计  Alt+1">实验设计</button
       ><button id="curve" title="数据分析  Alt+2">数据分析</button>
@@ -55,6 +65,14 @@
     ><button id="more">工具</button> <span class="spacer"></span
     ><button id="ports" title="离线工作台，查看连接信息"><em></em><span>CHI660E　</span>离线</button>
   </header>
+  <section id="projectMenu" hidden aria-label="项目">
+    <div><strong id="projectName"></strong><small id="projectSummary"></small></div>
+    <button id="projectNew">新建项目<kbd>Ctrl+N</kbd></button>
+    <button id="projectOpen">打开项目…<kbd>Ctrl+Shift+O</kbd></button>
+    <button id="projectSave">项目另存为…<kbd>Ctrl+S</kbd></button>
+    <div id="projectList" hidden></div>
+    <p id="projectHint"></p>
+  </section>
   <div id="strip">
     <strong>参比电极</strong
     ><select id="kind">
@@ -1001,6 +1019,8 @@
   <script src="scripts/shell/library.js"></script>
   <script src="scripts/shell/tools.js"></script>
   <script src="scripts/shell/guide.js"></script>
+  <script src="scripts/projects/snapshot.js"></script>
+  <script src="scripts/projects/menu.js"></script>
   <script src="scripts/main.js"></script>
   <script src="scripts/workflow/planning.js"></script>
   <script src="scripts/workflow/baseline.js"></script>

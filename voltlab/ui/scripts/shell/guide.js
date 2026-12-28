@@ -13,6 +13,7 @@ const helpDesk = (() => {
   const phrases = {
     reference: 'SCE Ag/AgCl 甘汞 氯化银 SHE 标准氢电极 可逆氢电极 总偏移 电阻 正负号',
     peaks: '峰高 峰面积 Ep ip 波高 高斯 扩散 半峰电位 计时',
+    projects: '工作区 保存 项目 文件 VLPROJ 多窗口 草稿 项目另存为 Ctrl+S Ctrl+N',
     record: '历史 暂停 保存 VLT TMP 存档 标记',
     tables: '灵敏度 字段 量程 原始数据 csv 通道',
     capture: '跟随 VLRX 文件 USB 工作站 连接 采集',
@@ -51,6 +52,7 @@ const helpDesk = (() => {
       .toLowerCase()
 
   function context() {
+    if (!$('projectMenu').hidden || document.activeElement === $('project')) return 'projects'
     if ($('box').open) {
       const title = $('title').textContent
       if (/数据表|条件对照|转换|原厂设置/.test(title)) return 'tables'

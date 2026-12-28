@@ -29,6 +29,7 @@ async function init() {
   bind('clear', async () => {
     await stop()
     await api('clear')
+    projectMenu.cleared()
     hand.clear()
     chartNotes.clear()
     associate(null)
@@ -69,7 +70,7 @@ async function init() {
   mode('raw')
   method('cv')
   table([], [])
-  switchView('wave')
+  await projectMenu.start()
   setInterval(() => guard(tick), 1800)
 }
 window.addEventListener('pywebviewready', () => guard(init))

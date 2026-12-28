@@ -724,9 +724,7 @@ const circuits = (() => {
       delete active.match
       active.preset = lastKey
       close()
-      $('options').reset()
-      mode('raw')
-      panel(false)
+      resetAnalysis()
       drawFiles(...data, [])
       text('live', '模拟阻抗 · 非仪器采集')
       return

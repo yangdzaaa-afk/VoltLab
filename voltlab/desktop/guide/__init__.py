@@ -6,11 +6,12 @@ from voltlab.desktop.guide.operations import ARTICLES
 from voltlab.experiments.station import program
 
 LINKS = {
-    "start": ["reference", "record", "capture"],
+    "start": ["reference", "projects", "record", "capture"],
+    "projects": ["record", "batch", "plots"],
     "reference": ["tables", "peaks"],
     "peaks": ["processing", "quant", "reference"],
     "tables": ["reference", "batch"],
-    "record": ["capture", "batch"],
+    "record": ["projects", "capture", "batch"],
     "capture": ["record", "tables"],
     "plots": ["tables", "record"],
     "processing": ["peaks", "tables"],

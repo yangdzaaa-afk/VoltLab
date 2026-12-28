@@ -2,6 +2,7 @@
 
 function table(rows, info) {
   queue = rows
+  projectMenu.check()
   edit = -1
   macroOrigin = null
   text('enqueue', '加入实验序列')

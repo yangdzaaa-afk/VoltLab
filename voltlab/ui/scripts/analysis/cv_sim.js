@@ -485,9 +485,7 @@ const cvSim = (() => {
       const data = await api('cvAdd')
       close()
       applySettings({ ref: p.ref, area: cfg.area })
-      $('options').reset()
-      mode('raw')
-      panel(false)
+      resetAnalysis()
       drawFiles(...data, [])
       text('live', '模拟 CV · 非仪器采集')
       return
