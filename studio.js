@@ -46,6 +46,7 @@ function display([img,notes,names,last,labels,geometry]){
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if(geometry.circuits?.length)return circuits.render(geometry)
  if($('mode').value==='autopeak')return autoResults(geometry.metrics,names,colors)
  for(const msg of notes){
   const [title,...detail]=msg.split(/ +·  +|\n/)

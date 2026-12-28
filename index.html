@@ -4,7 +4,7 @@
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
 <nav><button id="wave">实验设计</button><button id="curve">数据分析</button></nav>
 <button id="open">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
-<button id="more">工具</button>
+<button id="circuits">等效电路</button><button id="more">工具</button>
 <span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
 </header>
 <div id="strip"><strong>参比电极</strong><select id="kind">
@@ -54,12 +54,17 @@
 <label>版式<select name="layout"><option value="single">单栏</option><option value="double">双栏</option></select></label>
 <label>电流单位<select name="unit"><option value="auto">自动选择</option><option>mA</option><option>µA</option><option>nA</option><option>pA</option><option>A</option></select></label>
 <div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
+<label id="zAspect" hidden>Nyquist 比例<select name="aspect"><option value="equal">横纵等比例</option><option value="auto">自动填满画布</option></select></label>
 <h2>坐标轴</h2>
 <div id="axes"></div><button id="defaults" type="button">恢复默认设置</button>
 <p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
 </form><div id="analysisBody">
 <form id="options">
 <div id="modes"></div>
+<section id="circuitTools" hidden>
+<button type="button" id="editCircuit">编辑电路与拟合…</button>
+<label>显示内容<select id="circuitView"></select></label>
+</section>
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
 <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
@@ -108,4 +113,51 @@
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="studio.js"></script></html>
+<dialog id="eisBox" aria-labelledby="eisTitle">
+<div class="ezTop">
+<strong id="eisTitle">等效电路</strong>
+<select id="ezPreset" aria-label="电路预设"></select>
+<button id="ezOpen">打开电路</button>
+<button id="ezSave" title="保留自定范围、公式和锁定状态">保存 JSON</button>
+<button id="ezImp" title="旧格式不保留自定范围，CD 按旧版计算">另存 IMP</button>
+<span class="spacer"></span>
+<button id="ezClose" aria-label="返回" title="关闭">×</button>
+</div>
+<div class="ezMain">
+<div class="ezLeft">
+<div class="ezBar" id="ezActions">
+<select id="ezNew" aria-label="添加元件"></select>
+<button id="ezSeries">＋ 串联</button><button id="ezParallel">＋ 并联</button>
+<button id="ezRemove">删除</button><span class="spacer"></span><button id="ezLayout">整理</button>
+<button id="ezUndo" title="撤销">↶</button><button id="ezRedo" title="重做">↷</button>
+</div>
+<div id="ezPane"><svg id="ezDiagram" viewBox="0 0 840 320" xmlns="http://www.w3.org/2000/svg" aria-label="电路拓扑"></svg></div>
+<div class="ezFields">
+<label>名称<input id="ezName" maxlength="24"></label>
+<label>元件<select id="ezType"></select></label>
+<label>节点 A<input id="ezA" type="number" min="0" max="99"></label>
+<label>节点 B<input id="ezB" type="number" min="0" max="99"></label>
+</div>
+<div class="ezBar ezCaption"><strong>元件参数</strong><span class="spacer"></span>
+<select id="ezLaw" aria-label="数值约定"></select><button id="ezEstimate">估计初值</button>
+</div>
+<div id="ezTable"><table><thead><tr><th>元件</th><th>参数</th><th>数值</th><th>固定</th><th>下限</th><th>上限</th><th>标准误</th></tr></thead><tbody id="ezPars"></tbody></table></div>
+<div id="ezTip">拖动元件整理位置。点击两个引脚接线，同编号为同一节点。</div>
+</div>
+<div class="ezRight">
+<div class="ezBar"><select id="ezData" aria-label="阻抗数据"></select><select id="ezView" aria-label="阻抗视图"></select></div>
+<div id="ezPlot"><img alt="阻抗曲线" id="ezPlotImage" hidden><span id="ezEmpty">正在计算…</span></div>
+<div id="ezInfo"></div>
+<div class="ezSettings">
+<div class="ezFields" id="ezGrid"><label>最高 / Hz<input id="ezMax" value="100000"></label><label>最低 / Hz<input id="ezMin" value="0.01"></label><label>点数 / 十倍频程<input id="ezDensity" value="12"></label></div>
+<div id="ezFitPanel">
+<div class="ezFields"><label>最低 / Hz<input id="ezLow" placeholder="全范围"></label><label>最高 / Hz<input id="ezHigh" placeholder="全范围"></label><label>排除点号<input id="ezSkip" placeholder="如 1, 3-5"></label></div>
+<div class="ezFields"><label>权重<select id="ezWeight"></select></label><label>初值组数<select id="ezStarts"><option>1</option><option>3</option><option>5</option><option>8</option></select></label><label>每组求值上限<input id="ezLimit" value="350"></label></div>
+</div>
+</div>
+</div></div>
+<div id="ezFoot"><span id="ezStatus" role="status"></span><span class="spacer"></span>
+<button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
+<button class="primary" id="ezApply">应用至分析</button></div>
+</dialog>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="circuits.js"></script><script src="studio.js"></script></html>

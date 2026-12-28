@@ -324,3 +324,74 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 .recordEvents small{display:block;margin-top:3px}
 #export>.foot{grid-template-columns:repeat(4,1fr)}
 #export>.foot button{font-size:12px;padding:6px 5px}
+
+/* Circuit editor */
+#eisBox{padding:0;width:min(1440px,96vw);height:min(970px,94vh);max-width:98vw;max-height:98vh;overflow:hidden}
+#eisBox[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;font-size:13px}
+#eisBox button,#eisBox input,#eisBox select{padding:6px 9px;font-size:13px}
+#eisBox .ezTop,.ezBar,#ezFoot,.ezFields{display:flex;align-items:center;gap:7px}
+#eisBox .ezTop{padding:12px 18px;border-bottom:1px solid var(--line);background:#f8fafb}
+#eisTitle{font-size:17px;padding-right:12px}
+#eisBox #ezClose{border:none;background:transparent;font-size:22px;line-height:16px}
+.ezMain{display:grid;grid-template-columns:55% 45%;min-height:0}
+.ezLeft,.ezRight{display:grid;min-height:0;min-width:0}
+.ezLeft{grid-template-rows:auto minmax(120px,1fr) auto auto minmax(120px,1fr) auto;border-right:1px solid var(--line)}
+.ezRight{grid-template-rows:auto minmax(115px,1fr) auto auto}
+.ezBar{padding:11px 15px}
+.ezBar #ezNew{max-width:175px;flex:0 1 170px}
+#eisBox #ezUndo,#eisBox #ezRedo{font-size:18px;line-height:16px}
+#ezPane{background:radial-gradient(#cad6db 0.7px,transparent 1px) center/16px 16px,#f4f8f9;overflow:hidden;border-block:1px solid var(--line)}
+#ezDiagram{width:100%;height:100%;touch-action:none;user-select:none}
+#ezDiagram g.part{cursor:grab;color:#243b4d}
+#ezDiagram g.part:active{cursor:grabbing}
+#ezDiagram g.part.selected{color:var(--key)}
+#ezDiagram g.part.selected .pad{fill:#ddf2ea;stroke:#579b90}
+#ezDiagram g.part:hover .pad{stroke:#578e88}
+#ezDiagram .pin{cursor:crosshair;stroke:#fff;stroke-width:2;fill:#567385}
+#ezDiagram .pin:hover,#ezDiagram .pending{fill:#d68124;stroke:#ffdfac;stroke-width:4}
+#ezDiagram text{font:500 16px "Segoe UI","Microsoft YaHei UI",sans-serif;fill:currentColor;pointer-events:none}
+#ezDiagram text.node{font:15px Consolas;fill:#657e8d}
+#ezDiagram text.symbol{font-size:15px;font-weight:650}
+.ezFields{padding:8px 15px;gap:10px}
+.ezFields label{display:flex;gap:5px;flex-direction:column;min-width:0;flex:1;font-size:12px}
+.ezLeft .ezFields label:nth-child(2){flex:1.5}
+.ezLeft .ezFields label:nth-child(n+3){flex:.65}
+.ezFields input,.ezFields select{width:100%;color:var(--ink)}
+.ezCaption{border-top:1px solid var(--line);padding-block:8px}
+#ezTable{overflow:auto;scrollbar-width:thin}
+#ezTable table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px}
+#ezTable th,#ezTable td{padding:3px 4px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid #edf0f2}
+#ezTable th{padding-block:6px;background:#f4f7f8;position:sticky;top:0;z-index:1;font-weight:500;color:var(--dim)}
+#ezTable :is(td,th):first-child{width:14%;padding-left:15px}
+#ezTable :is(td,th):nth-child(2){width:16%}
+#ezTable :is(td,th):nth-child(4){width:8%;text-align:center}
+#ezTable tr.chosen{background:#edf7f4}
+#ezTable td{cursor:pointer}
+#ezTable input{color:#1e3844;background:transparent;border:1px solid transparent;padding:5px;text-align:left;font-size:12px;width:100%}
+#ezTable tr:hover input,#ezTable input:focus{border-color:#c5d5db;background:white}
+#ezTable input[type=checkbox]{accent-color:var(--key);width:auto;cursor:pointer}
+#ezTip{color:var(--dim);padding:7px 15px;font-size:12px;line-height:18px}
+#ezData{flex:1}
+#ezPlot{display:grid;place-items:center;min-height:0;overflow:hidden;padding:4px 12px;grid-template-rows:minmax(0,1fr)}
+#ezPlotImage{width:100%;height:100%;object-fit:contain}
+#ezInfo{padding:10px 18px;line-height:21px;color:var(--dim);font-size:12px;min-height:43px}
+#ezInfo strong{color:var(--key);font-size:14px}
+#ezInfo .warning,#ezStatus.error{color:#a14d19}
+.ezSettings{padding:6px 0 10px;border-top:1px solid var(--line);background:#fbfcfd}
+.ezSettings .ezFields{padding-block:5px}
+.ezRight .ezFields label:first-child{flex:1.25}
+#ezFoot{border-top:1px solid var(--line);padding:11px 18px;min-height:53px}
+#ezStatus{font-size:12px;color:var(--dim);overflow:auto;max-height:45px;overflow-wrap:anywhere}
+#ezFoot #ezApply,#ezFoot #ezFit{padding:7px 20px}
+#ezStop{color:#a83d1d;border-color:#e1a79b}
+#circuitTools{margin-top:10px}
+#editCircuit{width:100%;margin-bottom:8px;color:var(--key)}
+@media(max-height:760px),(max-width:1090px){
+ #eisBox{height:97vh;width:98vw}
+ #eisBox .ezTop,.ezBar,#ezFoot,.ezFields{padding:6px 10px;gap:5px}
+ #eisBox button,#eisBox input,#eisBox select{padding:5px 7px}
+ #ezTable input{padding:4px}
+ .ezMain{grid-template-columns:55% 45%}
+ .ezLeft{grid-template-rows:auto minmax(110px,1fr) auto auto minmax(112px,1fr) auto}
+ #ezInfo{padding:5px 12px}
+}

@@ -21,6 +21,7 @@ from station import reference, program, validate, rebase, upgrade_plan
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+import eis_studio
 from macro_import import parse_macro
 from thresholds import check_limit,differences
 from datagrid import choose,columns,delimited,literal,page,table_of
@@ -75,6 +76,8 @@ def book(result,items,o):
         for i,p in enumerate(o['recipe'],1):
             steps.append([i,NAMES[p['op']],json.dumps(p,ensure_ascii=False)])
 
+    if hasattr(rows,'spectra'):
+        eis_studio.spreadsheet(wb,rows)
     if getattr(rows,'metrics',None):
         sheet=wb.create_sheet('自动寻峰' if hasattr(rows,'peaks') else '区间测量')
         sheet.freeze_panes='B2'
@@ -136,6 +139,8 @@ def prepare(items,o,preview=False):
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
+    if o.get('mode')=='circuit':
+        return eis_studio.evaluate(items,o['circuit'],preview)
     if o.get('mode')=='transform':
         return transform(items,o)
     if o.get('mode')=='autopeak':
@@ -157,6 +162,8 @@ def prepare(items,o,preview=False):
 
 def frame(result,o,bounds=None):
     geom={}
+    if hasattr(result[1],'spectra'):
+        geom.update(circuits=result[1].details,fitted=result[1].fitted,styles=result[1].styles)
     if hasattr(result[1],'metrics'):
         geom['metrics']=[{key:(float(value) if isinstance(value,np.number) else value)
                           for key,value in stats.items()} for _,stats in result[1].metrics]
@@ -171,6 +178,7 @@ class Api:
         self._examples=None
         self._session=None
         self._imported_macro=None
+        self._eis=eis_studio.Workspace()
         self._chart=None
         self._watch=None
 
@@ -193,6 +201,8 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd.startswith('eis'):
+            return self._eis.call(cmd,p,self,frame,save_as)
         if cmd=='point':
             if self._chart is None:
                 return None
@@ -424,6 +434,7 @@ class Api:
                     errors.append(file.name+' · '+str(e))
             return [self._list(),errors]
         if cmd=='clear':
+            self._eis.stop()
             self._watch=None
             self._chart=None
             self._examples=None
@@ -490,6 +501,12 @@ def check_renderers():
     auto=prepare([('test',('E',xx,yy,None))],dict(mode='autopeak',peakShape='gaussian'))
     if len(auto[1].metrics)!=1 or not frame(auto,{})[0]:
         raise RuntimeError('Auto peak')
+    circuit=eis_studio.impedance.preset('rqw')
+    simulated=eis_studio.simulate(circuit,{})
+    fit=eis_studio.solve(simulated,dict(model=circuit),None,None)
+    fitted=eis_studio.evaluate([simulated],fit)
+    if not fitted[1].fitted or not frame(fitted,{})[0]:
+        raise RuntimeError('Impedance circuit')
     if not book(measured,items,o).startswith(b'PK'):
         raise RuntimeError('Excel')
 
@@ -505,5 +522,6 @@ if __name__=='__main__':
     webview.create_window('VoltLab 0.7  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
+    api._eis.stop()
     if api._session:
         api._session.close()

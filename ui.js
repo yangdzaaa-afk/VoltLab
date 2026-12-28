@@ -115,6 +115,7 @@ function payload(){
  const ids=checked(),k=files[ids[0]]?.[1]
  const o={...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}
  if(k!=='E'){o.r='';o.cycle='';o.scan=''}
+ if(o.mode==='circuit')o.circuit=circuits.get()
  if(o.mode==='autopeak'){o.cycle='';o.scan='';o.r=''}
  if(o.mode==='transform'){o.cycle='';o.r=''}
  if(o.mode==='window'){
@@ -274,9 +275,10 @@ function updateSelection(){
  syncRecipe(ids)
  const current=$('mode').value
  activeKind=kind
+ $('zAspect').hidden=kind!=='Z'
  const techniques=ids.map(i=>files[i][4]).filter(Boolean)
  const cycle=kind==='E'&&techniques.every(k=>k==='CV')
- const allowed=kind==='Z'?['raw','bode','phase','eis']:['raw']
+ const allowed=kind==='Z'?['raw','bode','phase','negative','eis','circuit']:['raw']
  if((kind==='E'&&!techniques.includes('SSF'))||kind==='t')allowed.push('autopeak')
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
@@ -375,12 +377,13 @@ async function tick(){
 }
 function mode(v,allowed=null){
  $('mode').value=v
+ circuits.show(v==='circuit')
  configureTransform()
  for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位',transform:'数据变换'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
   if(allowed&&!allowed.includes(k))continue
-  const b=btn(t,()=>{mode(k);switchView('curve')})
+  const b=btn(t,()=>{if(k==='circuit'&&!circuits.get())return circuits.open();mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)
  }
 }
@@ -450,7 +453,7 @@ async function init(){
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
  $('basis').onchange=changeScale
  bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
- setupEditor();setupStudio();mode('raw');method('cv');table([],[]);switchView('wave')
+ setupEditor();setupStudio();circuits.attach();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }
 window.addEventListener('pywebviewready',()=>guard(init))

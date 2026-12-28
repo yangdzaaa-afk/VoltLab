@@ -99,13 +99,16 @@ def process(items, o):
             fit=linregress(x,y)
             notes.append(prefix+f'{fit.slope:.4g} mV/dec  ·  R² {fit.rvalue**2:.5f}')
             labels=('log₁₀ |j / (mA cm⁻²)|','η (mV)')
-        elif mode in ('bode','phase'):
+        elif mode in ('bode','phase','negative'):
             if k!='Z' or min(f)<=0:
                 raise ValueError('请选择含正频率的阻抗数据')
             z=x-1j*y
             x=f
             y=np.abs(z) if mode=='bode' else np.angle(z,deg=True)
             labels=('Frequency (Hz)','|Z| (Ω)' if mode=='bode' else 'Phase (°)')
+            if mode=='negative':
+                y=-y
+                labels=('Frequency (Hz)','−Phase angle (°)')
             notes.append(prefix+f'{len(x)} 点 · {y.min():.4g} 至 {y.max():.4g}')
             f=None
         elif mode=='eis':

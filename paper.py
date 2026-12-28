@@ -63,8 +63,10 @@ def get_bounds(result,cfg=None):
             lo=min(lo,min(ends))
             hi=max(hi,max(ends))
         if labels[idx-1]=='Frequency (Hz)':
-            low=10**math.floor(math.log10(lo))
-            bounds.append((low,max(low*10,10**math.ceil(math.log10(hi))),None))
+            # BIN frequencies are float32 and can miss a power of ten by a few ulps.
+            low=10**math.floor(math.log10(lo)+1e-7)
+            high=max(low*10,10**math.ceil(math.log10(hi)-1e-7))
+            bounds.append((min(lo,low),max(hi,high),None))
         else:
             left,right,step=limits(lo,hi,float(cfg.get(key+'step') or 0))
             # Leave clear space around a vertex without adding fractional tick labels.
@@ -117,6 +119,20 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
                     raise ValueError('主刻度太密，请增加间隔')
                 set_ticks(getattr(ax,key+'axis'),step)
             getattr(ax,'set_'+key+'lim')(low,high)
+        if labels[0].startswith('Z′ (') and labels[1].startswith('−Z″ (') and cfg.get('aspect')!='auto':
+            # Equal physical units. Keep very flat spectra readable and allow manual override.
+            spans=[np.ptp(ax.get_xlim()),np.ptp(ax.get_ylim())]
+            for i,key in enumerate(('x','y')):
+                if spans[i]<.58*spans[1-i] and not any(cfg.get(key+k) for k in ('min','max','step')):
+                    lo,hi=getattr(ax,'get_'+key+'lim')()
+                    gap=(.58*spans[1-i]-spans[i])/2
+                    if lo>=0 and gap>lo:
+                        lo,hi=0.,hi+2*gap-lo
+                    else:
+                        lo,hi=lo-gap,hi+gap
+                    getattr(ax,'set_'+key+'lim')(lo,hi)
+                    set_ticks(getattr(ax,key+'axis'),nice_step(lo,hi))
+            ax.set_aspect('equal',adjustable='box')
         if geometry is not None:
             geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
                             y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
@@ -135,6 +151,20 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
             if str(name).endswith(' fit'):
                 label='Fit '+str(i//2+1)
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            if getattr(rows,'styles',None):
+                style=rows.styles[i]
+                if style in ('prediction','model'):
+                    ax.plot(x,y,color=color,label='Fit' if style=='prediction' else 'Model',linewidth=2)
+                elif style=='excluded':
+                    ax.plot(x,y,color='#9da5ad',label='Excluded',linestyle='none',marker='x',markersize=6)
+                elif style=='observed':
+                    ax.plot(x,y,color=color,label=label,linestyle='none',marker='o',markerfacecolor='none',
+                            markeredgewidth=1.6,markersize=6,zorder=3)
+                else:
+                    if i==0:
+                        ax.axhline(0,color='#9ca3af',linewidth=1.2,linestyle='--')
+                    ax.plot(x,y,color=color,label='Re' if i%2==0 else 'Im',marker='o',markersize=4)
+                continue
             if getattr(rows,'fit',None):
                 m,b,_=rows.fit
                 xx=np.array([min(x),max(x)])
