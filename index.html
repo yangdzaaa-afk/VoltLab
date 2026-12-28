@@ -1,0 +1,73 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<title>VoltLab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#182f3e;font:14px "Microsoft YaHei UI",sans-serif}
+header,footer,.row,nav{display:flex;align-items:center;gap:10px}header{height:68px;background:#112e3b;color:white;padding:0 3%;gap:28px}
+strong{font:700 24px Segoe UI}strong span{color:#58d7bf}nav{height:100%;gap:0}
+button,input,select{font:inherit;border:1px solid #ccd8db;border-radius:7px;background:white;color:inherit;padding:9px 13px}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#118573;color:#007563}
+nav button{height:100%;padding:0 23px;border:none;background:none;color:#abc2ca;border-radius:0}
+nav button.active,nav button:hover{background:#214450;color:white;box-shadow:inset 0 -3px #50d3bb}
+.primary{background:#087868;color:white;border-color:#087868}.primary:hover{background:#096353;color:white}
+.right{margin-left:auto}.badge{color:#8de4ce;font-size:13px}
+main{display:grid;grid-template-columns:320px minmax(330px,1fr) 285px;gap:16px;padding:20px 2.5%;height:calc(100vh - 114px)}
+section{background:white;padding:20px;border:1px solid #dce5e8;border-radius:13px;overflow:auto}
+h2{font-size:17px;margin:0 0 18px}h3{font-size:14px;margin:18px 0 9px}
+p,small{color:#617782;line-height:1.75}label{display:block;font-size:13px;color:#506875}input,select{display:block;width:100%;margin-top:5px;color:#173646;padding:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.wide{grid-column:1/-1}
+pre{background:#153745;color:#a8f5dc;border-radius:9px;padding:16px;line-height:1.55;overflow:auto;max-height:45vh}
+article{border-top:1px solid #e4ecef;padding:14px 0;overflow-wrap:anywhere}article button{font-size:12px;padding:5px 8px}
+footer{height:46px;padding:0 3%;background:white;border-top:1px solid #dce5e8;overflow:auto;white-space:pre-wrap}
+[hidden]{display:none!important}.alert{color:#ae441c;background:#fff5ed;padding:12px;border-radius:8px;font-size:13px;line-height:1.65}
+#plot{display:block;width:100%;max-height:55vh;object-fit:contain}#plot:not([src]){display:none}
+#blank{margin-top:22%;text-align:center}input[type=checkbox]{width:auto;display:inline}
+#files label{padding:12px 0;border-bottom:1px solid #edf1f3;overflow-wrap:anywhere}#files small{display:block;margin-left:21px}
+#notes,#errors{font-size:13px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}
+#errors{color:#b44724}body.busy main{pointer-events:none;opacity:.75}
+</style>
+<header><strong>Volt<span>Lab</span></strong><nav><button class="active" id="goPlan">实验编排</button><button id="goData">数据分析</button></nav><div class="right badge">●　离线工作区　 /　 CHI660E</div></header>
+<main id="planner">
+<section><h2 id="formTitle">实验参数</h2>
+<form class="grid" id="form">
+<label class="wide">测试方法<select name="tech" id="tech"><option value="cv">CV　循环伏安法</option><option value="lsv">LSV　线性扫描伏安法</option></select></label>
+<label class="wide">保存名 · 英文开头<input name="name" value="CV_01"></label>
+<label>初始电位 / V<input name="ei" value="0"></label>
+<label class="lsv">终止电位 / V<input name="ef" value="0.5"></label>
+<label class="cv">起扫方向<select name="pn"><option value="p">正向</option><option value="n">负向</option></select></label>
+<label class="cv">低电位 / V<input name="el" value="-0.2"></label>
+<label class="cv">高电位 / V<input name="eh" value="0.5"></label>
+<label class="cv wide">扫描段数 · 需在原厂核对<input name="cl" value="2"></label>
+<label>扫速 / mV s⁻¹<input name="v" value="50"></label>
+<label>采样间隔 / mV<input name="si" value="1"></label>
+<label>静置 / s<input name="qt" value="2"></label>
+<label>灵敏度 / A V⁻¹<input name="sens" value="1e-4"></label>
+<button class="primary wide" id="enqueue">加入队列</button>
+</form><p>初始值仅用于演示。电位相对于实验使用的参比电极。</p></section>
+<section><div class="row"><h2 style="margin:0">实验队列　<span id="count">0</span></h2><button class="right" id="load">读取模板</button><button id="json">保存</button></div>
+<p>从上到下依次执行。导出仅包含已加入队列的参数。</p><div id="queue"></div>
+<div id="empty"><h3>从一次扫描开始</h3><p>调整左侧参数后加入队列。可复制实验、更换扫速，再将整组保存为模板。</p></div></section>
+<section><h2>批量宏预览</h2><pre id="macro">等待加入实验</pre>
+<button id="params">导出单项参数宏</button><p>仅限队列中有一项时使用，不含 run。</p>
+<div class="alert">批量宏含 run。原厂执行后会启动实验，请先在空目录核对文件名、量程、参数和电极连接。尚未实机验证。</div>
+<p><button id="batch">导出批量宏 .mcr</button></p><small>在实验电脑用辰华 Macro Command → Read 打开。此处不会连接仪器。</small></section>
+</main>
+<main id="data" hidden>
+<section><h2>原始数据</h2><div class="row"><button id="open" class="primary">添加文件</button><button id="clear">清空列表</button></div>
+<p>BIN 支持部分 LSV 和 i-t，时间轴按采样间隔推算。TXT / CSV 需保留列名及单位。</p>
+<div id="files"></div><div id="errors"></div></section>
+<section><div class="row"><b>曲线对比</b><button class="right" id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button></div>
+<div id="blank"><h2>选择文件，预览曲线</h2><p>勾选同类数据即可叠加<br>原始文件始终只读</p></div>
+<img id="plot"><p id="legend"></p><div id="notes"></div></section>
+<section><h2>处理与拟合</h2><form id="options" class="grid">
+<label class="wide">分析方法<select name="mode" id="mode"><option value="raw">曲线与极值</option><option value="tafel">Tafel 线性拟合</option><option value="cap">Cdl 与 ECSA</option><option value="eis">EIS · Rs + (Rct ∥ C)</option></select></label>
+<label class="wide">几何面积 / cm²<input name="area" placeholder="留空显示原始电流"></label>
+<label class="wide">参比转 RHE 总偏移 / V<input name="shift" placeholder="留空保留原参比"></label>
+<label>待扣电阻 / Ω<input name="r"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label>
+<label class="tafel">下限 / V<input name="low"></label><label class="tafel">上限 / V<input name="high"></label>
+<label class="tafel wide">平衡电位 / V<input name="eq"></label>
+<label class="cap wide">按选中顺序填扫速 / mV s⁻¹<input name="rates" placeholder="10,20,50"></label>
+<label class="cap">目标电位 / V<input name="target"></label><label class="cap">Cs / μF cm⁻²<input name="cs"></label>
+<button class="wide primary">更新分析</button>
+</form><p>电位 = 原电位 + 偏移 − I × R。拟合区间使用修正后的电位。CV 圈号按每两次换向划分，请核对起扫位置与末圈完整性。</p><small>Excel 含选中曲线的原始列、处理结果和参数。图片编号对应图下文件顺序。</small></section>
+</main><footer id="status">本地模式　·　不自动连接或运行仪器</footer>
+<script src="ui.js"></script></html>

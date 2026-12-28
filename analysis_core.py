@@ -1,0 +1,101 @@
+import numpy as np
+from scipy.stats import linregress
+from scipy.optimize import least_squares
+
+
+def split_cycles(x):
+    turns = np.flatnonzero(np.diff(np.sign(np.diff(x)))) + 1
+    turns = [j for j in turns if x[j] != x[j-1]]
+    return [0] + turns[1::2] + [len(x)-1]
+
+
+def number(options,key,default=0):
+    value = float(options.get(key) or default)
+    if not np.isfinite(value):
+        raise ValueError('参数需为有限数值')
+    return value
+
+
+def process(items, o):
+    if len({d[0] for _,d in items}) != 1:
+        raise ValueError('请选择同类数据叠加')
+    k = items[0][1][0]
+    area, r, shift = [number(o,key) for key in ('area','r','shift')]
+    if area<0 or r<0 or (o.get('area') and not area):
+        raise ValueError('面积需为正，电阻不能为负')
+    if k!='E' and (r or o.get('shift') or o.get('cycle')):
+        raise ValueError('请清空电位修正和圈号')
+    labels = {'E':('Potential (V vs. RHE)' if o.get('shift') else 'Potential (V, raw ref)', 'Current (A)'),
+              't':('Time (s)','Current (A)'), 'Q':('Time (s)','Δf (Hz)'), 'Z':("Z′ (Ω)","−Z″ (Ω)")}[k]
+    if area and k in ('E','t'):
+        labels = labels[0],'Current density (mA cm⁻²)'
+    out, notes, caps = [],[],[]
+    mode = o.get('mode','raw')
+    rates = [float(v) for v in o['rates'].replace('，',',').split(',')] if mode=='cap' else []
+    if mode=='cap' and (k!='E' or len(rates)!=len(items) or len(set(rates))<3 or not all(np.isfinite(rates)) or min(rates)<=0 or r):
+        raise ValueError('请按文件顺序填入正扫速，至少三种，清空 iR 修正')
+    for idx,(name,(kind,x,y,f)) in enumerate(items):
+        prefix = f'{idx+1:02}  {name}  ·  '
+        if k=='E':
+            if o.get('cycle'):
+                c = int(o['cycle'])
+                breaks = split_cycles(x)
+                if c<1 or c>=len(breaks):
+                    raise ValueError(prefix+'圈号超出范围')
+                sl = slice(breaks[c-1],breaks[c]+1)
+                x,y = x[sl],y[sl]
+            x = x + shift - y*r
+        if mode=='cap':
+            target = float(o['target'])
+            hits = np.flatnonzero((x[:-1]>target)!=(x[1:]>target))
+            if len(hits)!=2 or min(x)>=target or max(x)<=target:
+                raise ValueError(prefix+'请选单圈，确保目标电位有两次交点')
+            current = y[hits]+(target-x[hits])*np.diff(y)[hits]/np.diff(x)[hits]
+            caps.append(abs(current[1]-current[0])/2)
+        if area and k in ('E','t'):
+            y = y*1000/area
+        if mode=='tafel':
+            if k!='E' or not area:
+                raise ValueError('Tafel 需要电位曲线和电极面积')
+            mask = (x>=float(o['low'])) & (x<=float(o['high'])) & (y!=0)
+            a,b=x[mask],y[mask]
+            if len(a)<3 or np.ptp(np.sign(b)) or (np.diff(a).min()<0<np.diff(a).max()):
+                raise ValueError('请选择单向、同号的拟合段，至少 3 点')
+            x,y=np.log10(abs(b)),1000*(a-float(o['eq']))
+            fit=linregress(x,y)
+            notes.append(prefix+f'{fit.slope:.4g} mV/dec  ·  R² {fit.rvalue**2:.5f}')
+            labels=('log₁₀ |j / (mA cm⁻²)|','η (mV)')
+        elif mode=='eis':
+            if k!='Z' or len(x)<6 or min(f)<=0 or np.ptp(x)<=0:
+                raise ValueError('请提供至少 6 点的有效阻抗谱')
+            def model(p):
+                rs,rct,cap=np.exp(p)
+                return rs+rct/(1+2j*np.pi*f*rct*cap)
+            def fun(p):
+                d=model(p)-(x-1j*y)
+                return np.r_[d.real,d.imag]
+            fit=least_squares(fun,np.log([max(min(x),1e-6),np.ptp(x),1/(2*np.pi*f[y.argmax()]*np.ptp(x))]),bounds=(-50,50))
+            if not fit.success or np.linalg.matrix_rank(fit.jac)<3:
+                raise ValueError('拟合未收敛或参数不可辨识')
+            rs,rt,cap=np.exp(fit.x)
+            notes.append(prefix+f'Rs {rs:.4g} Ω · Rct {rt:.4g} Ω · C {cap*1e6:.4g} μF · RMSE {np.mean(fit.fun**2)**.5:.3g} Ω')
+            z=model(fit.x)
+            out.append((name+' fit',z.real,-z.imag,f))
+        else:
+            unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz'}[k]
+            msg=f'{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}'
+            if k=='t' and np.all(np.diff(x)>0):
+                msg+=f' · 积分 {np.trapezoid(y,x):.5g} '+('mC/cm²' if area else 'C')
+            if k=='E':
+                msg+=f' · 对应电位 {x[y.argmin()]:.5g} / {x[y.argmax()]:.5g} V'
+            notes.append(prefix+msg)
+        out.append((name,x,y,f))
+    if mode=='cap':
+        fit=linregress(np.array(rates)/1000,caps)
+        cs=number(o,'cs')
+        if cs<0 or fit.slope<=0:
+            raise ValueError('请核对扫速顺序、交点和比电容')
+        notes.insert(0,f'Cdl {fit.slope*1000:.5g} mF · R² {fit.rvalue**2:.5f}'+(f' · ECSA {fit.slope*1e6/cs:.5g} cm²' if cs else ''))
+        out=[('ΔI/2',np.array(rates),np.array(caps)*1000,None)]
+        labels=('Scan rate (mV/s)','ΔI / 2 (mA)')
+    return labels,out,notes

@@ -1,0 +1,6 @@
+numpy>=2.0
+scipy
+matplotlib
+openpyxl
+pywebview>=6
+pytest
