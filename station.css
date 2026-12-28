@@ -522,3 +522,8 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 @media(max-width:1210px){header{gap:3px;padding-inline:12px}header button{padding-inline:6px}header b{margin-right:6px}}
 
 #currentRule:not(:empty){display:block;color:#486579;font-size:12px;margin:-3px 0 10px}
+
+#conditionNotes{margin:8px 0;padding:7px 9px;color:#285866;background:#eef6fa;border-left:3px solid #628b9a;font-size:12px}
+#conditionNotes.attention{background:#fff5df;color:#784509;border-color:#cf8a29}
+#conditionNotes summary{font-weight:600;cursor:pointer}
+#conditionNotes p{color:inherit;margin:.6em 0;overflow-wrap:anywhere}

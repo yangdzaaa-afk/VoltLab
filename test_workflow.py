@@ -84,3 +84,33 @@ def test_no_disconnected_tafel_fit():
 def test_area_in_plan():
     with pytest.raises(ValueError,match='面积'):
         validate([dict(fields={},area='0',name='a')])
+
+def test_linked_peak_limit_seen_in_live_window_and_export():
+    import io
+    from openpyxl import load_workbook
+    from app import frame,book
+    n=TraceName('same.bin')
+    n.technique='CV'
+    n.scan=200
+    n.metadata={'扫速 / mV s⁻¹':200}
+    x=np.arange(1200)*.0005
+    y=-2.e-5*np.exp(-.5*((x-.3)/.033)**2)
+    data=[(n,('E',x,y,None))]
+    o=dict(mode='autopeak',peakShape='gaussian',basis='raw',ref={'kind':'total','offset':'.1'},
+           conditionsFrom={'name':'check','basis':'raw','tech':'cv','fields':{'v':50},
+                           'macro':{'limit':{'mode':'above','value':1.e-5}}})
+    result=prepare(data,o)
+    picture=frame(result,o)
+    checks=picture[-1]['checks']
+    assert len(checks)==2
+    assert '200 mV/s' in checks[0] and '50 mV/s' in checks[0]
+    assert '首次达限' in checks[1] and checks[1] not in picture[1]
+    assert checks[1] in result[2]
+    before=prepare([(n,('E',x[:400],y[:400],None))],o,True)
+    assert '当前记录未达限' in before.checks[1]
+    assert '首次达限' not in ' '.join(before[2])
+    wb=load_workbook(io.BytesIO(book(result,data,o)),read_only=True)
+    try:
+        assert checks[1] in [row[0] for row in wb['分析记录'].values]
+    finally:
+        wb.close()

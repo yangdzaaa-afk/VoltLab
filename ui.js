@@ -134,7 +134,7 @@ function schedule(ms=220){
  const r=++revision
  for(const id of ['xlsx','png','pdf','snapshot','vlt'])$(id).disabled=true
  $('plot').removeAttribute('src');$('empty').hidden=false
- text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
+ renderChecks([]);text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
  clearMetrics()
  for(const line of $('files').children)line.style.removeProperty('--series')
  text('source',view==='wave'?'设定值 · 未采集':'文件数据');$('play').disabled=view==='wave'||!payload().ids.length
@@ -200,7 +200,7 @@ function table(rows,info){
    if(pendingScale)return
    rememberPlan();legacyFields=r.legacyFields||null;macroOrigin=r.macro||null
    edit=i;planDetails='full';method(r.tech,r.fields)
-   applySettings(r);linked=null;text('connect','套用实验条件')
+   applySettings(r);associate(null)
    reflayout();setBasis(r.basis);$('name').value=r.name;text('enqueue','保存修改');switchView('wave')
   }),btn('移除',()=>replace(rows.filter((_,j)=>j!==i))))
   if(i)ops.append(btn('↑',()=>{let a=rows.slice();a.splice(i,1);a.splice(i-1,0,r);return replace(a)}))
@@ -236,7 +236,12 @@ function series(){
 const types={E:'电位–电流',t:'时间–电流',V:'时间–电位',U:'时间–电压',C:'时间–电量',Z:'阻抗谱',ZE:'电位–阻抗',ZT:'时间–阻抗',index:'序号',Q:'频移'}
 const checked=()=>Array.from(document.querySelectorAll('#files input:checked'),n=>+n.value)
 const primary=name=>!(/ · (正向|反向|同相|正交|分量 [12]|Re|Im|通道 [234]|首块 · 电量|电量)$/.test(name))
-let linked=null
+let linked=null,linkedIds=''
+function associate(plan,ids=checked()){
+ linked=plan?structuredClone(plan):null
+ linkedIds=linked?ids.join():''
+ text('connect',linked?'条件 · '+linked.name:'套用实验条件')
+}
 function applySettings(r){
  for(const k of ['kind','offset','temp','ph'])$(k).value=r.ref[k]??''
  $('area').value=r.area??''
@@ -261,12 +266,13 @@ function conditions(){
  }
  pick.onchange()
  dialog('套用实验条件',[line('选择实验',pick),summary,mismatch,el('p','更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。'),btn('应用并更新曲线',()=>{
-  linked=structuredClone(queue[+pick.value]);applySettings(linked)
+  associate(queue[+pick.value]);applySettings(linked)
   text('connect','条件 · '+linked.name);$('box').close();schedule(0)
  })])
 }
 let activeKind=null
 function updateSelection(){
+ if(linked&&linkedIds!==checked().join())associate(null)
  const ids=checked(),kind=files[ids[0]]?.[1]
  text('selected','已选 '+ids.length+' / '+files.length+' 条'+(kind?'　'+types[kind]:''))
  text('plotName',kind?types[kind]:'数据曲线')
@@ -423,6 +429,7 @@ async function importFiles(retrieve=false,noise=null,test=null){
   const ids=added.length?added.flatMap(([name,k,,,m],i)=>k===first&&m===added[0][4]&&primary(name)?[files.length+i]:[]):checked()
   if(added.length&&!ids.length)ids.push(files.length)
   if(added.length){
+   associate(null)
    $('options').reset();mode('raw');panel(false)
    text('live',test?'接收自检 · 合成信号':added.some(a=>a[0].includes(' · 恢复片段'))?'已取出完整行 · 未确认实验结束':'文件分析 · 请核对参比和标度')
   }
@@ -501,9 +508,9 @@ async function init(){
   const folder=await api('watch')
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
- bind('clear',async()=>{await stop();await api('clear');$('options').reset();mode('raw');drawFiles([],[],[])})
+ bind('clear',async()=>{await stop();await api('clear');associate(null);$('options').reset();mode('raw');drawFiles([],[],[])})
  for(const k of ['xlsx','png','pdf'])bind(k,async()=>status(await api(k,payload())))
- $('strip').oninput=()=>{linked=null;text('connect','套用实验条件');reflayout();schedule()}
+ $('strip').oninput=()=>{associate(null);reflayout();schedule()}
  $('form').oninput=e=>{if(e.target.id!=='basis')view==='wave'?schedule():switchView('wave')}
  $('form').onsubmit=e=>{e.preventDefault();guard(submit)}
  $('options').onsubmit=e=>e.preventDefault()

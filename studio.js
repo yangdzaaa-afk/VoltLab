@@ -21,7 +21,19 @@ function quickValues(row,m){
  field('变化量','变化量')
  row.querySelector('button').append(values)
 }
+function renderChecks(checks=[]){
+ const box=$('conditionNotes')
+ box.hidden=!checks.length
+ box.replaceChildren()
+ if(!checks.length)return
+ const mismatch=checks.some(x=>x.includes('条件差异'))
+ const hit=checks.some(x=>x.includes('首次达限'))
+ box.classList.toggle('attention',mismatch||hit)
+ box.append(el('summary',(hit?'首次达限':mismatch?'条件有差异':'数据与条件')+' · '+checks.length+' 项'))
+ for(const message of checks)box.append(el('p',message))
+}
 function display([img,notes,names,last,labels,geometry]){
+ renderChecks(geometry.checks)
  axes=geometry
  text('currentRule',geometry.currentRule||'')
  clearMetrics()

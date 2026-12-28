@@ -140,6 +140,14 @@ def raw_view(o):
                 paper={k:v for k,v in o.get('paper',{}).items() if k in ('unit','layout','theme')})
 
 
+class Prepared(tuple):
+    def __new__(cls,result,checks):
+        labels,rows,notes=result
+        value=super().__new__(cls,(labels,rows,[*notes,*checks]))
+        value.checks=checks
+        return value
+
+
 def prepare(items,o,preview=False):
     if not items:
         raise ValueError('请选择曲线')
@@ -147,6 +155,19 @@ def prepare(items,o,preview=False):
         o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
     plan=o.get('conditionsFrom')
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
+    checks=[]
+    for (name,_),(_,event,diff) in zip(items,events,strict=True):
+        info=getattr(name,'metadata',None) or {}
+        if info.get('核验范围'):
+            checks.append(str(name)+' · '+info['核验范围'])
+        if diff:
+            checks.append(str(name)+'  ·  条件差异 · '+' · '.join(diff))
+        if event:
+            checks.append('离线试算 · '+str(name)+'  ·  '+event['text'])
+    return Prepared(analyze(items,o,preview),checks)
+
+
+def analyze(items,o,preview):
     if o.get('recipe'):
         items=derive(items,o)
     if items[0][1][0]=='E' and (o.get('mode')=='autopeak' or (o.get('r') and o.get('mode','raw') in ('raw','window','tafel'))):
@@ -167,21 +188,11 @@ def prepare(items,o,preview=False):
         return automatic(items,o)
     if o.get('mode')=='window':
         return measure(items,o,preview)
-    labels,rows,notes=scale_current(process(items,o),o.setdefault("paper",{}))
-    for name,_ in items:
-        info=getattr(name,'metadata',None) or {}
-        if info.get('核验范围'):
-            notes.append(str(name)+' · '+info['核验范围'])
-    for name,event,diff in events:
-        if diff:
-            notes.append(str(name)+'  ·  条件差异 · '+' · '.join(diff))
-        if event:
-            notes.append('离线试算 · '+str(name)+'  ·  '+event['text'])
-    return labels,rows,notes
+    return scale_current(process(items,o),o.setdefault('paper',{}))
 
 
 def frame(result,o,bounds=None):
-    geom=dict(currentRule=o.get('currentRule',''))
+    geom=dict(currentRule=o.get('currentRule',''),checks=getattr(result,'checks',[]))
     if hasattr(result[1],'cv'):
         geom['cvmodel']=result[1].summary
     if hasattr(result[1],'corrosion'):
@@ -194,7 +205,7 @@ def frame(result,o,bounds=None):
         geom['metrics']=[{key:(float(value) if isinstance(value,np.number) else value)
                           for key,value in stats.items()} for _,stats in result[1].metrics]
     return [base64.b64encode(chart(result,'svg',o.get('paper'),bounds,geom)).decode(),
-            result[2],[row[0] for row in result[1]],
+            result[2][:-len(geom['checks'])] if geom['checks'] else result[2],[row[0] for row in result[1]],
             [[float(row[1][-1]),float(row[2][-1])] for row in result[1]],result[0],geom]
 
 

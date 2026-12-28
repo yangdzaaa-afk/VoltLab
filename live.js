@@ -54,7 +54,7 @@ async function poll(token){
      text('readout','显示原始数据，等待满足分析条件')
      text('notes',info.waiting)
      if(info.raw){
-      axes=info.raw.at(-1)
+      axes=info.raw.at(-1);renderChecks(axes.checks)
       image(info.raw[0]);text('plotName','原始数据')
      }
     }
@@ -142,7 +142,7 @@ async function restoreRecord(config=null){
  const [[all,ids],o,state]=data
  if($('box').open)$('box').close()
  if(view!=='curve')switchView('curve')
- linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
+ associate(o.conditionsFrom,ids)
  $('options').reset();$('styleForm').reset()
  formSet($('options'),o);formSet($('styleForm'),o.paper||{})
  if(!o.currentSign&&+o.r)$('options').elements.currentSign.value='anodic'
