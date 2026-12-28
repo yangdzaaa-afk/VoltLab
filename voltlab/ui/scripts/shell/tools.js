@@ -1,5 +1,10 @@
 'use strict'
 
+function betweenRuns(settings) {
+  if (settings.cellBetween === true) return '开，需核实输出是否仍接通'
+  return settings.cellBetween === false ? '关' : '未知'
+}
+
 async function ports() {
   const loading = el('p', '正在读取本机设备列表…')
   dialog('CHI660E · USB 串口', [loading])
@@ -13,12 +18,14 @@ async function ports() {
     btn('对照原厂 CFG…', async () => {
       const data = await api('preferences')
       if (!data) return
-      const [file, { link }] = data
+      const [file, settings] = data
+      const { link } = settings
       profile.hidden = false
       profile.textContent = link
         ? file + ' 保存的是 ' + link.port + ' · ' + link.baud + ' baud。' +
           (choices.includes(link.port) ? '本机有同名候选端口，仍需核对设备。' : '本机未检测到同名候选端口。')
         : file + ' 未提供可识别的端口和速率。'
+      profile.textContent += ' 实验间保持连接设为' + betweenRuns(settings) + '。保存值不能证明当前输出状态。'
     }),
     profile,
   ]
@@ -117,6 +124,7 @@ async function inspectPreferences() {
   const sign = c.currentSign === 'anodic' ? '氧化为正' : '还原为正'
   for (const [label, value] of [
     ['保存的串口', c.link ? c.link.port + ' · ' + c.link.baud + ' baud' : '未识别'],
+    ['实验间保持连接', betweenRuns(c)],
     ['正电流', sign],
     ['电位轴正向', c.positiveLeft ? '向左' : '向右'],
     ['电流轴正向', c.positiveUp ? '向上' : '向下'],
@@ -132,7 +140,7 @@ async function inspectPreferences() {
   const nodes = [
     el('b', file),
     table,
-    el('p', '这里只读所选配置。它可能和历史数据采集时的设置不同，不会改变原厂文件或仪器。'),
+    el('p', '这里只读所选配置。它可能和历史数据采集时的设置不同，也无法证明当前输出已断开。'),
   ]
   if (view === 'curve' && activeKind === 'E') {
     nodes.push(

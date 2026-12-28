@@ -24,6 +24,14 @@ class Cycle(NativeTransport):
     def __init__(self, exe):
         super().__init__(exe)
         for start, end in (
+            (0x4F3D40, 0x4F3D97),
+            (0xC28338, 0xC28358),
+            (0x4E704B, 0x4E7057),
+            (0x4E7817, 0x4E781D),
+            (0x70750E, 0x70753F),
+        ):
+            self.load(start, end)
+        for start, end in (
             (0x7C9FA0, 0x7CA0E0),
             (0x70DCF0, 0x70DD6D),
             (0x759555, 0x759DF8),
@@ -94,6 +102,27 @@ class Cycle(NativeTransport):
         else:
             self.exit_at = addr
 
+    def between_runs(self, hold):
+        # Execute the selected assignment AFTER the string comparison,
+        # then the global-to-stack copy and the separate request-field branch.
+        for start, name in ((0x4F3D40, "cellon"), (0x4F3D6E, "celloff")):
+            literal = self.get(start + 1)
+            assert self.em.mem_read(literal, 2 * len(name) + 2).decode("utf-16le") == name + "\0"
+        entry = 0x4F3D5A if hold else 0x4F3D88
+        self.put(0xE178B8, 1 - hold)
+        self.run(entry, end=entry + 10)
+        self.run(0x4E704B, end=0x4E7057)
+        self.run(0x4E7817, end=0x4E781D)
+        from unicorn.x86_const import UC_X86_REG_ECX
+
+        source = self.em.reg_read(UC_X86_REG_ECX)
+        assert source == FRAME - 0x325C and self.get(source + 0xF68) == hold
+        self.put(OBJ + 0xF68, self.get(source + 0xF68))
+        self.put(FRAME - 0x27C, OBJ)
+        self.put(OBJ + 0x1BA0, 1 - hold)
+        self.run(0x70750E, end=0x70753F)
+        assert self.get(OBJ + 0x1BA0) == hold
+
     def sample(self, mode, n=8, cap=32, missing=0, hold=0, dt=0.125, duration=None, cut=None):
         if not 2 <= n <= 2000 or cap not in range(2, 4001, 2) or (missing and cut is not None):
             raise ValueError("Invalid simulation fixture")
@@ -112,7 +141,7 @@ class Cycle(NativeTransport):
         self.put(OBJ + 0x1488, 37)
         self.put(OBJ + 0x197C, X)
         self.put(OBJ + 0x1980, Y)
-        self.put(OBJ + 0xF68, hold)
+        self.between_runs(hold)
         self.put(OBJ + 0x12F0, 26)
         self.em.mem_write(FRAME - 0x24, struct.pack("<f", 1.0))
         spec = Channel(

@@ -88,6 +88,11 @@ def test_exit_variants_are_not_interchangeable():
         audit_cycle(records, omit_first_exit=True)
     records.pop(-2)
     assert not audit_cycle(records).complete
+    assert audit_cycle(records, omit_first_exit=True).failures == (7,)
+    tx, rx = records[6]
+    updated = bytearray(tx)
+    struct.pack_into("<H", updated, 6 + 2 * 23, 1)
+    records[6] = (bytes(updated), rx)
     assert audit_cycle(records, omit_first_exit=True).complete
 
 

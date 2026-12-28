@@ -17,6 +17,7 @@ from tools.inspect_chi import EXPECTED
 from voltlab.formats.serial_settings import PORT, PREFIX, SPEED, fields
 
 PORT_VAR, SPEED_VAR = 0xD918B8, 0xE17CC0
+CELL_VAR, CELL = 0xE178B8, 0xD8
 LOAD = (0x4A4349, 0x4A4A06)
 SAVE = (0x4A51C5, 0x4A5813)
 SELECT_SPEED = (0x434A41, 0x434A5D)
@@ -50,7 +51,7 @@ def verify(exe, prefix):
         _, dest, length = struct.unpack("<III", em.mem_read(sp, 12))
         if length != 4 or pos + length > PREFIX:
             raise RuntimeError("配置读写边界不匹配")
-        if dest in (PORT_VAR, SPEED_VAR):
+        if dest in (PORT_VAR, SPEED_VAR, CELL_VAR):
             positions[address][dest] = pos
         if address == READ:
             em.mem_write(dest, bytes(source[pos : pos + length]))
@@ -71,8 +72,10 @@ def verify(exe, prefix):
         cpu.emu_start(start, end, count=10000)
         if cpu.reg_read(UC_X86_REG_EIP) != end or pos != (0 if start == SELECT_SPEED[0] else PREFIX):
             raise RuntimeError("配置片段未按预期完成")
-    if any(m != {PORT_VAR: PORT, SPEED_VAR: SPEED} for m in positions.values()):
+    if any(m != {PORT_VAR: PORT, SPEED_VAR: SPEED, CELL_VAR: CELL} for m in positions.values()):
         raise RuntimeError("原厂读写位置不一致")
+    if saved[CELL : CELL + 4] != source[CELL : CELL + 4]:
+        raise RuntimeError("实验间连接标志读写不一致")
     baud = cpu.reg_read(UC_X86_REG_ECX)
     if fields(saved) != (port, flag) or baud != (19200, 115200)[flag]:
         raise RuntimeError("保存值或速率分支不一致")

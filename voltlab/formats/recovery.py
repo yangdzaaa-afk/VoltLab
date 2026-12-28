@@ -36,6 +36,7 @@ def read_preferences(raw):
         retrieve=bool(u[27]),
         text=bool(u[28]),
         autoSave=bool(u[129]),
+        cellBetween=bool(u[54]) if u[54] in (0, 1) else None,
     )
 
 

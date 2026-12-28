@@ -159,6 +159,8 @@ def audit_cycle(records, *, omit_first_exit=False):
                 raise ValueError("不匹配的通信记录")
             if slot == 26:
                 open_circuit_fields(request, method="OCPT")
+                if request.words[23] != int(omit_first_exit):
+                    raise ValueError("实验间连接标志与退出分支不一致")
         except ValueError:
             failures.append(index)
     return Audit(

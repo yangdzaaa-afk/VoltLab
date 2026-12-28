@@ -49,10 +49,12 @@ def test_saved_profile_is_display_only(tmp_path, monkeypatch, flag, baud):
 
     cfg = tmp_path / "saved.cfg"
     raw = profile(12, flag)
+    struct.pack_into("<I", raw, 216, flag)
     cfg.write_bytes(raw)
     monkeypatch.setattr(files.dialogs, "open_files", lambda *_: [cfg])
     name, data = files.preferences(None, None, None)
     assert name == cfg.name and cfg.read_bytes() == raw
     assert data["link"] == (dict(port="COM12", baud=baud) if baud else None)
+    assert data["cellBetween"] is (bool(flag) if flag in (0, 1) else None)
     cfg.write_bytes(raw[:520])
     assert files.preferences(None, None, None)[1]["link"] is None
