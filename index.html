@@ -100,6 +100,19 @@
 <label>峰方向<select name="polarity"><option value="auto">最大绝对值</option><option value="up">向上</option><option value="down">向下</option></select></label></div>
 <label>查看<select name="relationship" id="relationship"><option value="curve">原曲线与两点基线</option><option value="rate">净峰高与扫速</option><option value="sqrt">净峰高与扫速平方根</option><option value="log">峰电位与扫速对数</option></select></label>
 </section>
+<section class="corrosion" hidden>
+<div class="pair"><label>扫描段<input name="corrSegment" type="number" min="1" step="1" value="1"></label><label>宽度 / mV<input name="corrWidth" value="60"></label></div>
+<label>选区与计算<select name="corrStyle"><option value="chi">计算 · CHI 21.02</option><option value="fit">Fit · 自动调整区间</option><option value="exact">双支 · 使用 ln 10</option></select></label>
+<details id="corrWindows"><summary>手动选区 · V vs RHE</summary>
+<label>平衡电位<input name="corrEq" placeholder="自动找零点"></label>
+<div class="pair"><label>阴极下限<input name="corrCLow" placeholder="自动"></label><label>阴极上限<input name="corrCHigh" placeholder="自动"></label></div>
+<div class="pair"><label>阳极下限<input name="corrALow" placeholder="自动"></label><label>阳极上限<input name="corrAHigh" placeholder="自动"></label></div>
+<button type="button" id="corrReset">恢复自动选区</button></details>
+<label>腐蚀速率<select name="corrRates"><option value="no">仅电流与电阻</option><option value="yes">输入材料参数</option></select></label>
+<div id="corrMaterial" hidden><div class="pair"><label>密度 / g cm⁻³<input name="density"></label><label>转移电子数<input name="electronCount"></label></div>
+<label>摩尔质量 / g mol⁻¹<input name="molarMass"></label><p>使用顶部面积作为暴露面积。</p></div>
+<p>在平衡电位两侧分别拖动选区。输入一侧区间后，Fit 固定该侧。Rp 取平衡点 ±10 mV。</p>
+</section>
 <div class="pair tafel" hidden><label>下限 / V<input name="low"></label><label>上限 / V<input name="high"></label></div>
 <label class="tafel" hidden>平衡电位 / V vs RHE<input name="eq"></label>
 <label class="cap" hidden>各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40"></label>
@@ -185,4 +198,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="studio.js"></script></html>

@@ -169,6 +169,10 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
             if str(name).endswith(' fit'):
                 label='Fit '+str(i//2+1)
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            if hasattr(rows,'corrosion'):
+                import corrosion
+                corrosion.plot(ax,rows.corrosion[i],color,x,y,len(rows)==1,label)
+                continue
             if getattr(rows,'tags',None):
                 tag=rows.tags[i]
                 if i==0 and getattr(rows,'line',None):

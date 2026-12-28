@@ -29,7 +29,7 @@ function display([img,notes,names,last,labels,geometry]){
   text('plotName',$('transform').selectedOptions[0].textContent)
  }
  const scan=activeKind==='E'
- $('figure').classList.toggle('canPick',measuring&&!geometry.fit)
+ $('figure').classList.toggle('canPick',(measuring||!!geometry.corrosion)&&!geometry.fit)
  if(measuring){
   const measuredCharge=geometry.metrics?.some(m=>m['有符号净电量 / C']!=null)
   const peakHelp='虚线连接两端，竖线为净峰高。'+(measuredCharge?'净电量保留正负号。':'当前通道不推算电量。')
@@ -46,6 +46,7 @@ function display([img,notes,names,last,labels,geometry]){
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if(geometry.corrosion)return corrosion.render(geometry.corrosion,names,colors)
  if(geometry.report)return quant.render(geometry.report)
  if(geometry.circuits?.length)return circuits.render(geometry)
  if($('mode').value==='autopeak')return autoResults(geometry.metrics,names,colors)
@@ -173,7 +174,7 @@ function setupInterval(){
  })
  $('fromX').oninput=$('toX').oninput=refresh
  box.addEventListener('pointerdown',e=>{
-  if(e.button!==0||view!=='curve'||$('mode').value!=='window'||!axes||axes.fit||!$('plot').hasAttribute('src'))return
+  if(e.button!==0||view!=='curve'||!['window','corrosion'].includes($('mode').value)||!axes||axes.fit||!$('plot').hasAttribute('src'))return
   const {width:w,height:h,left,top}=box.getBoundingClientRect()
   const img=$('plot')
   if(!img.naturalWidth)return
@@ -210,6 +211,7 @@ function setupInterval(){
   const {range,pixels}=bounds(e)
   clear()
   if(pixels<4){text('readout','请横向拖动选择区间');return}
+  if($('mode').value==='corrosion')return corrosion.pick(axes.corrosion,range)
   $('fromX').value=range[0];$('toX').value=range[1]
   refresh()
  })

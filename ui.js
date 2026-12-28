@@ -117,7 +117,7 @@ function payload(){
  if(k!=='E'){o.r='';o.cycle='';o.scan=''}
  if(o.mode==='report')o.quant=quant.get()
  if(o.mode==='circuit')o.circuit=circuits.get()
- if(o.mode==='autopeak'){o.cycle='';o.scan='';o.r=''}
+ if(['autopeak','corrosion'].includes(o.mode)){o.cycle='';o.scan='';o.r=''}
  if(o.mode==='transform'){o.cycle='';o.r=''}
  if(o.mode==='window'){
   o.cycle=''
@@ -281,7 +281,7 @@ function updateSelection(){
  const cycle=kind==='E'&&techniques.every(k=>k==='CV')
  const allowed=kind==='Z'?['raw','bode','phase','negative','eis','circuit']:['raw']
  if((kind==='E'&&!techniques.includes('SSF'))||kind==='t')allowed.push('autopeak')
- if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
+ if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel','corrosion')
  if(cycle)allowed.push('cap')
  if(kind==='E'&&quant.get())allowed.push('report')
  if(kind&&kind!=='Z')allowed.push('transform')
@@ -292,13 +292,13 @@ function updateSelection(){
  const automatic=$('mode').value==='autopeak'
  $('autoOptions').hidden=!automatic||kind!=='E'
  $('timeOptions').hidden=!automatic||kind!=='t'
- options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||current==='transform'
+ options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||['transform','corrosion'].includes(current)
  const measuring=$('mode').value==='window'
  $('peakOptions').hidden=!measuring||kind!=='E'
  $('windowBar').hidden=!measuring
  $('measureNote').hidden=!measuring&&!automatic
  $('axisUnit').textContent=kind==='E'?'V':'s'
- $('figure').classList.toggle('measuring',measuring)
+ $('figure').classList.toggle('measuring',measuring||current==='corrosion')
  $('relationship').parentElement.hidden=ids.length<3||!ids.every(i=>files[i][3]&&['CV','LSV'].includes(files[i][4]))
  if($('relationship').parentElement.hidden)$('relationship').value='curve'
  options.cycle.parentElement.hidden=!cycle||measuring||automatic
@@ -383,9 +383,9 @@ function mode(v,allowed=null){
  $('toQuant').hidden=!['autopeak','window','report'].includes(v)||!['E','t'].includes(activeKind)
  text('toQuant',v==='report'?'编辑定量报告…':'用于标定与定量…')
  configureTransform()
- for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
+ for(const k of ['tafel','corrosion','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',report:'定量报告',tafel:'Tafel',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',report:'定量报告',tafel:'Tafel 斜率',corrosion:'腐蚀分析',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
   if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{if(k==='circuit'&&!circuits.get())return circuits.open();mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)

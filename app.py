@@ -23,6 +23,7 @@ from paper import chart,get_bounds,scale_current
 import sessions
 import eis_studio
 import quant_studio
+import corrosion
 from macro_import import parse_macro
 from thresholds import check_limit,differences
 from datagrid import choose,columns,delimited,literal,page,table_of
@@ -77,6 +78,8 @@ def book(result,items,o):
         for i,p in enumerate(o['recipe'],1):
             steps.append([i,NAMES[p['op']],json.dumps(p,ensure_ascii=False)])
 
+    if hasattr(rows,'corrosion'):
+        corrosion.spreadsheet(wb,rows)
     if hasattr(rows,'entries'):
         quant_studio.spreadsheet(wb,result)
     if hasattr(rows,'spectra'):
@@ -142,6 +145,8 @@ def prepare(items,o,preview=False):
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
+    if o.get('mode')=='corrosion':
+        return corrosion.calculate(items,o)
     if o.get('mode')=='report':
         return quant_studio.calculate(items,o)
     if o.get('mode')=='circuit':
@@ -167,6 +172,8 @@ def prepare(items,o,preview=False):
 
 def frame(result,o,bounds=None):
     geom={}
+    if hasattr(result[1],'corrosion'):
+        geom['corrosion']=result[1].corrosion
     if hasattr(result[1],'entries'):
         geom.update(report=result[1].entries)
     if hasattr(result[1],'spectra'):
@@ -510,6 +517,10 @@ def check_renderers():
     auto=prepare([('test',('E',xx,yy,None))],dict(mode='autopeak',peakShape='gaussian'))
     if len(auto[1].metrics)!=1 or not frame(auto,{})[0]:
         raise RuntimeError('Auto peak')
+    cy=1e-7*(10**((xx-.3)*8)-10**((.3-xx)*7))
+    corr=prepare([('test',('E',xx,cy,None))],dict(mode='corrosion',corrStyle='fit'))
+    if not frame(corr,{})[-1]['corrosion'][0]['icorr']:
+        raise RuntimeError('Corrosion fit')
     sheet=quant_studio.compute(dict(method='addition',rule='chi21',
                              rows=[dict(x=i,y=i+2) for i in range(4)]))
     if abs(sheet[1].stats['value']-2)>1e-5 or not frame(sheet,{})[0]:

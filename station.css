@@ -457,3 +457,9 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
  #qTable{min-height:125px}
  #qResults{padding:7px;max-height:33vh}
 }
+
+#corrWindows{margin-bottom:10px}
+#corrWindows summary{font-size:13px;color:#136258;cursor:pointer;margin:1px 0 9px}
+#options .corrosion p{font-size:12px;line-height:1.6;color:#66737a;margin:2px 0 10px}
+#notes article.corrosionResult .corrWarn{color:#8d4618;font-size:12px;line-height:1.65;margin:5px 0}
+.corrosionResult button{margin-top:8px}
