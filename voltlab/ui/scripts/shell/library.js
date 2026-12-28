@@ -181,17 +181,27 @@ function selectFiles(ids) {
   text('pct', '100%')
   switchView('curve')
 }
-function addTraceLine([name, k, n, rate, technique], i, selected) {
+function benchParts(name) {
+  const match = name.match(/^(.+?) · 内置电阻 (\d{2}-\d{2}-\d{2})(?: · (.+))?$/)
+  if (!match) return null
+  return { title: [match[1], match[3]].filter(Boolean).join('　'), time: match[2].replaceAll('-', ':'), label: match[3] || '' }
+}
+function channelLine([name, k, n, rate, technique, origin]) {
+  const part = origin === 'internal' && benchParts(name)
+  const before = part ? '内置电阻　' + part.time : technique || types[k]
+  return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
+}
+function addTraceLine(item, i, selected) {
+  const [name, , , , , origin] = item
+  const part = origin === 'internal' && benchParts(name)
+  const k = item[1]
   const line = el('div', ''),
     c = el('input', '')
   const body = btn('', () => selectFiles([i]))
   body.title = '单独查看 ' + name
   body.append(
-    el('strong', name),
-    el(
-      'small',
-      (technique || types[k]) + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : ''),
-    ),
+    el('strong', part?.title || name),
+    el('small', channelLine(item)),
   )
   c.type = 'checkbox'
   c.checked = selected
@@ -230,9 +240,10 @@ function setupLibrary() {
   bind('single', () => selectFiles(checked().slice(0, 1)))
   bind('same', () => {
     const first = files[checked()[0]]
-    const channel = (name) => name.split(' · ').slice(1).join()
+    const channel = (name) =>
+      first[5] === 'internal' ? benchParts(name)?.label ?? name : name.split(' · ').slice(1).join()
     const ids = files.flatMap(([name, k, , , m], i) => {
-      const match = k === first[1] && m === first[4] && channel(name) === channel(first[0])
+      const match = files[i][5] === first[5] && k === first[1] && m === first[4] && channel(name) === channel(first[0])
       return match && !$('files').children[i].hidden ? [i] : []
     })
     if (!ids.length) throw Error('筛选结果中没有同类曲线')

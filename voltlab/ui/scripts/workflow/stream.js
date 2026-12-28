@@ -187,11 +187,61 @@ const signalInput = (() => {
     return inspect('method/' + (typeof method === 'string' && method ? method : code(tech)))
   }
 
+  function liveChannels(reply) {
+    const menu = $('liveChannel')
+    const choices = reply.channels || []
+    menu.hidden = choices.length < 2
+    menu.disabled = true
+    menu.replaceChildren(...choices.map(({ index, label }) => new Option(label, index)))
+    menu.value = String(reply.options.capture.channel)
+    const run = active
+    menu.onchange = () => guard(async () => {
+      if (!active || active !== run || menu.disabled) return
+      menu.disabled = true
+      $('snapshot').disabled = true
+      run.pending = true
+      try {
+        const next = +menu.value
+        const seq = await api('channelLive', { record: run.record, channel: next })
+        if (active !== run) return
+        run.until = seq
+        if (run.applied !== next) status('正在切换显示通道 · 全部通道继续记录')
+      } catch (error) {
+        if (active === run) {
+          menu.value = String(run.applied)
+          run.until = 0
+          issue(error)
+        }
+      } finally {
+        run.pending = false
+      }
+    })
+    run.applied = reply.options.capture.channel
+  }
+
+  function syncChannel(info) {
+    if (!active || !info.capture) return
+    const selected = info.capture.channel
+    const menu = $('liveChannel')
+    if (active.applied !== selected) {
+      active.applied = selected
+      for (const box of $('files').querySelectorAll('input[type="checkbox"]')) {
+        box.checked = +box.value === active.offset + selected
+      }
+      $('files').children[active.offset + selected]?.scrollIntoView({ block: 'nearest' })
+      menu.value = String(selected)
+      status('正在显示 ' + menu.selectedOptions[0]?.textContent + ' · 全部通道继续记录')
+    }
+    if (info.revision >= active.until) active.until = 0
+    menu.disabled = !!active.pending || !!active.until || info.points < 2 || paused || livePending || !!liveIssue
+  }
+
   async function present(reply, last, device = false) {
     active = { last, offset: reply.offset, device, record: reply.record, internal: reply.options.capture?.origin === 'internal' }
     $('box').close()
     try {
       presentRecord(reply.files, reply.ids, reply.options)
+      liveChannels(reply)
       startPlayback(reply.record)
       text(
         'shift',
@@ -228,11 +278,11 @@ const signalInput = (() => {
         .join(' · '),
     )
     $('live').title = s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
-    $('snapshot').disabled = info.points < 2 || livePending || !!liveIssue
+    $('snapshot').disabled = info.points < 2 || livePending || !!liveIssue || !!active.pending || !!active.until
     for (let i = active.offset; i < files.length; ++i) {
       files[i][2] = info.points
       const line = $('files').children[i].querySelector('small')
-      line.textContent = (files[i][4] || types[files[i][1]]) + '　' + count + ' 点'
+      line.textContent = channelLine(files[i])
     }
   }
 
@@ -240,6 +290,9 @@ const signalInput = (() => {
     if (!active) return
     const { last, offset, device, internal } = active
     active = null
+    $('liveChannel').hidden = true
+    $('liveChannel').replaceChildren()
+    $('liveChannel').onchange = null
     freeze(false)
     const library = info?.library
     const data = library?.ids.length
@@ -285,6 +338,7 @@ const signalInput = (() => {
       return !!active?.device
     },
     progress,
+    syncChannel,
     finish,
     get active() {
       return !!active

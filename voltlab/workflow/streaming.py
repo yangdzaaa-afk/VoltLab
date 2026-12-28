@@ -21,7 +21,6 @@ class Stream(Recording):
         if type(idle) not in (int, float) or (idle != 0 and (not follow or not 0.1 <= idle <= 86400)):
             raise ValueError("跟随超时需为 0（手动结束）或 0.1 至 86400 秒")
         self.source = source
-        self.channel = channel
         self.seconds = seconds
         self.follow = follow
         self.idle = idle
@@ -34,8 +33,24 @@ class Stream(Recording):
         super().__init__(source.items, dict(settings, capture=self.context), meta, folder)
         self.total = source.planned
 
-    def change(self, settings, note=""):
-        return super().change(dict(settings, capture=self.context), note)
+    @property
+    def channel(self):
+        # The preview, title, and selected row must always belong to the
+        # same committed revision, including a switch just before stopping.
+        return self.published["capture"]["channel"]
+
+    def change(self, settings, note="", *, channel=None):
+        current = self.settings["capture"]["channel"]
+        if channel is None:
+            channel = current
+        if (
+            type(channel) is not int
+            or not 0 <= channel < len(self.items)
+            or self.items[current][1][0] != self.items[channel][1][0]
+        ):
+            raise ValueError("请选择相同坐标类型的有效显示通道")
+        context = dict(self.context, channel=channel)
+        return super().change(dict(settings, capture=context), note)
 
     def snapshot(self):
         selected, info, _, _ = self.view()

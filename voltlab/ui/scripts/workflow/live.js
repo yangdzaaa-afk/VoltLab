@@ -94,6 +94,7 @@ async function poll(token) {
       if (!playing || token !== serial) return
       if (info.capture && info.state !== 'running') return signalInput.finish(info)
       if (info.error) throw Error(info.error)
+      if (info.capture) signalInput.syncChannel(info)
       if (
         id === revision &&
         !livePending &&
@@ -378,6 +379,7 @@ async function timelineView(item) {
           '　' +
           change.points.toLocaleString() +
           ' 点　' +
+          (change.channel ? change.channel + '　' : '') +
           change.steps +
           ' 个处理步骤',
       ),

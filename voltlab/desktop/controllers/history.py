@@ -9,6 +9,7 @@ from voltlab.desktop import dialogs
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import frame
 from voltlab.workflow import sessions
+from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
 from voltlab.workflow.streaming import Stream
@@ -75,8 +76,17 @@ def restore(api, cmd, p):
         ]
         if len(items) > 1:
             cols = cols[:1]
-            for line, (_, xs, ys, _) in items:
-                if xs[0] != x[0] or line.technique != "SWV":
+            expected = group_labels(name.technique, kind)
+            if len(expected) != len(items):
+                raise ValueError("USB 单点通道数量不符")
+            for label, (line, (k, xs, ys, _)) in zip(expected, items, strict=True):
+                if (
+                    xs[0] != x[0]
+                    or line.technique != name.technique
+                    or k != kind
+                    or (line.metadata or {}).get("通道") != label
+                    or (line.metadata or {}).get("开始时间") != meta.get("开始时间")
+                ):
                     raise ValueError("多通道读数不属于同一个采样点")
                 cols.append([(line.metadata or {}).get("通道", "电流") + " / A", float(ys[0])])
         cols.extend([key, float(values[0])] for key, values in name.source.items())
@@ -120,6 +130,16 @@ def revise(api, cmd, p):
     run = api._session
     if not run:
         raise ValueError("没有正在进行的记录")
+    if cmd == "channelLive":
+        if (
+            not isinstance(run, Stream)
+            or not api._capture.pending
+            or p.get("record") != run.path.name
+            or len(run.items) < 2
+            or type(p.get("channel")) is not int
+        ):
+            raise ValueError("本次接收已结束或通道无效")
+        return run.change(run.settings, channel=p["channel"])
     if cmd == "pin":
         note = str(p.get("note", "")).strip()
         return run.change(run.settings, note or "数据标记")
@@ -194,6 +214,7 @@ COMMANDS = {
     "importRecord": restore,
     "begin": begin,
     "configureLive": revise,
+    "channelLive": revise,
     "pin": revise,
     "poll": playback,
     "pause": playback,

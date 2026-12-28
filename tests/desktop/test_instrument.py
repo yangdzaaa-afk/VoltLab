@@ -467,3 +467,82 @@ def test_pulse_preview_and_archive_are_independent(bench, monkeypatch, method, o
         assert check["pulse"] == 200 and check["mean"] == pytest.approx(np.mean(y) * 1e6)
         assert check["last"] == y[-1] * 1e6 and "resistance" not in check
         assert (check["label"] or "") == spec.labels[j]
+
+
+@pytest.mark.parametrize("method", ["DDPA", "TPA", "DPA"])
+@pytest.mark.parametrize("end", ["stop", "disconnect", "single"])
+def test_amperometric_switch_mark_and_interruption(bench, monkeypatch, method, end):
+    from voltlab.acquisition import dummy
+
+    api, parts = bench
+    request = dict(method=method, width=10, up=True, phase_ms=50, cycles=10)
+    plan = dummy.resolve(request)
+    spec = plan.channel(dict(zero=0.0, gain=1.0))
+    payload = dict(PAYLOAD, internal=request, points=10, interval=plan.interval)
+    total = 1 if end == "single" else 4
+    raw = [
+        b"".join((d * (32750 + 3 * i + q) + 1).to_bytes(5, "little") for q, d in enumerate(spec.divisors))
+        for i in range(total)
+    ]
+    channel = len(spec.labels) - 1
+
+    def driver(port, *, trace, received, ready, cancel, **kw):
+        trace.update(
+            firmware=dict(version="22.02"), exit_sequence="pending", series=dict(state="receiving")
+        )
+        ready(spec)
+        for i, buf in enumerate(raw):
+            received(buf, (i + 1) * plan.interval)
+        parts["ready"].set()
+        if end != "single":
+            while not parts["release"].wait(0.01):
+                if cancel():
+                    break
+        if end == "disconnect":
+            raise OSError("模拟传输中断")
+        trace.update(closed=True, exit_sequence="sent", series=dict(state="cancelled"))
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    start = call(api, "instrumentStart", payload)
+    assert parts["ready"].wait(3)
+    run = api._session
+    choice = dict(record=run.path.name, channel=channel)
+    if end != "single":
+        if channel:
+            for invalid in (dict(record="old.vlt"), dict(channel=True), dict(channel=channel + 1)):
+                assert not api.call("channelLive", dict(choice, **invalid))["ok"]
+            assert call(api, "channelLive", choice) == 1
+            preview, info, _, settings = run.view()
+            assert info["capture"]["channel"] == settings["capture"]["channel"] == 0
+            assert preview[0][0].metadata["通道"] == spec.labels[0]
+        else:
+            assert not api.call("channelLive", choice)["ok"]
+        mark = call(api, "pin", {"note": "保留当前位置"})
+    if end == "disconnect":
+        parts["release"].set()
+    if end == "stop":
+        call(api, "end", dict(record=run.path.name))
+    run.thread.join(3)
+    reply = call(api, "poll")
+    assert reply["points"] == total and reply["state"] == "stopped"
+    assert not api.call("channelLive", choice)["ok"]
+    if end == "single":
+        record = call(api, "restore", start["record"])
+        one = dict(record["single"])
+        for j, label in enumerate(spec.labels):
+            assert one[(label or "电流") + " / A"] == spec.sample(raw[0], 1, 0).values[j]
+        return
+    assert reply["capture"]["channel"] == channel
+    assert reply["library"]["ids"] == [channel]
+    assert ("模拟传输中断" in reply["capture"]["issue"]) == (end == "disconnect")
+    items, options, _ = sessions.load(run.path, mark, True)
+    assert options["capture"]["channel"] == channel and len(items) == len(spec.labels)
+    for j, (name, (k, x, y, _)) in enumerate(items):
+        assert k == "t" and np.array_equal(x, list(dummy.coordinates(plan, spec))[:total])
+        assert np.array_equal(y, [spec.sample(buf, i + 1, 0).values[j] for i, buf in enumerate(raw)])
+        assert name.metadata["各分量累积除数"] == list(spec.divisors)
+        assert name.metadata["采样步骤"] == [1 + v for v in dummy.amperometric.MEASURED[method]]
+        assert "累积除数" not in name.metadata
+        for q in range(len(spec.divisors)):
+            col = name.source[f"原码字节 {q * 5 + 1}–{q * 5 + 5} / LE"]
+            assert np.array_equal(col, [int.from_bytes(buf[q * 5 : q * 5 + 5], "little") for buf in raw])

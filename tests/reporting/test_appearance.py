@@ -122,3 +122,30 @@ def test_clipboard_fallback_does_not_touch_real_clipboard(monkeypatch):
     with pytest.raises((OSError, ValueError)):
         Api()._dispatch("plotClipboard", "not.an.image")
     assert len(actions) == 4
+
+
+def test_repeated_ddpa_phases_use_dashes_without_shifting_either_trace():
+    from voltlab.data import TraceName
+
+    rows = []
+    for j in range(4):
+        name = TraceName(f"internal current {j + 1}")
+        name.technique = "DDPA"
+        name.metadata = {
+            "开始时间": "same",
+            "内置电阻": True,
+            "电位序列 / mV": [0, 10, -10, 0, -10, 10],
+            "采样步骤": [2, 3, 5, 6],
+            "通道": f"通道 {j + 1}",
+        }
+        rows.append((name, np.arange(20.0), np.full(20, 10.0 if j in (0, 3) else -10.0), None))
+    data = (("Time (s)", "Current (µA)"), rows, [])
+    g = {}
+    out = chart(data, "svg", geometry=g)
+    assert [r["automatic"] for r in g["traces"]] == ["", "", "dashed", "dashed"]
+    assert "(-10 mV)" in g["traces"][2]["label"]
+    assert b"stroke-dasharray" in out
+    np.testing.assert_array_equal(rows[0][2], rows[3][2])
+    rows[0][0].metadata["开始时间"] = "another"
+    out = chart(data, "svg", geometry=g)
+    assert not any(r["automatic"] for r in g["traces"])

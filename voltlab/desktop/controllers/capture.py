@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 from voltlab.acquisition import dummy, station
+from voltlab.acquisition.decoders.pulse_adc import GROUPS
 from voltlab.acquisition.examples import demonstration
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
@@ -107,6 +108,11 @@ def bench_info(api, cmd, p):
             holds=dummy.HOLD_MS,
             pulses=dummy.pulses.PERIODS,
             pulseWidths=dummy.pulses.LIMITS,
+            timed=list(dummy.amperometric.MEASURED),
+            phaseWidths=dummy.amperometric.WIDTHS,
+            phaseMs=dummy.amperometric.HOLD_MS,
+            cycleCounts=dummy.amperometric.REPEATS,
+            channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA")},
         ),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )
@@ -166,6 +172,11 @@ def _start_record(api, run):
         record=run.path.name,
         files=files,
         ids=[offset + channel],
+        channels=[
+            dict(index=j, label=(name.metadata or {}).get("通道") or str(name))
+            for j, (name, data) in enumerate(run.source.items)
+            if data[0] == run.source.items[channel][1][0]
+        ],
         options=run.settings,
         offset=offset,
     )

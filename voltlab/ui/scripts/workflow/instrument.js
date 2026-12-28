@@ -23,6 +23,9 @@ async function instrumentDialog() {
     NPV: '常规脉冲伏安',
     SWV: '方波伏安',
     DNPV: '差分常规脉冲伏安',
+    DPA: '差分脉冲电流',
+    DDPA: '双差分脉冲电流',
+    TPA: '三脉冲电流',
   }
   const identify = (node, id) => {
     node.id = 'bench' + id
@@ -41,7 +44,7 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const methods = ['OCPT', 'i-t', ...Object.keys(info.internal.steps), ...info.internal.sweeps, ...Object.keys(info.internal.pulses)]
+  const methods = ['OCPT', 'i-t', ...Object.keys(info.internal.steps), ...info.internal.sweeps, ...Object.keys(info.internal.pulses), ...info.internal.timed]
   const choose = identify(select(methods.map((m) => [m, m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
@@ -64,7 +67,12 @@ async function instrumentDialog() {
   const direction = identify(select([['up', '先正扫'], ['down', '先负扫']]), 'Direction')
   const pulseWidth = identify(select(info.internal.pulseWidths.map((v) => [String(v), '±' + v + ' mV'])), 'PulseWidth')
   const period = identify(select([]), 'Period')
-  const channel = identify(select([['0', '差值'], ['1', '正向'], ['2', '反向']]), 'Channel')
+  const channel = identify(select([]), 'Channel')
+  const phaseWidth = identify(numbers(info.internal.phaseWidths, 'mV'), 'PhaseWidth')
+  const phase = identify(numbers(info.internal.phaseMs, 'ms'), 'Phase')
+  const cycles = identify(numbers(info.internal.cycleCounts, '次'), 'Cycles')
+  cycles.value = '10'
+  phase.value = '100'
   const settings = el('div', '')
   settings.className = 'benchSettings'
   const summary = identify(el('output', ''), 'Plan')
@@ -90,8 +98,18 @@ async function instrumentDialog() {
   const isStep = () => Object.hasOwn(info.internal.steps, choose.value)
   const isScan = () => info.internal.sweeps.includes(choose.value)
   const isPulse = () => Object.hasOwn(info.internal.pulses, choose.value)
+  const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (isTimedPulse()) {
+      const parts = method === 'DDPA' ? 6 : 3
+      return {
+        internal: { method, width: +phaseWidth.value, phase_ms: +phase.value, cycles: +cycles.value, up: polarity.value === 'up' },
+        points: +cycles.value,
+        interval: parts * +phase.value / 1000,
+        channel: method === 'TPA' ? 0 : +channel.value,
+      }
+    }
     if (isPulse()) {
       return {
         internal: { method, width: +pulseWidth.value, period_ms: +period.value, up: direction.value === 'up' },
@@ -126,7 +144,7 @@ async function instrumentDialog() {
     const p = plan()
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
-    const valid = isScan() || isStep() || isPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
@@ -143,6 +161,11 @@ async function instrumentDialog() {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
         (method === 'SCV' ? '4' : '1') + ' mV / 点。'
+    } else if (isTimedPulse()) {
+      const a = p.internal.width * (p.internal.up ? 1 : -1)
+      const sequence = method === 'DDPA' ? [0, a, -a, 0, -a, a] : [0, a, -a]
+      path = sequence.join(' → ') + ' mV。'
+      path += method === 'DDPA' ? '每周期 4 路。' : method === 'TPA' ? '采第 3 步电流。' : '保存两次读数和差值。'
     } else if (isPulse()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = [-v, v].join(' → ') + ' mV，步长 1 mV'
@@ -158,7 +181,7 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, detect]) control.disabled = busy
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
     port.disabled = busy || port.options.length < 2
@@ -181,6 +204,8 @@ async function instrumentDialog() {
     } else if (isScan()) {
       if (method === 'SCV') rate.value = '20'
       rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
+    } else if (isTimedPulse()) {
+      rows.push(field('幅度', phaseWidth), field('脉冲顺序', polarity), field('每步时长', phase), field('循环次数', cycles))
     } else if (isPulse()) {
       const square = method === 'SWV'
       const options = info.internal.pulses[method]
@@ -188,7 +213,6 @@ async function instrumentDialog() {
       period.replaceChildren(...options.map((v) => new Option(square ? 1000 / v + ' Hz' : v + ' ms', String(v))))
       period.value = options.includes(previous) ? String(previous) : '200'
       rows.push(field('电位范围', pulseWidth), field(square ? '频率' : '周期', period), field('扫描方向', direction))
-      if (square) rows.push(field('显示通道', channel))
     } else {
       const current = dt.value || (tech === 'ocp' ? fields().dt : '')
       const it = method === 'i-t'
@@ -198,6 +222,11 @@ async function instrumentDialog() {
       duration.max = it ? '30' : '300'
       if (it) rows.push(field('测试电位', level))
       rows.push(field('采样间隔', dt), field('时长 / s', duration))
+    }
+    const labels = info.internal.channels[method]
+    if (labels) {
+      channel.replaceChildren(...labels.map((s, i) => new Option(s, i)))
+      rows.push(field('显示通道', channel))
     }
     settings.replaceChildren(...rows)
     reset()
@@ -244,6 +273,7 @@ async function instrumentDialog() {
   }
   port.onchange = level.onchange = width.onchange = rate.onchange = direction.onchange = reset
   amplitude.onchange = hold.onchange = segments.onchange = polarity.onchange = reset
+  phase.onchange = phaseWidth.onchange = cycles.onchange = reset
   period.onchange = channel.onchange = pulseWidth.onchange = reset
   duration.oninput = dt.onchange = reset
   isolated.onchange = validate

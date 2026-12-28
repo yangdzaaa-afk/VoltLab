@@ -188,3 +188,21 @@ header #ports.isReading em {
   user-select: text;
   color: var(--key);
 }
+
+
+#transport #liveChannel {
+  flex: 0 1 122px;
+  min-width: 84px;
+  width: 122px;
+  padding-right: 21px;
+  border-color: var(--key);
+  color: var(--key);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+#transport #liveChannel[hidden] {
+  display: none;
+}
+#transport #replay {
+  min-width: 66px;
+}

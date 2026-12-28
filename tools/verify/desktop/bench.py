@@ -15,7 +15,8 @@ from voltlab.acquisition.station import configured
 from voltlab.workflow import sessions
 
 PULSES = ("DPV", "NPV", "SWV", "DNPV")
-METHODS = ("CV", "i-t", "CA", "CC", *PULSES)
+TIMED = ("DPA", "DDPA", "TPA")
+METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED)
 
 
 def exercise(api, port, stop, with_spot, internal=None):
@@ -46,7 +47,17 @@ def exercise(api, port, stop, with_spot, internal=None):
         until(
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
-    if internal in PULSES:
+    if internal in TIMED:
+        evaluate("""
+            $('benchPhaseWidth').value='10'
+            $('benchCycles').value='20'
+            $('benchPhase').value=$('benchMethod').value==='DDPA'?'50':'100'
+            $('benchPolarity').value='up'
+            if ($('benchChannel')) $('benchChannel').value='1'
+            $('benchPolarity').onchange()
+            true
+        """)
+    elif internal in PULSES:
         evaluate("""
             $('benchPulseWidth').value='15'
             $('benchPeriod').value='200'
@@ -80,7 +91,15 @@ def exercise(api, port, stop, with_spot, internal=None):
             true
         """)
     count = (
-        30 if internal in PULSES else 200 if internal in ("CA", "CC") else 60 if internal == "CV" else 120
+        20
+        if internal in TIMED
+        else 30
+        if internal in PULSES
+        else 200
+        if internal in ("CA", "CC")
+        else 60
+        if internal == "CV"
+        else 120
     )
     title = "内置电阻" if internal else "空载"
     click("#benchIsolated")
@@ -96,8 +115,22 @@ def exercise(api, port, stop, with_spot, internal=None):
     run = api._session
     if sessions.load(run.path)[2] != "incomplete":
         raise ValueError("实时记录状态异常")
+    switched = internal in ("DPA", "DDPA", "SWV")
+    if switched:
+        expected = "通道 3" if internal == "DDPA" else "反向"
+        until(
+            "!$('liveChannel').hidden && !$('liveChannel').disabled && $('liveChannel').value==='1'",
+            "首次显示通道",
+        )
+        evaluate("$('liveChannel').value='2'; $('liveChannel').onchange(); true")
+        until(
+            loaded
+            + f" && playing && axes.bench?.label==='{expected}' && !$('snapshot').disabled && checked().join()==='2'",
+            "采集中切换通道",
+        )
     click("#snapshot")
-    until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "实时标记")
+    edits = 2 if switched else 1
+    until(f"!paused && !$('box').open && $('live').textContent.includes('{edits} 次')", "实时标记")
     if stop:
         click("#finish")
     until(loaded + f" && !playing && !signalInput.active && files.at(-1)[0].includes('{title}')", "结束")
@@ -108,7 +141,7 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
         metric = (
             "最新"
-            if internal in PULSES
+            if internal in (*PULSES, *TIMED)
             else "段均值"
             if internal in ("CA", "CC")
             else "拟合电阻"
@@ -121,18 +154,22 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
         if internal == "CV" and evaluate("files.at(-1)[3]") != 10:
             raise ValueError("界面扫速单位错误")
-    if internal == "SWV":
-        until("axes.bench?.label === '正向' && files.length >= 3", "方波实时通道")
-        evaluate("selectFiles([files.length - 1]); schedule(); true")
-        until(loaded + " && axes.bench?.label === '反向'", "切换方波反向通道")
+    if switched:
+        until(
+            f"$('liveChannel').hidden && axes.bench?.label==='{expected}' && checked().join()==='2'",
+            "保持选定通道",
+        )
     items, settings, state = sessions.load(run.path)
-    if len(items) != (3 if internal == "SWV" else 1):
+    if len(items) != (4 if internal == "DDPA" else 3 if switched else 1):
         raise ValueError("未恢复全部通道")
-    if internal == "SWV" and settings["capture"]["channel"] != 1:
-        raise ValueError("方波实时通道序号有误")
+    if switched and settings["capture"]["channel"] != 2:
+        raise ValueError("实时通道序号有误")
     name, (_, times, _, _) = items[0]
     (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
-    history = sessions.load(run.path, mark["seq"], cut=True)[0][0][1][1]
+    saved, opts, _ = sessions.load(run.path, mark["seq"], cut=True)
+    history = saved[0][1][1]
+    if switched and opts["capture"]["channel"] != 2:
+        raise ValueError("标记未恢复显示通道")
     if (
         state != ("stopped" if stop else "complete")
         or len(history) != mark["points"]

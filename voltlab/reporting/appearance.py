@@ -124,9 +124,10 @@ def custom(value):
 
 
 def traces(cfg, rows, colors):
-    from voltlab.data.bench import channels
+    from voltlab.data.bench import channels, phase_level
 
     short = channels(rows)
+    phases = set()
     edits = custom(cfg.get("series"))
     counts = {}
     rates = [getattr(r[0], "scan", None) for r in rows]
@@ -140,8 +141,15 @@ def traces(cfg, rows, colors):
         label = (
             f"{rates[i]:g} mV/s" if by_rate else re.sub(r"(?i)\.(bin|txt|csv)(?= |$)", "", source)[:24]
         )
+        automatic = ""
         if short:
             label = short[i]
+            mv = phase_level(name)
+            if mv is not None:
+                label += f" ({mv:+g} mV)"
+                if mv in phases:
+                    automatic = "dashed"
+                phases.add(mv)
         if not label or label.startswith("_") or "$" in label:
             label = str(i + 1)
         if source.endswith(" fit"):
@@ -157,6 +165,7 @@ def traces(cfg, rows, colors):
                 alias=item.get("alias", ""),
                 label=alias or label,
                 line=item.get("line", ""),
+                automatic=automatic,
                 marker=item.get("marker", ""),
                 color=item.get("color") or to_hex(colors[i]),
                 defaultColor=to_hex(colors[i]),
@@ -166,7 +175,8 @@ def traces(cfg, rows, colors):
 
 
 def draw_line(ax, x, y, trace, marker, scatter):
-    line = LINES[trace["line"]] if trace["line"] else "none" if scatter else "-"
+    style = trace["line"] or trace.get("automatic", "")
+    line = LINES[style] if style else "none" if scatter else "-"
     point = MARKS[trace["marker"]] if trace["marker"] else "o" if marker or line == "none" else None
     ax.plot(x, y, color=trace["color"], label=trace["label"], marker=point, linestyle=line)
 

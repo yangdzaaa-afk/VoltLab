@@ -2,13 +2,20 @@
 
 import numpy as np
 
-from voltlab.acquisition.decoders.pulse_adc import GROUPS, WIDTH
+from voltlab.acquisition.decoders.pulse_adc import GROUPS, TIMED, WIDTH
 from voltlab.data import TraceName
+
+
+def group_labels(method, kind):
+    if (method, kind) in (("SWV", "E"), ("DPA", "t"), ("DDPA", "t")):
+        return GROUPS[method]
+    return ()
 
 
 class Components:
     def __init__(self, plan, arrival):
         self.method = plan.method
+        self.kind = "t" if plan.method in TIMED else "E"
         self.widths = WIDTH[plan.method][plan.timing.mode]
         self.size = sum(self.widths)
         self.labels = GROUPS.get(plan.method, ("",))
@@ -56,5 +63,5 @@ class Components:
             if label:
                 name.metadata["通道"] = label
             name.source = dict(cols)
-            items.append((name, ("E", view[0], view[j], None)))
+            items.append((name, (self.kind, view[0], view[j], None)))
         return items

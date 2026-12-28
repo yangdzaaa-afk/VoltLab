@@ -98,16 +98,24 @@ def timeline(path):
         if not versioned(db):
             return []
         rows = []
+        meta = json.loads(db.execute("select meta from run").fetchone()[0])
         query = "select seq,stamp,counts,note,settings from revisions order by seq desc"
         for seq, stamp, counts, note, settings in db.execute(query):
             cfg = json.loads(settings)
             n = json.loads(counts)
+            capture = cfg.get("capture") or {}
+            channel = capture.get("channel")
+            label = None
+            if type(channel) is int and 0 <= channel < len(meta) and len(meta) > 1:
+                details = meta[channel][6] if len(meta[channel]) > 6 else None
+                label = (details or {}).get("通道") or f"通道 {channel + 1}"
             rows.append(
                 dict(
                     seq=seq,
                     stamp=stamp,
                     points=n[0] if cfg.get("capture") else sum(n),
                     available=min(n) >= 2,
+                    channel=label,
                     note=note,
                     mode=cfg.get("mode", "raw"),
                     steps=len(cfg.get("recipe", [])),

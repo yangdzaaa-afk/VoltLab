@@ -57,7 +57,9 @@ class InstrumentStream(Stream):
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
-        self.compound = Components(self.check, ARRIVAL) if self.method in dummy.pulses.PERIODS else None
+        self.compound = Components(self.check, ARRIVAL) if self.check and self.check.pulse else None
+        if self.compound:
+            self.kind = self.compound.kind
         self.matrix = None if self.compound else np.empty((points, 9), dtype=float)
         self.last_time = 0.0
         self.count = 0
@@ -99,7 +101,22 @@ class InstrumentStream(Stream):
                         "设定值说明": "按采集计划标注，并非独立测得的端子电压",
                     }
                 )
-            if self.compound:
+            if self.method in dummy.amperometric.MEASURED:
+                p = self.check
+                values = dummy.amperometric.levels(p.method, p.width, p.up)
+                self.info.update(
+                    {
+                        "电位序列 / mV": list(values),
+                        "每步时长 / ms": p.hold_ms,
+                        "周期 / ms": p.period_ms,
+                        "每点读数": len(self.compound.widths),
+                        "采样步骤": [v + 1 for v in dummy.amperometric.MEASURED[p.method]],
+                        "各分量累积除数": list(p.divisors),
+                        "坐标来源": "每周期按原厂单精度累加时间，另存 USB 收到时间。",
+                        "设定值说明": "电位按采集计划标注，未独立测量端子。",
+                    }
+                )
+            elif self.compound:
                 self.info.update(
                     {
                         "扫描范围 / mV": f"±{self.check.width}",
@@ -189,6 +206,8 @@ class InstrumentStream(Stream):
                 "每点字节数": spec.size,
             }
         )
+        if getattr(spec, "divisors", ()):
+            self.info.pop("累积除数")
         self.recorder = Recorder(
             self.path,
             describe_items(self._items("准备采集"), planned=self.total),

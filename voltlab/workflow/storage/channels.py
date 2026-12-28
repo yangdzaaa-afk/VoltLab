@@ -7,6 +7,7 @@ import zlib
 import numpy as np
 
 from voltlab.data import TraceName
+from voltlab.workflow.components import group_labels
 from voltlab.workflow.prefix import visible_name
 
 
@@ -145,7 +146,7 @@ def read_channels(
             and recording
             and not complete
             and counts is None
-            and (len(rows) == 1 or (len(rows) == 3 and name.technique == "SWV" and k == "E"))
+            and (len(rows) == 1 or len(rows) == len(group_labels(name.technique, k)))
             and (
                 (k == "V" and name.technique == "OCPT")
                 or (k in ("E", "t", "C") and (name.metadata or {}).get("内置电阻") is True)

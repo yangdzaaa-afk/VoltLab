@@ -149,4 +149,4 @@ python -X utf8 -m tools.build_windows D:\Builds\VoltLab
 
 `tools.check` 与 `tools.check_desktop` 均使用模拟输入。另有显式实机验收入口 `python -m tools.verify.desktop.bench --isolated --port <已核实端口> <已有记录目录>`，会运行真实的 6 秒空载 OCPT 并在中途添加标记。可选 `--spot` 先读取单次空载输入，`--stop` 在标记后提前停止。只有已断开电极夹且仪器空闲时才能使用。
 
-可另选 `--internal` 加 CV、i-t、CA、CC、DPV、NPV、SWV 或 DNPV 做内置电阻实机验收，不能与 `--spot` 合用。程序检查运行中标记、停止后端口状态、从记录重开到标记位置、数据来源和界面统计。默认不访问工作站的原厂比对可运行 `python -X utf8 -m tools.verify.acquisition.dummy <21.02主程序>`。
+可另选 `--internal` 加 CV、i-t、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA 或 TPA 做内置电阻实机验收，不能与 `--spot` 合用。程序检查运行中标记、停止后端口状态、从记录重开到标记位置、数据来源和界面统计。默认不访问工作站的原厂比对可运行 `python -X utf8 -m tools.verify.acquisition.dummy <21.02主程序>`。

@@ -57,7 +57,8 @@ function showResistorStats(s) {
     value.title = '来自同一次检查，按相同的点号对齐。'
   } else if (s.pulse) {
     const speed = s.method === 'SWV' ? 1000 / s.pulse + ' Hz' : s.pulse + ' ms'
-    text('resistorPlan', s.method + '　' + s.width + ' mV · ' + speed + (s.label ? ' · ' + s.label : ''))
+    const span = s.sequence ? s.sequence.join(' → ') : s.width
+    text('resistorPlan', s.method + '　' + span + ' mV · ' + speed + (s.label ? ' · ' + s.label : ''))
     value.textContent = '最新 ' + s.last.toFixed(3) + ' µA　均值 ' + s.mean.toFixed(3) + ' µA'
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
   } else if (s.levels) {
@@ -133,7 +134,10 @@ function display([img, notes, names, last, labels, geometry]) {
   for (const msg of notes) {
     const [title, ...detail] = msg.split(/ +·  +|\n/)
     const article = el('article', '')
-    article.append(el('b', title.trim()))
+    const part = internalSelection() && benchParts(title.trim().replace(/^\d+\s+/, ''))
+    const headline = el('b', part ? part.title + '　' + part.time : title.trim())
+    headline.title = title.trim()
+    article.append(headline)
     const color = colorAt($('notes').childElementCount)
     if (color) article.style.setProperty('--series', color)
     for (const val of detail.flatMap((v) => v.split(' · '))) {

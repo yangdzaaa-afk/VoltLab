@@ -219,20 +219,41 @@ def check_stream(inbox, evaluate, until, click, loaded):
     until("paused && $('pinName')", "暂停并标记")
     evaluate("$('pinName').value='反向电流'; $('body').querySelector('.primary').click(); true")
     until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "标记写入")
+    until(
+        "!$('liveChannel').hidden && !$('liveChannel').disabled && $('liveChannel').value==='2'",
+        "显示反向",
+    )
+    evaluate("$('liveChannel').value='1'; $('liveChannel').onchange(); true")
+    until(
+        "checked().join()==='1' && $('live').textContent.includes('2 次') && !$('snapshot').disabled",
+        "等待追加时切换通道",
+    )
     with filename.open("ab") as fp:
         fp.write(data[at:])
     until(loaded + " && !playing && files.length===3 && files.every(r=>r[2]===240)", "追加并收齐")
-    if filename.read_bytes() != data or evaluate("checked().join()") != "2":
+    if (
+        filename.read_bytes() != data
+        or evaluate("checked().join()") != "1"
+        or not evaluate("$('liveChannel').hidden")
+    ):
         raise RuntimeError("输入文件或显示通道发生变化")
     (saved,) = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "capture"]
     changes = sessions.timeline(saved)
-    if changes[0]["points"] != 78 or changes[0]["note"] != "反向电流":
+    if sessions.load(saved)[1]["capture"]["channel"] != 1:
+        raise RuntimeError("切换后的显示通道丢失")
+    (marked,) = [item for item in changes if item["note"]]
+    if (
+        marked["points"] != 78
+        or marked["note"] != "反向电流"
+        or changes[0]["channel"] == marked["channel"]
+    ):
         raise RuntimeError("标记内容或采样位置不符")
     click("#archive")
     until("$('recordPane')?.querySelector('.eventLink')", "接收历史")
     click("#recordPane .eventLink")
     until("$('eventPane')?.textContent.includes('反向电流')", "读取接收标记")
-    click("#eventPane .recordEvents button")
+    evaluate("""[...$('eventPane').querySelectorAll('.recordEvents > div')]
+      .find(row=>row.querySelector('strong').textContent==='反向电流').querySelector('button').click(); true""")
     until(
         loaded + " && files.length===6 && files.slice(3).every(r=>r[2]===78) && checked().join()==='5'",
         "按标记重开三路信号",

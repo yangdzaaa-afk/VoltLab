@@ -70,9 +70,10 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
-    if meta.get("周期 / ms") and name.technique in ("SWV", "NPV", "DPV", "DNPV"):
+    if meta.get("周期 / ms") and name.technique in ("SWV", "NPV", "DPV", "DNPV", "DPA", "DDPA", "TPA"):
         result.update(
             pulse=meta["周期 / ms"],
+            sequence=meta.get("电位序列 / mV"),
             label=meta.get("通道"),
             mean=float(np.mean(y) * 1e6),
             last=float(y[-1] * 1e6),
@@ -105,3 +106,25 @@ def statistics(items):
         if g > 1e-12:
             result.update(resistance=1 / g, intercept=float((np.mean(y) - g * np.mean(x)) * 1e6))
     return result
+
+
+def phase_level(name):
+    """Nominal step of an internal DDPA channel. Independent of measured current."""
+    labels = ("通道 1", "通道 2", "通道 3", "通道 4")
+    if not internal(name) or getattr(name, "technique", None) != "DDPA":
+        return None
+    m = name.metadata
+    positions = m.get("采样步骤")
+    levels = m.get("电位序列 / mV")
+    if (
+        not isinstance(positions, (tuple, list))
+        or not isinstance(levels, (tuple, list))
+        or len(positions) != 4
+        or m.get("通道") not in labels
+    ):
+        return None
+    index = positions[labels.index(m["通道"])]
+    if type(index) is not int or not 1 <= index <= len(levels):
+        return None
+    value = levels[index - 1]
+    return value if type(value) in (int, float) and abs(value) <= 10 else None
