@@ -12,7 +12,8 @@ from voltlab import __version__
 from . import dummy
 from .decoders.adc import Channel, single
 from .decoders.charge_adc import Charge
-from .ocpt_run import plan
+from .decoders.pulse_adc import Pulse
+from .ocpt_run import plan, validate_counts
 
 
 def _spec(message, timing):
@@ -21,6 +22,8 @@ def _spec(message, timing):
         raise ValueError("实验电脑返回的工作站固件不符")
     try:
         codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
+        if isinstance(timing, dummy.Internal) and timing.method in dummy.pulses.PERIODS:
+            codec = Pulse
         c = codec(**message["spec"])
     except (KeyError, TypeError):
         raise ValueError("未收到完整的通道设置") from None
@@ -165,8 +168,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 ):
                     raise ValueError("实验电脑采样点的点号、时间或原码长度异常")
                 data = bytes.fromhex(raw)
-                if int.from_bytes(data, "little") > 65535 * spec.divider:
-                    raise ValueError("实验电脑采样原码超出范围")
+                validate_counts(data, spec)
                 received(data, t)
                 index, last = index + 1, t
             elif kind == "done" and stage != "hello":

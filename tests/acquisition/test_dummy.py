@@ -224,3 +224,71 @@ def test_step_input_bounds(bad):
 def test_step_cli_rejects_wrong_method_fields(args):
     with pytest.raises(SystemExit):
         main(["--isolated", "--port", "COM8", "--baud", "115200", *args])
+
+
+PULSE = [(method, period) for method, periods in dummy.pulses.PERIODS.items() for period in periods]
+
+
+@pytest.mark.parametrize("method,period", PULSE)
+@pytest.mark.parametrize("direction", [True, False])
+@pytest.mark.parametrize("stop", [None, 6])
+def test_two_readings_are_one_sample(bench, method, period, direction, stop):
+    go, points, log = bench
+    p = dummy.resolve(dict(method=method, width=15, period_ms=period, up=direction))
+    s = p.channel(COEFF)
+    parts = 1 if method == "NPV" else 2
+    assert s.size == 4 * parts and s.length == 30 and p.interval == period / 1000
+    raw = b"".join((s.divider * (32868 + i * 15)).to_bytes(4, "little") for i in range(parts))
+    device = Peer(p, raw * p.count)
+    go(device, p, stop_after=stop)
+    assert points == [raw] * (stop or s.length) and not device.steps
+    assert device.stops == (2 if stop or method == "DNPV" else 0)
+    assert log["exit_sequence"] == "sent" and not any(a["slot"] == 2 for a in log["steps"])
+    values = dummy.Decoder(s)(raw, 0)
+    assert len(values.components) == parts
+    assert abs(values.current) > 0
+    if method == "SWV":
+        assert len(values.values) == 3
+        diff, forward, reverse = values.values
+        assert diff == dummy.single(forward - reverse)
+    axis = list(dummy.coordinates(p, s))
+    assert (axis[0], axis[-1]) == pytest.approx((-0.014, 0.015) if direction else (0.014, -0.015))
+
+
+@pytest.mark.parametrize("k", ["DPV", "DNPV", "SWV"])
+@pytest.mark.parametrize("pos", [0, 1])
+def test_pulse_each_accumulator_and_current_are_bounded(bench, k, pos):
+    go, points, log = bench
+    p = dummy.pulses.pulse_check(k, 10, 200, True)
+    s = p.channel(COEFF)
+    normal = (s.divider * 32768).to_bytes(4, "little")
+    data = [normal, normal]
+    data[pos] = (s.divider * 65535 + 1).to_bytes(4, "little")
+    port = Peer(p, b"".join(data))
+    with pytest.raises(ValueError, match="累加范围"):
+        go(port, p)
+    assert not points and port.stops == 2 and not port.steps
+    high = (s.divider * 37000).to_bytes(4, "little")
+    # Difference can be zero when both signals exceed the limit.
+    port = Peer(p, high + high)
+    with pytest.raises(IOError, match="电流"):
+        go(port, p)
+    assert points == [high + high] and port.stops == 2 and not port.steps
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(period_ms=0),
+        dict(period_ms=50),
+        dict(method="pulse"),
+        dict(width=16),
+        dict(width=-15),
+        dict(up=0),
+        dict(hold_ms=500),
+        dict(period_ms=100.0),
+    ],
+)
+def test_invalid_pulse_controls(bad):
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(dict(method="DPV", width=10, period_ms=200, up=True), **bad))

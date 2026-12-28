@@ -174,6 +174,18 @@ def _stop(link, *, abort=True):
     stop["excess_bytes"] = len(capture)
 
 
+def validate_counts(raw, spec):
+    """The payload may contain more than one independent accumulation."""
+    widths = getattr(spec, "widths", (spec.size,))
+    if len(raw) != spec.size or sum(widths) != len(raw):
+        raise ValueError("每点接收的原码字节数异常")
+    offset = 0
+    for size in widths:
+        if int.from_bytes(raw[offset : offset + size], "little") > 65535 * spec.divider:
+            raise ValueError("采样原码超出累加范围")
+        offset += size
+
+
 def _collect(link, spec, received, cancel):
     port = link.port
     port.timeout = 0.05
@@ -195,8 +207,10 @@ def _collect(link, spec, received, cancel):
                 raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{spec.size} 字节")
         raw = bytes(partial)
         elapsed = perf_counter() - start
-        if int.from_bytes(raw, "little") > 65535 * spec.divider:
-            raise ValueError(f"第 {index + 1} 点原码超出累加范围")
+        try:
+            validate_counts(raw, spec)
+        except ValueError as exc:
+            raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)
         series["received"] = index + 1
     return True

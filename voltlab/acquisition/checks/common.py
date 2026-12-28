@@ -1,0 +1,132 @@
+"""Fixed-range settings and static 660E internal resistor sequences."""
+
+from dataclasses import dataclass
+
+from ..decoders.adc import Channel, single
+from ..decoders.charge_adc import Charge
+from ..decoders.pulse_adc import Pulse
+from ..ocpt import Timing
+from ..ocpt_run import _packet
+
+# This check is intentionally a fixed range. In the host the ADC conversion
+# uses a floating sensitivity, while the relay and request use an integer.
+RANGE = 4
+SENSITIVITY = single(1e-4)
+CHECK = _packet(12, 50000)
+PERIODS = {"DPV": (100, 200), "NPV": (100, 200), "SWV": (50, 100, 200), "DNPV": (200, 300)}
+
+
+@dataclass(frozen=True)
+class Internal:
+    method: str
+    mv: int
+    interval: float
+    count: int
+    timing: Timing
+    setup: tuple
+    request: bytes
+    finish: tuple
+    sensitivity: float = SENSITIVITY
+    range_code: int = RANGE
+    width: int = 0
+    rate: int = 0
+    up: bool = True
+    hold_ms: int = 0
+    segments: int = 0
+    period_ms: int = 0
+
+    def __post_init__(self):
+        if self.range_code != RANGE or self.sensitivity != SENSITIVITY:
+            raise ValueError("内部测试必须使用已核对的固定灵敏度与对应量程")
+        if any(packet[:2] == b"\x02\x00" for packet, _ in (*self.setup, *self.finish)):
+            raise ValueError("内部测试流程出现外部接通请求")
+
+    def channel(self, coeff):
+        t = self.timing
+        if self.method in PERIODS:
+            return Pulse(
+                method=self.method,
+                mode=t.mode,
+                length=self.count,
+                full_scale=10.0,
+                adc_zero=coeff["zero"],
+                adc_gain=coeff["gain"],
+                overflow_at=single(10 * single(0.98)),
+                interval=t.interval,
+                positive="anodic",
+                sensitivity=self.sensitivity,
+                divider=t.low,
+                pulse=single(0.005) if self.method == "DPV" else None,
+            )
+        if self.method == "CC":
+            return Charge(
+                method="CC",
+                mode=t.mode,
+                length=self.count,
+                full_scale=10.0,
+                adc_zero=coeff["zero"],
+                adc_gain=coeff["gain"],
+                interval=t.interval,
+                overflow_at=single(10 * single(0.98)),
+                sensitivity=self.sensitivity,
+                positive="anodic",
+                divider=t.low,
+            )
+        return Channel(
+            self.method,
+            t.mode,
+            self.count,
+            10.0,
+            coeff["zero"],
+            coeff["gain"],
+            single(10 * single(0.98)),
+            t.interval,
+            divider=t.low + 65536 * t.high,
+            sensitivity=self.sensitivity,
+            positive="anodic",
+            step=0.001 if self.method in ("CV", "LSV") else None,
+            rate=self.rate / 1000 if self.method in ("CV", "LSV") else None,
+        )
+
+
+def _setup(k, dac, bandwidth, pole=1, *, second_filter=None):
+    filters = _packet(6, pole, bandwidth, k)
+    return (
+        (filters, 100),
+        (_packet(126, 0, k if second_filter is None else second_filter), 100),
+        (_packet(0, RANGE), 18),
+        (_packet(8, 0, 0, 0), 5),
+        (_packet(9, 1, 1), 5),
+        (_packet(43, 0), 0),
+        (_packet(145, 0), 0),
+        (_packet(39), 0),
+        (_packet(74, 1), 5),
+        (_packet(3, dac), 2),
+        (_packet(4, 32768), 2),
+        (_packet(11, 32768), 2),
+        (CHECK, 0),
+        (_packet(57, 0), 0),
+        (_packet(46, 0), 100 if pole == 6 else 0),
+        (_packet(32), 100),
+        (_packet(34, 0), 100),
+        (filters, 100),
+        (filters, 100),
+    )
+
+
+def _finish():
+    return (
+        (_packet(1), 17),
+        (_packet(0, 1), 18),
+        (_packet(3, 32768), 2),
+        (_packet(4, 32768), 2),
+        (_packet(11, 32768), 2),
+        (_packet(39), 0),
+        (_packet(11, 32768), 2),
+        (_packet(46, 0), 0),
+        (_packet(8, 0, 0, 0), 5),
+        (_packet(123, 0, 0, 0), 5),
+        (_packet(47), 0),
+        (_packet(9, 1, 1), 5),
+        (_packet(145, 0), 0),
+    )

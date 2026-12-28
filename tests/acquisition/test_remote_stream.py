@@ -70,7 +70,7 @@ def exercise(monkeypatch, stop=None):
     return rows
 
 
-def receive(rows, *, exit_code=0, stop=None, fail=None, internal=None):
+def receive(rows, *, exit_code=0, stop=None, fail=None, internal=None, dt=RATE, count=N):
     trace, samples, specs, keys = {}, [], [], []
     data = b"".join(row if isinstance(row, bytes) else json.dumps(row).encode() + b"\n" for row in rows)
     proc = Mock(stdout=io.BytesIO(data))
@@ -86,8 +86,8 @@ def receive(rows, *, exit_code=0, stop=None, fail=None, internal=None):
         remote_stream.receive(
             proc,
             PORT,
-            interval=RATE,
-            points=N,
+            interval=dt,
+            points=count,
             internal=internal,
             trace=trace,
             ready=specs.append,
@@ -189,7 +189,7 @@ def test_invalid_cli_mode(args):
 INTERNAL = dict(method="i-t", mv=5)
 
 
-def internal_rows(monkeypatch):
+def internal_rows(monkeypatch, request=INTERNAL, dt=RATE, count=N, raw=GOOD):
     from dataclasses import asdict
 
     from voltlab.acquisition import dummy
@@ -197,7 +197,7 @@ def internal_rows(monkeypatch):
     control, rows = worker.Control(), []
 
     def acquire(port, *, interval, points, internal, trace, ready, received, confirmed, cancel):
-        assert port == PORT and confirmed is True and internal == INTERNAL
+        assert port == PORT and confirmed is True and internal == request
         check = dummy.resolve(internal, interval, points)
         spec = check.channel(COEFF)
         trace.update(
@@ -206,7 +206,7 @@ def internal_rows(monkeypatch):
         ready(spec)
         assert not cancel()
         for i in range(points):
-            received(GOOD, i * interval)
+            received(raw, i * interval)
         trace["connection_check"] = dummy.preflight(
             (32768 * 50000).to_bytes(4, "little"), dict(channel=1, span=10.0, **COEFF), check.mv
         )
@@ -218,7 +218,7 @@ def internal_rows(monkeypatch):
         control.consume({"hello": b"B", "ready": b"A"}.get(kind, b"H"))
 
     monkeypatch.setattr(dummy, "acquire", acquire)
-    assert worker.serve(PORT, RATE, N, control, emit, internal=INTERNAL) == 0
+    assert worker.serve(PORT, dt, count, control, emit, internal=request) == 0
     return rows
 
 
@@ -238,3 +238,26 @@ def test_internal_header_ready_and_preflight_must_agree(monkeypatch):
         trial[-1]["connection_check"] = value
         with pytest.raises(ValueError, match="启动检查"):
             receive(trial, internal=INTERNAL)
+
+
+@pytest.mark.parametrize("method", ["DPV", "DNPV", "NPV", "SWV"])
+def test_independent_pulse_words_survive_serialization(monkeypatch, method):
+    from voltlab.acquisition import dummy
+
+    request = dict(method=method, width=15, up=False, period_ms=200)
+    plan = dummy.resolve(request)
+    spec = plan.channel(COEFF)
+    raw = b"".join(
+        (32768 * spec.divider + 1 + j).to_bytes(width, "little") for j, width in enumerate(spec.widths)
+    )
+    rows = internal_rows(monkeypatch, request, plan.interval, plan.count, raw)
+    opts = dict(internal=request, dt=plan.interval, count=plan.count)
+    trace, samples, specs, _ = receive(rows, **opts)
+    assert specs == [spec] and len(samples) == plan.count
+    assert all(buf == raw for buf, _ in samples) and trace["closed"]
+    rows[2]["raw"] = raw.hex()[:-2]
+    with pytest.raises(ValueError, match="原码长度"):
+        receive(rows, **opts)
+    rows[2]["raw"] = raw[:-4].hex() + "ffffffff"
+    with pytest.raises(ValueError, match="累加范围"):
+        receive(rows, **opts)

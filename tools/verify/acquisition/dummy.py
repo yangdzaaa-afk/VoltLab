@@ -43,6 +43,9 @@ class InternalHost(Host):
             (0x728020, 0x728BD0),
             (0x722160, 0x725CE0),
             (0xD91544, 0xD91548),
+            (0x725CE0, 0x726A56),
+            (0x729D50, 0x72AC14),
+            (0x74E860, 0x74F610),
         ):
             self.load(lo, hi)
         self.stub(0x491390, 1)  # graph drawing
@@ -119,6 +122,27 @@ class InternalHost(Host):
                     0x1614: p.hold_ms / 1000,
                 }
             )
+        if self.plan.method in dummy.pulses.PERIODS:
+            p = self.plan
+            self.floats(
+                {
+                    0x15D8: -p.mv / 1000,
+                    0x15DC: p.width / 1000,
+                    0x15E0: -p.width / 1000,
+                    0x15EC: 0.001,
+                    0x15F0: int(p.up),
+                    0x15F4: 1,
+                    0x15F8: 1,
+                    0x15FC: 0.001,
+                    0x1604: 0.001,
+                    0x1614: 0.05,
+                    0x1618: 0.05,
+                    0x161C: 0.0167,
+                    0x1624: p.period_ms / 1000,
+                    0x1628: 0.005,
+                    0x162C: 1000 / p.period_ms,
+                }
+            )
         self.put(FRAME - 0x27C, OBJ)
         self.put(FRAME + 8, self.ui)
 
@@ -141,16 +165,20 @@ class InternalHost(Host):
 
     def observe(self, em, addr, *args):
         super().observe(em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 20, 26):
+        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 19, 20, 22, 26, 72):
             return
         n = self.get(OBJ + 0x1B88)
         size = self.get(OBJ + 0x1B94)
         divider = int(self.f(0x1E3C))
+        if self.plan.method == "DNPV":
+            divider = int.from_bytes(self.records[-1][0][54:56], "little")  # 2 echo + 4 header + 24 words
         assert 2 <= n <= 3000 and size in (4, 5) and divider > 0
+        parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
         if self.raw is None:
             self.raw = b"".join(
-                (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n)
+                (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)
             )
+        size *= parts
         assert self.cursor == len(self.rx)
         if self.partial:
             assert 0 < len(self.raw) < n * size and len(self.raw) % size == 0
@@ -196,7 +224,9 @@ class InternalHost(Host):
         assert not any(slot == 2 for slot, _ in self.frames)
         waits = []
         launch = (
-            len(plan.setup) + 1 if plan.method not in ("SCV", *dummy.STEPS) and not self.partial else -1
+            len(plan.setup) + 1
+            if plan.method not in ("SCV", *dummy.STEPS, "NPV", "DPV", "SWV") and not self.partial
+            else -1
         )
         for i, ((tx, echo), (frame, delay)) in enumerate(zip(self.records, expected, strict=True), 1):
             assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
@@ -215,6 +245,11 @@ class InternalHost(Host):
             p = decode(self.raw[i * spec.size : (i + 1) * spec.size], i)
             time = next(axis)
             assert time == x and p.value == y, (i, x, time, y, p.value)
+            if plan.method == "SWV":
+                for j in (1, 2):
+                    offset = self.get(OBJ + 0x1348) * j // 3 if self.partial else count * j
+                    actual = self.series(Y + (offset + i) * 4, 1)[0]
+                    assert actual == p.values[j], (i, j, actual, p.values[j])
         if p.charge is not None:
             assert decode.charge == self.f(0x1814), (decode.charge, self.f(0x1814))
         return count
@@ -256,6 +291,16 @@ def verify(exe):
                         host.verify(plan, internal=False)
                         raw = (32767 * plan.timing.low + 1).to_bytes(4, "little") * 12
                         assert host.verify(plan, raw=raw, partial=True) == 12
+    for method, periods in dummy.pulses.PERIODS.items():
+        for width in dummy.pulses.LIMITS:
+            for period in periods:
+                for up in (False, True):
+                    plan = dummy.pulses.pulse_check(method, width, period, up)
+                    total += host.verify(plan)
+                    count += 1
+                    host.verify(plan, internal=False)
+                    cut = host.raw[: 4 * plan.channel(dict(zero=0, gain=1)).size]
+                    assert host.verify(plan, raw=cut, partial=True) == 4
     for method in (*dummy.SWEEPS, "i-t"):
         plan = (
             dummy.sweep_check(method, 20, 20, True) if method != "i-t" else dummy.amperometry(0, 0.2, 15)

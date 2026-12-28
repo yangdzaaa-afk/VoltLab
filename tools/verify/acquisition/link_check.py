@@ -22,12 +22,13 @@ def main(argv=None):
     )
     group.add_argument(
         "--internal",
-        choices=("i-t", *dummy.SWEEPS, *dummy.STEPS),
+        choices=("i-t", *dummy.SWEEPS, *dummy.STEPS, *dummy.pulses.PERIODS),
         help="Internal resistor check only. Disconnect external leads.",
     )
     parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
     parser.add_argument("--width", type=int)
     parser.add_argument("--hold-ms", type=int, choices=dummy.HOLD_MS)
+    parser.add_argument("--period-ms", type=int)
     parser.add_argument("--segments", type=int, choices=(1, 2))
     parser.add_argument("--rate", type=int, choices=dummy.RATES)
     parser.add_argument("--direction", choices=("up", "down"))
@@ -64,11 +65,17 @@ def main(argv=None):
     waveform = (args.width, args.rate, args.direction, args.segments, args.hold_ms)
     if (args.internal == "i-t") != (args.millivolts is not None):
         parser.error("Use --millivolts only with --internal i-t.")
-    if args.internal in (*dummy.SWEEPS, *dummy.STEPS):
+    if (args.internal in dummy.pulses.PERIODS) != (args.period_ms is not None):
+        parser.error("Use --period-ms only with a pulse method.")
+    if args.internal in (*dummy.SWEEPS, *dummy.STEPS, *dummy.pulses.PERIODS):
         if args.width is None or args.direction is None:
             parser.error("Specify --width and --direction.")
         internal = dict(method=args.internal, width=args.width, up=args.direction == "up")
-        if args.internal in dummy.STEPS:
+        if args.internal in dummy.pulses.PERIODS:
+            if any(x is not None for x in (args.rate, args.hold_ms, args.segments)):
+                parser.error("Unexpected pulse parameters.")
+            internal.update(period_ms=args.period_ms)
+        elif args.internal in dummy.STEPS:
             if args.rate is not None or None in (args.hold_ms, args.segments):
                 parser.error("CA and CC require --hold-ms and --segments, without --rate.")
             internal.update(hold_ms=args.hold_ms, segments=args.segments)
@@ -132,7 +139,7 @@ def main(argv=None):
                 trace=trace,
                 ready=lambda spec: None,
                 received=lambda raw, t: points.append(
-                    (round(t * 1000, 3), int.from_bytes(raw, "little"))
+                    (round(t * 1000, 3), raw.hex() if len(raw) > 5 else int.from_bytes(raw, "little"))
                 ),
                 cancel=lambda: len(points) == args.stop_after,
                 **extra,

@@ -8,80 +8,22 @@ automatic retry. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
+from .checks import pulses
+from .checks.common import CHECK, RANGE, Internal, _finish, _setup
+from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
-from .decoders.adc import Channel, single, sweep, timed
+from .decoders.adc import single, sweep, timed
 from .decoders.charge_adc import Charge
+from .decoders.pulse_adc import Pulse
 from .ocpt import Timing, _clock
 from .ocpt_run import _packet
 from .spot import reading
 
-# This check is intentionally a fixed range. In the host the ADC conversion
-# uses a floating sensitivity, while the relay and request use an integer.
-RANGE = 4
-SENSITIVITY = single(1e-4)
-CHECK = _packet(12, 50000)
 CURRENT_LIMIT = 1e-4
 LEVELS = (-10, -5, 0, 5, 10)
 STEPS = ("CA", "CC")
 STEP_MV = {"CA": (5, 10, 15, 20), "CC": (15, 20)}
 HOLD_MS = (500, 1000, 2000)
-
-
-@dataclass(frozen=True)
-class Internal:
-    method: str
-    mv: int
-    interval: float
-    count: int
-    timing: Timing
-    setup: tuple
-    request: bytes
-    finish: tuple
-    sensitivity: float = SENSITIVITY
-    range_code: int = RANGE
-    width: int = 0
-    rate: int = 0
-    up: bool = True
-    hold_ms: int = 0
-    segments: int = 0
-
-    def __post_init__(self):
-        if self.range_code != RANGE or self.sensitivity != SENSITIVITY:
-            raise ValueError("内部测试必须使用已核对的固定灵敏度与对应量程")
-        if any(packet[:2] == b"\x02\x00" for packet, _ in (*self.setup, *self.finish)):
-            raise ValueError("内部测试流程出现外部接通请求")
-
-    def channel(self, coeff):
-        t = self.timing
-        if self.method == "CC":
-            return Charge(
-                method="CC",
-                mode=t.mode,
-                length=self.count,
-                full_scale=10.0,
-                adc_zero=coeff["zero"],
-                adc_gain=coeff["gain"],
-                interval=t.interval,
-                overflow_at=single(10 * single(0.98)),
-                sensitivity=self.sensitivity,
-                positive="anodic",
-                divider=t.low,
-            )
-        return Channel(
-            self.method,
-            t.mode,
-            self.count,
-            10.0,
-            coeff["zero"],
-            coeff["gain"],
-            single(10 * single(0.98)),
-            t.interval,
-            divider=t.low + 65536 * t.high,
-            sensitivity=self.sensitivity,
-            positive="anodic",
-            step=0.001 if self.method in ("CV", "LSV") else None,
-            rate=self.rate / 1000 if self.method in ("CV", "LSV") else None,
-        )
 
 
 @dataclass(frozen=True)
@@ -91,6 +33,8 @@ class Reading:
     overflow: bool
     charge: float | None
     current: float | None
+    values: tuple = ()
+    components: tuple = ()
 
 
 class Decoder:
@@ -102,6 +46,18 @@ class Decoder:
         self.cc = spec.converter() if isinstance(spec, Charge) else None
 
     def __call__(self, raw, index):
+        if isinstance(self.spec, Pulse):
+            pkt = self.spec.sample(raw, index + 1, self.charge)
+            strongest = max(pkt.volts, key=abs)
+            return Reading(
+                pkt.values[0],
+                pkt.volts[0],
+                pkt.overflow,
+                pkt.charge,
+                single(strongest * pkt.sensitivity),
+                pkt.values,
+                pkt.volts,
+            )
         if self.cc is not None:
             pkt = self.cc(raw, index + 1, self.charge)
             self.charge = pkt.charge
@@ -113,49 +69,6 @@ class Decoder:
         self.charge = point.charge or 0.0
         current = point.value if self.spec.method != "OCPT" else None
         return Reading(point.value, point.volts, point.overflow, point.charge, current)
-
-
-def _setup(k, dac, bandwidth, pole=1, *, second_filter=None):
-    filters = _packet(6, pole, bandwidth, k)
-    return (
-        (filters, 100),
-        (_packet(126, 0, k if second_filter is None else second_filter), 100),
-        (_packet(0, RANGE), 18),
-        (_packet(8, 0, 0, 0), 5),
-        (_packet(9, 1, 1), 5),
-        (_packet(43, 0), 0),
-        (_packet(145, 0), 0),
-        (_packet(39), 0),
-        (_packet(74, 1), 5),
-        (_packet(3, dac), 2),
-        (_packet(4, 32768), 2),
-        (_packet(11, 32768), 2),
-        (CHECK, 0),
-        (_packet(57, 0), 0),
-        (_packet(46, 0), 100 if pole == 6 else 0),
-        (_packet(32), 100),
-        (_packet(34, 0), 100),
-        (filters, 100),
-        (filters, 100),
-    )
-
-
-def _finish():
-    return (
-        (_packet(1), 17),
-        (_packet(0, 1), 18),
-        (_packet(3, 32768), 2),
-        (_packet(4, 32768), 2),
-        (_packet(11, 32768), 2),
-        (_packet(39), 0),
-        (_packet(11, 32768), 2),
-        (_packet(46, 0), 0),
-        (_packet(8, 0, 0, 0), 5),
-        (_packet(123, 0, 0, 0), 5),
-        (_packet(47), 0),
-        (_packet(9, 1, 1), 5),
-        (_packet(145, 0), 0),
-    )
 
 
 def amperometry(mv, interval, points):
@@ -297,6 +210,8 @@ def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
+    elif plan.method in pulses.PERIODS:
+        yield from pulses.coordinates(plan)
     elif plan.method in STEPS:
         for i in range(plan.count):
             yield single((i + 1) * spec.interval)
@@ -327,6 +242,7 @@ def execute(link, plan, coeff, ready, received, cancel):
         rate_mV_s=plan.rate,
         hold_ms=plan.hold_ms,
         segments=plan.segments,
+        period_ms=plan.period_ms,
         up=plan.up,
         received=0,
         state="initializing",
@@ -376,7 +292,10 @@ def execute(link, plan, coeff, ready, received, cancel):
                 if launched:
                     # Completed staircase and step methods return without ESC.
                     # Wait for the final conversion to settle before the echo.
-                    ocpt_run._stop(link, abort=plan.method not in ("SCV", *STEPS) or not completed)
+                    ocpt_run._stop(
+                        link,
+                        abort=plan.method not in ("SCV", *STEPS, "DPV", "NPV", "SWV") or not completed,
+                    )
                 for packet, delay in plan.finish:
                     link.request(packet, wait_ms=delay)
                 link.trace["exit_sequence"] = "sent"
@@ -398,6 +317,8 @@ def resolve(settings, interval=None, points=None):
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
         p = step_check(**settings)
+    elif set(settings) == {"method", "width", "period_ms", "up"}:
+        p = pulses.pulse_check(**settings)
     else:
         raise ValueError("内置电阻检查参数不完整或有多余选项")
     if (

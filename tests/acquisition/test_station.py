@@ -150,7 +150,9 @@ def test_failures(config, monkeypatch, where):
         assert "action" not in calls
 
 
-@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "TAFEL", "SCV", "CA", "CC"])
+@pytest.mark.parametrize(
+    "method", ["i-t", "CV", "LSV", "TAFEL", "SCV", "CA", "CC", "DPV", "NPV", "DNPV", "SWV"]
+)
 def test_internal_station_command(config, monkeypatch, method):
     from unittest.mock import MagicMock
 
@@ -168,6 +170,8 @@ def test_internal_station_command(config, monkeypatch, method):
     )
     if method in station.dummy.STEPS:
         choice = dict(method=method, width=20, hold_ms=2000, segments=2, up=False)
+    if method in station.dummy.pulses.PERIODS:
+        choice = dict(method=method, width=15, period_ms=200, up=False)
     plan = station.dummy.resolve(choice, *((0.05, 30) if method == "i-t" else (None, None)))
     opts = dict(
         confirmed=True,
@@ -189,7 +193,11 @@ def test_internal_station_command(config, monkeypatch, method):
         assert cmd[cmd.index("--millivolts") + 1] == "-5"
     else:
         assert cmd[cmd.index("--direction") + 1] == "down"
-        assert cmd[cmd.index("--width") + 1] == "20"
+        assert cmd[cmd.index("--width") + 1] == str(choice["width"])
+        if method in station.dummy.pulses.PERIODS:
+            assert cmd[cmd.index("--period-ms") + 1] == "200"
+            assert "--rate" not in cmd and "--hold-ms" not in cmd
+            return
         if method in station.dummy.STEPS:
             assert cmd[cmd.index("--hold-ms") + 1] == "2000" and cmd[cmd.index("--segments") + 1] == "2"
             assert "--rate" not in cmd
