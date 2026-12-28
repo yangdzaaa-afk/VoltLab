@@ -5,7 +5,10 @@ import numpy as np
 import openpyxl
 import pytest
 
-from voltlab.desktop.app import Api,prepare,book,frame
+from voltlab.desktop.app import Api
+from voltlab.workflow.pipeline import prepare
+from voltlab.reporting.workbook import book
+from voltlab.reporting.preview import frame
 from voltlab.analysis.quantitation.calibration import compute,fit_curve,pick_index
 from voltlab.formats import cal_file
 from voltlab.analysis.quantitation import studio as quant_studio

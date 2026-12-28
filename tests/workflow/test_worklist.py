@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.desktop.app import Api,prepare
+from voltlab.desktop.app import Api
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
 from voltlab.workflow import sessions
 from voltlab.workflow import worklist as wl

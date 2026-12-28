@@ -1,0 +1,150 @@
+"""Snapshot, restore, replay controls and revision-aware incremental previews."""
+
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+
+from voltlab.desktop import dialogs
+from voltlab.reporting.paper import get_bounds
+from voltlab.reporting.preview import frame
+from voltlab.workflow import sessions
+from voltlab.workflow.pipeline import prepare, raw_view
+
+
+def recordings(_api, _cmd, _p):
+    records = []
+    for path in sorted(sessions.home().glob("*.vlt"), reverse=True):
+        try:
+            records.append(sessions.describe(path))
+        except Exception:
+            records.append(dict(file=path.name, state="unavailable"))
+    return records
+
+
+def export_record(api, _cmd, p):
+    if int(p["o"].get("limit") or 100) != 100:
+        raise ValueError("请先回到 100% 再导出")
+    items = [api._items[i] for i in p["ids"]]
+    prepare(items, p["o"])
+    path = dialogs.select_destination("VoltLab.vlt")
+    if path is None:
+        return "已取消"
+    if path.exists():
+        raise FileExistsError
+    run = sessions.Session(items, p["o"], 1, folder=path.parent, destination=path)
+    run.save_analysis()
+    return "已保存到 " + str(path)
+
+
+def snapshot(api, _cmd, p):
+    if int(p["o"].get("limit") or 100) != 100:
+        raise ValueError("请先回到 100% 再保存分析")
+    items = [api._items[i] for i in p["ids"]]
+    prepare(items, p["o"])
+    return sessions.Session(items, p["o"], 1).save_analysis()
+
+
+def restore(api, cmd, p):
+    if cmd == "importRecord":
+        selected = dialogs.open_files(("VoltLab 记录 (*.vlt)",))
+        if not selected:
+            return
+        path = Path(selected[0])
+        options = {}
+    else:
+        options = p if isinstance(p, dict) else {"file": p}
+        path = sessions.home() / Path(options["file"]).name
+    if path.suffix.lower() != ".vlt" or not path.is_file():
+        raise ValueError("找不到实验记录")
+    if cmd == "timeline":
+        return sessions.timeline(path)
+    items, o, state = sessions.load(path, options.get("revision"), options.get("cut", False))
+    if state != "complete":
+        try:
+            prepare(items, deepcopy(o), preview=True)
+        except (ValueError, ArithmeticError):
+            o = raw_view(o)
+    return api._add(items), o, state
+
+
+def begin(api, _cmd, p):
+    if api._session and api._session.thread.is_alive():
+        raise ValueError("已有回放")
+    items = [api._items[i] for i in p["ids"]]
+    o = deepcopy(p["o"])
+    o["limit"] = 100
+    result = prepare(items, o, preview=True)
+    api._bounds = get_bounds(result, o.get("paper"))
+    api._session = sessions.Session(items, o, float(p["seconds"]))
+    api._session.start()
+    return api._session.path.name
+
+
+def revise(api, cmd, p):
+    run = api._session
+    if not run:
+        raise ValueError("没有正在进行的回放")
+    if cmd == "pin":
+        note = str(p.get("note", "")).strip()
+        return run.change(run.settings, note or "数据标记")
+    # Validate against the full source before changing the replay.
+    # Only the committed prefix is drawn by poll.
+    o = deepcopy(p["o"])
+    if run is api._batch.run:
+        for k in ("sample", "batch", "conditionsFrom"):
+            if k in run.settings:
+                o[k] = deepcopy(run.settings[k])
+    o["limit"] = 100
+    result = prepare(run.items, o, preview=True)
+    bounds = get_bounds(result, o.get("paper"))
+    seq = run.change(o)
+    api._bounds = bounds
+    return dict(revision=seq, shift=o.get("shift"))
+
+
+def playback(api, cmd, p):
+    run = api._session
+    if not run:
+        raise ValueError("没有正在进行的回放")
+    if cmd == "pause":
+        if p:
+            run.paused.set()
+        else:
+            run.paused.clear()
+        return
+    if cmd == "end":
+        run.close()
+    items, info = run.snapshot()
+    info["record"] = run.path.name
+    known = p if isinstance(p, dict) else dict(points=p, revision=0)
+    changed = info["points"] != known.get("points") or info["revision"] != known.get("revision")
+    if items and changed and cmd == "poll":
+        o = deepcopy(run.settings)
+        try:
+            result = prepare(items, o, preview=True)
+            info["frame"] = frame(result, o, api._bounds)
+            api._chart = (result[1], info["frame"][-1])
+        except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as e:
+            info["waiting"] = str(e)
+            base = raw_view(o)
+            fallback = prepare(items, base)
+            info["raw"] = frame(fallback, base)
+            api._chart = (fallback[1], info["raw"][-1])
+    return info
+
+
+COMMANDS = {
+    "recordings": recordings,
+    "exportRecord": export_record,
+    "snapshot": snapshot,
+    "restore": restore,
+    "timeline": restore,
+    "importRecord": restore,
+    "begin": begin,
+    "configureLive": revise,
+    "pin": revise,
+    "poll": playback,
+    "pause": playback,
+    "end": playback,
+}

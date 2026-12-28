@@ -7,7 +7,8 @@ import numpy as np
 from openpyxl import load_workbook
 import pytest
 
-from voltlab.desktop.app import book,frame
+from voltlab.reporting.workbook import book
+from voltlab.reporting.preview import frame
 from voltlab.analysis.simulation.chemistry import F,PRESETS,Network,preset,parse,validate,mechanism
 from voltlab.analysis.simulation.model import simulate
 from voltlab.analysis.simulation.fit import measured,selection,fit,signature

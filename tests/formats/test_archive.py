@@ -7,7 +7,8 @@ import pytest
 import struct
 
 from voltlab.analysis.core import process
-from voltlab.desktop.app import book,prepare
+from voltlab.reporting.workbook import book
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.chi_archive import MAGIC,NUMBER,TRIAL,prefix,unpack,sweep
 from voltlab.experiments.methods import METHODS,CODES
 from voltlab.formats.dataio import channels,bundle

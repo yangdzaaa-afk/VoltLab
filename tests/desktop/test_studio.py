@@ -2,7 +2,8 @@ import time
 
 import numpy as np
 import pytest
-from voltlab.desktop.app import Api,prepare
+from voltlab.desktop.app import Api
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
 from voltlab.reporting.paper import nice_step,limits,chart,scale_current,get_bounds
 from voltlab.workflow import sessions

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from voltlab.acquisition.decoders.adc import Channel,Receiver,WIDTH,decode,word,sweep,single,timed,range_value
-from voltlab.desktop.app import prepare
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName,bundle
 from voltlab.reporting.datagrid import table_of
 from voltlab.acquisition.rx_capture import demo,header,pack,read

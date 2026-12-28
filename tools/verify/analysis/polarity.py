@@ -5,7 +5,7 @@ import csv
 import numpy as np
 from tools.verify.analysis.autopeak import Reference
 from voltlab.formats.dataio import bundle
-from voltlab.desktop.app import prepare
+from voltlab.workflow.pipeline import prepare
 
 
 def compare(folder,dest):

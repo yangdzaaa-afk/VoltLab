@@ -7,7 +7,9 @@ from openpyxl import load_workbook
 
 from voltlab.analysis import baselines as base
 from voltlab.analysis.processing import derive
-from voltlab.desktop.app import Api, book, prepare
+from voltlab.desktop.app import Api
+from voltlab.reporting.workbook import book
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
 
 

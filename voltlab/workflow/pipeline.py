@@ -1,0 +1,95 @@
+"""Apply experiment checks and processing consistently for replay, reports and interactive analysis."""
+
+from voltlab.analysis import convention, corrosion
+from voltlab.analysis.core import process
+from voltlab.analysis.impedance import studio as eis_studio
+from voltlab.analysis.measure import automatic, measure
+from voltlab.analysis.peaks import manual as manual_studio
+from voltlab.analysis.peaks import plots as graph_studio
+from voltlab.analysis.processing import derive, transform
+from voltlab.analysis.quantitation import studio as quant_studio
+from voltlab.analysis.simulation import studio as cv_studio
+from voltlab.experiments.station import reference
+from voltlab.experiments.thresholds import check_limit, differences
+from voltlab.reporting.paper import scale_current
+
+
+def portion(items, percent):
+    out = []
+    for name, (k, x, y, f) in items:
+        n = max(2, len(x) * percent // 100)
+        out.append((name, (k, x[:n], y[:n], None if f is None else f[:n])))
+    return out
+
+
+def raw_view(o):
+    return dict(
+        o,
+        mode="raw",
+        recipe=[],
+        cycle="",
+        scan="",
+        r="",
+        limit=100,
+        paper={
+            k: v for k, v in o.get("paper", {}).items() if k in ("unit", "chargeUnit", "layout", "theme")
+        },
+    )
+
+
+class Prepared(tuple):
+    def __new__(cls, result, checks):
+        labels, rows, notes = result
+        value = super().__new__(cls, (labels, rows, [*notes, *checks]))
+        value.checks = checks
+        return value
+
+
+def prepare(items, o, preview=False):
+    if not items:
+        raise ValueError("请选择曲线")
+    if items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
+        o["shift"] = str(reference(o["ref"])) if o["basis"] == "raw" else "0"
+    plan = o.get("conditionsFrom")
+    events = [(name, check_limit(name, d, plan), differences(name, plan)) for name, d in items]
+    checks = []
+    for (name, _), (_, event, diff) in zip(items, events, strict=True):
+        info = getattr(name, "metadata", None) or {}
+        if info.get("核验范围"):
+            checks.append(str(name) + " · " + info["核验范围"])
+        if diff:
+            checks.append(str(name) + "  ·  条件差异 · " + " · ".join(diff))
+        if event:
+            checks.append("离线试算 · " + str(name) + "  ·  " + event["text"])
+    return Prepared(analyze(items, o, preview), checks)
+
+
+def analyze(items, o, preview):
+    if o.get("recipe"):
+        items = derive(items, o)
+    if items[0][1][0] == "E" and (
+        o.get("mode") in ("autopeak", "special")
+        or (o.get("r") and o.get("mode", "raw") in ("raw", "window", "tafel"))
+    ):
+        o["currentRule"] = convention.describe(items, o)
+    else:
+        o.pop("currentRule", None)
+    if o.get("mode") == "cvmodel":
+        return cv_studio.calculate(items, o)
+    if o.get("mode") == "special":
+        return graph_studio.calculate(items, o)
+    if o.get("mode") == "corrosion":
+        return corrosion.calculate(items, o)
+    if o.get("mode") == "report":
+        return quant_studio.calculate(items, o)
+    if o.get("mode") == "circuit":
+        return eis_studio.evaluate(items, o["circuit"], preview)
+    if o.get("mode") == "transform":
+        return transform(items, o)
+    if o.get("mode") == "autopeak":
+        return automatic(items, o)
+    if o.get("mode") == "manual":
+        return manual_studio.calculate(items, o, preview)
+    if o.get("mode") == "window":
+        return measure(items, o, preview)
+    return scale_current(process(items, o), o.setdefault("paper", {}))

@@ -6,6 +6,7 @@
 
 | 操作 | 命令 |
 |---|---|
+| [Windows 桌面自检](check_desktop.py)，仅用模拟数据与临时历史记录 | `python -X utf8 -m tools.check_desktop` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
 | 原厂结构盘点 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |

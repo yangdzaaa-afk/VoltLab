@@ -1,8 +1,6 @@
 """CV workbench. Source data remain immutable. Model traces carry their settings."""
-from pathlib import Path
 import json
 import math
-import webview
 import numpy as np
 
 from voltlab.formats.dataio import TraceName
@@ -274,13 +272,6 @@ class Workspace:
             return preset(p['key'],p['system'])
         if cmd=='cvParse':
             return mechanism(p['text'],p['system'])
-        if cmd=='cvOpen':
-            paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
-                            file_types=('CV 数字模拟 (*.sim;*.json)',))
-            if not paths:
-                return None
-            path=Path(paths[0])
-            return dict(settings=cv_file.load(path),file=path.name)
         if cmd=='cvRestore':
             items=self.items(p,api)
             text=(getattr(items[0][0],'metadata',None) or {}).get('模拟设置') if len(items)==1 else None

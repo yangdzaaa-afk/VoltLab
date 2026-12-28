@@ -2,7 +2,8 @@
 import json
 import numpy as np
 import pytest
-from voltlab.desktop.app import Api, waveform
+from voltlab.desktop.app import Api
+from voltlab.reporting.preview import waveform
 from voltlab.experiments.methods import METHODS, PAGES
 from voltlab.experiments.profiles import steps
 from voltlab.experiments.station import program,rebase,upgrade_plan,validate

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voltlab.desktop import app
+from voltlab.desktop import app, dialogs
 from voltlab.formats.dataio import TraceName
 from voltlab.workflow import sessions
 
@@ -159,7 +159,7 @@ def test_api_when_paused(tmp_path,monkeypatch):
 
 def test_full_file_across_batches_and_standalone(tmp_path,monkeypatch):
     dest=tmp_path/'deliverable.vlt'
-    monkeypatch.setattr(app,'select_destination',lambda _:dest)
+    monkeypatch.setattr(dialogs,'select_destination',lambda _:dest)
     api=app.Api()
     data=[sample(80000)]
     api._add(data)
@@ -171,5 +171,5 @@ def test_full_file_across_batches_and_standalone(tmp_path,monkeypatch):
     assert state=='complete'
     np.testing.assert_equal(restored[0][1][2],data[0][1][2])
     assert len(restored[0][0].source['额外列'])==80000
-    monkeypatch.setattr(app,'select_destination',lambda _:None)
+    monkeypatch.setattr(dialogs,'select_destination',lambda _:None)
     assert api._dispatch('exportRecord',query)=='已取消'

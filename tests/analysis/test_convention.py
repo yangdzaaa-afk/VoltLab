@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from voltlab.desktop.app import prepare
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
 from tests.analysis.test_measure import sweep
 from tests.analysis.test_autopeak import demo

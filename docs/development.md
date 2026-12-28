@@ -20,8 +20,21 @@
 
 1. [dataio.bundle](../voltlab/formats/dataio.py) 读取文件及通道。各通道携带原始数组、方法、来源和条件，后处理按配方派生数列。
 2. [sessions](../voltlab/workflow/sessions.py) 管理原始点、历史选项与标记点。[worklist](../voltlab/workflow/worklist.py) 负责批量配对、预检和续做。
-3. [桌面接口](../voltlab/desktop/app.py) 通过 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
+3. [workflow.pipeline](../voltlab/workflow/pipeline.py) 的 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
 4. [paper](../voltlab/reporting/paper.py) 负责坐标、单位、图形和几何数据。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
+
+## 桌面接口
+
+窗口只公开 `Api.call`。入口对请求串行处理，将文件重名和异常转换为界面能显示的错误。命令名不可重复注册。新增桌面操作时在相应模块的 `COMMANDS` 中注册，并在 [桌面测试](../tests/desktop/) 使用模拟选择框覆盖取消、错误和成功路径。
+
+| 用户操作 | 控制器 | 核心逻辑 |
+|---|---|---|
+| 实验设计、换算、宏导入、检查连接 | [planning](../voltlab/desktop/controllers/planning.py) | [实验方案](../voltlab/experiments/) |
+| 导入文件、演示、监测目录 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
+| 记录、标记、还原、回放 | [history](../voltlab/desktop/controllers/history.py) | [记录存储](../voltlab/workflow/sessions.py) |
+| 数据表、图中读点、预览、导出 | [plotting](../voltlab/desktop/controllers/plotting.py) | [预览](../voltlab/reporting/preview.py)、[Excel](../voltlab/reporting/workbook.py) |
+
+批次、阻抗、定量和 CV 模拟由各自的工作区处理。模型选择和保存路径通过 [dialogs](../voltlab/desktop/dialogs.py) 与系统交互。数值模块不依赖 Windows 窗口。用于可执行文件的[渲染自检](../voltlab/desktop/checks.py)与[真实桌面流程测试](../tools/check_desktop.py)分别维护。
 
 ## 开发和测试
 
@@ -36,6 +49,7 @@ python -X utf8 -m voltlab
 | 检查范围 | 命令 |
 |---|---|
 | 脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
+| Windows 隐藏窗口，模拟 CV 寻峰、保存和重开 | `python -X utf8 -m tools.check_desktop` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
 | 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |

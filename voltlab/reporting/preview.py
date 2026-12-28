@@ -1,0 +1,55 @@
+"""Build SVG previews and return the same geometry used for cursor and export."""
+
+import base64
+
+import numpy as np
+
+from voltlab.experiments.station import program
+from voltlab.reporting.paper import chart
+
+
+def waveform(row):
+    d = program(row)
+
+    class PlanRows(list):
+        pass
+
+    rows = PlanRows([("plan", d.pop("x"), d.pop("y"), None)])
+    rows.gaps = d.pop("gaps")
+    rows.windows = d.pop("windows")
+    data = ((d["unit"], d["axis"]), rows, [])
+    d["geometry"] = {}
+    d["img"] = base64.b64encode(chart(data, "svg", row.get("paper"), geometry=d["geometry"])).decode()
+    return d
+
+
+def frame(result, o, bounds=None):
+    geom = dict(currentRule=o.get("currentRule", ""), checks=getattr(result, "checks", []))
+    if hasattr(result[1], "cv"):
+        geom["cvmodel"] = result[1].summary
+    if hasattr(result[1], "special"):
+        geom["special"] = result[1].special
+    if hasattr(result[1], "corrosion"):
+        geom["corrosion"] = result[1].corrosion
+    if hasattr(result[1], "entries"):
+        geom.update(report=result[1].entries)
+    if hasattr(result[1], "spectra"):
+        geom.update(circuits=result[1].details, fitted=result[1].fitted, styles=result[1].styles)
+    if hasattr(result[1], "hand"):
+        geom.update(hand=result[1].hand)
+    if hasattr(result[1], "metrics"):
+        geom["metrics"] = [
+            {
+                key: (float(value) if isinstance(value, np.number) else value)
+                for key, value in stats.items()
+            }
+            for _, stats in result[1].metrics
+        ]
+    return [
+        base64.b64encode(chart(result, "svg", o.get("paper"), bounds, geom)).decode(),
+        result[2][: -len(geom["checks"])] if geom["checks"] else result[2],
+        [row[0] for row in result[1]],
+        [[float(row[1][-1]), float(row[2][-1])] for row in result[1]],
+        result[0],
+        geom,
+    ]

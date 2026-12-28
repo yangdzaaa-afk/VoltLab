@@ -31,3 +31,20 @@ def test_modules_do_not_depend_on_the_source_checkout():
                 assert (node.module or "").split(".")[0] not in forbidden, path
             elif isinstance(node, ast.Import):
                 assert not any(alias.name.split(".")[0] in forbidden for alias in node.names), path
+
+
+def test_no_window_dependencies_below_desktop_layer():
+    """Opening a calculation or reading a file must not initialize a webview."""
+    for path in (ROOT / "voltlab").rglob("*.py"):
+        relative = path.relative_to(ROOT / "voltlab")
+        if relative.parts[0] in {"desktop", "__main__.py"}:
+            continue
+        imports = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imports.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                imports.append(node.module or "")
+                imports.extend(f"{node.module}.{item.name}" for item in node.names)
+        for dependency in imports:
+            assert (dependency + ".").startswith(("webview.", "voltlab.desktop.")) is False, (path, dependency)

@@ -6,7 +6,9 @@ import numpy as np
 from openpyxl import load_workbook
 import pytest
 
-from voltlab.desktop.app import book, frame, prepare
+from voltlab.reporting.workbook import book
+from voltlab.reporting.preview import frame
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName, bundle
 from voltlab.analysis.peaks.transforms import crossing, current_difference, graph_point, polarization, rp, fit_line
 from voltlab.analysis.peaks.plots import KINDS

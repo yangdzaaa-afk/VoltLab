@@ -3,7 +3,8 @@ import sqlite3
 import numpy as np
 import pytest
 
-from voltlab.desktop.app import Api,prepare
+from voltlab.desktop.app import Api
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
 from voltlab.workflow import sessions
 from voltlab.experiments.station import validate
@@ -88,7 +89,8 @@ def test_area_in_plan():
 def test_linked_peak_limit_seen_in_live_window_and_export():
     import io
     from openpyxl import load_workbook
-    from voltlab.desktop.app import frame,book
+    from voltlab.reporting.preview import frame
+    from voltlab.reporting.workbook import book
     n=TraceName('same.bin')
     n.technique='CV'
     n.scan=200

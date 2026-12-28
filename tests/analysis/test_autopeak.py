@@ -6,7 +6,10 @@ import numpy as np
 from openpyxl import load_workbook
 import pytest
 
-from voltlab.desktop.app import Api,book,frame,prepare
+from voltlab.desktop.app import Api
+from voltlab.reporting.workbook import book
+from voltlab.reporting.preview import frame
+from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName,bundle
 from voltlab.analysis.peaks.autopeak import detect,derivative
 from voltlab.workflow import sessions

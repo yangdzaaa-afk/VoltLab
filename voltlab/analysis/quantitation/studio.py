@@ -1,10 +1,8 @@
 """Desktop entry points for calibration and linked analytical reports."""
 from copy import deepcopy
-from pathlib import Path
 import csv
 import io
 import json
-import webview
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
@@ -114,10 +112,6 @@ def calculate(items,o,allow_empty=False):
 
 
 def dispatch(cmd,p,api,frame,save):
-    if cmd=='quantOpen':
-        paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
-                  file_types=('定量与报告 (*.json;*.cal;*.sa;*.xy;*.rep;*.td)',))
-        return read(Path(paths[0])) if paths else None
     q=deepcopy(p.get('q',{}))
     if cmd=='quantSave':
         ptype=p.get('format','json')

@@ -1,10 +1,8 @@
 """EIS workspace, including a reproducible link from fitted parameters to their spectrum."""
 import hashlib
 import json
-from pathlib import Path
 
 import numpy as np
-import webview
 
 from voltlab.formats.dataio import TraceName
 from voltlab.reporting.datagrid import literal
@@ -109,13 +107,6 @@ class Workspace:
     def call(self,cmd,p,api,frame,save):
         if cmd=='eisCatalog':
             return impedance.catalog()
-        if cmd=='eisOpen':
-            selected=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
-                            file_types=('等效电路 (*.imp;*.json)',))
-            if selected:
-                path=Path(selected[0])
-                return dict(model=imp_file.load(path),name=path.name)
-            return None
         if cmd=='eisSave':
             model=p['model']
             if p.get('format')=='imp':

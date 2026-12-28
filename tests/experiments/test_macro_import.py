@@ -6,7 +6,7 @@ from voltlab.formats.dataio import TraceName
 from voltlab.experiments.station import validate
 from voltlab.experiments.macro_import import parse_macro,cv_limits
 from voltlab.experiments.thresholds import check_limit,differences,crosses
-from voltlab.desktop.app import prepare
+from voltlab.workflow.pipeline import prepare
 
 REF={'kind':'total','offset':'.5'}
 

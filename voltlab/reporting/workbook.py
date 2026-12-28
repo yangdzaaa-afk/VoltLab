@@ -1,0 +1,102 @@
+"""Create an analysis workbook from a prepared result without opening a window."""
+
+import io
+import json
+
+from openpyxl import Workbook
+
+from voltlab.analysis import corrosion
+from voltlab.analysis.impedance import studio as eis_studio
+from voltlab.analysis.processing import NAMES
+from voltlab.analysis.quantitation import studio as quant_studio
+from voltlab.analysis.simulation import studio as cv_studio
+from voltlab.reporting.datagrid import columns, literal
+
+
+def book(result, items, o):
+    labels, rows, notes = result
+    wb = Workbook(write_only=True)
+    summary = wb.create_sheet("分析记录")
+    from openpyxl.cell import WriteOnlyCell
+
+    params = json.dumps(o, ensure_ascii=False)
+    for i in range(0, len(params), 15000):
+        chunk = WriteOnlyCell(summary, value=params[i : i + 15000])
+        chunk.data_type = "s"
+        summary.append(["参数" if not i else "续", chunk])
+    for msg in notes:
+        summary.append(["'" + str(msg) if str(msg).startswith(("=", "+", "-", "@")) else msg])
+    if any(getattr(n, "metadata", None) for n, _ in items):
+        meta = wb.create_sheet("采集条件")
+        meta.freeze_panes = "B2"
+        for col, width in zip("ABC", [32, 28, 74]):
+            meta.column_dimensions[col].width = width
+        meta.append(["文件", "项目", "原始设置或来源"])
+        for n, _ in items:
+            for title, value in (getattr(n, "metadata", None) or {}).items():
+                meta.append([literal(str(n)), literal(title), literal(value)])
+    if o.get("recipe"):
+        steps = wb.create_sheet("处理步骤")
+        steps.column_dimensions["B"].width = 24
+        steps.column_dimensions["C"].width = 85
+        steps.append(["顺序", "操作", "参数 · 原始单位"])
+        for i, p in enumerate(o["recipe"], 1):
+            steps.append([i, NAMES[p["op"]], json.dumps(p, ensure_ascii=False)])
+
+    if hasattr(rows, "cv"):
+        cv_studio.spreadsheet(wb, rows)
+    if hasattr(rows, "corrosion"):
+        corrosion.spreadsheet(wb, rows)
+    if hasattr(rows, "entries"):
+        quant_studio.spreadsheet(wb, result)
+    if hasattr(rows, "spectra"):
+        eis_studio.spreadsheet(wb, rows)
+    if hasattr(rows, "special"):
+        detail = wb.create_sheet("特征图逐点")
+        detail.freeze_panes = "A2"
+        detail.append([*labels, "拟合值", "残差"])
+        for point in rows.points:
+            detail.append(point)
+        if rows.native_line:
+            detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
+            detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
+            detail.append(list(rows.native_line))
+    if getattr(rows, "metrics", None):
+        sheet = wb.create_sheet(
+            "特征图"
+            if hasattr(rows, "special")
+            else "手动画线"
+            if hasattr(rows, "hand")
+            else "自动寻峰"
+            if hasattr(rows, "peaks")
+            else "区间测量"
+        )
+        sheet.freeze_panes = "B2"
+        keys = list(dict.fromkeys(k for _, stats in rows.metrics for k in stats))
+        from openpyxl.utils import get_column_letter
+
+        for index in range(1, len(keys) + 2):
+            sheet.column_dimensions[get_column_letter(index)].width = 28 if index == 1 else 22
+        sheet.append(["文件"] + keys)
+        for name, stats in rows.metrics:
+            sheet.append(["'" + name] + [stats.get(k) for k in keys])
+        if rows.fit:
+            sheet.append(["X", labels[0], "Y", labels[1]])
+            sheet.append(["斜率", "截距", "R²"])
+            sheet.append(list(rows.fit))
+    for group, data in [("结果", rows), ("原始", [(name, x, y, f) for name, (k, x, y, f) in items])]:
+        for i, (name, x, y, f) in enumerate(data, 1):
+            ws = wb.create_sheet(group + str(i))
+            ws.append(
+                ["文件", "'" + name]
+                + (["文件扫速 / mV/s", name.scan] if getattr(name, "scan", None) else [])
+            )
+            headers, arrays = columns(
+                name, x, y, f, kind=items[i - 1][1][0] if group == "原始" else None, labels=labels
+            )
+            ws.append([literal(key) for key in headers])
+            for row in zip(*arrays):
+                ws.append(list(row))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

@@ -1,0 +1,123 @@
+"""Figure interactions, raw and derived tables and exports."""
+
+import numpy as np
+
+from voltlab.analysis.processing import derive
+from voltlab.desktop import dialogs
+from voltlab.experiments.station import reference
+from voltlab.reporting import appearance, panels
+from voltlab.reporting.datagrid import choose, delimited, page, table_of
+from voltlab.reporting.paper import chart
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
+from voltlab.workflow.pipeline import portion, prepare
+
+
+def panel_layout(api, _cmd, p):
+    return panels.dispatch(p, api._items, prepare, dialogs.save_as)
+
+
+def copy_plot(_api, _cmd, p):
+    return appearance.clipboard(p)
+
+
+def plot_style(_api, cmd, p):
+    return appearance.profile(cmd, p)
+
+
+def nearest_point(api, _cmd, p):
+    if api._chart is None:
+        return None
+    rows, geom = api._chart
+    best = None
+    dx = np.log10(geom["x"]) if geom["log"] else geom["x"]
+    dy = geom["y"]
+    for n, (name, x, y, f) in enumerate(rows, 1):
+        u = ((np.log10(x) if geom["log"] else x) - dx[0]) / (dx[1] - dx[0])
+        v = (y - dy[0]) / (dy[1] - dy[0])
+        dist = ((u - p["x"]) * p["w"]) ** 2 + ((v - p["y"]) * p["h"]) ** 2
+        dist[(u < 0) | (u > 1) | (v < 0) | (v > 1)] = np.inf
+        j = int(dist.argmin())
+        if dist[j] <= 24**2 and (best is None or dist[j] < best[0]):
+            best = [float(dist[j]), n, j + 1, float(x[j]), float(y[j]), float(u[j]), float(v[j])]
+    return best
+
+
+def data_table(api, cmd, p):
+    if p.get("live"):
+        if not api._session:
+            raise ValueError("没有正在采集的记录")
+        items, info = api._session.snapshot()
+    else:
+        items = [api._items[i] for i in p["ids"]]
+        limit = int(p["o"].get("limit") or 100)
+        if not 1 <= limit <= 100:
+            raise ValueError("回放范围超出限制")
+        if limit < 100:
+            items = portion(items, limit)
+    if not items:
+        raise ValueError("尚无可用数据")
+    result = prepare(items, p["o"], preview=True) if p.get("derived") else None
+    tables = table_of(items, result)
+    index = int(p.get("index", 0))
+    if cmd == "dataTable":
+        return page(tables, index, int(p.get("start", 0)), int(p.get("size", 100)))
+    label = ("结果" if result else "原始") + "-" + str(index + 1)
+    if p.get("live") or int(p["o"].get("limit") or 100) < 100:
+        label += "-片段"
+    return dialogs.save_as(
+        "VoltLab-" + label + "." + cmd, delimited(choose(tables, index), "\t" if cmd == "tsv" else ",")
+    )
+
+
+def check_recipe(api, cmd, p):
+    items = [api._items[i] for i in p["ids"]]
+    o = dict(p["o"], mode="raw", r="", cycle="", scan=p["o"].get("scan", ""))
+    if not items:
+        raise ValueError("请先选择原始信号")
+    if items[0][1][0] in ("E", "V", "ZE"):
+        o["shift"] = str(reference(o["ref"])) if o.get("basis") == "raw" else "0"
+    if cmd == "baselinePreview":
+        from voltlab.reporting.baseline_preview import preview
+
+        return preview(items, o, p)
+    return len(derive(items, o))
+
+
+def render(api, cmd, p):
+    items = [api._items[i] for i in p["ids"]]
+    limit = int(p["o"].get("limit") or 100)
+    if not 1 <= limit <= 100:
+        raise ValueError("回放范围超出限制")
+    if limit < 100:
+        if cmd != "preview":
+            raise ValueError("仅允许全程数据导出")
+        items = portion(items, limit)
+    result = prepare(items, p["o"], preview=cmd == "preview")
+    if cmd == "preview":
+        out = frame(result, p["o"])
+        api._chart = (result[1], out[-1])
+        return out
+    return dialogs.save_as(
+        "VoltLab." + cmd,
+        book(result, items, p["o"]) if cmd == "xlsx" else chart(result, cmd, p["o"].get("paper")),
+    )
+
+
+COMMANDS = {
+    "panels": panel_layout,
+    "plotClipboard": copy_plot,
+    "readPlotStyle": plot_style,
+    "savePlotStyle": plot_style,
+    "point": nearest_point,
+    "dataTable": data_table,
+    "csv": data_table,
+    "tsv": data_table,
+    "checkRecipe": check_recipe,
+    "baselinePreview": check_recipe,
+    "preview": render,
+    "png": render,
+    "svg": render,
+    "pdf": render,
+    "xlsx": render,
+}

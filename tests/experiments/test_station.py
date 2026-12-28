@@ -2,7 +2,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voltlab.desktop.app import Api,waveform
+from voltlab.desktop.app import Api
+from voltlab.reporting.preview import waveform
 from voltlab.acquisition.link660 import exchange
 from voltlab.experiments.station import reference,program,validate
 from voltlab.experiments.methods import METHODS,FIELDS
@@ -61,11 +62,11 @@ def test_echo():
 
 
 def test_folder(tmp_path,monkeypatch):
-    from voltlab.desktop import app
+    from voltlab.desktop import dialogs
     class Picker:
         def create_file_dialog(self,*a,**kw):
             return [str(tmp_path)]
-    monkeypatch.setattr(app.webview,'windows',[Picker()])
+    monkeypatch.setattr(dialogs.webview,'windows',[Picker()])
     api=Api()
     api._dispatch('watch',None)
     path=tmp_path/'test.bin'

@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.desktop.app import prepare,frame,book
+from voltlab.workflow.pipeline import prepare
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
 from voltlab.analysis.corrosion import Tafel,segments,calculate,millivolt
 
 

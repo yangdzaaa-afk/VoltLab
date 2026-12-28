@@ -11,9 +11,11 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"VoltLab {__version__}")
     parser.add_argument("--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备")
     args = parser.parse_args(argv)
+    import matplotlib
+    matplotlib.use("Agg")
     if args.check_renderers:
         try:
-            from voltlab.desktop.app import check_renderers
+            from voltlab.desktop.checks import check_renderers
             validate_resources()
             check_renderers()
         except Exception:

@@ -140,7 +140,10 @@ def test_bad_wire_headers_and_legacy():
 def test_fit_matches_only_exact_input(tmp_path):
     import io
     import openpyxl
-    from voltlab.desktop.app import Api,book,frame,prepare
+    from voltlab.desktop.app import Api
+    from voltlab.reporting.workbook import book
+    from voltlab.reporting.preview import frame
+    from voltlab.workflow.pipeline import prepare
     from voltlab.workflow import sessions
     api=Api()
     source=data(preset(),.01)
@@ -172,7 +175,8 @@ def test_fit_matches_only_exact_input(tmp_path):
 
 
 def test_simulator_and_sign():
-    from voltlab.desktop.app import Api,prepare
+    from voltlab.desktop.app import Api
+    from voltlab.workflow.pipeline import prepare
     a=Api()
     o=dict(model=preset(),grid=dict(high=1e5,low=.01,density=10))
     assert a.call('eisGenerate',o)['ok']

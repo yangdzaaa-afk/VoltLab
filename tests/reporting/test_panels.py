@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from voltlab.reporting import panels
-from voltlab.desktop.app import Api,prepare
+from voltlab.desktop.app import Api
+from voltlab.workflow.pipeline import prepare
 from voltlab.reporting.paper import scale_current
 
 

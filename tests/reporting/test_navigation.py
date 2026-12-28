@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from voltlab.desktop import app
+from voltlab.desktop import app, dialogs
 from voltlab.reporting.paper import chart,get_bounds
 
 
@@ -49,7 +49,7 @@ def test_cursor_excludes_points_outside_view_and_svg_exports(monkeypatch):
     payload=dict(ids=[0],o=settings)
     a._dispatch('preview',payload)
     assert a._dispatch('point',dict(x=.999,y=1.,w=500,h=300))[2]==2
-    monkeypatch.setattr(app,'save_as',lambda name,content:(name,content))
+    monkeypatch.setattr(dialogs,'save_as',lambda name,content:(name,content))
     name,data=a._dispatch('svg',payload)
     assert name.endswith('.svg') and b'<svg' in data and b'<!-- 0.2 -->' in data
     with pytest.raises(ValueError,match='全程'):

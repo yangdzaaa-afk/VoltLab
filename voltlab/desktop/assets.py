@@ -1,4 +1,5 @@
 """Locate local interface files relative to the installed package, independent of the CWD."""
+
 from html.parser import HTMLParser
 from pathlib import Path
 

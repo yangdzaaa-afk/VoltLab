@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.desktop.app import book, chart
+from voltlab.reporting.workbook import book
+from voltlab.reporting.paper import chart
 from voltlab.analysis.core import process
 from voltlab.formats.dataio import read, binary
 from voltlab.experiments.plans import compile_plan
