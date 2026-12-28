@@ -1,0 +1,271 @@
+"""Incremental receive-only numerical model for selected CHI660E 21.02 branches.
+
+The input starts at an already identified payload boundary. It is not a .bin
+archive, a complete USB transfer or an instruction to open an instrument.
+Do not substitute an assumed voltage range, averaging count or calibration.
+"""
+from dataclasses import dataclass
+from math import isfinite
+import struct
+
+
+# Number of bytes fetched per physical conversion. Mode 14 is a range
+# indicator and one 16-bit reading. Method numbers are a separate namespace.
+SCAN={0:2,1:2,2:2,3:2,4:4,5:5,6:5,14:3,62:2}
+TIME={0:2,1:2,2:2,4:4,5:5}
+PULSE={0:2,1:2,3:3,4:4,5:5}
+WIDTH={'CV':SCAN,'LSV':SCAN,'i-t':TIME,'OCPT':TIME,'CA':PULSE,
+       'SCV':{1:2,3:3,4:4,5:5},'TAFEL':{4:4,5:5,14:3}}
+FORMAT=struct.Struct('<f')
+
+
+def single(x):
+    return FORMAT.unpack(FORMAT.pack(x))[0]
+
+
+def _check(value,label,low=-1e12,high=1e12):
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not low<=value<=high:
+        raise ValueError(f'{label}超出离线解码范围')
+
+
+def _integer(n,label,start,stop):
+    if type(n) is not int or not start<=n<=stop:
+        raise ValueError(f'{label}应为 {start} 到 {stop} 的整数')
+
+
+@dataclass(frozen=True)
+class Channel:
+    method:str
+    mode:int
+    length:int
+    full_scale:float
+    adc_zero:float
+    adc_gain:float
+    overflow_at:float
+    interval:float
+    sensitivity:float|None=None
+    positive:str|None=None
+    divider:float=1.
+    reads:int=1
+    special_range:bool=False
+    step:float|None=None
+    rate:float|None=None
+
+    def __post_init__(self):
+        if type(self.method) is not str or self.method not in WIDTH:
+            raise ValueError('尚未核对这一方法的单通道数据格式')
+        if type(self.mode) is not int or self.mode not in WIDTH[self.method]:
+            raise ValueError('方法与采样模式不匹配')
+        _integer(self.length,'预期点数',1,5_000_000)
+        _integer(self.reads,'每点读取次数',1,65536)
+        if self.reads!=1 and not (self.method in ('CV','LSV') and self.mode in (2,4,5,6,14)):
+            raise ValueError('这一采样模式只读一次')
+        if self.length*self.size>128*1024*1024:
+            raise ValueError('数据量超过单次离线验证上限')
+        if self.full_scale not in (2.5,10.):
+            raise ValueError('ADC 满标度只识别 2.5 或 10 V')
+        _check(self.adc_zero,'ADC 零点',-self.full_scale,self.full_scale)
+        _check(self.adc_gain,'ADC 增益',1e-6,1e6)
+        _check(self.overflow_at,'溢出阈值',1e-9,10.)
+        _check(self.interval,'间隔',1e-12,1e9)
+        _check(self.divider,'累积除数',1.,2.**32)
+        if not self.divided and self.divider!=1:
+            raise ValueError('当前采样路径没有累积除数')
+        if type(self.special_range) is not bool or (self.special_range and self.mode!=14):
+            raise ValueError('附加量程换算仅用于自动量程模式')
+        if self.method=='OCPT':
+            if self.positive is not None or self.sensitivity is not None:
+                raise ValueError('开路电位不使用电流符号和灵敏度')
+        else:
+            if self.positive not in ('cathodic','anodic'):
+                raise ValueError('必须明确原始电流方向')
+            if self.mode==14:
+                if self.sensitivity is not None:
+                    raise ValueError('自动量程由每次读数给出')
+            else:
+                _check(self.sensitivity,'电流灵敏度',1e-15,10.)
+        if self.method in ('CV','LSV'):
+            _check(self.step,'电位间隔',1e-9,100.)
+            _check(self.rate,'扫速',1e-10,1e7)
+            if abs(self.step/self.rate-self.interval)>1e-6*self.interval:
+                raise ValueError('时间间隔与电位间隔除以扫速不符')
+        elif self.rate is not None or self.step is not None:
+            raise ValueError('该模式的接收换算不使用扫描参数')
+
+    @property
+    def size(self):
+        return WIDTH[self.method][self.mode]*self.reads
+
+    @property
+    def divided(self):
+        return self.mode in (4,5,6) or (self.mode==3 and self.method in ('CA','SCV'))
+
+
+def range_value(code,special=False):
+    _integer(code,'量程码',0,12)
+    value=single(10.**-code if code else 2. if special else 1.)
+    return single(value/10) if special else value
+
+
+def word(raw):
+    """The original accumulates little-endian bytes with a float store per byte."""
+    if not 1<=len(raw)<=6:
+        raise ValueError('仅支持 1 到 6 字节的读数')
+    if len(raw)<=3:
+        return int.from_bytes(raw,'little')
+    value=0.
+    for index,v in enumerate(raw):
+        value=single(value+(v<<(8*index)))
+    return value
+
+
+@dataclass(frozen=True,slots=True)
+class Point:
+    index:int
+    adc:float
+    volts:float
+    value:float
+    sensitivity:float|None
+    code:int|None
+    overflow:bool|None
+    charge:float|None
+
+
+def decode(spec,raw,index,charge=0.):
+    if len(raw)!=spec.size:
+        raise ValueError('单点字节数不符')
+    sens=spec.sensitivity
+    code=None
+    if spec.mode==14:
+        # Every tuple is consumed. The final value, not the mean, reaches
+        # the conversion routine. Reject malformed tags even in earlier tuples.
+        for k in range(0,len(raw),3):
+            code=raw[k]
+            sens=range_value(code,spec.special_range)
+        count=word(raw[-2:])
+    elif spec.reads==1:
+        count=word(raw)
+    else:
+        width=WIDTH[spec.method][spec.mode]
+        total=0.
+        for start in range(0,len(raw),width):
+            total=single(total+word(raw[start:start+width]))
+        count=single(total/spec.reads)
+    value=count/single(spec.divider) if spec.divided else count
+    delta=single((value-32768.)*spec.full_scale/32768.-single(spec.adc_zero))
+    adc=single(delta/single(spec.adc_gain))
+    if spec.method=='OCPT':
+        return Point(index,count,adc,-adc,None,None,None,None)
+    over=abs(adc)>single(spec.overflow_at)
+    current=single(-adc*single(sens))
+    if spec.positive=='anodic':
+        current=-current
+    if spec.method in ('CV','LSV'):
+        q=single(charge+current*single(spec.step)/single(spec.rate))
+    elif spec.method in ('CA','i-t'):
+        q=single(charge+current*single(spec.interval))
+    else:
+        q=None
+    if not isfinite(current) or (q is not None and not isfinite(q)):
+        raise ValueError('通道换算超出数值范围')
+    return Point(index,count,adc,current,single(sens),code,over,q)
+
+
+class Receiver:
+    """Buffer split conversions and bound a single known payload by its count.
+
+    A completed payload is not an instrument-stop acknowledgement. An invalid
+    tag, excess bytes or an interrupted record poisons this run only. No
+    guessing of offsets or resynchronization on invalid bytes.
+    """
+    def __init__(self,channel):
+        self.spec=channel
+        self.pending=bytearray()
+        self.count=0
+        self.charge=0.
+        self.state='waiting'
+        self.detail=''
+        self.overflows=0
+        self.offset=0
+
+    def feed(self,chunk):
+        if self.state not in ('waiting','receiving'):
+            raise RuntimeError('接收已结束，不能追加字节')
+        if not isinstance(chunk,(bytes,bytearray,memoryview)):
+            raise TypeError('需要字节数据')
+        self.pending.extend(chunk)
+        step=self.spec.size
+        out=[]
+        offset=0
+        while self.count<self.spec.length and len(self.pending)-offset>=step:
+            try:
+                p=decode(self.spec,self.pending[offset:offset+step],self.count+1,self.charge)
+            except (ValueError,OverflowError) as exc:
+                self.state='invalid'
+                self.detail=f'第 {self.count+1} 点 · {exc}'
+                break
+            self.count+=1
+            self.charge=p.charge
+            self.overflows+=bool(p.overflow)
+            offset+=step
+            out.append(p)
+        del self.pending[:offset]
+        self.offset+=offset
+        if self.state=='invalid':
+            return out
+        if self.count==self.spec.length:
+            if self.pending:
+                self.state='excess'
+                self.detail='预期数据之后还有字节，请核查记录边界'
+            else:
+                self.state='payload'
+                self.detail='收齐预期字节，未确认仪器结束'
+        elif self.pending or self.count:
+            self.state='receiving'
+        return out
+
+    def close(self,reason='输入结束'):
+        if self.state in ('waiting','receiving'):
+            self.state='partial'
+            self.detail=f'{reason} · {self.count}/{self.spec.length} 点，余 {len(self.pending)} 字节'
+        return self.state
+
+
+def sweep(spec,start,low,high,up):
+    """Raw sweep-coordinate column, from resolved acquisition fields, before any RHE or iR."""
+    if spec.method not in ('CV','LSV') or type(up) is not bool:
+        raise ValueError('连续扫描坐标设置无效')
+    for val in (start,low,high):
+        _check(val,'电位',-100.,100.)
+    pos,lo,hi,step=map(single,(start,low,high,spec.step))
+    if not lo<=pos<=hi or not lo<hi or not step<=hi-lo+1.e-6:
+        raise ValueError('扫描起点、上下限和步长不匹配')
+    delta=int(step/.0001+.5)*.0001
+    if delta<=0:
+        raise ValueError('电位间隔小于该分支的可辨范围')
+    if step>.001001:
+        first=delta if spec.mode in (0,1,62) else int(step*1000/2)/1000
+        pos+=first if up else -first
+    tol=single(1.e-6)
+    for _ in range(spec.length):
+        yield single(pos)
+        if up:
+            pos+=delta
+            if pos>hi+tol:
+                pos=2*hi-pos
+                up=False
+        else:
+            pos-=delta
+            if pos<lo-tol:
+                pos=2*lo-pos
+                up=True
+
+
+def timed(spec):
+    if spec.method not in ('CA','OCPT','i-t'):
+        raise ValueError('不属于计时数据')
+    dt=single(spec.interval)
+    pos=0.
+    for j in range(spec.length):
+        pos=single(dt*(j+1) if spec.method=='CA' else pos+dt)
+        yield pos

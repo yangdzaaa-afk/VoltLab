@@ -139,6 +139,9 @@ class TraceName(str):
 
 
 def bundle(path,noise=None):
+    if path.suffix.lower()=='.vlrx':
+        import rx_capture
+        return rx_capture.bundle(path,TraceName)
     if path.suffix.lower()=='.tmp':
         import recovery
         return recovery.bundle(path,TraceName,noise)

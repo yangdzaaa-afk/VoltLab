@@ -13,7 +13,11 @@ def charge_series(name,d):
     k,x,y,_=d
     if k=='C':
         return y,'记录电量'
-    printed=(getattr(name,'source',None) or {}).get('原表电量 / C')
+    source=getattr(name,'source',None) or {}
+    received=source.get('接收累积电量 / C')
+    if received is not None and len(received)>=len(x):
+        return received[:len(x)],'接收累积电量'
+    printed=source.get('原表电量 / C')
     if printed is not None and len(printed)>=len(x):
         return printed[:len(x)],'原表电量'
     if k!='t' or getattr(name,'technique',None) not in ('i-t','BE','CA'):
@@ -48,7 +52,7 @@ def check_limit(name,d,plan):
         if signal is None:
             return None
         unit='C'
-    elif k=='t':
+    elif k in ('t','E'):
         signal,source=y,'原始电流'
         unit='A'
     else:
@@ -59,6 +63,9 @@ def check_limit(name,d,plan):
     if not len(indices):
         return dict(test=desc,source=source,text=f'{desc} · 当前记录未达限')
     i=int(indices[0])
+    if k=='E':
+        return dict(test=desc,source=source,point=i+1,potential=float(x[i]),value=float(signal[i]),unit=unit,
+                    text=f'{desc} · 首次达限 原始电位 {x[i]:.8g} V（第 {i+1} 点） · {source} {signal[i]:.6g} {unit}')
     return dict(test=desc,source=source,point=i+1,time=float(x[i]),value=float(signal[i]),unit=unit,
                 text=f'{desc} · 首次达限 {x[i]:.8g} s（第 {i+1} 点） · {source} {signal[i]:.6g} {unit}')
 

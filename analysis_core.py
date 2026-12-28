@@ -132,6 +132,18 @@ def process(items, o):
         else:
             unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz','C':'C','V':'V','U':'V','index':'A','ZE':'Ω','ZT':'Ω'}[k]
             msg=f'{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}'
+            source=getattr(name,'source',None) or {}
+            meta=getattr(name,'metadata',None) or {}
+            if '接收状态' in meta:
+                msg+=' · '+meta.get('来源','')+' · '+meta.get('恢复提示',meta['接收状态'])
+                flags=source.get('溢出标志')
+                if flags is not None and not o.get('cycle') and not o.get('recipe'):
+                    spikes=np.flatnonzero(flags[:len(x)])
+                    if len(spikes):
+                        msg+=f' · 溢出 {len(spikes)} 点，首次在第 {spikes[0]+1} 点'
+                q=source.get('接收累积电量 / C')
+                if q is not None and len(q)>=len(x) and not o.get('cycle') and not o.get('recipe'):
+                    msg+=f' · 接收累积电量 {charge_text(q[len(x)-1])}'
             if k=='t' and np.all(np.diff(x)>0) and getattr(name,'technique',None) not in ('DPA','DDPA','TPA','IPAD','ECN'):
                 printed=(getattr(name,'source',None) or {}).get('原表电量 / C')
                 if printed is not None and len(printed)>=len(x) and not o.get('recipe'):
@@ -143,11 +155,16 @@ def process(items, o):
                 # The axis may have been iR-corrected. Use raw potential steps.
                 raw=items[idx][1][1]
                 rate=number(o,'scan',getattr(name,'scan',None) or 0)
-                if rate and getattr(name,'scan',None):
-                    if rate<=0:
-                        raise ValueError('积分扫速必须为正')
-                    charge=np.sum(items[idx][1][2])*abs(raw[1]-raw[0])*1000/rate
-                    msg+=f' · {rate:g} mV/s · 电量 {charge_text(charge)}'
+                if rate<0 or (o.get('scan') and rate==0):
+                    raise ValueError('积分扫速必须为正')
+                if rate and len(raw)>1 and (o.get('scan') or '接收累积电量 / C' not in source):
+                    delta=abs(np.diff(raw))
+                    interval=meta.get('电位间隔 / V') or float(np.median(delta))
+                    if interval and np.allclose(delta,interval,atol=2.e-6,rtol=5.e-4):
+                        charge=np.sum(items[idx][1][2])*interval*1000/rate
+                        msg+=f' · {rate:g} mV/s · 电量 {charge_text(charge)}'
+                    else:
+                        msg+=' · 电位间隔不一，未按固定步长积分'
             if k=='E':
                 msg+=f' · 对应电位 {x[y.argmin()]:.5g} / {x[y.argmax()]:.5g} V'
             notes.append(prefix+msg)

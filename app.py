@@ -454,6 +454,14 @@ class Api:
             if added or errors:
                 return [self._list(),added,errors]
             return None
+        if cmd=='receiveTest':
+            from rx_capture import read,demo
+            from dataio import TraceName
+            if p not in ('truncated','whole'):
+                raise ValueError('请指定自检类型')
+            trace=read(io.BytesIO(demo(p=='truncated')),'i-t 接收测试',TraceName)
+            self._items.extend(trace)
+            return [self._list(),[]]
         if cmd=='preferences':
             from recovery import read_preferences
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
@@ -464,7 +472,7 @@ class Api:
             with file.open('rb') as stream:
                 return [file.name,read_preferences(stream.read(520))]
         if cmd in ('open','retrieve'):
-            kinds='CHI (*.txt;*.csv;*.bin;*.tmp)' if cmd=='open' else 'CHI Retrieve (*.tmp)'
+            kinds='CHI (*.txt;*.csv;*.bin;*.tmp;*.vlrx)' if cmd=='open' else 'CHI Retrieve (*.tmp)'
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=(kinds,))
             errors=[]
             for path in paths or []:

@@ -413,8 +413,8 @@ async function ports(){
  }
  $('body').replaceChildren(...nodes)
 }
-async function importFiles(retrieve=false,noise=null){
-  const [list,errors]=await api(retrieve?'retrieve':'open',retrieve?{noise}:null)
+async function importFiles(retrieve=false,noise=null,test=null){
+  const [list,errors]=test?await api('receiveTest',test):await api(retrieve?'retrieve':'open',retrieve?{noise}:null)
   if(list.length===files.length&&!errors.length)return
   if($('box').open)$('box').close()
   await stop()
@@ -424,7 +424,7 @@ async function importFiles(retrieve=false,noise=null){
   if(added.length&&!ids.length)ids.push(files.length)
   if(added.length){
    $('options').reset();mode('raw');panel(false)
-   text('live',added.some(a=>a[0].includes(' · 恢复片段'))?'已取出完整行 · 未确认实验结束':'文件分析 · 请核对参比和标度')
+   text('live',test?'接收自检 · 合成信号':added.some(a=>a[0].includes(' · 恢复片段'))?'已取出完整行 · 未确认实验结束':'文件分析 · 请核对参比和标度')
   }
   drawFiles(list,ids,errors)
 }
@@ -460,11 +460,22 @@ async function inspectPreferences(){
  }
  dialog('查看原厂设置',nodes)
 }
+function receiveTests(){
+ dialog('离线接收核对',[
+  el('p','用合成的 i-t 信号模拟分批到达。第 351 点特意超过量程。中断样例在第 751 点只收到一个字节。'),
+  btn('完整接收 · 1,000 点',()=>importFiles(false,null,'whole')),
+  btn('中途断开 · 750 点',()=>importFiles(false,null,'truncated')),
+  el('p','在数据表里可逐点检查 ADC、灵敏度、溢出、累积电量和原码。回放后可在历史记录恢复。'),
+  btn('打开接收记录…',()=>importFiles()),
+  el('p','VLRX 是带条件说明的离线测试文件。这里不会打开串口或发送仪器命令。')
+ ])
+}
 function tools(){
  dialog('工作台设置',[
   btn('图形与坐标轴',()=>{$('box').close();panel(true)}),
   btn('恢复中断的实验…',recoveryDialog),
   btn('查看原厂设置…',inspectPreferences),
+  btn('离线接收核对…',receiveTests),
   btn('USB 端口检查',ports),
   el('p','期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
   el('p','回放来自已打开的数据，回放时自动保存在本机。工作站尚未接通实验采集。'),
