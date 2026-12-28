@@ -180,8 +180,9 @@ def validate_counts(raw, spec):
     if len(raw) != spec.size or sum(widths) != len(raw):
         raise ValueError("每点接收的原码字节数异常")
     offset = 0
-    for size in widths:
-        if int.from_bytes(raw[offset : offset + size], "little") > 65535 * spec.divider:
+    divisors = getattr(spec, "divisors", ()) or (spec.divider,) * len(widths)
+    for size, divider in zip(widths, divisors, strict=True):
+        if int.from_bytes(raw[offset : offset + size], "little") > 65535 * divider:
             raise ValueError("采样原码超出累加范围")
         offset += size
 

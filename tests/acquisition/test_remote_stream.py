@@ -240,15 +240,18 @@ def test_internal_header_ready_and_preflight_must_agree(monkeypatch):
             receive(trial, internal=INTERNAL)
 
 
-@pytest.mark.parametrize("method", ["DPV", "DNPV", "NPV", "SWV"])
+@pytest.mark.parametrize("method", ["DPV", "DNPV", "NPV", "SWV", "DPA", "TPA", "DDPA"])
 def test_independent_pulse_words_survive_serialization(monkeypatch, method):
     from voltlab.acquisition import dummy
 
     request = dict(method=method, width=15, up=False, period_ms=200)
+    if method in dummy.amperometric.MEASURED:
+        request = dict(method=method, width=10, phase_ms=100, cycles=10, up=False)
     plan = dummy.resolve(request)
     spec = plan.channel(COEFF)
     raw = b"".join(
-        (32768 * spec.divider + 1 + j).to_bytes(width, "little") for j, width in enumerate(spec.widths)
+        (32768 * (spec.divisors[j] if spec.divisors else spec.divider) + 1 + j).to_bytes(width, "little")
+        for j, width in enumerate(spec.widths)
     )
     rows = internal_rows(monkeypatch, request, plan.interval, plan.count, raw)
     opts = dict(internal=request, dt=plan.interval, count=plan.count)

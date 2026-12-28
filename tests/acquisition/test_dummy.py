@@ -292,3 +292,52 @@ def test_pulse_each_accumulator_and_current_are_bounded(bench, k, pos):
 def test_invalid_pulse_controls(bad):
     with pytest.raises(ValueError):
         dummy.resolve(dict(dict(method="DPV", width=10, period_ms=200, up=True), **bad))
+
+
+@pytest.mark.parametrize("method,words", [("DPA", 2), ("DDPA", 4), ("TPA", 1)])
+@pytest.mark.parametrize("phase_ms", [50, 100, 200])
+@pytest.mark.parametrize("up", [True, False])
+@pytest.mark.parametrize("stop", [None, 3])
+def test_timed_amperometry_measures_independent_windows(bench, method, words, phase_ms, up, stop):
+    go, points, log = bench
+    setting = dict(method=method, width=5, phase_ms=phase_ms, cycles=10, up=up)
+    plan = dummy.resolve(setting)
+    spec = plan.channel(COEFF)
+    assert spec.kind == "t" and spec.size == 5 * words
+    assert spec.divisors == (phase_ms * 500 // 3,) * words
+    raw = b"".join((d * (32768 + 7 * j) + 1).to_bytes(5, "little") for j, d in enumerate(spec.divisors))
+    peer = Peer(plan, raw * 10)
+    go(peer, plan, stop)
+    assert not peer.steps and peer.stops == 2 and len(log["steps"]) == 35
+    assert log["steps"][21]["slot"] == {"DPA": 69, "DDPA": 70, "TPA": 71}[method]
+    assert not any(step["slot"] == 2 for step in log["steps"])
+    assert points == [raw] * (stop or 10)
+    assert log["exit_sequence"] == "sent"
+    result = dummy.Decoder(spec)(raw, 1)
+    assert len(result.components) == words and result.current == result.values[-1]
+    t = list(dummy.coordinates(plan, spec))
+    assert t[5] != dummy.single(6 * spec.interval)
+    assert t[-1] == pytest.approx(10 * plan.interval)
+    for j in range(words):
+        bad = raw[: 5 * j] + (spec.divisors[j] * 65535 + 1).to_bytes(5, "little") + raw[5 * j + 5 :]
+        with pytest.raises(ValueError, match="累加范围"):
+            ocpt_run.validate_counts(bad, spec)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(phase_ms=0),
+        dict(phase_ms=50.0),
+        dict(cycles=True),
+        dict(cycles=21),
+        dict(width=-5),
+        dict(up="positive"),
+        dict(method="IPAD"),
+        dict(segments=3),
+    ],
+)
+def test_timed_amperometry_rejects_unverified_plans(bad):
+    trial = dict(method="DPA", width=5, phase_ms=50, cycles=10, up=False)
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(trial, **bad))

@@ -10,6 +10,7 @@ import struct
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_EBP
 
 from tools.verify.acquisition.ocpt_run import ECHO, FRAME, OBJ, Host, X, Y
 from voltlab.acquisition import dummy
@@ -45,14 +46,22 @@ class InternalHost(Host):
             (0xD91544, 0xD91548),
             (0x725CE0, 0x726A56),
             (0x729D50, 0x72AC14),
-            (0x74E860, 0x74F610),
+            (0x74E640, 0x74F610),
+            (0x73A770, 0x746430),
         ):
             self.load(lo, hi)
         self.stub(0x491390, 1)  # graph drawing
+        self.em.hook_add(UC_HOOK_CODE, self.diff, begin=0x73B343, end=0x73B343)
         for addr in (0x7C9BE0, 0x7C9D00):
             self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
         for site in (0x706C87, 0x706D31, 0x706D74):
             self.em.hook_add(UC_HOOK_CODE, self.check_input, begin=site, end=site)
+
+    def diff(self, em, *_):
+        # DPA stores only the two measured currents in its output array.
+        # Capture the computed difference before that local is reused.
+        addr = em.reg_read(UC_X86_REG_EBP) - 0x24
+        self.difference.append(struct.unpack("<f", em.mem_read(addr, 4))[0])
 
     def selector(self, internal):
         # The macro condition has selected one of these two assignments.
@@ -122,6 +131,20 @@ class InternalHost(Host):
                     0x1614: p.hold_ms / 1000,
                 }
             )
+        if self.plan.method in dummy.amperometric.MEASURED:
+            p = self.plan
+            first = p.width / 1000 if p.up else -p.width / 1000
+            values = (0, first, -first, 0, -first, first) if p.method == "DDPA" else (0, first, -first)
+            self.put(OBJ + 0xFFC, 0)
+            self.floats(
+                {
+                    0x15EC: 0,
+                    0x15D8: 0,
+                    0x15F4: p.count,
+                    **{0x16F8 + 4 * j: value for j, value in enumerate(values)},
+                    **{0x1728 + 4 * j: p.hold_ms / 1000 for j in range(len(values))},
+                }
+            )
         if self.plan.method in dummy.pulses.PERIODS:
             p = self.plan
             self.floats(
@@ -165,15 +188,25 @@ class InternalHost(Host):
 
     def observe(self, em, addr, *args):
         super().observe(em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 19, 20, 22, 26, 72):
+        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 19, 20, 22, 26, 69, 70, 71, 72):
             return
         n = self.get(OBJ + 0x1B88)
         size = self.get(OBJ + 0x1B94)
         divider = int(self.f(0x1E3C))
         if self.plan.method == "DNPV":
             divider = int.from_bytes(self.records[-1][0][54:56], "little")  # 2 echo + 4 header + 24 words
-        assert 2 <= n <= 3000 and size in (4, 5) and divider > 0
         parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
+        if self.plan.method in dummy.amperometric.MEASURED:
+            assert size == 0
+            n = int(self.f(0x15F4))
+            size = 5
+            words = struct.unpack_from("<56H", self.records[-1][0], 6)
+            offsets = {"DPA": (35, 37), "DDPA": (35, 37, 41, 43), "TPA": (37,)}[self.plan.method]
+            parts = len(offsets)
+            divisors = tuple(words[j] + 65536 * words[j + 1] for j in offsets)
+            assert divisors == self.plan.divisors and len(set(divisors)) == 1
+            divider = divisors[0]
+        assert 2 <= n <= 3000 and size in (4, 5) and divider > 0
         if self.raw is None:
             self.raw = b"".join(
                 (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)
@@ -193,6 +226,7 @@ class InternalHost(Host):
         self.partial, self.payload = partial, False
         self.plan, self.check, self.internal = plan, check, int(internal)
         self.start_V = None
+        self.difference = []
         self.init(
             plan.interval, plan.count * plan.interval, NUMBER[plan.method], raw=raw, zero=zero, gain=gain
         )
@@ -244,7 +278,17 @@ class InternalHost(Host):
         for i, (x, y) in enumerate(zip(self.series(X, count), self.series(Y, count), strict=True)):
             p = decode(self.raw[i * spec.size : (i + 1) * spec.size], i)
             time = next(axis)
-            assert time == x and p.value == y, (i, x, time, y, p.value)
+            assert time == x, (i, x, time)
+            if plan.method in dummy.amperometric.MEASURED:
+                parts = len(spec.widths)
+                for j, val in enumerate(p.values[-parts:]):
+                    offset = self.get(OBJ + 0x1348) * j // parts if self.partial else count * j
+                    actual = self.series(Y + (offset + i) * 4, 1)[0]
+                    assert val == actual, (i, j, val, actual)
+                if plan.method == "DPA":
+                    assert p.values[0] == self.difference[i]
+                continue
+            assert p.value == y, (i, x, time, y, p.value)
             if plan.method == "SWV":
                 for j in (1, 2):
                     offset = self.get(OBJ + 0x1348) * j // 3 if self.partial else count * j
@@ -291,6 +335,18 @@ def verify(exe):
                         host.verify(plan, internal=False)
                         raw = (32767 * plan.timing.low + 1).to_bytes(4, "little") * 12
                         assert host.verify(plan, raw=raw, partial=True) == 12
+    current = dummy.amperometric
+    for method in current.MEASURED:
+        for width in current.WIDTHS:
+            for ms in current.HOLD_MS:
+                for cycles in current.REPEATS:
+                    for up in (False, True):
+                        plan = current.cycle_check(method, width, ms, cycles, up)
+                        total += host.verify(plan)
+                        count += 1
+                        host.verify(plan, internal=False)
+                        cut = host.raw[: 3 * 5 * len(plan.divisors)]
+                        assert host.verify(plan, raw=cut, partial=True) == 3
     for method, periods in dummy.pulses.PERIODS.items():
         for width in dummy.pulses.LIMITS:
             for period in periods:

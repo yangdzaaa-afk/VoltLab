@@ -22,7 +22,7 @@ def _spec(message, timing):
         raise ValueError("实验电脑返回的工作站固件不符")
     try:
         codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
-        if isinstance(timing, dummy.Internal) and timing.method in dummy.pulses.PERIODS:
+        if isinstance(timing, dummy.Internal) and timing.pulse:
             codec = Pulse
         c = codec(**message["spec"])
     except (KeyError, TypeError):

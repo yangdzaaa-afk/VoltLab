@@ -22,13 +22,14 @@ def main(argv=None):
     )
     group.add_argument(
         "--internal",
-        choices=("i-t", *dummy.SWEEPS, *dummy.STEPS, *dummy.pulses.PERIODS),
+        choices=("i-t", *dummy.SWEEPS, *dummy.STEPS, *dummy.pulses.PERIODS, *dummy.amperometric.MEASURED),
         help="Internal resistor check only. Disconnect external leads.",
     )
     parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
     parser.add_argument("--width", type=int)
     parser.add_argument("--hold-ms", type=int, choices=dummy.HOLD_MS)
     parser.add_argument("--period-ms", type=int)
+    parser.add_argument("--phase-ms", type=int, choices=dummy.amperometric.HOLD_MS)
     parser.add_argument("--segments", type=int, choices=(1, 2))
     parser.add_argument("--rate", type=int, choices=dummy.RATES)
     parser.add_argument("--direction", choices=("up", "down"))
@@ -65,13 +66,26 @@ def main(argv=None):
     waveform = (args.width, args.rate, args.direction, args.segments, args.hold_ms)
     if (args.internal == "i-t") != (args.millivolts is not None):
         parser.error("Use --millivolts only with --internal i-t.")
+    if (args.internal in dummy.amperometric.MEASURED) != (args.phase_ms is not None):
+        parser.error("Use --phase-ms only for DPA, DDPA or TPA.")
     if (args.internal in dummy.pulses.PERIODS) != (args.period_ms is not None):
         parser.error("Use --period-ms only with a pulse method.")
-    if args.internal in (*dummy.SWEEPS, *dummy.STEPS, *dummy.pulses.PERIODS):
+    if args.internal in (
+        *dummy.SWEEPS,
+        *dummy.STEPS,
+        *dummy.pulses.PERIODS,
+        *dummy.amperometric.MEASURED,
+    ):
         if args.width is None or args.direction is None:
             parser.error("Specify --width and --direction.")
         internal = dict(method=args.internal, width=args.width, up=args.direction == "up")
-        if args.internal in dummy.pulses.PERIODS:
+        if args.internal in dummy.amperometric.MEASURED:
+            if args.points is None or any(
+                x is not None for x in (args.rate, args.hold_ms, args.segments)
+            ):
+                parser.error("Timed pulses require --points and --phase-ms without sweep settings.")
+            internal.update(phase_ms=args.phase_ms, cycles=args.points)
+        elif args.internal in dummy.pulses.PERIODS:
             if any(x is not None for x in (args.rate, args.hold_ms, args.segments)):
                 parser.error("Unexpected pulse parameters.")
             internal.update(period_ms=args.period_ms)

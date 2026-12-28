@@ -34,6 +34,11 @@ class Internal:
     hold_ms: int = 0
     segments: int = 0
     period_ms: int = 0
+    divisors: tuple = ()
+
+    @property
+    def pulse(self):
+        return self.method in PERIODS or bool(self.divisors)
 
     def __post_init__(self):
         if self.range_code != RANGE or self.sensitivity != SENSITIVITY:
@@ -43,7 +48,7 @@ class Internal:
 
     def channel(self, coeff):
         t = self.timing
-        if self.method in PERIODS:
+        if self.pulse:
             return Pulse(
                 method=self.method,
                 mode=t.mode,
@@ -56,6 +61,7 @@ class Internal:
                 positive="anodic",
                 sensitivity=self.sensitivity,
                 divider=t.low,
+                divisors=self.divisors,
                 pulse=single(0.005) if self.method == "DPV" else None,
             )
         if self.method == "CC":

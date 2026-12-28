@@ -262,7 +262,9 @@ class Station:
                         "up" if trial.up else "down",
                     ]
                 )
-                if trial.method in dummy.pulses.PERIODS:
+                if trial.method in dummy.amperometric.MEASURED:
+                    selection.extend(["--phase-ms", str(trial.hold_ms)])
+                elif trial.method in dummy.pulses.PERIODS:
                     selection.extend(["--period-ms", str(trial.period_ms)])
                 elif trial.method in dummy.STEPS:
                     selection.extend(["--hold-ms", str(trial.hold_ms), "--segments", str(trial.segments)])

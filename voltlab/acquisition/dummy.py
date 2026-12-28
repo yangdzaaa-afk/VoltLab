@@ -8,7 +8,7 @@ automatic retry. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import pulses
+from .checks import amperometric, pulses
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -210,6 +210,8 @@ def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
+    elif plan.method in amperometric.MEASURED:
+        yield from amperometric.coordinates(plan)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
     elif plan.method in STEPS:
@@ -317,6 +319,8 @@ def resolve(settings, interval=None, points=None):
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
         p = step_check(**settings)
+    elif set(settings) == {"method", "width", "phase_ms", "cycles", "up"}:
+        p = amperometric.cycle_check(**settings)
     elif set(settings) == {"method", "width", "period_ms", "up"}:
         p = pulses.pulse_check(**settings)
     else:
