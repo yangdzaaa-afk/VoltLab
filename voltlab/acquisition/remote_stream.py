@@ -24,17 +24,17 @@ def _spec(message, timing):
         codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
         if isinstance(timing, dummy.Internal) and timing.pulse:
             codec = Pulse
-        if isinstance(timing, dummy.spectral.Check):
+        if isinstance(timing, dummy.frequency.Sweep):
+            codec = dummy.frequency.Input
+        elif isinstance(timing, dummy.spectral.Check):
             codec = dummy.spectral.Input
         c = codec(**message["spec"])
     except (KeyError, TypeError):
         raise ValueError("未收到完整的通道设置") from None
     if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):
         raise ValueError("实验电脑的 ADC 标定异常")
-    if isinstance(timing, dummy.spectral.Check):
-        if c != timing.channel(
-            dict(zero=c.adc_zero, gain=c.adc_gain), dict(zero=c.second_zero, gain=c.second_gain)
-        ):
+    if isinstance(timing, dummy.IMPEDANCE_CHECKS):
+        if c != timing.channel(*c.coefficients()):
             raise ValueError("实验电脑的双路采样窗与本机计划不符")
         return c
     if isinstance(timing, dummy.Internal):
@@ -108,7 +108,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     inbox = Queue(maxsize=points + 5)
     line_limit = (
-        2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.spectral.Check) else 8192
+        2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.IMPEDANCE_CHECKS) else 8192
     )
     reader = Thread(target=_pump, args=(process.stdout, inbox, points, line_limit), daemon=True)
     reader.start()
@@ -167,11 +167,11 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     if observed != dummy.alternating.verification(physical, ratio):
                         raise ValueError("实验电脑的直流电位字与实读参考系数不一致")
                     trace["dac"] = observed
-                if isinstance(timing, dummy.spectral.Check):
+                if isinstance(timing, dummy.IMPEDANCE_CHECKS):
                     observed = m.get("dac")
                     ratio = observed.get("ratio") if isinstance(observed, dict) else None
                     if observed != timing.verification(ratio):
-                        raise ValueError("阻抗直流设置与实读系数不一致")
+                        raise ValueError("阻抗电位或时钟设置与实读系数、采集计划不一致")
                     trace["dac"] = observed
                 trace["firmware"] = m["firmware"]
                 stage = "recording"
@@ -193,8 +193,8 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 ):
                     raise ValueError("实验电脑采样点的点号、时间或原码长度异常")
                 data = bytes.fromhex(raw)
-                if isinstance(spec, dummy.spectral.Input):
-                    spec.validate(data)
+                if isinstance(spec, dummy.spectral.WindowInput):
+                    spec.validate(data, index + 1)
                 else:
                     validate_counts(data, spec)
                 received(data, t)

@@ -251,7 +251,9 @@ class Station:
         else:
             trial = dummy.resolve(internal, interval, points)
             selection = ["--internal", trial.method]
-            if isinstance(trial, dummy.spectral.Check):
+            if isinstance(trial, dummy.frequency.Sweep):
+                selection.extend(["--band", str(trial.low), str(trial.high), str(trial.density)])
+            elif isinstance(trial, dummy.spectral.Check):
                 selection.extend(["--frequency", str(trial.frequency)])
                 if trial.method == "IMPE":
                     selection.extend(

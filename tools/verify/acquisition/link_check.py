@@ -30,6 +30,7 @@ def main(argv=None):
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
             *dummy.spectral.METHODS,
+            "IMP",
         ),
         help="Internal resistor check only. Disconnect external leads.",
     )
@@ -40,6 +41,7 @@ def main(argv=None):
     parser.add_argument(
         "--frequency", type=int, choices=(*dummy.alternating.AVERAGES, *dummy.spectral.CLOCKS)
     )
+    parser.add_argument("--band", type=int, nargs=3, metavar=("LOW_HZ", "HIGH_HZ", "PER_DECADE"))
     parser.add_argument("--step-mv", type=int, choices=dummy.spectral.STEPS)
     parser.add_argument("--phase-ms", type=int, choices=dummy.amperometric.HOLD_MS)
     parser.add_argument("--segments", type=int, choices=(1, 2))
@@ -88,7 +90,19 @@ def main(argv=None):
         parser.error("Only IMPE requires --step-mv.")
     if (args.internal in dummy.pulses.PERIODS) != (args.period_ms is not None):
         parser.error("Use --period-ms only with a pulse method.")
-    if args.internal in dummy.spectral.METHODS:
+    if (args.internal == "IMP") != (args.band is not None):
+        parser.error("Only IMP requires --band LOW_HZ HIGH_HZ PER_DECADE.")
+    if args.internal == "IMP":
+        if any(x is not None for x in waveform):
+            parser.error("Unexpected impedance sweep settings.")
+        low, high, density = args.band
+        internal = dict(method="IMP", low=low, high=high, density=density)
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal in dummy.spectral.METHODS:
         if any(x is not None for x in (args.width, args.rate, args.hold_ms, args.segments)):
             parser.error("Unexpected impedance settings.")
         internal = dict(method=args.internal, frequency=args.frequency)

@@ -1,0 +1,173 @@
+"""Fixed-range frequency sweeps, including the analog crossover."""
+
+from dataclasses import asdict
+
+import numpy as np
+import pytest
+
+from tools.verify.acquisition.link_check import main
+from tools.verify.acquisition.replies import Replies
+from voltlab import __version__
+from voltlab.acquisition import chi660, dummy
+from voltlab.acquisition.checks import frequency as fr
+from voltlab.acquisition.checks import spectral as sp
+from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.fft_adc import target
+
+from .test_remote_stream import PORT, receive
+from .test_spectral import FW, RATIO
+
+CAL = [
+    dict(
+        channel=i // 2 + 1,
+        span=(2.5 if i % 2 else 10.0),
+        zero=single(0.002 + 0.001 * i),
+        gain=single(0.988 + 0.005 * i),
+    )
+    for i in range(4)
+]
+TEST = (32768 * 50000).to_bytes(4, "little")
+
+
+def settings(band):
+    return dict(method="IMP", low=band[0], high=band[1], density=band[2])
+
+
+def waveform(spec, i, angle=0.01):
+    window = spec.window(i)
+    f, dt, div, s, a = window.settings[i - 1]
+    c = target("IMP", sp.N, f, dt)[0]
+    phase = 2 * np.pi * c * np.arange(sp.N) / sp.N
+
+    def block(x, z, g):
+        v = (x * g + z) * 32768 / window.full_scale
+        counts = np.rint((32768 + v) * div).astype("<u4")
+        return counts.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+
+    return block(-0.005 / 1000 / s * np.sin(phase - angle), window.adc_zero, window.adc_gain) + block(
+        0.005 * a * np.sin(phase), window.second_zero, window.second_gain
+    )
+
+
+def simulate(monkeypatch, p, trace, received, stop=None, fail=None):
+    monkeypatch.setattr(chi660, "sleep", lambda _: None)
+    spec = p.from_adc(CAL)
+    tx = [(k, TEST if k == dummy.CHECK else b"") for k, _ in p.setup(RATIO)]
+    for i, x in enumerate(p.positions()):
+        if stop and i >= stop:
+            break
+        raw = waveform(spec, i + 1)
+        if fail == "short":
+            raw = raw[:-2]
+        elif fail == "invalid":
+            raw = b"\xff" * 3 + raw[3:]
+        elif fail == "current":
+            raw = b"\x00" * 3 + raw[3:]
+        for cmd, _ in p.steps(i, x, RATIO):
+            tx.append((cmd, raw if cmd[:2] == b"c\0" else b""))
+        if fail:
+            break
+    tx.extend((k, b"") for k, _ in p.finish())
+    peer = Replies([(b"\x55\xaa" + cmd, reply) for cmd, reply in tx])
+    sp.execute(
+        chi660.Link(peer, trace),
+        p,
+        RATIO,
+        CAL,
+        lambda s: None,
+        lambda raw, t: received.append(raw),
+        lambda: len(received) == stop,
+        preflight=dummy.preflight,
+        check=dummy.CHECK,
+    )
+    assert not peer.steps
+
+
+@pytest.mark.parametrize("band", fr.BANDS)
+@pytest.mark.parametrize("stop", [None, 2])
+def test_numeric_sweep(monkeypatch, band, stop):
+    p = dummy.resolve(settings(band))
+    trace, pts = {}, []
+    simulate(monkeypatch, p, trace, pts, stop)
+    assert trace["exit_sequence"] == "sent" and not any(row["slot"] == 2 for row in trace["steps"])
+    assert len(pts) == (stop or p.count)
+    assert sum(row["slot"] == 99 for row in trace["steps"]) == len(pts)
+    assert trace["series"]["state"] == ("cancelled" if stop else "complete")
+    assert trace["dac"] == p.verification(RATIO)
+    spec = fr.Input(**trace["series"]["spec"])
+    assert spec == p.from_adc(CAL)
+    assert np.all(np.diff(list(p.positions())) < 0)
+    for i, raw in enumerate(pts, 1):
+        pkt, pilot = spec.sample(raw, i)
+        assert not pilot and pkt.auxiliary[0] == p.tones[i - 1].frequency
+        assert spec.window(i).full_scale == (2.5 if pkt.auxiliary[0] > 10000 else 10)
+        assert pkt.values == pytest.approx((1000 * np.cos(0.01), 1000 * np.sin(0.01)), abs=0.01)
+
+
+@pytest.mark.parametrize("fault", ["invalid", "short", "current"])
+def test_no_retry(monkeypatch, fault):
+    trace, pts = {}, []
+    with pytest.raises((ValueError, OSError)):
+        simulate(monkeypatch, fr.Sweep(*fr.BANDS[-1]), trace, pts, fail=fault)
+    assert not pts and trace["series"]["state"] == "interrupted"
+    assert trace["exit_sequence"] == ("pending" if fault == "short" else "sent")
+    assert sum(s["slot"] == 99 for s in trace["steps"]) == 1
+
+
+def test_remote_crossing():
+    req = settings(fr.BANDS[3])
+    p = dummy.resolve(req)
+    spec = p.from_adc(CAL)
+    assert [spec.calibration(i)[0] for i in (1, 2, 3)] == [2.5, 2.5, 10]
+    assert [t.frequency for t in p.tones] == [12597.6279296875, 10009.6689453125, 7944.181640625]
+    check = dummy.preflight(TEST, CAL[0], 0)
+    args = dict(internal=req, dt=p.interval, count=p.count)
+    rows = [
+        dict(event="hello", version=__version__, port=PORT, interval=1.0, points=p.count, internal=req),
+        dict(event="ready", firmware=FW, spec=asdict(spec), dac=p.verification(RATIO)),
+        *(
+            dict(event="point", raw=waveform(spec, i + 1).hex(), index=i, elapsed=(i + 1) * 2.2)
+            for i in range(p.count)
+        ),
+        dict(
+            event="done",
+            state="complete",
+            exit_sequence="sent",
+            count=p.count,
+            closed=True,
+            connection_check=check,
+        ),
+    ]
+    t, pts, specs, _ = receive(rows, **args)
+    assert t["closed"] and len(pts) == 3 and specs == [spec]
+    rows[1]["dac"]["clocks"][0][1] += 1
+    with pytest.raises(ValueError, match="时钟"):
+        receive(rows, **args)
+    rows[1]["dac"] = p.verification(RATIO)
+    rows[1]["spec"]["narrow_i_gain"] = 0.83
+    with pytest.raises(ValueError):
+        receive(rows, **args)
+
+
+def test_reject_extra_parameters(monkeypatch):
+    p = fr.Sweep(*fr.BANDS[0])
+    with pytest.raises(ValueError):
+        p.from_adc(CAL[::-1])
+    args = settings(fr.BANDS[0])
+    for bad in [
+        dict(low=100),
+        dict(density=10.0),
+        dict(high=999999),
+        dict(direction="down"),
+        dict(amplitude=10),
+    ]:
+        with pytest.raises(ValueError):
+            dummy.resolve(dict(args, **bad))
+    monkeypatch.setattr(dummy, "acquire", lambda *args, **kw: pytest.fail("no device access"))
+    for extra in [
+        [],
+        ["--band", "2000", "80000", "5"],
+        ["--band", "2000", "5000", "10", "--direction", "up"],
+    ]:
+        with pytest.raises(SystemExit):
+            main(["--internal", "IMP", "--port", PORT, "--baud", "115200", "--isolated", *extra])

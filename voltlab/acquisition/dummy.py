@@ -8,7 +8,7 @@ automatic retry. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import alternating, amperometric, pulses, spectral
+from .checks import alternating, amperometric, frequency, pulses, spectral
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -19,6 +19,7 @@ from .ocpt import Timing, _clock
 from .ocpt_run import _packet
 from .spot import reading
 
+IMPEDANCE_CHECKS = (spectral.Check, frequency.Sweep)
 CURRENT_LIMIT = 1e-4
 LEVELS = (-10, -5, 0, 5, 10)
 STEPS = ("CA", "CC")
@@ -329,7 +330,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") in spectral.METHODS and "frequency" in settings:
+    if settings.get("method") == "IMP":
+        p = frequency.resolve(settings)
+    elif settings.get("method") in spectral.METHODS and "frequency" in settings:
         p = spectral.resolve(settings)
     elif set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
@@ -360,7 +363,7 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
         trace["ratio"] = ratio
         if link.profile() != 0:
             raise ValueError("当前硬件配置与内置电阻检查不匹配")
-        if isinstance(plan, spectral.Check):
+        if isinstance(plan, IMPEDANCE_CHECKS):
             return spectral.execute(
                 link, plan, ratio, rows, ready, received, cancel, preflight=preflight, check=CHECK
             )

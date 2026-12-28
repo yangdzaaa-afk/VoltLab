@@ -77,6 +77,9 @@ class Check:
     def mv(self):
         return (-10 if self.up else 10) if self.method == "IMPE" else 0
 
+    def from_adc(self, rows):
+        return self.channel(rows[0], rows[2])
+
     def channel(self, current, voltage):
         return Input(
             self.method,
@@ -162,8 +165,64 @@ def resolve(settings):
     raise ValueError("请核对内置电阻阻抗检查的步长、方向或点数")
 
 
+class WindowInput:
+    full_scale = 10.0
+    second_scale = 10.0
+    interval = 1.0
+    mode = "fft24"
+    divider = DIVISOR
+    sensitivity = SENSITIVITY
+
+    def coefficients(self):
+        return (
+            dict(zero=self.adc_zero, gain=self.adc_gain),
+            dict(zero=self.second_zero, gain=self.second_gain),
+        )
+
+    def calibration(self, index):
+        return (10.0, self.adc_zero, self.adc_gain, self.second_zero, self.second_gain)
+
+    def check_calibration(self):
+        for row in self.coefficients():
+            z, g = row["zero"], row["gain"]
+            if (
+                type(z) not in (int, float)
+                or type(g) not in (int, float)
+                or not (abs(z) < single(0.12) and single(0.95) < g < single(1.05))
+            ):
+                raise ValueError("阻抗检查必须提供两路有效 ADC 标定")
+
+    def validate(self, raw, index=1):
+        if type(index) is not int or not 1 <= index <= self.length:
+            raise ValueError("阻抗采样点号异常")
+        if len(raw) != self.size:
+            raise ValueError("阻抗双通道采样窗长度不符")
+        pilot = self.pilot(raw[:PILOT_SIZE]) if self.has_pilot else ()
+        data = raw[-WINDOW_SIZE:]
+        span, z1, g1, z2, g2 = self.calibration(index)
+        for offset, z, g, limit in (
+            (0, z1, g1, LIMIT / self.sensitivity),
+            (3 * N, z2, g2, span * 0.98),
+        ):
+            counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * N, 3)]
+            if max(counts) > DIVISOR * 65535:
+                raise ValueError("阻抗原码超出累加范围")
+            for count in (min(counts), max(counts)):
+                v = single(single((single(count / DIVISOR) - 32768) * span / 32768 - z) / g)
+                if abs(v) >= limit:
+                    raise IOError("阻抗检查输入超出预期，已中止")
+        return pilot
+
+    def sample(self, raw, index):
+        pilot = self.validate(raw, index)
+        point = self.window(index).sample(raw[-WINDOW_SIZE:], index, 0.0)
+        if point.auxiliary[6] != point.auxiliary[5] or point.auxiliary[7] != point.auxiliary[5]:
+            raise IOError("电流或电压主频偏离目标频点，不能确认阻抗")
+        return point, pilot
+
+
 @dataclass(frozen=True)
-class Input:
+class Input(WindowInput):
     method: str
     length: int
     frequency: int
@@ -172,27 +231,16 @@ class Input:
     second_zero: float
     second_gain: float
     size = SAMPLE_SIZE
-    full_scale = 10.0
-    second_scale = 10.0
-    interval = 1.0
-    mode = "fft24"
-    divider = DIVISOR
-    sensitivity = SENSITIVITY
+    has_pilot = True
 
     def __post_init__(self):
         if self.method not in METHODS or type(self.frequency) is not int or self.frequency not in CLOCKS:
             raise ValueError("阻抗检查的接收设置异常")
-        for z, g in ((self.adc_zero, self.adc_gain), (self.second_zero, self.second_gain)):
-            if (
-                type(z) not in (int, float)
-                or type(g) not in (int, float)
-                or not (abs(z) < single(0.12) and single(0.95) < g < single(1.05))
-            ):
-                raise ValueError("阻抗检查必须提供两路有效 ADC 标定")
+        self.check_calibration()
         if type(self.length) is not int or self.length not in (5, 10, 11):
             raise ValueError("阻抗采样计划与窗数不符")
 
-    def window(self):
+    def window(self, index=1):
         # FFT runs on the analysis computer, not in the minimal serial helper.
         from ..decoders.fft_adc import Window
 
@@ -229,34 +277,9 @@ class Input:
             raise IOError("阻抗试读峰峰值异常，请核对双通道增益")
         return values
 
-    def validate(self, raw):
-        if len(raw) != self.size:
-            raise ValueError("阻抗双通道采样窗长度不符")
-        pilot = self.pilot(raw[:PILOT_SIZE])
-        data = raw[PILOT_SIZE:]
-        for offset, z, g, limit in (
-            (0, self.adc_zero, self.adc_gain, LIMIT / self.sensitivity),
-            (3 * N, self.second_zero, self.second_gain, 9.8),
-        ):
-            counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * N, 3)]
-            if max(counts) > DIVISOR * 65535:
-                raise ValueError("阻抗原码超出累加范围")
-            for count in (min(counts), max(counts)):
-                v = single(single((single(count / DIVISOR) - 32768) * 10 / 32768 - z) / g)
-                if abs(v) >= limit:
-                    raise IOError("阻抗检查输入超出预期，已中止")
-        return pilot
-
-    def sample(self, raw, index):
-        pilot = self.validate(raw)
-        point = self.window().sample(raw[PILOT_SIZE:], index, 0.0)
-        if point.auxiliary[6] != point.auxiliary[5] or point.auxiliary[7] != point.auxiliary[5]:
-            raise IOError("电流或电压主频偏离目标频点，不能确认阻抗")
-        return point, pilot
-
 
 def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check):
-    spec = plan.channel(rows[0], rows[2])
+    spec = plan.from_adc(rows)
     link.trace["dac"] = plan.verification(ratio)
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=True, isolated=True
@@ -288,7 +311,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     return
                 if packet[:2] != b"\x63\x00":
                     link.request(packet, wait_ms=delay)
-                elif pilot is None:
+                elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
                     series["last_pilot"] = pilot.hex()
                     spec.pilot(pilot)
@@ -297,8 +320,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     # Complete this read before another echo, even on cancel.
                     data = link.request(packet, size=WINDOW_SIZE, timeout=2.6)
                     elapsed = perf_counter() - start
-                    raw = pilot + data
-                    spec.validate(raw)
+                    raw = (pilot or b"") + data
+                    spec.validate(raw, i + 1)
                     received(raw, elapsed)
                     series["received"] = i + 1
         series["state"] = "complete"
