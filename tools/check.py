@@ -1,4 +1,5 @@
 """One offline verification command for contributors. Does not talk to an instrument."""
+
 from pathlib import Path
 import shutil
 import subprocess

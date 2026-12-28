@@ -1,4 +1,5 @@
 """Build and exercise a Windows one-file distribution. Run with python -m tools.build_windows."""
+
 import argparse
 import os
 from pathlib import Path
@@ -10,16 +11,48 @@ from voltlab import __version__
 from voltlab.desktop.assets import validate_resources
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDED = ("PyQt5", "pandas", "IPython", "pytest", "tkinter", "torch", "sympy", "jupyter",
-            "notebook", "skimage", "sklearn", "tools", "tests", "unicorn", "capstone")
+EXCLUDED = (
+    "PyQt5",
+    "pandas",
+    "IPython",
+    "pytest",
+    "tkinter",
+    "torch",
+    "sympy",
+    "jupyter",
+    "notebook",
+    "skimage",
+    "sklearn",
+    "tools",
+    "tests",
+    "unicorn",
+    "capstone",
+)
 
 
 def command(work, portable=False):
     """Bundle exactly the local assets referenced by index.html, preserving subpaths."""
     args = [
-        sys.executable, "-X", "utf8", "-m", "PyInstaller", "--noconfirm", "--log-level", "ERROR",
-        "--onefile", "--windowed", "--name", "VoltLab", "--paths", str(ROOT),
-        "--workpath", str(work / "build"), "--specpath", str(work), "--distpath", str(work / "dist"),
+        sys.executable,
+        "-X",
+        "utf8",
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--log-level",
+        "ERROR",
+        "--onefile",
+        "--windowed",
+        "--name",
+        "VoltLab",
+        "--paths",
+        str(ROOT),
+        "--workpath",
+        str(work / "build"),
+        "--specpath",
+        str(work),
+        "--distpath",
+        str(work / "dist"),
     ]
     preset = Path.home() / ".codex" / "chart-presets"
     if not portable and all((preset / n).is_file() for n in ("matplotlib_style.py", "electrodesk.json")):

@@ -1,4 +1,5 @@
 """Prevent resource omissions and accidental dependencies on developer tools."""
+
 import ast
 import os
 from pathlib import Path
@@ -47,4 +48,7 @@ def test_no_window_dependencies_below_desktop_layer():
                 imports.append(node.module or "")
                 imports.extend(f"{node.module}.{item.name}" for item in node.names)
         for dependency in imports:
-            assert (dependency + ".").startswith(("webview.", "voltlab.desktop.")) is False, (path, dependency)
+            assert (dependency + ".").startswith(("webview.", "voltlab.desktop.")) is False, (
+                path,
+                dependency,
+            )

@@ -1,4 +1,5 @@
 """Keep the repository navigation usable after moving a package or guide."""
+
 from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
@@ -36,7 +37,9 @@ def test_command_inventory_matches_chi660e_2102_message_map():
     )
     for section in page.split("\n## ")[1:]:
         overview, evidence = section.split("<details>")
-        labels = set(re.findall(r"^\| (.+?) \| (?:可用|部分|实机待验|未实现|内部消息) \|", overview, re.M))
+        labels = set(
+            re.findall(r"^\| (.+?) \| (?:可用|部分|实机待验|未实现|内部消息) \|", overview, re.M)
+        )
         assert labels and labels == set(re.findall(r"^\| (.+?) \| 0x", evidence, re.M))
 
 
@@ -53,9 +56,18 @@ def test_method_inventory_covers_editor_and_distinguishes_real_samples():
             methods.append((code, name, int(manual_page)))
             assert re.fullmatch(r"(?:[1-9]\d* 份|仅构造)", samples)
             counts[code] = int(samples.split()[0]) if samples != "仅构造" else 0
-    assert methods == [(CODES.get(k, k.upper()), name, PAGES[k])
-                       for group in GROUPS.values() for k, name, *_ in group]
+    assert methods == [
+        (CODES.get(k, k.upper()), name, PAGES[k]) for group in GROUPS.values() for k, name, *_ in group
+    ]
     assert len(counts) == 31 and sum(counts.values()) == 33
     assert {code for code, n in counts.items() if n == 0} == {
-        "HMV", "PSA", "TPA", "CPCR", "STEP", "ISTEP", "IPAD", "ECN", "FTACV"
+        "HMV",
+        "PSA",
+        "TPA",
+        "CPCR",
+        "STEP",
+        "ISTEP",
+        "IPAD",
+        "ECN",
+        "FTACV",
     }

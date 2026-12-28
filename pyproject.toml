@@ -28,3 +28,7 @@ voltlab = ["ui/index.html", "ui/styles/*.css", "ui/scripts/*.js", "ui/scripts/*/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 106
+target-version = "py311"
