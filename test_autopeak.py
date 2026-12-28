@@ -94,3 +94,60 @@ def test_original_text_example_if_available():
     # Text printed by CHI File Conversion for the original cv1 example.
     assert [(f"{m['Ep / V']:.3f}",f"{m['ip / A']*1e6:.3f}",f"{m['电量 / C']*1e6:.3f}")
             for _,m in rows.metrics]==[('0.191','6.274','2.035'),('0.257','-5.910','-1.984')]
+
+
+def test_sigmoid_midpoint_is_not_an_area():
+    x=np.arange(.6,0,-.002)
+    y=1e-5*(.22-.1*x+1/(1+np.exp((x-.32)/.028)))
+    n=TraceName('wave.bin')
+    n.technique='NPV'
+    raw=[(n,('E',x,y,None))]
+    o=dict(mode='autopeak',basis='raw',ref=dict(kind='total',offset=.61),area='.2')
+    result=prepare(raw,o)
+    m=result[1].metrics[0][1]
+    assert m['Ew / V']==pytest.approx(.93)
+    assert m['原始 Ew / V']==pytest.approx(.32)
+    assert m['iw / A']==pytest.approx(9.9696872e-6)
+    assert m['净波高 / mA cm⁻²']==pytest.approx(5000*m['iw / A'])
+    assert m['前基线电流 / A']==pytest.approx(1.89370655e-6)
+    assert '电量 / C' not in m and 'ip / A' not in m
+    json.dumps(frame(result,o),allow_nan=False)
+    w=load_workbook(io.BytesIO(book(result,raw,o)))
+    table=list(w['自动寻峰'].values)
+    assert table[1][table[0].index('iw / A')]==pytest.approx(m['iw / A'])
+
+
+@pytest.mark.parametrize('sign',[1,-1])
+def test_time_peak_and_signed_area(sign):
+    from autopeak import detect_time
+    x=np.arange(0,20,.05)
+    y=1e-6*sign*(.1+.015*x+np.exp(-((x-6)/.8)**2))
+    raw=[('time',('t',x,y,None))]
+    direction='up' if sign>0 else 'down'
+    opts=dict(mode='autopeak',timeSign=direction)
+    plot=prepare(raw,opts)
+    m=plot[1].metrics[0][1]
+    assert m['tp / s']==pytest.approx(6.)
+    assert m['半高宽 / s']==pytest.approx(1.3)
+    assert m['ip / A']==pytest.approx(sign*9.98362566e-7)
+    assert m['电量 / C']==pytest.approx(sign*1.41095404e-6)
+    json.dumps(frame(plot,opts),allow_nan=False)
+    assert not detect_time(x,y,threshold=2e-6,polarity=direction)
+    assert not detect_time(x,y,maximum=.5,polarity=direction)
+    with pytest.raises(ValueError):
+        detect_time(x*x,y,polarity=direction)
+    with pytest.raises(ValueError):
+        detect_time(x,y,minimum=11)
+    with pytest.raises(ValueError):
+        detect_time(x,y,threshold=-1)
+
+
+def test_time_dpa_asymmetry_if_available():
+    from autopeak import detect_time
+    path=Path.home()/'Desktop/chi660/chi660e/dpa1.bin'
+    if not path.exists():
+        pytest.skip('Local manufacturer example is optional')
+    _,(_,x,y,_)=bundle(path)[1]
+    p,=detect_time(x,y,.5,10,0,'down')
+    assert (p.left,p.apex,p.right)==(1,20,82)
+    assert p.area==pytest.approx(-7.3043834e-6)

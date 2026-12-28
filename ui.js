@@ -247,7 +247,7 @@ function updateSelection(){
  const techniques=ids.map(i=>files[i][4]).filter(Boolean)
  const cycle=kind==='E'&&techniques.every(k=>k==='CV')
  const allowed=kind==='Z'?['raw','bode','phase','eis']:['raw']
- if(kind==='E'&&!techniques.includes('SSF'))allowed.push('autopeak')
+ if((kind==='E'&&!techniques.includes('SSF'))||kind==='t')allowed.push('autopeak')
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
  if(['E','t','V','C','Q','ZT'].includes(kind))allowed.push('window')
@@ -255,7 +255,8 @@ function updateSelection(){
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
  const automatic=$('mode').value==='autopeak'
- $('autoOptions').hidden=!automatic
+ $('autoOptions').hidden=!automatic||kind!=='E'
+ $('timeOptions').hidden=!automatic||kind!=='t'
  options.r.parentElement.parentElement.hidden=kind!=='E'||automatic
  const measuring=$('mode').value==='window'
  $('peakOptions').hidden=!measuring||kind!=='E'
@@ -265,7 +266,7 @@ function updateSelection(){
  $('figure').classList.toggle('measuring',measuring)
  $('relationship').parentElement.hidden=ids.length<3||!ids.every(i=>files[i][3]&&['CV','LSV'].includes(files[i][4]))
  if($('relationship').parentElement.hidden)$('relationship').value='curve'
- options.cycle.parentElement.hidden=!cycle||measuring
+ options.cycle.parentElement.hidden=!cycle||measuring||automatic
  if(!cycle)options.cycle.value=''
  options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||$('mode').value!=='raw'
  if(options.scan.parentElement.hidden)options.scan.value=''

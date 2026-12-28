@@ -189,11 +189,47 @@ def regression(rows,kind,unit,notes):
     return (xlabel,ylabel),result,notes
 
 
+def time_automatic(items,o):
+    from autopeak import detect_time
+    lo,hi=number(o,'minDuration',.1),number(o,'maxDuration',10)
+    cut=number(o,'minCurrent')*1e-6
+    polarity=o.get('timeSign','up')
+    labels,lines,_=scale_current(process(items,dict(o,mode='raw',scan='')),o.setdefault('paper',{}))
+    rows=MeasuredRows(lines)
+    rows.peaks=[]
+    notes=[]
+    unit=labels[1].split('(')[-1].rstrip(')')
+    gain=unit_factor(unit,number(o,'area'))
+    for index,((name,(_,x,y,_)),(_,shown,ordinate,_)) in enumerate(zip(items,lines),1):
+        found=[]
+        for p in detect_time(x,y,lo,hi,cut,polarity):
+            left,right,j=p.left,p.right,p.apex
+            vx=shown[left:right+1]
+            base=np.interp(vx,x[[left,right]],y[[left,right]])/gain
+            found.append((vx,ordinate[left:right+1],base,j-left,1 if p.current>0 else -1))
+            stats={'曲线':index,'峰序号':len(found),'方向':'向上' if p.current>0 else '向下','峰形':'计时峰',
+                   '最小峰宽 / s':lo,'最大峰宽 / s':hi,'阈值 / A':cut,
+                   '起点序号':left+1,'峰点序号':j+1,'终点序号':right+1,
+                   'tp / s':x[j],'半高时间 / s':x[p.half],'半高宽 / s':x[p.trailing]-x[p.half],
+                   '原始峰点电流 / A':y[j],'基线电流 / A':y[j]-p.current,
+                   'ip / A':p.current,'净峰高 / '+unit:p.current/gain,
+                   '峰面积类型':'Ap','电量 / C':p.area}
+            rows.metrics.append((str(name),stats))
+            notes.append(f'{index:02}  {name}  ·  第 {len(found)} 峰 · tp {x[j]:.6g} s · '
+                         f'ip {p.current:.6g} A · Ap {charge_text(p.area)}')
+        rows.peaks.append(found)
+        if not found:
+            notes.append(f'{index:02}  {name}  ·  未检出符合条件的峰')
+    return labels,rows,notes
+
+
 def automatic(items,o):
     """Find peaks on unshifted, unscaled data; annotate the displayed axes."""
     from autopeak import detect
+    if all(d[0]=='t' for _,d in items):
+        return time_automatic(items,o)
     if any(d[0]!='E' for _,d in items):
-        raise ValueError('自动寻峰只适用于电位扫描')
+        raise ValueError('自动寻峰适用于电位扫描或计时电流')
     if number(o,'r') or o.get('cycle'):
         raise ValueError('自动寻峰使用原始分段，请清空 iR 和圈号')
     span=number(o,'searchWidth',.5)
@@ -209,7 +245,7 @@ def automatic(items,o):
         technique=getattr(name,'technique',None)
         shape=o.get('peakShape','method')
         if shape=='method':
-            shape='gaussian' if technique in ('DPV','DNPV','SWV','ACV','SHACV') else 'diffusion'
+            shape='sigmoid' if technique=='NPV' else 'gaussian' if technique in ('DPV','DNPV','SWV','ACV','SHACV') else 'diffusion'
         diffusive=shape=='diffusion'
         label='扩散峰' if diffusive else '高斯峰'
         rate=getattr(name,'scan',None) if technique in ('CV','LSV','TAFEL') else None
@@ -225,7 +261,23 @@ def automatic(items,o):
             direction='降电位' if sx[0]>sx[-1] else '升电位'
             for p in detect(sx,sy,span,shape,polarity):
                 left,right=sl.start+p.left,sl.start+p.right
-                j,h=sl.start+p.apex,sl.start+p.half
+                j=sl.start+p.apex
+                if shape=='sigmoid':
+                    xx,vx=x[left:right+1],shown[left:right+1]
+                    q=sl.start+p.quarter
+                    first=(y[left]+(p.base_end-y[left])*(xx-xx[0])/(xx[-1]-xx[0]))/gain
+                    second=(y[right]-(y[right]-p.upper_start)*(xx[-1]-xx)/(xx[-1]-xx[0]))/gain
+                    found.append((vx,ordinate[left:right+1],first,j-left,None,second))
+                    stats={'曲线':index,'扫描段':segment,'方向':direction,'峰形':'S 形波',
+                           '搜索宽度 / V':span,'波位序号':j+1,'起点序号':left+1,'搜索终点序号':right+1,
+                           '原始 Ew / V':x[j],'Ew / V':shown[j],'四分之一波参考位置 / V':shown[q],
+                           '原始波位电流 / A':y[j],'前基线电流 / A':p.base,'后基线电流 / A':p.base+p.current,
+                           'iw / A':p.current,'净波高 / '+unit:p.current/gain}
+                    rows.metrics.append((str(name),stats))
+                    notes.append(f'{index:02}  {name}  ·  第 {segment} 段 {direction} · S 形波 · '
+                                 f'Ew {shown[j]:.6g} V · iw {p.current:.6g} A')
+                    continue
+                h=sl.start+p.half
                 last=j if diffusive else right
                 vx=shown[left:last+1]
                 base=(y[left]+(p.base_end-y[left])*(x[left:last+1]-x[left])/(x[right]-x[left]))/gain

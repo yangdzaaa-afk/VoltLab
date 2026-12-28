@@ -63,9 +63,15 @@
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
 <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
 <section id="autoOptions" hidden>
-<label>峰形<select name="peakShape"><option value="method">按方法选择</option><option value="diffusion">扩散峰 · 峰前切线</option><option value="gaussian">高斯峰 · 两侧连线</option></select></label>
+<label>峰形<select name="peakShape"><option value="method">按方法选择</option><option value="diffusion">扩散峰 · 峰前切线</option><option value="gaussian">高斯峰 · 两侧连线</option><option value="sigmoid">S 形波 · 双切线</option></select></label>
 <div class="pair"><label>搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal"></label>
 <label>峰方向<select name="peakSign"><option value="scan">随扫描方向</option><option value="up">向上</option><option value="down">向下</option></select></label></div>
+</section>
+<section id="timeOptions" hidden>
+<div class="pair"><label>最小峰宽 / s<input name="minDuration" value="0.1" inputmode="decimal"></label>
+<label>最大峰宽 / s<input name="maxDuration" value="10" inputmode="decimal"></label></div>
+<div class="pair"><label>电流阈值 / µA<input name="minCurrent" value="0" inputmode="decimal"></label>
+<label>峰方向<select name="timeSign"><option value="up">向上</option><option value="down">向下</option></select></label></div>
 </section>
 <section id="peakOptions" hidden>
 <div class="pair"><label>扫描段<input type="number" name="segment" id="segment" min="1" step="1" value="1"></label>

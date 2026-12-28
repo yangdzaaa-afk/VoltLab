@@ -301,10 +301,12 @@ function setupInterval(){
 
 function autoResults(metrics,names,colors){
  const partial=playing||+$('limit').value<100
- text('plotName','自动寻峰')
- text('readout',(partial?'回放暂算 · ':'')+names.length+' 条曲线　'+metrics.length+' 个峰　·　虚线为基线，竖线为净峰高')
- text('resultTitle','峰参数')
- text('measureNote',partial?'当前段尚未结束，峰和基线会随新数据变化。':'按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。')
+ const timed=files[checked()[0]]?.[1]==='t'
+ const waves=metrics.some(m=>m['Ew / V']!=null)
+ text('plotName',waves?'波位与波高':'自动寻峰')
+ text('readout',(partial?'回放暂算 · ':'')+names.length+' 条曲线　'+metrics.length+(waves?' 处结果　·　波高取两条切线之差':' 个峰　·　虚线为基线，竖线为净峰高'))
+ text('resultTitle',waves?'自动测量':'峰参数')
+ text('measureNote',partial?'当前段尚未结束，峰和基线会随新数据变化。':timed?'按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。':waves?'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为 RHE。':'按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。')
  $('measureNote').classList.remove('pending')
  names.forEach((name,i)=>{
   const results=metrics.filter(m=>m['曲线']===i+1)
@@ -317,21 +319,32 @@ function autoResults(metrics,names,colors){
   quick.className='quickValues peakQuick'
   const fmt=n=>Number(n.toPrecision(5))
   for(const m of results){
-   const unitKey=Object.keys(m).find(k=>k.startsWith('净峰高 / '))
+   const wave=m['Ew / V']!=null
+   const unitKey=Object.keys(m).find(k=>k.startsWith(wave?'净波高 / ':'净峰高 / '))
    const unit=unitKey.split(' / ')[1]
    const height=fmt(m[unitKey])+' '+unit
-   const ep=fmt(m['Ep / V'])+' V'
+   const ep=timed?fmt(m['tp / s'])+' s':fmt(m[wave?'Ew / V':'Ep / V'])+' V'
    const heading=el('div','')
    heading.className='peakHead'
-   heading.append(el('small','第 '+m['扫描段']+' 段 · '+m['方向']),el('small',m['峰形']))
+   heading.append(el('small',(timed?'第 '+m['峰序号']+' 峰':'第 '+m['扫描段']+' 段')+' · '+m['方向']),el('small',m['峰形']))
    section.append(heading)
    const entry=(key,value)=>{
     const r=el('div','')
     r.append(el('small',key),el('strong',value));section.append(r)
    }
+   if(wave){
+    entry('波电位 Ew',ep)
+    entry(unit.includes('cm')?'净波电流密度':'波电流 iw',height)
+    if(unit.includes('cm'))entry('波电流 iw',fmt(m['iw / A']*1e6)+' µA')
+   }else{
+   if(timed){
+    entry('峰时间 tp',ep)
+    entry('半高宽',fmt(m['半高宽 / s'])+' s')
+   }else{
    entry('峰电位 Ep',ep)
    entry('半峰电位 Eh',fmt(m['Eh / V'])+' V')
    if(m['半高宽 / V']!=null)entry('半高宽',fmt(m['半高宽 / V']*1000)+' mV')
+   }
    entry(unit.includes('cm')?'净峰电流密度':'峰电流 ip',height)
    if(unit.includes('cm'))entry('峰电流 ip',fmt(m['ip / A']*1e6)+' µA')
    const q=m['电量 / C']
@@ -340,6 +353,7 @@ function autoResults(metrics,names,colors){
    else{
     const [scale,label]=[[1,'C'],[1e3,'mC'],[1e6,'µC'],[1e9,'nC'],[1e12,'pC']].find(([f])=>Math.abs(q)*f>=1||f===1e12)
     entry(kind+' 电量',fmt(q*scale)+' '+label)
+   }
    }
    const item=el('span',m['方向']+'　'+ep+'　')
    item.append(el('b',height));quick.append(item)

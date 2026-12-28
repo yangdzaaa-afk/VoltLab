@@ -142,7 +142,13 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
                 ax.plot(x,y,marker='o',color=color,linestyle='none')
                 continue
             if hasattr(rows,'peaks'):
-                for v,w,base,j,sign in rows.peaks[i]:
+                for v,w,base,j,sign,*upper in rows.peaks[i]:
+                    if upper:
+                        ax.plot(v[:j+1],base[:j+1],color=color,linestyle='--',linewidth=1.6)
+                        ax.plot(v[j:],upper[0][j:],color=color,linestyle='--',linewidth=1.6)
+                        ax.vlines(v[j],base[j],upper[0][j],color=color,linewidth=1.7)
+                        ax.plot(v[j],w[j],'o',color=color,markeredgecolor='white',zorder=5)
+                        continue
                     ax.fill_between(v,w,base,where=(w-base)*sign>=0,interpolate=True,
                                     color=color,alpha=.10)
                     ax.plot(v,base,color=color,linestyle='--',linewidth=1.6)

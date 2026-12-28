@@ -46,7 +46,7 @@ class Reference:
     def read(self,offset,fmt='f'):
         return struct.unpack('<'+fmt,self.em.mem_read(self.obj+offset,4))[0]
 
-    def run(self,x,y,shape,span,step,sign):
+    def run(self,x,y,shape,span,step,sign,maximum=10.,threshold=0.):
         if not 6<=len(x)==len(y)<=1500 or not np.isfinite([x,y]).all():
             raise ValueError('仅用于短数值测试')
         em=self.em
@@ -55,9 +55,9 @@ class Reference:
             addr=self.buffers+i*0x30000
             em.mem_write(self.obj+0xae8+i*4,struct.pack('<I',addr))
             em.mem_write(addr,bytes(0x30000))
-        for offset,v in [(0x194,span),(0x184,step),(0x17c,int(sign<0))]:
+        for offset,v in [(0x198,maximum),(0x190,threshold),(0x194,span),(0x184,step),(0x17c,int(sign<0))]:
             em.mem_write(self.obj+offset,struct.pack('<f',v))
-        for offset,v in [(0x18,1),(0x60,int(shape=='diffusion'))]:
+        for offset,v in [(0x18,1),(0x64,int(sign<0)),(0x60,{'diffusion':1,'gaussian':0,'sigmoid':2}.get(shape,0))]:
             em.mem_write(self.obj+offset,struct.pack('<I',v))
         for addr,src in [(self.buffers,x),(self.buffers+0x30000,y)]:
             em.mem_write(addr,np.asarray(src,dtype='<f4').tobytes())
@@ -65,15 +65,17 @@ class Reference:
         em.reg_write(UC_X86_REG_ECX,self.obj)
         em.reg_write(UC_X86_REG_ESP,self.stack)
         em.reg_write(UC_X86_REG_FPCW,0x37f)
-        em.emu_start(0x457600,self.done,timeout=6000000,count=15000000)
+        em.emu_start(0x458890 if shape=='time' else 0x457600,self.done,timeout=6000000,count=15000000)
         if em.reg_read(UC_X86_REG_EIP)!=self.done:
             raise RuntimeError('数值例程未正常返回')
         count=self.read(0x6c,'i')
         if not 0<=count<30:
             raise ValueError('峰数异常')
         offsets=[0x1f8,0x2e8,0x270,0x3d8]
-        if shape=='gaussian':
+        if shape in ('gaussian','time'):
             offsets.append(0x360)
+        if shape=='sigmoid':
+            offsets=[0x1f8,0x2e8,0x270,0x5b8,0x450,0x900]
         return [[self.read(t+4*i) for t in offsets] for i in range(count)]
 
 
@@ -95,6 +97,96 @@ def generated(ref):
                                 abs(ip-peak.current)>1e-11 or abs(area-peak.area)>1e-12):
                             equal=False
                     yield [step,j*.002,shape,sign,len(expected),len(actual),'通过' if equal else '差异']
+
+
+def wave_cases(ref,folder):
+    rng=np.random.default_rng(417)
+    for sample in ['npv1','lsv1','dpv1','swv1','cv1','cv2']:
+        name,(_,x,y,_)=bundle(folder/(sample+'.bin'))[0]
+        segments=2 if name.technique=='CV' else 1
+        for i,(vx,vy) in enumerate(zip(np.split(x,segments),np.split(y,segments)),1):
+            for span in (.1,.2,.3,.4,.5,.6):
+                yield sample+'-'+str(i),vx,vy,1 if vx[0]>vx[-1] else -1,span
+    for step in [.0005,.001,.002,.004,.005,.01]:
+        t=np.arange(0,.66,step)
+        for wave in (1,2):
+            for noise in (0,.0005,.002):
+                for base in (.1,-.43):
+                    curve=1/(1+np.exp((.2-t)/.017))
+                    if wave==2:
+                        curve+=.75/(1+np.exp((.48-t)/.014))
+                    y=1e-5*(base+.14*t+curve+rng.normal(0,noise,len(t)))
+                    for sign in (1,-1):
+                        yield f'{wave}级波 噪声{noise} 基值{base}',sign*(.57-t),sign*y,sign,.26
+
+
+def waves(ref,folder,dest):
+    rows=[]
+    for label,x,y,sign,span in wave_cases(ref,folder):
+        step=abs(x[1]-x[0])
+        target=[r for r in ref.run(x,y,'sigmoid',span,step,sign) if r[2]!=0]
+        actual=detect(x,y,span,'sigmoid','up' if sign>0 else 'down',step)
+        out=[[x[p.apex],x[p.quarter],p.current,p.base,x[p.left],x[p.right]] for p in actual]
+        ok=len(out)==len(target)
+        delta=[]
+        if ok and out:
+            delta=np.max(abs(np.array(target)-np.array(out)),axis=0)
+            ok=bool(np.all(delta<=[1e-7,1e-7,1e-11,1e-11,1e-7,1e-7]))
+        rows.append([label,step,sign,span,len(target),len(out),'通过' if ok else '差异',*delta])
+    with dest.with_name(dest.stem+'-S形波.csv').open('w',encoding='utf-8-sig',newline='') as f:
+        w=csv.writer(f)
+        w.writerow(['输入','步长 V','方向','宽度 V','原厂非零波数','新版波数','对照',
+                    'Ew 最大差 V','四分之一波位置最大差 V','iw 最大差 A','前基线最大差 A','前足最大差 V','后足最大差 V'])
+        w.writerows(rows)
+    bad=[r for r in rows if r[6]!='通过']
+    print('waves',len(rows),'cases with waves',sum(r[4]>0 for r in rows),'count',sum(r[4] for r in rows),'mismatch',len(bad))
+    for row in bad[:6]:
+        print(row)
+    return len(bad)
+
+
+def time_cases(folder):
+    for sample in ['it1','dpa1','ddpa1']:
+        for name,(_,x,y,_) in bundle(folder/(sample+'.bin')):
+            for sign in (1,-1):
+                for lo,hi in [(.1,4),(.5,10.),(1.,30.)]:
+                    yield str(name),x,y,sign,lo,hi,0.
+    rng=np.random.default_rng(411)
+    for step in [.02,.05,.1,.2]:
+        t=np.arange(0,24,step)
+        for noise in (0,.0005,.003):
+            for base in (0,.03,-.014):
+                curve=np.exp(-((t-5)/.7)**2)+.65*np.exp(-((t-14)/1.4)**2)
+                y=1e-5*(.1+base*t+curve+rng.normal(0,noise,len(t)))
+                for sign in (1,-1):
+                    for lo,hi,threshold in [(.1,4.,0.),(1.,8.,5e-6),(.2,12.,8e-6)]:
+                        yield f'双峰 噪声{noise} 斜率{base}',t,sign*y,sign,lo,hi,threshold
+
+
+def time_peaks(ref,folder,dest):
+    from autopeak import detect_time
+    rows=[]
+    for label,x,y,sign,lo,hi,cut in time_cases(folder):
+        step=(x[-1]-x[0])/(len(x)-1)
+        target=[r for r in ref.run(x,y,'time',lo,step,sign,hi,cut) if r[2]!=0]
+        actual=detect_time(x,y,lo,hi,cut,'up' if sign>0 else 'down')
+        out=[[x[p.apex],x[p.half],p.current,p.area,abs(x[p.trailing]-x[p.half])] for p in actual]
+        ok=len(out)==len(target)
+        delta=[]
+        if ok and out:
+            delta=np.max(abs(np.array(target)-np.array(out)),axis=0)
+            ok=bool(np.all(delta<=[1e-5,1e-5,1e-11,1e-11,1e-5]))
+        rows.append([label,step,sign,lo,hi,cut,len(target),len(out),'通过' if ok else '差异',*delta])
+    with dest.with_name(dest.stem+'-时间峰.csv').open('w',encoding='utf-8-sig',newline='') as f:
+        w=csv.writer(f)
+        w.writerow(['输入','步长 s','方向','最小宽度 s','最大宽度 s','阈值 A','原厂非零峰数','新版峰数','对照',
+                    'tp 最大差 s','半高时间最大差 s','ip 最大差 A','电量最大差 C','半高宽最大差 s'])
+        w.writerows(rows)
+    bad=[r for r in rows if r[8]!='通过']
+    print('time',len(rows),'cases with peaks',sum(r[6]>0 for r in rows),'count',sum(r[6] for r in rows),'mismatch',len(bad))
+    for row in bad[:6]:
+        print(row)
+    return len(bad)
 
 
 def check(folder,dest):
@@ -147,7 +239,7 @@ def check(folder,dest):
         w.writerows(synthetic)
     failures=sum(r[-1]!='通过' for r in synthetic)
     print('generated',len(synthetic),'peaks',sum(r[4] for r in synthetic),'mismatch',failures)
-    return len(bad)+failures
+    return len(bad)+failures+waves(ref,folder,dest)+time_peaks(ref,folder,dest)
 
 
 if __name__=='__main__':
