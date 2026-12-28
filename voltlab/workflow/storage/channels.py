@@ -51,6 +51,45 @@ def describe_items(items, *, planned=None):
     return meta
 
 
+def restore_usb_volts(name):
+    """0.23 and pre-fix 0.24 used the rounded ADC count in the voltage column."""
+    from voltlab.acquisition.decoders.adc import single, word
+
+    meta = name.metadata or {}
+    label = "ADC 校正电压 / V"
+    if meta.get("格式") != "VoltLab USB" or "ADC 电压列版本" in meta or label not in name.source:
+        return
+    width = meta.get("每点字节数")
+    if type(width) is not int or width not in (4, 5):
+        raise ValueError("旧版 USB 记录缺少采样字宽，无法确认校正电压")
+    raw = name.source.get(f"原码字节 1–{width} / LE")
+    div, z, g, scale = (meta.get(k) for k in ("累积除数", "ADC 零点 / V", "ADC 增益", "ADC 满标度 / V"))
+    if (
+        raw is None
+        or not all(type(v) in (float, int) for v in (div, z, g, scale))
+        or not 1 <= div <= 2**32
+        or not abs(z) < 0.12
+        or not 0.95 < g < 1.05
+        or scale != 10
+        or np.any(raw < 0)
+        or np.any(raw >= 2 ** (8 * width))
+        or not np.all(raw == np.floor(raw))
+    ):
+        raise ValueError("旧版 USB 记录缺少有效原码或换算参数")
+    counts = np.array([word(int(a).to_bytes(width, "little")) for a in raw])
+    if not np.array_equal(counts, name.source[label]):
+        raise ValueError("旧版 USB 辅助列和原码不一致，请核实数据")
+    volts = np.array(
+        [
+            single(single((float(c) / single(div) - 32768) * scale / 32768 - single(z)) / single(g))
+            for c in counts
+        ]
+    )
+    name.source[label] = volts
+    name.metadata = dict(meta, ADC电压说明="按旧记录的原码、累积除数、零点和增益重算，原文件未改动")
+    name.metadata["ADC 电压列版本"] = 1
+
+
 def read_channels(
     db, rows, *, complete=True, current=True, counts=None, recording=False, single_input=False
 ):
@@ -127,6 +166,7 @@ def read_channels(
         if len(arr) < n:
             name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
         name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
+        restore_usb_volts(name)
         if recording:
             name = visible_name(name, len(arr), bookmark=counts is not None)
         result.append((name, (k, arr[:, 0], arr[:, 1], arr[:, 2] if k == "Z" else None)))

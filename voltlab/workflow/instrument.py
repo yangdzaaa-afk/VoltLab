@@ -138,6 +138,7 @@ class InstrumentStream(Stream):
             {
                 "固件": self.trace["firmware"]["version"],
                 "采样模式": spec.mode,
+                "ADC 电压列版本": 1,
                 "ADC 满标度 / V": spec.full_scale,
                 "ADC 零点 / V": spec.adc_zero,
                 "ADC 增益": spec.adc_gain,
@@ -171,7 +172,7 @@ class InstrumentStream(Stream):
             p.value,
             int.from_bytes(raw, "little"),
             elapsed,
-            p.adc,
+            p.volts,
             self.charge,
             int(bool(p.overflow)),
         )

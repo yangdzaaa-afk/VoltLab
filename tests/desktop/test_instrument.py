@@ -101,6 +101,7 @@ def test_record_restore(bench, cancel):
     assert np.array_equal(name.source[ARRIVAL], 0.19 + np.arange(expected) * 0.1)
     assert np.array_equal(t, [single((i + 1) * SPEC.interval) for i in range(expected)])
     assert np.array_equal(name.source["原码字节 1–4 / LE"], (32768 + np.arange(expected)) * 40000)
+    assert np.array_equal(name.source["ADC 校正电压 / V"], -y)
     assert len(y) == expected
     mark = sessions.load(run.path, snap, cut=True)[0][0][0]
     assert mark.metadata["有效点数"] == 4 and "端口关闭" not in mark.metadata
@@ -243,6 +244,10 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t"))
     assert np.array_equal(x, list(dummy.coordinates(plan, spec)))
     assert np.array_equal(name.source[run.raw_key], (32768 + np.arange(count)) * spec.divider)
+    assert np.array_equal(
+        name.source["ADC 校正电压 / V"],
+        [spec.sample(int(c).to_bytes(spec.size, "little"), 0, 0).volts for c in name.source[run.raw_key]],
+    )
     assert len(y) == count and kind == ("t" if method == "i-t" else "E")
     opts = dict(o, area="2", shift="0.6", r="10", currentSign="cathodic")
     labels, _, _ = prepare(items, opts)
@@ -332,3 +337,33 @@ def test_pilot_usb_scan_units_only_fix_verified_match(tmp_path):
             recorder.close()
         n = sessions.load(path)[0][0][0]
         assert n.scan == (10 if enabled else 0.01)
+
+
+@pytest.mark.parametrize("width,divider", [(4, 40000), (5, 200000)])
+def test_pilot_usb_reported_volts_recovered_without_touching_raw(width, divider):
+    from voltlab.acquisition.decoders.adc import word
+    from voltlab.data import TraceName
+    from voltlab.workflow.storage.channels import restore_usb_volts
+
+    n = TraceName("pilot")
+    n.metadata = {
+        "格式": "VoltLab USB",
+        "每点字节数": width,
+        "ADC 满标度 / V": 10.0,
+        "ADC 零点 / V": 0.002,
+        "ADC 增益": 0.999,
+        "累积除数": divider,
+    }
+    codes = [(32768 + i) * divider + i + 1 for i in range(8)]
+    raw = [k.to_bytes(width, "little") for k in codes]
+    tag = f"原码字节 1–{width} / LE"
+    column = "ADC 校正电压 / V"
+    n.source = {tag: np.asarray(codes, dtype=float), column: np.zeros(len(raw))}
+    with pytest.raises(ValueError, match="辅助列"):
+        restore_usb_volts(n)
+    n.source[column] = np.array([word(a) for a in raw])
+    c = Channel("OCPT", width, 8, 10, 0.002, 0.999, 9.8, 0.1, divider=divider)
+    restore_usb_volts(n)
+    restore_usb_volts(n)
+    assert np.array_equal(n.source[tag], codes)
+    assert np.array_equal(n.source[column], [c.sample(a, i, 0).volts for i, a in enumerate(raw)])
