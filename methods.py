@@ -12,7 +12,7 @@ GROUPS={
 ('acv','交流伏安','ei ef si amp freq period qt sens auto bias'),
 ('shacv','二次谐波交流','ei ef si amp freq period qt sens auto bias'),
 ('ftacv','傅里叶交流伏安','ei ef segments amp freq total points qt sens'),
-('hmv','流体力学调制','ei ef si rpm modfreq modulation qt sens')],
+('hmv','流体力学调制','ei ef si rpm modfreq modulation cycles qt sens')],
 '计时与电解':[
 ('it','恒电位 i-t','ei duration dt charge qt sens scales aux'),
 ('ca','计时电流','ei el eh pn count pulse fast qt sens aux'),
@@ -88,6 +88,7 @@ CODES={'it':'i-t','eis':'IMP','ocp':'OCPT'}
 PAGES=dict(zip('cv lsv scv tafel ca cc dpv npv dnpv swv acv shacv ftacv it dpa ddpa tpa ipad be hmv ssf step eis impt impe cp cpcr istep psa ecn ocp'.split(),
                (53,55,57,58,59,61,63,64,65,66,67,68,69,70,71,72,74,76,78,79,80,81,82,84,85,86,88,89,90,91,92)))
 LABELS={
+    'hmv':{'cycles':'每步调制周期数'},
     'be':{'ei':'电解电位 / V','duration':'预览时段 / s','dt':'记录间隔 / s'},
     'cp':{'current':'阴极电流 / mA','dt':'记录间隔 / s'},
     'psa':{'ei':'沉积电位 / V','current':'溶出电流幅值 / mA','duration':'溶出预览 / s'},

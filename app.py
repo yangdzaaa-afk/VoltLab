@@ -20,6 +20,8 @@ from station import reference, program, validate, rebase, upgrade_plan
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+from macro_import import parse_macro
+from thresholds import check_limit,differences
 from datagrid import choose,columns,delimited,literal,page,table_of
 from measure import measure,automatic
 from processing import derive,transform,NAMES
@@ -117,6 +119,8 @@ def prepare(items,o,preview=False):
         raise ValueError('请选择曲线')
     if items[0][1][0] in ('E','V','ZE') and 'basis' in o:
         o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
+    plan=o.get('conditionsFrom')
+    events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
     if o.get('mode')=='transform':
@@ -130,6 +134,11 @@ def prepare(items,o,preview=False):
         info=getattr(name,'metadata',None) or {}
         if info.get('核验范围'):
             notes.append(str(name)+' · '+info['核验范围'])
+    for name,event,diff in events:
+        if diff:
+            notes.append(str(name)+'  ·  条件差异 · '+' · '.join(diff))
+        if event:
+            notes.append('离线试算 · '+str(name)+'  ·  '+event['text'])
     return labels,rows,notes
 
 
@@ -148,6 +157,7 @@ class Api:
         self._items=[]
         self._examples=None
         self._session=None
+        self._imported_macro=None
         self._chart=None
         self._watch=None
 
@@ -369,6 +379,22 @@ class Api:
                 self._chart=(result[1],out[-1])
                 return out
             return save_as('VoltLab.'+cmd,book(result,items,p['o']) if cmd=='xlsx' else chart(result,cmd,p['o'].get('paper')))
+        if cmd=='comparePlan':
+            return [[str(self._items[i][0]),differences(self._items[i][0],p['row'])] for i in p['ids']]
+        if cmd=='readMacro':
+            if not p.get('template'):
+                paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
+                                                           file_types=('CHI 宏 (*.mcr;*.txt)',))
+                if not paths:
+                    return
+                source=Path(paths[0])
+                if source.stat().st_size>3*1024*1024:
+                    raise ValueError('请选择 MCR 或宏文本')
+                self._imported_macro=(source.read_bytes(),source.name)
+            if self._imported_macro is None:
+                raise ValueError('请先打开宏')
+            reference(p['ref'])
+            return parse_macro(*self._imported_macro,p['ref'],p.get('area',''),p.get('template'))
         if cmd=='load':
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,file_types=('VoltLab (*.json)',))
             if paths:

@@ -46,6 +46,16 @@ def program(row,summary=False):
     if not isinstance(row.get('ref'),dict):
         raise ValueError('缺少参比条件')
     data=Profile(row,reference(row['ref']),summary).render()
+    if row.get('macro'):
+        m=row['macro']
+        data['notes'].insert(0,f"宏 {m['file']} · 第 {m['line']} 行 · 仅导入条件")
+        data['notes'].extend(m.get('notes',[]))
+        if m.get('assumed'):
+            from methods import FIELDS
+            keys='、'.join(FIELDS[k][0].split(' /')[0] for k in m['assumed'] if k in FIELDS)
+            data['warnings'].append('原宏未指定，需核对'+keys)
+        if m.get('unmapped'):
+            data['warnings'].append('未映射的命令 '+', '.join(m['unmapped']))
     if row.get('legacyFields') is not None:
         data['warnings'].insert(0,'旧版方案包含简化参数，已保留旧值供核对，请先复核补充项')
     return data
@@ -87,6 +97,8 @@ def upgrade_plan(row):
     old=row['fields']
     keys=METHODS[k][1]
     if row.get('version',0)>=2:
+        if k=='hmv' and 'cycles' not in old:
+            return dict(row,fields=dict(old,cycles='1'),legacyFields=old)
         return row
     fields={key:old.get(key,FIELDS[key][1]) for key in keys}
     if k in ('ca','cc') and 'duration' in old:

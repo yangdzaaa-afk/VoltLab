@@ -30,7 +30,7 @@ let groups,methods,defs,codes,choices,labelsByMethod,tech='cv',queue=[],edit=-1,
 const code=k=>codes[k]||k.toUpperCase()
 const ref=()=>Object.fromEntries(['kind','offset','ph','temp'].map(k=>[k,$(k).value]))
 const fields=()=>Object.fromEntries(new FormData($('form')))
-const row=()=>({version:2,...(legacyFields?{legacyFields}:{}),name:$('name').value.trim(),ref:ref(),area:$('area').value,tech,basis:$('basis').value,fields:fields()})
+const row=()=>({version:2,...(macroOrigin?{macro:macroOrigin}:{}),...(legacyFields?{legacyFields}:{}),name:$('name').value.trim(),ref:ref(),area:$('area').value,tech,basis:$('basis').value,fields:fields()})
 function reflayout(){
  const k=$('kind').value
  $('manual').hidden=!['total','she'].includes(k)
@@ -83,7 +83,7 @@ function pick(k){
  if(pendingScale)return
  rememberPlan()
  const draft=drafts.get(k)
- legacyFields=null
+ legacyFields=null;macroOrigin=null
  edit=-1;planDetails='full';method(k,draft?.fields);setBasis(draft?.basis||'rhe')
  text('enqueue','加入实验序列')
  $('name').value=code(k)+'_'+String(queue.length+1).padStart(2,'0')
@@ -181,7 +181,7 @@ function schedule(ms=220){
 }
 function image(src){$('empty').hidden=true;$('plot').src='data:image/svg+xml;base64,'+src}
 function table(rows,info){
- queue=rows;edit=-1;text('enqueue','加入实验序列')
+ queue=rows;edit=-1;macroOrigin=null;text('enqueue','加入实验序列')
  $('queue').innerHTML='<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>'
  if(!rows.length){
   const td=$('queue').insertRow().insertCell();td.colSpan=5
@@ -193,7 +193,7 @@ function table(rows,info){
   const ops=tr.insertCell()
   ops.append(btn('编辑',()=>{
    if(pendingScale)return
-   rememberPlan();legacyFields=r.legacyFields||null
+   rememberPlan();legacyFields=r.legacyFields||null;macroOrigin=r.macro||null
    edit=i;planDetails='full';method(r.tech,r.fields)
    applySettings(r);linked=null;text('connect','套用实验条件')
    reflayout();setBasis(r.basis);$('name').value=r.name;text('enqueue','保存修改');switchView('wave')
@@ -240,14 +240,22 @@ function applySettings(r){
 function conditions(){
  const options=queue.map((r,i)=>[i,code(r.tech)+'　'+r.name])
  if(!options.length)return dialog('套用实验条件',[el('p','先在实验设计里加入实验，或打开一份已保存的方案。'),btn('去实验设计',()=>{$('box').close();switchView('wave')})])
- const pick=select(options),summary=el('p','')
- pick.onchange=()=>{
+ const pick=select(options),summary=el('p',''),mismatch=el('p','')
+ mismatch.className='mismatch'
+ const filename=files[checked()[0]]?.[0].split(' · ')[0].replace(/\.(bin|txt|csv)$/i,'').toLowerCase()
+ const matched=queue.filter(r=>r.name.replace(/\.(bin|txt|csv)$/i,'').toLowerCase()===filename)
+ if(matched.length===1)pick.value=queue.indexOf(matched[0])
+ let version=0
+ pick.onchange=async()=>{
+  const current=++version
   const r=queue[+pick.value],ref=r.ref
   const name=Array.from($('kind').options).find(o=>o.value===ref.kind)?.text
   summary.textContent=[name,['she','total'].includes(ref.kind)?ref.offset+' V':'',ref.kind==='total'?'':'pH '+ref.ph+'　'+ref.temp+' °C',r.area?r.area+' cm²':'面积未填'].filter(Boolean).join('　')
+  const checks=await api('comparePlan',{ids:checked(),row:r})
+  if(version===current)mismatch.textContent=checks.filter(([n,values])=>values.length).map(([n,values])=>n+'\n'+values.join('\n')).join('\n')
  }
  pick.onchange()
- dialog('套用实验条件',[line('选择实验',pick),summary,el('p','对当前工作区的全部曲线使用这组参比、pH、温度和电极面积。请确认原始电位标度。不会改变文件内的扫速和原始点。'),btn('应用并更新曲线',()=>{
+ dialog('套用实验条件',[line('选择实验',pick),summary,mismatch,el('p','更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。'),btn('应用并更新曲线',()=>{
   linked=structuredClone(queue[+pick.value]);applySettings(linked)
   text('connect','条件 · '+linked.name);$('box').close();schedule(0)
  })])
@@ -407,7 +415,7 @@ async function init(){
  bind('ports',ports);bind('more',tools)
  bind('wave',()=>switchView('wave'));bind('curve',()=>switchView('curve'))
  setupLibrary()
- bind('series',series)
+ bind('series',series);bind('importMacro',()=>importMacro())
  bind('save',async()=>status(await api('savequeue',queue)))
  bind('load',async()=>{
   if(queue.length&&!confirm('替换当前实验序列？'))return

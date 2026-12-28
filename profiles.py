@@ -583,11 +583,12 @@ class Profile:
         f=self.num('modfreq',1,5)
         rpm=self.num('rpm',0,10000)
         amp=self.num('modulation',0,3600)
+        periods=self.num('cycles',1,10,True)
         if self.detail=='zoom':
             self.axis='Rotation rate (rpm)'
-            self.x=np.linspace(0,2/f,201)
+            self.x=np.linspace(0,periods/f,100*periods+1)
             self.y=(math.sqrt(rpm)+math.sqrt(amp)*np.sin(2*math.pi*f*self.x))**2
-            self.notes.append('局部图为单个电位处两个周期的理想转速')
+            self.notes.append(f'局部图为单个电位处 {periods} 个周期的理想转速')
         else:
             self.unit='Step'
             self.x=np.arange(n+1)
@@ -596,8 +597,9 @@ class Profile:
             self.warnings.append('调制可能超出旋转电极的有效范围，需核对外设')
         self.samples=n
         self.note=f'{n} 步 · 转速调制 {f:g} Hz'
-        self.phase('转速调制',None,f'中心 {rpm:g} rpm · 调制参数 {amp:g} rpm',n)
-        self.notes.append('调制施加在转速平方根上。每步周期数和实际耗时未确定')
+        self.duration=self.quiet+n*periods/f
+        self.phase('转速调制',periods/f,f'中心 {rpm:g} rpm · 调制参数 {amp:g} rpm · 每步 {periods} 周期',n)
+        self.notes.append('调制施加在转速平方根上。时长按理想周期估算，不计旋转电极响应延迟')
 
     def controlled_current(self):
         self.axis='Current (mA)'
