@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from voltlab.data import TraceName
+from voltlab.workflow.prefix import visible_name
 
 
 def home():
@@ -106,15 +107,7 @@ def load(path, revision=None, cut=False):
             if len(arr) < n:
                 name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
             name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
-            if counts is not None and settings.get("capture") and len(arr) < n:
-                info = dict(name.metadata or {})
-                # A bookmark describes the stored prefix, not later terminal status or bytes.
-                for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数"):
-                    info.pop(key, None)
-                if "溢出标志" in name.source:
-                    info["溢出点数"] = int(np.count_nonzero(name.source["溢出标志"]))
-                info.update(接收状态="标记时刻", 有效点数=len(arr))
-                name.metadata = info
+            name = visible_name(name, len(arr), bookmark=counts is not None)
             result.append((name, (k, arr[:, 0], arr[:, 1], arr[:, 2] if k == "Z" else None)))
     return result, settings, ("bookmark" if counts is not None else state)
 
@@ -361,14 +354,7 @@ class Recording:
         result = []
         for (name, (k, x, y, f)), n in zip(self.items, self.counts):
             if n >= 2:
-                if getattr(name, "source", None):
-                    title = TraceName(name)
-                    title.metadata = name.metadata
-                    title.technique = name.technique
-                    title.scan = name.scan
-                    title.source = {k: v[:n] for k, v in name.source.items()}
-                else:
-                    title = name
+                title = visible_name(name, n)
                 result.append((title, (k, x[:n], y[:n], None if f is None else f[:n])))
         return result, dict(
             state=self.state,

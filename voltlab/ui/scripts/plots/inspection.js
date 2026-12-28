@@ -30,13 +30,19 @@ function renderChecks(checks = []) {
   if (!checks.length) return
   const mismatch = checks.some((x) => x.includes('条件差异'))
   const hit = checks.some((x) => x.includes('首次达限'))
-  box.classList.toggle('attention', mismatch || hit)
-  box.append(
-    el(
-      'summary',
-      (hit ? '首次达限' : mismatch ? '条件有差异' : '数据与条件') + ' · ' + checks.length + ' 项',
-    ),
-  )
+  const overflow = checks.some((x) => x.includes('量程溢出'))
+  const stopped = checks.some((x) => x.includes('接收中断'))
+  const heading = overflow
+    ? '量程溢出'
+    : stopped
+      ? '接收中断'
+      : hit
+        ? '首次达限'
+        : mismatch
+          ? '条件有差异'
+          : '数据与条件'
+  box.classList.toggle('attention', mismatch || hit || overflow || stopped)
+  box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
 function display([img, notes, names, last, labels, geometry]) {

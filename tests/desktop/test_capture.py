@@ -150,3 +150,36 @@ def test_no_empty_trace_or_stale_input(desk, tmp_path, monkeypatch):
     assert not info["library"]["ids"] and not desk._items and not call(desk, "recordings")
     assert "未生成记录" in info["capture"]["issue"]
     call(desk, "clear")
+
+
+def test_overflow_history_is_local_to_the_interval_and_export(desk):
+    import io
+
+    from openpyxl import load_workbook
+
+    from voltlab.reporting.workbook import book
+    from voltlab.workflow.pipeline import portion, prepare
+
+    call(desk, "receiveTest", "truncated")
+    original = desk._items[0][0]
+    options = dict(mode="autopeak", paper={})
+    early = portion(desk._items, 40)
+    assert early[0][0].metadata["有效点数"] == 300
+    assert len(early[0][0].source["溢出标志"]) == 300
+    assert early[0][0].metadata["溢出点数"] == 0
+    assert "恢复提示" not in early[0][0].metadata
+    assert "片段" not in early[0][0]
+    assert not prepare(early, options).checks
+    later = portion(desk._items, 50)
+    (warning,) = prepare(later, options).checks
+    assert "量程溢出 1 点" in warning and "第 351 点" in warning
+    assert (original.metadata["溢出点数"], len(original.source["溢出标志"])) == (1, 750)
+    result = prepare(desk._items, options)
+    assert "接收中断" in result.checks[1]
+    data = book(result, desk._items, options)
+    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        summary = [row[0] for row in workbook["分析记录"].values]
+        assert set(result.checks).issubset(summary)
+    finally:
+        workbook.close()

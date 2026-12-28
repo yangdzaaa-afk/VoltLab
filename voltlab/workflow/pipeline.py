@@ -12,13 +12,14 @@ from voltlab.analysis.simulation import results as cv_results
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
+from voltlab.workflow.prefix import quality_notes, visible_name
 
 
 def portion(items, percent):
     out = []
     for name, (k, x, y, f) in items:
         n = max(2, len(x) * percent // 100)
-        out.append((name, (k, x[:n], y[:n], None if f is None else f[:n])))
+        out.append((visible_name(name, n), (k, x[:n], y[:n], None if f is None else f[:n])))
     return out
 
 
@@ -55,6 +56,7 @@ def prepare(items, o, preview=False):
     checks = []
     for (name, _), (_, event, diff) in zip(items, events, strict=True):
         info = getattr(name, "metadata", None) or {}
+        checks.extend(quality_notes(name))
         if info.get("核验范围"):
             checks.append(str(name) + " · " + info["核验范围"])
         if diff:
