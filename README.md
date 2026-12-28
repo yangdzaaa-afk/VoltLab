@@ -1,6 +1,6 @@
 # VoltLab Studio
 
-[使用指南](docs/guide.md)　·　[开发指南](docs/development.md)　·　[原厂功能核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
+[使用指南](docs/guide.md)　·　[开发指南](docs/development.md)　·　[方法清单](docs/verification/方法覆盖.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
 
 Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
 
@@ -17,7 +17,7 @@ python -m pip install -r requirements/runtime.txt
 python -X utf8 -m voltlab
 ```
 
-依赖已就绪时可直接双击 [start.cmd](start.cmd)。在“数据分析”选择“试用三组 CV 示例”，点“自动寻峰”查看不同扫速下的峰位和峰高，再选“特征图”比较峰电流与扫速平方根。使用真实样品前先核对参比电极、pH、温度、电流方向和面积。
+依赖已就绪时可直接双击 [start.cmd](start.cmd)。在“实验设计”页选择“试用三组 CV 示例”，点“自动寻峰”查看不同扫速下的峰位和峰高，再选“特征图”比较峰电流与扫速平方根。使用真实样品前先核对参比电极、pH、温度、电流方向和面积。
 
 ## 项目目录
 
