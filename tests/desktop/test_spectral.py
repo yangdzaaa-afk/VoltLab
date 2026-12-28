@@ -75,7 +75,9 @@ def test_live_dual_windows(bench, monkeypatch, request_plan, count, tmp_path):
         assert np.array_equal(x, expected)
         assert "采样间隔 / s" not in n.metadata
         assert all(len(v) == count for v in n.source.values())
-        stats = prepare([items[j]], dict(settings)).bench
+        result = prepare([items[j]], dict(settings))
+        assert result[0][1] == ("|Z| (Ω)", "Z′ (Ω)", "Z″ (Ω)")[j]
+        stats = result.bench
         assert stats["impedance"] == pytest.approx(1000, abs=0.01)
         assert stats["label"] == dummy.spectral.LABELS[j] and stats["last"] == y[-1]
         assert stats["angle"] == n.source["相位 / °"][-1]

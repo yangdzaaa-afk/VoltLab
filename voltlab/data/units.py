@@ -76,3 +76,13 @@ def display_gain(kind, cfg):
         "nC": 1.0e9,
         "pC": 1.0e12,
     }[cfg["chargeUnit"] if kind == "C" else cfg["unit"]]
+
+
+def impedance_axis(names):
+    """Fixed-frequency traces keep the sign of Im, unlike Nyquist plots."""
+    labels = {"|Z|": "|Z|", "Re": "Z′", "Im": "Z″"}
+    axes = set()
+    for n in names:
+        channel = (getattr(n, "metadata", None) or {}).get("通道")
+        axes.add(labels.get(channel, "Z") if type(channel) is str else "Z")
+    return (axes.pop() if len(axes) == 1 else "Z") + " (Ω)"

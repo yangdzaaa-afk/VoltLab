@@ -5,7 +5,7 @@ import base64
 from voltlab.analysis.core import number
 from voltlab.analysis.processing import compute_baseline, derive, integer, slices
 from voltlab.data.bench import internal
-from voltlab.data.units import display_gain, scale_current
+from voltlab.data.units import display_gain, impedance_axis, scale_current
 from voltlab.reporting.paper import chart
 
 
@@ -49,6 +49,8 @@ def preview(items, options, request):
         "ZE": "Z (Ω)",
         "ZT": "Z (Ω)",
     }[kind]
+    if kind in ("ZE", "ZT"):
+        ylabel = impedance_axis([sources[trace][0]])
     required = {
         "baseline": ("ignore",),
         "line": ("left", "right"),

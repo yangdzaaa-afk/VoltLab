@@ -9,7 +9,7 @@ from voltlab.analysis.core import number
 from voltlab.analysis.points import moved, nearest
 from voltlab.analysis.processing import derive, integer, required, slices
 from voltlab.data.bench import internal
-from voltlab.data.units import display_gain, scale_current
+from voltlab.data.units import display_gain, impedance_axis, scale_current
 from voltlab.reporting.paper import chart
 
 Y_LABELS = {
@@ -53,6 +53,7 @@ class Segment:
         if k == "Z" and self.operation == "replace":
             raise ValueError("复阻抗不能单独替换一列")
         self.kind = k
+        self.ylabel = impedance_axis([name]) if k in ("ZT", "ZE") else Y_LABELS[k]
         self.label = str(name)
         self.n = len(x)
         self.token = uuid4().hex
@@ -95,7 +96,7 @@ class Segment:
     def render(self):
         cfg = dict(unit="auto", chargeUnit="auto", legend="off", fontScale=1.11, **self.order)
         lines = [(self.label, self.display_x, self.raw_y + self.yshift, None)]
-        labels, data, _ = scale_current(((self.xlabel, Y_LABELS[self.kind]), lines, []), cfg)
+        labels, data, _ = scale_current(((self.xlabel, self.ylabel), lines, []), cfg)
         self.gain = display_gain(self.kind, cfg)
         image = chart((labels, data, []), "svg", cfg, geometry=self.axes, editing=True)
         return dict(

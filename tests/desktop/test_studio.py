@@ -104,3 +104,11 @@ def test_cursor_uses_plotted_units():
 
     result = a._dispatch("point", dict(x=normalized(0.5, "x"), y=normalized(100, "y"), w=1000, h=500))
     assert result[1:5] == [1, 2, 0.5, 100.0]
+
+
+@pytest.mark.parametrize("lo,hi", [(-10.000002, 9.999999), (-9.999999, 10.000002)])
+def test_roundoff_keeps_symmetric_padding_at_sweep_limits(lo, hi):
+    rows = [("IMPE", np.array([lo, hi]), np.array([1.1, 1.2]), None)]
+    x, _ = get_bounds((("Applied potential (mV)", "Z″ (Ω)"), rows, []))
+    assert x[0] < lo < hi < x[1]
+    assert x == pytest.approx((-10.6, 10.6, 5))

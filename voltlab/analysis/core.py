@@ -3,6 +3,7 @@ from scipy.optimize import least_squares
 from scipy.stats import linregress
 
 from voltlab.analysis.convention import positive
+from voltlab.data.units import impedance_axis
 
 
 def charge_text(q):
@@ -56,6 +57,8 @@ def process(items, o):
     }[k]
     if area and k in ("E", "t"):
         labels = labels[0], "Current density (mA cm⁻²)"
+    if k in ("ZE", "ZT"):
+        labels = labels[0], impedance_axis(n for n, _ in items)
     out, notes, caps = [], [], []
     mode = o.get("mode", "raw")
     methods = {n.technique for n, _ in items if getattr(n, "technique", None)}

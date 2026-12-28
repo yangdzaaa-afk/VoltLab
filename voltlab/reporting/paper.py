@@ -113,6 +113,12 @@ def get_bounds(result, cfg=None):
             left, right, step = limits(lo, hi, tick)
             # Leave clear space around a vertex without adding fractional tick labels.
             gap = 0.12 * step
+            # Do not add a whole extra interval if the last point misses a
+            # major tick by a few float32 ulps. Retain the actual extrema.
+            if lo - left > 0.98 * step:
+                left = lo
+            if right - hi > 0.98 * step:
+                right = hi
             if idx == 2 or lo:
                 left = min(left, lo - gap)
             right = max(right, hi + gap)
