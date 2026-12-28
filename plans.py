@@ -1,4 +1,12 @@
 import re
+import struct
+
+
+def encode_mcr(text):
+    """CHI 21.02 samples store the byte count before the ANSI body."""
+    body = text.encode('gbk')
+    return struct.pack('<I', len(body)) + body
+
 from decimal import Decimal
 
 

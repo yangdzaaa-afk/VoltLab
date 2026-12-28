@@ -73,3 +73,21 @@ def test_eis():
     z=4+50/(1+2j*np.pi*f*50*1e-5)
     result=process([('a',('Z',z.real,-z.imag,f))],dict(mode='eis'))
     assert 'Rs 4 Ω · Rct 50 Ω · C 10 μF' in result[2][0]
+
+def test_mcr_byte_count():
+    from plans import encode_mcr
+    body='folder:样品\r\ntech: cv\r\n'
+    data=encode_mcr(body)
+    assert data[:4]==len(body.encode('gbk')).to_bytes(4,'little')
+    assert data[4:].decode('gbk')==body
+
+
+def test_port_candidates():
+    from usb_info import describe
+    rows=[dict(InstanceId=r'USB\VID_10C4&PID_EA60\secret',FriendlyName='CP210x (COM7)',Status='OK'),
+          dict(InstanceId=r'USB\VID_OTHER',FriendlyName='Other (COM8)',Class='Ports'),
+          dict(InstanceId=r'PCI\X',FriendlyName='COM2',Class='Ports')]
+    report=describe(rows)
+    assert 'COM7' in report and 'COM8' in report
+    assert 'secret' not in report and 'COM2' not in report
+    assert '未发现' in describe([])

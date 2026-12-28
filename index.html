@@ -25,7 +25,11 @@ footer{height:46px;padding:0 3%;background:white;border-top:1px solid #dce5e8;ov
 #notes,#errors{font-size:13px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}
 #errors{color:#b44724}body.busy main{pointer-events:none;opacity:.75}
 </style>
-<header><strong>Volt<span>Lab</span></strong><nav><button class="active" id="goPlan">实验编排</button><button id="goData">数据分析</button></nav><div class="right badge">●　离线工作区　 /　 CHI660E</div></header>
+<header><strong>Volt<span>Lab</span></strong><nav><button class="active" id="goPlan">实验编排</button><button id="goData">数据分析</button></nav><button id="ports" class="right" style="color:#184950">查看 USB 串口</button><div class="badge">●　离线工作区　 /　 CHI660E</div></header>
+<dialog id="portBox" style="border:0;border-radius:14px;width:500px;padding:28px">
+<h2>本机 USB 串口</h2><div id="portReport" style="white-space:pre-wrap;line-height:2"></div>
+<p>仅列出本机 Windows 当前识别的 USB 串口，不打开端口或发送命令。请在实验机运行，与辰华 Setup 菜单中的 COM 号核对。CP210x 也可能属于其他设备。</p>
+<form method="dialog"><button class="primary">关闭</button></form></dialog>
 <main id="planner">
 <section><h2 id="formTitle">实验参数</h2>
 <form class="grid" id="form">

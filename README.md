@@ -2,6 +2,12 @@
 
 独立 Windows 桌面项目。源码版双击 start.cmd ，使用 D 盘 Python 3.13 和当前用户 .codex/chart-presets 下的 matplotlib_style.py 与 electrodesk.json。打包版内置这两项，需 Windows 的 Edge WebView2 运行时。程序不连接仪器、远程桌面或云端，不修改原始数据。
 
+## USB 连接检查
+
+在连接仪器的 Windows 实验电脑运行，点击右上角“查看 USB 串口”。程序只查询本机即插即用设备列表，不打开 COM 口。CP210x 是候选设备，需和辰华 Setup 中的端口核对。办公电脑看不到实验机的 USB 属正常情况。操作参考随附英文 chi600e.pdf 第 21–22、95 页。此功能依赖 Windows PowerShell 的 PnpDevice 模块。
+
+本版按三份原厂样本改为带 4 字节小端正文长度的 MCR。旧版纯文本宏请从 JSON 模板重新导出。样本格式已比对，原厂加载和执行仍待验证。
+
 ## 制订实验
 
 1. 选择 CV 或 LSV，核对电位、扫描方向、段数、扫速、采样间隔、静置和灵敏度。预填值用于演示，不代表适用于你的体系。电位为相对实际参比的值。扫速和采样间隔输入 mV/s 和 mV，生成宏时分别换成 V/s 和 V。

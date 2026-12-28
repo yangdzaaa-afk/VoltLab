@@ -12,7 +12,8 @@ from matplotlib.figure import Figure
 from openpyxl import Workbook
 from analysis_core import process
 from dataio import read
-from plans import compile_plan
+from plans import compile_plan, encode_mcr
+from usb_info import port_report
 
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend
@@ -84,6 +85,8 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd=='ports':
+            return port_report()
         if cmd=='open':
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('CHI (*.txt;*.csv;*.bin)',))
             errors=[]
@@ -116,7 +119,7 @@ class Api:
                 return text
             if cmd=='json':
                 return save_as('plan.json',json.dumps(p,ensure_ascii=False,indent=2).encode())
-            return save_as(cmd+'.mcr',text.encode('ascii'))
+            return save_as(cmd+'.mcr',encode_mcr(text))
         raise ValueError('未知请求')
 
 

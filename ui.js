@@ -22,6 +22,10 @@ function tab(data){
 }
 bind('goPlan',()=>tab(false))
 bind('goData',()=>tab(true))
+bind('ports',async()=>{
+  $('portReport').textContent=await api('ports')
+  $('portBox').showModal()
+})
 let queue=[],edit=-1
 function method(){
   show('cv',$('tech').value==='cv')
