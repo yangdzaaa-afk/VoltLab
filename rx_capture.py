@@ -14,6 +14,7 @@ import zlib
 import numpy as np
 
 from adc import Channel,Receiver,single,sweep,timed
+from charge_adc import Charge,SweepStep
 from potential_adc import Potential, MODES as POTENTIAL_METHODS
 from pulse_adc import Pulse, WIDTH as PULSE_METHODS
 
@@ -60,7 +61,7 @@ def coordinates(spec,axis):
         if set(axis)!={'start','low','high','up'}:
             raise ValueError('请指定扫描起点、上下限和方向')
         return sweep(spec,**axis)
-    if spec.method in ('SCV','TAFEL') or (isinstance(spec,Pulse) and spec.kind=='E'):
+    if spec.method in ('SCV','TAFEL') or (isinstance(spec,(Pulse,SweepStep)) and spec.kind=='E'):
         # Start each recorded linear run from its own resolved initial value.
         rows=axis.get('segments')
         if set(axis)!={'segments'} or type(rows) is not list or not 0<len(rows)<=10000:
@@ -84,6 +85,8 @@ def coordinates(spec,axis):
         return steps()
     if axis:
         raise ValueError('计时记录使用采样间隔')
+    if isinstance(spec,(Charge,SweepStep)):
+        return (single(j*single(spec.interval)) for j in range(1,spec.length+1))
     if isinstance(spec,(Pulse,Potential)):
         return (j*spec.interval for j in range(1,spec.length+1))
     return timed(spec)
@@ -102,6 +105,8 @@ def _descriptor(stream):
         channel=d['channel']
         key=channel.get('method')
         cls=Pulse if key in PULSE_METHODS else Potential if key in POTENTIAL_METHODS else Channel
+        if key in ('CC','SSF'):
+            cls=Charge if key=='CC' else SweepStep
         spec=cls(**channel)
         return spec,d['axis'],d['origin']
     except (AttributeError,TypeError,EOFError,OverflowError,RecursionError,UnicodeError,json.JSONDecodeError):
@@ -114,7 +119,7 @@ def read(stream,title,name_type):
     rec=Receiver(spec)
     h=hashlib.sha256()
     potential=isinstance(spec,Potential)
-    multi=potential or isinstance(spec,Pulse)
+    multi=potential or isinstance(spec,(Pulse,Charge,SweepStep))
     with_q=spec.charge if multi else spec.method in ('CV','LSV','CA','i-t')
     labels=spec.labels if multi else ('',)
     has_code=spec.mode==14 or spec.method=='BE' or (potential and bool(spec.codes))
@@ -124,6 +129,11 @@ def read(stream,title,name_type):
     if potential:
         cols=[f'ADC 计数 {j+1}' for j in range(len(spec.channel))]
         cols+=[f'换算电压 {j+1} / V' for j in range(len(spec.channel))]
+        cols+=spec.extras
+    elif isinstance(spec,(Charge,SweepStep)):
+        n=2 if isinstance(spec,SweepStep) and spec.dual else 1
+        cols=[f'ADC 计数 {j+1}' for j in range(n)]
+        cols+=[f'换算电压 {j+1} / V' for j in range(n)]
         cols+=spec.extras
     elif multi:
         probe=spec.sample(bytes(spec.size),1,0.)
@@ -239,6 +249,22 @@ def read(stream,title,name_type):
             info['电压放大倍数']=spec.amplification
         if spec.codes:
             info['状态 2 和 3 的量程码']=list(spec.codes)
+    elif isinstance(spec,Charge):
+        info['电量来源']='专用标定' if spec.initial else '电流逐点累积'
+        info['电量方向']='接收累积电量在显示符号切换之前保存'
+        if spec.initial:
+            info['初始读数']=list(spec.initial)
+            info['电量标定除数']=spec.calibration
+            info['奇偶标志修正']=int(spec.tagged)
+        k=spec.kind
+    elif isinstance(spec,SweepStep):
+        info['当前分段']='扫描' if spec.phase=='sweep' else '阶跃'
+        info['每通道每点读取次数']=spec.reads
+        if spec.dual:
+            info['第二通道满标度 / V']=spec.second_scale
+            info['第二通道零点 / V']=spec.second_zero
+            info['第二通道增益']=spec.second_gain
+        k=spec.kind
     elif multi:
         if spec.pulse is not None:
             info['脉冲幅度 / V']=spec.pulse

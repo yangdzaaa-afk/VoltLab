@@ -187,6 +187,7 @@ class Receiver:
     """
     def __init__(self,channel):
         self.spec=channel
+        self.sample=channel.converter() if hasattr(channel,"converter") else channel.sample
         self.pending=bytearray()
         self.count=0
         self.charge=0.
@@ -206,7 +207,7 @@ class Receiver:
         offset=0
         while self.count<self.spec.length and len(self.pending)-offset>=step:
             try:
-                p=self.spec.sample(self.pending[offset:offset+step],self.count+1,self.charge)
+                p=self.sample(self.pending[offset:offset+step],self.count+1,self.charge)
             except (ValueError,OverflowError) as exc:
                 self.state='invalid'
                 self.detail=f'第 {self.count+1} 点 · {exc}'
