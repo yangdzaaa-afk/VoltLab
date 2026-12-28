@@ -35,6 +35,7 @@
 |---|---|---|
 | 实验设计、换算、宏导入、检查连接 | [planning](../voltlab/desktop/controllers/planning.py) | [实验方案](../voltlab/experiments/) |
 | 导入文件、演示、监测目录 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
+| 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |
 | 记录、标记、还原、回放 | [history](../voltlab/desktop/controllers/history.py) | [记录存储](../voltlab/workflow/sessions.py) |
 | 数据表、图中读点、预览、导出 | [plotting](../voltlab/desktop/controllers/plotting.py) | [预览](../voltlab/reporting/preview.py)、[Excel](../voltlab/reporting/workbook.py) |
 

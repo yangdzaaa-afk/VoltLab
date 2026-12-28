@@ -158,11 +158,15 @@ def bundle(path, noise=None):
         return recovery.bundle(path, TraceName, noise)
     if path.suffix.lower() != ".bin":
         return text_bundle(path)
-    rec = unpack(path.read_bytes())
+    return binary_bundle(path.name, path.read_bytes())
+
+
+def binary_bundle(filename, raw):
+    rec = unpack(raw)
     key, p, data = rec.key, rec.p, rec.data
     out = []
     for label, d in decode_block(key, p, data, rec.axis):
-        name = TraceName(path.name + (" · " + label if label else ""))
+        name = TraceName(filename + (" · " + label if label else ""))
         name.technique = key
         name.metadata = dict(rec.metadata)
         if label:

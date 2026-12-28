@@ -1,0 +1,106 @@
+#box:has(#binConvert) {
+  width: min(875px, 95vw);
+  max-height: 94vh;
+}
+#binConvert {
+  display: grid;
+  grid-template-columns: 267px minmax(0, 1fr);
+  gap: 16px 24px;
+}
+#binConvert > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#binConvert label:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+#binConvert :is(select, input[type='number']) {
+  flex: 0 1 148px;
+  width: 100%;
+  padding: 6px 7px;
+  color: var(--ink);
+}
+#binConvert input[type='number'] {
+  flex-basis: 78px;
+}
+#binConvert #convert-source {
+  flex: 1;
+}
+#binConvert #convert-sign {
+  flex-basis: 180px;
+}
+#binConvert > div:first-child > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+#binConvert > div:first-child > div label {
+  justify-content: start;
+  color: var(--ink);
+  cursor: pointer;
+}
+#binConvert input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--key);
+  width: 15px;
+  height: 15px;
+}
+#binConvert small {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#binConvert pre {
+  margin: 0;
+  padding: 12px 14px;
+  height: clamp(176px, 32vh, 290px);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #f7f9fb;
+  color: #203843;
+  font:
+    13px/1.65 Consolas,
+    'Microsoft YaHei UI',
+    monospace;
+  overflow: auto;
+  tab-size: 14;
+  user-select: text;
+}
+#binConvert > div:nth-child(2) small:last-child {
+  user-select: text;
+}
+#binConvert > div:last-child {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  flex-direction: row;
+  align-items: center;
+}
+#body #binConvert button {
+  margin: 0;
+}
+#binConvert span {
+  flex: 1;
+  font-size: 13px;
+  color: var(--dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#binConvert progress {
+  accent-color: var(--key);
+}
+@media (max-width: 740px) {
+  #binConvert {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #binConvert > div:last-child {
+    flex-wrap: wrap;
+  }
+}

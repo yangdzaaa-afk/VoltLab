@@ -852,6 +852,7 @@ function tools() {
       $('box').close()
       panel(true)
     }),
+    btn('批量转换 BIN…', convertBin),
     btn('恢复中断的实验…', recoveryDialog),
     btn('查看原厂设置…', inspectPreferences),
     btn('离线接收核对…', receiveTests),

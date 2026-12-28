@@ -7,7 +7,7 @@
 | 主题 | 核查记录 |
 |---|---|
 | 程序结构和命令 | [程序与数据流](CHI660E.md) · [实验方法与波形](实验编排核查.md) · [宏导入](宏导入核查.md) |
-| 文件和数据 | [BIN 布局](formats/BIN核查.md) · [临时记录](formats/恢复记录核查.md) · [离线接收数值](接收核查.md) |
+| 文件和数据 | [BIN 布局](formats/BIN核查.md) · [批量转换](formats/批量转换核查.md) · [临时记录](formats/恢复记录核查.md) · [离线接收数值](接收核查.md) |
 | 曲线与测量 | [自动寻峰](analysis/自动寻峰核查.md) · [手动测峰](analysis/手动测峰核查.md) · [特征图](analysis/特征图核查.md) · [基线校正](analysis/基线校正核查.md) · [信号处理](analysis/数据处理核查.md) |
 | 定量、模型和拟合 | [标定与标准加入](analysis/定量核查.md) · [阻抗](analysis/阻抗核查.md) · [腐蚀](analysis/腐蚀分析核查.md) · [CV 模拟与拟合](analysis/CV模拟核查.md) |
 

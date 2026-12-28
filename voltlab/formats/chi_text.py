@@ -85,16 +85,18 @@ def unit(s, names, options):
 
 
 def columns(line, sep):
+    if sep == " ":
+        return line.split()
     if line.lstrip().startswith('"') or sep + '"' in line:
         return [v.strip() for v in next(csv.reader([line], delimiter=sep, skipinitialspace=True))]
     return [v.strip() for v in line.split(sep)]
 
 
 def header(line):
-    if not line or line[0].isdigit() or line[0] in "+-.":
+    if not line or line[0].isdigit() or line[0] in "+-.#":
         return None
-    for sep in ("\t", ",", ";"):
-        if sep not in line:
+    for sep in ("\t", ",", ";", " "):
+        if sep not in line or (sep == " " and "=" in line):
             continue
         names = columns(line, sep)
         h = [norm(s) for s in names]
@@ -172,7 +174,33 @@ def settings(lines):
     rate = dt = None
     for line in lines:
         title = line.lower()
-        if title in NAMES:
+        if line.startswith("# 实验时间 · "):
+            info["实验时间"] = line.partition(" · ")[2][:60]
+        elif line.startswith("# "):
+            label, _, value = line[2:].partition(" · ")
+            if (
+                label
+                in {
+                    "起始电位 / V",
+                    "上限电位 / V",
+                    "下限电位 / V",
+                    "终止电位 / V",
+                    "电位间隔 / V",
+                    "扫描段数",
+                    "采样间隔 / s",
+                    "灵敏度设定 / A V⁻¹",
+                    "静置时间 / s",
+                    "未参与计算的尾部 / 字节",
+                    "取点间隔",
+                }
+                and re.fullmatch(NUM, value)
+                and np.isfinite(float(value))
+            ):
+                info[label] = float(value)
+            elif label in ("坐标来源", "起扫方向", "核验范围", "有效数字") and value:
+                info[label] = value[:160]
+            continue
+        elif title in NAMES:
             method = NAMES[title]
         elif " = " in line and len(info) < 80:
             key, _, v = line.partition(" = ")
@@ -324,11 +352,18 @@ def read_text(path, trace):
     values = []
     tokens = []
     shared = []
+    vertical = False
+    cells = []
     for i, row in enumerate(body, 1):
         line = row.strip().strip("\ufeff")
         if not line:
             continue
+        if line == "# VoltLab · 每个数值单独一行" and fields is None:
+            vertical = True
+            continue
         head = header(line)
+        if cells and (head or line.lower().startswith("channel ")):
+            raise ValueError(f"第 {i} 行前有未完成的换行数据")
         if head:
             if fields:
                 sections.append((fields, values, tokens, meta))
@@ -345,12 +380,19 @@ def read_text(path, trace):
         if re.fullmatch(r"(?i)channel\s+\d+\s*:", line):
             sections.append((fields, values, tokens, meta))
             fields = None
+            vertical = False
             meta = shared + [line]
             values = []
             tokens = []
             continue
         sep, names, h, kind, scale, n = fields
-        cols = columns(line, sep)
+        if vertical:
+            cells.append(line)
+            if len(cells) < n:
+                continue
+            cols, cells = cells, []
+        else:
+            cols = columns(line, sep)
         try:
             if len(cols) != n:
                 raise ValueError
@@ -359,6 +401,8 @@ def read_text(path, trace):
             raise ValueError(f"第 {i} 行异常，应有 {n} 个数值。请核对列数和单位") from None
         values.append(nums)
         tokens.append(cols[0])
+    if cells:
+        raise ValueError("换行数据末尾缺少数值")
     if fields:
         sections.append((fields, values, tokens, meta))
     if not sections:

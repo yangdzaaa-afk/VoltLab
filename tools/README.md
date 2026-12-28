@@ -8,6 +8,7 @@
 |---|---|
 | [Windows 桌面自检](check_desktop.py)，仅用模拟数据与临时历史记录 | `python -X utf8 -m tools.check_desktop` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
+| BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
 | 原厂结构盘点 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
 | 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |

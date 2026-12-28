@@ -6,7 +6,7 @@ from voltlab.analysis.impedance import studio as eis_studio
 from voltlab.analysis.quantitation import studio as quant_studio
 from voltlab.analysis.simulation import studio as cv_studio
 from voltlab.desktop import dialogs
-from voltlab.desktop.controllers import files, history, planning, plotting
+from voltlab.desktop.controllers import conversion, files, history, planning, plotting
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import frame
 from voltlab.reporting.workbook import book
@@ -18,7 +18,7 @@ lock = threading.Lock()
 
 def _routes():
     result = {}
-    for module in (files, history, planning, plotting):
+    for module in (conversion, files, history, planning, plotting):
         duplicates = result.keys() & module.COMMANDS.keys()
         if duplicates:
             raise RuntimeError(f"Duplicate desktop commands: {sorted(duplicates)}")
@@ -40,6 +40,7 @@ class Api:
         self._cv = cv_studio.Workspace()
         self._chart = None
         self._watch = None
+        self._conversion = None
 
     def _list(self):
         return [
