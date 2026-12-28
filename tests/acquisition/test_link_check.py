@@ -63,6 +63,15 @@ def test_list_and_missing_confirmation_never_open(adapter, capsys):
     adapter.assert_not_called()
 
 
+def test_desktop_probe_includes_actual_timings(adapter, monkeypatch):
+    from voltlab.desktop.controllers.planning import probe_port
+
+    monkeypatch.setattr(link660, "perf_counter", iter([0.0, 0.002, 1.0, 1.004]).__next__)
+    result = probe_port(None, None, dict(port="COM8", baud=115200, confirmed=True))
+    assert result["closed"] and result["port"] == "COM8" and result["baud"] == 115200
+    assert result["frames"] == [dict(tx="55", rx="55", ms=2.0), dict(tx="AA", rx="AA", ms=4.0)]
+
+
 def test_complete(adapter, capsys):
     assert link_check.main(ARGS) == 0
     report = json.loads(capsys.readouterr().out)

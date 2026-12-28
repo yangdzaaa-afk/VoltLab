@@ -1,12 +1,26 @@
 'use strict'
 
 async function ports() {
-  dialog('CHI660E · USB 串口', [el('p', '正在读取本机设备列表…')])
+  const loading = el('p', '正在读取本机设备列表…')
+  dialog('CHI660E · USB 串口', [loading])
   const [report, choices] = await api('ports')
-  if (!$('box').open) return
+  if (!$('box').open || !loading.isConnected) return
+  const profile = el('p', '')
+  profile.hidden = true
   const nodes = [
     el('p', report),
     el('p', '串口列表仅反映本机。未接通实验采集，不能通过此界面开始或停止实验。'),
+    btn('对照原厂 CFG…', async () => {
+      const data = await api('preferences')
+      if (!data) return
+      const [file, { link }] = data
+      profile.hidden = false
+      profile.textContent = link
+        ? file + ' 保存的是 ' + link.port + ' · ' + link.baud + ' baud。' +
+          (choices.includes(link.port) ? '本机有同名候选端口，仍需核对设备。' : '本机未检测到同名候选端口。')
+        : file + ' 未提供可识别的端口和速率。'
+    }),
+    profile,
   ]
   if (choices.length) {
     const port = select([['', '请选择'], ...choices.map((v) => [v, v])])
@@ -15,18 +29,33 @@ async function ports() {
       ['115200', '115200'],
       ['19200', '19200'],
     ])
+    const result = el('p', '')
+    result.setAttribute('role', 'status')
+    result.hidden = true
+    port.onchange = baud.onchange = () => { result.hidden = true }
+    const check = btn('测试握手', async () => {
+      if (!port.value || !baud.value) throw Error('请选择端口和速率')
+      if (!confirm('确认 ' + port.value + ' 属于空闲且已断开电解池的 CHI660E 并发送握手？')) return
+      check.disabled = port.disabled = baud.disabled = true
+      result.hidden = true
+      try {
+        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true })
+        const times = trace.frames.map((row) => row.rx + ' 回显 ' + row.ms.toFixed(2) + ' ms')
+        result.textContent = [trace.port, trace.baud + ' baud', ...times].join(' · ') + '。' + trace.summary
+        result.hidden = false
+      } finally {
+        check.disabled = port.disabled = baud.disabled = false
+      }
+    })
     nodes.push(
-      line('已核实的仪器端口', port),
+      line('候选端口', port),
       line('波特率', baud),
       el(
         'p',
         '测试会主动发送 55 和 AA 两个握手字节。请先确认设备为空闲的 660E，断开电解池，关闭其他串口程序。',
       ),
-      btn('测试握手', async () => {
-        if (!port.value || !baud.value) throw Error('请选择端口和速率')
-        if (!confirm('确认所选端口属于空闲的 CHI660E 并发送握手？')) return
-        text('feedback', await api('probe', { port: port.value, baud: +baud.value, confirmed: true }))
-      }),
+      check,
+      result,
     )
   }
   $('body').replaceChildren(...nodes)
@@ -87,6 +116,7 @@ async function inspectPreferences() {
   const table = el('table', '')
   const sign = c.currentSign === 'anodic' ? '氧化为正' : '还原为正'
   for (const [label, value] of [
+    ['保存的串口', c.link ? c.link.port + ' · ' + c.link.baud + ' baud' : '未识别'],
     ['正电流', sign],
     ['电位轴正向', c.positiveLeft ? '向左' : '向右'],
     ['电流轴正向', c.positiveUp ? '向上' : '向下'],

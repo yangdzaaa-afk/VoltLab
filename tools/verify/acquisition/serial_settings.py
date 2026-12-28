@@ -14,26 +14,13 @@ from unicorn import UC_ARCH_X86, UC_HOOK_CODE, UC_MODE_32, Uc
 from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP
 
 from tools.inspect_chi import EXPECTED
+from voltlab.formats.serial_settings import PORT, PREFIX, SPEED, fields
 
-HEADER = (62080, 40)
-PORT, SPEED = 0x218, 0x2C4
-PREFIX = SPEED + 4
 PORT_VAR, SPEED_VAR = 0xD918B8, 0xE17CC0
 LOAD = (0x4A4349, 0x4A4A06)
 SAVE = (0x4A51C5, 0x4A5813)
 SELECT_SPEED = (0x434A41, 0x434A5D)
 READ, WRITE = 0xAD7E1F, 0xAD7E61
-
-
-def fields(prefix):
-    """Read only the saved settings; reject unknown revisions and speed flags."""
-    if len(prefix) < PREFIX or struct.unpack_from("<II", prefix) != HEADER:
-        raise ValueError("配置头不匹配或配置前缀不完整")
-    port = struct.unpack_from("<i", prefix, PORT)[0]
-    flag = struct.unpack_from("<i", prefix, SPEED)[0]
-    if port <= 0 or flag not in (0, 1):
-        raise ValueError("保存的端口号或速率标志异常")
-    return port, flag
 
 
 def verify(exe, prefix):

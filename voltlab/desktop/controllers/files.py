@@ -65,13 +65,21 @@ def receive_test(api, _cmd, p):
 
 def preferences(_api, _cmd, _p):
     from voltlab.formats.recovery import read_preferences
+    from voltlab.formats.serial_settings import PREFIX, saved_link
 
     paths = dialogs.open_files(("CHI660E (*.cfg)",))
     if not paths:
         return None
     file = Path(paths[0])
     with file.open("rb") as stream:
-        return [file.name, read_preferences(stream.read(520))]
+        raw = stream.read(PREFIX)
+    settings = read_preferences(raw)
+    try:
+        settings["link"] = saved_link(raw)
+    except ValueError:
+        # A shorter file can still contain all direction and recovery flags.
+        settings["link"] = None
+    return [file.name, settings]
 
 
 def open_data(api, cmd, p):

@@ -4,7 +4,8 @@ import struct
 
 import pytest
 
-from tools.verify.acquisition.serial_settings import fields, verify
+from tools.verify.acquisition.serial_settings import verify
+from voltlab.formats.serial_settings import fields
 
 
 def profile(port, flag):
@@ -40,3 +41,18 @@ def test_wrong_executable_is_rejected_before_emulation(tmp_path):
     unknown.write_bytes(b"unexpected version")
     with pytest.raises(ValueError, match="21.02"):
         verify(unknown, profile(3, 1))
+
+
+@pytest.mark.parametrize("flag,baud", [(0, 19200), (1, 115200), (9, None)])
+def test_saved_profile_is_display_only(tmp_path, monkeypatch, flag, baud):
+    from voltlab.desktop.controllers import files
+
+    cfg = tmp_path / "saved.cfg"
+    raw = profile(12, flag)
+    cfg.write_bytes(raw)
+    monkeypatch.setattr(files.dialogs, "open_files", lambda *_: [cfg])
+    name, data = files.preferences(None, None, None)
+    assert name == cfg.name and cfg.read_bytes() == raw
+    assert data["link"] == (dict(port="COM12", baud=baud) if baud else None)
+    cfg.write_bytes(raw[:520])
+    assert files.preferences(None, None, None)[1]["link"] is None

@@ -27,7 +27,9 @@ def ports(_api, _cmd, _p):
 
 
 def probe_port(_api, _cmd, p):
-    return probe(p)
+    trace = {}
+    summary = probe(p, trace=trace)
+    return dict(summary=summary, port=p["port"], baud=p["baud"], **trace)
 
 
 def preview_wave(_api, _cmd, p):
