@@ -1,6 +1,6 @@
 # 应用源码
 
-[运行与打包](../docs/development.md) · [对应的测试](../tests/) · [项目首页](../README.md)
+[运行与打包](../docs/development.md) · [数值分析目录](analysis/) · [图形与工作簿](reporting/) · [对应的测试](../tests/) · [项目首页](../README.md)
 
 ## 从窗口找到算法
 

@@ -1,6 +1,8 @@
 """Boundary tests for file selection, dispatched through the real desktop bridge."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -56,3 +58,30 @@ def test_save_dialog_extension_cancel_and_collision(monkeypatch, tmp_path):
     assert target.read_bytes() == b"sample"
     assert dialogs.save_as("data.txt", b"skip") == "已取消"
     assert dialogs.select_destination("book.xlsx") == tmp_path / "表格.xlsx"
+
+
+def test_registered_commands_include_direct_and_menu_calls():
+    root = Path(__file__).resolve().parents[2] / "voltlab/ui/scripts"
+    script = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.js"))
+    calls = set(re.findall(r"""\bapi\(\s*['"]([a-zA-Z][A-Za-z0-9]*)['"]""", script))
+    # These branches select a command using a ternary expression, variable or format menu.
+    variable = {
+        "batchExcel",
+        "batchFinish",
+        "batchPdf",
+        "batchStop",
+        "restore",
+        "importRecord",
+        "retrieve",
+        "open",
+        "xlsx",
+        "pdf",
+        "png",
+        "svg",
+        "csv",
+        "tsv",
+    }
+    assert calls and not ((calls | variable) - COMMANDS.keys())
+    assert all(
+        callback.__module__.startswith("voltlab.desktop.controllers.") for callback in COMMANDS.values()
+    )

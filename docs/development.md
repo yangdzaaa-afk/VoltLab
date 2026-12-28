@@ -20,6 +20,28 @@
 | 图轴、分面、样式、表格和批次报告 | [reporting](../voltlab/reporting/) | [tests/reporting](../tests/reporting/) |
 | 桌面入口、交互、资源打包 | [desktop](../voltlab/desktop/)、[ui](../voltlab/ui/) | [tests/desktop](../tests/desktop/) |
 
+## 模块依赖
+
+下图的箭头表示 Python 导入方向，显示主要路径。界面通过桌面控制器提交请求。数据层不接触文件、窗口或仪器。分析模块和离线接收模块可以分别测试。
+
+~~~mermaid
+flowchart TD
+    App["desktop · 桌面控制器"] --> Render["reporting · 图形与工作簿"]
+    App --> Flow["workflow · 记录、回放和批次"]
+    Render --> Flow
+    Flow --> Plan["experiments · 实验方案"]
+    Flow --> Read["formats · 文件读写"]
+    Plan --> Read
+    Flow --> Math["analysis · 数值分析"]
+    Read --> Math
+    Read --> Rx["acquisition · 离线接收"]
+    Math --> Data["data · 曲线、单位和参比"]
+    Plan --> Data
+    Read --> Data
+~~~
+
+[包结构测试](../tests/desktop/test_package.py)会解析函数内外的导入，检查反向依赖与循环路径。另起独立 Python 进程加载全部分析模块，确认没有同时加载绘图、Excel 和桌面库。[控制器测试](../tests/desktop/test_controllers.py)核对前端命令的注册情况。
+
 ## 数据如何通过各层
 
 1. [dataio.bundle](../voltlab/formats/dataio.py) 读取文件及通道。各通道携带原始数组、方法、来源和条件，后处理按配方派生数列。
