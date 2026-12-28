@@ -12,6 +12,10 @@ from voltlab.acquisition.ocpt_run import acquire
 from voltlab.acquisition.spot import isolated_spot
 
 
+def _band_number(token):
+    return 0.1 if token == "0.1" else int(token)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="List candidates or test one isolated CHI660E once.")
     parser.add_argument("--port", help="Verified CP210x port")
@@ -41,7 +45,7 @@ def main(argv=None):
     parser.add_argument(
         "--frequency", type=int, choices=(*dummy.alternating.AVERAGES, *dummy.spectral.CLOCKS)
     )
-    parser.add_argument("--band", type=int, nargs=3, metavar=("LOW_HZ", "HIGH_HZ", "PER_DECADE"))
+    parser.add_argument("--band", type=_band_number, nargs=3, metavar=("LOW_HZ", "HIGH_HZ", "PER_DECADE"))
     parser.add_argument("--step-mv", type=int, choices=dummy.spectral.STEPS)
     parser.add_argument("--phase-ms", type=int, choices=dummy.amperometric.HOLD_MS)
     parser.add_argument("--segments", type=int, choices=(1, 2))

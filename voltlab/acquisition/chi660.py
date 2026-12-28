@@ -108,11 +108,11 @@ class Link:
             if p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
             if table is not None:
-                # 2200 bytes take about 191 ms at 115200 baud, longer
-                # than the single-echo timeout. Never retry a short write.
+                # At 115200 baud a full 61,440-word table takes at least
+                # 10.67 seconds. Never retry a short or unacknowledged write.
                 previous = p.write_timeout
                 try:
-                    p.write_timeout = 1.0
+                    p.write_timeout = 1.0 if len(table) <= 2200 else 0.8 + 1.4 * len(table) / 11520
                     if p.write(table) != len(table):
                         raise IOError("交流波形表只写入了部分字节")
                 finally:

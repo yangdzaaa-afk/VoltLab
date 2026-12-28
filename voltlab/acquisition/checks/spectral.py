@@ -10,7 +10,7 @@ from time import perf_counter
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac
+from . import dac, lockin
 from .common import SENSITIVITY, _finish, _setup
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -304,7 +304,9 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
             if cancel():
                 series["state"] = "cancelled"
                 return
-            if packet == check:
+            if packet == lockin.WAVE_QUERY:
+                lockin.prepare(link)
+            elif packet == check:
                 observed = preflight(link.request(packet, size=4, timeout=0.55), rows[0], plan.mv)
                 link.trace["connection_check"] = observed
                 if not observed["passed"]:
@@ -319,7 +321,22 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 if cancel():
                     series["state"] = "cancelled"
                     return
-                if packet[:2] not in (b"\x63\x00", b"\x64\x00"):
+                if packet[:2] == b"\x35\x00":
+                    tone = plan.tones[i]
+                    if not tone.integrated or packet != tone.request():
+                        raise ValueError("低频采集指令与计划不符")
+                    raw = link.request(packet, size=lockin.LENGTH, timeout=tone.timeout)
+                    last = i + 1
+                    elapsed = perf_counter() - start
+                    try:
+                        spec.validate(raw, i + 1)
+                    except (ValueError, IOError):
+                        # Diagnostic evidence only. Never count or plot a rejected response.
+                        series["rejected"] = {"index": i + 1, "slot": 53, "raw": raw.hex()}
+                        raise
+                    received(raw, elapsed)
+                    series["received"] = i + 1
+                elif packet[:2] not in (b"\x63\x00", b"\x64\x00"):
                     link.request(packet, wait_ms=delay)
                 elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)

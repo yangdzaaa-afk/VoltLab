@@ -13,6 +13,7 @@ from tools.verify.acquisition.fft_adc import vector
 from tools.verify.acquisition.spectral import SpectralHost
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import frequency as fr
+from voltlab.acquisition.checks import lockin
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.fft_adc import target
 
@@ -21,13 +22,17 @@ class SweepHost(SpectralHost):
     def __init__(self, exe):
         super().__init__(exe)
         self.load(0x792080, 0x7A2430)
+        self.load(0x7B2600, 0x7B2D9A)
+        self.load(0x4318F0, 0x431989)
+        self.em.hook_add(UC_HOOK_CODE, self.control, begin=0x431670, end=0x431670)
+        self.em.hook_add(UC_HOOK_CODE, self.charge, begin=0x7C9E40, end=0x7C9E40)
         self.stub(0x7C80E0, 4, self.plot)
         # Only the logarithmic sweep's standard runtime pow() and MFC drawing
         # calls are replaced. Timing search, synthesizer and FFT run natively.
         self.map_pages(0xBA4730, 0xBA4740)
         self.em.mem_write(0xBA4730, bytes.fromhex("dd442404c3"))
         self.em.hook_add(UC_HOOK_CODE, self.power, begin=0xBA4730, end=0xBA4730)
-        for site in (0x796BF8, 0x7985B8, 0x799C5C):
+        for site in (0x796BF8, 0x7985B8, 0x799C5C, 0x79AF0A, 0x79C1E9, 0x79D4BD):
             self.em.hook_add(UC_HOOK_CODE, self.prefix, begin=site, end=site)
 
     def run(self, entry, *args, **kw):
@@ -47,7 +52,7 @@ class SweepHost(SpectralHost):
 
     def prefix(self, em, addr, *_):
         if self.partial and len(self.original) == len(self.frames_in):
-            if addr == 0x799C5C:
+            if addr == 0x799C5C and self.plan.low >= 100:
                 # End after the last replayed pair, using the native tail at 799C6C.
                 # This tests the epilogue, not the Windows escape-key handler.
                 self.put(em.reg_read(UC_X86_REG_EBP) - 0x68, 0)
@@ -65,9 +70,15 @@ class SweepHost(SpectralHost):
             (0x1374, p.density),
             (0x1378, p.density),
             (0x137C, p.density),
+            (0x1380, p.density),
+            (0x1384, p.density),
+            (0x1388, p.density),
             (0x13D0, 5),
             (0x13D4, 5),
             (0x13D8, 5),
+            (0x13DC, 5),
+            (0x13E0, 5),
+            (0x13E4, 5),
             (0x1994, 0x3140000),
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),
@@ -83,6 +94,40 @@ class SweepHost(SpectralHost):
             struct.pack("<3f", self.spec.narrow_i_gain, self.spec.second_gain, self.spec.narrow_v_gain),
         )
 
+    def control(self, em, *_):
+        if self.cursor < len(self.rx):
+            return
+        slot = self.frames[-1][0]
+        if slot == 67:
+            assert self.get(OBJ + 0x1AA8) == lockin.WAVE_ID
+            self.rx += struct.pack("<H", lockin.WAVE_ID if self.cached else 0)
+        elif slot == 23:
+            self.rx += b"\x00"
+        else:
+            raise ValueError(f"Unexpected control response after {slot}")
+
+    def charge(self, em, *_):
+        if self.cursor < len(self.rx):
+            return
+        assert self.cursor == len(self.rx) and self.frames[-1][0] == 53
+        i = len(self.original)
+        tone = self.plan.tones[i]
+        n = self.get(OBJ + 0x1B88)
+        size = self.get(OBJ + 0x1B8C)
+        div = struct.unpack("<f", em.mem_read(em.reg_read(UC_X86_REG_EBP) + 16, 4))[0]
+        assert (n, size, div) == (tone.n, tone.n // 4, tone.divider)
+        assert (self.f(0x162C), self.f(0x1E5C)) == (tone.frequency, self.plan.sensitivity)
+        if self.simulate:
+            centers = (-124, 21, 150, -19, 1510, 53, -1542, -7)
+            self.frames_in.append(
+                b"".join(
+                    (int((32768 + x) * div * tone.cycles * size) + j * 127 + i).to_bytes(6, "little")
+                    for j, x in enumerate(centers)
+                )
+                + bytes((129, 127))
+            )
+        self.rx += self.frames_in[i]
+
     def observe(self, em, addr, *args):
         InternalHost.observe(self, em, addr, *args)
         if addr != 0x7CC592 or self.frames[-1][0] not in (99, 100):
@@ -90,7 +135,7 @@ class SweepHost(SpectralHost):
         i = len(self.original)
         n = self.get(OBJ + 0x1B88)
         assert (n, self.get(OBJ + 0x1B94), self.cursor) == (self.plan.tones[i].n, 1, len(self.rx))
-        f, dt, div, sens, amp = self.spec.window(i + 1).settings[i]
+        f, dt, div, sens, amp = self.spec.window(i + 1).settings[0]
         bp = self.get(em.reg_read(UC_X86_REG_EBP))
         gain = struct.unpack("<f", em.mem_read(bp - 0xC4, 4))[0]
         assert (self.f(0x162C), self.f(0x15FC), self.get(OBJ + 0x1B9C), self.f(0x1E5C), gain) == (
@@ -128,7 +173,9 @@ class SweepHost(SpectralHost):
         narrow_v=None,
         check=DEFAULT_CHECK,
         internal=True,
+        cached=True,
     ):
+        self.cached = cached
         self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
         current = current or dict(zero=single(0.007), gain=single(0.993))
         voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
@@ -151,14 +198,19 @@ class SweepHost(SpectralHost):
             *plan.setup(ratio),
             *(cmd for i, x in enumerate(plan.positions()) if i < n for cmd in plan.steps(i, x, ratio)),
         ]
-        if not self.partial or plan.tones[n - 1].interleaved:
+        if not self.partial or (plan.low >= 100 and plan.tones[n - 1].interleaved):
             expected.extend(plan.finish(n))
+        tables = {}
+        if plan.low < 100 and not cached:
+            j = next(j for j, (cmd, _) in enumerate(expected) if cmd == lockin.WAVE_QUERY) + 1
+            tables = dict(lockin.tables())
+            expected[j:j] = [(header, 0) for header in tables]
         assert all(echo == ECHO for _, echo in self.records)
         responses = [tx for tx, echo in self.records if tx[2:4] != b"\2\0"]
         assert len(self.records) - len(responses) == int(not internal)
         assert responses == [ECHO + cmd for cmd, _ in expected]
         if internal:
-            assert self.tx == b"".join(responses)
+            assert self.tx == b"".join(ECHO + cmd + tables.get(cmd, b"") for cmd, _ in expected)
             waits = [
                 (i, t)
                 for i, (_, ms) in enumerate(expected, 1)
@@ -184,6 +236,8 @@ def verify(exe):
         prefix = host.frames_in[:2]
         assert host.verify(p, frames=prefix) == 2
         assert host.verify(p, frames=prefix, internal=False) == 2
+    # Force a cache miss for both sine tables in addition to cached plans.
+    assert host.verify(fr.Sweep(10, 100, 5), cached=False, ratio=single(1.00016)) == 6
     return len(fr.BANDS), points
 
 

@@ -1,4 +1,4 @@
-"""Three fixed-range decades on a 660E with its external leads detached.
+"""Fixed-range impedance from 0.1 Hz to 80 kHz on a 660E with its external leads detached.
 
 The range selector in this IMP branch is one-based. The synthesizer, timer,
 voltage amplifier and filter change at a decade boundary. Do not substitute
@@ -10,7 +10,7 @@ from functools import lru_cache
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, spectral
+from . import dac, lockin, spectral
 from .common import SENSITIVITY, _finish, _setup
 
 # (lower limit Hz, upper limit Hz, points per decade)
@@ -30,6 +30,7 @@ BANDS = (
     (100, 8000, 10),
     (100, 80000, 5),
     (100, 80000, 10),
+    *lockin.BANDS,
 )
 CLOCK = 50_000_000
 MODULUS = 1 << 28
@@ -62,6 +63,12 @@ class Tone:
     ticks: int
     high: bool
     interleaved: bool = False
+    integrated = False
+    timeout = 2.6
+
+    @property
+    def size(self):
+        return self.n * 6
 
     @property
     def n(self):
@@ -152,7 +159,7 @@ def tones(low, high, density):
             word = int(f0 * MODULUS / CLOCK + 0.001)
             f = single(word * CLOCK / MODULUS)
             result.append(Tone(f, word, timer(f), scale == 10_000))
-    if low == 100:
+    if low <= 100 and high > 100:
         # In the interleaved branch the host plots the target FFT grid. Do
         # not silently substitute the DDS frequency of the preceding branch.
         for bin_ in MID_BINS[density]:
@@ -161,12 +168,14 @@ def tones(low, high, density):
                 continue
             word = int(freq * (10 if freq < 100 else 1) * MODULUS / CLOCK)
             result.append(Tone(freq, word, 10000, False, True))
+    if low < 100:
+        result.extend(lockin.tones(low, high, density))
     return tuple(result)
 
 
 @dataclass(frozen=True)
 class Sweep:
-    low: int
+    low: float
     high: int
     density: int
     method = "IMP"
@@ -215,20 +224,39 @@ class Sweep:
         base[2] = (_packet(0, 3), 18)
         first = self.tones[0]
         bw = 1 if first.high else 3 if first.interleaved else 2
+        extra = ()
+        init = HIGH if first.high else MID if first.interleaved else LOW
+        if self.low < 100:
+            extra = ((spectral.ZERO, 2), (_packet(74, 5), 3), (lockin.WAVE_QUERY, 0))
+        if first.integrated:
+            bw = {1: 6, 10: 5, 100: 4}[self.high]
+            filters = lockin.SLOW_FILTERS if first.n == lockin.LONG else lockin.FILTERS
+            init = (
+                (_packet(9, 1, 1), 5),
+                (_packet(98, 0, 0, 1, 0, 0, 0, 0), 0),
+                (_packet(9, 1, 1), 5),
+                *filters,
+            )
         fc = (_packet(6, 1, bw, 1), 100)
         return (
             *base[:17],
+            *extra,
             *base[9:11],
             (_packet(120, 3), 5),
             (_packet(117, bw), 115),
             fc,
             fc,
             (spectral.ZERO, 2),
-            *(HIGH if first.high else MID if first.interleaved else LOW),
+            *init,
         )
 
     def steps(self, index, x, ratio):
         tone = self.tones[index]
+        if tone.integrated:
+            if self.high > 10 and index and self.tones[index - 1].frequency == 10:
+                yield from lockin.FILTERS
+            yield from tone.steps(self.tones[index - 1] if index else None)
+            return
         if index and self.tones[index - 1].high != tone.high:
             yield from LOW
         if index and tone.interleaved and not self.tones[index - 1].interleaved:
@@ -263,8 +291,13 @@ class Sweep:
             dc=[[32768, 32768] for _ in self.tones],
             clocks=[[t.word, t.ticks] for t in self.tones],
         )
-        if self.tones[-1].interleaved:
+        if any(t.interleaved for t in self.tones):
             data["prescale"] = [t.prescale for t in self.tones]
+        if self.low < 100:
+            data["integrations"] = [
+                [t.n, t.cycles, t.divider] if t.integrated else None for t in self.tones
+            ]
+            data["wave_id"] = lockin.WAVE_ID
         return data
 
 
@@ -272,11 +305,15 @@ def resolve(settings):
     if (
         set(settings) != {"method", "low", "high", "density"}
         or settings["method"] != "IMP"
-        or any(type(settings[k]) is not int for k in ("low", "high", "density"))
+        or any(type(settings[k]) is not int for k in ("high", "density"))
+        or (
+            type(settings["low"]) is not int
+            and not (type(settings["low"]) is float and settings["low"] == 0.1)
+        )
     ):
         raise ValueError("请核对内置电阻扫频参数")
     p = Sweep(settings["low"], settings["high"], settings["density"])
-    if not 3 <= p.count <= 30:
+    if not 3 <= p.count <= 60:
         raise ValueError("阻抗扫描点数不符")
     return p
 
@@ -285,7 +322,7 @@ def resolve(settings):
 class Input(spectral.WindowInput):
     method: str
     length: int
-    low: int
+    low: float
     high: int
     density: int
     adc_zero: float
@@ -310,7 +347,26 @@ class Input(spectral.WindowInput):
         return self.tone(1).divider
 
     def frame_size(self, index):
-        return self.tone(index).n * 6
+        return self.tone(index).size
+
+    def _check_index(self, index):
+        if type(index) is not int or not 1 <= index <= self.length:
+            raise ValueError("阻抗采样点号异常")
+
+    def validate(self, raw, index=1):
+        self._check_index(index)
+        tone = self.tone(index)
+        if tone.integrated:
+            lockin.validate(raw, tone, self.calibration(index))
+            return ()
+        return super().validate(raw, index)
+
+    def sample(self, raw, index):
+        self._check_index(index)
+        tone = self.tone(index)
+        if tone.integrated:
+            return lockin.sample(raw, index, tone, self.calibration(index))
+        return super().sample(raw, index)
 
     def unpack(self, raw, index):
         tone = self.tone(index)
@@ -342,18 +398,20 @@ class Input(spectral.WindowInput):
     def window(self, index=1):
         from ..decoders.fft_adc import Window
 
-        table = tones(self.low, self.high, self.density)
+        tone = self.tone(index)
+        if tone.integrated:
+            raise ValueError("该频点返回相位累加值，没有 FFT 窗")
         span, z1, g1, z2, g2 = self.calibration(index)
         return Window(
             self.method,
             self.mode,
             self.length,
-            table[index - 1].n,
+            tone.n,
             span,
             z1,
             g1,
             span,
             z2,
             g2,
-            tuple(t.setting() for t in table),
+            (tone.setting(),),
         )

@@ -10,6 +10,7 @@ from tools.verify.acquisition.replies import Replies
 from voltlab import __version__
 from voltlab.acquisition import chi660, dummy
 from voltlab.acquisition.checks import frequency as fr
+from voltlab.acquisition.checks import lockin
 from voltlab.acquisition.checks import spectral as sp
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.fft_adc import target
@@ -34,8 +35,24 @@ def settings(band):
 
 
 def waveform(spec, i, angle=0.01):
+    tone = spec.tone(i)
+    if tone.integrated:
+
+        def quarters(a, b, zero, gain):
+            parts = (a + b, a - b, -a - b, -a + b)
+            total = tone.divider * tone.cycles * tone.n // 4
+            return b"".join(
+                round((32768 + (val * gain + zero) * 32768 / 10) * total).to_bytes(6, "little")
+                for val in parts
+            )
+
+        return (
+            quarters(-0.05 * np.cos(angle), 0.05 * np.sin(angle), spec.adc_zero, spec.adc_gain)
+            + quarters(0.5, 0, spec.second_zero, spec.second_gain)
+            + bytes([129, 127])
+        )
     window = spec.window(i)
-    f, dt, div, s, a = window.settings[i - 1]
+    f, dt, div, s, a = window.settings[0]
     n = window.n
     c = target("IMP", n, f, dt)[0]
     phase = 2 * np.pi * c * np.arange(n) / n
@@ -55,7 +72,10 @@ def waveform(spec, i, angle=0.01):
 def simulate(monkeypatch, p, trace, received, stop=None, fail=None):
     monkeypatch.setattr(chi660, "sleep", lambda _: None)
     spec = p.from_adc(CAL)
-    tx = [(k, TEST if k == dummy.CHECK else b"") for k, _ in p.setup(RATIO)]
+    tx = [
+        (k, TEST if k == dummy.CHECK else b"\xd4\0" if k == lockin.WAVE_QUERY else b"")
+        for k, _ in p.setup(RATIO)
+    ]
     for i, x in enumerate(p.positions()):
         if stop and i >= stop:
             break
@@ -67,7 +87,7 @@ def simulate(monkeypatch, p, trace, received, stop=None, fail=None):
         elif fail == "current":
             raw = b"\x00" * 3 + raw[3:]
         for cmd, _ in p.steps(i, x, RATIO):
-            tx.append((cmd, raw if cmd[:2] in (b"c\0", b"d\0") else b""))
+            tx.append((cmd, raw if cmd[:2] in (b"c\0", b"d\0", b"5\0") else b""))
         if fail:
             break
     tx.extend((k, b"") for k, _ in p.finish(stop if stop else 1 if fail else p.count))
@@ -94,7 +114,7 @@ def test_numeric_sweep(monkeypatch, band, stop):
     simulate(monkeypatch, p, trace, pts, stop)
     assert trace["exit_sequence"] == "sent" and not any(row["slot"] == 2 for row in trace["steps"])
     assert len(pts) == (stop or p.count)
-    assert sum(row["slot"] in (99, 100) for row in trace["steps"]) == len(pts)
+    assert sum(row["slot"] in (99, 100, 53) for row in trace["steps"]) == len(pts)
     assert trace["series"]["state"] == ("cancelled" if stop else "complete")
     assert trace["dac"] == p.verification(RATIO)
     spec = fr.Input(**trace["series"]["spec"])
@@ -103,10 +123,21 @@ def test_numeric_sweep(monkeypatch, band, stop):
     for i, raw in enumerate(pts, 1):
         pkt, pilot = spec.sample(raw, i)
         assert not pilot and pkt.auxiliary[0] == p.tones[i - 1].frequency
-        assert spec.window(i).full_scale == (2.5 if pkt.auxiliary[0] > 10000 else 10)
-        assert spec.frame_size(i) == len(raw) == (6144 if p.tones[i - 1].interleaved else 12288)
+        assert spec.calibration(i)[0] == (2.5 if pkt.auxiliary[0] > 10000 else 10)
+        tone = p.tones[i - 1]
+        assert (
+            spec.frame_size(i)
+            == len(raw)
+            == (50 if tone.integrated else 6144 if tone.interleaved else 12288)
+        )
+        if tone.integrated:
+            assert len(pkt.counts) == 8
+            assert pkt.auxiliary[5:8] == (0, 0, 0)
+            with pytest.raises(ValueError, match="没有 FFT 窗"):
+                spec.window(i)
         assert pkt.values == pytest.approx(
-            (1000 * np.cos(0.01), 1000 * np.sin(0.01)), abs=0.08 if p.tones[i - 1].interleaved else 0.01
+            (1000 * np.cos(0.01), 1000 * np.sin(0.01)),
+            abs=0.08 if tone.interleaved or tone.integrated else 0.01,
         )
 
 
@@ -114,13 +145,24 @@ def test_numeric_sweep(monkeypatch, band, stop):
 def test_no_retry(monkeypatch, fault):
     trace, pts = {}, []
     with pytest.raises((ValueError, OSError)):
-        simulate(monkeypatch, fr.Sweep(*fr.BANDS[-1]), trace, pts, fail=fault)
+        simulate(monkeypatch, fr.Sweep(100, 80000, 10), trace, pts, fail=fault)
     assert not pts and trace["series"]["state"] == "interrupted"
     assert trace["exit_sequence"] == ("pending" if fault == "short" else "sent")
     assert sum(s["slot"] == 99 for s in trace["steps"]) == 1
 
 
-@pytest.mark.parametrize("band", [fr.BANDS[3], (100, 1000, 10), (100, 5000, 5), (100, 80000, 10)])
+@pytest.mark.parametrize(
+    "band",
+    [
+        fr.BANDS[3],
+        (100, 1000, 10),
+        (100, 5000, 5),
+        (100, 80000, 10),
+        (0.1, 1, 5),
+        (1, 1000, 5),
+        (0.1, 80000, 10),
+    ],
+)
 def test_remote_crossing(band):
     req = settings(band)
     p = dummy.resolve(req)
@@ -128,6 +170,8 @@ def test_remote_crossing(band):
     if band == fr.BANDS[3]:
         assert [spec.calibration(i)[0] for i in (1, 2, 3)] == [2.5, 2.5, 10]
         assert [t.frequency for t in p.tones] == [12597.6279296875, 10009.6689453125, 7944.181640625]
+    elif p.low < 100:
+        assert p.tones[-1].integrated
     else:
         assert p.tones[-1].frequency == 97.65625 and p.tones[-1].prescale == 10
         assert p.tones[-1].synthesized == 5242 * 50_000_000 / (10 * (1 << 28))
@@ -152,7 +196,8 @@ def test_remote_crossing(band):
     t, pts, specs, _ = receive(rows, **args)
     assert t["closed"] and len(pts) == p.count and specs == [spec]
     if "prescale" in rows[1]["dac"]:
-        rows[1]["dac"]["prescale"][-1] = 1
+        j = next(i for i, tone in enumerate(p.tones) if tone.prescale == 10)
+        rows[1]["dac"]["prescale"][j] = 1
         with pytest.raises(ValueError, match="时钟"):
             receive(rows, **args)
         rows[1]["dac"] = p.verification(RATIO)
@@ -161,6 +206,11 @@ def test_remote_crossing(band):
         with pytest.raises(ValueError, match="长度异常"):
             receive(rows, **args)
         rows[-2]["raw"] = data
+    if "integrations" in rows[1]["dac"]:
+        rows[1]["dac"]["integrations"][-1][1] += 1
+        with pytest.raises(ValueError, match="时钟"):
+            receive(rows, **args)
+        rows[1]["dac"] = p.verification(RATIO)
     rows[1]["dac"]["clocks"][0][1] += 1
     with pytest.raises(ValueError, match="时钟"):
         receive(rows, **args)

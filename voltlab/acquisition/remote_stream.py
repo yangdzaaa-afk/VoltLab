@@ -115,6 +115,9 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
     index, last, heartbeat = 0, 0, 0
     stage, spec, stopped, done = "hello", None, False, False
     deadline = monotonic() + 20
+    # The long sine table needs 10.67 s on the wire, and a single 0.1 Hz
+    # cycle needs another 10 s. Keep the live heartbeat active throughout.
+    gap = 34 if isinstance(timing, dummy.frequency.Sweep) and timing.low < 100 else 12
 
     def send(key):
         try:
@@ -132,7 +135,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
             if not stopped:
                 if cancel():
                     send(b"S")
-                    deadline = now + 12
+                    deadline = now + gap
                     stopped = True
                 elif stage != "hello" and now >= heartbeat:
                     send(b"H")
@@ -143,7 +146,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 continue
             m = _event(row)
             kind = m["event"]
-            deadline = monotonic() + 12
+            deadline = monotonic() + gap
             if kind == "hello" and stage == "hello":
                 if (m.get("version"), m.get("port"), m.get("interval"), m.get("points")) != (
                     __version__,
