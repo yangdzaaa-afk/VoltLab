@@ -36,6 +36,7 @@ function reflayout() {
 }
 function method(k, values = {}) {
   tech = k
+  $('benchStart').hidden = k !== 'ocp'
   const [title, keys] = methods[k]
   text('caption', code(k) + '　' + title)
   $('inputs').replaceChildren()

@@ -138,7 +138,8 @@ def exercise(host, api, inbox):
     check_project(host, inbox.parent / "混合实验 01.vlproj", api, controls, peaks, loaded)
     check_folder_workflow(inbox, evaluate, until, click, loaded)
     check_stream(inbox, evaluate, until, click, loaded)
-    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加及标记恢复通过"
+    check_instrument(evaluate, until, click, loaded)
+    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载模拟采集和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -237,13 +238,69 @@ def check_stream(inbox, evaluate, until, click, loaded):
     )
 
 
+def check_instrument(evaluate, until, click, loaded):
+    from voltlab.workflow import sessions
+
+    evaluate("method('ocp'); true")
+    click("#benchStart")
+    until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
+    click("#benchIsolated")
+    click("#benchSpot")
+    until(
+        "$('benchValue')?.textContent.includes('0.321 mV') && !$('benchIsolated').checked", "空载单次读数"
+    )
+    evaluate("""
+        $('benchDuration').value='8'
+        $('benchInterval').value='0.1'
+        $('benchInterval').onchange()
+        true
+    """)
+    click("#benchIsolated")
+    until("$('benchPlan').textContent.includes('80 点') && !$('benchBegin').disabled", "空载参数预览")
+    click("#benchBegin")
+    until(
+        loaded
+        + " && playing && signalInput.device && livePointCount>=4 && $('play').hidden && $('finish').textContent==='停止采集'",
+        "空载采集首帧",
+    )
+    click("#snapshot")
+    until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "采集中直接标记")
+    click("#finish")
+    until(
+        loaded
+        + " && !playing && !signalInput.active && files.at(-1)[0].includes('空载') && !$('play').hidden",
+        "停止并保留空载记录",
+    )
+    (file,) = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "instrument"]
+    items, _, state = sessions.load(file)
+    assert state == "stopped" and 4 <= len(items[0][1][1]) < 80
+    assert sessions.timeline(file)[0]["note"] == "空载采集标记"
+
+
+def simulated_usb(port, *, confirmed, interval, points, trace, ready, received, cancel):
+    from voltlab.acquisition.decoders.adc import Channel, single
+
+    assert (port, confirmed, interval, points) == ("COM8", True, 0.1, 80)
+    trace.update(firmware={"version": "22.02"}, exit_sequence="pending")
+    ready(Channel("OCPT", 4, points, 10.0, 0.005, 0.999, 9.8, single(interval), divider=40000))
+    for i in range(points):
+        if cancel():
+            break
+        received(((32768 + i) * 40000).to_bytes(4, "little"), 0.2 + i * 0.1)
+        time.sleep(0.1)
+    trace.update(
+        series={"state": "cancelled" if cancel() else "complete"}, closed=True, exit_sequence="sent"
+    )
+
+
 def main():
     if sys.platform != "win32":
         raise SystemExit("此命令需要 Windows 和 Edge WebView2")
     import webview
 
+    from voltlab.acquisition import ocpt_run
     from voltlab.desktop import dialogs
-    from voltlab.desktop.controllers import files, planning
+    from voltlab.desktop.controllers import capture, files, planning
     from voltlab.desktop.windows import Windows
     from voltlab.workflow import sessions
 
@@ -260,6 +317,11 @@ def main():
         return "模拟固件 11.02"
 
     with (
+        patch.object(capture, "candidates", return_value=["COM8"]),
+        patch.object(
+            capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}
+        ),
+        patch.object(ocpt_run, "acquire", side_effect=simulated_usb),
         patch.object(planning, "candidates", return_value=["COM8"]),
         patch.object(planning, "port_report", return_value="模拟串口"),
         patch.object(planning, "probe", side_effect=dummy_probe),
@@ -289,7 +351,7 @@ def main():
             webview.start(run, gui="edgechromium", private_mode=True)
         finally:
             host.shutdown()
-        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 3:
+        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 4:
             raise SystemExit("桌面自检没有完成")
         print(outcome[0])
 

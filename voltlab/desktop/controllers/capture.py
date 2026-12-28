@@ -3,11 +3,15 @@
 from uuid import uuid4
 
 from voltlab.acquisition.examples import demonstration
+from voltlab.acquisition.link660 import candidates
+from voltlab.acquisition.ocpt_run import FILTER
 from voltlab.acquisition.source import Source
+from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow.incoming import can_find_peaks, profile
+from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
 
 # Until the last poll, the browser uses provisional row numbers for incoming
@@ -15,6 +19,9 @@ from voltlab.workflow.streaming import Stream
 MUTATIONS = {
     "captureInspect",
     "captureStart",
+    "instrumentStart",
+    "instrumentSpot",
+    "probe",
     "examples",
     "open",
     "retrieve",
@@ -35,13 +42,14 @@ MUTATIONS = {
 class Workspace:
     def __init__(self):
         self.token = None
+        self.instrument = False
         self.source = None
         self.pending = False
         self.ids = []
 
     def check(self, command):
         if self.pending and command in MUTATIONS:
-            raise ValueError("请先结束离线接收")
+            raise ValueError("请先停止 USB 采集" if self.instrument else "请先结束离线接收")
 
     def publish(self, api, items, channel, options):
         if self.pending:
@@ -75,11 +83,19 @@ def inspect(api, _cmd, p):
     )
 
 
-def start(api, _cmd, p):
+def bench_info(api, cmd, p):
+    return dict(ports=candidates(), intervals=sorted(FILTER), target="本机 USB")
+
+
+def _idle(api):
     if api._watch is not None:
         raise ValueError("请先停止目录监测")
     if api._session and api._session.thread.is_alive():
         raise ValueError("请先结束回放")
+
+
+def start(api, _cmd, p):
+    _idle(api)
     work = api._capture
     source = work.source
     if not source or work.token != p.get("token"):
@@ -107,13 +123,20 @@ def start(api, _cmd, p):
         follow=p.get("follow", False),
         idle=p.get("idle", 0),
     )
+    return _start_record(api, run)
+
+
+def _start_record(api, run):
+    work = api._capture
+    channel = run.channel
     offset = len(api._items)
-    files = api._list() + api._list(source.items)
+    files = api._list() + api._list(run.source.items)
     run.start()
     api._session = run
     api._chart = api._editor = api._bounds = None
     work.pending, work.source, work.token = True, None, None
     work.ids = []
+    work.instrument = isinstance(run, InstrumentStream)
     return dict(
         record=run.path.name,
         files=files,
@@ -123,4 +146,35 @@ def start(api, _cmd, p):
     )
 
 
-COMMANDS = {"captureInspect": inspect, "captureStart": start}
+def bench(api, cmd, p):
+    _idle(api)
+    if p.get("confirmed") is not True or p.get("port") not in candidates():
+        raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
+    if cmd == "instrumentSpot":
+        trace = {}
+        try:
+            return isolated_spot(p["port"], confirmed=True, trace=trace)
+        except (OSError, RuntimeError, ValueError) as exc:
+            if trace.get("exit_sequence") == "pending":
+                raise ValueError(f"{exc}。退出未确认，请保持断开并现场核实仪器状态") from exc
+            raise
+    options = p["options"]
+    settings = profile(dict(options, basis="raw", currentSign="record"))
+    settings.update(
+        mode="raw", paper=preferences(options.get("paper", {})), shift=str(reference(settings["ref"]))
+    )
+    return _start_record(
+        api,
+        InstrumentStream(
+            port=p["port"], confirmed=True, interval=p["interval"], points=p["points"], settings=settings
+        ),
+    )
+
+
+COMMANDS = {
+    "captureInspect": inspect,
+    "captureStart": start,
+    "instrumentInfo": bench_info,
+    "instrumentSpot": bench,
+    "instrumentStart": bench,
+}

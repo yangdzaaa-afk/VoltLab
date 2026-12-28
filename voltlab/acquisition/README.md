@@ -1,8 +1,8 @@
-# 离线接收与解码
+# 仪器接入、离线接收与解码
 
 [接收核查](../../docs/verification/接收核查.md) · [构造与边界测试](../../tests/acquisition/) · [数值对照](../../tools/verify/acquisition/)
 
-[usb_info](usb_info.py) 和 [link660](link660.py) 负责设备信息与连接检查。当前没有经过实机验证的实验输出路径。VLRX/1 是 VoltLab 离线测试格式，不能直接发送到工作站。
+[usb_info](usb_info.py) 和 [link660](link660.py) 负责设备信息与连接检查。[单次开路输入](spot.py)和[开路时间序列](ocpt_run.py)经 [chi660](chi660.py) 使用 USB 独立通信，仅限电极夹脱离电解池。桌面由[采集记录](../workflow/instrument.py)逐点写入本机，需收到完整计划、完成退出请求并关闭串口后才会标为完整。VLRX/1 是 VoltLab 离线测试格式，不能直接发送到工作站。
 
 | 阶段 | 入口 | 责任 |
 |---|---|---|

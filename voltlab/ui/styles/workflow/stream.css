@@ -44,3 +44,77 @@
   padding-top: 13px;
   border-top: 1px solid var(--line);
 }
+
+#benchStart {
+  margin-top: 12px;
+  color: var(--key);
+  border-color: var(--key);
+  width: 100%;
+}
+#box:has(#benchPane) {
+  width: min(470px, 95vw);
+}
+#benchPane {
+  display: grid;
+  gap: 11px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+#benchPane p {
+  color: var(--dim);
+  margin: 0;
+}
+#benchPane .line {
+  margin: 0;
+  grid-template-columns: 105px minmax(0, 1fr);
+}
+.benchHead, .benchVerify, .benchActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.benchHead {
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.benchHead span {
+  font-size: 12px;
+  color: var(--dim);
+}
+.benchVerify {
+  cursor: pointer;
+  padding-top: 8px;
+}
+.benchVerify input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--key);
+}
+#benchPlan, #benchValue {
+  font-weight: 550;
+  color: var(--key);
+}
+#benchValue:empty {
+  display: none;
+}
+#benchPlan.invalid {
+  color: #994321;
+}
+.benchActions {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.benchActions button:first-child {
+  margin-right: auto;
+}
+header #ports.isReading em {
+  background: #62ddba;
+}
+#finish.stopUSB {
+  color: #fff;
+  background: #a63231;
+  border-color: #a63231;
+  font-weight: 600;
+}

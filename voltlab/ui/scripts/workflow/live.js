@@ -32,7 +32,11 @@ function freeze(on) {
   $('limit').disabled = on
   $('finish').hidden = !on
   $('speed').hidden = on && signalInput.active
-  text('finish', on && signalInput.active ? '结束接收' : '结束回放')
+  const hardware = on && signalInput.device
+  text('finish', hardware ? '停止采集' : on && signalInput.active ? '结束接收' : '结束回放')
+  $('finish').classList.toggle('stopUSB', hardware)
+  $('play').hidden = hardware
+  $('ports').classList.toggle('isReading', hardware)
   if (on) {
     $('play').disabled = false
     $('live').title = ''
@@ -184,11 +188,11 @@ function startPlayback(name) {
   livePointCount = 0
   freeze(true)
   if (signalInput.active) {
-    status('离线分块接收 · 完整采样点自动保存')
-    text('hint', '接收时可调整分析和标记时刻。暂停只影响文件读取。')
+    status(signalInput.device ? 'USB 采集 · 电极夹保持断开' : '离线分块接收 · 完整采样点自动保存')
+    text('hint', signalInput.device ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。' : '接收时可调整分析和标记时刻。暂停只影响文件读取。')
     text('source', '等待首批完整采样点')
     text('empty', '等待首批完整采样点…')
-    text('live', '离线接收 · 未连接仪器')
+    text('live', signalInput.device ? '正在核对固件与标定' : '离线接收 · 未连接仪器')
   } else {
     status('按文件点数等比例回放 · ' + name)
     text('hint', '可在回放中修改分析或标记时刻。原始数据独立保存。')
@@ -204,7 +208,17 @@ async function finishReplay() {
 
   ++serial
   clearTimeout(timer)
-  if (signalInput.active) return signalInput.finish(await api('end'))
+  if (signalInput.active) {
+    if (signalInput.device) {
+      text('finish', '正在停止…')
+      $('finish').disabled = true
+    }
+    try {
+      return signalInput.finish(await api('end'))
+    } finally {
+      $('finish').disabled = false
+    }
+  }
   const info = await api('end').finally(() => freeze(false))
   if (info.error) throw Error(info.error)
   if (info.state === 'complete') {
@@ -216,6 +230,12 @@ async function finishReplay() {
   status('当前显示中止时的数据，原文件仍在左侧列表')
 }
 function pinLive() {
+  if (signalInput.device) {
+    return guard(async () => {
+      const mark = await api('pin', { note: '空载采集标记' })
+      status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
+    })
+  }
   const field = el('input', '')
   field.id = 'pinName'
   field.maxLength = 240
@@ -378,7 +398,7 @@ async function historyList() {
     const button = btn('', () => restoreRecord(name))
     const state = item.state === 'complete' ? '' : ' · 未完成'
     const source =
-      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收' }[item.source] ||
+      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: 'USB 空载' }[item.source] ||
       '记录'
     const desc = [stamp, source + state, item.technique, modeName(item.mode)].filter(Boolean).join('　')
     button.className = 'record'

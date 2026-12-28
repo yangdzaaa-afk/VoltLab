@@ -63,7 +63,7 @@
     ><button id="archive">历史记录</button> <i class="divider"></i><button id="quant">定量分析</button
     ><button id="circuits">等效电路</button><button id="cvSim">CV 模拟</button
     ><button id="more">工具</button> <span class="spacer"></span
-    ><button id="ports" title="离线工作台，查看连接信息"><em></em><span>CHI660E　</span>离线</button>
+    ><button id="ports" title="查看连接、诊断与空载采集"><em></em><span>CHI660E　</span>USB</button>
   </header>
   <section id="projectMenu" hidden aria-label="项目">
     <div><strong id="projectName"></strong><small id="projectSummary"></small></div>
@@ -133,6 +133,7 @@
           </select>
         </div>
         <div id="inputs"></div>
+        <button id="benchStart" type="button" hidden>USB 空载采集…</button>
       </form>
       <div class="foot" id="planActions">
         <button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter">
@@ -1035,6 +1036,7 @@
   <script src="scripts/workflow/conversion.js"></script>
   <script src="scripts/workflow/monitor.js"></script>
   <script src="scripts/workflow/stream.js"></script>
+  <script src="scripts/workflow/instrument.js"></script>
   <script src="scripts/workflow/live.js"></script>
   <script src="scripts/analysis/quant.js"></script>
   <script src="scripts/analysis/circuits.js"></script>

@@ -161,23 +161,7 @@ const signalInput = (() => {
           seconds: follow ? 0 : +speed.value,
           options,
         })
-        active = { last, offset: reply.offset }
-        $('box').close()
-        try {
-          presentRecord(reply.files, reply.ids, reply.options)
-          startPlayback(reply.record)
-          text(
-            'shift',
-            reply.options.shift == null
-              ? '当前数据不换算电位'
-              : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
-          )
-          $('files').children[reply.ids[0]]?.scrollIntoView({ block: 'nearest' })
-        } catch (e) {
-          const stopped = await api('end')
-          finish(stopped)
-          throw e
-        }
+        await present(reply, last)
       } finally {
         busy(false)
       }
@@ -203,10 +187,32 @@ const signalInput = (() => {
     return inspect('method/' + (typeof method === 'string' && method ? method : code(tech)))
   }
 
+  async function present(reply, last, device = false) {
+    active = { last, offset: reply.offset, device }
+    $('box').close()
+    try {
+      presentRecord(reply.files, reply.ids, reply.options)
+      startPlayback(reply.record)
+      text(
+        'shift',
+        reply.options.shift == null
+          ? '当前数据不换算电位'
+          : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
+      )
+      $('files').children[reply.ids[0]]?.scrollIntoView({ block: 'nearest' })
+    } catch (e) {
+      const stopped = await api('end')
+      finish(stopped)
+      throw e
+    }
+  }
+
   function progress(info) {
     const s = info.capture
     const count = info.points.toLocaleString()
-    const action = paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
+    const action = active.device
+      ? s.waiting || 'USB 空载采集'
+      : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
     text('source', action + ' · ' + s.method + ' · ' + count + ' 点')
     text(
       'live',
@@ -221,7 +227,7 @@ const signalInput = (() => {
         .filter(Boolean)
         .join(' · '),
     )
-    $('live').title = s.waiting || '已校验 ' + s.blocks + ' 个输入块'
+    $('live').title = s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
     $('snapshot').disabled = !info.points || livePending || !!liveIssue
     for (let i = active.offset; i < files.length; ++i) {
       files[i][2] = info.points
@@ -232,7 +238,7 @@ const signalInput = (() => {
 
   function finish(info) {
     if (!active) return
-    const { last, offset } = active
+    const { last, offset, device } = active
     active = null
     freeze(false)
     const library = info?.library
@@ -258,12 +264,17 @@ const signalInput = (() => {
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
-    $('live').title = problem || '离线接收记录已保存到历史'
-    status(problem || '各通道已保存，可在历史记录中查看标记和分析条件', !!problem)
+    $('live').title = problem || (device ? '空载读数已写入历史记录' : '离线接收记录已保存到历史')
+    const saved = device ? '空载检查已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
+    status(problem || (data ? saved : '接收已结束，未形成曲线'), !!problem)
   }
 
   return {
     open,
+    present,
+    get device() {
+      return !!active?.device
+    },
     progress,
     finish,
     get active() {

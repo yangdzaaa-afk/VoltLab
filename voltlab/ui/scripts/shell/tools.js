@@ -14,7 +14,8 @@ async function ports() {
   profile.hidden = true
   const nodes = [
     el('p', report),
-    el('p', '串口列表仅反映本机。未接通实验采集，不能通过此界面开始或停止实验。'),
+    btn('单次读数与 OCPT 空载采集…', instrumentDialog),
+    el('p', '下方诊断使用本机 USB 串口。实测前请保持电极夹脱离电解池。'),
     btn('对照原厂 CFG…', async () => {
       const data = await api('preferences')
       if (!data) return
