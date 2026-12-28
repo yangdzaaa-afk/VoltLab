@@ -23,6 +23,8 @@
 3. [workflow.pipeline](../voltlab/workflow/pipeline.py) 的 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
 4. [paper](../voltlab/reporting/paper.py) 负责坐标、单位、图形和几何数据。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
 
+图中标注的[鼠标和编辑操作](../voltlab/ui/scripts/plots/annotations.js)与[坐标校验和渲染](../voltlab/reporting/annotations.py)分别维护。[标注测试](../tests/reporting/test_annotations.py)包含缩放、对数轴、反向轴、历史记录和回放前缀。
+
 ## 桌面接口
 
 窗口只公开 `Api.call`。入口对请求串行处理，将文件重名和异常转换为界面能显示的错误。命令名不可重复注册。新增桌面操作时在相应模块的 `COMMANDS` 中注册，并在 [桌面测试](../tests/desktop/) 使用模拟选择框覆盖取消、错误和成功路径。

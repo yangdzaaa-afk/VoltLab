@@ -16,12 +16,13 @@ const plotNav=(()=>{
  function buttons(){
   $('previousRange').disabled=!stacks[view]?.length
   $('fullRange').disabled=!hasRange()
-  for(const id of ['enlarge','translate']){
+  for(const id of ['enlarge','translate','annotate']){
    $(id).classList.toggle('selected',action===id)
    $(id).setAttribute('aria-pressed',String(action===id))
   }
  }
  function tool(name){
+  chartNotes.cancel()
   cancel()
   action=name
   canvas.dataset.tool=name
@@ -105,7 +106,7 @@ const plotNav=(()=>{
  }
  function down(e){
   const use=e.button===1?'translate':e.button===0?(e.altKey?'translate':action):''
-  if(!use||drag||$('plot').classList.contains('pending'))return
+  if(!use||use==='annotate'||drag||$('plot').classList.contains('pending'))return
   const r=frame(e)
   if(!r?.inside)return
   e.stopImmediatePropagation()
@@ -146,7 +147,7 @@ const plotNav=(()=>{
   }
  }
  function scroll(e){
-  if(drag||hand.busy()||!$('selection').hidden||!e.deltaY)return
+  if(drag||chartNotes.dragging()||hand.busy()||!$('selection').hidden||!e.deltaY)return
   const r=frame(e)
   if(!r?.inside)return
   e.preventDefault()
@@ -169,7 +170,7 @@ const plotNav=(()=>{
   for(const name of ['pointercancel','lostpointercapture'])canvas.addEventListener(name,cancel)
   canvas.addEventListener('wheel',scroll,{passive:false})
   canvas.addEventListener('dblclick',e=>{
-   if(e.button===0&&frame(e)?.inside){tool('');$('fullRange').click()}
+   if(action!=='annotate'&&e.button===0&&frame(e)?.inside){tool('');$('fullRange').click()}
   })
   document.addEventListener('keydown',e=>{
    if(e.key==='Escape'&&(action||drag)&&!document.querySelector('dialog[open]')){
@@ -179,5 +180,5 @@ const plotNav=(()=>{
   window.addEventListener('resize',cancel)
   $('styleForm').addEventListener('change',buttons)
  }
- return {attach,restore,frame,before,shown,tool,hasRange,dragging:()=>!!drag,busy:()=>!!drag||!!action}
+ return {attach,restore,frame,before,shown,tool,hasRange,dragging:()=>!!drag||chartNotes.dragging(),busy:()=>!!drag||!!action}
 })()

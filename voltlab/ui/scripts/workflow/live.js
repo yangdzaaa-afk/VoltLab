@@ -155,7 +155,7 @@ function presentRecord(all,ids,o){
  if(o.quant)quant.restore(o.quant)
  if(o.circuit)circuits.restore(o.circuit)
  if(o.cvmodel)cvSim.restore(o.cvmodel)
- reflayout();mode(o.mode||'raw');drawFiles(all,ids,[],true)
+ reflayout();mode(o.mode||'raw');chartNotes.restore(o.paper?.annotations);drawFiles(all,ids,[],true)
  panel(false)
 }
 async function restoreRecord(config=null){

@@ -3,7 +3,7 @@ import io
 import sys
 from pathlib import Path
 import math
-from voltlab.reporting import appearance
+from voltlab.reporting import annotations, appearance
 from decimal import Decimal
 import numpy as np
 from matplotlib.figure import Figure
@@ -370,6 +370,7 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
         if getattr(rows,'edge',None) is None:
             appearance.legend(ax,cfg,len(rows),add_legend)
         finish_axes(ax)
+        annotations.draw(ax,labels,rows,cfg.get('annotations'),geometry,scale)
         if panel is not None:
             for spine in ax.spines.values():
                 spine.set_linewidth(spine.get_linewidth()*scale)

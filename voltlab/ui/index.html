@@ -2,6 +2,7 @@
 <link rel="stylesheet" href="styles/station.css">
 <link rel="stylesheet" href="styles/workspace.css">
 <link rel="stylesheet" href="styles/baseline.css">
+<link rel="stylesheet" href="styles/annotations.css">
 <header>
 <b id="brand"><svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M2 5h5l7 18 8-18h10" stroke="#61dbca" fill="none" stroke-width="3" stroke-linejoin="round"/><path d="M2 16h12l5-9 5 12h8" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></svg>VoltLab</b>
 <nav><button id="wave" title="实验设计  Alt+1">实验设计</button><button id="curve" title="数据分析  Alt+2">数据分析</button></nav>
@@ -33,6 +34,7 @@
 <div id="middle">
 <div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><div id="viewTools" role="toolbar" aria-label="坐标范围" hidden>
 <button id="copyChart" aria-label="复制当前图" title="复制当前图像 · Ctrl+Shift+C"></button>
+<button id="annotate" title="标注文字 · 拖动可加箭头，Esc 退出" aria-label="图中标注" hidden></button>
 <button id="enlarge" aria-label="框选放大" title="框选放大 · 或用滚轮缩放，Ctrl 只缩放 X，Shift 只缩放 Y"></button>
 <button id="translate" aria-label="平移" title="平移 · 也可按 Alt 或中键拖动，Esc 退出"></button>
 <button id="previousRange" aria-label="上一个范围" title="上一个范围"></button>
@@ -46,7 +48,7 @@
 <label><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点"></label>
 <span id="axisUnit">V</span><button id="resetWindow">重选</button>
 </div>
-<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><svg id="drawBase" aria-hidden="true" hidden><line/><circle r="3"/><circle r="3"/></svg><div id="zoomBox" hidden></div><div id="selection" hidden></div></div></div>
+<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><svg id="drawBase" aria-hidden="true" hidden><line/><circle r="3"/><circle r="3"/></svg><svg id="noteGuide" hidden aria-hidden="true"><line/><text/></svg><div id="zoomBox" hidden></div><div id="selection" hidden></div></div></div>
 <div id="readout"></div>
 <div id="transport"><span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
 <label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
@@ -64,6 +66,7 @@
 <label id="chargeUnits" hidden>电量单位<select name="chargeUnit"><option value="auto">自动选择</option><option>mC</option><option>µC</option><option>nC</option><option>pC</option><option>C</option></select></label>
 <div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
 <input hidden name="series"><button id="curveAppearance" type="button">编辑曲线和图例</button>
+<button id="noteManager" type="button" hidden>图中标注</button>
 <div class="pair"><label>图例位置<select name="legendPos"><option value="best">自动</option><option value="upper left">左上</option><option value="upper right">右上</option><option value="lower left">左下</option><option value="lower right">右下</option><option value="center left">靠左</option><option value="center right">靠右</option></select></label>
 <label>网格线<select name="grid"><option value="off">隐藏</option><option value="both">横纵</option><option value="x">纵线</option><option value="y">横线</option></select></label></div>
 <label id="zAspect" hidden>Nyquist 比例<select name="aspect"><option value="equal">横纵等比例</option><option value="auto">自动填满画布</option></select></label>
@@ -345,6 +348,7 @@
 <script src="scripts/workflow/worklist.js"></script>
 <script src="scripts/workspace.js"></script>
 <script src="scripts/plots/appearance.js"></script>
+<script src="scripts/plots/annotations.js"></script>
 <script src="scripts/plots/navigation.js"></script>
 <script src="scripts/plots/panels.js"></script>
 <script src="scripts/analysis/hand.js"></script>

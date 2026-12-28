@@ -37,6 +37,12 @@ def exercise(window):
     )
     until(six_peaks, "自动寻峰")
     peaks = evaluate("JSON.stringify(axes.metrics)")
+    click("#paperTab")
+    click("#noteManager")
+    click("#noteDirect")
+    evaluate("$('noteText').value='CV test'; true")
+    click("#noteSave")
+    until(six_peaks + " && axes?.markBoxes?.length === 1", "坐标标注")
     click("#snapshot")
     until("$('live').textContent.includes('分析已保存')", "保存分析")
     click("#clear")
@@ -45,9 +51,12 @@ def exercise(window):
     until("$('box').open && $('body').querySelector('button')", "读取历史记录")
     click("#body button")
     until(six_peaks + " && files.length === 3 && !$('box').open", "重开记录")
+    until(
+        "axes?.markBoxes?.length === 1 && paper().annotations.items[0].text === 'CV test'", "恢复图中标注"
+    )
     if evaluate("JSON.stringify(axes.metrics)") != peaks:
         raise RuntimeError("恢复后的寻峰结果不一致")
-    return "实验设计 → 三条模拟 CV → 六个峰 → 保存、清空、重开，逐项结果相同"
+    return "实验设计 → 三条模拟 CV → 六个峰与图中标注 → 保存、清空、重开，逐项结果相同"
 
 
 def main():

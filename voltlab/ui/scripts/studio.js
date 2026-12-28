@@ -1,4 +1,4 @@
-const paper=()=>Object.fromEntries(new FormData($('styleForm')))
+const paper=()=>({...Object.fromEntries(new FormData($('styleForm'))),...chartNotes.settings()})
 let playing=false,paused=false,serial=0
 let axes=null
 function clearMetrics(){
@@ -147,6 +147,7 @@ function clearIntervalFields(){
  $('segment').value='1';$('relationship').value='curve'
 }
 function setupStudio(){
+ chartNotes.attach()
  plotNav.attach()
  setupInterval()
  inspectPoints()

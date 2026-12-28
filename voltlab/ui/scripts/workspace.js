@@ -2,6 +2,7 @@
 const desk=(()=>{
  const icons={
   copyChart:'M9 9h12v12H9zM5 16H3V3h13v2M11 17l3-4 2 2 3-3',
+  annotate:'M5 7V4h14v3M12 4v16M8 20h8',
   enlarge:'M15.5 15.5L21 21M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16M6 10h8m-4-4v8',
   translate:'M12 2v20M8 6l4-4 4 4M8 18l4 4 4-4M2 12h20M6 8l-4 4 4 4m12-8 4 4-4 4',
   previousRange:'M9 5l-6 6 6 6M3 11h11c5 0 7 3 7 8',

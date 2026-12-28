@@ -129,6 +129,7 @@ function payload(){
 function schedule(ms=220,retain=false){
  if(view==='curve')hand.sync()
  plotNav.before()
+ chartNotes.sync()
  if(playing)return configureLive(ms)
  clearTimeout(timer)
  const r=++revision
@@ -515,7 +516,7 @@ async function init(){
   const folder=await api('watch')
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
- bind('clear',async()=>{await stop();await api('clear');hand.clear();associate(null);$('styleForm').elements.namedItem('series').value='';$('options').reset();mode('raw');drawFiles([],[],[])})
+ bind('clear',async()=>{await stop();await api('clear');hand.clear();chartNotes.clear();associate(null);$('styleForm').elements.namedItem('series').value='';$('options').reset();mode('raw');drawFiles([],[],[])})
  for(const k of ['xlsx','png','svg','pdf'])bind(k,async()=>status(await api(k,payload())))
  $('strip').oninput=()=>{associate(null);reflayout();schedule()}
  $('form').oninput=e=>{if(e.target.id!=='basis')view==='wave'?schedule():switchView('wave')}
