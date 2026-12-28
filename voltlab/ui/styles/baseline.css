@@ -1,0 +1,30 @@
+#box:has(.signalEditor.previewing){width:min(1110px,96vw);max-width:96vw;padding:18px 22px}
+.signalEditor.previewing{grid-template-columns:minmax(282px,31%) minmax(0,1fr);gap:24px}
+.signalEditor.previewing .line{display:grid;align-items:center;grid-template-columns:119px minmax(0,1fr);gap:8px;margin:8px 0}
+.signalEditor.previewing .line>label{font-size:12.5px;white-space:nowrap}
+.signalEditor.previewing .line>input,.signalEditor.previewing .line>select{width:100%;min-width:0;font-variant-numeric:tabular-nums;padding-inline:6px}
+.signalEditor.previewing p{font-size:12.5px;line-height:1.65;color:var(--muted)}
+.signalEditor.previewing button.primary{width:100%;min-height:34px}
+.baselineBench{min-width:0;border-left:1px solid var(--line);padding-left:20px}
+.baselineToolbar,.baselineViews,.baselineCaption{display:flex;align-items:center;gap:5px}
+.baselineToolbar select{max-width:68%;min-width:0;text-overflow:ellipsis;height:34px;line-height:1.35;padding:4px 9px}
+.baselineToolbar select:first-child{flex:1}
+#body .baselineViews button{margin:8px 0;padding:5px 11px;border-color:transparent}
+#body .baselineViews button.active{background:#ddf2ef;color:#075f59;font-weight:600}
+#body #baselineReset{margin-left:auto;color:#36566b}
+.baselineStage{height:clamp(260px,46vh,435px);position:relative;background:white}
+.baselineStage img,.baselineStage canvas{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.baselineStage img:not([src]){display:none}
+.baselineStage canvas{touch-action:none;user-select:none}
+.baselineCaption{font-size:12px;gap:14px;color:#526778;border-top:1px solid var(--line);padding-top:10px}
+.baselineCaption span:before{content:'';display:inline-block;width:14px;vertical-align:3px;border-top:2px solid #175c97;margin-right:5px}
+.baselineCaption span:nth-of-type(2):before{border-top:2px dashed #c6482a}
+.baselineCaption span:nth-of-type(3):before{border-top:8px solid #f6e4d1;vertical-align:1px}
+.baselineCaption b{margin-left:auto;font-weight:500;color:#006a60}
+.baselineBench p.baselineHint{margin:8px 0 0;color:#486476}
+.baselineBench p.baselineHint.error{color:#b43c28}
+@media(max-height:740px){
+ .signalEditor.previewing .line{margin:5px 0}
+ .signalEditor.previewing h2{margin:0 0 6px}
+ .baselineStage{height:300px}
+}

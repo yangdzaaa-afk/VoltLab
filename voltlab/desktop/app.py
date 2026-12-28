@@ -444,13 +444,16 @@ class Api:
                     info['raw']=frame(fallback,base)
                     self._chart=(fallback[1],info['raw'][-1])
             return info
-        if cmd=='checkRecipe':
+        if cmd in ('checkRecipe','baselinePreview'):
             items=[self._items[i] for i in p['ids']]
             o=dict(p['o'],mode='raw',r='',cycle='',scan=p['o'].get('scan',''))
             if not items:
                 raise ValueError('请先选择原始信号')
             if items[0][1][0] in ('E','V','ZE'):
                 o['shift']=str(reference(o['ref'])) if o.get('basis')=='raw' else '0'
+            if cmd=='baselinePreview':
+                from voltlab.reporting.baseline_preview import preview
+                return preview(items,o,p)
             return len(derive(items,o))
         if cmd=='catalog':
             return [GROUPS,METHODS,FIELDS,CODES,OPTIONS,LABELS]

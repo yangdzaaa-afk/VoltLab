@@ -257,6 +257,10 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
         for i,((name,x,y,f),color) in enumerate(zip(rows,colors)):
             label=traces[i]['label']
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            if hasattr(rows,'baseline'):
+                from voltlab.reporting.baseline_preview import plot
+                plot(ax,rows,i,x,y,name)
+                continue
             if hasattr(rows,'cv'):
                 from voltlab.analysis.simulation import studio as cv_studio
                 cv_studio.render_trace(ax,rows,i,x,y,color,label)

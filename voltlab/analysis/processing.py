@@ -6,10 +6,10 @@ from voltlab.analysis.core import number,process
 from voltlab.formats.dataio import TraceName
 from voltlab.analysis.measure import branches
 from voltlab.reporting.paper import scale_current
-from voltlab.analysis import signals
+from voltlab.analysis import baselines, signals
 
 
-NAMES={'smooth':'最小二乘平滑','lowpass':'傅里叶低通','baseline':'多项式基线','line':'两点扣基线',
+NAMES={'smooth':'最小二乘平滑','lowpass':'傅里叶低通','baseline':'多项式基线','line':'两点扣基线','drawLine':'画线校正',
        'snip':'去除首尾点','replace':'修改单点','subtract':'扣除背景','mean':'信号平均',
        'multiply':'纵轴倍率','offset':'纵轴平移','interpolate':'傅里叶插值','segment':'提取扫描段',
        'median':'中值去尖峰','resample':'等间距重采样','reverse':'电流反号'}
@@ -99,6 +99,32 @@ def combine(items,step):
             for i,(n,(_,xx,yy,ff)) in enumerate(items) if i!=idx]
 
 
+def compute_baseline(x,y,k,p,o):
+    """For new steps, fix coordinates to the acquisition scale at definition time."""
+    shift=number(o,'shift') if k in ('E','ZE') else 0.
+    offset=number(p,'xShift',shift)
+    if p['op']=='baseline':
+        windows=ranges(p.get('ignore',''))
+        method=p.get('algorithm','stable')
+        degree=integer(p,'degree',1,0,8)
+        # Older records used display coordinates and inclusive endpoints.
+        if 'xShift' not in p and method=='stable':
+            return baselines.polynomial(x+offset,y,windows,degree,method)
+        windows=[(a-offset,b-offset) for a,b in windows]
+        result=baselines.polynomial(x,y,windows,degree,method)
+        baselines.require_stable(result,x,y,degree,method)
+        return result
+    a,b=required(p,'left')-offset,required(p,'right')-offset
+    if p['op']=='drawLine':
+        return baselines.drawn(x,y,[a,required(p,'startY'),b,required(p,'endY')],p.get('scope','local'))
+    if a==b or min(a,b)<min(x)-1e-9 or max(a,b)>max(x)+1e-9:
+        raise ValueError('两个基线锚点都要在当前扫描段内')
+    sign=1 if x[0]<x[-1] else -1
+    ya,yb=np.interp(sign*np.array([a,b]),sign*x,y)
+    base=ya+(x-a)*(yb-ya)/(b-a)
+    return baselines.Fit(base,y-base,np.ones(len(x),bool))
+
+
 def signal_step(name,data,p,o):
     k,x,y,f=data
     op=p['op']
@@ -131,11 +157,16 @@ def signal_step(name,data,p,o):
     out_x=[]
     out_y=[]
     total=0
-    for s in parts:
+    selected=integer(p,'segment',0,0,len(parts)) if op in ('line','baseline','drawLine') else 0
+    for segment,s in enumerate(parts,1):
         xx,yy=x[s],y[s]
+        if selected and segment!=selected:
+            out_x.append(xx)
+            out_y.append(yy)
+            total+=len(xx)
+            continue
         if len(xx)<2:
             raise ValueError('最后一段尚未收到足够的数据')
-        coord=xx+(number(o,'shift') if k in ('E','ZE') else 0)
         if op=='smooth':
             win=integer(p,'points',9,5,49)
             axis_step(xx)
@@ -161,25 +192,14 @@ def signal_step(name,data,p,o):
             grid=np.linspace(xx[0],xx[-1],count)
             yy=np.interp(sign*grid,sign*xx,yy)
             xx=grid
-        elif op=='baseline':
-            mask=np.ones(len(xx),dtype=bool)
-            for a,b in ranges(p.get('ignore','')):
-                inside=(coord>=a)&(coord<=b)
-                if not inside.any():
-                    raise ValueError('排除区间没有覆盖采样点')
-                mask&=~inside
-            degree=integer(p,'degree',1,0,8)
-            if np.count_nonzero(mask)<=degree+1 or not mask[:np.flatnonzero(~mask)[0]].any() or not mask[np.flatnonzero(~mask)[-1]+1:].any():
-                raise ValueError('峰区两端均需保留足够的基线点')
-            fit=np.polynomial.Polynomial.fit(coord[mask],yy[mask],degree)
-            yy=yy-fit(coord)
-        elif op=='line':
-            a,b=required(p,'left'),required(p,'right')
-            if a==b or min(a,b)<min(coord)-1e-9 or max(a,b)>max(coord)+1e-9:
-                raise ValueError('两个基线锚点都要在当前扫描段内')
-            sign=1 if coord[0]<coord[-1] else -1
-            ya,yb=np.interp(sign*np.array([a,b]),sign*coord,yy)
-            yy=yy-(ya+(coord-a)*(yb-ya)/(b-a))
+        elif op in ('line','baseline','drawLine'):
+            result=compute_baseline(xx,yy,k,p,o)
+            output=p.get('output','difference')
+            if output not in ('difference','baseline'):
+                raise ValueError('请选择扣除结果或基线')
+            if output=='baseline' and selected and len(parts)>1:
+                raise ValueError('仅保留基线时，请先提取所需的扫描段或选择全部段')
+            yy=result.difference if output=='difference' else result.values
         else:
             raise ValueError('未识别的处理方式')
         out_x.append(xx)
