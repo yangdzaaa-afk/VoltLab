@@ -25,6 +25,7 @@ python -X utf8 -m tools.verify.analysis.autopeak $sample .\work\checks\autopeak.
 python -X utf8 -m tools.verify.analysis.points $exe --samples $sample
 python -X utf8 -m tools.verify.analysis.graphs $sample .\work\checks\graphs.csv
 python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
+python -X utf8 -m tools.verify.acquisition.serial_settings $exe (Join-Path $sample 'chi660e.cfg')
 ```
 
 | 类别 | 模块名 | 输入 | 输出 |
@@ -33,6 +34,7 @@ python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
 | [analysis](verify/analysis/) | [points](verify/analysis/points.py) | EXE 文件，可加 `--samples` 和样例目录 | 控制台计数 |
 | [analysis](verify/analysis/) | impedance、[circuit_layout](verify/analysis/circuit_layout.py)、calibration、cv | EXE 文件 | CSV 文件 |
 | [acquisition](verify/acquisition/) | adc、pulse_adc、potential_adc、charge_adc、fft_adc | EXE 文件 | CSV 文件 |
+| [acquisition](verify/acquisition/) | [serial_settings](verify/acquisition/serial_settings.py) | 21.02 EXE 和 CFG 文件 | 核对保存的 COM 号与速率，全程离线 |
 | [formats](verify/formats/) | archive、recovery | EXE 和原厂样例所在目录 | CSV 文件 |
 | [formats](verify/formats/) | exports | 同名 BIN、TXT 所在目录 | CSV 文件 |
 | [formats](verify/formats/) | macro | 包含 chi660e 子目录和原厂宏的上级目录 | 已存在的输出目录 |
