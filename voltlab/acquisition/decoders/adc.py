@@ -5,10 +5,9 @@ archive, a complete USB transfer or an instruction to open an instrument.
 Do not substitute an assumed voltage range, averaging count or calibration.
 """
 
+import struct
 from dataclasses import dataclass
 from math import isfinite
-import struct
-
 
 # Number of bytes fetched per physical conversion. Mode 14 is a range
 # indicator and one 16-bit reading. Method numbers are a separate namespace.

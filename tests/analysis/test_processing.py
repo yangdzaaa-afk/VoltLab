@@ -1,17 +1,19 @@
 import io
 import json
+
 import numpy as np
-from openpyxl import load_workbook
 import pytest
+from openpyxl import load_workbook
 from scipy.signal import savgol_filter
-from voltlab.desktop.app import Api
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.workflow.pipeline import prepare
-from voltlab.formats.dataio import TraceName
-from voltlab.workflow import sessions
+
 from voltlab.analysis.processing import derive
-from voltlab.analysis.signals import integral, local, semi, spectrum, interpolate
+from voltlab.analysis.signals import integral, interpolate, local, semi, spectrum
+from voltlab.desktop.app import Api
+from voltlab.formats.dataio import TraceName
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
+from voltlab.workflow import sessions
+from voltlab.workflow.pipeline import prepare
 
 
 @pytest.mark.parametrize("points", [7, 11, 23, 49])

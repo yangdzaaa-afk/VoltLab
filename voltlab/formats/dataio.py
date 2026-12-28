@@ -1,10 +1,10 @@
 """Strict readers for selected CHI exports. SI units internally."""
 
-from voltlab.formats.chi_text import read_text
 import numpy as np
 
-
-from voltlab.formats.chi_archive import WIDTHS, unpack, sweep, accumulated
+from voltlab.formats.chi_archive import WIDTHS as WIDTHS
+from voltlab.formats.chi_archive import accumulated, sweep, unpack
+from voltlab.formats.chi_text import read_text
 
 
 def block(raw):

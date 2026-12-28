@@ -1,10 +1,11 @@
-from dataclasses import replace
 import io
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from voltlab.acquisition.decoders.adc import Receiver, single
-from voltlab.acquisition.decoders.potential_adc import Potential, MODES
+from voltlab.acquisition.decoders.potential_adc import MODES, Potential
 from voltlab.acquisition.rx_capture import header, pack, read
 from voltlab.formats.dataio import TraceName
 

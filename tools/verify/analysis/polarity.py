@@ -1,9 +1,11 @@
 """Isolate the two current conventions from sweep direction in 21.02."""
 
+import csv
 import sys
 from pathlib import Path
-import csv
+
 import numpy as np
+
 from tools.verify.analysis.autopeak import Reference
 from voltlab.formats.dataio import bundle
 from voltlab.workflow.pipeline import prepare

@@ -13,13 +13,13 @@ from matplotlib.figure import Figure
 
 from voltlab.reporting import appearance
 from voltlab.reporting.paper import (
-    chart,
-    get_bounds,
-    chart_style,
-    STYLE,
-    curve_colors,
-    charge_unit,
     PRESET,
+    STYLE,
+    charge_unit,
+    chart,
+    chart_style,
+    curve_colors,
+    get_bounds,
 )
 
 

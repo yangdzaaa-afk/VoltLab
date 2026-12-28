@@ -6,14 +6,15 @@ The desktop application never imports this module. No original code is bundled.
 
 import csv
 import hashlib
-from pathlib import Path
 import struct
 import sys
+from pathlib import Path
 
 import numpy as np
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
-from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESP, UC_X86_REG_EIP, UC_X86_REG_FPCW
+from unicorn import UC_ARCH_X86, UC_MODE_32, Uc
+from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
+
 from tools.inspect_chi import EXPECTED
 from voltlab.analysis.peaks.autopeak import detect
 from voltlab.formats.dataio import bundle

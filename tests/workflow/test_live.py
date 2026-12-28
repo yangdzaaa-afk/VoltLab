@@ -1,8 +1,6 @@
-import json
 import sqlite3
 import time
 from contextlib import closing
-from pathlib import Path
 
 import numpy as np
 import pytest

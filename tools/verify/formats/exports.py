@@ -1,10 +1,12 @@
 """Compare the actual import path against independent CHI File Conversion tables."""
 
 import csv
+import sys
 from decimal import Decimal
 from pathlib import Path
-import sys
+
 import numpy as np
+
 from voltlab.formats.dataio import block, bundle
 
 

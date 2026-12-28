@@ -1,14 +1,13 @@
-from pathlib import Path
 import numpy as np
 import pytest
 
-from voltlab.desktop.app import Api
-from voltlab.reporting.preview import waveform
 from voltlab.acquisition.link660 import exchange
-from voltlab.experiments.station import reference, program, validate
-from voltlab.experiments.methods import METHODS, FIELDS
 from voltlab.analysis.core import process
+from voltlab.desktop.app import Api
+from voltlab.experiments.methods import FIELDS, METHODS
+from voltlab.experiments.station import program, reference, validate
 from voltlab.formats.dataio import read
+from voltlab.reporting.preview import waveform
 
 REF = dict(kind="ags", temp=25, ph=7)
 

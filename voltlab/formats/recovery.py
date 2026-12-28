@@ -4,10 +4,10 @@ The recovery file has no final length or end marker. A row boundary says
 nothing about whether an experiment actually finished. Never overwrite it.
 """
 
-from dataclasses import dataclass
-from datetime import datetime
 import hashlib
 import struct
+from dataclasses import dataclass
+from datetime import datetime
 
 import numpy as np
 

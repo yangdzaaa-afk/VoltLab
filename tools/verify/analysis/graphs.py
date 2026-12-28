@@ -12,9 +12,9 @@ from pathlib import Path
 import numpy as np
 import pefile
 from unicorn.x86_const import (
+    UC_X86_REG_EBP,
     UC_X86_REG_ECX,
     UC_X86_REG_EIP,
-    UC_X86_REG_EBP,
     UC_X86_REG_ESP,
     UC_X86_REG_FPCW,
 )
@@ -154,17 +154,17 @@ class Reference(PeakReference):
 
 
 def check(folder, dest):
+    from voltlab.analysis.measure import branches
+    from voltlab.analysis.peaks.autopeak import detect
     from voltlab.analysis.peaks.transforms import (
         current_difference,
-        polarization,
-        rp,
         fit_line,
         graph_point,
+        polarization,
+        rp,
         semilog,
     )
-    from voltlab.analysis.peaks.autopeak import detect
     from voltlab.formats.dataio import bundle
-    from voltlab.analysis.measure import branches
 
     ref = Reference(folder / "chi660e.exe")
     rng = np.random.default_rng(6713)

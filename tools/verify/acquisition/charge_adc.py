@@ -8,10 +8,9 @@ import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
 
-from voltlab.acquisition.decoders.adc import Receiver, single
-from voltlab.acquisition.decoders.charge_adc import Charge, SweepStep, CC_WIDTH, SSF_WIDTH
 from tools.verify.acquisition.adc import Numerical
-
+from voltlab.acquisition.decoders.adc import Receiver, single
+from voltlab.acquisition.decoders.charge_adc import CC_WIDTH, SSF_WIDTH, Charge, SweepStep
 
 SSF = {
     ("sweep", False): [(0x748F3E, 0x7491ED)],

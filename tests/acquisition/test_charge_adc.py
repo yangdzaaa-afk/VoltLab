@@ -1,10 +1,12 @@
-from dataclasses import replace
 import io
-import pytest
+from dataclasses import replace
+
 import numpy as np
+import pytest
+
 from voltlab.acquisition.decoders.adc import Receiver, single
-from voltlab.acquisition.decoders.charge_adc import Charge, SweepStep, CC_WIDTH, SSF_WIDTH
-from voltlab.acquisition.rx_capture import read, pack, header
+from voltlab.acquisition.decoders.charge_adc import CC_WIDTH, SSF_WIDTH, Charge, SweepStep
+from voltlab.acquisition.rx_capture import header, pack, read
 from voltlab.formats.dataio import TraceName
 
 

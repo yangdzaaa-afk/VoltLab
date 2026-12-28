@@ -1,16 +1,17 @@
 """Compare isolated CHI 21.02 timer conversions on synthetic point payloads."""
 
 import csv
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_EIP
-from voltlab.acquisition.decoders.adc import Receiver
-from voltlab.acquisition.decoders.potential_adc import Potential, MODES, CHANNELS
+
 from tools.verify.acquisition.adc import Numerical
+from voltlab.acquisition.decoders.adc import Receiver
+from voltlab.acquisition.decoders.potential_adc import CHANNELS, MODES, Potential
 
 SITES = {
     "CP": (0xB8, [(0x750BE3, 0x750E6F), (0x750EC2, 0x750F72), (0x751012, 0x7510B6)]),

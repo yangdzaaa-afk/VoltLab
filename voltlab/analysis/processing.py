@@ -1,14 +1,12 @@
 """Non-destructive, serializable operations on the recorded signals."""
 
-import math
 import numpy as np
 
-from voltlab.analysis.core import number, process
-from voltlab.formats.dataio import TraceName
-from voltlab.analysis.measure import branches
-from voltlab.reporting.paper import scale_current
 from voltlab.analysis import baselines, signals
-
+from voltlab.analysis.core import number, process
+from voltlab.analysis.measure import branches
+from voltlab.formats.dataio import TraceName
+from voltlab.reporting.paper import scale_current
 
 NAMES = {
     "smooth": "最小二乘平滑",

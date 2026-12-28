@@ -1,14 +1,16 @@
 """Nominal waveform contracts, separate from hardware tests."""
 
 import json
+
 import numpy as np
 import pytest
+
+from tests.experiments.test_station import setup_row
 from voltlab.desktop.app import Api
-from voltlab.reporting.preview import waveform
 from voltlab.experiments.methods import METHODS, PAGES
 from voltlab.experiments.profiles import steps
 from voltlab.experiments.station import program, rebase, upgrade_plan, validate
-from tests.experiments.test_station import setup_row
+from voltlab.reporting.preview import waveform
 
 
 def plan(k, **updates):

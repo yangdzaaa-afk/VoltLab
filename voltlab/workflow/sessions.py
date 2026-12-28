@@ -1,8 +1,5 @@
 """Append-only recording with independent raw data and analysis revisions."""
 
-from datetime import datetime
-from contextlib import closing
-from pathlib import Path
 import json
 import os
 import sqlite3
@@ -10,8 +7,12 @@ import threading
 import time
 import uuid
 import zlib
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
+
 from voltlab.formats.dataio import TraceName
 
 

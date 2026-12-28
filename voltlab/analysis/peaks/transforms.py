@@ -5,9 +5,10 @@ offsets and plot unit changes are applied after feature selection.
 """
 
 import math
+
 import numpy as np
 
-from voltlab.analysis.peaks.autopeak import rounded, derivative
+from voltlab.analysis.peaks.autopeak import derivative, rounded
 
 
 def scalar(v):

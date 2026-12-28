@@ -1,7 +1,8 @@
 import numpy as np
-from voltlab.analysis.convention import positive
-from scipy.stats import linregress
 from scipy.optimize import least_squares
+from scipy.stats import linregress
+
+from voltlab.analysis.convention import positive
 
 
 def charge_text(q):

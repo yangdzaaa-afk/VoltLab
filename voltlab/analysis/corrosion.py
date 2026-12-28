@@ -5,8 +5,10 @@ potential ranges. Undefined or non-finite regressions are never reported as rate
 """
 
 import math
+
 import numpy as np
-from voltlab.analysis.quantitation.calibration import single, line, scalar
+
+from voltlab.analysis.quantitation.calibration import line, scalar, single
 
 
 def segments(x):

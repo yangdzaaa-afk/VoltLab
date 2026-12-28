@@ -1,14 +1,14 @@
 """Extraction, multi-species batch reporting and elapsed-time plots."""
 
-from datetime import datetime
 import json
+from datetime import datetime
 
 import numpy as np
 
-from voltlab.analysis.peaks.autopeak import detect
-from voltlab.analysis.quantitation.calibration import QuantRows, clean, inverse, label, pick_index, scalar
 from voltlab.analysis.measure import automatic, measure
-from voltlab.analysis.processing import slices, axis_step
+from voltlab.analysis.peaks.autopeak import detect
+from voltlab.analysis.processing import axis_step, slices
+from voltlab.analysis.quantitation.calibration import QuantRows, clean, inverse, label, pick_index, scalar
 from voltlab.analysis.signals import local, semi
 
 UNIT = {"raw": "A", "derivative": "A/V", "semi": "A/V½"}

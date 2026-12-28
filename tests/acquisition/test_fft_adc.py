@@ -1,20 +1,21 @@
-from dataclasses import replace
 import io
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from voltlab.acquisition.decoders.adc import Receiver
-from voltlab.formats.dataio import TraceName
 from voltlab.acquisition.decoders.fft_adc import (
-    Window,
-    spectrum,
-    strongest,
-    impedance,
-    target,
     BANDS,
     SPECTRAL_FIELDS,
+    Window,
+    impedance,
+    spectrum,
+    strongest,
+    target,
 )
-from voltlab.acquisition.rx_capture import pack, header, read, impedance_demo
+from voltlab.acquisition.rx_capture import header, impedance_demo, pack, read
+from voltlab.formats.dataio import TraceName
 
 
 @pytest.mark.parametrize("n", [16, 32, 128, 512, 2048, 4096])

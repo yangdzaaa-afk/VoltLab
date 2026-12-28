@@ -1,8 +1,10 @@
 """Offline potential programs. No serial I/O. SI except where units are explicit."""
 
 import math
-from voltlab.experiments.methods import METHODS
+
 import numpy as np
+
+from voltlab.experiments.methods import METHODS
 
 # Metrohm 8.108.5083EN, appendix tables 1–2. mV versus SHE.
 TABLES = {

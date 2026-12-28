@@ -14,14 +14,14 @@ import pefile
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_EAX,
+    UC_X86_REG_EBP,
     UC_X86_REG_EIP,
     UC_X86_REG_ESP,
-    UC_X86_REG_EBP,
     UC_X86_REG_FPCW,
 )
-from voltlab.acquisition.decoders.adc import Channel, Receiver, WIDTH, single, word, sweep, timed
-from tools.verify.formats.archive import Archive
 
+from tools.verify.formats.archive import Archive
+from voltlab.acquisition.decoders.adc import WIDTH, Channel, Receiver, single, sweep, timed, word
 
 # Entry, end, receiver local, overflow notification, end of notification
 SCAN = (0x7168F3, 0x716E23, 0x84, 0x716D0A, 0x716D89)

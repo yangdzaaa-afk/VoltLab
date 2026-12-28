@@ -3,22 +3,22 @@ import json
 from pathlib import Path
 
 import numpy as np
-from openpyxl import load_workbook
 import pytest
+from openpyxl import load_workbook
 
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.workflow.pipeline import prepare
-from voltlab.formats.dataio import TraceName, bundle
+from voltlab.analysis.peaks.plots import KINDS
 from voltlab.analysis.peaks.transforms import (
     crossing,
     current_difference,
+    fit_line,
     graph_point,
     polarization,
     rp,
-    fit_line,
 )
-from voltlab.analysis.peaks.plots import KINDS
+from voltlab.formats.dataio import TraceName, bundle
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
+from voltlab.workflow.pipeline import prepare
 
 
 def sample(kind="peak", v=100.0, direction=1):

@@ -1,19 +1,19 @@
 """No CHI executable, examples or instrument are needed for this test module."""
 
-from pathlib import Path
+import struct
 from io import BytesIO
-from openpyxl import load_workbook
+
 import numpy as np
 import pytest
-import struct
+from openpyxl import load_workbook
 
 from voltlab.analysis.core import process
+from voltlab.experiments.methods import CODES, METHODS
+from voltlab.formats.chi_archive import MAGIC, NUMBER, TRIAL, prefix, sweep, unpack
+from voltlab.formats.dataio import bundle, channels
 from voltlab.reporting.workbook import book
-from voltlab.workflow.pipeline import prepare
-from voltlab.formats.chi_archive import MAGIC, NUMBER, TRIAL, prefix, unpack, sweep
-from voltlab.experiments.methods import METHODS, CODES
-from voltlab.formats.dataio import channels, bundle
 from voltlab.workflow import sessions
+from voltlab.workflow.pipeline import prepare
 
 
 def raw_record(key="CV", n=300, p=None, mode=0, cols=1, explicit=False, notes="说明", tail=b""):

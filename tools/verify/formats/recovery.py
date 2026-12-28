@@ -4,14 +4,16 @@ No CFile, instrument handles, application startup or code from the vendor
 are included in VoltLab. Only bounded numerical slices run in this tool.
 """
 
-from pathlib import Path
 import csv
-import sys
 import struct
+import sys
+from pathlib import Path
+
 import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ESP
+
 from tools.verify.formats.archive import Archive
 
 
@@ -134,8 +136,7 @@ class Retrieval(Archive):
 
 
 def cases(folder):
-    from voltlab.formats import chi_archive
-    from voltlab.formats import dataio
+    from voltlab.formats import chi_archive, dataio
 
     for file in sorted(folder.glob("*.bin")):
         bin_ = chi_archive.unpack(file.read_bytes())

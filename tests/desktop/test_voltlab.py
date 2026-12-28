@@ -1,14 +1,14 @@
-from pathlib import Path
 import io
+
 import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.reporting.workbook import book
-from voltlab.reporting.paper import chart
 from voltlab.analysis.core import process
-from voltlab.formats.dataio import read, binary
 from voltlab.experiments.plans import compile_plan
+from voltlab.formats.dataio import binary, read
+from voltlab.reporting.paper import chart
+from voltlab.reporting.workbook import book
 
 
 def test_macro():

@@ -5,16 +5,16 @@ import numpy as np
 import openpyxl
 import pytest
 
-from voltlab.desktop.app import Api
-from voltlab.workflow.pipeline import prepare
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.analysis.quantitation.calibration import compute, fit_curve, pick_index
-from voltlab.formats import cal_file
 from voltlab.analysis.quantitation import studio as quant_studio
+from voltlab.analysis.quantitation.calibration import compute, fit_curve, pick_index
 from voltlab.analysis.quantitation.report import report, responses
+from voltlab.desktop.app import Api
+from voltlab.formats import cal_file
 from voltlab.formats.dataio import TraceName
 from voltlab.reporting.paper import chart
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
+from voltlab.workflow.pipeline import prepare
 
 
 def standards(method="external", rule="linear"):

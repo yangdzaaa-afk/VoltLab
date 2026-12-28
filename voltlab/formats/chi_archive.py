@@ -4,10 +4,10 @@ The application never calls the vendor program. verify_archive.py independently
 exercises its in-memory numeric reader as a development check.
 """
 
-from dataclasses import dataclass
-from datetime import datetime
 import hashlib
 import struct
+from dataclasses import dataclass
+from datetime import datetime
 
 import numpy as np
 

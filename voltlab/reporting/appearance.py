@@ -5,7 +5,9 @@ import math
 import os
 import re
 import uuid
+
 from matplotlib.colors import to_hex
+
 from voltlab.workflow import sessions
 
 CHOICES = {
@@ -54,7 +56,7 @@ def preferences(data):
         if key in data:
             val = data[key]
             if val != "" and not lo <= float(val) <= hi:
-                raise ValueError(f"图形字号比例限 0.7–1.25，线宽限 0.5–8 pt")
+                raise ValueError("图形字号比例限 0.7–1.25，线宽限 0.5–8 pt")
             result[key] = str(val)
     return result
 
@@ -183,6 +185,7 @@ def legend(ax, cfg, count, add):
 def dib(value):
     import base64
     import io
+
     from PIL import Image
 
     if not isinstance(value, str) or len(value) > 24_000_000:

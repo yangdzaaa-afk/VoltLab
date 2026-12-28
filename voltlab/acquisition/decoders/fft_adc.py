@@ -7,8 +7,10 @@ windows are excluded. The point metadata must be supplied independently.
 
 from dataclasses import dataclass
 from functools import lru_cache
-from math import atan2, cos, sin, sqrt, pi, isfinite
+from math import atan2, cos, isfinite, pi, sin, sqrt
+
 import numpy as np
+
 from voltlab.acquisition.decoders.adc import _check, _integer, single
 from voltlab.acquisition.decoders.pulse_adc import Packet
 

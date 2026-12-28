@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.workflow.pipeline import prepare
+from voltlab.analysis.corrosion import Tafel, calculate, millivolt, segments
 from voltlab.reporting.preview import frame
 from voltlab.reporting.workbook import book
-from voltlab.analysis.corrosion import Tafel, segments, calculate, millivolt
+from voltlab.workflow.pipeline import prepare
 
 
 def sweep(center=0.03, rate=8, step=0.001, reverse=False):

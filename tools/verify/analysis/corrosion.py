@@ -1,14 +1,15 @@
 """Compare Tafel numerical paths with CHI 21.02. No OS or instrument calls."""
 
 import csv
-import sys
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP
+
 from tools.verify.analysis.calibration import Reference as Numeric
 
 
@@ -144,9 +145,9 @@ def synthetic():
 
 
 def main(folder, path):
-    from voltlab.formats.dataio import channels
-    from voltlab.formats.chi_archive import unpack
     from voltlab.analysis.corrosion import Tafel
+    from voltlab.formats.chi_archive import unpack
+    from voltlab.formats.dataio import channels
 
     ref = Reference(folder / "chi660e.exe")
     raw = (folder / "tafel1.bin").read_bytes()

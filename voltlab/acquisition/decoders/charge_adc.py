@@ -1,6 +1,7 @@
 """Charge and SSF point conversion for explicitly resolved offline segments."""
 
 from dataclasses import dataclass
+
 from voltlab.acquisition.decoders.adc import _check, _integer, single, word
 from voltlab.acquisition.decoders.pulse_adc import Packet
 

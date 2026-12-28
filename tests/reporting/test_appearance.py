@@ -3,13 +3,15 @@ import io
 import json
 import sys
 from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from PIL import Image
-from voltlab.reporting import appearance
-from voltlab.workflow import sessions
+
 from voltlab.desktop.app import Api
+from voltlab.reporting import appearance
 from voltlab.reporting.paper import chart
+from voltlab.workflow import sessions
 
 
 def data():

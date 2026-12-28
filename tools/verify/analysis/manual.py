@@ -3,17 +3,17 @@ No instrument, files or user interface calls from emulated code.
 """
 
 import csv
-from pathlib import Path
 import struct
 import sys
+from pathlib import Path
 
 import numpy as np
 import pefile
 from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
 
 from tools.verify.analysis.autopeak import Reference as PeakReference
-from voltlab.analysis.peaks.manual_peak import mark
 from voltlab.analysis.measure import branches
+from voltlab.analysis.peaks.manual_peak import mark
 from voltlab.formats.dataio import bundle
 
 

@@ -4,18 +4,19 @@ No native CV simulation, device access, model verification or UI is run.
 """
 
 import csv
-import sys
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_ESP, UC_X86_REG_EAX
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ESP
+
 from tools.verify.formats.archive import Archive
 from voltlab.analysis.simulation.chemistry import PRESETS, preset
-from voltlab.formats.cv_file import pack, unpack, SIZE, HEADER
 from voltlab.analysis.simulation.model import simulate
+from voltlab.formats.cv_file import HEADER, SIZE, pack, unpack
 
 
 class Record(Archive):

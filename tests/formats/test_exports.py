@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from voltlab.formats.dataio import decode_block, bundle
 from tools.verify.formats.exports import columns
+from voltlab.formats.dataio import bundle, decode_block
 
 
 @pytest.mark.parametrize("key", ["ACV", "SHACV", "DPV", "DNPV", "NPV", "SWV", "LSV"])

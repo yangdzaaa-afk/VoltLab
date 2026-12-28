@@ -1,14 +1,14 @@
 import io
-from pathlib import Path
-from openpyxl import load_workbook
+
 import numpy as np
 import pytest
+from openpyxl import load_workbook
 
 from voltlab.desktop.app import Api
+from voltlab.formats.dataio import TraceName, bundle
+from voltlab.reporting.datagrid import delimited, page, table_of
 from voltlab.reporting.workbook import book
 from voltlab.workflow.pipeline import prepare
-from voltlab.formats.dataio import bundle, TraceName
-from voltlab.reporting.datagrid import page, table_of, delimited
 from voltlab.workflow.sessions import Session, load
 
 

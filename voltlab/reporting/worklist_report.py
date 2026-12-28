@@ -1,18 +1,18 @@
 """Recompute from the individual saved records when producing a group report."""
 
-from copy import deepcopy
 import io
 import json
+from copy import deepcopy
 
-from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from voltlab.experiments.thresholds import check_limit
 from voltlab.reporting.datagrid import literal
 from voltlab.reporting.paper import chart
-from voltlab.experiments.thresholds import check_limit
 from voltlab.workflow.worklist import prior
 
 STATE = {

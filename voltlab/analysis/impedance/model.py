@@ -5,9 +5,9 @@ No instrument or vendor program is needed. The chi21 option uses the angular
 frequency convention observed for CD in 21.02. Other laws agree with the help.
 """
 
-from copy import deepcopy
 import math
 import re
+from copy import deepcopy
 
 import numpy as np
 from scipy.optimize import least_squares

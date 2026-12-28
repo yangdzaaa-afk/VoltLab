@@ -3,8 +3,8 @@
 import csv
 import io
 import re
-import numpy as np
 
+import numpy as np
 
 RAW = {
     "E": ("E/V", "I/A"),

@@ -5,21 +5,25 @@ a byte buffer. Standard x87 library operations use host math intrinsics.
 """
 
 import csv
+import math
+import struct
 import sys
 from pathlib import Path
+
 import numpy as np
-from voltlab.analysis.impedance.model import Circuit, ELEMENTS, PRESETS, element, preset
-from voltlab.formats.imp_file import pack, unpack
-import math, struct, pefile
+import pefile
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_EBP,
-    UC_X86_REG_ESP,
-    UC_X86_REG_EIP,
-    UC_X86_REG_FPCW,
     UC_X86_REG_ECX,
+    UC_X86_REG_EIP,
+    UC_X86_REG_ESP,
+    UC_X86_REG_FPCW,
 )
+
 from tools.verify.formats.archive import Archive
+from voltlab.analysis.impedance.model import ELEMENTS, PRESETS, Circuit, element, preset
+from voltlab.formats.imp_file import pack, unpack
 
 
 class Elements(Archive):

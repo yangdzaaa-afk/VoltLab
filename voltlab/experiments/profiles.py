@@ -1,8 +1,10 @@
 """Bounded previews of ideal setpoints. Never synthesize electrode responses."""
 
 import math
+
 import numpy as np
-from voltlab.experiments.methods import METHODS, FIELDS, LABELS, OPTIONS, PAGES, VOLTAGES
+
+from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 
 
 def steps(text, columns, limit):

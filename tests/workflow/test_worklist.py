@@ -1,19 +1,19 @@
-from copy import deepcopy
 import io
 import sqlite3
 import time
+from copy import deepcopy
 
 import numpy as np
 import pytest
 from openpyxl import load_workbook
 
+from tests.experiments.test_station import setup_row
 from voltlab.desktop.app import Api
-from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName
+from voltlab.reporting.worklist_report import export
 from voltlab.workflow import sessions
 from voltlab.workflow import worklist as wl
-from voltlab.reporting.worklist_report import export
-from tests.experiments.test_station import setup_row
+from voltlab.workflow.pipeline import prepare
 
 
 @pytest.fixture

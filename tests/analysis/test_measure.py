@@ -1,16 +1,17 @@
 import io
 import json
+
 import numpy as np
 import pytest
 from openpyxl import load_workbook
 
-from voltlab.desktop.app import Api
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.workflow.pipeline import prepare
-from voltlab.formats.dataio import TraceName, bundle
 from voltlab.analysis.measure import branches
+from voltlab.desktop.app import Api
+from voltlab.formats.dataio import TraceName, bundle
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
 from voltlab.workflow import sessions
+from voltlab.workflow.pipeline import prepare
 
 
 def sweep(rate=100, current=1e-3, tech="CV"):

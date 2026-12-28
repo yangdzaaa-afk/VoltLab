@@ -1,11 +1,13 @@
 import json
 import struct
+
 import numpy as np
 import pytest
-from voltlab.formats.dataio import TraceName
+
+from voltlab.experiments.macro_import import cv_limits, parse_macro
 from voltlab.experiments.station import validate
-from voltlab.experiments.macro_import import parse_macro, cv_limits
-from voltlab.experiments.thresholds import check_limit, differences, crosses
+from voltlab.experiments.thresholds import check_limit, crosses, differences
+from voltlab.formats.dataio import TraceName
 from voltlab.workflow.pipeline import prepare
 
 REF = {"kind": "total", "offset": ".5"}

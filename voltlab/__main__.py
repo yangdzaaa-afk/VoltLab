@@ -30,6 +30,7 @@ def main(argv=None):
         return 0
 
     import webview
+
     from voltlab.desktop.app import Api
 
     api = Api()

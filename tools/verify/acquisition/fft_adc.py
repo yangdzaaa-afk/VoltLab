@@ -1,15 +1,16 @@
 """Differential FFT tests for two accepted 24-bit windows. No device interaction."""
 
-from pathlib import Path
 import csv
 import sys
+from pathlib import Path
+
 import numpy as np
 import pefile
-from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_EBP, UC_X86_REG_FPCW
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
 
-from voltlab.acquisition.decoders.adc import Receiver, single
-from voltlab.acquisition.decoders.fft_adc import Window, target
 from tools.verify.acquisition.adc import Numerical
+from voltlab.acquisition.decoders.adc import Receiver
+from voltlab.acquisition.decoders.fft_adc import Window, target
 
 
 class Frequency(Numerical):

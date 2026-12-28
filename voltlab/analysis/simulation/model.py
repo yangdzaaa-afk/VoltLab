@@ -7,11 +7,12 @@ The model and results are independent of CHI executables and equipment.
 """
 
 import math
+
 import numpy as np
-from scipy.sparse import diags, identity, kron, csc_matrix
-from scipy.sparse.linalg import splu
 from scipy.linalg import solve_banded
 from scipy.optimize import brentq
+from scipy.sparse import csc_matrix, diags, identity, kron
+from scipy.sparse.linalg import splu
 
 from voltlab.analysis.simulation.chemistry import F, Network, validate
 

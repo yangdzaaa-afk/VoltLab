@@ -4,9 +4,10 @@ import re
 
 import numpy as np
 
-from voltlab.analysis.core import number
-from voltlab.analysis.peaks.autopeak import detect, rounded
 from voltlab.analysis.convention import scan_direction
+from voltlab.analysis.core import number
+from voltlab.analysis.measure import MeasuredRows, branches
+from voltlab.analysis.peaks.autopeak import detect
 from voltlab.analysis.peaks.transforms import (
     crossing,
     current_difference,
@@ -17,7 +18,6 @@ from voltlab.analysis.peaks.transforms import (
     scalar,
     semilog,
 )
-from voltlab.analysis.measure import MeasuredRows, branches
 from voltlab.reporting.paper import scale_current
 
 KINDS = {

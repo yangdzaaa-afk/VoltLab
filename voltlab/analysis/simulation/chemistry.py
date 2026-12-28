@@ -10,8 +10,8 @@ import math
 import re
 
 import numpy as np
-from scipy.optimize import least_squares
 from scipy.linalg import null_space
+from scipy.optimize import least_squares
 
 F = 96485.33212
 R = 8.31446261815324

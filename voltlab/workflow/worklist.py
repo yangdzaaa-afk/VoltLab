@@ -4,21 +4,21 @@ No device events or output commands. A sequence can mix measurement kinds,
 conditions and analysis modes. The index contains no experimental arrays.
 """
 
-from copy import deepcopy
-from datetime import datetime
 import hashlib
 import json
 import math
-import sqlite3
 import re
+import sqlite3
 import uuid
+from copy import deepcopy
+from datetime import datetime
 
 import numpy as np
 
 from voltlab.experiments.methods import CODES
+from voltlab.experiments.station import reference, validate
+from voltlab.experiments.thresholds import check_limit, differences
 from voltlab.workflow import sessions
-from voltlab.experiments.station import validate, reference
-from voltlab.experiments.thresholds import differences, check_limit
 
 
 def code(row):

@@ -5,11 +5,11 @@ import json
 
 import numpy as np
 
-from voltlab.formats.dataio import TraceName
-from voltlab.reporting.datagrid import literal
 from voltlab.analysis.fitting import FitJob
 from voltlab.analysis.impedance import model as impedance
 from voltlab.formats import imp_file
+from voltlab.formats.dataio import TraceName
+from voltlab.reporting.datagrid import literal
 
 
 def signature(item, options):

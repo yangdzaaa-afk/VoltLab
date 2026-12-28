@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 from voltlab.desktop.app import Api
-from voltlab.workflow.pipeline import prepare
+from voltlab.experiments.station import validate
 from voltlab.formats.dataio import TraceName
 from voltlab.workflow import sessions
-from voltlab.experiments.station import validate
+from voltlab.workflow.pipeline import prepare
 
 
 def test_analysis_snapshot_roundtrip(tmp_path, monkeypatch):
@@ -97,7 +97,9 @@ def test_area_in_plan():
 
 def test_linked_peak_limit_seen_in_live_window_and_export():
     import io
+
     from openpyxl import load_workbook
+
     from voltlab.reporting.preview import frame
     from voltlab.reporting.workbook import book
 

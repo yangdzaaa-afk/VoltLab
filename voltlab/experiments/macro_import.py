@@ -1,13 +1,14 @@
 """CHI macro *reader*: build reviewable offline plans. Nothing is executed."""
 
-from pathlib import PureWindowsPath
+import hashlib
+import math
 import re
 import struct
-import math
-import hashlib
+from pathlib import PureWindowsPath
+
 import numpy as np
 
-from voltlab.experiments.methods import FIELDS, METHODS, CODES
+from voltlab.experiments.methods import CODES, FIELDS, METHODS
 from voltlab.experiments.station import validate
 from voltlab.formats.chi_text import decode
 

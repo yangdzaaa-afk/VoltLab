@@ -1,8 +1,8 @@
 """Run one local fit without blocking the desktop or the playback recorder."""
 
-from copy import deepcopy
 import threading
 import time
+from copy import deepcopy
 
 
 class FitJob:

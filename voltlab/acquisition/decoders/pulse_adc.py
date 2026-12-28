@@ -7,7 +7,8 @@ resolved before creating such a block. No serial port or control commands.
 
 from dataclasses import dataclass
 from math import sqrt
-from voltlab.acquisition.decoders.adc import _check, _integer, single, word, range_value
+
+from voltlab.acquisition.decoders.adc import _check, _integer, range_value, single, word
 
 # Byte components per point keyed by acquisition mode. The auxiliary
 # voltage words are retained for IPAD/AC. HMV includes a status byte.

@@ -1,27 +1,27 @@
-from dataclasses import replace
 import io
 import struct
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from voltlab.acquisition.decoders.adc import (
+    WIDTH,
     Channel,
     Receiver,
-    WIDTH,
     decode,
-    word,
-    sweep,
-    single,
-    timed,
     range_value,
+    single,
+    sweep,
+    timed,
+    word,
 )
-from voltlab.workflow.pipeline import prepare
+from voltlab.acquisition.rx_capture import demo, header, pack, read
+from voltlab.experiments.thresholds import check_limit
 from voltlab.formats.dataio import TraceName, bundle
 from voltlab.reporting.datagrid import table_of
-from voltlab.acquisition.rx_capture import demo, header, pack, read
 from voltlab.workflow import sessions
-from voltlab.experiments.thresholds import check_limit
+from voltlab.workflow.pipeline import prepare
 
 
 def channel(**kwargs):

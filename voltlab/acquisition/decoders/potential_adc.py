@@ -6,7 +6,8 @@ the native accumulation prior to the system current-direction setting.
 """
 
 from dataclasses import dataclass
-from voltlab.acquisition.decoders.adc import _check, _integer, single, range_base, word
+
+from voltlab.acquisition.decoders.adc import _check, _integer, range_base, single, word
 from voltlab.acquisition.decoders.pulse_adc import Packet
 
 MODES = {

@@ -5,20 +5,22 @@ The first frame is a UTF-8 descriptor. Each following frame carries contiguous
 measurement bytes from one channel. Frames are length and CRC32 prefixed.
 """
 
-from dataclasses import asdict
 import hashlib
 import io
 import json
 import struct
 import zlib
+from dataclasses import asdict
 
 import numpy as np
 
 from voltlab.acquisition.decoders.adc import Channel, Receiver, single, sweep, timed
-from voltlab.acquisition.decoders.fft_adc import Window, EIS_METHODS, SPECTRAL_FIELDS
 from voltlab.acquisition.decoders.charge_adc import Charge, SweepStep
-from voltlab.acquisition.decoders.potential_adc import Potential, MODES as POTENTIAL_METHODS
-from voltlab.acquisition.decoders.pulse_adc import Pulse, WIDTH as PULSE_METHODS
+from voltlab.acquisition.decoders.fft_adc import EIS_METHODS, SPECTRAL_FIELDS, Window
+from voltlab.acquisition.decoders.potential_adc import MODES as POTENTIAL_METHODS
+from voltlab.acquisition.decoders.potential_adc import Potential
+from voltlab.acquisition.decoders.pulse_adc import WIDTH as PULSE_METHODS
+from voltlab.acquisition.decoders.pulse_adc import Pulse
 
 MAGIC = b"VLRX/1\n"
 HEADER = struct.Struct("<II")

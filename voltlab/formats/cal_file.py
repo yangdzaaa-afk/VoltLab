@@ -5,9 +5,10 @@ Names, titles and units from a legacy program must be reviewed. Several
 """
 
 import struct
+
 import numpy as np
 
-from voltlab.analysis.quantitation.calibration import clean, normalize_rows, single, scalar
+from voltlab.analysis.quantitation.calibration import clean, normalize_rows, scalar, single
 
 METHODS = {100: "external", 101: "addition", 102: "report", 103: "time"}
 SHAPES = ("gaussian", "diffusion", "sigmoid")

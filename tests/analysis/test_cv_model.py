@@ -4,16 +4,16 @@ import json
 import threading
 
 import numpy as np
-from openpyxl import load_workbook
 import pytest
+from openpyxl import load_workbook
 
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.analysis.simulation.chemistry import F, PRESETS, Network, preset, parse, validate, mechanism
+from voltlab.analysis.simulation.chemistry import PRESETS, F, Network, mechanism, parse, preset, validate
+from voltlab.analysis.simulation.fit import fit, measured, selection, signature
 from voltlab.analysis.simulation.model import simulate
-from voltlab.analysis.simulation.fit import measured, selection, fit, signature
-from voltlab.formats.cv_file import pack, unpack
 from voltlab.analysis.simulation.studio import evaluate, graph, trace
+from voltlab.formats.cv_file import pack, unpack
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
 
 
 @pytest.mark.parametrize("key", list(PRESETS))

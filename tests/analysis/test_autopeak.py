@@ -3,16 +3,16 @@ import json
 from pathlib import Path
 
 import numpy as np
-from openpyxl import load_workbook
 import pytest
+from openpyxl import load_workbook
 
+from voltlab.analysis.peaks.autopeak import derivative, detect
 from voltlab.desktop.app import Api
-from voltlab.reporting.workbook import book
-from voltlab.reporting.preview import frame
-from voltlab.workflow.pipeline import prepare
 from voltlab.formats.dataio import TraceName, bundle
-from voltlab.analysis.peaks.autopeak import detect, derivative
+from voltlab.reporting.preview import frame
+from voltlab.reporting.workbook import book
 from voltlab.workflow import sessions
+from voltlab.workflow.pipeline import prepare
 
 
 def demo():

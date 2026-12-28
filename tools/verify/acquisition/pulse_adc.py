@@ -1,15 +1,17 @@
 """In-memory component, direction, range and ADC differential checks."""
 
-from pathlib import Path
 import csv
 import sys
+from pathlib import Path
+
 import numpy as np
 import pefile
 from unicorn import UC_HOOK_CODE
-from voltlab.acquisition.decoders.adc import Receiver
-from voltlab.formats.chi_archive import NUMBER
-from voltlab.acquisition.decoders.pulse_adc import Pulse, WIDTH
+
 from tools.verify.acquisition.adc import Numerical
+from voltlab.acquisition.decoders.adc import Receiver
+from voltlab.acquisition.decoders.pulse_adc import WIDTH, Pulse
+from voltlab.formats.chi_archive import NUMBER
 
 SITES = {
     "DPV": (0x1C, [(0x726338, 0x7267C8)]),

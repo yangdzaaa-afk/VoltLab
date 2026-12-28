@@ -1,13 +1,22 @@
 """One publication renderer for streamed snapshots, final views and downloads."""
 
 import io
-import sys
-from pathlib import Path
 import math
-from voltlab.reporting import annotations, appearance
+import sys
 from decimal import Decimal
+from pathlib import Path
+
 import numpy as np
 from matplotlib.figure import Figure
+from matplotlib.ticker import (
+    AutoMinorLocator,
+    FixedLocator,
+    FuncFormatter,
+    MultipleLocator,
+    NullFormatter,
+)
+
+from voltlab.reporting import annotations, appearance
 
 preset_dir = Path.home() / ".codex/chart-presets"
 if getattr(sys, "frozen", False):
@@ -17,25 +26,19 @@ else:
     if use_shared and str(preset_dir) not in sys.path:
         sys.path.append(str(preset_dir))
 if use_shared:
-    from matplotlib_style import chart_style, finish_axes, curve_colors, add_legend, STYLE, PRESET
+    from matplotlib_style import PRESET as PRESET
+    from matplotlib_style import STYLE, add_legend, chart_style, curve_colors, finish_axes
 else:
     from voltlab.reporting.portable_plot import (
-        chart_style,
-        finish_axes,
-        curve_colors,
-        add_legend,
-        STYLE,
-        PRESET,
+        PRESET as PRESET,
     )
-
-
-from matplotlib.ticker import (
-    MultipleLocator,
-    FuncFormatter,
-    AutoMinorLocator,
-    FixedLocator,
-    NullFormatter,
-)
+    from voltlab.reporting.portable_plot import (
+        STYLE,
+        add_legend,
+        chart_style,
+        curve_colors,
+        finish_axes,
+    )
 
 
 def charge_unit(peak):

@@ -1,11 +1,12 @@
 """Bridge freehand CHI measurements to live previews, saved sessions and spreadsheets."""
 
 import json
+
 import numpy as np
 
-from voltlab.analysis.core import number, process, charge_text
-from voltlab.analysis.peaks.manual_peak import mark
+from voltlab.analysis.core import charge_text, number, process
 from voltlab.analysis.measure import MeasuredRows, branches, unit_factor
+from voltlab.analysis.peaks.manual_peak import mark
 from voltlab.reporting.paper import scale_current
 
 SHAPES = {"gaussian": "高斯峰", "diffusion": "扩散峰", "sigmoid": "S 形波"}

@@ -1,13 +1,13 @@
-from dataclasses import replace
 import io
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from voltlab.acquisition.decoders.adc import Receiver, single
-from voltlab.formats.dataio import TraceName
-from voltlab.acquisition.decoders.pulse_adc import Pulse, WIDTH
+from voltlab.acquisition.decoders.pulse_adc import WIDTH, Pulse
 from voltlab.acquisition.rx_capture import header, pack, pulse_demo, read
+from voltlab.formats.dataio import TraceName
 
 
 def config(k, m):

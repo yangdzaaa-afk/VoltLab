@@ -1,19 +1,21 @@
 import struct
 import threading
+
 import numpy as np
 import pytest
+
 from voltlab.analysis.impedance.model import (
-    Circuit,
-    PRESETS,
     ELEMENTS,
+    PRESETS,
+    Circuit,
     element,
-    preset,
-    grid,
-    fit,
-    evaluate,
-    selection,
-    normalize,
     estimate,
+    evaluate,
+    fit,
+    grid,
+    normalize,
+    preset,
+    selection,
 )
 from voltlab.formats import imp_file
 
@@ -183,12 +185,14 @@ def test_bad_wire_headers_and_legacy():
 
 def test_fit_matches_only_exact_input(tmp_path):
     import io
+
     import openpyxl
+
     from voltlab.desktop.app import Api
-    from voltlab.reporting.workbook import book
     from voltlab.reporting.preview import frame
-    from voltlab.workflow.pipeline import prepare
+    from voltlab.reporting.workbook import book
     from voltlab.workflow import sessions
+    from voltlab.workflow.pipeline import prepare
 
     api = Api()
     source = data(preset(), 0.01)

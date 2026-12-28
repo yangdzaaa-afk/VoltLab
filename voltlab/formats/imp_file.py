@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 
 from voltlab.analysis.impedance.layout import pin_groups
-from voltlab.analysis.impedance.model import Circuit, ELEMENTS
+from voltlab.analysis.impedance.model import ELEMENTS, Circuit
 
 MAGIC = b"CHI_imp_sim"
 KINDS = tuple(ELEMENTS)

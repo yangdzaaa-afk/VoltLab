@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pefile
-from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESP, UC_X86_REG_EIP, UC_X86_REG_FPCW
+from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
+
 from tools.verify.analysis.autopeak import Reference
 
 

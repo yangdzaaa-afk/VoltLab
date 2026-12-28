@@ -2,9 +2,10 @@
 
 import numpy as np
 from scipy.stats import linregress
-from voltlab.analysis.core import number, process, charge_text
-from voltlab.reporting.paper import scale_current
+
 from voltlab.analysis.convention import scan_direction
+from voltlab.analysis.core import charge_text, number, process
+from voltlab.reporting.paper import scale_current
 
 
 class MeasuredRows(list):

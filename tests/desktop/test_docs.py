@@ -1,7 +1,7 @@
 """Keep the repository navigation usable after moving a package or guide."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]

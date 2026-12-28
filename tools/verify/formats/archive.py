@@ -6,18 +6,19 @@ buffer. Integer offsets checked here are local to this revision.
 """
 
 import csv
+import hashlib
+import struct
 import sys
 from pathlib import Path
-import numpy as np
-from voltlab.formats.chi_archive import unpack, NUMBER, TRIAL, Z, MAGIC, accumulated
-from voltlab.formats.dataio import channels
 
-import struct
+import numpy as np
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ESP, UC_X86_REG_EIP, UC_X86_REG_FPCW
-import hashlib
+from unicorn import UC_ARCH_X86, UC_HOOK_CODE, UC_MODE_32, Uc
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
+
 from tools.inspect_chi import EXPECTED
+from voltlab.formats.chi_archive import MAGIC, NUMBER, TRIAL, Z, accumulated, unpack
+from voltlab.formats.dataio import channels
 
 
 def prefix(raw):

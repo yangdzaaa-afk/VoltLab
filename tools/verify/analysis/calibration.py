@@ -1,15 +1,16 @@
 """Run only CHI 21.02 numeric calibration and peak-window loops in isolated memory."""
 
-from voltlab.analysis.quantitation.calibration import single, fit_curve, inverse, pick_index
 import csv
-import struct
 import sys
-import pefile
-import numpy as np
 from pathlib import Path
+
+import numpy as np
+import pefile
 from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_FPCW
+
 from tools.verify.formats.archive import Archive
-from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ESP, UC_X86_REG_EIP, UC_X86_REG_FPCW
+from voltlab.analysis.quantitation.calibration import fit_curve, inverse, pick_index, single
 
 
 class Reference(Archive):

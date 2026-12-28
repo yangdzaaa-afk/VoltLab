@@ -1,14 +1,15 @@
 """Isolated verification of the potential and abort comparison branches only."""
 
 import csv
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import numpy as np
+import pefile
+
+from tools.verify.formats.archive import Archive
 from voltlab.experiments.macro_import import cv_limits, parse_macro
 from voltlab.experiments.thresholds import crosses
-from tools.verify.formats.archive import Archive
-import pefile
-import struct
 
 
 class Protocol(Archive):
@@ -43,7 +44,7 @@ class Stop(Protocol):
         self.em.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(), None, 0x70CB35, 0x70CB35)
 
     def test(self, mode, v, threshold):
-        from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_EBP, UC_X86_REG_ESP
+        from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EIP, UC_X86_REG_ESP
 
         self.reset()
         self.set(self.bp - 0x20, self.obj)
@@ -129,7 +130,6 @@ def inspect_files(folder, dest):
         report = parse_macro(raw, file.name, {"kind": "total", "offset": "0"})
         for e in report["runs"]:
             row = e["row"] or {}
-            origin = row.get("macro", {})
             fields = row.get("fields", {})
             result.append(
                 [

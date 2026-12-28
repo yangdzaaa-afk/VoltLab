@@ -6,8 +6,10 @@ string before interpreting fixed slots. JSON retains all VoltLab-only controls.
 
 import json
 import struct
+
 import numpy as np
-from voltlab.analysis.simulation.chemistry import preset, PRESETS, mechanism, validate, Network
+
+from voltlab.analysis.simulation.chemistry import PRESETS, Network, mechanism, preset, validate
 
 HEADER = struct.Struct("<7H13f")
 SIZE = 438
