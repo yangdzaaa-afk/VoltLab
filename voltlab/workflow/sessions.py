@@ -106,6 +106,15 @@ def load(path, revision=None, cut=False):
             if len(arr) < n:
                 name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
             name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
+            if counts is not None and settings.get("capture") and len(arr) < n:
+                info = dict(name.metadata or {})
+                # A bookmark describes the stored prefix, not later terminal status or bytes.
+                for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数"):
+                    info.pop(key, None)
+                if "溢出标志" in name.source:
+                    info["溢出点数"] = int(np.count_nonzero(name.source["溢出标志"]))
+                info.update(接收状态="标记时刻", 有效点数=len(arr))
+                name.metadata = info
             result.append((name, (k, arr[:, 0], arr[:, 1], arr[:, 2] if k == "Z" else None)))
     return result, settings, ("bookmark" if counts is not None else state)
 
@@ -146,7 +155,7 @@ def timeline(path):
                 dict(
                     seq=seq,
                     stamp=stamp,
-                    points=sum(n),
+                    points=n[0] if cfg.get("capture") else sum(n),
                     available=min(n) >= 2,
                     note=note,
                     mode=cfg.get("mode", "raw"),
@@ -156,13 +165,13 @@ def timeline(path):
         return rows
 
 
-def describe_items(items):
+def describe_items(items, *, planned=None):
     meta = []
     for n, (k, x, y, f) in items:
         extra = getattr(n, "source", None) or {}
         cols = (2 if f is None else 3) + len(extra)
         if (
-            len(x) < 2
+            (len(x) < 2 if planned is None else type(planned) is not int or planned < max(2, len(x)))
             or len(x) != len(y)
             or (k == "Z") != (f is not None)
             or (f is not None and len(f) != len(x))
@@ -175,7 +184,7 @@ def describe_items(items):
                 str(n),
                 getattr(n, "scan", None),
                 k,
-                len(x),
+                len(x) if planned is None else planned,
                 cols,
                 getattr(n, "technique", None),
                 getattr(n, "metadata", None),
@@ -218,7 +227,14 @@ class Recorder:
             db.close()
             raise
 
-    def write(self, blocks, revisions=(), state=None):
+    def write(self, blocks, revisions=(), state=None, *, meta=None):
+        # A growing acquisition may update its status and label. The recorded
+        # channel order, units, schema and planned row counts cannot change.
+        if meta is not None and (
+            len(meta) != len(self.meta)
+            or any(a[1:6] != b[1:6] or a[7:] != b[7:] for a, b in zip(self.meta, meta))
+        ):
+            raise ValueError("采集通道或列定义已变化")
         next_counts = self.counts.copy()
         db = self.db
         with db:
@@ -233,6 +249,8 @@ class Recorder:
                 raw = a.tobytes()
                 db.execute("insert into chunks values (?,?,?,?)", (i, pos, raw, zlib.crc32(raw)))
                 next_counts[i] += len(a)
+            if meta is not None:
+                db.execute("update run set meta=?", (encode(meta),))
             if revisions:
                 db.executemany("insert into revisions values(?,?,?,?,?)", revisions)
                 db.execute("update run set settings=?", (revisions[-1][4],))
@@ -243,16 +261,18 @@ class Recorder:
                     raise ValueError("记录尚未完整，不能标为完成")
                 db.execute("update run set state=?", (state,))
         self.counts = next_counts
+        if meta is not None:
+            self.meta = meta
 
     def close(self):
         self.db.close()
 
 
-class Session:
-    def __init__(self, items, settings, seconds, folder=None, destination=None):
-        if not items or len({d[0] for _, d in items}) != 1 or not 1 <= seconds <= 600:
-            raise ValueError("请选择同类曲线")
-        self.meta = describe_items(items)
+class Recording:
+    """Common writer and durable sample snapshots for playback and incoming signals."""
+
+    def __init__(self, items, settings, meta, folder=None, destination=None):
+        self.meta = meta
         self.items = items
         folder = folder or home()
         folder.mkdir(exist_ok=True, parents=True)
@@ -263,17 +283,17 @@ class Session:
         self.stop = threading.Event()
         self.paused = threading.Event()
         self.counts = [0] * len(items)
-        self.total = sum(len(d[1]) for _, d in items)
+        self.total = sum(m[3] for m in self.meta)
         self.state = "running"
         self.error = ""
         self.initial = encode(settings)
+        self.published = json.loads(self.initial)
         self.settings = json.loads(self.initial)
         self.serialized = self.initial
         self.revision = 0
         self.saved_revision = 0
         self.pending = []
         self.accepting = True
-        self.seconds = seconds
         self.thread = threading.Thread(target=self._work, daemon=True)
 
     def start(self):
@@ -290,7 +310,7 @@ class Session:
             raise ValueError("设置或标记过长")
         with self.lock:
             if not self.accepting:
-                raise ValueError("该次回放已结束，可将修改另存为分析记录")
+                raise ValueError("本次记录已结束，可将修改另存为分析记录")
             if not note and data == self.serialized:
                 return self.revision
             if note and min(self.counts) < 2:
@@ -301,14 +321,15 @@ class Session:
             self.pending.append(revision_row(self.revision, self.counts, data, note))
             return self.revision
 
-    def _commit(self, rec, counts, state=None):
+    def _commit(self, rec, counts, state=None, *, items=None, meta=None):
+        source = self.items if items is None else items
         with self.lock:
             changes, self.pending = self.pending, []
             if state:
                 self.accepting = False
 
         def blocks():
-            for i, ((name, (_, x, y, f)), at, end) in enumerate(zip(self.items, self.counts, counts)):
+            for i, ((name, (_, x, y, f)), at, end) in enumerate(zip(source, self.counts, counts)):
                 if end <= at:
                     continue
                 # Limit temporary allocations even on a full-rate catch-up.
@@ -320,13 +341,53 @@ class Session:
                 for j in range(at, end, 32768):
                     yield i, j, np.column_stack([a[j : min(end, j + 32768)] for a in arrays])
 
-        rec.write(blocks(), changes, state)
+        rec.write(blocks(), changes, state, meta=meta)
         with self.lock:
             self.counts = counts
+            self.items = source
+            if meta is not None:
+                self.meta = meta
             if changes:
                 self.saved_revision = changes[-1][0]
+                self.published = json.loads(changes[-1][4])
             if state:
                 self.state = state
+
+    def snapshot(self):
+        with self.lock:
+            return self._snapshot()
+
+    def _snapshot(self):
+        result = []
+        for (name, (k, x, y, f)), n in zip(self.items, self.counts):
+            if n >= 2:
+                if getattr(name, "source", None):
+                    title = TraceName(name)
+                    title.metadata = name.metadata
+                    title.technique = name.technique
+                    title.scan = name.scan
+                    title.source = {k: v[:n] for k, v in name.source.items()}
+                else:
+                    title = name
+                result.append((title, (k, x[:n], y[:n], None if f is None else f[:n])))
+        return result, dict(
+            state=self.state,
+            points=sum(self.counts),
+            total=self.total,
+            file=str(self.path),
+            error=self.error,
+            revision=self.revision,
+            saved=self.saved_revision,
+            paused=self.paused.is_set(),
+        )
+
+
+class Session(Recording):
+    def __init__(self, items, settings, seconds, folder=None, destination=None):
+        if not items or len({d[0] for _, d in items}) != 1 or not 1 <= seconds <= 600:
+            raise ValueError("请选择同类曲线")
+        self.seconds = seconds
+        super().__init__(items, settings, describe_items(items), folder, destination)
 
     def save_analysis(self, *, source="analysis"):
         self._work(instant=True, source=source)
@@ -364,28 +425,3 @@ class Session:
         finally:
             if rec is not None:
                 rec.close()
-
-    def snapshot(self):
-        with self.lock:
-            result = []
-            for (name, (k, x, y, f)), n in zip(self.items, self.counts):
-                if n >= 2:
-                    if getattr(name, "source", None):
-                        title = TraceName(name)
-                        title.metadata = name.metadata
-                        title.technique = name.technique
-                        title.scan = name.scan
-                        title.source = {k: v[:n] for k, v in name.source.items()}
-                    else:
-                        title = name
-                    result.append((title, (k, x[:n], y[:n], None if f is None else f[:n])))
-            return result, dict(
-                state=self.state,
-                points=sum(self.counts),
-                total=self.total,
-                file=str(self.path),
-                error=self.error,
-                revision=self.revision,
-                saved=self.saved_revision,
-                paused=self.paused.is_set(),
-            )
