@@ -138,7 +138,10 @@ class TraceName(str):
     source=None
 
 
-def bundle(path):
+def bundle(path,noise=None):
+    if path.suffix.lower()=='.tmp':
+        import recovery
+        return recovery.bundle(path,TraceName,noise)
     if path.suffix.lower()!='.bin':
         return text_bundle(path)
     rec=unpack(path.read_bytes())

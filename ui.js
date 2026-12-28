@@ -168,7 +168,7 @@ function schedule(ms=220){
   text('currentRule','')
     const p=payload()
     if(!p.ids.length){
-     text('empty',files.length?'点击左侧文件名查看曲线，勾选多条可叠加':'导入 BIN、TXT 或 CSV 查看曲线\n也可以监测目录，保存后自动加载新 BIN')
+     text('empty',files.length?'点击左侧文件名查看曲线，勾选多条可叠加':'导入 BIN、TXT、CSV 或 TMP 查看曲线\n也可以监测目录，保存后自动加载新 BIN')
      status('等待数据');return
     }
     const result=await api('preview',p)
@@ -413,9 +413,58 @@ async function ports(){
  }
  $('body').replaceChildren(...nodes)
 }
+async function importFiles(retrieve=false,noise=null){
+  const [list,errors]=await api(retrieve?'retrieve':'open',retrieve?{noise}:null)
+  if(list.length===files.length&&!errors.length)return
+  if($('box').open)$('box').close()
+  await stop()
+  const added=list.slice(files.length)
+  const first=added[0]?.[1]
+  const ids=added.length?added.flatMap(([name,k,,,m],i)=>k===first&&m===added[0][4]&&primary(name)?[files.length+i]:[]):checked()
+  if(added.length&&!ids.length)ids.push(files.length)
+  if(added.length){
+   $('options').reset();mode('raw');panel(false)
+   text('live',added.some(a=>a[0].includes(' · 恢复片段'))?'已取出完整行 · 未确认实验结束':'文件分析 · 请核对参比和标度')
+  }
+  drawFiles(list,ids,errors)
+}
+function recoveryDialog(){
+ const noise=select([['','按方法识别'],['I','ECN · 电流'],['V','ECN · 电压'],['IV','ECN · 双通道']])
+ const choose=btn('选择 .tmp 记录…',()=>importFiles(true,noise.value||null))
+ choose.className='primary'
+ dialog('恢复中断的实验',[
+  el('p','原厂的运行中保存选项开启时，程序会尝试写入 .tmp。适用于 CHI660E 21.02。下一次运行可能覆盖它。'),
+  el('p','只读恢复完整行，末行残缺会注明。请核对参比、量程和采样点，记录本身不能证明实验已结束。'),
+  line('ECN 需指定通道',noise),choose,
+  el('p','在 VoltLab 里保存的回放和分析请打开“历史记录”。')
+ ])
+}
+async function inspectPreferences(){
+ const data=await api('preferences')
+ if(!data)return
+ const [file,c]=data
+ const table=el('table','')
+ const sign=c.currentSign==='anodic'?'氧化为正':'还原为正'
+ for(const [label,value] of [['正电流',sign],['电位轴正向',c.positiveLeft?'向左':'向右'],['电流轴正向',c.positiveUp?'向上':'向下'],
+  ['运行中保存恢复数据',c.retrieve],['结束后自动保存',c.autoSave],['保存时附带 TXT',c.text],['覆盖前提醒',c.warnOverride]]){
+  const r=table.insertRow();r.insertCell().textContent=label
+  r.insertCell().textContent=typeof value==='boolean'?(value?'开':'关'):value
+ }
+ const nodes=[el('b',file),table,el('p','这里只读所选配置。它可能和历史数据采集时的设置不同，不会改变原厂文件或仪器。')]
+ if(view==='curve'&&activeKind==='E'){
+  nodes.push(btn('当前分析采用'+sign,()=>{
+   $('options').elements.currentSign.value=c.currentSign
+   $('box').close()
+   schedule(0)
+  }))
+ }
+ dialog('查看原厂设置',nodes)
+}
 function tools(){
  dialog('工作台设置',[
   btn('图形与坐标轴',()=>{$('box').close();panel(true)}),
+  btn('恢复中断的实验…',recoveryDialog),
+  btn('查看原厂设置…',inspectPreferences),
   btn('USB 端口检查',ports),
   el('p','期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
   el('p','回放来自已打开的数据，回放时自动保存在本机。工作站尚未接通实验采集。'),
@@ -433,20 +482,7 @@ async function init(){
   if(queue.length&&!confirm('替换当前实验序列？'))return
   const rows=await api('load');if(rows){await replace(rows);switchView('wave');$('queue').querySelector('td button')?.click()}
  })
- bind('open',async()=>{
-  const [list,errors]=await api('open')
-  if(list.length===files.length&&!errors.length)return
-  await stop()
-  const added=list.slice(files.length)
-  const first=added[0]?.[1]
-  const ids=added.length?added.flatMap(([name,k,,,m],i)=>k===first&&m===added[0][4]&&primary(name)?[files.length+i]:[]):checked()
-  if(added.length&&!ids.length)ids.push(files.length)
-  if(added.length){
-   $('options').reset();mode('raw');panel(false)
-   text('live','文件分析 · 请核对参比和标度')
-  }
-  drawFiles(list,ids,errors)
- })
+ bind('open',()=>importFiles())
  bind('watch',async()=>{
   if(watching)return stop()
   const folder=await api('watch')

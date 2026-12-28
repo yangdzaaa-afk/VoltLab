@@ -454,13 +454,23 @@ class Api:
             if added or errors:
                 return [self._list(),added,errors]
             return None
-        if cmd=='open':
-            paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('CHI (*.txt;*.csv;*.bin)',))
+        if cmd=='preferences':
+            from recovery import read_preferences
+            paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,
+                                                       file_types=('CHI660E (*.cfg)',))
+            if not paths:
+                return None
+            file=Path(paths[0])
+            with file.open('rb') as stream:
+                return [file.name,read_preferences(stream.read(520))]
+        if cmd in ('open','retrieve'):
+            kinds='CHI (*.txt;*.csv;*.bin;*.tmp)' if cmd=='open' else 'CHI Retrieve (*.tmp)'
+            paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=(kinds,))
             errors=[]
             for path in paths or []:
                 file=Path(path)
                 try:
-                    self._items.extend(bundle(file))
+                    self._items.extend(bundle(file,noise=(p or {}).get('noise')) if cmd=='retrieve' else bundle(file))
                 except Exception as e:
                     errors.append(file.name+' · '+str(e))
             return [self._list(),errors]
