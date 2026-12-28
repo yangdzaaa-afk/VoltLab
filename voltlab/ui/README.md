@@ -7,6 +7,7 @@
 | 改动目标 | 交互代码 | 样式 |
 |---|---|---|
 | 启动、菜单、弹窗 | [启动事件](scripts/main.js) · [公共控件](scripts/shell/controls.js) · [工具](scripts/shell/tools.js) | [基础样式](styles/base.css) · [窗口布局](styles/layout.css) |
+| F1 上下文帮助与公式试算 | [查找和试算](scripts/shell/guide.js) · [帮助内容](../desktop/guide/) | [帮助窗口](styles/guide.css) |
 | 方法选择、工作区和小窗口适配 | [方法与状态](scripts/shell/state.js) · [视图](scripts/shell/workspace.js) | [工作台](styles/workspace.css) |
 | 导入、选曲线、刷新波形 | [曲线列表](scripts/shell/library.js) · [刷新与请求参数](scripts/shell/preview.js) | [工作台](styles/workspace.css) |
 | 实验方案与批量处理 | [规划](scripts/workflow/planning.js) · [序列](scripts/workflow/sequence.js) · [批次](scripts/workflow/worklist.js) | [实验与数据处理](styles/workflow/) |

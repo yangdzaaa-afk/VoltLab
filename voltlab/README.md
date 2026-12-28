@@ -9,6 +9,7 @@
 | 操作 | 先看这里 | 继续追踪 |
 |---|---|---|
 | 打开程序 | [启动入口](__main__.py) | [界面目录](ui/) · [启动脚本](ui/scripts/main.js) · [样式](ui/styles/) |
+| 打开 F1 帮助 | [入口](desktop/controllers/guidance.py) · [说明](desktop/guide/) | [公式与单位](analysis/equations/) · [来源核查](../docs/verification/analysis/方程与帮助核查.md) |
 | 选择 BIN 文件 | [导入控制器](desktop/controllers/files.py) | [按通道读取](formats/dataio.py) · [原始记录结构](formats/chi_archive.py) |
 | 分块接收与自动记录 | [选择通道](desktop/controllers/capture.py) · [接收和解码](acquisition/) | [接收、回放与归档的区别](workflow/) · [历史回读](desktop/controllers/history.py) |
 | 监测目录或批量转换 | [监测](desktop/controllers/monitor.py) · [转换](desktop/controllers/conversion.py) | [稳定文件识别](workflow/monitor.py) · [按通道导出](formats/text_export.py) |

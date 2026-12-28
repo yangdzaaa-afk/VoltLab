@@ -64,6 +64,23 @@ def inspect(file, dest):
             rows.append([hex(id1), label[-1], label[0], hex(handler), hex(q + b)])
     assert any(r[0] == "0x8019" and r[3] == "0x4e57f0" for r in rows)
     export("commands.csv", ["命令 ID", "名称", "说明", "处理入口 VA", "消息表位置 VA"], rows)
+    # 0x8047 routes through a byte-index table followed by a jump table.
+    # Each destination pushes a help topic. Leave generic cases visible.
+    from voltlab.formats.chi_archive import NUMBER
+
+    topics = []
+    for method, number in sorted(NUMBER.items(), key=lambda item: item[1]):
+        index = a[0x54556C - b + number]
+        destination = u32(0x545528 + 4 * index)
+        _, _, opcode, literal = next(instructions(destination, destination + 5))
+        if opcode != "push" or not literal.startswith("0x"):
+            raise ValueError("无法识别方程帮助入口")
+        target = int(literal, 16)
+        topics.append(
+            (method, number, hex(destination), hex(target), "总目录" if target == 0x18047 else "专题")
+        )
+    export("equation_topics.csv", ["方法", "方法编号", "分支 VA", "帮助主题 ID", "范围"], topics)
+
     methods = {}
     for addr, sz, ins, op in instructions(0x82BD90, 0x82C70E):
         if ins == "push" and op.startswith("0xc"):

@@ -58,6 +58,7 @@ flowchart TD
 | 用户操作 | 控制器 | 核心逻辑 |
 |---|---|---|
 | 实验设计、换算、宏导入、检查连接 | [planning](../voltlab/desktop/controllers/planning.py) | [实验方案](../voltlab/experiments/) |
+| F1 帮助与方程 | [guidance](../voltlab/desktop/controllers/guidance.py) | [方法和操作说明](../voltlab/desktop/guide/) · [公式与单位](../voltlab/analysis/equations/) · [桌面测试](../tests/desktop/test_guidance.py) |
 | 导入文件、演示 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
 | 并排对照采集条件 | [files](../voltlab/desktop/controllers/files.py) | [字段与缺失值](../voltlab/data/conditions.py) · [工作簿](../voltlab/reporting/sheets/conditions.py) · [回读测试](../tests/desktop/test_conditions.py) |
 | 离线分块接收、通道选择 | [capture](../voltlab/desktop/controllers/capture.py) | [接收线程](../voltlab/workflow/streaming.py) · [文件读取](../voltlab/acquisition/source.py) · [记录与恢复](../voltlab/workflow/) |

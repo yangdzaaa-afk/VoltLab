@@ -7,6 +7,7 @@
 | 现象或任务 | 首先检查 | 继续追踪 |
 |---|---|---|
 | 原始曲线和 RHE 的位置不符 | [基础换算](core.py) | [参比与温度](../data/reference.py) · [电流正负](convention.py) |
+| 方程试算与单位换算 | [理想关系](equations/models.py) · [输入单位](equations/units.py) | [公式说明](equations/catalog.py) · [独立复算](../../tests/analysis/test_equations.py) |
 | 平滑、积分、求导、傅里叶变换 | [处理顺序与参数](processing.py) | [信号计算](signals.py) |
 | 基线、选点、裁剪 | [基线计算](baselines.py) | [点号和屏幕位移](points.py) · [预览](../reporting/point_preview.py) |
 | 自动寻峰、区间测量 | [分段、方法选择、指标计算](measure.py) | [自动寻峰内核](peaks/autopeak.py) · [对照测试](../../tests/analysis/test_autopeak.py) |

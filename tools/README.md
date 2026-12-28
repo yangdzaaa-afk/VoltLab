@@ -10,7 +10,7 @@
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
-| 原厂结构盘点 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
+| 原厂结构盘点，含方程命令按方法跳转的主题编号 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
 | 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |
 
 ## 用本地文件核对算法
