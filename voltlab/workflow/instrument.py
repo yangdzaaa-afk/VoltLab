@@ -8,6 +8,7 @@ import numpy as np
 from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
+from voltlab.workflow.components import Components
 from voltlab.workflow.sessions import Recorder, describe_items
 from voltlab.workflow.streaming import Stream
 
@@ -29,6 +30,7 @@ class InstrumentStream(Stream):
         driver=None,
         remote=False,
         internal=None,
+        channel=0,
     ):
         if (
             confirmed is not True
@@ -55,7 +57,9 @@ class InstrumentStream(Stream):
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
-        self.matrix = np.empty((points, 9), dtype=float)
+        self.compound = Components(self.check, ARRIVAL) if self.method in dummy.pulses.PERIODS else None
+        self.matrix = None if self.compound else np.empty((points, 9), dtype=float)
+        self.last_time = 0.0
         self.count = 0
         self.raw_key = f"原码字节 1–{timing.mode} / LE"
         self.info = {
@@ -95,7 +99,25 @@ class InstrumentStream(Stream):
                         "设定值说明": "按采集计划标注，并非独立测得的端子电压",
                     }
                 )
-            if self.kind == "E":
+            if self.compound:
+                self.info.update(
+                    {
+                        "扫描范围 / mV": f"±{self.check.width}",
+                        "初始方向": "正向" if self.check.up else "负向",
+                        "周期 / ms": self.check.period_ms,
+                        "电位增量 / mV": 1,
+                        "每点读数": len(self.compound.widths),
+                    }
+                )
+                if self.method == "SWV":
+                    self.info["频率 / Hz"] = 1000 / self.check.period_ms
+                else:
+                    self.info.update({"脉宽 / ms": 50, "采样宽度 / ms": 16.7})
+                if self.method != "NPV":
+                    self.info["脉冲幅度 / mV"] = 5
+                if self.method == "DPV":
+                    self.info["电压说明"] = "两次读数按原厂差分路径仅校正增益，零点在相减时抵消。"
+            elif self.kind == "E":
                 self.info.update(
                     {
                         "扫描范围 / mV": f"±{self.check.width}",
@@ -108,14 +130,20 @@ class InstrumentStream(Stream):
             method=self.method,
             planned=points,
             origin="internal" if self.check else "isolated",
-            sample_bytes=timing.mode,
+            sample_bytes=self.compound.size if self.compound else timing.mode,
             path=None,
         )
-        super().__init__(src, settings, folder=folder)
+        super().__init__(src, settings, folder=folder, channel=channel)
         self.waiting = "正在连接实验电脑并核对端口" if remote else "正在核对固件和标定"
         self.thread.daemon = False
 
     def _items(self, state):
+        if self.compound:
+            return self.compound.items(
+                self.title,
+                self.count,
+                dict(self.info, 接收状态=state, 有效点数=self.count, 溢出点数=self.overflows),
+            )
         name = TraceName(self.title)
         name.technique = self.method
         name.scan = self.check.rate if self.kind == "E" else None
@@ -172,26 +200,26 @@ class InstrumentStream(Stream):
 
     def _sample(self, raw, elapsed):
         i = self.count
-        if (
-            self.spec is None
-            or i >= self.total
-            or not 0 <= elapsed < 3600
-            or (i and elapsed < self.matrix[i - 1, 3])
-        ):
+        if self.spec is None or i >= self.total or not 0 <= elapsed < 3600 or elapsed < self.last_time:
             raise ValueError("采样点号或接收时间异常")
         p = self.decode(raw, i)
         self.overflows += bool(p.overflow)
-        self.matrix[i] = (
-            next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval),
-            p.value,
-            int.from_bytes(raw, "little"),
-            elapsed,
-            p.volts,
-            p.charge or 0.0,
-            int(bool(p.overflow)),
-            self.levels[i // 100] / 1000 if self.method in dummy.STEPS else 0.0,
-            p.current or 0.0,
-        )
+        x = next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval)
+        if self.compound:
+            self.compound.append(i, x, p, raw, elapsed)
+        else:
+            self.matrix[i] = (
+                x,
+                p.value,
+                int.from_bytes(raw, "little"),
+                elapsed,
+                p.volts,
+                p.charge or 0.0,
+                int(bool(p.overflow)),
+                self.levels[i // 100] / 1000 if self.method in dummy.STEPS else 0.0,
+                p.current or 0.0,
+            )
+        self.last_time = elapsed
         self.count += 1
         self._save("采集中")
         with self.lock:
@@ -201,7 +229,7 @@ class InstrumentStream(Stream):
         items = self._items(description)
         self._commit(
             self.recorder,
-            [self.count],
+            [self.count] * len(items),
             state,
             items=items,
             meta=describe_items(items, planned=self.total),

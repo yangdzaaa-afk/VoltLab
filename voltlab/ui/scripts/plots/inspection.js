@@ -51,7 +51,16 @@ function showResistorStats(s) {
   text('resistorPlan', s.traces > 1 ? s.traces + ' 组检查' : s.method + '　' + plan)
   const value = $('resistorStats')
   value.title = ''
-  if (s.levels) {
+  if (s.channels) {
+    text('resistorPlan', s.method + '　' + s.traces + ' 个通道')
+    value.textContent = s.channels.join(' · ')
+    value.title = '来自同一次检查，按相同的点号对齐。'
+  } else if (s.pulse) {
+    const speed = s.method === 'SWV' ? 1000 / s.pulse + ' Hz' : s.pulse + ' ms'
+    text('resistorPlan', s.method + '　' + s.width + ' mV · ' + speed + (s.label ? ' · ' + s.label : ''))
+    value.textContent = '最新 ' + s.last.toFixed(3) + ' µA　均值 ' + s.mean.toFixed(3) + ' µA'
+    value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
+  } else if (s.levels) {
     text('resistorPlan', s.method + '　' + [0, ...s.levels].join(' → ') + ' mV · ' + s.hold + ' ms/段')
     value.textContent = '第 ' + s.phase + ' 段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
     value.title = '分段均值包括当前段已经收到的全部原始点。累计电量从第一段起点算起。'
@@ -397,6 +406,7 @@ function setupInterval() {
 }
 
 function autoResults(metrics, names, colors) {
+  const potentialScale = internalSelection() ? '内置电阻设定电位' : 'RHE'
   const partial = playing || +$('limit').value < 100
   const timed = files[checked()[0]]?.[1] === 't'
   const waves = metrics.some((m) => m['Ew / V'] != null)
@@ -417,8 +427,8 @@ function autoResults(metrics, names, colors) {
       : timed
         ? '按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。'
         : waves
-          ? 'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为 RHE。'
-          : '按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。',
+          ? 'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为' + potentialScale + '。'
+          : '按原始电位寻峰，Ep 和 Eh 显示为' + potentialScale + '。扩散峰只积至峰顶。',
   )
   $('measureNote').classList.remove('pending')
   names.forEach((name, i) => {

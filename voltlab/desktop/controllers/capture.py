@@ -105,6 +105,8 @@ def bench_info(api, cmd, p):
             sweeps=dummy.SWEEPS,
             steps=dummy.STEP_MV,
             holds=dummy.HOLD_MS,
+            pulses=dummy.pulses.PERIODS,
+            pulseWidths=dummy.pulses.LIMITS,
         ),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )
@@ -210,6 +212,7 @@ def bench(api, cmd, p):
             interval=p.get("interval"),
             points=p.get("points"),
             internal=internal,
+            channel=p.get("channel", 0),
             settings=settings,
             driver=remote.acquire if remote else None,
             remote=remote is not None,

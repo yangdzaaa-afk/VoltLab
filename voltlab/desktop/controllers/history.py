@@ -64,13 +64,21 @@ def restore(api, cmd, p):
     items, o, state = sessions.load(
         path, options.get("revision"), options.get("cut", False), single_input=True
     )
-    if len(items) == 1 and len(items[0][1][1]) == 1:
+    if any(len(item[1][1]) == 1 for item in items):
+        if not all(len(item[1][1]) == 1 for item in items):
+            raise ValueError("USB 各通道记录长度不一致")
         name, (kind, x, y, _) = items[0]
         meta = name.metadata or {}
         cols = [
             ["设定电位 / V" if kind == "E" else "采样时间 / s", float(x[0])],
             [{"V": "空载输入 / V", "C": "电量 / C"}.get(kind, "电流 / A"), float(y[0])],
         ]
+        if len(items) > 1:
+            cols = cols[:1]
+            for line, (_, xs, ys, _) in items:
+                if xs[0] != x[0] or line.technique != "SWV":
+                    raise ValueError("多通道读数不属于同一个采样点")
+                cols.append([(line.metadata or {}).get("通道", "电流") + " / A", float(ys[0])])
         cols.extend([key, float(values[0])] for key, values in name.source.items())
         return dict(
             single=cols,

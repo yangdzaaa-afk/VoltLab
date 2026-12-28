@@ -68,12 +68,7 @@ def prepare(items, o, preview=False):
     result = analyze(items, o, preview)
     if resistor:
         labels, rows, notes = result
-        labels = tuple(
-            label.replace("Potential (V, raw ref)", "Applied potential (V)").replace(
-                "Potential (V vs. RHE)", "Applied potential (V)"
-            )
-            for label in labels
-        )
+        labels, rows = bench.presentation(labels, rows, o)
         result = labels, rows, notes
     report = Prepared(result, checks)
     if resistor:

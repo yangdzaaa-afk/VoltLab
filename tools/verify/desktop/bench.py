@@ -14,6 +14,9 @@ from tools.check_desktop import controls
 from voltlab.acquisition.station import configured
 from voltlab.workflow import sessions
 
+PULSES = ("DPV", "NPV", "SWV", "DNPV")
+METHODS = ("CV", "i-t", "CA", "CC", *PULSES)
+
 
 def exercise(api, port, stop, with_spot, internal=None):
     evaluate, until, click = controls(api._window)
@@ -23,7 +26,8 @@ def exercise(api, port, stop, with_spot, internal=None):
     click("#benchStart")
     until("$('benchTarget')?.value==='remote' && $('benchPort')", "实验电脑入口")
     if evaluate("$('benchPort').value") != port:
-        raise ValueError("实验电脑端口不一致或未连接，未执行采集")
+        issue = evaluate("$('benchIssue')?.textContent") or "实验电脑端口与预期不一致"
+        raise ValueError(f"{issue}，未执行采集")
     if with_spot:
         click("#benchIsolated")
         click("#benchSpot")
@@ -31,8 +35,8 @@ def exercise(api, port, stop, with_spot, internal=None):
         if evaluate("$('benchIsolated').checked"):
             raise ValueError("单次读数后没有清除确认状态")
     if internal:
-        if with_spot or internal not in ("CV", "i-t", "CA", "CC"):
-            raise ValueError("此验收只适用于 CV、i-t、CA 或 CC")
+        if with_spot or internal not in METHODS:
+            raise ValueError("请核对待验收的内置电阻方法")
         click("#benchIsolated")
         evaluate(f"""
             $('benchMethod').value='{internal}'
@@ -42,7 +46,16 @@ def exercise(api, port, stop, with_spot, internal=None):
         until(
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
-    if internal in ("CA", "CC"):
+    if internal in PULSES:
+        evaluate("""
+            $('benchPulseWidth').value='15'
+            $('benchPeriod').value='200'
+            $('benchDirection').value='down'
+            if ($('benchChannel')) $('benchChannel').value='1'
+            $('benchDirection').onchange()
+            true
+        """)
+    elif internal in ("CA", "CC"):
         evaluate("""
             $('benchSegments').value='2'
             $('benchHold').value='2000'
@@ -66,7 +79,9 @@ def exercise(api, port, stop, with_spot, internal=None):
             $('benchInterval').onchange()
             true
         """)
-    count = 200 if internal in ("CA", "CC") else 60 if internal == "CV" else 120
+    count = (
+        30 if internal in PULSES else 200 if internal in ("CA", "CC") else 60 if internal == "CV" else 120
+    )
     title = "内置电阻" if internal else "空载"
     click("#benchIsolated")
     until(
@@ -91,14 +106,30 @@ def exercise(api, port, stop, with_spot, internal=None):
             "files.at(-1)[5] === 'internal' && $('shift').textContent.includes('内置电阻')",
             "检查数据标记",
         )
-        metric = "段均值" if internal in ("CA", "CC") else "拟合电阻" if internal == "CV" else "平均电流"
+        metric = (
+            "最新"
+            if internal in PULSES
+            else "段均值"
+            if internal in ("CA", "CC")
+            else "拟合电阻"
+            if internal == "CV"
+            else "平均电流"
+        )
         until(
             f"$('resistorStats').textContent.includes('{metric}') && axes.bench?.n===files.at(-1)[2]",
             "复核实时统计",
         )
         if internal == "CV" and evaluate("files.at(-1)[3]") != 10:
             raise ValueError("界面扫速单位错误")
+    if internal == "SWV":
+        until("axes.bench?.label === '正向' && files.length >= 3", "方波实时通道")
+        evaluate("selectFiles([files.length - 1]); schedule(); true")
+        until(loaded + " && axes.bench?.label === '反向'", "切换方波反向通道")
     items, settings, state = sessions.load(run.path)
+    if len(items) != (3 if internal == "SWV" else 1):
+        raise ValueError("未恢复全部通道")
+    if internal == "SWV" and settings["capture"]["channel"] != 1:
+        raise ValueError("方波实时通道序号有误")
     name, (_, times, _, _) = items[0]
     (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
     history = sessions.load(run.path, mark["seq"], cut=True)[0][0][1][1]
@@ -128,9 +159,7 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--isolated", required=True, action="store_true")
     parser.add_argument("--stop", action="store_true", help="Stop after the first live bookmark.")
-    parser.add_argument(
-        "--internal", choices=("CV", "i-t", "CA", "CC"), help="Test only the built-in resistor."
-    )
+    parser.add_argument("--internal", choices=METHODS, help="Test only the built-in resistor.")
     parser.add_argument("--spot", action="store_true", help="First take a separate input reading.")
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()

@@ -271,7 +271,8 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     assert not opts["area"] and not opts["shift"] and not opts["r"] and opts["currentSign"] == "record"
     assert not any("RHE" in key for key in labels)
     if kind == "E":
-        assert labels[0] == "Applied potential (V)"
+        assert labels[0] == "Applied potential (mV)"
+        assert np.array_equal(prepare(items, opts)[1][0][1], x * 1000)
         assert name.scan == plan.rate == start["files"][0][3]
     with pytest.raises(ValueError, match="分开"):
         prepare([items[0], ("sample", items[0][1])], o)
@@ -384,3 +385,85 @@ def test_pilot_usb_reported_volts_recovered_without_touching_raw(width, divider)
     restore_usb_volts(n)
     assert np.array_equal(n.source[tag], codes)
     assert np.array_equal(n.source[column], [c.sample(a, i, 0).volts for i, a in enumerate(raw)])
+
+
+@pytest.mark.parametrize("method", ["SWV", "DPV", "NPV", "DNPV"])
+@pytest.mark.parametrize("one", [False, True])
+def test_pulse_preview_and_archive_are_independent(bench, monkeypatch, method, one):
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.pipeline import prepare
+
+    request = dict(method=method, width=15, period_ms=200, up=False)
+    plan = dummy.resolve(request)
+    spec = plan.channel(dict(zero=0.007, gain=0.99))
+    channel = 2 if method == "SWV" else 0
+    count = 1 if one else plan.count
+    api, _ = bench
+
+    def word(i, j):
+        # Retain independent low bits even when the combined integer exceeds 2**53.
+        return (32768 + 5 * i - 120 * j) * spec.divider + 3 + i + j
+
+    raw = [
+        b"".join(word(i, j).to_bytes(w, "little") for j, w in enumerate(spec.widths))
+        for i in range(count)
+    ]
+    expected = [spec.sample(buf, i, 0) for i, buf in enumerate(raw)]
+
+    def driver(port, *, confirmed, internal, interval, points, trace, received, ready, cancel):
+        assert internal == request and (interval, points) == (plan.interval, plan.count)
+        trace.update(firmware=dict(version="22.02"), connection_check=dict(passed=True))
+        ready(spec)
+        for i, buf in enumerate(raw):
+            received(buf, (i + 1) * interval)
+        trace.update(
+            closed=True, exit_sequence="sent", series=dict(state="cancelled" if one else "complete")
+        )
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    payload = dict(PAYLOAD, internal=request, channel=channel, points=plan.count, interval=plan.interval)
+    for bad in (-1, len(spec.labels), True):
+        assert not api.call("instrumentStart", dict(payload, channel=bad))["ok"]
+    start = call(api, "instrumentStart", payload)
+    run = api._session
+    run.thread.join(3)
+    poll = call(api, "poll")
+    assert poll["points"] == count and not poll["capture"]["issue"]
+    assert poll["capture"]["channels"] == len(spec.labels)
+    assert poll["capture"]["sampleBytes"] == spec.size
+    restored = call(api, "restore", start["record"])
+    if one:
+        single_values = dict(restored["single"])
+        for j, label in enumerate(spec.labels):
+            assert single_values[(label or "电流") + " / A"] == expected[0].values[j]
+        assert restored["closed"] and single_values["原码字节 1–4 / LE"] == word(0, 0)
+        return
+    (_, ids), opts, state = restored
+    assert state == "complete" and len(ids) == 1 and opts["capture"]["channel"] == channel
+    items, settings, _ = sessions.load(run.path)
+    assert len(items) == len(spec.labels) and not settings["shift"]
+    if method == "SWV":
+        from voltlab.reporting.preview import frame
+
+        grouped = prepare(items, dict(settings))
+        assert grouped.bench["channels"] == spec.labels
+        _, _, names, last, labels, geom = frame(grouped, settings)
+        assert labels[0] == "Applied potential (mV)" and 14 < max(geom["x"]) < 30
+        assert last[0][0] == items[0][1][1][-1] * 1000
+        assert [r["label"] for r in geom["traces"]] == list(spec.labels)
+        assert all(str(label) in str(nm) for nm, label in zip(names, spec.labels, strict=True))
+        assert "channels" not in prepare([items[0], items[0]], dict(settings)).bench
+    for j, (name, (kind, x, y, _)) in enumerate(items):
+        assert kind == "E" and name.technique == method
+        assert np.array_equal(x, list(dummy.coordinates(plan, spec)))
+        assert np.array_equal(y, [s.values[j] for s in expected])
+        src = name.source
+        for k in range(len(spec.widths)):
+            assert np.array_equal(
+                src[f"原码字节 {4 * k + 1}–{4 * k + 4} / LE"], [word(i, k) for i in range(count)]
+            )
+            assert np.array_equal(src[f"换算电压 {k + 1} / V"], [s.volts[k] for s in expected])
+        check = prepare([items[j]], dict(settings)).bench
+        assert check["pulse"] == 200 and check["mean"] == pytest.approx(np.mean(y) * 1e6)
+        assert check["last"] == y[-1] * 1e6 and "resistance" not in check
+        assert (check["label"] or "") == spec.labels[j]

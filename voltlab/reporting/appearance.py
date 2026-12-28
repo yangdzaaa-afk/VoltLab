@@ -124,6 +124,9 @@ def custom(value):
 
 
 def traces(cfg, rows, colors):
+    from voltlab.data.bench import channels
+
+    short = channels(rows)
     edits = custom(cfg.get("series"))
     counts = {}
     rates = [getattr(r[0], "scan", None) for r in rows]
@@ -137,6 +140,8 @@ def traces(cfg, rows, colors):
         label = (
             f"{rates[i]:g} mV/s" if by_rate else re.sub(r"(?i)\.(bin|txt|csv)(?= |$)", "", source)[:24]
         )
+        if short:
+            label = short[i]
         if not label or label.startswith("_") or "$" in label:
             label = str(i + 1)
         if source.endswith(" fit"):

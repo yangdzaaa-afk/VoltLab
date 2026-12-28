@@ -298,6 +298,31 @@ def check_resistor(evaluate, until, click, loaded):
         "切换检查后重置",
     )
     evaluate("""
+        $('benchMethod').value='SWV'
+        $('benchMethod').onchange()
+        $('benchPulseWidth').value='15'
+        $('benchChannel').value='2'
+        $('benchPeriod').value='50'
+        $('benchPeriod').onchange()
+        true
+    """)
+    until(
+        "$('benchPlan').textContent.includes('1.5 s') && $('benchPlan').textContent.includes('30 点')"
+        " && $('benchDetail').textContent.includes('三路') && $('benchChannel').value==='2'",
+        "方波三路采集计划",
+    )
+    click("#benchIsolated")
+    evaluate("""
+        $('benchMethod').value='DNPV'
+        $('benchMethod').onchange()
+        true
+    """)
+    until(
+        "!$('benchChannel') && $('benchPeriod').value==='200' && $('benchBegin').disabled"
+        " && $('benchPlan').textContent.includes('6 s')",
+        "差分常规脉冲周期和重新确认",
+    )
+    evaluate("""
         $('benchMethod').value='CV'
         $('benchMethod').onchange()
         $('benchWidth').value='20'

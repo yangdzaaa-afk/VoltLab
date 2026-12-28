@@ -20,9 +20,40 @@ def guard(items, options):
     return True
 
 
+def channels(rows):
+    """Short names only for distinct channels of a single recording."""
+    if len(rows) < 2 or not all(internal(row[0]) for row in rows):
+        return ()
+    origin = rows[0][0].metadata.get("开始时间")
+    if not origin or any(row[0].metadata.get("开始时间") != origin for row in rows):
+        return ()
+    names = tuple(row[0].metadata.get("通道") for row in rows)
+    if any(type(s) is not str or not s for s in names) or len(set(names)) != len(names):
+        return ()
+    return names
+
+
+def presentation(labels, rows, o):
+    labels = tuple(
+        label.replace("Potential (V, raw ref)", "Applied potential (V)").replace(
+            "Potential (V vs. RHE)", "Applied potential (V)"
+        )
+        for label in labels
+    )
+    # Scale the entire display data set, not just tick labels. Cursor, ranges,
+    # annotations, exports and tabulated coordinates must use the same units.
+    # Analytical overlays and interval inputs retain their native V convention.
+    if labels[0] == "Applied potential (V)" and o.get("mode", "raw") == "raw" and type(rows) is list:
+        return ("Applied potential (mV)", labels[1]), [(n, x * 1000, y, f) for n, x, y, f in rows]
+    return labels, rows
+
+
 def statistics(items):
     """Always computed on the currently visible raw prefix, never a smoothed trace."""
     if len(items) != 1:
+        names = channels(items)
+        if names:
+            return dict(traces=len(items), method=items[0][0].technique, channels=names)
         return {"traces": len(items)}
     name, (kind, x, y, _) = items[0]
     meta = name.metadata
@@ -38,6 +69,14 @@ def statistics(items):
         target=meta.get("连接位置"),
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
+        return result
+    if meta.get("周期 / ms") and name.technique in ("SWV", "NPV", "DPV", "DNPV"):
+        result.update(
+            pulse=meta["周期 / ms"],
+            label=meta.get("通道"),
+            mean=float(np.mean(y) * 1e6),
+            last=float(y[-1] * 1e6),
+        )
         return result
     levels = meta.get("阶跃序列 / mV")
     if name.technique in ("CA", "CC") and levels and meta.get("每段点数") == 100:
