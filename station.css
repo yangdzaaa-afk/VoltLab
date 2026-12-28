@@ -181,3 +181,30 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 #analysisBody #notes article span{overflow-wrap:anywhere}
 #errors{max-height:125px;overflow:auto}
 @media(max-height:735px){#options label,#form label{font-size:12px}#form .line input,#form .line select{font-size:13px;padding-block:3px}#form .line{margin:2px 0;min-height:25px}#methods button{padding:4px 0}#options select,#options input{margin:3px 0 6px}#modes{margin:0 0 8px}#resultTitle{margin:6px 0;padding-top:6px}#analyze>.bar{margin-bottom:10px}}
+
+#figure{min-height:0;display:flex;flex-direction:column}
+#canvas{flex:1}
+#windowBar{display:flex;align-items:center;justify-content:center;gap:10px;padding:7px 4px 0;color:var(--dim);font-size:13px}
+#windowBar input{width:105px;padding:4px 6px;font-variant-numeric:tabular-nums;font-size:14px}
+#anchorStart input{margin-left:7px}
+#resetWindow{background:none;color:var(--key);font-size:13px;border:0;padding:4px 6px}
+#figure.canPick #canvas{cursor:crosshair;touch-action:none;user-select:none}
+#selection{position:absolute;background:#12655c19;border-inline:1px solid var(--key);pointer-events:none}
+#measureNote{font-size:12px;line-height:1.65;color:#536672;padding:7px 0}
+#measureNote.pending{color:#15594d;padding:10px 12px;background:#eef7f5;border-left:2px solid var(--key)}
+#peakOptions .pair label{width:42%}
+#peakOptions .pair label+label{width:58%}
+#peakOptions label{display:block}
+#peakOptions select{max-width:100%}
+#analyze:has(#measureNote.pending:not([hidden])) #resultTitle{display:none}
+#analyze:has(#measureNote.pending:not([hidden])) #export{opacity:.68}
+#files button small{white-space:normal}
+#notes article b:before{background:var(--series,transparent)}
+@media(max-width:1100px){#windowBar input{width:85px}#windowBar{gap:5px}}
+
+#files button .quickValues{display:flex;gap:3px 12px;flex-wrap:wrap;margin:6px 0 1px 15px;font-size:12px;color:#52666b}
+#files .quickValues b{font-weight:600;color:#183c39}
+#files button .quickValues span{white-space:nowrap}
+#options #modes{margin-bottom:11px}
+#peakOptions select,#peakOptions input{margin-block:4px 8px}
+#peakOptions+div[hidden]{display:none}

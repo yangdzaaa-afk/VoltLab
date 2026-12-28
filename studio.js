@@ -1,12 +1,45 @@
 const paper=()=>Object.fromEntries(new FormData($('styleForm')))
 let playing=false,paused=false,serial=0
 let axes=null
+function clearMetrics(){
+ for(const n of $('files').querySelectorAll('.quickValues'))n.remove()
+}
+function quickValues(row,m){
+ const values=el('div','')
+ values.className='quickValues'
+ const field=(prefix,label,unit)=>{
+  const key=Object.keys(m).find(s=>s.startsWith(prefix+' / '))
+  if(key&&m[key]!=null){
+   const n=el('span',label+' ')
+   n.append(el('b',Number(m[key].toPrecision(5))+' '+(unit||key.split(' / ')[1])))
+   values.append(n)
+  }
+ }
+ field('Ep','Ep')
+ field('净峰高','净峰高')
+ field('时间均值','均值')
+ field('变化量','变化量')
+ row.querySelector('button').append(values)
+}
 function display([img,notes,names,last,labels,geometry]){
  axes=geometry
+ clearMetrics()
+ const measuring=$('mode').value==='window'
+ const scan=activeKind==='E'
+ $('figure').classList.toggle('canPick',measuring&&!geometry.fit)
+ if(measuring){
+  const measuredCharge=geometry.metrics?.some(m=>m['有符号净电量 / C']!=null)
+  const peakHelp='虚线连接两端，竖线为净峰高。'+(measuredCharge?'净电量保留正负号。':'当前通道不推算电量。')
+  text('measureNote',geometry.warning||(geometry.fit?'等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。':scan?peakHelp:'阴影为选定区间，端点线性插值。'))
+  text('plotName',geometry.fit?'扫速关系':scan?'两点基线 · 第 '+$('segment').value+' 段 / '+geometry.segments:'区间统计')
+  $('measureNote').classList.toggle('pending',!!geometry.warning)
+  $('play').disabled=!playing&&!!geometry.warning
+ }
  const colors=geometry.colors||[]
- const colorAt=i=>$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
+ const colorAt=i=>geometry.fit||$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
  checked().forEach((id,i)=>{
   const row=$('files').children[id]
+  if(geometry.metrics?.[i])quickValues(row,geometry.metrics[i])
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
@@ -17,7 +50,7 @@ function display([img,notes,names,last,labels,geometry]){
   const color=colorAt($('notes').childElementCount)
   if(color)article.style.setProperty('--series',color)
   for(const val of detail.flatMap(v=>v.split(' · '))){
-   const pair=val.trim().match(/^(最小|对应电位|电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
+   const pair=val.trim().match(/^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
    if(!pair){article.append(el('span',val));continue}
    const entry=(key,value)=>{const r=el('div','');r.append(el('small',key),el('strong',value));article.append(r)}
    if(pair[1]==='最小'&&pair[2].includes(' / 最大 ')){
@@ -29,6 +62,10 @@ function display([img,notes,names,last,labels,geometry]){
  }
  text('readout','')
  const fmt=n=>+n.toPrecision(5)
+ if(measuring){
+  text('readout',geometry.warning?'拖选区间后显示结果':geometry.fit?'峰参数拟合 · '+checked().length+' 条曲线':scan?'按采集顺序分段　·　拖动可重新选择两端':'时间加权均值　·　拖动可重新选择区间')
+  return
+ }
  $('readout').append(el('span','首条曲线末点'))
  last[0].forEach((v,i)=>{
   const unit=labels[i].match(/\(([^()]*)\)$/)?.[1]||''
@@ -37,7 +74,7 @@ function display([img,notes,names,last,labels,geometry]){
 }
 function freeze(on){
  playing=on
- for(const id of ['strip','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
+ for(const id of ['strip','windowBar','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
  for(const id of ['png','pdf','xlsx','snapshot'])$(id).disabled=on
  $('limit').disabled=on;$('finish').hidden=!on
  $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
@@ -51,6 +88,7 @@ async function poll(token){
    if(info.error)throw Error(info.error)
    if(info.frame)display(info.frame)
    if(info.waiting){
+    clearMetrics();text('readout','')
     text('notes','等待更多数据 · '+info.waiting)
     $('plot').removeAttribute('src')
    }
@@ -91,6 +129,7 @@ async function play(){
   status('文件回放 · 按点数等比例推进 · '+name)
   text('hint','回放按文件顺序逐块写入。在历史记录中可打开已保存的部分。')
   $('plot').removeAttribute('src');text('notes','');text('readout','')
+  clearMetrics()
   poll(++serial)
  }finally{$('play').disabled=false}
 }
@@ -111,7 +150,7 @@ async function historyList(){
    $('box').close()
    if(view!=='curve')switchView('curve')
    linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
-   formSet($('options'),o);formSet($('styleForm'),o.paper)
+   $('options').reset();formSet($('options'),o);formSet($('styleForm'),o.paper)
    for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
    $('area').value=o.area??''
    reflayout();mode(o.mode);drawFiles(all,ids,[],true)
@@ -135,7 +174,7 @@ function inspectPoints(){
  function hide(){dot.hidden=true;seq++}
  box.onmouseleave=hide
  box.onmousemove=async e=>{
-  if(pending||playing||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
+  if(!$('selection').hidden||pending||playing||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
   const {width:w,height:h,left,top}=box.getBoundingClientRect()
   const scale=Math.min(w/$('plot').naturalWidth,h/$('plot').naturalHeight)
   const W=scale*$('plot').naturalWidth,H=scale*$('plot').naturalHeight
@@ -157,7 +196,12 @@ function inspectPoints(){
  }
  new MutationObserver(hide).observe($('plot'),{attributes:true,attributeFilter:['src']})
 }
+function clearIntervalFields(){
+ $('fromX').value=$('toX').value=''
+ $('segment').value='1';$('relationship').value='curve'
+}
 function setupStudio(){
+ setupInterval()
  inspectPoints()
  const paths={open:'M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',load:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',archive:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',more:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m8 2v4m-9 2v4'}
  for(const [id,d] of Object.entries(paths))$(id).insertAdjacentHTML('afterbegin','<svg stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="'+d+'"/></svg>')
@@ -194,4 +238,62 @@ function setupStudio(){
   drawFiles(all,ids,[])
   text('live','本机 CV 示例 · 参比条件为界面设定')
  })
+}
+
+function setupInterval(){
+ const box=$('canvas'),band=$('selection')
+ let drag=null
+ const clear=()=>{drag=null;band.hidden=true}
+ const refresh=()=>{
+  $('relationship').value='curve'
+  schedule()
+ }
+ bind('resetWindow',()=>{
+  $('fromX').value=$('toX').value=''
+  refresh()
+ })
+ $('fromX').oninput=$('toX').oninput=refresh
+ box.addEventListener('pointerdown',e=>{
+  if(e.button!==0||playing||view!=='curve'||$('mode').value!=='window'||!axes||axes.fit||!$('plot').hasAttribute('src'))return
+  const {width:w,height:h,left,top}=box.getBoundingClientRect()
+  const img=$('plot')
+  if(!img.naturalWidth)return
+  const scale=Math.min(w/img.naturalWidth,h/img.naturalHeight)
+  const W=scale*img.naturalWidth,H=scale*img.naturalHeight
+  const [u,v,du,dv]=axes.box
+  const x0=(w-W)/2+u*W,y0=(h+H)/2-(v+dv)*H
+  const start=e.clientX-left-x0,y=e.clientY-top-y0
+  if(start<0||start>du*W||y<0||y>dv*H)return
+  drag={id:e.pointerId,left,x0,width:du*W,start,rev:revision}
+  box.setPointerCapture(e.pointerId)
+  Object.assign(band.style,{top:y0+'px',left:(x0+start)+'px',width:'0px',height:dv*H+'px'})
+  band.hidden=false;$('cursor').hidden=true
+  e.preventDefault()
+ })
+ const bounds=e=>{
+  const {left,x0,width,start}=drag
+  const end=Math.max(0,Math.min(width,e.clientX-left-x0))
+  const xs=[Math.min(start,end),Math.max(start,end)]
+  band.style.left=(x0+xs[0])+'px'
+  band.style.width=(xs[1]-xs[0])+'px'
+  const range=xs.map(t=>+(axes.x[0]+t/width*(axes.x[1]-axes.x[0])).toPrecision(7))
+  text('readout',range.join('   –   ')+' '+$('axisUnit').textContent)
+  return {range,pixels:xs[1]-xs[0]}
+ }
+ box.addEventListener('pointermove',e=>{
+  if(!drag||drag.id!==e.pointerId)return
+  if(drag.rev!==revision)return clear()
+  bounds(e)
+ })
+ box.addEventListener('pointerup',e=>{
+  if(!drag||drag.id!==e.pointerId)return
+  if(drag.rev!==revision)return clear()
+  const {range,pixels}=bounds(e)
+  clear()
+  if(pixels<4){text('readout','请横向拖动选择区间');return}
+  $('fromX').value=range[0];$('toX').value=range[1]
+  refresh()
+ })
+ box.addEventListener('lostpointercapture',clear)
+ box.addEventListener('pointercancel',clear)
 }

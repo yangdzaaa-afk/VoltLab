@@ -20,6 +20,7 @@ from station import reference, program, validate
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+from measure import measure
 
 ROOT=Path(__file__).resolve().parent
 lock=threading.Lock()
@@ -45,6 +46,20 @@ def book(result,items,o):
     summary.append(['参数',json.dumps(o,ensure_ascii=False)])
     for msg in notes:
         summary.append([msg])
+    if getattr(rows,'metrics',None):
+        sheet=wb.create_sheet('区间测量')
+        sheet.freeze_panes='B2'
+        keys=list(dict.fromkeys(k for _,stats in rows.metrics for k in stats))
+        from openpyxl.utils import get_column_letter
+        for index in range(1,len(keys)+2):
+            sheet.column_dimensions[get_column_letter(index)].width=28 if index==1 else 22
+        sheet.append(['文件']+keys)
+        for name,stats in rows.metrics:
+            sheet.append(["'"+name]+[stats.get(k) for k in keys])
+        if rows.fit:
+            sheet.append(['X',labels[0],'Y',labels[1]])
+            sheet.append(['斜率','截距','R²'])
+            sheet.append(list(rows.fit))
     for group,data in [('结果',rows),('原始',[(name,x,y,f) for name,(k,x,y,f) in items])]:
         for i,(name,x,y,f) in enumerate(data,1):
             ws=wb.create_sheet(group+str(i))
@@ -65,16 +80,21 @@ def waveform(row):
     return d
 
 
-def prepare(items,o):
+def prepare(items,o,preview=False):
     if not items:
         raise ValueError('请选择曲线')
     if items[0][1][0] in ('E','V','ZE') and 'basis' in o:
         o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
+    if o.get('mode')=='window':
+        return measure(items,o,preview)
     return scale_current(process(items,o),o.setdefault("paper",{}))
 
 
 def frame(result,o,bounds=None):
     geom={}
+    if hasattr(result[1],'metrics'):
+        geom['metrics']=[{key:(float(value) if isinstance(value,np.number) else value)
+                          for key,value in stats.items()} for _,stats in result[1].metrics]
     return [base64.b64encode(chart(result,'svg',o.get('paper'),bounds,geom)).decode(),
             result[2],[row[0] for row in result[1]],
             [[float(row[1][-1]),float(row[2][-1])] for row in result[1]],result[0],geom]
@@ -178,7 +198,8 @@ class Api:
             if items and info['points']!=p:
                 o=run.settings
                 try:
-                    info['frame']=frame(prepare(items,o),o,self._bounds)
+                    show_partial=o.get('mode')=='window' and o.get('relationship','curve')=='curve'
+                    info['frame']=frame(prepare(items,o,preview=show_partial),o,self._bounds)
                 except (ValueError,ArithmeticError) as e:
                     info['waiting']=str(e)
             return info
@@ -268,7 +289,7 @@ class Api:
                     n=max(2,len(x)*limit//100)
                     return (k,x[:n],y[:n],None if f is None else f[:n])
                 items=[(name,prefix(d)) for name,d in items]
-            result=prepare(items,p['o'])
+            result=prepare(items,p['o'],preview=cmd=='preview')
             if cmd=='preview':
                 out=frame(result,p['o'])
                 self._chart=(result[1],out[-1])
@@ -293,7 +314,12 @@ def check_renderers():
     for fmt,marker in [('svg',b'<svg'),('png',b'PNG'),('pdf',b'%PDF')]:
         if marker not in chart(result,fmt)[:1024]:
             raise RuntimeError(fmt)
-    if not book(result,items,o).startswith(b'PK'):
+    items=[('peak',('E',x,np.array([0.,.001,0.]),None))]
+    o=dict(mode='window',fromX=0,toX=.2)
+    measured=prepare(items,o)
+    if not measured[1].metrics or not frame(measured,{})[0]:
+        raise RuntimeError('Peak measurement')
+    if not book(measured,items,o).startswith(b'PK'):
         raise RuntimeError('Excel')
 
 
@@ -305,7 +331,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.4  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     if api._session:

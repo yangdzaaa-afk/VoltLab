@@ -57,6 +57,11 @@ def get_bounds(result,cfg=None):
     for idx,key in enumerate(('x','y'),1):
         lo=min(float(np.min(r[idx])) for r in rows)
         hi=max(float(np.max(r[idx])) for r in rows)
+        if idx==2 and getattr(rows,'fit',None):
+            m,b,_=rows.fit
+            ends=rows[0][1]*m+b
+            lo=min(lo,min(ends))
+            hi=max(hi,max(ends))
         if labels[idx-1]=='Frequency (Hz)':
             low=10**math.floor(math.log10(lo))
             bounds.append((low,max(low*10,10**math.ceil(math.log10(hi))),None))
@@ -115,6 +120,8 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
         if geometry is not None:
             geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
                             y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
+        if geometry is not None and hasattr(rows,'metrics'):
+            geometry.update(warning=rows.warning,segments=rows.segments,fit=bool(rows.fit))
         colors=curve_colors(len(rows))
         if geometry is not None:
             from matplotlib.colors import to_hex
@@ -128,6 +135,23 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
             if str(name).endswith(' fit'):
                 label='Fit '+str(i//2+1)
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            if getattr(rows,'fit',None):
+                m,b,_=rows.fit
+                xx=np.array([min(x),max(x)])
+                ax.plot(xx,m*xx+b,color=color,linewidth=1.8)
+                ax.plot(x,y,marker='o',color=color,linestyle='none')
+                continue
+            if getattr(rows,'overlay',None):
+                v,w,base,j=rows.overlay[i]
+                if base is not None:
+                    ax.fill_between(v,w,base,color=color,alpha=.11)
+                    ax.plot(v,base,color=color,linestyle='--',linewidth=1.6)
+                    ax.vlines(v[j],base[j],w[j],color=color,linewidth=1.6)
+                    ax.plot(v[j],w[j],'o',color=color,markeredgecolor='white',zorder=5)
+                elif i==0:
+                    ax.axvspan(v[0],v[-1],color='#197769',alpha=.09)
+                    for edge in (v[0],v[-1]):
+                        ax.axvline(edge,color='#197769',linewidth=1.4,linestyle='--')
             ax.plot(x,y,color=color,label=label,marker='o' if marker else None,
                     linestyle='none' if name=='ΔI/2' else '-')
             if name=='ΔI/2':

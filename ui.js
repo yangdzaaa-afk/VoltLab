@@ -90,6 +90,7 @@ function switchView(v){
  document.body.classList.toggle('planView',v==='wave')
  for(const id of ['wave','curve'])$(id).classList.toggle('selected',v===id)
  text('analysisTab',v==='wave'?'实验条件':'分析')
+ $('windowBar').hidden=v!=='curve'||$('mode').value!=='window'
  if(v==='curve')updateSelection()
  else {
   $('next').hidden=false;$('resultTitle').hidden=false
@@ -101,6 +102,10 @@ function payload(){
  const ids=checked(),k=files[ids[0]]?.[1]
  const o={...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}
  if(k!=='E'){o.r='';o.cycle='';o.scan=''}
+ if(o.mode==='window'){
+  o.cycle=''
+  if(k!=='E')o.relationship='curve'
+ }
  if(linked)o.conditionsFrom=linked
  return {ids,o}
 }
@@ -110,6 +115,7 @@ function schedule(ms=220){
  for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=true
  $('plot').removeAttribute('src');$('empty').hidden=false
  text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
+ clearMetrics()
  for(const line of $('files').children)line.style.removeProperty('--series')
  text('source',view==='wave'?'设定值 · 未采集':'文件数据');$('play').disabled=view==='wave'||!payload().ids.length
  timer=setTimeout(async()=>{
@@ -135,7 +141,7 @@ function schedule(ms=220){
     text('hint','波形按 RHE 显示。此处仅预览设定，未向仪器发送指令。')
     status('离线编排　·　'+methods[tech][0]+'　·　'+d.axis)
    }else{
-    text('resultTitle','分析结果')
+    text('resultTitle',$('mode').value==='window'?'区间结果':'分析结果')
     text('hint','')
     const p=payload()
     if(!p.ids.length){
@@ -146,12 +152,13 @@ function schedule(ms=220){
     const [,,names,,labels]=result
     if(r!==revision)return
     display(result)
-    text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+names.length+' 条曲线')
+    text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+(axes.fit?p.ids.length+' 组数据':names.length+' 条曲线'))
 
-    for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=+p.o.limit<100
+    for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=+p.o.limit<100||!!axes.warning
+    if(axes.warning){status(axes.warning);return}
     status(labels.join('　/　')+'　　'+names.map((n,i)=>(i+1)+' · '+n).join('　'))
    }
-  }catch(e){if(r===revision){text('empty',e.message);issue(e)}}
+  }catch(e){if(r===revision){text('empty',e.message);text('measureNote',e.message);issue(e)}}
  },ms)
 }
 function image(src){$('empty').hidden=true;$('plot').src='data:image/svg+xml;base64,'+src}
@@ -224,6 +231,7 @@ function conditions(){
   text('connect','条件 · '+linked.name);$('box').close();schedule(0)
  })])
 }
+let activeKind=null
 function updateSelection(){
  const ids=checked(),kind=files[ids[0]]?.[1]
  text('selected','已选 '+ids.length+' / '+files.length+' 条'+(kind?'　'+types[kind]:''))
@@ -233,16 +241,25 @@ function updateSelection(){
  $('clear').disabled=!files.length
  $('find').hidden=!files.length
  const current=$('mode').value
+ activeKind=kind
  const techniques=ids.map(i=>files[i][4]).filter(Boolean)
  const cycle=kind==='E'&&techniques.every(k=>k==='CV')
  const allowed=kind==='Z'?['raw','bode','phase','eis']:['raw']
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
+ if(['E','t','V','C','Q','ZT'].includes(kind))allowed.push('window')
  mode(allowed.includes(current)?current:'raw',allowed)
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
  options.r.parentElement.parentElement.hidden=kind!=='E'
- options.cycle.parentElement.hidden=!cycle
+ const measuring=$('mode').value==='window'
+ $('peakOptions').hidden=!measuring||kind!=='E'
+ $('windowBar').hidden=$('measureNote').hidden=!measuring
+ $('axisUnit').textContent=kind==='E'?'V':'s'
+ $('figure').classList.toggle('measuring',measuring)
+ $('relationship').parentElement.hidden=ids.length<3||!ids.every(i=>files[i][3]&&['CV','LSV'].includes(files[i][4]))
+ if($('relationship').parentElement.hidden)$('relationship').value='curve'
+ options.cycle.parentElement.hidden=!cycle||measuring
  if(!cycle)options.cycle.value=''
  options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||$('mode').value!=='raw'
  if(options.scan.parentElement.hidden)options.scan.value=''
@@ -254,6 +271,7 @@ function updateSelection(){
  $('connect').disabled=!kind
 }
 function selectFiles(ids){
+ if(files[ids[0]]?.[1]!==activeKind)clearIntervalFields()
  const before=checked()
  if(ids.join()!==before.join())$('options').elements.rates.value=''
  for(const c of $('files').querySelectorAll('input'))c.checked=ids.includes(+c.value)
@@ -261,7 +279,7 @@ function selectFiles(ids){
  switchView('curve')
 }
 function drawFiles(list,ids,errors,restore=false){
- if(!restore)$('options').elements.rates.value=''
+ if(!restore){$('options').elements.rates.value='';if(list[ids[0]]?.[1]!==activeKind)clearIntervalFields()}
  $('filter').value=''
  $('limit').value=100;text('pct','100%');files=list;$('files').replaceChildren()
  if(!list.length)$('files').append(el('p','导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
@@ -320,7 +338,7 @@ function mode(v,allowed=null){
  $('mode').value=v
  for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',window:files[checked()[0]]?.[1]==='E'?'峰分析':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
   if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)
@@ -373,7 +391,7 @@ async function init(){
   const ids=added.length?added.flatMap(([name,k,,,m],i)=>k===first&&m===added[0][4]&&primary(name)?[files.length+i]:[]):checked()
   if(added.length&&!ids.length)ids.push(files.length)
   if(added.length){
-   $('options').reset();panel(false)
+   $('options').reset();mode('raw');panel(false)
    text('live','文件分析 · 请核对参比和标度')
   }
   drawFiles(list,ids,errors)
@@ -383,7 +401,7 @@ async function init(){
   const folder=await api('watch')
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
- bind('clear',async()=>{await stop();await api('clear');$('options').reset();drawFiles([],[],[])})
+ bind('clear',async()=>{await stop();await api('clear');$('options').reset();mode('raw');drawFiles([],[],[])})
  for(const k of ['xlsx','png','pdf'])bind(k,async()=>status(await api(k,payload())))
  $('strip').oninput=()=>{linked=null;text('connect','套用实验条件');reflayout();schedule()}
  $('form').oninput=()=>view==='wave'?schedule():switchView('wave')

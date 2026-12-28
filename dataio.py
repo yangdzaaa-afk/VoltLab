@@ -246,5 +246,13 @@ def text_bundle(path):
                 (path.name+' · 电量',('C',a[0],a[1],None))]
     if labels:
         order=[3,1,2] if kind in ('ZE','ZT') else range(1,len(labels)+1)
-        return [(path.name+' · '+labels[j-1],(kind,a[0],a[j],None)) for j in order]
+        parts=[]
+        for j in order:
+            name=TraceName(path.name+' · '+labels[j-1])
+            if kind=='t':
+                name.technique='DDPA' if len(labels)==4 else 'DPA'
+            if kind=='E' and labels[0]=='差值':
+                name.technique='SWV'
+            parts.append((name,(kind,a[0],a[j],None)))
+        return parts
     return [(path.name,(kind,a[0],a[1]*(.001 if h[1].endswith('/ma') else 1),None))]

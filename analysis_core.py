@@ -121,7 +121,7 @@ def process(items, o):
         else:
             unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz','C':'C','V':'V','index':'A','ZE':'Ω','ZT':'Ω'}[k]
             msg=f'{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}'
-            if k=='t' and np.all(np.diff(x)>0):
+            if k=='t' and np.all(np.diff(x)>0) and getattr(name,'technique',None) not in ('DPA','DDPA'):
                 msg+=f' · 积分 {np.trapezoid(y,x):.5g} '+('mC/cm²' if area else 'C')
             if k=='E' and name.lower().endswith('.bin') and not o.get('cycle'):
                 # The axis may have been iR-corrected. Use raw potential steps.
