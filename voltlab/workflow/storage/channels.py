@@ -1,0 +1,137 @@
+"""Raw columns shared by incremental recordings and complete workspace snapshots."""
+
+import json
+import sqlite3
+import zlib
+
+import numpy as np
+
+from voltlab.data import TraceName
+from voltlab.workflow.prefix import visible_name
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def reader(path):
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+    db.execute("pragma trusted_schema=OFF")
+    db.execute("pragma query_only=ON")
+    db.execute("begin")
+    return db
+
+
+def describe_items(items, *, planned=None):
+    meta = []
+    for n, (k, x, y, f) in items:
+        extra = getattr(n, "source", None) or {}
+        cols = (2 if f is None else 3) + len(extra)
+        if (
+            (len(x) < 2 if planned is None else type(planned) is not int or planned < max(2, len(x)))
+            or len(x) != len(y)
+            or (k == "Z") != (f is not None)
+            or (f is not None and len(f) != len(x))
+            or len(extra) > 128
+            or any(len(v) != len(x) for v in extra.values())
+        ):
+            raise ValueError("记录列数量或长度异常")
+        meta.append(
+            (
+                str(n),
+                getattr(n, "scan", None),
+                k,
+                len(x) if planned is None else planned,
+                cols,
+                getattr(n, "technique", None),
+                getattr(n, "metadata", None),
+                list(extra),
+            )
+        )
+    return meta
+
+
+def read_channels(db, rows, *, complete=True, current=True, counts=None, recording=False):
+    """Decode exactly the requested prefixes after validating all recorded chunks."""
+    result = []
+    query = (
+        "select pos,raw,crc from chunks where series=? order by pos"
+        if current
+        else "select pos,raw,null from chunks where series=? order by pos"
+    )
+    for i, (label, rate, k, n, cols, *extra) in enumerate(rows):
+        name = TraceName(label)
+        name.scan = rate
+        name.technique = extra[0] if extra else None
+        name.metadata = extra[1] if len(extra) > 1 and isinstance(extra[1], dict) else None
+        labels = extra[2] if len(extra) > 2 else []
+        primary = 3 if k == "Z" else 2
+        if (
+            not isinstance(labels, list)
+            or len(labels) > 128
+            or not all(isinstance(v, str) for v in labels)
+            or len(labels) != len(set(labels))
+            or cols != primary + len(labels)
+            or not isinstance(n, int)
+            or n < 2
+        ):
+            raise ValueError("记录通道或长度异常")
+        buf = bytearray()
+        for at, raw, crc in db.execute(query, (i,)):
+            if at * cols * 8 != len(buf) or not raw or len(raw) % (8 * cols):
+                raise ValueError("数据不连续或分块不完整")
+            if current and zlib.crc32(raw) != crc:
+                raise ValueError(f"第 {i + 1} 条记录从第 {at + 1} 点起的数据块校验失败")
+            buf.extend(raw)
+        if len(buf) < 16 * cols:
+            raise ValueError("记录尚不足两个点")
+        arr = np.frombuffer(buf, dtype="<f8").reshape(-1, cols)
+        if not np.isfinite(arr).all():
+            raise ValueError("记录包含非有限数值")
+        if len(arr) > n or (complete and len(arr) != n):
+            raise ValueError("记录长度与清单不匹配")
+        if counts is not None:
+            if not isinstance(counts[i], int) or not 2 <= counts[i] <= len(arr):
+                raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
+            arr = arr[: counts[i]]
+        if len(arr) < n:
+            name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
+        name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
+        if recording:
+            name = visible_name(name, len(arr), bookmark=counts is not None)
+        result.append((name, (k, arr[:, 0], arr[:, 1], arr[:, 2] if k == "Z" else None)))
+    return result
+
+
+def create_chunks(db):
+    db.execute(
+        "create table chunks(series integer,pos integer,raw blob,crc integer,primary key(series,pos))"
+    )
+
+
+def write_chunks(db, meta, counts, blocks):
+    next_counts = counts.copy()
+    for i, pos, matrix in blocks:
+        if not 0 <= i < len(meta) or next_counts[i] != pos:
+            raise ValueError("记录块顺序或通道不符")
+        a = np.asarray(matrix, dtype="<f8", order="C")
+        if a.ndim != 2 or not len(a) or a.shape[1] != meta[i][4] or not np.isfinite(a).all():
+            raise ValueError("通道数或记录值异常")
+        if pos + len(a) > meta[i][3]:
+            raise ValueError("记录超过计划点数")
+        raw = a.tobytes()
+        db.execute("insert into chunks values (?,?,?,?)", (i, pos, raw, zlib.crc32(raw)))
+        next_counts[i] += len(a)
+    return next_counts
+
+
+def iter_blocks(source, previous, counts):
+    for i, ((name, (_, x, y, f)), at, end) in enumerate(zip(source, previous, counts)):
+        if end <= at:
+            continue
+        # Limit temporary allocations even on a full-rate catch-up.
+        arrays = (
+            [x, y] + ([f] if f is not None else []) + list((getattr(name, "source", None) or {}).values())
+        )
+        for j in range(at, end, 32768):
+            yield i, j, np.column_stack([a[j : min(end, j + 32768)] for a in arrays])
