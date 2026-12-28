@@ -1,0 +1,185 @@
+"""Both sides of the remote pipe, including disconnects. No device or network."""
+
+import io
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from tools.verify.acquisition.link_check import main
+from voltlab.acquisition import bench_stream as worker
+from voltlab.acquisition import chi660, ocpt_run, remote_stream
+
+from .test_ocpt_run import COEFF, GOOD, RATE, Device, N
+
+PORT = "COM8"
+
+
+def exercise(monkeypatch, stop=None):
+    clock = [0.0]
+    rows = []
+    control = worker.Control()
+    port = Device(RATE, N, GOOD * N)
+    monkeypatch.setattr(worker, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(chi660, "sleep", lambda t: None)
+    monkeypatch.setattr(ocpt_run, "sleep", lambda t: None)
+
+    def timer():
+        clock[0] += 0.001
+        return clock[0]
+
+    monkeypatch.setattr(ocpt_run, "perf_counter", timer)
+
+    def acquire(name, *, confirmed, interval, points, trace, ready, received, cancel):
+        assert name == PORT and confirmed is True and (interval, points) == (RATE, N)
+        trace["firmware"] = dict(version="22.02", revision="2022-10-11")
+        try:
+            ocpt_run.execute(
+                chi660.Link(port, trace),
+                interval,
+                ocpt_run.plan(interval, points),
+                COEFF,
+                ready,
+                received,
+                cancel,
+            )
+        finally:
+            trace["closed"] = True
+
+    def emit(kind, **fields):
+        rows.append(dict(event=kind, **fields))
+        if kind == "hello":
+            control.consume(b"B" if stop != "hello" else b"S")
+        elif kind == "ready":
+            control.consume(b"A" if stop != "ready" else b"S")
+        elif kind == "point":
+            control.consume(b"H")
+            if fields["index"] == 3:
+                if stop == "heartbeat":
+                    clock[0] += 3.1
+                elif stop:
+                    control.consume({"operator": b"S", "eof": b"", "invalid": b"! "}[stop])
+
+    monkeypatch.setattr(ocpt_run, "acquire", acquire)
+    rc = worker.serve(PORT, RATE, N, control, emit)
+    assert rc == int(stop in ("heartbeat", "eof", "invalid"))
+    if stop in ("hello", "ready"):
+        assert port.stops == 0 and len(port.steps) == 39
+    else:
+        assert not port.steps and port.stops == 2
+    return rows
+
+
+def receive(rows, *, exit_code=0, stop=None, fail=None):
+    trace, samples, specs, keys = {}, [], [], []
+    data = b"".join(row if isinstance(row, bytes) else json.dumps(row).encode() + b"\n" for row in rows)
+    proc = Mock(stdout=io.BytesIO(data))
+    proc.wait.return_value = exit_code
+    proc.stdin.write.side_effect = lambda k: keys.append(k) or 1
+
+    def arrived(raw, t):
+        if fail:
+            raise IOError("磁盘已满")
+        samples.append((raw, t))
+
+    try:
+        remote_stream.receive(
+            proc,
+            PORT,
+            interval=RATE,
+            points=N,
+            trace=trace,
+            ready=specs.append,
+            received=arrived,
+            cancel=lambda: stop is not None and len(samples) >= stop,
+        )
+    finally:
+        proc.stdin.close.assert_called_once()
+        assert proc.wait.called
+        if fail:
+            assert keys[-1] == b"S"
+    return trace, samples, specs, keys
+
+
+def test_success(monkeypatch):
+    trace, samples, specs, keys = receive(exercise(monkeypatch))
+    assert keys == [b"B", b"A"]
+    assert len(specs) == 1 and specs[0].length == N
+    assert trace["exit_sequence"] == "sent" and trace["closed"]
+    assert trace["series"] == dict(state="complete", received=N)
+    assert [x[0] for x in samples] == [GOOD] * N
+
+
+@pytest.mark.parametrize("stage", ["hello", "ready", "operator", "eof", "heartbeat", "invalid"])
+def test_local_shutdown_on_cancel_or_missing_heartbeat(monkeypatch, stage):
+    rows = exercise(monkeypatch, stage)
+    final = rows[-1]
+    before = stage in ("hello", "ready")
+    assert final["count"] == (0 if before else 4)
+    assert final["closed"] and final["state"] == "cancelled"
+    assert final["exit_sequence"] == (None if before else "sent")
+    if before or stage == "operator":
+        trace, samples, _, keys = receive(rows, stop=final["count"])
+        assert keys[-1] == b"S" and len(samples) == final["count"]
+        assert trace["remote_stop"] == "operator"
+    else:
+        with pytest.raises(IOError, match="中断"):
+            receive(rows, exit_code=1)
+
+
+@pytest.mark.parametrize(
+    "index,field,value",
+    [
+        (0, "port", "COM4"),
+        (0, "points", 9),
+        (0, "version", "obsolete"),
+        (1, "spec", {}),
+        (1, "firmware", dict(version="22.02")),
+        (2, "index", True),
+        (3, "index", 0),
+        (2, "raw", "ff"),
+        (2, "raw", "ffffffff"),
+        (3, "elapsed", -1),
+        (3, "elapsed", float("nan")),
+        (-1, "closed", False),
+        (-1, "exit_sequence", None),
+        (-1, "state", "cancelled"),
+        (-1, "count", 0),
+        (-1, "event", "unexpected"),
+    ],
+)
+def test_mismatch_never_completes(monkeypatch, index, field, value):
+    rows = exercise(monkeypatch)
+    rows[index][field] = value
+    with pytest.raises((ValueError, OSError)):
+        receive(rows)
+
+
+@pytest.mark.parametrize(
+    "field,value", [("adc_gain", 0.9), ("adc_zero", 0.13), ("divider", 1), ("length", 11)]
+)
+def test_spec_mismatch(monkeypatch, field, value):
+    rows = exercise(monkeypatch)
+    rows[1]["spec"][field] = value
+    with pytest.raises(ValueError):
+        receive(rows)
+
+
+def test_reject_missing_trailer_extra_events_disk_errors_and_nonzero_exit(monkeypatch):
+    rows = exercise(monkeypatch)
+    for attempt in (rows[:-1], rows + [rows[-1]], [b"!\n"], [b"!" * 9000], [b"null\n"]):
+        with pytest.raises((ValueError, OSError)):
+            receive(attempt)
+    with pytest.raises(IOError):
+        receive(rows, exit_code=1)
+    with pytest.raises(IOError, match="磁盘"):
+        receive(rows, fail=True)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [[], ["--ocp"], ["--ocpt", "--stop-after", "2"], ["--ocpt", "--interval", ".1", "--points", "3001"]],
+)
+def test_invalid_cli_mode(args):
+    with pytest.raises(SystemExit):
+        main(["--isolated", "--port", PORT, "--baud", "115200", "--stream", *args])

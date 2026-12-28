@@ -22,6 +22,9 @@ def main(argv=None):
     parser.add_argument("--interval", type=float)
     parser.add_argument("--points", type=int)
     parser.add_argument(
+        "--stream", action="store_true", help="Authenticated OCPT pipe, explicit handshake required."
+    )
+    parser.add_argument(
         "--stop-after", type=int, help="Exercise early stop after this many input readings."
     )
     group.add_argument(
@@ -43,13 +46,15 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
+    if args.stream and (not args.ocpt or args.stop_after is not None):
+        parser.error("--stream requires --ocpt without --stop-after.")
     if args.ocpt:
         if (
             not args.isolated
             or args.baud != 115200
             or args.points is None
             or args.interval is None
-            or not 2 <= args.points <= 300
+            or not 2 <= args.points <= (3000 if args.stream else 300)
         ):
             parser.error("OCPT requires --isolated --baud 115200 --interval and --points (2 to 300).")
         if args.stop_after is not None and not 1 <= args.stop_after < args.points:
@@ -65,6 +70,10 @@ def main(argv=None):
         parser.error("Specify both --port and --baud. No port opened.")
     if args.ocp and args.baud != 115200:
         parser.error("The isolated input check requires 115200 baud.")
+    if args.stream:
+        from voltlab.acquisition.bench_stream import stream
+
+        return stream(args.port, args.interval, args.points)
     trace = dict(
         version=__version__,
         utc=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

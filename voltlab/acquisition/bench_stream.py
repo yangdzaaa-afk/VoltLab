@@ -1,0 +1,174 @@
+"""Finite, point-by-point OCPT transport over one already authenticated pipe.
+
+Control input is never forwarded to the instrument. A disconnect or expired
+heartbeat asks the local USB driver to stop through its normal shutdown path.
+"""
+
+import json
+import os
+import sys
+from queue import Full, Queue
+from threading import Event, Thread
+from time import monotonic
+
+from voltlab import __version__
+
+from . import ocpt_run
+
+
+class Control:
+    def __init__(self):
+        self.begin = Event()
+        self.arm = Event()
+        self.stopped = Event()
+        self.stage = "hello"
+        self.reason = ""
+        self.last = monotonic()
+
+    def stop(self, reason):
+        if not self.stopped.is_set():
+            self.reason = reason
+            self.stopped.set()
+
+    def consume(self, key):
+        if self.stopped.is_set():
+            return
+        self.last = monotonic()
+        if key == b"S":
+            self.stop("operator")
+        elif key == b"B" and self.stage == "hello":
+            self.stage = "opening"
+            self.begin.set()
+        elif key == b"A" and self.stage == "ready":
+            self.stage = "recording"
+            self.arm.set()
+        elif key != b"H":
+            self.stop("invalid" if key else "eof")
+
+    def listen(self, fd):
+        try:
+            while not self.stopped.is_set():
+                self.consume(os.read(fd, 1))
+        except OSError:
+            self.stop("eof")
+
+    def cancel(self):
+        if self.stage != "hello" and monotonic() - self.last > 3:
+            self.stop("heartbeat")
+        return self.stopped.is_set()
+
+    def wait(self, event):
+        deadline = monotonic() + 10
+        while not event.wait(0.03):
+            if monotonic() >= deadline:
+                self.stop("timeout")
+            if self.cancel():
+                return False
+        return not self.cancel()
+
+
+class Pipe:
+    """Bounded output. A slow network must never block the final USB requests."""
+
+    def __init__(self, control, fd):
+        self.fd = fd
+        self.control = control
+        self.pending = Queue(maxsize=256)
+        self.writer = Thread(target=self._write, daemon=True)
+        self.writer.start()
+
+    def _write(self):
+        try:
+            while True:
+                row = self.pending.get()
+                if row is None:
+                    return
+                data = memoryview(row)
+                while data:
+                    n = os.write(self.fd, data)
+                    if not n:
+                        raise BrokenPipeError
+                    data = data[n:]
+        except OSError:
+            self.control.stop("write")
+
+    def emit(self, kind, **fields):
+        data = json.dumps(dict(event=kind, **fields), allow_nan=False, separators=(",", ":"))
+        try:
+            self.pending.put_nowait(data.encode("ascii") + b"\n")
+        except Full:
+            self.control.stop("backlog")
+            raise IOError("数据发送积压，已停止接收") from None
+
+    def close(self):
+        try:
+            self.pending.put(None, timeout=0.5)
+        except Full:
+            self.control.stop("backlog")
+        self.writer.join(timeout=2)
+        if self.writer.is_alive():
+            self.control.stop("write")
+
+
+def serve(port, interval, points, control, emit):
+    ocpt_run.plan(interval, points)
+    trace = {}
+    index = 0
+
+    def ready(spec):
+        control.stage = "ready"
+        emit("ready", firmware=trace["firmware"], spec=trace["series"]["spec"])
+        control.wait(control.arm)
+
+    def received(raw, elapsed):
+        nonlocal index
+        emit("point", index=index, raw=raw.hex(), elapsed=elapsed)
+        index += 1
+
+    emit("hello", version=__version__, port=port, interval=interval, points=points)
+    error = ""
+    try:
+        if control.wait(control.begin):
+            ocpt_run.acquire(
+                port,
+                confirmed=True,
+                interval=interval,
+                points=points,
+                trace=trace,
+                ready=ready,
+                received=received,
+                cancel=control.cancel,
+            )
+        else:
+            trace.update(closed=True, series={"state": "cancelled"})
+    except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
+        error = str(exc) or type(exc).__name__
+    if control.reason not in ("", "operator") and not error:
+        error = "远程控制中断，实验电脑已请求停止"
+    emit(
+        "done",
+        count=index,
+        state=trace.get("series", {}).get("state", "interrupted"),
+        closed=trace.get("closed", False),
+        exit_sequence=trace.get("exit_sequence"),
+        stop=trace.get("stop"),
+        reason=control.reason,
+        error=error,
+    )
+    return 1 if error else 0
+
+
+def stream(port, interval, points):
+    control = Control()
+    reader, writer = sys.stdin.fileno(), sys.stdout.fileno()
+    if sys.platform == "win32":
+        import msvcrt
+
+        for fd in (reader, writer):
+            msvcrt.setmode(fd, os.O_BINARY)
+    pipe = Pipe(control, writer)
+    try:
+        Thread(target=control.listen, args=(reader,), daemon=True).start()
+        return serve(port, interval, points, control, pipe.emit)
+    finally:
+        pipe.close()

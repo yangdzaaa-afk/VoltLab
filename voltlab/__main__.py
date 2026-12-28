@@ -11,11 +11,26 @@ from voltlab.desktop.assets import validate_resources
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="voltlab", description="VoltLab 电化学工作站")
     parser.add_argument("--version", action="version", version=f"VoltLab {__version__}")
-    parser.add_argument(
+    verify = parser.add_mutually_exclusive_group()
+    verify.add_argument(
+        "--check-station", action="store_true", help="检查指定实验电脑的端口状态，不打开串口"
+    )
+    verify.add_argument(
         "--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备"
     )
     parser.add_argument("project", nargs="?", type=Path, help="直接打开已有的 .vlproj 项目")
     args = parser.parse_args(argv)
+    if args.check_station:
+        from voltlab.acquisition.station import configured
+
+        try:
+            target = configured()
+            if not target or args.project is not None:
+                return 2
+            target.check()
+        except (ValueError, OSError):
+            return 1
+        return 0
     import matplotlib
 
     matplotlib.use("Agg")

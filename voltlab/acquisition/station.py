@@ -1,0 +1,278 @@
+"""One-shot SSH transport to a preconfigured Windows lab station.
+
+Only a local profile can select a destination. No credentials, remote paths,
+commands or SSH options are taken from a UI request or a recording.
+"""
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from voltlab import __version__
+
+from . import remote_stream
+from .ocpt_run import plan
+from .spot import reading
+
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _address(value):
+    if type(value) is not str:
+        raise ValueError
+    address = ipaddress.IPv4Address(value)
+    if address.is_multicast or address.is_loopback or address.is_unspecified or address.is_reserved:
+        raise ValueError
+    return str(address)
+
+
+def _file(value):
+    p = Path(value)
+    if not p.is_absolute() or not p.is_file() or any(c in str(p) for c in '\n\r"%'):
+        raise ValueError
+    return p.resolve(strict=True)
+
+
+def configured():
+    config = os.environ.get("VOLTLAB_STATION")
+    if not config:
+        return None
+    try:
+        profile = json.loads(_file(config).read_text(encoding="utf-8-sig"))
+        if profile.pop("profile") != "voltlab-usb-v1":
+            raise ValueError
+        return Station(**profile)
+    except (AttributeError, KeyError, ValueError, TypeError, OSError, RecursionError):
+        raise ValueError("实验电脑配置不完整，请检查专用启动入口和采集程序的版本") from None
+
+
+def _run(command, *, data=b"", cwd=None, timeout=20):
+    try:
+        return subprocess.run(
+            command,
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            cwd=cwd,
+            creationflags=HIDDEN,
+        )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("实验电脑连接超时，请检查网络和 SSH 窗口") from None
+    except OSError:
+        raise IOError("无法启动 Windows OpenSSH 客户端") from None
+
+
+@dataclass(frozen=True, repr=False)
+class Station:
+    host: str
+    client: str
+    user: str
+    port: str
+    identity: str
+    known_hosts: str
+    helper: str
+    sha256: str
+
+    def __post_init__(self):
+        if (
+            _address(self.host) == _address(self.client)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,30}", self.user)
+            or not re.fullmatch(r"COM[1-9][0-9]{0,2}", self.port)
+            or not re.fullmatch(r"[A-Fa-f0-9]{64}", self.sha256)
+        ):
+            raise ValueError("实验电脑配置无效")
+        _file(self.identity)
+        pin = _file(self.known_hosts)
+        if not pin.read_text(encoding="utf-8").strip().startswith(self.host + " ssh-ed25519 "):
+            raise ValueError("未登记对应的实验电脑主机密钥")
+        if _file(self.helper).name != f"VoltLab-LinkCheck-{__version__}.exe":
+            raise ValueError("采集程序与桌面版本不匹配")
+
+    def _options(self, sftp=False):
+        tools = Path(os.environ["SystemRoot"]) / "System32" / "OpenSSH"
+        args = [str(tools / ("sftp.exe" if sftp else "ssh.exe")), "-F", "none"]
+        if sftp:
+            args.extend(["-q", "-b", "-"])
+        else:
+            args.append("-T")
+        args.extend(["-i", str(_file(self.identity))])
+        for option in (
+            f"BindAddress={self.client}",
+            "ForwardAgent=no",
+            "ForwardX11=no",
+            "BatchMode=yes",
+            "NumberOfPasswordPrompts=0",
+            "IdentitiesOnly=yes",
+            "IdentityAgent=none",
+            "PreferredAuthentications=publickey",
+            "PasswordAuthentication=no",
+            "ClearAllForwardings=yes",
+            "StrictHostKeyChecking=yes",
+            "VerifyHostKeyDNS=no",
+            "UpdateHostKeys=no",
+            "HostKeyAlgorithms=ssh-ed25519",
+            f'UserKnownHostsFile="{_file(self.known_hosts).as_posix()}"',
+            "ServerAliveInterval=5",
+            "ServerAliveCountMax=2",
+            "ConnectTimeout=6",
+        ):
+            args.extend(["-o", option])
+        args.append(self.user + "@" + self.host)
+        return args
+
+    def _ps(self, body):
+        command = (
+            'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "'
+            "$ErrorActionPreference='Stop'; " + body + '"'
+        )
+        r = _run(self._options() + [command])
+        result = r.stdout.strip()
+        if r.returncode or result != b"OK":
+            if result == b"BUSY":
+                raise IOError("实验电脑正在运行辰华软件，请先结束该程序")
+            if result == b"PORT":
+                raise IOError("实验电脑未找到可用的 CP210x 端口，请检查 USB 连接")
+            raise IOError("实验电脑连接或校验未通过，请检查网络、SSH 窗口及采集程序")
+
+    @property
+    def _temp(self):
+        return f"C:/Users/{self.user}/AppData/Local/Temp/"
+
+    def _probe(self):
+        return (
+            "if(Get-Process -Name 'chi660*' -ErrorAction SilentlyContinue){'BUSY';exit 1}; "
+            "$d=@(Get-CimInstance Win32_PnPEntity -Filter 'PNPClass=''Ports'' AND Present=TRUE' | "
+            f"Where-Object {{$_.Name -like '*({self.port})*'}});"
+            "if($d.Count -ne 1 -or $d[0].Name -notmatch 'CP210' -or "
+            "$d[0].PNPDeviceID.Split('\\')[1] -ne 'VID_10C4&PID_EA60' -or "
+            "$d[0].ConfigManagerErrorCode -ne 0 -or $d[0].Status -ne 'OK' -or "
+            "$d[0].Service -ne 'silabser'){'PORT';exit 1}; "
+        )
+
+    def check(self):
+        self._ps(self._probe() + "'OK'")
+
+    @contextmanager
+    def _worker(self, port, confirmed):
+        if confirmed is not True or port != self.port:
+            raise ValueError("请核实实验电脑端口、仪器空闲及电极夹已断开")
+        exe = _file(self.helper)
+        with exe.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest().upper() != self.sha256.upper():
+                raise ValueError("实验电脑采集程序的本地校验值不符")
+        remote = self._temp + "VoltLab-" + uuid4().hex + ".exe"
+        var = f"$f='{remote}'; "
+        check = (
+            "if((Get-Item -LiteralPath $f).Attributes -band [IO.FileAttributes]::ReparsePoint "
+            f"-or (Get-FileHash -LiteralPath $f).Hash -ne '{self.sha256}'){{exit 1}}; "
+        )
+        self._ps(
+            var + f"if([IO.Path]::GetTempPath().Replace('\\','/') -ne '{self._temp}' "
+            "-or (Test-Path -LiteralPath $f)){exit 1}; " + self._probe() + "'OK'"
+        )
+        failure = None
+        try:
+            command = f'put "{exe.name}" "/{remote}"\nbye\n'.encode("ascii")
+            sent = _run(self._options(sftp=True), data=command, cwd=exe.parent, timeout=40)
+            if sent.returncode:
+                raise IOError("未能发送实验电脑采集程序")
+            self._ps(var + check + self._probe() + "'OK'")
+            yield self._options() + [remote, "--port", self.port, "--baud", "115200", "--isolated"]
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            try:
+                self._ps(
+                    var
+                    + "if(Test-Path -LiteralPath $f){"
+                    + check
+                    + "Remove-Item -LiteralPath $f -Force}; if(Test-Path -LiteralPath $f){exit 1}; 'OK'"
+                )
+            except OSError as exc:
+                failed = f"{failure}。" if failure else ""
+                raise IOError(
+                    failed + "未确认清理实验电脑临时文件，请检查 %TEMP%\\" + remote.split("/")[-1]
+                ) from exc
+
+    def spot(self, port, *, confirmed, trace):
+        with self._worker(port, confirmed) as command:
+            result = _run(command + ["--ocp"])
+            try:
+                reply = json.loads(result.stdout)
+                if not isinstance(reply, dict):
+                    raise ValueError
+                if reply.get("exit_sequence") == "pending":
+                    trace["exit_sequence"] = "pending"
+                if result.returncode != 0 or reply.get("ok") is not True:
+                    raise IOError(str(reply.get("error") or "实验电脑读取失败")[:300])
+                info = reply["spot"]
+                if (
+                    reply["port"] != port
+                    or reply["version"] != __version__
+                    or reply["firmware"]["version"] != "22.02"
+                    or reply["firmware"]["revision"] != "2022-10-11"
+                    or reply["closed"] is not True
+                    or reply["exit_sequence"] != "sent"
+                    or info["isolated"] is not True
+                    or type(info["raw"]) is not int
+                ):
+                    raise ValueError
+                checked = reading(
+                    info["raw"].to_bytes(4, "little"),
+                    dict(
+                        channel=1,
+                        span=10.0,
+                        zero=info["zero"],
+                        gain=info["gain"],
+                    ),
+                )
+                if any(checked[k] != info[k] for k in checked):
+                    raise ValueError
+            except (OverflowError, TypeError, KeyError, ValueError):
+                raise ValueError("实验电脑单次读数校验失败") from None
+            trace.update(reply)
+            return checked
+
+    def acquire(self, port, *, confirmed, interval, points, trace, ready, received, cancel):
+        plan(interval, points)
+        if cancel():
+            trace.update(closed=True, series=dict(state="cancelled"))
+            return
+        with self._worker(port, confirmed) as command:
+            if cancel():
+                trace.update(closed=True, series=dict(state="cancelled"))
+                return
+            args = command + [
+                "--ocpt",
+                "--stream",
+                "--points",
+                str(points),
+                "--interval",
+                f"{interval:g}",
+            ]
+            with subprocess.Popen(
+                args,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=HIDDEN,
+            ) as process:
+                remote_stream.receive(
+                    process,
+                    port,
+                    interval=interval,
+                    points=points,
+                    trace=trace,
+                    ready=ready,
+                    received=received,
+                    cancel=cancel,
+                )

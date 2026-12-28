@@ -1,0 +1,189 @@
+"""Validate the lab computer's OCPT events before publishing them to the recorder."""
+
+import json
+import re
+import subprocess
+from queue import Empty, Queue
+from threading import Thread
+from time import monotonic
+
+from voltlab import __version__
+
+from .decoders.adc import Channel, single
+from .ocpt_run import plan
+
+
+def _spec(message, timing):
+    fw = message.get("firmware")
+    if not isinstance(fw, dict) or (fw.get("version"), fw.get("revision")) != ("22.02", "2022-10-11"):
+        raise ValueError("实验电脑返回的工作站固件不符")
+    try:
+        c = Channel(**message["spec"])
+    except (KeyError, TypeError):
+        raise ValueError("未收到完整的通道设置") from None
+    if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):
+        raise ValueError("实验电脑的 ADC 标定异常")
+    expected = Channel(
+        "OCPT",
+        timing.mode,
+        timing.count,
+        10.0,
+        c.adc_zero,
+        c.adc_gain,
+        single(10 * single(0.98)),
+        timing.interval,
+        divider=timing.low + 65536 * timing.high,
+    )
+    if c != expected:
+        raise ValueError("实验电脑采样设置与本机不符")
+    return c
+
+
+def _pump(reader, inbox, limit):
+    try:
+        for _ in range(limit + 4):
+            row = reader.readline(8193)
+            if not row or len(row) > 8192 or not row.endswith(b"\n"):
+                break
+            inbox.put(row)
+    except OSError:
+        pass
+    finally:
+        inbox.put(None)
+
+
+def _event(row):
+    if not row:
+        raise IOError("与实验电脑的连接中断，未收到退出结果")
+    try:
+        message = json.loads(row)
+    except (ValueError, RecursionError):
+        raise ValueError("实验电脑返回的记录格式异常") from None
+    if type(message) is not dict or type(message.get("event")) is not str:
+        raise ValueError("无法辨认实验电脑发来的数据")
+    return message
+
+
+def _finish(message, trace, count, points, stopped):
+    state = message.get("state")
+    exited = message.get("exit_sequence")
+    trace.update(
+        closed=message.get("closed") is True,
+        exit_sequence=exited,
+        stop=message.get("stop"),
+        series=dict(state=state, received=count),
+        remote_stop=message.get("reason"),
+    )
+    if message.get("error"):
+        raise IOError(str(message["error"])[:300])
+    if type(message.get("count")) is not int or message["count"] != count or not trace["closed"]:
+        raise IOError("实验电脑收点计数或关闭状态不符")
+    if state == "cancelled" and stopped and message.get("reason") == "operator":
+        if exited == "sent" or (count == 0 and exited is None):
+            return
+    if state != "complete" or count != points or exited != "sent":
+        raise IOError("实验电脑未完成采集或退出")
+
+
+def receive(process, port, *, interval, points, trace, ready, received, cancel):
+    timing = plan(interval, points)
+    inbox = Queue(maxsize=points + 5)
+    reader = Thread(target=_pump, args=(process.stdout, inbox, points), daemon=True)
+    reader.start()
+    index, last, heartbeat = 0, 0, 0
+    stage, spec, stopped, done = "hello", None, False, False
+    deadline = monotonic() + 20
+
+    def send(key):
+        try:
+            if process.stdin.write(key) != 1:
+                raise BrokenPipeError
+            process.stdin.flush()
+        except OSError:
+            raise IOError("无法向实验电脑发送控制信号") from None
+
+    try:
+        while True:
+            now = monotonic()
+            if now > deadline:
+                raise TimeoutError("实验电脑回复超时，已停止等待")
+            if not stopped:
+                if cancel():
+                    send(b"S")
+                    deadline = now + 12
+                    stopped = True
+                elif stage != "hello" and now >= heartbeat:
+                    send(b"H")
+                    heartbeat = now + 0.4
+            try:
+                row = inbox.get(timeout=0.05)
+            except Empty:
+                continue
+            m = _event(row)
+            kind = m["event"]
+            deadline = monotonic() + 12
+            if kind == "hello" and stage == "hello":
+                if (m.get("version"), m.get("port"), m.get("interval"), m.get("points")) != (
+                    __version__,
+                    port,
+                    interval,
+                    points,
+                ):
+                    raise ValueError("实验电脑采集程序、端口或计划不一致")
+                stage = "opening"
+                if not stopped:
+                    send(b"B")
+                    heartbeat = monotonic() + 0.4
+            elif kind == "ready" and stage == "opening":
+                spec = _spec(m, timing)
+                trace["firmware"] = m["firmware"]
+                stage = "recording"
+                if not stopped:
+                    ready(spec)
+                    if not cancel():
+                        trace["exit_sequence"] = "pending"
+                        send(b"A")
+            elif kind == "point" and stage == "recording" and spec:
+                raw, t = m.get("raw"), m.get("elapsed")
+                if (
+                    type(m.get("index")) is not int
+                    or m["index"] != index
+                    or index >= points
+                    or type(t) not in (float, int)
+                    or not last <= t < 3600
+                    or type(raw) is not str
+                    or not re.fullmatch(r"[a-f0-9]{%d}" % (2 * spec.size), raw)
+                ):
+                    raise ValueError("实验电脑采样点的点号、时间或原码长度异常")
+                data = bytes.fromhex(raw)
+                if int.from_bytes(data, "little") > 65535 * spec.divider:
+                    raise ValueError("实验电脑采样原码超出范围")
+                received(data, t)
+                index, last = index + 1, t
+            elif kind == "done" and stage != "hello":
+                done = True
+                _finish(m, trace, index, points, stopped)
+                try:
+                    if inbox.get(timeout=8) is not None or process.wait(timeout=3) != 0:
+                        raise IOError("采集程序退出异常或有多余的采样数据")
+                except (Empty, subprocess.TimeoutExpired):
+                    raise TimeoutError("实验电脑的采集程序未正常结束") from None
+                return
+            else:
+                raise ValueError("实验电脑采集事件顺序异常")
+    finally:
+        if not done and not stopped:
+            try:
+                send(b"S")
+            except OSError:
+                pass
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        reader.join(1)
