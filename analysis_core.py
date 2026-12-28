@@ -23,19 +23,28 @@ def process(items, o):
     area, r, shift = [number(o,key) for key in ('area','r','shift')]
     if area<0 or r<0 or (o.get('area') and not area):
         raise ValueError('面积需为正，电阻不能为负')
-    if k!='E' and (r or o.get('shift') or o.get('cycle')):
+    if k!='E' and (r or (k not in ('V','ZE') and o.get('shift')) or o.get('cycle')):
         raise ValueError('请清空电位修正和圈号')
     labels = {'E':('Potential (V vs. RHE)' if o.get('shift') else 'Potential (V, raw ref)', 'Current (A)'),
+              'index':('Point','Current (A)'),'ZE':('Potential (V vs. RHE)' if o.get('shift') else 'Potential (V, raw ref)','Z (Ω)'),'ZT':('Time (s)','Z (Ω)'),
+              'V':('Time (s)','Potential (V vs. RHE)' if o.get('shift') else 'Potential (V, raw ref)'), 'C':('Time (s)','Charge (C)'),
               't':('Time (s)','Current (A)'), 'Q':('Time (s)','Δf (Hz)'), 'Z':("Z′ (Ω)","−Z″ (Ω)")}[k]
     if area and k in ('E','t'):
         labels = labels[0],'Current density (mA cm⁻²)'
     out, notes, caps = [],[],[]
     mode = o.get('mode','raw')
-    rates = [float(v) for v in o['rates'].replace('，',',').split(',')] if mode=='cap' else []
+    rates=[]
+    if mode=='cap':
+        rates=([float(v) for v in o['rates'].replace('，',',').split(',')] if o.get('rates','').strip()
+               else [getattr(n,'scan',None) or 0 for n,_ in items])
     if mode=='cap' and (k!='E' or len(rates)!=len(items) or len(set(rates))<3 or not all(np.isfinite(rates)) or min(rates)<=0 or r):
         raise ValueError('请按文件顺序填入正扫速，至少三种，清空 iR 修正')
     for idx,(name,(kind,x,y,f)) in enumerate(items):
         prefix = f'{idx+1:02}  {name}  ·  '
+        if k=='ZE':
+            x=x+shift
+        if k=='V':
+            y=y+shift
         if k=='E':
             if o.get('cycle'):
                 c = int(o['cycle'])
@@ -65,6 +74,15 @@ def process(items, o):
             fit=linregress(x,y)
             notes.append(prefix+f'{fit.slope:.4g} mV/dec  ·  R² {fit.rvalue**2:.5f}')
             labels=('log₁₀ |j / (mA cm⁻²)|','η (mV)')
+        elif mode in ('bode','phase'):
+            if k!='Z' or min(f)<=0:
+                raise ValueError('请选择含正频率的阻抗数据')
+            z=x-1j*y
+            x=f
+            y=np.abs(z) if mode=='bode' else np.angle(z,deg=True)
+            labels=('Frequency (Hz)','|Z| (Ω)' if mode=='bode' else 'Phase (°)')
+            notes.append(prefix+f'{len(x)} 点 · {y.min():.4g} 至 {y.max():.4g}')
+            f=None
         elif mode=='eis':
             if k!='Z' or len(x)<6 or min(f)<=0 or np.ptp(x)<=0:
                 raise ValueError('请提供至少 6 点的有效阻抗谱')
@@ -82,10 +100,19 @@ def process(items, o):
             z=model(fit.x)
             out.append((name+' fit',z.real,-z.imag,f))
         else:
-            unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz'}[k]
+            unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz','C':'C','V':'V','index':'A','ZE':'Ω','ZT':'Ω'}[k]
             msg=f'{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}'
             if k=='t' and np.all(np.diff(x)>0):
                 msg+=f' · 积分 {np.trapezoid(y,x):.5g} '+('mC/cm²' if area else 'C')
+            if k=='E' and name.lower().endswith('.bin') and not o.get('cycle'):
+                # The axis may have been iR-corrected. Use raw potential steps.
+                raw=items[idx][1][1]
+                rate=number(o,'scan',getattr(name,'scan',None) or 0)
+                if rate and getattr(name,'scan',None):
+                    if rate<=0:
+                        raise ValueError('积分扫速必须为正')
+                    charge=np.sum(items[idx][1][2])*abs(raw[1]-raw[0])*1000/rate
+                    msg+=f' · {rate:g} mV/s · 逐点电量 {charge:.6g} C'
             if k=='E':
                 msg+=f' · 对应电位 {x[y.argmin()]:.5g} / {x[y.argmax()]:.5g} V'
             notes.append(prefix+msg)
@@ -95,7 +122,7 @@ def process(items, o):
         cs=number(o,'cs')
         if cs<0 or fit.slope<=0:
             raise ValueError('请核对扫速顺序、交点和比电容')
-        notes.insert(0,f'Cdl {fit.slope*1000:.5g} mF · R² {fit.rvalue**2:.5f}'+(f' · ECSA {fit.slope*1e6/cs:.5g} cm²' if cs else ''))
+        notes.insert(0,'扫速 (mV/s) '+', '.join(f'{v:g}' for v in rates)+'\n'+f'Cdl {fit.slope*1000:.5g} mF · R² {fit.rvalue**2:.5f}'+(f' · ECSA {fit.slope*1e6/cs:.5g} cm²' if cs else ''))
         out=[('ΔI/2',np.array(rates),np.array(caps)*1000,None)]
         labels=('Scan rate (mV/s)','ΔI / 2 (mA)')
     return labels,out,notes

@@ -1,5 +1,6 @@
 import re
 import struct
+from decimal import Decimal
 
 
 def encode_mcr(text):
@@ -7,7 +8,6 @@ def encode_mcr(text):
     body = text.encode('gbk')
     return struct.pack('<I', len(body)) + body
 
-from decimal import Decimal
 
 
 def compile_plan(queue, runnable=False):
