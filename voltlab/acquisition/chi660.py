@@ -33,8 +33,51 @@ class Link:
         self.trace = trace
         self.steps = trace["steps"] = []
         self.aligned = True
+        self.stop_reply = b""
 
-    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT):
+    def _resume(self):
+        """First handshake after ESC only. Never match against stored sample bytes.
+
+        Bound the native 0x431D90 wait loop to the pattern observed after ESC,
+        and allow one new handshake only if no command body has been written.
+        """
+        p = self.port
+        if p.in_waiting or self.stop_reply != b"\x55" + b"\xe0" * 10:
+            raise IOError("停止后的通信边界异常")
+        self.stop_reply = b""
+        info = self.trace["stop"]
+        replies = info["replies"] = []
+        for attempt in range(2):
+            if attempt:
+                sleep(0.2)
+                if p.in_waiting:
+                    raise IOError("退出回显未结束")
+            for request in (b"\x55", b"\xaa"):
+                if p.write(request) != 1:
+                    raise IOError("退出回显请求未完整写入")
+                replies.append("")
+                start = perf_counter()
+                for _ in range(32):
+                    token = p.read(1)
+                    replies[-1] += token.hex()
+                    if not token or perf_counter() - start > TIMEOUT:
+                        token = b""
+                        break
+                    if token == request:
+                        if request == b"\xaa":
+                            if p.in_waiting:
+                                raise IOError("退出回显后仍有数据")
+                            return
+                        break
+                    if token not in (b"\x55", b"\xe0"):
+                        raise IOError("退出回显有意外字节")
+                else:
+                    raise IOError("退出回显过长")
+                if token != request:
+                    break
+        raise TimeoutError("退出回显超时")
+
+    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False):
         """Perform one internally selected transaction. Never infer a missing echo."""
         if not self.aligned:
             raise IOError("通信边界未确认，已停止")
@@ -46,7 +89,12 @@ class Link:
         start = perf_counter()
         try:
             p.timeout = TIMEOUT
-            exchange(p)
+            if self.stop_reply:
+                if packet != bytes((1, 0, 0, 0)):
+                    raise IOError("需先发送退出请求")
+                self._resume()
+            else:
+                exchange(p)
             if p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
             if size:
@@ -60,7 +108,7 @@ class Link:
                 data = b""
             if wait_ms:
                 sleep(wait_ms / 1000)
-            if p.in_waiting:
+            if not stream and p.in_waiting:
                 raise IOError("发现额外数据，无法确定下一条记录的起点")
             self.aligned = True
             step["complete"] = True

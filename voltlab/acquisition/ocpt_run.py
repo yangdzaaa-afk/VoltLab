@@ -1,0 +1,267 @@
+"""Direct open-circuit time series, limited to the isolated 660E 22.02 bench.
+
+No user-defined frames. Only the fixed zero-bias, no-conditioning, no-hold
+branch. Real samples are delivered separately from communication diagnostics.
+"""
+
+import struct
+from dataclasses import asdict
+from time import perf_counter, sleep
+
+from .chi660 import isolated
+from .decoders.adc import Channel, single
+from .ocpt import timing
+from .requests import WORDS
+
+# Verified standard filter settings by sampling interval, high-speed link.
+FILTER = {0.02: 5, 0.05: 5, 0.1: 6, 0.125: 6, 0.2: 6, 0.25: 6, 0.5: 6, 1.0: 7, 2.0: 7}
+
+
+def plan(interval, points):
+    if type(interval) not in (float, int) or interval not in FILTER:
+        raise ValueError("未核对该开路采样间隔")
+    if type(points) is not int or not 2 <= points <= 3000 or points * interval > 300:
+        raise ValueError("台架测量需 2 至 3000 个点，时长不超过 300 秒")
+    t = timing(interval, points * interval, single(0.00199999) / 6, 60000, 2e-6, 0.0001, 50)
+    if t.count != points or t.mode not in (4, 5) or t.factor is None:
+        raise ValueError("计时模式或计划点数不一致")
+    return t
+
+
+def _packet(slot, *args):
+    if WORDS[slot] != len(args):
+        raise ValueError("指令长度不一致")
+    return struct.pack("<" + "H" * (2 + len(args)), slot, len(args), *args)
+
+
+def setup(interval):
+    k = FILTER[interval]
+    filters = _packet(6, 1, 6, k)
+    return (
+        (filters, 100),
+        (_packet(126, 0, k), 100),
+        (_packet(0, 1), 18),
+        (_packet(8, 0, 0, 0), 5),
+        (_packet(9, 1, 1), 5),
+        (_packet(43, 0), 0),
+        (_packet(145, 1), 0),
+        (_packet(39), 0),
+        (_packet(74, 1), 5),
+        (_packet(3, 32768), 2),
+        (_packet(4, 32768), 2),
+        (_packet(11, 32768), 2),
+        (_packet(57, 0), 0),
+        (_packet(46, 0), 0),
+        (_packet(32), 100),
+        (_packet(34, 0), 100),
+        (filters, 100),
+        (filters, 100),
+        (_packet(48), 0),
+        (_packet(93, 0), 3),
+        (_packet(94, 0), 3),
+        (_packet(95, 0), 3),
+        (_packet(92, 1), 3),
+        (_packet(91, 1), 3),
+    )
+
+
+def _series(t):
+    # Fields shared by several methods include constructor defaults and
+    # DAC midscale. A zero-filled array is not a valid OCPT request.
+    return _packet(
+        26,
+        32768,
+        32768,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        t.reload,
+        t.prescale,
+        t.factor & 65535,
+        t.factor >> 16,
+        0,
+        0,
+        t.count & 65535,
+        t.count >> 16,
+        1,
+        1,
+        t.mode,
+        0,
+        t.low,
+        t.high,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    )
+
+
+def finish():
+    # Both the method and its outer runner perform shutdown.
+    return (
+        (_packet(1), 17),
+        (_packet(47), 3),
+        (_packet(1), 17),
+        (_packet(0, 3), 18),
+        (_packet(3, 32768), 2),
+        (_packet(4, 32768), 2),
+        (_packet(39), 0),
+        (_packet(11, 32768), 2),
+        (_packet(46, 0), 0),
+        (_packet(8, 0, 0, 0), 5),
+        (_packet(123, 0, 0, 0), 5),
+        (_packet(47), 0),
+        (_packet(9, 1, 1), 5),
+        (_packet(145, 0), 0),
+    )
+
+
+def _stop(link):
+    port = link.port
+    stop = link.trace["stop"] = {"sent": 0}
+    for _ in range(2):
+        if port.write(b"\x1b") != 1:
+            raise IOError("中止字节未写入，请现场检查设备状态")
+        stop["sent"] += 1
+        sleep(0.1)
+    # Bytes already queued during the final acquisition cannot be accepted
+    # as command echoes or silently spliced onto the measured series.
+    capture = bytearray()
+    stop["trailing_bytes"] = 0
+    port.timeout = 0.05
+    t0 = last = perf_counter()
+    while True:
+        now = perf_counter()
+        if now - t0 > 3.5 or len(capture) > 4096:
+            raise IOError("中止后仍有数据，请现场检查")
+        n = port.in_waiting
+        if n > 4096:
+            raise IOError("停止后收到过多数据，请现场检查")
+        if not n:
+            if now - last >= 0.4:
+                break
+            sleep(0.01)
+            continue
+        data = port.read(n)
+        capture += data
+        last = perf_counter()
+        stop["trailing_bytes"] = len(capture)
+        stop["tail_hex"] = capture[:64].hex()
+        if not data:
+            raise IOError("读取停止后的尾部数据失败，请现场检查")
+    stop["quiet_ms"] = round((now - t0) * 1000, 1)
+    marker = b"\x55" + b"\xe0" * 10
+    if capture.endswith(marker):
+        link.stop_reply = marker
+        del capture[-len(marker) :]
+        stop["marker_bytes"] = len(marker)
+    stop["excess_bytes"] = len(capture)
+
+
+def _collect(link, spec, received, cancel):
+    port = link.port
+    port.timeout = 0.05
+    series = link.trace["series"]
+    start = perf_counter()
+    for index in range(spec.length):
+        partial = bytearray()
+        # One bounded waiting period per point, including short reads.
+        # The first word includes a startup conversion. Real arrival was
+        # 188 ms at 100 ms/point and 989 ms at 500 ms/point.
+        limit = perf_counter() + (2 if not index else 1) * spec.interval + 0.55
+        while len(partial) < spec.size:
+            if cancel():
+                series["partial_bytes"] = len(partial)
+                return False
+            partial.extend(port.read(spec.size - len(partial)))
+            if perf_counter() > limit:
+                series["partial_bytes"] = len(partial)
+                raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{spec.size} 字节")
+        raw = bytes(partial)
+        elapsed = perf_counter() - start
+        if int.from_bytes(raw, "little") > 65535 * spec.divider:
+            raise ValueError(f"第 {index + 1} 点原码超出累加范围")
+        received(raw, elapsed)
+        series["received"] = index + 1
+    return True
+
+
+def execute(link, interval, t, coeff, ready, received, cancel):
+    spec = Channel(
+        "OCPT",
+        t.mode,
+        t.count,
+        10.0,
+        coeff["zero"],
+        coeff["gain"],
+        single(10 * single(0.98)),
+        t.interval,
+        divider=t.low + 65536 * t.high,
+    )
+    series = link.trace["series"] = {
+        "spec": asdict(spec),
+        "received": 0,
+        "state": "initializing",
+        "isolated": True,
+    }
+    ready(spec)
+    request = _series(t)
+    if cancel():
+        series["state"] = "cancelled"
+        return
+    launched = False
+    completed = False
+    link.trace["exit_sequence"] = "pending"
+    try:
+        for packet, delay in setup(interval):
+            if cancel():
+                break
+            link.request(packet, wait_ms=delay)
+        else:
+            if not cancel():
+                link.request(request, stream=True)
+                launched = True
+                series["state"] = "receiving"
+                completed = _collect(link, spec, received, cancel)
+    except BaseException:
+        series["state"] = "interrupted"
+        raise
+    finally:
+        if link.aligned:
+            try:
+                if launched:
+                    _stop(link)
+                for packet, delay in finish():
+                    link.request(packet, wait_ms=delay)
+                link.trace["exit_sequence"] = "sent"
+            except BaseException:
+                series["state"] = "interrupted"
+                raise
+    if completed and link.trace["stop"]["excess_bytes"]:
+        series["state"] = "review"
+        raise IOError("已分离尾部字节，需复核其含义和数量")
+    series["state"] = "complete" if completed else "cancelled"
+
+
+def acquire(port, *, confirmed, interval, points, trace, ready, received, cancel):
+    t = plan(interval, points)
+    with isolated(port, confirmed=confirmed, trace=trace) as link:
+        ratio, rows = link.read_calibration()
+        trace["ratio"] = ratio
+        if link.profile() != 0:
+            raise ValueError("设备配置与已核对的开路连续读取不符")
+        execute(link, interval, t, rows[0], ready, received, cancel)

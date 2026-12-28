@@ -7,6 +7,7 @@ from time import perf_counter
 
 from voltlab import __version__
 from voltlab.acquisition.link660 import candidates, probe
+from voltlab.acquisition.ocpt_run import acquire
 from voltlab.acquisition.spot import isolated_spot
 
 
@@ -15,6 +16,14 @@ def main(argv=None):
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--ocpt", action="store_true", help="Isolated OCPT input series. Changes measurement paths."
+    )
+    parser.add_argument("--interval", type=float)
+    parser.add_argument("--points", type=int)
+    parser.add_argument(
+        "--stop-after", type=int, help="Exercise early stop after this many input readings."
+    )
     group.add_argument(
         "--ocp",
         action="store_true",
@@ -34,6 +43,19 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
+    if args.ocpt:
+        if (
+            not args.isolated
+            or args.baud != 115200
+            or args.points is None
+            or args.interval is None
+            or not 2 <= args.points <= 300
+        ):
+            parser.error("OCPT requires --isolated --baud 115200 --interval and --points (2 to 300).")
+        if args.stop_after is not None and not 1 <= args.stop_after < args.points:
+            parser.error("--stop-after must be positive and smaller than --points.")
+    elif any(x is not None for x in (args.points, args.interval, args.stop_after)):
+        parser.error("Time settings require --ocpt.")
     if not args.isolated:
         if args.port is not None or args.baud is not None or args.firmware or args.adc or args.ocp:
             parser.error("Testing requires --isolated. No port opened.")
@@ -52,7 +74,21 @@ def main(argv=None):
     )
     start = perf_counter()
     try:
-        if args.ocp:
+        if args.ocpt:
+            points = trace["samples"] = []
+            acquire(
+                args.port,
+                confirmed=args.isolated,
+                interval=args.interval,
+                points=args.points,
+                trace=trace,
+                ready=lambda spec: None,
+                received=lambda raw, t: points.append(
+                    (round(t * 1000, 3), int.from_bytes(raw, "little"))
+                ),
+                cancel=lambda: len(points) == args.stop_after,
+            )
+        elif args.ocp:
             isolated_spot(args.port, confirmed=args.isolated, trace=trace)
         else:
             probe(
@@ -62,7 +98,7 @@ def main(argv=None):
                 trace=trace,
             )
         trace["ok"] = True
-    except (ValueError, RuntimeError, OSError) as error:
+    except (ValueError, RuntimeError, OSError, KeyboardInterrupt) as error:
         trace["error"] = str(error)
     trace["total_ms"] = round((perf_counter() - start) * 1000, 3)
     print(json.dumps(trace, separators=(",", ":")))
