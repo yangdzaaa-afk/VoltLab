@@ -1,0 +1,48 @@
+"""One-shot CHI660E echo test. No experiment commands, polling or retries."""
+
+import argparse
+import json
+from datetime import datetime, timezone
+from time import perf_counter
+
+from voltlab import __version__
+from voltlab.acquisition.link660 import candidates, probe
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="List candidates or test one isolated CHI660E once.")
+    parser.add_argument("--port", help="Verified CP210x port")
+    parser.add_argument("--baud", type=int, choices=(19200, 115200))
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
+    )
+    args = parser.parse_args(argv)
+    if not args.isolated:
+        if args.port is not None or args.baud is not None:
+            parser.error("Testing requires --isolated. No port opened.")
+        print(json.dumps({"candidates": candidates(), "opened": False}))
+        return 0
+    if not args.port or not args.baud:
+        parser.error("Specify both --port and --baud. No port opened.")
+    trace = dict(
+        version=__version__,
+        utc=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        port=args.port,
+        baud=args.baud,
+        ok=False,
+    )
+    start = perf_counter()
+    try:
+        probe(dict(port=args.port, baud=args.baud, confirmed=True), trace=trace)
+        trace["ok"] = True
+    except (ValueError, RuntimeError, OSError) as error:
+        trace["error"] = str(error)
+    trace["total_ms"] = round((perf_counter() - start) * 1000, 3)
+    print(json.dumps(trace, separators=(",", ":")))
+    return 0 if trace["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

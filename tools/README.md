@@ -11,7 +11,14 @@
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
 | 原厂结构盘点，含方程命令按方法跳转的主题编号 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
+| 只列举本机 USB 候选，不打开串口 | `python -m tools.verify.acquisition.link_check` |
 | 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |
+
+## 单次串口握手
+
+[link_check](verify/acquisition/link_check.py) 与桌面端共用 [link660](../voltlab/acquisition/link660.py)。默认只列出候选。需要实际测试时，先核对端口、速率和设备，确认工作站空闲、已断开真实电解池且其他程序未使用该端口。指定 `--port`、`--baud` 和 `--isolated` 才执行一次双字节测试。禁止用轮询猜测端口或速率。
+
+输出为 JSON。每次回显记录从写入到读回的毫秒数，包含系统调度耗时。收到意外排队字节、首字节不匹配或等待超限，均不再写入下一字节。握手没有采样、输出或停机命令。它只能确认这一轮收发结果。常规离线测试不会调用实际串口。
 
 ## 用本地文件核对算法
 
