@@ -24,6 +24,7 @@ import sessions
 import eis_studio
 import quant_studio
 import corrosion
+import convention
 import cv_studio
 from macro_import import parse_macro
 from thresholds import check_limit,differences
@@ -148,6 +149,10 @@ def prepare(items,o,preview=False):
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
+    if items[0][1][0]=='E' and (o.get('mode')=='autopeak' or (o.get('r') and o.get('mode','raw') in ('raw','window','tafel'))):
+        o['currentRule']=convention.describe(items,o)
+    else:
+        o.pop('currentRule',None)
     if o.get('mode')=='cvmodel':
         return cv_studio.calculate(items,o)
     if o.get('mode')=='corrosion':
@@ -176,7 +181,7 @@ def prepare(items,o,preview=False):
 
 
 def frame(result,o,bounds=None):
-    geom={}
+    geom=dict(currentRule=o.get('currentRule',''))
     if hasattr(result[1],'cv'):
         geom['cvmodel']=result[1].summary
     if hasattr(result[1],'corrosion'):

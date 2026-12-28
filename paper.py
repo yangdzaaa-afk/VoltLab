@@ -17,19 +17,25 @@ from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator
 
 def scale_current(result,settings):
     labels,rows,notes=result
-    if labels[1]!='Current (A)':
+    density=labels[1]=='Current density (mA cm⁻²)'
+    if labels[1]!='Current (A)' and not density:
         return result
-    unit=settings.get('unit','auto')
+    # Legacy analysis records without a unit selector stored mA cm^-2.
+    unit=settings.get('unit','mA' if density else 'auto')
+    original=1.e-3 if density else 1.
     if unit=='auto':
-        peak=max(float(np.max(np.abs(r[2]))) for r in rows)
+        peak=max(float(np.max(np.abs(r[2]))) for r in rows)*original
         unit='mA' if peak>=.001 or peak==0 else 'µA' if peak>=1e-6 else 'nA' if peak>=1e-9 else 'pA'
         settings['unit']=unit
-    factor={'A':1,'mA':1e3,'µA':1e6,'nA':1e9,'pA':1e12}[unit]
-    adjusted=[]
-    for (name,x,y,f),msg in zip(rows,notes):
-        stats=f'最小 {y.min()*factor:.4g} / 最大 {y.max()*factor:.4g} {unit}'
-        adjusted.append(msg.replace(f'最小 {y.min():.5g} / 最大 {y.max():.5g} A',stats))
-    return ((labels[0],f'Current ({unit})'),[(n,x,y*factor,f) for n,x,y,f in rows],adjusted)
+    factor=original*{'A':1,'mA':1e3,'µA':1e6,'nA':1e9,'pA':1e12}[unit]
+    before='mA/cm²' if density else 'A'
+    after=unit+('/cm²' if density else '')
+    ylabel=f'Current density ({unit} cm⁻²)' if density else f'Current ({unit})'
+    adjusted=list(notes)
+    for i,(name,x,y,f) in enumerate(rows[:len(notes)]):
+        stats=f'最小 {y.min()*factor:.5g} / 最大 {y.max()*factor:.5g} {after}'
+        adjusted[i]=notes[i].replace(f'最小 {y.min():.5g} / 最大 {y.max():.5g} {before}',stats)
+    return ((labels[0],ylabel),[(n,x,y*factor,f) for n,x,y,f in rows],adjusted)
 
 
 def nice_step(lo,hi):

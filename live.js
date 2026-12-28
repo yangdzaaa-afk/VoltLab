@@ -145,6 +145,7 @@ async function restoreRecord(config=null){
  linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
  $('options').reset();$('styleForm').reset()
  formSet($('options'),o);formSet($('styleForm'),o.paper||{})
+ if(!o.currentSign&&+o.r)$('options').elements.currentSign.value='anodic'
  if(o.ref)for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
  $('area').value=o.area??''
  assignRecipe(ids,o.recipe)

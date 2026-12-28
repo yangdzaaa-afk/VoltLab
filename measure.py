@@ -3,6 +3,7 @@ import numpy as np
 from scipy.stats import linregress
 from analysis_core import number,process,charge_text
 from paper import scale_current
+from convention import scan_direction
 
 
 class MeasuredRows(list):
@@ -52,9 +53,8 @@ def interval(o):
 
 
 def unit_factor(unit,area):
-    if area:
-        return area/1000
-    return {'A':1.,'mA':1e-3,'µA':1e-6,'nA':1e-9,'pA':1e-12}[unit]
+    scaling={'A':1.,'mA':1e-3,'µA':1e-6,'nA':1e-9,'pA':1e-12}[unit.split()[0]]
+    return scaling*(area if area and 'cm⁻²' in unit else 1.)
 
 
 def peak(x,y,raw,polarity):
@@ -249,7 +249,6 @@ def automatic(items,o):
         diffusive=shape=='diffusion'
         label='扩散峰' if diffusive else '高斯峰'
         rate=getattr(name,'scan',None) if technique in ('CV','LSV','TAFEL') else None
-        polarity=o.get('peakSign','scan')
         found=[]
         for segment,sl in enumerate(branches(x),1):
             # In equal-length CHI BIN scans the vertex starts the next segment.
@@ -259,6 +258,7 @@ def automatic(items,o):
             if len(sx)<6:
                 continue
             direction='降电位' if sx[0]>sx[-1] else '升电位'
+            polarity=scan_direction(name,o,sx)
             for p in detect(sx,sy,span,shape,polarity):
                 left,right=sl.start+p.left,sl.start+p.right
                 j=sl.start+p.apex
@@ -268,7 +268,7 @@ def automatic(items,o):
                     first=(y[left]+(p.base_end-y[left])*(xx-xx[0])/(xx[-1]-xx[0]))/gain
                     second=(y[right]-(y[right]-p.upper_start)*(xx[-1]-xx)/(xx[-1]-xx[0]))/gain
                     found.append((vx,ordinate[left:right+1],first,j-left,None,second))
-                    stats={'曲线':index,'扫描段':segment,'方向':direction,'峰形':'S 形波',
+                    stats={'曲线':index,'扫描段':segment,'方向':direction,'找峰方向':'向上' if polarity=='up' else '向下','峰形':'S 形波',
                            '搜索宽度 / V':span,'波位序号':j+1,'起点序号':left+1,'搜索终点序号':right+1,
                            '原始 Ew / V':x[j],'Ew / V':shown[j],'四分之一波参考位置 / V':shown[q],
                            '原始波位电流 / A':y[j],'前基线电流 / A':p.base,'后基线电流 / A':p.base+p.current,
@@ -283,7 +283,7 @@ def automatic(items,o):
                 base=(y[left]+(p.base_end-y[left])*(x[left:last+1]-x[left])/(x[right]-x[left]))/gain
                 found.append((vx,ordinate[left:last+1],base,j-left,1 if p.current>0 else -1))
                 area='Ah' if diffusive else 'Ap'
-                stats={'曲线':index,'扫描段':segment,'方向':direction,'峰形':label,
+                stats={'曲线':index,'扫描段':segment,'方向':direction,'找峰方向':'向上' if polarity=='up' else '向下','峰形':label,
                        '搜索宽度 / V':span,'峰点序号':j+1,'起点序号':left+1,'搜索终点序号':right+1,
                        '原始 Ep / V':x[j],'Ep / V':shown[j],'Eh / V':shown[h],
                        '半高宽 / V':None if p.trailing is None else abs(x[sl.start+p.trailing]-x[h]),

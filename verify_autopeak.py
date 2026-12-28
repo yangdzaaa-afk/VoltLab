@@ -46,7 +46,7 @@ class Reference:
     def read(self,offset,fmt='f'):
         return struct.unpack('<'+fmt,self.em.mem_read(self.obj+offset,4))[0]
 
-    def run(self,x,y,shape,span,step,sign,maximum=10.,threshold=0.):
+    def run(self,x,y,shape,span,step,sign,maximum=10.,threshold=0.,cathodic=True):
         if not 6<=len(x)==len(y)<=1500 or not np.isfinite([x,y]).all():
             raise ValueError('仅用于短数值测试')
         em=self.em
@@ -57,7 +57,7 @@ class Reference:
             em.mem_write(addr,bytes(0x30000))
         for offset,v in [(0x198,maximum),(0x190,threshold),(0x194,span),(0x184,step),(0x17c,int(sign<0))]:
             em.mem_write(self.obj+offset,struct.pack('<f',v))
-        for offset,v in [(0x18,1),(0x64,int(sign<0)),(0x60,{'diffusion':1,'gaussian':0,'sigmoid':2}.get(shape,0))]:
+        for offset,v in [(0x18,int(cathodic)),(0x64,int(sign<0)),(0x60,{'diffusion':1,'gaussian':0,'sigmoid':2}.get(shape,0))]:
             em.mem_write(self.obj+offset,struct.pack('<I',v))
         for addr,src in [(self.buffers,x),(self.buffers+0x30000,y)]:
             em.mem_write(addr,np.asarray(src,dtype='<f4').tobytes())

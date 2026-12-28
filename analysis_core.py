@@ -1,4 +1,5 @@
 import numpy as np
+from convention import positive
 from scipy.stats import linregress
 from scipy.optimize import least_squares
 
@@ -69,7 +70,8 @@ def process(items, o):
                     raise ValueError(prefix+'圈号超出范围')
                 sl = slice(breaks[c-1],breaks[c]+1)
                 x,y = x[sl],y[sl]
-            x = x + shift - y*r
+            correction=(1. if positive(name,o)[0]=='cathodic' else -1.) if r else 0.
+            x = x + shift + correction*y*r
         if mode=='cap':
             if not str(o.get('target','')).strip():
                 raise ValueError('请填写取双电层电流的目标电位')

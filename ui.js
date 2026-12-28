@@ -165,6 +165,7 @@ function schedule(ms=220){
     text('resultTitle',$('mode').value==='window'?'区间结果':'分析结果')
     $('measureNote').classList.remove('pending')
     text('hint','')
+  text('currentRule','')
     const p=payload()
     if(!p.ids.length){
      text('empty',files.length?'点击左侧文件名查看曲线，勾选多条可叠加':'导入 BIN、TXT 或 CSV 查看曲线\n也可以监测目录，保存后自动加载新 BIN')
@@ -291,6 +292,7 @@ function updateSelection(){
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
  const automatic=$('mode').value==='autopeak'
+ $('currentPolarity').hidden=kind!=='E'||!['autopeak','tafel','raw','window'].includes($('mode').value)
  $('autoOptions').hidden=!automatic||kind!=='E'
  $('timeOptions').hidden=!automatic||kind!=='t'
  options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||['transform','corrosion','cvmodel'].includes(current)

@@ -520,3 +520,5 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 #cvView,#cvFocus{max-width:35%}
 #cvModelTools button{width:100%;margin-bottom:10px}
 @media(max-width:1210px){header{gap:3px;padding-inline:12px}header button{padding-inline:6px}header b{margin-right:6px}}
+
+#currentRule:not(:empty){display:block;color:#486579;font-size:12px;margin:-3px 0 10px}

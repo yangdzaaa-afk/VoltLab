@@ -23,6 +23,7 @@ function quickValues(row,m){
 }
 function display([img,notes,names,last,labels,geometry]){
  axes=geometry
+ text('currentRule',geometry.currentRule||'')
  clearMetrics()
  const measuring=$('mode').value==='window'
  if($('mode').value==='transform'){

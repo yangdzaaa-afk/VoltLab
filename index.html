@@ -68,7 +68,8 @@
 <label>显示内容<select id="circuitView"></select></label>
 </section>
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
-<div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
+<label id="currentPolarity" hidden>原始正电流代表<select name="currentSign"><option value="record">按记录 · 缺失时寻峰按还原为正</option><option value="cathodic">还原 · E + iR</option><option value="anodic">氧化 · E − iR</option></select><small id="currentRule"></small></label>
+<div class="pair"><label>iR 校正 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
 <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
 <section id="transformOptions" hidden>
 <label>运算<select name="transform" id="transform">
