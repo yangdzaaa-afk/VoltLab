@@ -182,6 +182,9 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                         send(b"A")
             elif kind == "point" and stage == "recording" and spec:
                 raw, t = m.get("raw"), m.get("elapsed")
+                size = spec.size
+                if index < points and isinstance(spec, dummy.spectral.WindowInput):
+                    size = spec.frame_size(index + 1)
                 if (
                     type(m.get("index")) is not int
                     or m["index"] != index
@@ -189,7 +192,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     or type(t) not in (float, int)
                     or not last <= t < 3600
                     or type(raw) is not str
-                    or not re.fullmatch(r"[a-f0-9]{%d}" % (2 * spec.size), raw)
+                    or not re.fullmatch(r"[a-f0-9]{%d}" % (2 * size), raw)
                 ):
                     raise ValueError("实验电脑采样点的点号、时间或原码长度异常")
                 data = bytes.fromhex(raw)

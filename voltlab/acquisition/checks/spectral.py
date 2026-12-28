@@ -133,7 +133,7 @@ class Check:
         yield MUX, 5
         yield _window_command(self.frequency, True), 0
 
-    def finish(self):
+    def finish(self, last=None):
         exit_steps = _finish()
         return (
             (ZERO, 2),
@@ -192,30 +192,39 @@ class WindowInput:
             ):
                 raise ValueError("阻抗检查必须提供两路有效 ADC 标定")
 
-    def validate(self, raw, index=1):
+    def frame_size(self, index):
+        return self.size
+
+    def unpack(self, raw, index):
+        return raw[-WINDOW_SIZE:], N, DIVISOR
+
+    def _validated(self, raw, index):
         if type(index) is not int or not 1 <= index <= self.length:
             raise ValueError("阻抗采样点号异常")
-        if len(raw) != self.size:
+        if len(raw) != self.frame_size(index):
             raise ValueError("阻抗双通道采样窗长度不符")
         pilot = self.pilot(raw[:PILOT_SIZE]) if self.has_pilot else ()
-        data = raw[-WINDOW_SIZE:]
+        data, n, div = self.unpack(raw, index)
         span, z1, g1, z2, g2 = self.calibration(index)
         for offset, z, g, limit in (
             (0, z1, g1, LIMIT / self.sensitivity),
-            (3 * N, z2, g2, span * 0.98),
+            (3 * n, z2, g2, span * 0.98),
         ):
-            counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * N, 3)]
-            if max(counts) > DIVISOR * 65535:
+            counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * n, 3)]
+            if max(counts) > div * 65535:
                 raise ValueError("阻抗原码超出累加范围")
             for count in (min(counts), max(counts)):
-                v = single(single((single(count / DIVISOR) - 32768) * span / 32768 - z) / g)
+                v = single(single((single(count / div) - 32768) * span / 32768 - z) / g)
                 if abs(v) >= limit:
                     raise IOError("阻抗检查输入超出预期，已中止")
-        return pilot
+        return pilot, data
+
+    def validate(self, raw, index=1):
+        return self._validated(raw, index)[0]
 
     def sample(self, raw, index):
-        pilot = self.validate(raw, index)
-        point = self.window(index).sample(raw[-WINDOW_SIZE:], index, 0.0)
+        pilot, data = self._validated(raw, index)
+        point = self.window(index).sample(data, index, 0.0)
         if point.auxiliary[6] != point.auxiliary[5] or point.auxiliary[7] != point.auxiliary[5]:
             raise IOError("电流或电压主频偏离目标频点，不能确认阻抗")
         return point, pilot
@@ -288,6 +297,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if cancel():
         series["state"] = "cancelled"
         return
+    last = 0
     link.trace["exit_sequence"] = "pending"
     try:
         for packet, delay in plan.setup(ratio):
@@ -309,7 +319,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 if cancel():
                     series["state"] = "cancelled"
                     return
-                if packet[:2] != b"\x63\x00":
+                if packet[:2] not in (b"\x63\x00", b"\x64\x00"):
                     link.request(packet, wait_ms=delay)
                 elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
@@ -318,7 +328,9 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 else:
                     # The finite block takes just over 1 s at 115200 baud.
                     # Complete this read before another echo, even on cancel.
-                    data = link.request(packet, size=WINDOW_SIZE, timeout=2.6)
+                    size = spec.frame_size(i + 1) - (PILOT_SIZE if spec.has_pilot else 0)
+                    data = link.request(packet, size=size, timeout=2.6)
+                    last = i + 1
                     elapsed = perf_counter() - start
                     raw = (pilot or b"") + data
                     spec.validate(raw, i + 1)
@@ -331,7 +343,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     finally:
         if link.aligned:
             try:
-                for packet, delay in plan.finish():
+                for packet, delay in plan.finish(last):
                     link.request(packet, wait_ms=delay)
                 link.trace["exit_sequence"] = "sent"
             except BaseException:

@@ -1,4 +1,4 @@
-"""Replay the fixed-range IMP entry, both high-frequency bands and their crossover."""
+"""Replay the fixed-range IMP entry, three decades and their crossovers."""
 
 import argparse
 import struct
@@ -27,12 +27,12 @@ class SweepHost(SpectralHost):
         self.map_pages(0xBA4730, 0xBA4740)
         self.em.mem_write(0xBA4730, bytes.fromhex("dd442404c3"))
         self.em.hook_add(UC_HOOK_CODE, self.power, begin=0xBA4730, end=0xBA4730)
-        for site in (0x796BF8, 0x7985B8):
+        for site in (0x796BF8, 0x7985B8, 0x799C5C):
             self.em.hook_add(UC_HOOK_CODE, self.prefix, begin=site, end=site)
 
     def run(self, entry, *args, **kw):
         if entry == 0x702570:
-            kw["limit"] = 240_000_000
+            kw["limit"] = 620_000_000
         return InternalHost.run(self, entry, *args, **kw)
 
     def power(self, em, *_):
@@ -45,8 +45,13 @@ class SweepHost(SpectralHost):
         stack = em.reg_read(UC_X86_REG_ESP)
         self.original.append(struct.unpack("<fff", em.mem_read(stack + 8, 12)))
 
-    def prefix(self, em, *_):
+    def prefix(self, em, addr, *_):
         if self.partial and len(self.original) == len(self.frames_in):
+            if addr == 0x799C5C:
+                # End after the last replayed pair, using the native tail at 799C6C.
+                # This tests the epilogue, not the Windows escape-key handler.
+                self.put(em.reg_read(UC_X86_REG_EBP) - 0x68, 0)
+                return
             self.halted = "prefix"
             em.emu_stop()
 
@@ -59,8 +64,11 @@ class SweepHost(SpectralHost):
             (0x1368, 1),
             (0x1374, p.density),
             (0x1378, p.density),
+            (0x137C, p.density),
             (0x13D0, 5),
             (0x13D4, 5),
+            (0x13D8, 5),
+            (0x1994, 0x3140000),
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),
         ):
@@ -77,12 +85,12 @@ class SweepHost(SpectralHost):
 
     def observe(self, em, addr, *args):
         InternalHost.observe(self, em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] != 99:
+        if addr != 0x7CC592 or self.frames[-1][0] not in (99, 100):
             return
         i = len(self.original)
         n = self.get(OBJ + 0x1B88)
-        assert (n, self.get(OBJ + 0x1B94), self.cursor) == (2048, 1, len(self.rx))
-        f, dt, div, sens, amp = self.spec.window().settings[i]
+        assert (n, self.get(OBJ + 0x1B94), self.cursor) == (self.plan.tones[i].n, 1, len(self.rx))
+        f, dt, div, sens, amp = self.spec.window(i + 1).settings[i]
         bp = self.get(em.reg_read(UC_X86_REG_EBP))
         gain = struct.unpack("<f", em.mem_read(bp - 0xC4, 4))[0]
         assert (self.f(0x162C), self.f(0x15FC), self.get(OBJ + 0x1B9C), self.f(0x1E5C), gain) == (
@@ -103,6 +111,8 @@ class SweepHost(SpectralHost):
             cur = -0.005 / (1000 + 2 * i) * np.sin(angle - 0.012 + 0.003 * i)
             raw = vector((32768 + (cur / sens * self.f(0x1828) + self.f(0x1820)) * 32768 / span) * div)
             raw += vector((32768 + (u * amp * self.f(0x182C) + self.f(0x1824)) * 32768 / span) * div)
+            if self.frames[-1][0] == 100:
+                raw = np.frombuffer(raw, np.uint8).reshape(2, n, 3).transpose(1, 0, 2).copy().tobytes()
             self.frames_in.append(raw)
         self.rx += self.frames_in[i]
 
@@ -141,8 +151,8 @@ class SweepHost(SpectralHost):
             *plan.setup(ratio),
             *(cmd for i, x in enumerate(plan.positions()) if i < n for cmd in plan.steps(i, x, ratio)),
         ]
-        if not self.partial:
-            expected.extend(plan.finish())
+        if not self.partial or plan.tones[n - 1].interleaved:
+            expected.extend(plan.finish(n))
         assert all(echo == ECHO for _, echo in self.records)
         responses = [tx for tx, echo in self.records if tx[2:4] != b"\2\0"]
         assert len(self.records) - len(responses) == int(not internal)
