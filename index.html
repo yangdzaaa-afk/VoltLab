@@ -1,17 +1,18 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站 0.9</title>
 <link rel="stylesheet" href="station.css">
+<link rel="stylesheet" href="workspace.css">
 <header>
-<b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
-<nav><button id="wave">实验设计</button><button id="curve">数据分析</button></nav>
-<button id="open">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
-<button id="quant">定量分析</button><button id="circuits">等效电路</button><button id="cvSim">CV 模拟</button><button id="more">工具</button>
-<span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
+<b id="brand"><svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M2 5h5l7 18 8-18h10" stroke="#61dbca" fill="none" stroke-width="3" stroke-linejoin="round"/><path d="M2 16h12l5-9 5 12h8" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></svg>VoltLab</b>
+<nav><button id="wave" title="实验设计  Alt+1">实验设计</button><button id="curve" title="数据分析  Alt+2">数据分析</button></nav>
+<button id="open" title="导入数据  Ctrl+O">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
+<i class="divider"></i><button id="quant">定量分析</button><button id="circuits">等效电路</button><button id="cvSim">CV 模拟</button><button id="more">工具</button>
+<span class="spacer"></span><button id="ports" title="离线工作台，查看连接信息"><em></em><span>CHI660E　</span>离线</button>
 </header>
 <div id="strip"><strong>参比电极</strong><select id="kind">
 <option value="ags">Ag/AgCl · 饱和 KCl</option><option value="ag3">Ag/AgCl · 3 M KCl</option><option value="sce">甘汞 · 饱和 KCl</option><option value="she">自定义 · vs SHE</option><option value="total">实测总偏移 · 至 RHE</option></select>
 <label id="manual" hidden>偏移 <input id="offset" placeholder="V"> V</label>
 <label>pH <input id="ph" value="7.00"></label><label>温度 <input id="temp" value="25"> °C</label>
-<label>面积 <input id="area" placeholder="选填"> cm²</label><span class="spacer"></span>
+<i class="divider"></i><label>面积 <input id="area" placeholder="选填"> cm²</label><span class="spacer"></span>
 <output id="shift">RHE</output></div>
 <main>
 <aside id="library">
@@ -21,12 +22,12 @@
 <div id="link"><button id="batchFiles">批量分析所选数据</button><small id="selected"></small><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button></div>
 </aside>
 <aside id="set">
-<div class="head"><h2>实验设置</h2><button id="all">全部方法　›</button></div><div id="methods"></div>
-<form id="form"><h2 id="caption"></h2>
+<div class="head"><h2>实验设置</h2><button id="all" title="全部实验方法  Ctrl+K">全部方法</button></div><div id="methods"></div>
+<form id="form"><div id="planIdentity"><h2 id="caption"></h2></div>
+<div class="line planName"><label for="name">实验名称</label><input id="name" value="CV_01"></div>
 <div class="line"><label>输入标度</label><select id="basis"><option value="rhe">V vs RHE</option><option value="raw">V vs 参比</option></select></div>
-<div id="inputs"></div>
-<div class="line"><label for="name">实验名称</label><input id="name" value="CV_01"></div>
-<div class="foot"><button id="enqueue" class="primary">加入实验序列</button><button type="button" id="series">批量设置</button></div></form>
+<div id="inputs"></div></form>
+<div class="foot" id="planActions"><button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter">加入实验序列</button><button type="button" id="series">批量设置</button></div>
 </aside>
 <div id="middle">
 <div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="gridOpen">数据表</button><button id="editSignal">数据处理</button><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
@@ -48,7 +49,7 @@
 <div class="bar"><strong>实验序列</strong><small id="total"></small><span class="spacer"></span><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button><button id="save">保存方案</button><button id="matchQueue">配对回放</button></div>
 <div class="scroll"><table id="queue"></table></div></div>
 </div>
-<aside id="analyze"><div class="bar"><button class="selected" id="analysisTab">分析</button><button id="paperTab">图形设置</button></div>
+<aside id="analyze"><div class="bar"><button class="selected" id="analysisTab">分析</button><button id="resultTab">结果</button><button id="paperTab">图形设置</button></div>
 <form id="styleForm" hidden>
 <h2>期刊图预设</h2>
 <label>版式<select name="layout"><option value="single">单栏</option><option value="double">双栏</option></select></label>
@@ -120,7 +121,7 @@
 <label class="cap" hidden>各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40"></label>
 <div class="pair cap" hidden><label>目标 / V RHE<input name="target"></label><label>Cs / μF cm⁻²<input name="cs"></label></div>
 </form>
-<details id="conditionNotes" hidden></details><div id="measureNote" hidden></div><h2 id="resultTitle">电位对照</h2><div id="notes"></div>
+<details id="conditionNotes" hidden></details><div id="measureNote" hidden></div><div id="resultsHead"><h2 id="resultTitle">电位对照</h2><button id="showValues" title="放大查看、复制分析结果">查看全部</button></div><div id="notes"></div>
 </div><div id="export"><button id="snapshot" class="primary">保存分析到历史记录</button><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button><button id="vlt" title="以单文件保存选中曲线、原始点和分析设置">VLT</button></div>
 </div><div id="hint"></div>
 <div id="next"><h2>查看实验数据</h2>
@@ -256,4 +257,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="studio.js"></script></html>

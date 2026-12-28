@@ -134,7 +134,7 @@ body:not(.planView) #next h2,body:not(.planView) #bring{display:none}
 .planView #resultTitle{border:none;padding:0}
 #hint:empty{display:none}
 #options{display:flex;flex-direction:column}
-#modes:has(:only-child){display:none}
+#modes:has(>button:only-child){display:none}
 #export{border-top:1px solid var(--line);padding-top:3px}
 #export h2{display:none}
 #form .foot{margin-top:8px}

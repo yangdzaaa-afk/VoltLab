@@ -101,6 +101,7 @@ function panel(show){
  $('analysisTab').classList.toggle('selected',!show)
  $('paperTab').classList.toggle('selected',show)
  $('analyze').scrollTop=0
+ desk.resultsOnly(false)
 }
 function inspectPoints(){
  const box=$('canvas'),dot=el('div','')
@@ -153,7 +154,7 @@ function setupStudio(){
  bind('defaults',()=>{$('styleForm').reset();schedule(0)})
  bind('all',catalog)
  bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
- bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开')})
+ bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开');desk.decorate($('focus'))})
  bind('snapshot',async()=>{
   if(playing)return pinLive()
   $('snapshot').disabled=true

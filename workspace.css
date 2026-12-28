@@ -1,0 +1,190 @@
+/* Workbench chrome. Keep the plot background and the exported curves independent. */
+:root{
+ --ink:#1a2d3c;--dim:#526a7b;--key:#006d67;--tint:#e0f3f0;--line:#d7e1e6;--bg:#eff3f5;
+ --nav:#162d3d;--navText:#cee0e9;--sub:#edf3f5;--mainHead:46px;--pad:17px;
+}
+body{font:14px/1.43 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}
+button,input,select{border-radius:5px}
+button:focus-visible,summary:focus-visible{outline:2px solid #55b5ad;outline-offset:2px}
+header{height:53px;background:var(--nav);padding:0 16px;color:white;gap:5px;border:none}
+header b#brand{font-size:21px;letter-spacing:-.65px;margin-right:9px;padding-right:22px;border-color:#ffffff29;gap:8px;flex-shrink:0}
+header button{color:var(--navText);height:34px;line-height:1;font-size:13px;padding:0 10px;flex-shrink:0}
+header button:hover,header nav button:hover{color:white;background:#ffffff12}
+header nav{gap:1px;margin-right:10px}
+header nav button{height:100%;padding-inline:15px;font-size:14px}
+header nav .selected{background:#ffffff0e;color:#fff;box-shadow:inset 0 -3px #71d6c2}
+header nav button.selected svg{color:#83dece}
+header .divider,#strip .divider{width:1px;height:20px;background:#ffffff2c;flex-shrink:0;margin:0 5px}
+button .deskIcon,header button svg{width:17px;height:17px;vertical-align:-3.5px;margin-right:6px}
+header #ports{color:#d0dce2;font-size:12px;padding:0 4px}
+header #ports em{display:inline-block;width:7px;height:7px;border-radius:50%;background:#acbecb;vertical-align:1px;margin-right:6px}
+#strip{height:49px;padding:0 20px;gap:18px;background:#f2f6f8;border-bottom:1px solid #cddbe2}
+#strip .divider{background:#d6dfe6;margin-inline:0}
+#strip label,#strip strong{font-size:13px;color:#455d6d;white-space:nowrap}
+#strip strong{margin-right:-10px}
+#strip input,#strip select{border-color:#ccd8df;border-radius:4px;height:30px;color:var(--ink);font-size:13px;line-height:18px;padding-block:4px}
+#strip select{min-width:165px}
+#strip input{width:65px;font-weight:500;margin:0 2px 0 6px}
+#strip #offset{width:92px}
+#strip output{font:600 14px "Segoe UI","Microsoft YaHei UI";letter-spacing:.18px;color:var(--key);white-space:nowrap}
+main{height:calc(100vh - 129px);grid-template-columns:clamp(279px,21%,342px) minmax(0,1fr) clamp(303px,22.8%,372px)}
+aside{padding-inline:var(--pad)}
+aside h2{font-size:14px;color:var(--ink)}
+aside .head{height:var(--mainHead);min-height:var(--mainHead)}
+aside .head h2{font-size:15px}
+#clear,#all{font-size:12px}
+#all .deskIcon{width:15px;height:15px;vertical-align:-3px}
+#set{display:flex;flex-direction:column;padding-bottom:0;overflow:hidden}
+#methods{padding:0 0 13px;gap:5px}
+#methods button{color:#486070;background:#f3f6f9;border-color:transparent;height:30px;padding:0 4px}
+#methods button:hover{color:var(--key);border-color:#b4d6d2}
+#methods button.selected{background:#d9f1ed;border-color:#a4d6cd;color:#035d59}
+#methods button b{font-size:13px}
+#form{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin-inline:calc(-1 * var(--pad));padding:0 var(--pad) 10px;scrollbar-width:thin;scrollbar-color:#c4d2db transparent}
+#planIdentity{display:flex;align-items:center;gap:8px;margin:14px 0 11px}
+#caption{margin:0;font-weight:650;font-size:15px;line-height:1.4}
+#form .line{margin:6px 0;gap:5px;min-height:30px;align-items:center}
+#form .line label{font-size:13px;color:#425a6b}
+#form .line input,#form .line select,#styleForm input,#styleForm select,#options select,#options input{border-color:#d6dfe5;background:#fafcfd;border-radius:4px;padding:5px 8px;font-size:13px;line-height:18px;min-height:31px;transition:border-color .15s,background .15s}
+#form .line input,#form .line select{text-align:right;font-size:14px;font-weight:500}
+#form .line select{font-size:13px}
+#form .planName input{width:63%;text-align:left}
+#form .line :is(select,input):hover,#options :is(select,input):hover{background:white;border-color:#b8cad5}
+#form #inputs{border-top:1px solid #e8edf1;margin-top:12px;padding-top:6px}
+#extraSettings{margin:12px 0 5px;padding:10px 0 2px;border-block:1px solid #e9eef1}
+#extraSettings summary{font-size:13px;font-weight:600;cursor:pointer;color:#334e60;padding:2px 2px 9px}
+#extraSettings summary small{display:block;font-size:12px;color:#718595;margin:4px 0 0 13px;font-weight:400}
+#extraSettings[open] summary small{display:none}
+#extraSettings[open] summary{padding-bottom:2px}
+#planActions{flex:none;margin:0 calc(-1 * var(--pad));padding:13px var(--pad);border-top:1px solid var(--line);background:#fff}
+#planActions button{height:36px;padding:0 8px;font-weight:600}
+#planActions button:first-child{flex:1.25}
+#planActions .deskIcon{width:15px}
+#middle>.bar,#analyze>.bar{height:var(--mainHead);padding-inline:12px;gap:2px;background:white;border-color:#e1e9ec}
+#middle>.bar #plotName{padding-left:5px;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#middle>.bar #source{flex:none;font-size:12px;color:#587082;margin-right:6px}
+#middle .bar button{height:29px;font-size:12px;color:#375367;border-radius:4px;padding:0 8px}
+#middle .bar button:hover{color:var(--key);background:#eaf4f3}
+#middle .bar button svg{width:15px;height:15px;vertical-align:-3px;margin-right:5px}
+#middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 37px 54px}
+.planView #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 40px clamp(136px,21%,220px)}
+#canvas{background:#fff}
+#readout{font-size:13px;background:#f6f9fb;color:#52697a;border-block:1px solid #e2ebef;gap:18px}
+#readout b{font-weight:600}
+#lower .bar{padding:0 12px 0 17px;gap:3px}
+#lower .bar strong{font-size:14px;font-weight:600}
+#lower .bar #total{margin-left:4px}
+#queue td,#queue th{font-size:12px;vertical-align:middle}
+#queue th{background:#f1f5f7}
+#queue td:only-child{padding-block:16px;font-size:13px}
+#queue td button{padding:3px 6px;font-size:12px}
+#library .head,#find,#link,#files p{padding-inline:var(--pad)}
+#library .head{border-bottom:none}
+#library .scroll{background:white}
+#files>div{padding-inline:11px 3px;border-left:3px solid transparent}
+#files>div:has(:checked){border-left-color:#138279;background:#edf7f5}
+#files button{padding-block:12px}
+#files button strong{font-size:14px;font-weight:600}
+#files button small{font-size:12px;color:#506979}
+#find .foot button{height:29px;padding-block:4px;font-size:12px}
+#link small{order:-1;font-size:12px}
+#link{padding-block:12px;gap:6px}
+#link button{text-align:left;height:33px;line-height:1;padding:0 12px}
+#link button .deskIcon{color:var(--key);margin-right:9px}
+#analyze{padding:0 var(--pad);overflow:hidden}
+#analyze>.bar{margin:0 calc(-1 * var(--pad));padding-inline:var(--pad);gap:6px}
+#analyze>.bar button{height:100%;padding:0 13px}
+#analyze>.bar .selected{background:none;color:var(--key)}
+#analyze #analysisBody,#analyze #styleForm{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#bdcdd5 transparent;margin-inline:calc(-1 * var(--pad));padding:0 var(--pad) 16px}
+#analysisBody #options{margin-top:13px}
+#options #modes{gap:5px;margin-bottom:13px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#options #modes:has(button:nth-child(3):last-child),#options #modes:has(button:nth-child(5):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+#options #modes button{padding:5px 8px;grid-column:auto;text-align:left;color:#345266;background:#f3f6f8;border:1px solid transparent;font-size:13px;min-height:32px}
+#options #modes .deskIcon{margin-right:7px;color:#537187}
+#options #modes button.selected{color:#095e59;background:#ddf2ee;border-color:#a8d6ce}
+#options #modes button.selected .deskIcon{color:var(--key)}
+#options #modes button:hover{border-color:#92c3bb}
+#options input,#options select,#styleForm :is(select,input){margin:4px 0 9px}
+#options label,#styleForm label{font-size:12.5px;color:#4e6978}
+#options #currentRule{font-size:12px;line-height:1.5}
+#analyze.reading #options,#analyze.reading #measureNote{display:none}
+#resultsHead{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin:11px 0 0;padding:10px 0 1px}
+#analysisBody #resultsHead h2{margin:0;border:0;padding:0;font-size:14px}
+#showValues{border:0;padding:4px 0 4px 8px;background:none;color:var(--key);font-size:12px}
+#showValues .deskIcon{width:14px;height:14px;vertical-align:-2px}
+#analyze.reading #resultsHead,.planView #resultsHead{border-top:none;margin-top:4px}
+#resultsHead:has([hidden]),.planView #showValues{display:none}
+#resultSheet{max-height:62vh;overflow:auto;scrollbar-width:thin;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));align-content:start;gap:18px;user-select:text;margin:18px 0}
+#box:has(#resultSheet){width:min(94vw,980px)}
+#resultSheet article{padding:14px;background:#f6f9fa;border:1px solid var(--line);border-radius:5px;line-height:1.6;overflow-wrap:anywhere}
+#resultSheet article>b{display:block;border-left:3px solid var(--series,var(--key));padding-left:8px;margin:0 0 8px}
+#resultSheet article>div{display:flex;justify-content:space-between;gap:8px}
+#resultSheet table{width:100%}
+#resultSheet th,#resultSheet td{padding:6px;text-align:left;font-size:13px}
+#export,#next{flex:none;padding:11px 0 13px;border-top:1px solid var(--line);margin:0}
+#next h2{margin:0 0 7px;font-size:13px}
+#next button{height:34px;font-size:13px;line-height:1}
+#next button:last-child{margin-bottom:0}
+#snapshot{font-weight:600;margin:0;height:35px}
+#export .foot button{padding:5px 4px;height:30px}
+#hint{font-size:12px;line-height:1.5;margin:0 0 7px}
+#analyze:has(#styleForm:not([hidden])) #hint{display:none}
+#transport button{font-weight:600;min-height:32px}
+#box:has(#methodLibrary){width:min(910px,94vw)}
+#methodLibrary{display:flex;flex-direction:column;gap:16px;max-height:62vh;overflow-y:auto;scrollbar-width:thin;padding:4px 0}
+#methodLibrary section{display:grid;gap:5px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#methodLibrary h2{grid-column:1/-1;font-size:13px;margin:0 0 4px}
+#body #methodLibrary button{display:flex;gap:6px;margin:0;padding:9px;text-align:left;align-items:baseline;border:1px solid transparent;background:#f3f6f8;font-size:13px}
+#body #methodLibrary button b{color:#106460;min-width:61px}
+#body #methodLibrary button:hover,#body #methodLibrary button.current{border-color:#92ccc3;background:#e6f5f2}
+#body #methodLibrary button[hidden]{display:none}
+#body #methodQuery{display:block;width:100%;margin:14px 0 18px;height:38px;font-size:14px}
+footer{background:#eef3f6;line-height:1;height:27px;color:#4e687b}
+#status,#live{font-size:12px}
+#status{flex-shrink:1}
+#live{white-space:nowrap}
+@media(max-height:805px){
+ :root{--mainHead:42px}
+ #planIdentity{margin:10px 0 8px}
+ #form .line{margin:4px 0}
+ #form .line :is(input,select){min-height:28px;padding-block:3px}
+ #methods{padding-bottom:9px}
+ #planActions,#export,#next{padding-block:9px}
+ #next h2{display:none}
+}
+@media(max-width:1270px){
+ :root{--pad:13px}
+ header{gap:3px;padding-inline:11px}
+ header b#brand{padding-right:13px;margin-right:4px}
+ header button{padding-inline:6px}
+ header nav{margin-right:3px}
+ header nav button{padding-inline:10px}
+ #strip{gap:12px;padding-inline:14px}
+ main{grid-template-columns:265px minmax(0,1fr) 284px}
+ #options #modes button{font-size:12px;padding:5px}
+ #middle .bar button{padding-inline:5px}
+ #middle>.bar #source{display:none}
+}
+@media(max-width:1110px){
+ :root{--pad:12px}
+ header button svg,#ports span,#strip strong,#strip .divider{display:none}
+ #strip{gap:9px}
+ #strip input{width:53px}
+ #strip output{font-size:12px}
+ #strip select{min-width:144px}
+ #strip #offset{width:72px}
+ main{grid-template-columns:241px minmax(0,1fr) 254px}
+ #options #modes .deskIcon{width:15px;margin-right:4px}
+ #analyze>.bar button{padding-inline:10px}
+ #form .line label{font-size:12px}
+ #form .line input,#form .line select{font-size:13px}
+ #lower .bar{padding-inline:8px}
+ #lower .bar button,#middle>.bar button{font-size:12px}
+ #lower .bar button svg,#middle>.bar button svg{display:none}
+ #queue td,#queue th{padding-inline:5px}
+ #lower .bar strong{font-size:13px}
+}
+body.focus main{grid-template-columns:1fr}
+body.focus #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 37px 54px}
+body.focus.planView #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 40px}
+body.focus #set{display:none}

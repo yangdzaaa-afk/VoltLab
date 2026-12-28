@@ -60,6 +60,7 @@ function method(k,values={}){
   }
   $('inputs').append(wrap)
  }
+ desk.groupInputs(keys,values)
  $('methods').replaceChildren()
  const quick=['cv','lsv','it','ca','eis','ocp','cp']
  if(!quick.includes(k))quick[6]=k
@@ -71,14 +72,7 @@ function method(k,values={}){
  }
  $('methods').append(btn('更多',catalog))
 }
-function catalog(){
- const body=[]
- for(const [name,items] of Object.entries(groups)){
-  body.push(el('h2',name))
-  for(const [k,t] of items)body.push(btn(code(k)+' '+t,()=>{$('box').close();pick(k)}))
- }
- dialog('实验方法 · 离线编排',body)
-}
+function catalog(){desk.catalog()}
 function pick(k){
  if(pendingScale)return
  rememberPlan()
@@ -103,6 +97,8 @@ function switchView(v){
  document.body.classList.toggle('planView',v==='wave')
  for(const id of ['wave','curve'])$(id).classList.toggle('selected',v===id)
  text('analysisTab',v==='wave'?'实验条件':'分析')
+ $('resultTab').hidden=v!=='curve'
+ desk.decorate($('focus'))
  $('windowBar').hidden=v!=='curve'||$('mode').value!=='window'
  if(v==='curve'){$('detail').hidden=true;updateSelection()}
  else {
@@ -240,7 +236,7 @@ let linked=null,linkedIds=''
 function associate(plan,ids=checked()){
  linked=plan?structuredClone(plan):null
  linkedIds=linked?ids.join():''
- text('connect',linked?'条件 · '+linked.name:'套用实验条件')
+ text('connect',linked?'条件 · '+linked.name:'套用实验条件');desk.decorate($('connect'))
 }
 function applySettings(r){
  for(const k of ['kind','offset','temp','ph'])$(k).value=r.ref[k]??''
@@ -372,7 +368,7 @@ function setupLibrary(){
 }
 async function stop(){
  if(watching)await api('stop')
- watching=false;text('watch','监测 BIN 目录');text('live','仪器采集未接通')
+ watching=false;text('watch','监测 BIN 目录');desk.decorate($('watch'));text('live','仪器采集未接通')
 }
 async function tick(){
  if(!watching||busy)return
@@ -399,7 +395,7 @@ function mode(v,allowed=null){
  for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',report:'定量报告',tafel:'Tafel 斜率',corrosion:'腐蚀分析',cvmodel:'机理拟合',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
   if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{if(k==='cvmodel'&&!cvSim.get())return cvSim.open();if(k==='circuit'&&!circuits.get())return circuits.open();mode(k);switchView('curve')})
-  b.classList.toggle('selected',k===v);$('modes').append(b)
+  b.dataset.mode=k;desk.decorate(b,k);b.classList.toggle('selected',k===v);$('modes').append(b)
  }
 }
 async function ports(){
@@ -518,7 +514,7 @@ async function init(){
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
  $('basis').onchange=changeScale
  bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
- setupEditor();setupStudio();batches.attach();circuits.attach();quant.attach();mode('raw');method('cv');table([],[]);switchView('wave')
+ setupEditor();setupStudio();desk.attach();batches.attach();circuits.attach();quant.attach();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }
 window.addEventListener('pywebviewready',()=>guard(init))
