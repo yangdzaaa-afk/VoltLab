@@ -1,0 +1,172 @@
+'use strict'
+
+const styles = {}
+function switchView(v) {
+  const changed = view !== v
+  if (changed) {
+    plotNav.tool('')
+    styles[view] = paper()
+    $('styleForm').reset()
+    formSet($('styleForm'), styles[v] || {})
+    panel(false)
+    document.body.classList.remove('focus')
+    text('focus', '展开')
+  }
+  view = v
+  document.body.classList.toggle('planView', v === 'wave')
+  for (const id of ['wave', 'curve']) $(id).classList.toggle('selected', v === id)
+  text('analysisTab', v === 'wave' ? '实验条件' : '分析')
+  $('resultTab').hidden = v !== 'curve'
+  desk.decorate($('focus'))
+  $('windowBar').hidden = v !== 'curve' || $('mode').value !== 'window'
+  if (v === 'curve') {
+    $('detail').hidden = true
+    updateSelection()
+  } else {
+    $('next').hidden = false
+    $('resultTitle').hidden = false
+    $('measureNote').hidden = true
+    text('plotName', methods[tech][0] + ' · 设定波形')
+  }
+  schedule(0)
+}
+function payload() {
+  const ids = checked(),
+    k = files[ids[0]]?.[1]
+  const o = {
+    ...Object.fromEntries(new FormData($('options'))),
+    area: $('area').value,
+    limit: $('limit').value,
+    ref: ref(),
+    paper: paper(),
+  }
+  if (k !== 'E') {
+    o.r = ''
+    o.cycle = ''
+    o.scan = ''
+  }
+  if (o.mode === 'report') o.quant = quant.get()
+  if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()
+  if (o.mode === 'circuit') o.circuit = circuits.get()
+  if (o.mode !== 'manual') delete o.manualData
+  if (['autopeak', 'manual', 'special', 'corrosion', 'cvmodel'].includes(o.mode)) {
+    o.cycle = ''
+    o.scan = ''
+    o.r = ''
+  }
+  if (o.mode === 'transform') {
+    o.cycle = ''
+    o.r = ''
+  }
+  if (o.mode === 'window') {
+    o.cycle = ''
+    if (k !== 'E') o.relationship = 'curve'
+  }
+  if (activeSteps().length) o.recipe = activeSteps()
+  if (linked) o.conditionsFrom = linked
+  return { ids, o }
+}
+function schedule(ms = 220, retain = false) {
+  if (view === 'curve') hand.sync()
+  plotNav.before()
+  chartNotes.sync()
+  if (playing) return configureLive(ms)
+  clearTimeout(timer)
+  const r = ++revision
+  for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt']) $(id).disabled = true
+  if (retain) $('plot').classList.add('pending')
+  else {
+    $('plot').removeAttribute('src')
+    $('empty').hidden = false
+  }
+  renderChecks([])
+  text('empty', '正在更新…')
+  text('readout', '')
+  text('notes', '')
+  text('shift', 'RHE …')
+  clearMetrics()
+  for (const line of $('files').children) line.style.removeProperty('--series')
+  text('source', view === 'wave' ? '设定值 · 未采集' : '文件数据')
+  $('play').disabled = view === 'wave' || !payload().ids.length
+  timer = setTimeout(async () => {
+    try {
+      const needsRef =
+        view === 'wave' ||
+        (['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
+          $('options').elements.basis.value === 'raw')
+      const shift = needsRef ? await api('reference', ref()) : null
+      if (r !== revision) return
+      text('shift', needsRef ? 'RHE = E参比 ' + signed(shift) + ' V' : '当前数据不换算电位')
+      if (view === 'wave') {
+        const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
+        if (r !== revision) return
+        plotNav.shown(d.geometry, [d.unit, d.axis])
+        image(d.img)
+        text('resultTitle', '电位对照 / V')
+        const table = el('table', '')
+        table.innerHTML = '<tr><th>设定</th><th>RHE</th><th>参比</th></tr>'
+        for (const [key, vs] of Object.entries(d.values)) {
+          const tr = table.insertRow()
+          for (const s of [
+            fieldName(tech, key).split(' /')[0],
+            ...vs.map((v) => (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4)),
+          ])
+            tr.insertCell().textContent = s
+        }
+        if (Object.keys(d.values).length) $('notes').append(table)
+        else text('notes', '当前方法无固定电位设定')
+        planReport(d)
+        $('readout').append(el('b', code(tech)), el('span', d.note), el('b', time(d.duration)))
+        text('hint', '仅显示实验设定，未向仪器发送指令。')
+        status('离线编排　·　' + methods[tech][0] + '　·　' + d.axis)
+      } else {
+        text('resultTitle', $('mode').value === 'window' ? '区间结果' : '分析结果')
+        $('measureNote').classList.remove('pending')
+        text('hint', '')
+        text('currentRule', '')
+        const p = payload()
+        if (!p.ids.length) {
+          $('viewTools').hidden = true
+          text(
+            'empty',
+            files.length
+              ? '点击左侧文件名查看曲线，勾选多条可叠加'
+              : '导入 BIN、TXT、CSV 或 TMP 查看曲线\n也可以监测目录，保存后自动加载新 BIN',
+          )
+          status('等待数据')
+          return
+        }
+        const result = await api('preview', p)
+        const [, , names, , labels] = result
+        if (r !== revision) return
+        display(result)
+        text(
+          'source',
+          (+p.o.limit < 100 ? '回看 ' + p.o.limit + '% · ' : '') +
+            (axes.fit ? p.ids.length + ' 组数据' : names.length + ' 条曲线'),
+        )
+
+        for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt'])
+          $(id).disabled = +p.o.limit < 100 || !!axes.warning
+        if (axes.warning) {
+          status(axes.warning)
+          return
+        }
+        status(labels.join('　/　') + '　　' + names.map((n, i) => i + 1 + ' · ' + n).join('　'))
+      }
+    } catch (e) {
+      if (r === revision) {
+        $('plot').removeAttribute('src')
+        $('empty').hidden = false
+        text('empty', e.message)
+        text('measureNote', e.message)
+        issue(e)
+      }
+    }
+  }, ms)
+}
+function image(src) {
+  $('plot').classList.remove('pending')
+  $('empty').hidden = true
+  $('plot').src = 'data:image/svg+xml;base64,' + src
+}

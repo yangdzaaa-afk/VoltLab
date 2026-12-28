@@ -1,13 +1,28 @@
 <!doctype html>
 <html lang="zh">
   <meta charset="utf-8" /><title>VoltLab · 电化学工作站</title>
-  <link rel="stylesheet" href="styles/station.css" />
+  <link rel="stylesheet" href="styles/base.css" />
+  <link rel="stylesheet" href="styles/layout.css" />
+  <link rel="stylesheet" href="styles/plots/measurement.css" />
+  <link rel="stylesheet" href="styles/workflow/planning.css" />
+  <link rel="stylesheet" href="styles/workflow/editor.css" />
+  <link rel="stylesheet" href="styles/workflow/grid.css" />
+  <link rel="stylesheet" href="styles/workflow/macro.css" />
+  <link rel="stylesheet" href="styles/analysis/circuits.css" />
+  <link rel="stylesheet" href="styles/analysis/quant.css" />
+  <link rel="stylesheet" href="styles/analysis/corrosion.css" />
+  <link rel="stylesheet" href="styles/analysis/cv_sim.css" />
+  <link rel="stylesheet" href="styles/workflow/worklist.css" />
   <link rel="stylesheet" href="styles/workspace.css" />
-  <link rel="stylesheet" href="styles/baseline.css" />
-  <link rel="stylesheet" href="styles/annotations.css" />
-  <link rel="stylesheet" href="styles/conversion.css" />
-  <link rel="stylesheet" href="styles/monitor.css" />
-  <link rel="stylesheet" href="styles/points.css" />
+  <link rel="stylesheet" href="styles/plots/navigation.css" />
+  <link rel="stylesheet" href="styles/plots/appearance.css" />
+  <link rel="stylesheet" href="styles/plots/panels.css" />
+  <link rel="stylesheet" href="styles/analysis/peaks.css" />
+  <link rel="stylesheet" href="styles/workflow/baseline.css" />
+  <link rel="stylesheet" href="styles/plots/annotations.css" />
+  <link rel="stylesheet" href="styles/workflow/conversion.css" />
+  <link rel="stylesheet" href="styles/workflow/monitor.css" />
+  <link rel="stylesheet" href="styles/workflow/points.css" />
   <header>
     <b id="brand"
       ><svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
@@ -952,7 +967,13 @@
       <button class="primary" id="ezApply">应用至分析</button>
     </div>
   </dialog>
-  <script src="scripts/ui.js"></script>
+  <script src="scripts/shell/controls.js"></script>
+  <script src="scripts/shell/state.js"></script>
+  <script src="scripts/shell/preview.js"></script>
+  <script src="scripts/workflow/sequence.js"></script>
+  <script src="scripts/shell/library.js"></script>
+  <script src="scripts/shell/tools.js"></script>
+  <script src="scripts/main.js"></script>
   <script src="scripts/workflow/planning.js"></script>
   <script src="scripts/workflow/baseline.js"></script>
   <script src="scripts/workflow/points.js"></script>
@@ -967,12 +988,12 @@
   <script src="scripts/analysis/corrosion.js"></script>
   <script src="scripts/analysis/cv_sim.js"></script>
   <script src="scripts/workflow/worklist.js"></script>
-  <script src="scripts/workspace.js"></script>
+  <script src="scripts/shell/workspace.js"></script>
   <script src="scripts/plots/appearance.js"></script>
   <script src="scripts/plots/annotations.js"></script>
   <script src="scripts/plots/navigation.js"></script>
   <script src="scripts/plots/panels.js"></script>
   <script src="scripts/analysis/hand.js"></script>
   <script src="scripts/analysis/graphs.js"></script>
-  <script src="scripts/studio.js"></script>
+  <script src="scripts/plots/inspection.js"></script>
 </html>

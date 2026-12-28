@@ -1,0 +1,290 @@
+/* Quantitative analysis */
+#quantBox {
+  font-size: 13px;
+  width: min(1380px, 96vw);
+  max-width: 98vw;
+  height: min(910px, 94vh);
+  max-height: 98vh;
+  padding: 0;
+  overflow: hidden;
+}
+#quantBox[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.qTop,
+.qBar,
+.qFoot,
+.qMenu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qTop,
+.qFoot {
+  padding: 12px 17px;
+  background: #f8fafb;
+}
+.qTop {
+  border-bottom: 1px solid var(--line);
+}
+.qTop strong {
+  font-size: 17px;
+  margin-right: 10px;
+}
+.qTop #qClose {
+  border: 0;
+  background: none;
+  font-size: 21px;
+  line-height: 18px;
+}
+.qFoot {
+  border-top: 1px solid var(--line);
+  background: white;
+}
+#qStatus {
+  font-size: 12px;
+  max-height: 44px;
+  overflow: auto;
+  color: #536878;
+}
+#qStatus.error,
+.qWarn {
+  color: #a6511a;
+}
+#quantBox :is(select, button, input) {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+#quantBox label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.qPane {
+  display: grid;
+  grid-template-columns: 55% 45%;
+  min-height: 0;
+}
+.qLeft {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+.qRight {
+  display: grid;
+  grid-template-rows: minmax(120px, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.qMenu {
+  padding: 14px 16px;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+}
+.qMenu label input,
+.qMenu label select {
+  color: var(--ink);
+}
+.qMenu input {
+  width: 88px;
+}
+.qMenu select {
+  max-width: 172px;
+}
+.qMenu input[type='checkbox'] {
+  width: auto;
+  accent-color: var(--key);
+}
+.qBar {
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#qTools button:first-child {
+  color: var(--key);
+}
+#qTable {
+  flex: 1 1 0;
+  overflow: auto;
+  min-height: 150px;
+  border-block: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+#quantBox table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+}
+#qTable table {
+  table-layout: fixed;
+  min-width: 480px;
+}
+#quantBox :is(th, td) {
+  border-bottom: 1px solid #e6ebee;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding: 6px 8px;
+  text-align: left;
+}
+#quantBox th {
+  font-size: 12px;
+  font-weight: 500;
+  position: sticky;
+  top: 0;
+  background: #f4f7f8;
+  color: #4e6574;
+}
+#qTable td {
+  padding: 1px;
+  border-right: 1px solid #e6ebee;
+}
+#qTable td:is(:first-child, :last-child) {
+  text-align: center;
+  color: var(--dim);
+}
+#qTable :is(input, select, button) {
+  width: 100%;
+  border: 1px solid transparent;
+  background: none;
+  padding: 7px 5px;
+  font-size: 12px;
+  border-radius: 3px;
+}
+#qTable :is(input, select):focus {
+  outline: 2px solid #32887e;
+  background: white;
+}
+#qTable tr:hover,
+#qTable tr:focus-within {
+  background: #f3f9f8;
+}
+#qTable tr.sample {
+  background: #edf7f3;
+}
+#qTable tr.skip {
+  background: #f2f3f4;
+  opacity: 0.7;
+}
+#qTable input[readonly] {
+  text-align: center;
+  color: var(--dim);
+}
+#qTable button:hover {
+  color: #ad593b;
+  background: #fff2eb;
+}
+#qTable select {
+  padding-inline: 3px;
+}
+#qTable td span {
+  padding: 0 7px;
+}
+.qInfo {
+  padding: 9px 16px;
+  line-height: 20px;
+  color: #627381;
+  white-space: pre-line;
+  font-size: 12px;
+}
+#qLabels {
+  border-top: 1px solid var(--line);
+}
+#qLabels summary {
+  cursor: pointer;
+  padding: 11px 16px;
+  color: #304751;
+}
+#qLabelFields {
+  padding-top: 0;
+}
+#qLabelFields input {
+  width: 169px;
+}
+#qChart {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  padding: 12px;
+}
+#qImage {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+#qEmpty {
+  white-space: pre-line;
+  text-align: center;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 27px;
+}
+#qResults {
+  overflow: auto;
+  max-height: 32vh;
+  border-top: 1px solid var(--line);
+  padding: 8px 15px 12px;
+  scrollbar-width: thin;
+}
+#qResults .statRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 20px;
+  padding: 6px 0 12px;
+}
+.statRow div {
+  display: grid;
+  gap: 3px;
+}
+#qResults .statRow strong {
+  font-size: 16px;
+  letter-spacing: -0.3px;
+  font-weight: 600;
+  color: var(--key);
+}
+#qResults p {
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 19px;
+}
+#toQuant {
+  width: 100%;
+  font-size: 13px;
+  color: var(--key);
+  margin: 8px 0;
+}
+@media (max-width: 1100px), (max-height: 760px) {
+  #quantBox {
+    width: 98vw;
+    height: 97vh;
+  }
+  .qTop,
+  .qFoot,
+  .qBar,
+  .qMenu {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  #quantBox :is(select, input, button) {
+    padding: 5px 7px;
+  }
+  #qTable :is(input, select, button) {
+    padding: 5px 3px;
+  }
+  #qTable {
+    min-height: 125px;
+  }
+  #qResults {
+    padding: 7px;
+    max-height: 33vh;
+  }
+}

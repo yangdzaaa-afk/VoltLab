@@ -1,0 +1,69 @@
+.editSteps {
+  grid-column: 1/-1;
+  color: var(--accent, #196b60);
+}
+#body:has(.stepEditor) {
+  display: block;
+}
+#box:has(.stepEditor) {
+  width: min(900px, 95vw);
+}
+.stepEditor input {
+  width: 100%;
+  min-width: 65px;
+}
+.stepEditor td {
+  padding: 5px;
+}
+.planInfo {
+  padding: 12px 0;
+  line-height: 1.6;
+}
+.planInfo .caution {
+  border-left: 3px solid #bb7813;
+  background: #fff8ec;
+  padding: 7px;
+  color: #73490a;
+}
+.planInfo details {
+  margin: 12px 0;
+}
+.planInfo summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 0;
+}
+.planInfo details div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px;
+  padding: 6px 0;
+  border-bottom: 1px solid #e5ebee;
+}
+.planInfo details div small {
+  grid-column: 1/-1;
+}
+.planInfo p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #435363;
+}
+
+#form .line.hasSteps {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+#form .hasSteps input.sequenceValue {
+  grid-row: 2;
+  grid-column: 1/-1;
+  width: 100%;
+  text-align: left;
+}
+#form .hasSteps button.editSteps {
+  grid-row: 1;
+  grid-column: 2;
+}
+.stepEditor th:first-child {
+  min-width: 44px;
+}

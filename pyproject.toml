@@ -24,7 +24,13 @@ include = ["voltlab", "voltlab.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-voltlab = ["ui/index.html", "ui/styles/*.css", "ui/scripts/*.js", "ui/scripts/*/*.js"]
+voltlab = [
+    "ui/index.html",
+    "ui/styles/*.css",
+    "ui/styles/*/*.css",
+    "ui/scripts/*.js",
+    "ui/scripts/*/*.js",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

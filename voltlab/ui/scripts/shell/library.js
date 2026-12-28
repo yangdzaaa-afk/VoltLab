@@ -1,0 +1,268 @@
+'use strict'
+
+const types = {
+  E: '电位–电流',
+  t: '时间–电流',
+  V: '时间–电位',
+  U: '时间–电压',
+  C: '时间–电量',
+  Z: '阻抗谱',
+  ZE: '电位–阻抗',
+  ZT: '时间–阻抗',
+  index: '序号',
+  Q: '频移',
+}
+const checked = () => Array.from(document.querySelectorAll('#files input:checked'), (n) => +n.value)
+const primary = (name) =>
+  !/ · (正向|反向|同相|正交|分量 [12]|Re|Im|通道 [234]|首块 · 电量|电量)$/.test(name)
+let linked = null,
+  linkedIds = ''
+function associate(plan, ids = checked()) {
+  linked = plan ? structuredClone(plan) : null
+  linkedIds = linked ? ids.join() : ''
+  text('connect', linked ? '条件 · ' + linked.name : '套用实验条件')
+  desk.decorate($('connect'))
+}
+function applySettings(r) {
+  for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = r.ref[k] ?? ''
+  $('area').value = r.area ?? ''
+  reflayout()
+}
+function conditions() {
+  const options = queue.map((r, i) => [i, code(r.tech) + '　' + r.name])
+  if (!options.length)
+    return dialog('套用实验条件', [
+      el('p', '先在实验设计里加入实验，或打开一份已保存的方案。'),
+      btn('去实验设计', () => {
+        $('box').close()
+        switchView('wave')
+      }),
+    ])
+  const pick = select(options),
+    summary = el('p', ''),
+    mismatch = el('p', '')
+  mismatch.className = 'mismatch'
+  const filename = files[checked()[0]]?.[0]
+    .split(' · ')[0]
+    .replace(/\.(bin|txt|csv)$/i, '')
+    .toLowerCase()
+  const matched = queue.filter((r) => r.name.replace(/\.(bin|txt|csv)$/i, '').toLowerCase() === filename)
+  if (matched.length === 1) pick.value = queue.indexOf(matched[0])
+  let version = 0
+  pick.onchange = async () => {
+    const current = ++version
+    const r = queue[+pick.value],
+      ref = r.ref
+    const name = Array.from($('kind').options).find((o) => o.value === ref.kind)?.text
+    summary.textContent = [
+      name,
+      ['she', 'total'].includes(ref.kind) ? ref.offset + ' V' : '',
+      ref.kind === 'total' ? '' : 'pH ' + ref.ph + '　' + ref.temp + ' °C',
+      r.area ? r.area + ' cm²' : '面积未填',
+    ]
+      .filter(Boolean)
+      .join('　')
+    const checks = await api('comparePlan', { ids: checked(), row: r })
+    if (version === current)
+      mismatch.textContent = checks
+        .filter(([n, values]) => values.length)
+        .map(([n, values]) => n + '\n' + values.join('\n'))
+        .join('\n')
+  }
+  pick.onchange()
+  dialog('套用实验条件', [
+    line('选择实验', pick),
+    summary,
+    mismatch,
+    el('p', '更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。'),
+    btn('应用并更新曲线', () => {
+      associate(queue[+pick.value])
+      applySettings(linked)
+      text('connect', '条件 · ' + linked.name)
+      $('box').close()
+      schedule(0)
+    }),
+  ])
+}
+let activeKind = null
+function updateSelection() {
+  if (linked && linkedIds !== checked().join()) associate(null)
+  const ids = checked(),
+    kind = files[ids[0]]?.[1]
+  text('selected', '已选 ' + ids.length + ' / ' + files.length + ' 条' + (kind ? '　' + types[kind] : ''))
+  text('plotName', kind ? types[kind] : '数据曲线')
+  $('batchFiles').disabled = !kind
+  $('gridOpen').disabled = !kind
+  $('single').disabled = ids.length < 2
+  $('same').disabled = !kind
+  $('clear').disabled = !files.length
+  $('find').hidden = !files.length
+  syncRecipe(ids)
+  const current = $('mode').value
+  activeKind = kind
+  $('zAspect').hidden = kind !== 'Z'
+  const techniques = ids.map((i) => files[i][4]).filter(Boolean)
+  const cycle = kind === 'E' && techniques.every((k) => k === 'CV')
+  const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
+  if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
+  if (['E', 't'].includes(kind)) allowed.push('manual')
+  if (kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
+    allowed.push('tafel', 'corrosion', 'cvmodel')
+  if (kind === 'E' && !techniques.includes('SSF')) allowed.push('special')
+  if (cycle) allowed.push('cap')
+  if (kind === 'E' && quant.get()) allowed.push('report')
+  if (kind && kind !== 'Z') allowed.push('transform')
+  if (['E', 't', 'V', 'U', 'C', 'Q', 'ZT'].includes(kind)) allowed.push('window')
+  mode(allowed.includes(current) ? current : 'raw', allowed)
+  const options = $('options').elements
+  options.basis.parentElement.hidden = !['E', 'V', 'ZE'].includes(kind)
+  const automatic = $('mode').value === 'autopeak'
+  $('currentPolarity').hidden =
+    kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
+  graphs.sync(automatic && kind === 'E')
+  $('timeOptions').hidden = !automatic || kind !== 't'
+  $('handTools').hidden = $('mode').value !== 'manual'
+  options.r.parentElement.parentElement.hidden =
+    kind !== 'E' ||
+    automatic ||
+    ['manual', 'special', 'transform', 'corrosion', 'cvmodel'].includes(current)
+  const measuring = $('mode').value === 'window'
+  $('peakOptions').hidden = !measuring || kind !== 'E'
+  $('windowBar').hidden = !measuring
+  $('measureNote').hidden = !measuring && !automatic && $('mode').value !== 'manual'
+  $('axisUnit').textContent = kind === 'E' ? 'V' : 's'
+  $('figure').classList.toggle('measuring', measuring || current === 'corrosion')
+  $('relationship').parentElement.hidden =
+    ids.length < 3 || !ids.every((i) => files[i][3] && ['CV', 'LSV'].includes(files[i][4]))
+  if ($('relationship').parentElement.hidden) $('relationship').value = 'curve'
+  options.cycle.parentElement.hidden =
+    !cycle ||
+    measuring ||
+    automatic ||
+    current === 'manual' ||
+    current === 'special' ||
+    current === 'cvmodel'
+  if (!cycle) options.cycle.value = ''
+  options.scan.parentElement.hidden =
+    kind !== 'E' || !ids.some((i) => files[i][3]) || !['raw', 'transform'].includes($('mode').value)
+  if (options.scan.parentElement.hidden) options.scan.value = ''
+  $('options').hidden = !kind
+  $('export').hidden = !kind
+  $('resultTitle').hidden = !kind
+  $('next').hidden = !!kind
+  $('same').title = '在搜索结果中选择同方法、同通道的曲线'
+  $('connect').disabled = !kind
+}
+function selectFiles(ids) {
+  if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
+  const before = checked()
+  if (ids.join() !== before.join()) graphs.resetSpeeds()
+  for (const c of $('files').querySelectorAll('input')) c.checked = ids.includes(+c.value)
+  $('limit').value = 100
+  text('pct', '100%')
+  switchView('curve')
+}
+function addTraceLine([name, k, n, rate, technique], i, selected) {
+  const line = el('div', ''),
+    c = el('input', '')
+  const body = btn('', () => selectFiles([i]))
+  body.title = '单独查看 ' + name
+  body.append(
+    el('strong', name),
+    el(
+      'small',
+      (technique || types[k]) + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : ''),
+    ),
+  )
+  c.type = 'checkbox'
+  c.checked = selected
+  c.value = i
+  c.title = '叠加 ' + name
+  c.onchange = () => {
+    graphs.resetSpeeds()
+    selectFiles(checked().filter((j) => files[j][1] === k))
+  }
+  line.append(c, body)
+  $('files').append(line)
+}
+function drawFiles(list, ids, errors, restore = false) {
+  if (!restore) {
+    graphs.resetSpeeds()
+    if (list[ids[0]]?.[1] !== activeKind) clearIntervalFields()
+  }
+  $('filter').value = ''
+  $('limit').value = 100
+  text('pct', '100%')
+  files = list
+  $('files').replaceChildren()
+  if (!list.length) $('files').append(el('p', '导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
+  list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))
+  text('errors', errors.join('\n'))
+  switchView('curve')
+  $('library').querySelector('.scroll').scrollTop = 0
+  if (ids.length && !errors.length) $('files').children[ids[0]].scrollIntoView({ block: 'nearest' })
+}
+function setupLibrary() {
+  bind('gridOpen', openGrid)
+  bind('panelsOpen', panelView.open)
+  bind('connect', conditions)
+  bind('bring', () => $('open').click())
+  bind('single', () => selectFiles(checked().slice(0, 1)))
+  bind('same', () => {
+    const first = files[checked()[0]]
+    const channel = (name) => name.split(' · ').slice(1).join()
+    const ids = files.flatMap(([name, k, , , m], i) => {
+      const match = k === first[1] && m === first[4] && channel(name) === channel(first[0])
+      return match && !$('files').children[i].hidden ? [i] : []
+    })
+    if (!ids.length) throw Error('筛选结果中没有同类曲线')
+    selectFiles(ids)
+  })
+  $('filter').oninput = () => {
+    const q = $('filter').value.toLowerCase().trim()
+    for (const line of $('files').children) line.hidden = !line.textContent.toLowerCase().includes(q)
+  }
+}
+function mode(v, allowed = null) {
+  $('mode').value = v
+  $('cvModelTools').hidden = v !== 'cvmodel'
+  circuits.show(v === 'circuit')
+  $('toQuant').hidden =
+    !['autopeak', 'window', 'manual', 'report'].includes(v) || !['E', 't'].includes(activeKind)
+  text('toQuant', v === 'report' ? '编辑定量报告…' : '用于标定与定量…')
+  configureTransform()
+  for (const k of ['tafel', 'corrosion', 'cap'])
+    document.querySelectorAll('.' + k).forEach((n) => (n.hidden = k !== v))
+  $('modes').replaceChildren()
+  for (const [k, t] of Object.entries({
+    raw: '曲线 / 极值',
+    autopeak: '自动寻峰',
+    manual: '手动画线',
+    window: files[checked()[0]]?.[1] === 'E' ? '两点基线' : '区间统计',
+    report: '定量报告',
+    special: '特征图',
+    tafel: 'Tafel 斜率',
+    corrosion: '腐蚀分析',
+    cvmodel: '机理拟合',
+    cap: 'Cdl / ECSA',
+    eis: '快速 RC 拟合',
+    circuit: '等效电路',
+    bode: 'Bode 幅值',
+    negative: 'Bode 负相位',
+    phase: 'Bode 相位',
+    transform: '数据变换',
+  })) {
+    if (allowed && !allowed.includes(k)) continue
+    const b = btn(t, () => {
+      if (k === 'special' && v !== k) graphs.choose()
+      if (k === 'cvmodel' && !cvSim.get()) return cvSim.open()
+      if (k === 'circuit' && !circuits.get()) return circuits.open()
+      mode(k)
+      switchView('curve')
+    })
+    b.dataset.mode = k
+    desk.decorate(b, k)
+    b.classList.toggle('selected', k === v)
+    $('modes').append(b)
+  }
+}

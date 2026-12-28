@@ -1,0 +1,96 @@
+body.focus main {
+  grid-template-columns: 1fr;
+}
+body.focus #middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 37px 54px;
+}
+body.focus.planView #middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 40px;
+}
+body.focus #set {
+  display: none;
+}
+
+#middle > .bar #viewTools {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  padding-right: 8px;
+  margin-right: 4px;
+  border-right: 1px solid var(--line);
+}
+#middle > .bar #viewTools button {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+}
+#middle > .bar #viewTools button svg {
+  display: block;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+}
+#middle > .bar #viewTools button.selected {
+  background: #d9f1ed;
+  color: var(--key);
+  box-shadow: inset 0 0 0 1px #94d0c4;
+}
+#middle > .bar #viewTools button:disabled {
+  opacity: 0.35;
+}
+#middle > .bar #viewTools #fullRange:enabled {
+  color: var(--key);
+}
+#canvas {
+  touch-action: none;
+  user-select: none;
+}
+#figure #canvas[data-tool='enlarge'] {
+  cursor: zoom-in;
+}
+#figure #canvas[data-tool='translate'] {
+  cursor: grab;
+}
+#figure #canvas.moving {
+  cursor: grabbing;
+}
+#zoomBox {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1.5px solid #0e776e;
+  background: #087f761f;
+  box-shadow: 0 0 0 1px #fff9;
+}
+.moving #zoomBox {
+  background: none;
+  box-shadow: 0 0 0 200vw #30475e11;
+  border: 1.5px dashed #0e776e;
+}
+#canvas #plot.pending {
+  opacity: 0.78;
+}
+#export > .foot {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+@media (max-width: 1170px) {
+  #middle > .bar #viewTools {
+    gap: 0;
+    padding-right: 4px;
+    margin-right: 1px;
+  }
+  #middle > .bar #viewTools button {
+    width: 25px;
+  }
+  #middle > .bar #viewTools button svg {
+    width: 16px;
+    height: 16px;
+  }
+  #export > .foot button {
+    padding-inline: 1px;
+  }
+}

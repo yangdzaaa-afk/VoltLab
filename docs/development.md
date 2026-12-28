@@ -47,7 +47,7 @@ flowchart TD
 1. [dataio.bundle](../voltlab/formats/dataio.py) 读取文件及通道。各通道携带原始数组、方法、来源和条件，后处理按配方派生数列。
 2. [sessions](../voltlab/workflow/sessions.py) 管理原始点、历史选项与标记点。[worklist](../voltlab/workflow/worklist.py) 负责批量配对、预检和续做。
 3. [workflow.pipeline](../voltlab/workflow/pipeline.py) 的 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
-4. [paper](../voltlab/reporting/paper.py) 负责刻度、图形和几何数据。单位由 [data.units](../voltlab/data/units.py) 同时换算数值与列名。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
+4. [paper](../voltlab/reporting/paper.py) 负责刻度、图形和几何数据。单位由 [data.units](../voltlab/data/units.py) 同时换算数值与列名。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按[窗口与列表](../voltlab/ui/scripts/shell/)、[实验工作流](../voltlab/ui/scripts/workflow/)、[专项分析](../voltlab/ui/scripts/analysis/)和[图形交互](../voltlab/ui/scripts/plots/)分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
 
 图中标注的[鼠标和编辑操作](../voltlab/ui/scripts/plots/annotations.js)与[坐标校验和渲染](../voltlab/reporting/annotations.py)分别维护。[标注测试](../tests/reporting/test_annotations.py)包含缩放、对数轴、反向轴、历史记录和回放前缀。
 

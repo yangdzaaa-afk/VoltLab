@@ -8,7 +8,7 @@
 
 | 操作 | 先看这里 | 继续追踪 |
 |---|---|---|
-| 打开程序 | [启动入口](__main__.py) | [页面](ui/index.html) · [脚本](ui/scripts/) · [样式](ui/styles/) |
+| 打开程序 | [启动入口](__main__.py) | [界面目录](ui/) · [启动脚本](ui/scripts/main.js) · [样式](ui/styles/) |
 | 选择 BIN 文件 | [导入控制器](desktop/controllers/files.py) | [按通道读取](formats/dataio.py) · [原始记录结构](formats/chi_archive.py) |
 | 监测目录或批量转换 | [监测](desktop/controllers/monitor.py) · [转换](desktop/controllers/conversion.py) | [稳定文件识别](workflow/monitor.py) · [按通道导出](formats/text_export.py) |
 | 设置参比、pH 和温度 | [参比换算](data/reference.py) · [实验条件](experiments/station.py) | [工作流](workflow/pipeline.py) · [电流正负号](analysis/convention.py) |
