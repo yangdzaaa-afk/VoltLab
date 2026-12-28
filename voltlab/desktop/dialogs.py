@@ -1,12 +1,29 @@
 """Native file pickers and exclusive file creation for the desktop."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import webview
 
+_owner = ContextVar("dialog_owner", default=None)
+
+
+@contextmanager
+def owner(window):
+    token = _owner.set(window)
+    try:
+        yield
+    finally:
+        _owner.reset(token)
+
+
+def _window():
+    return _owner.get() or webview.windows[0]
+
 
 def select_destination(name):
-    paths = webview.windows[0].create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
+    paths = _window().create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
     if not paths:
         return None
     path = Path(paths if isinstance(paths, str) else paths[0])
@@ -27,7 +44,7 @@ def save_as(name, content):
 
 def open_files(file_types, *, multiple=False):
     return (
-        webview.windows[0].create_file_dialog(
+        _window().create_file_dialog(
             webview.FileDialog.OPEN, allow_multiple=multiple, file_types=file_types
         )
         or ()
@@ -40,5 +57,5 @@ def open_file(file_filter):
 
 
 def folder():
-    selected = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
+    selected = _window().create_file_dialog(webview.FileDialog.FOLDER)
     return Path(selected[0]) if selected else None

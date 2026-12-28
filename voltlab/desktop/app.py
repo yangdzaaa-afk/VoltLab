@@ -2,6 +2,7 @@
 
 import threading
 
+from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import (
     batch,
     capture,
@@ -13,6 +14,7 @@ from voltlab.desktop.controllers import (
     monitor,
     planning,
     plotting,
+    projects,
     quantitation,
     simulation,
 )
@@ -34,6 +36,7 @@ def _routes():
         monitor,
         planning,
         plotting,
+        projects,
         quantitation,
         simulation,
     ):
@@ -49,6 +52,13 @@ COMMANDS = _routes()
 
 class Api:
     def __init__(self):
+        self._window = None
+        self._host = None
+        self._initial = None
+        self._dirty = False
+        self._minimized = False
+        self._name = ""
+        self._number = 0
         self._items = []
         self._batch = worklist.Workspace()
         self._examples = None
@@ -62,6 +72,12 @@ class Api:
         self._watch = None
         self._conversion = None
 
+    def _shutdown(self):
+        self._eis.stop()
+        self._cv.stop()
+        if self._session:
+            self._session.close()
+
     def _list(self, items=None):
         return [
             (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
@@ -74,7 +90,7 @@ class Api:
         return [self._list(), list(range(n, len(self._items)))]
 
     def call(self, cmd, p):
-        with lock:
+        with lock, dialogs.owner(self._window):
             try:
                 return dict(ok=True, value=self._dispatch(cmd, p))
             except FileExistsError:

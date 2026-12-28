@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from voltlab import __version__
-from voltlab.desktop.assets import index_path, validate_resources
+from voltlab.desktop.assets import validate_resources
 
 
 def main(argv=None):
@@ -31,24 +31,14 @@ def main(argv=None):
 
     import webview
 
-    from voltlab.desktop.app import Api
+    from voltlab.desktop.windows import Windows
 
-    api = Api()
+    windows = Windows()
     try:
-        webview.create_window(
-            f"VoltLab {__version__}  ·  CHI660E",
-            str(index_path()),
-            js_api=api,
-            width=1300,
-            height=850,
-            min_size=(990, 700),
-        )
+        windows.create()
         webview.start(gui="edgechromium")
     finally:
-        api._eis.stop()
-        api._cv.stop()
-        if api._session:
-            api._session.close()
+        windows.shutdown()
     return 0
 
 
