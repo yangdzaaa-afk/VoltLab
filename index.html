@@ -18,7 +18,7 @@
 <div class="head"><h2>数据与通道</h2><button id="clear">清空</button></div>
 <div id="find"><input id="filter" placeholder="搜索文件或通道" type="search"><div class="foot"><button id="same">叠加同类</button><button id="single">仅保留首条</button></div></div>
 <div class="scroll"><div id="errors"></div><div id="files"></div></div>
-<div id="link"><small id="selected"></small><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button></div>
+<div id="link"><button id="batchFiles">批量分析所选数据</button><small id="selected"></small><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button></div>
 </aside>
 <aside id="set">
 <div class="head"><h2>实验设置</h2><button id="all">全部方法　›</button></div><div id="methods"></div>
@@ -40,12 +40,12 @@
 </div>
 <div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><div id="selection" hidden></div></div></div>
 <div id="readout"></div>
-<div id="transport"><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
+<div id="transport"><span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
 <label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
 <select id="speed" title="全程回放时长"><option value="30">30 秒</option><option value="10">10 秒</option><option value="60">60 秒</option></select>
 </div>
 <div id="lower">
-<div class="bar"><strong>实验序列</strong><small id="total"></small><span class="spacer"></span><button id="importMacro">导入宏</button><button id="save">保存方案</button></div>
+<div class="bar"><strong>实验序列</strong><small id="total"></small><span class="spacer"></span><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button><button id="save">保存方案</button><button id="matchQueue">配对回放</button></div>
 <div class="scroll"><table id="queue"></table></div></div>
 </div>
 <aside id="analyze"><div class="bar"><button class="selected" id="analysisTab">分析</button><button id="paperTab">图形设置</button></div>
@@ -256,4 +256,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="studio.js"></script></html>

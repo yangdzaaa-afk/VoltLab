@@ -276,6 +276,7 @@ function updateSelection(){
  const ids=checked(),kind=files[ids[0]]?.[1]
  text('selected','已选 '+ids.length+' / '+files.length+' 条'+(kind?'　'+types[kind]:''))
  text('plotName',kind?types[kind]:'数据曲线')
+ $('batchFiles').disabled=!kind
  $('gridOpen').disabled=!kind
  $('single').disabled=ids.length<2
  $('same').disabled=!kind
@@ -517,7 +518,7 @@ async function init(){
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
  $('basis').onchange=changeScale
  bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
- setupEditor();setupStudio();circuits.attach();quant.attach();mode('raw');method('cv');table([],[]);switchView('wave')
+ setupEditor();setupStudio();batches.attach();circuits.attach();quant.attach();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }
 window.addEventListener('pywebviewready',()=>guard(init))

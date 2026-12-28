@@ -21,6 +21,7 @@ from station import reference, program, validate, rebase, upgrade_plan
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+import worklist
 import eis_studio
 import quant_studio
 import corrosion
@@ -212,6 +213,7 @@ def frame(result,o,bounds=None):
 class Api:
     def __init__(self):
         self._items=[]
+        self._batch=worklist.Workspace()
         self._examples=None
         self._session=None
         self._imported_macro=None
@@ -239,6 +241,8 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd.startswith('batch'):
+            return self._batch.dispatch(cmd,p,self,prepare,get_bounds,save_as)
         if cmd.startswith('quant'):
             return quant_studio.dispatch(cmd,p,self,frame,save_as)
         if cmd.startswith('cv'):
@@ -363,6 +367,10 @@ class Api:
             # Validate against the full source before changing the replay.
             # Only the committed prefix is drawn by poll.
             o=deepcopy(p['o'])
+            if run is self._batch.run:
+                for k in ('sample','batch','conditionsFrom'):
+                    if k in run.settings:
+                        o[k]=deepcopy(run.settings[k])
             o['limit']=100
             result=prepare(run.items,o,preview=True)
             bounds=get_bounds(result,o.get('paper'))

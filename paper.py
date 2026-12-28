@@ -107,7 +107,7 @@ def set_ticks(axis,step):
     axis.set_minor_locator(AutoMinorLocator(STYLE['minorTicks']+1))
 
 
-def chart(result,ext,settings=None,bounds=None,geometry=None):
+def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,caption=None):
     labels,rows,_=result
     cfg=settings or {}
     buf=io.BytesIO()
@@ -119,7 +119,7 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
         # Latin family and let the installed CJK face supply missing glyphs.
         matplotlib.rcParams['font.family']=[*matplotlib.rcParams['font.family'],'Microsoft YaHei']
         fig=Figure()
-        if getattr(rows,'title',''):
+        if getattr(rows,'title','') or caption:
             fig.subplots_adjust(top=min(fig.subplotpars.top,.89))
         ax=fig.subplots()
         for idx,key in enumerate(('x','y')):
@@ -261,11 +261,15 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
                 ax.plot(xx,np.polyval(np.polyfit(x,y,1),xx),color=color)
         ax.set_xlabel(labels[0],parse_math=False)
         ax.set_ylabel(labels[1],parse_math=False)
-        if getattr(rows,'title',''):
-            size=sum(2 if ord(ch)>255 else 1 for ch in rows.title)
-            ax.set_title(rows.title[:60],fontsize=max(13,min(25,800/max(1,size))),parse_math=False)
+        title=caption or getattr(rows,'title','')
+        if title:
+            size=sum(2 if ord(ch)>255 else 1 for ch in title)
+            ax.set_title(title[:60],fontsize=max(11,min(25,690/max(1,size))),parse_math=False)
         if len(rows)>1 and cfg.get('legend')!='off' and getattr(rows,'edge',None) is None:
             add_legend(ax,ncols=max(1,math.ceil(len(rows)/7)))
         finish_axes(ax)
-        fig.savefig(buf,format=ext,dpi=STYLE['exportDpi'] if ext=='png' else 160)
+        if pages is not None:
+            pages.savefig(fig,dpi=160)
+        else:
+            fig.savefig(buf,format=ext,dpi=STYLE['exportDpi'] if ext=='png' else 160)
     return buf.getvalue()

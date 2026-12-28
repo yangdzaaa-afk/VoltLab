@@ -66,6 +66,7 @@ async function poll(token){
    text('source',(paused?'已暂停':'文件回放')+' · '+info.points.toLocaleString()+' 点')
    text('live','已存 '+info.points.toLocaleString()+' / '+info.total.toLocaleString()+' 点 · '+info.saved+' 次修改或标记')
    if(info.state!=='running'){
+    if(batches.active)return await batches.finish()
     freeze(false);schedule(0)
     text('live','回放已存档 · 未连接仪器')
     status('已保存原始点和分析变更，可在历史记录中按时间查看')
@@ -75,6 +76,7 @@ async function poll(token){
   }
  }catch(e){
   if(token===serial){
+   if(batches.active){await batches.finish(true).catch(()=>{});issue(e);return}
    await api('end',null).catch(()=>{})
    freeze(false);schedule(0);issue(e);text('live','回放异常，检查历史记录')
   }
@@ -92,6 +94,10 @@ async function play(){
  $('play').disabled=true
  try{
   const name=await api('begin',{...p,seconds:+$('speed').value})
+  startPlayback(name)
+ }finally{$('play').disabled=false}
+}
+function startPlayback(name){
   clearTimeout(timer);revision++
   paused=false;livePointCount=0;freeze(true)
   status('按文件点数等比例回放 · '+name)
@@ -99,9 +105,10 @@ async function play(){
   $('plot').removeAttribute('src');text('notes','');text('readout','')
   clearMetrics()
   poll(++serial)
- }finally{$('play').disabled=false}
 }
 async function finishReplay(){
+ if(batches.active)return batches.finish(true)
+
  ++serial
  clearTimeout(timer)
  const info=await api('end').finally(()=>freeze(false))
@@ -135,12 +142,7 @@ const modeName=m=>({raw:'原始曲线',window:'区间测量',cap:'Cdl / ECSA',ta
 function stampText(name){
  return name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
 }
-async function restoreRecord(config=null){
- await stop()
- const data=await api(config?'restore':'importRecord',config)
- if(!data)return
- const [[all,ids],o,state]=data
- if($('box').open)$('box').close()
+function presentRecord(all,ids,o){
  if(view!=='curve')switchView('curve')
  associate(o.conditionsFrom,ids)
  $('options').reset();$('styleForm').reset()
@@ -154,6 +156,14 @@ async function restoreRecord(config=null){
  if(o.cvmodel)cvSim.restore(o.cvmodel)
  reflayout();mode(o.mode||'raw');drawFiles(all,ids,[],true)
  panel(false)
+}
+async function restoreRecord(config=null){
+ await stop()
+ const data=await api(config?'restore':'importRecord',config)
+ if(!data)return
+ const [[all,ids],o,state]=data
+ if($('box').open)$('box').close()
+ presentRecord(all,ids,o)
  text('live',state==='complete'?'已恢复记录':state==='bookmark'?'已恢复至标记点':'记录未完成 · 仅加载已保存点')
 }
 async function timelineView(item){
@@ -207,6 +217,6 @@ async function historyList(){
   note.hidden=!note.textContent
  }
  search.oninput=update;update()
- outer.append(search,records,note,btn('打开其他位置的 VLT 记录',()=>restoreRecord()))
+ outer.append(search,records,note,btn('按实验序列查看',batches.history),btn('打开其他位置的 VLT 记录',()=>restoreRecord()))
  dialog('历史记录',[outer])
 }
