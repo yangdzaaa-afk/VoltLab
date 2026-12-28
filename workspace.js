@@ -1,6 +1,10 @@
 'use strict'
 const desk=(()=>{
  const icons={
+  enlarge:'M15.5 15.5L21 21M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16M6 10h8m-4-4v8',
+  translate:'M12 2v20M8 6l4-4 4 4M8 18l4 4 4-4M2 12h20M6 8l-4 4 4 4m12-8 4 4-4 4',
+  previousRange:'M9 5l-6 6 6 6M3 11h11c5 0 7 3 7 8',
+  fullRange:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M7 15l3-4 3 2 4-4',
   wave:'M2 15h3l4-11 6 16 4-10 3 5',
   curve:'M3 3v18h18M5 16l4-5 3 2 6-8h3',
   quant:'M4 20V4m0 16h17M6 17L20 5M9 12h.1m4 .5h.1m4-6h.1',

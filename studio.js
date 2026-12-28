@@ -34,7 +34,7 @@ function renderChecks(checks=[]){
 }
 function display([img,notes,names,last,labels,geometry]){
  renderChecks(geometry.checks)
- axes=geometry
+ plotNav.shown(geometry,labels)
  text('currentRule',geometry.currentRule||'')
  clearMetrics()
  const measuring=$('mode').value==='window'
@@ -111,21 +111,18 @@ function inspectPoints(){
  box.onmouseleave=hide
  box.onmousemove=async e=>{
   if(!$('selection').hidden||pending||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
-  const {width:w,height:h,left,top}=box.getBoundingClientRect()
-  const scale=Math.min(w/$('plot').naturalWidth,h/$('plot').naturalHeight)
-  const W=scale*$('plot').naturalWidth,H=scale*$('plot').naturalHeight
-  const [u,v,du,dv]=axes.box
-  const x0=(w-W)/2+u*W,y0=(h+H)/2-v*H
-  const x=(e.clientX-left-x0)/(du*W),y=(y0-e.clientY+top)/(dv*H)
-  if(x<0||x>1||y<0||y>1)return hide()
+  if(plotNav.busy()||$('plot').classList.contains('pending'))return hide()
+  const r0=plotNav.frame(e)
+  if(!r0?.inside)return hide()
+  const {x,y,w,h,x0,y0}=r0
   const token=++seq,r=revision
   pending=true
   try{
-   const pt=await api('point',{x,y,w:du*W,h:dv*H})
+   const pt=await api('point',{x,y,w,h})
    if(token!==seq||r!==revision)return
    if(!pt)return hide()
    dot.hidden=false
-   dot.style.left=x0+pt[5]*du*W+'px';dot.style.top=y0-pt[6]*dv*H+'px'
+   dot.style.left=x0+pt[5]*w+'px';dot.style.top=y0+(1-pt[6])*h+'px'
    dot.classList.toggle('flip',pt[5]>.5)
    dot.dataset.value='曲线 '+pt[1]+' · 第 '+pt[2]+' 点  ( '+(+pt[3].toPrecision(6))+', '+(+pt[4].toPrecision(6))+' )'
   }catch(e){issue(e)}finally{pending=false}
@@ -137,6 +134,7 @@ function clearIntervalFields(){
  $('segment').value='1';$('relationship').value='curve'
 }
 function setupStudio(){
+ plotNav.attach()
  setupInterval()
  inspectPoints()
  const paths={open:'M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',load:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',archive:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',more:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m8 2v4m-9 2v4'}
@@ -151,7 +149,7 @@ function setupStudio(){
  }
  $('styleForm').oninput=()=>schedule()
  $('styleForm').onsubmit=e=>e.preventDefault()
- bind('defaults',()=>{$('styleForm').reset();schedule(0)})
+ bind('defaults',()=>{plotNav.tool('');$('styleForm').reset();schedule(0)})
  bind('all',catalog)
  bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
  bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开');desk.decorate($('focus'))})
@@ -190,18 +188,12 @@ function setupInterval(){
  $('fromX').oninput=$('toX').oninput=refresh
  box.addEventListener('pointerdown',e=>{
   if(e.button!==0||view!=='curve'||!['window','corrosion'].includes($('mode').value)||!axes||axes.fit||!$('plot').hasAttribute('src'))return
-  const {width:w,height:h,left,top}=box.getBoundingClientRect()
-  const img=$('plot')
-  if(!img.naturalWidth)return
-  const scale=Math.min(w/img.naturalWidth,h/img.naturalHeight)
-  const W=scale*img.naturalWidth,H=scale*img.naturalHeight
-  const [u,v,du,dv]=axes.box
-  const x0=(w-W)/2+u*W,y0=(h+H)/2-(v+dv)*H
-  const start=e.clientX-left-x0,y=e.clientY-top-y0
-  if(start<0||start>du*W||y<0||y>dv*H)return
-  drag={id:e.pointerId,left,x0,width:du*W,start,rev:revision}
+  const rect=plotNav.frame(e)
+  if(!rect?.inside||plotNav.busy()||$('plot').classList.contains('pending'))return
+  const {left,x0,y0,w,h,x}=rect,start=x*w
+  drag={id:e.pointerId,left,x0,width:w,start,rev:revision,span:axes.x}
   box.setPointerCapture(e.pointerId)
-  Object.assign(band.style,{top:y0+'px',left:(x0+start)+'px',width:'0px',height:dv*H+'px'})
+  Object.assign(band.style,{top:y0+'px',left:(x0+start)+'px',width:'0px',height:h+'px'})
   band.hidden=false;$('cursor').hidden=true
   e.preventDefault()
  })
@@ -211,7 +203,7 @@ function setupInterval(){
   const xs=[Math.min(start,end),Math.max(start,end)]
   band.style.left=(x0+xs[0])+'px'
   band.style.width=(xs[1]-xs[0])+'px'
-  const range=xs.map(t=>+(axes.x[0]+t/width*(axes.x[1]-axes.x[0])).toPrecision(7))
+  const range=xs.map(t=>+(drag.span[0]+t/width*(drag.span[1]-drag.span[0])).toPrecision(7))
   text('readout',range.join('   –   ')+' '+$('axisUnit').textContent)
   return {range,pixels:xs[1]-xs[0]}
  }

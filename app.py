@@ -124,7 +124,8 @@ def waveform(row):
     rows.gaps=d.pop('gaps')
     rows.windows=d.pop('windows')
     data=((d['unit'],d['axis']),rows,[])
-    d['img']=base64.b64encode(chart(data,'svg',row.get('paper'))).decode()
+    d['geometry']={}
+    d['img']=base64.b64encode(chart(data,'svg',row.get('paper'),geometry=d['geometry'])).decode()
     return d
 
 
@@ -260,6 +261,7 @@ class Api:
                 u=((np.log10(x) if geom['log'] else x)-dx[0])/(dx[1]-dx[0])
                 v=(y-dy[0])/(dy[1]-dy[0])
                 dist=((u-p['x'])*p['w'])**2+((v-p['y'])*p['h'])**2
+                dist[(u<0)|(u>1)|(v<0)|(v>1)]=np.inf
                 j=int(dist.argmin())
                 if dist[j]<=24**2 and (best is None or dist[j]<best[0]):
                     best=[float(dist[j]),n,j+1,float(x[j]),float(y[j]),float(u[j]),float(v[j])]
@@ -515,7 +517,7 @@ class Api:
             self._examples=None
             self._items.clear()
             return
-        if cmd in ('preview','png','pdf','xlsx'):
+        if cmd in ('preview','png','svg','pdf','xlsx'):
             items=[self._items[i] for i in p['ids']]
             limit=int(p['o'].get('limit') or 100)
             if not 1<=limit<=100:

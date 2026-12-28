@@ -12,7 +12,7 @@ if preset_dir not in sys.path:
 from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STYLE
 
 
-from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator
+from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator, FixedLocator, NullFormatter
 
 
 def scale_current(result,settings):
@@ -61,8 +61,18 @@ def limits(lo,hi,step=None):
     return start,end,step
 
 
-def get_bounds(result,cfg=None):
+def range_config(labels,cfg,geometry=None):
     cfg=cfg or {}
+    if any(cfg.get('range'+axis) and cfg['range'+axis]!=label for axis,label in zip('XY',labels)):
+        hidden={a+b for a in 'xy' for b in ('min','max','step')}
+        if geometry is not None and any(cfg.get(k) for k in hidden):
+            geometry['rangeReset']=True
+        return {k:v for k,v in cfg.items() if k not in hidden}
+    return cfg
+
+
+def get_bounds(result,cfg=None):
+    cfg=range_config(result[0],cfg)
     labels,rows,_=result
     bounds=[]
     for idx,key in enumerate(('x','y'),1):
@@ -84,6 +94,17 @@ def get_bounds(result,cfg=None):
             bounds.append((min(lo,low),max(hi,high),None))
         else:
             tick=float(cfg.get(key+'step') or 0)
+            if cfg.get(key+'min','')!='' and cfg.get(key+'max','')!='':
+                # A fine interval may be valid on a zoomed view, even if the data span is large.
+                a,c=float(cfg[key+'min']),float(cfg[key+'max'])
+                if not a<c or not math.isfinite(c-a):
+                    raise ValueError(key.upper()+' 轴上下限无效')
+                bounds.append((a,c,tick or nice_step(a,c)))
+                continue
+            if cfg.get(key+'min','')!='' and float(cfg[key+'min'])<hi:
+                lo=float(cfg[key+'min'])
+            if cfg.get(key+'max','')!='' and float(cfg[key+'max'])>lo:
+                hi=float(cfg[key+'max'])
             if not tick and labels[idx-1] in ('File index','Point') and hi-lo<5:
                 tick=1.
             left,right,step=limits(lo,hi,tick)
@@ -94,6 +115,24 @@ def get_bounds(result,cfg=None):
             right=max(right,hi+gap)
             bounds.append((left,right,step))
     return bounds
+
+
+def log_window(axis,low,high):
+    # Decade-only locators leave a narrow zoom without labels.
+    if high/low>=100:
+        return
+    decade=math.floor(math.log10(low))
+    ticks=[n*10.**i for i in range(decade,decade+4) for n in (1,2,5)
+           if low<=n*10.**i<=high]
+    if len(ticks)<3:
+        step=nice_step(low,high)
+        first=math.ceil(low/step-1.e-9)
+        ticks=[(first+i)*step for i in range(10) if low<=(first+i)*step<=high]
+        while len(ticks)>3 and math.log(ticks[1]/ticks[0])/math.log(high/low)<.1:
+            ticks=ticks[::2]
+    axis.set_major_locator(FixedLocator(ticks))
+    axis.set_major_formatter(FuncFormatter(lambda v,_:f'{v:.10g}'))
+    axis.set_minor_formatter(NullFormatter())
 
 
 def set_ticks(axis,step):
@@ -109,7 +148,7 @@ def set_ticks(axis,step):
 
 def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,caption=None):
     labels,rows,_=result
-    cfg=settings or {}
+    cfg=range_config(labels,settings,geometry)
     buf=io.BytesIO()
     layout=cfg.get('layout','single')
     bounds=bounds or get_bounds(result,cfg)
@@ -128,17 +167,22 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
                 low=float(cfg[key+'min'])
             if cfg.get(key+'max','')!='':
                 high=float(cfg[key+'max'])
-            if low>=high or not all(map(math.isfinite,(low,high))):
+            if low>=high or not math.isfinite(high-low) or high-low<1.e-12*max(abs(low),abs(high)):
                 raise ValueError(key.upper()+' 轴上下限无效')
             if labels[idx]=='Frequency (Hz)':
                 if low<=0:
                     raise ValueError('对数频率轴需要正数')
                 getattr(ax,'set_'+key+'scale')('log')
+                log_window(getattr(ax,key+'axis'),low,high)
             if step:
                 if cfg.get(key+'step','') and float(cfg[key+'step'])<=0:
                     raise ValueError('刻度间隔必须为正')
-                if not cfg.get(key+'step','') and (cfg.get(key+'min') or cfg.get(key+'max')):
+                if cfg.get(key+'step','')!='':
+                    step=float(cfg[key+'step'])
+                elif cfg.get(key+'min','')!='' or cfg.get(key+'max','')!='':
                     step=nice_step(low,high)
+                if not math.isfinite(step) or step<=0:
+                    raise ValueError('刻度间隔必须为正')
                 if (high-low)/step>40:
                     raise ValueError('主刻度太密，请增加间隔')
                 set_ticks(getattr(ax,key+'axis'),step)

@@ -30,7 +30,12 @@
 <div class="foot" id="planActions"><button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter">加入实验序列</button><button type="button" id="series">批量设置</button></div>
 </aside>
 <div id="middle">
-<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="gridOpen">数据表</button><button id="editSignal">数据处理</button><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
+<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><div id="viewTools" role="toolbar" aria-label="坐标范围" hidden>
+<button id="enlarge" aria-label="框选放大" title="框选放大 · 或用滚轮缩放，Ctrl 只缩放 X，Shift 只缩放 Y"></button>
+<button id="translate" aria-label="平移" title="平移 · 也可按 Alt 或中键拖动，Esc 退出"></button>
+<button id="previousRange" aria-label="上一个范围" title="上一个范围"></button>
+<button id="fullRange" aria-label="恢复全图" title="恢复全图 · 双击绘图区"></button>
+</div><button id="gridOpen">数据表</button><button id="editSignal">数据处理</button><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
 <div id="figure">
 <div id="recipeBar" hidden><span id="sequenceName"></span><button id="bypass">对照原始信号</button><button id="undoStep" title="Ctrl + Z">撤销</button><button id="redoStep" title="Ctrl + Y">重做</button></div>
 <div id="windowBar"  hidden>
@@ -39,7 +44,7 @@
 <label><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点"></label>
 <span id="axisUnit">V</span><button id="resetWindow">重选</button>
 </div>
-<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><div id="selection" hidden></div></div></div>
+<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><div id="zoomBox" hidden></div><div id="selection" hidden></div></div></div>
 <div id="readout"></div>
 <div id="transport"><span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
 <label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
@@ -57,7 +62,7 @@
 <div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
 <label id="zAspect" hidden>Nyquist 比例<select name="aspect"><option value="equal">横纵等比例</option><option value="auto">自动填满画布</option></select></label>
 <h2>坐标轴</h2>
-<div id="axes"></div><button id="defaults" type="button">恢复默认设置</button>
+<input hidden name="rangeX"><input hidden name="rangeY"><div id="axes"></div><button id="defaults" type="button">恢复默认设置</button>
 <p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
 </form><div id="analysisBody">
 <form id="options">
@@ -122,7 +127,7 @@
 <div class="pair cap" hidden><label>目标 / V RHE<input name="target"></label><label>Cs / μF cm⁻²<input name="cs"></label></div>
 </form>
 <details id="conditionNotes" hidden></details><div id="measureNote" hidden></div><div id="resultsHead"><h2 id="resultTitle">电位对照</h2><button id="showValues" title="放大查看、复制分析结果">查看全部</button></div><div id="notes"></div>
-</div><div id="export"><button id="snapshot" class="primary">保存分析到历史记录</button><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button><button id="vlt" title="以单文件保存选中曲线、原始点和分析设置">VLT</button></div>
+</div><div id="export"><button id="snapshot" class="primary">保存分析到历史记录</button><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="svg" title="矢量图，可在绘图软件中编辑">SVG</button><button id="pdf">PDF</button><button id="vlt" title="以单文件保存选中曲线、原始点和分析设置">VLT</button></div>
 </div><div id="hint"></div>
 <div id="next"><h2>查看实验数据</h2>
 <button id="bring" class="primary">导入 BIN / TXT / CSV</button>
@@ -257,4 +262,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="navigation.js"></script><script src="studio.js"></script></html>

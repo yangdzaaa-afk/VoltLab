@@ -3,7 +3,7 @@ let livePending=false,liveIssue='',livePointCount=0,liveShown={points:-1,revisio
 function freeze(on){
  playing=on
  for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','quant','circuits','cvSim','ports','speed','demo'])$(id).inert=on
- for(const id of ['png','pdf','xlsx','vlt'])$(id).disabled=on
+ for(const id of ['png','svg','pdf','xlsx','vlt'])$(id).disabled=on
  $('snapshot').disabled=false
  text('snapshot',on?'标记当前时刻':'保存分析到历史记录')
  $('limit').disabled=on;$('finish').hidden=!on
@@ -144,6 +144,7 @@ function stampText(name){
 }
 function presentRecord(all,ids,o){
  if(view!=='curve')switchView('curve')
+ plotNav.restore()
  associate(o.conditionsFrom,ids)
  $('options').reset();$('styleForm').reset()
  formSet($('options'),o);formSet($('styleForm'),o.paper||{})

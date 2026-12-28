@@ -87,6 +87,7 @@ const styles={}
 function switchView(v){
  const changed=view!==v
  if(changed){
+  plotNav.tool('')
   styles[view]=paper()
   $('styleForm').reset();formSet($('styleForm'),styles[v]||{})
   panel(false)
@@ -124,12 +125,14 @@ function payload(){
  if(linked)o.conditionsFrom=linked
  return {ids,o}
 }
-function schedule(ms=220){
+function schedule(ms=220,retain=false){
+ plotNav.before()
  if(playing)return configureLive(ms)
  clearTimeout(timer)
  const r=++revision
- for(const id of ['xlsx','png','pdf','snapshot','vlt'])$(id).disabled=true
- $('plot').removeAttribute('src');$('empty').hidden=false
+ for(const id of ['xlsx','png','svg','pdf','snapshot','vlt'])$(id).disabled=true
+ if(retain)$('plot').classList.add('pending')
+ else{$('plot').removeAttribute('src');$('empty').hidden=false}
  renderChecks([]);text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
  clearMetrics()
  for(const line of $('files').children)line.style.removeProperty('--series')
@@ -143,7 +146,7 @@ function schedule(ms=220){
    if(view==='wave'){
     const d=await api('wave',{...row(),paper:paper(),detail:planDetails})
     if(r!==revision)return
-    image(d.img)
+    plotNav.shown(d.geometry,[d.unit,d.axis]);image(d.img)
     text('resultTitle','电位对照 / V')
     const table=el('table','')
     table.innerHTML='<tr><th>设定</th><th>RHE</th><th>参比</th></tr>'
@@ -164,6 +167,7 @@ function schedule(ms=220){
   text('currentRule','')
     const p=payload()
     if(!p.ids.length){
+     $('viewTools').hidden=true
      text('empty',files.length?'点击左侧文件名查看曲线，勾选多条可叠加':'导入 BIN、TXT、CSV 或 TMP 查看曲线\n也可以监测目录，保存后自动加载新 BIN')
      status('等待数据');return
     }
@@ -173,14 +177,14 @@ function schedule(ms=220){
     display(result)
     text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+(axes.fit?p.ids.length+' 组数据':names.length+' 条曲线'))
 
-    for(const id of ['xlsx','png','pdf','snapshot','vlt'])$(id).disabled=+p.o.limit<100||!!axes.warning
+    for(const id of ['xlsx','png','svg','pdf','snapshot','vlt'])$(id).disabled=+p.o.limit<100||!!axes.warning
     if(axes.warning){status(axes.warning);return}
     status(labels.join('　/　')+'　　'+names.map((n,i)=>(i+1)+' · '+n).join('　'))
    }
-  }catch(e){if(r===revision){text('empty',e.message);text('measureNote',e.message);issue(e)}}
+  }catch(e){if(r===revision){$('plot').removeAttribute('src');$('empty').hidden=false;text('empty',e.message);text('measureNote',e.message);issue(e)}}
  },ms)
 }
-function image(src){$('empty').hidden=true;$('plot').src='data:image/svg+xml;base64,'+src}
+function image(src){$('plot').classList.remove('pending');$('empty').hidden=true;$('plot').src='data:image/svg+xml;base64,'+src}
 function table(rows,info){
  queue=rows;edit=-1;macroOrigin=null;text('enqueue','加入实验序列')
  $('queue').innerHTML='<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>'
@@ -506,7 +510,7 @@ async function init(){
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
  bind('clear',async()=>{await stop();await api('clear');associate(null);$('options').reset();mode('raw');drawFiles([],[],[])})
- for(const k of ['xlsx','png','pdf'])bind(k,async()=>status(await api(k,payload())))
+ for(const k of ['xlsx','png','svg','pdf'])bind(k,async()=>status(await api(k,payload())))
  $('strip').oninput=()=>{associate(null);reflayout();schedule()}
  $('form').oninput=e=>{if(e.target.id!=='basis')view==='wave'?schedule():switchView('wave')}
  $('form').onsubmit=e=>{e.preventDefault();guard(submit)}
