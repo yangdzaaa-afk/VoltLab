@@ -10,6 +10,7 @@
 |---|---|---|
 | 打开程序 | [启动入口](__main__.py) | [界面目录](ui/) · [启动脚本](ui/scripts/main.js) · [样式](ui/styles/) |
 | 选择 BIN 文件 | [导入控制器](desktop/controllers/files.py) | [按通道读取](formats/dataio.py) · [原始记录结构](formats/chi_archive.py) |
+| 分块接收与自动记录 | [选择通道](desktop/controllers/capture.py) · [接收和解码](acquisition/) | [接收、回放与归档的区别](workflow/) · [历史回读](desktop/controllers/history.py) |
 | 监测目录或批量转换 | [监测](desktop/controllers/monitor.py) · [转换](desktop/controllers/conversion.py) | [稳定文件识别](workflow/monitor.py) · [按通道导出](formats/text_export.py) |
 | 设置参比、pH 和温度 | [参比换算](data/reference.py) · [实验条件](experiments/station.py) | [工作流](workflow/pipeline.py) · [电流正负号](analysis/convention.py) |
 | 选择自动寻峰 | [桌面命令分发](desktop/app.py) · [绘图控制器](desktop/controllers/plotting.py) | [测量](analysis/measure.py) · [峰位和基线计算](analysis/peaks/autopeak.py) |

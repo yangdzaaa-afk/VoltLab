@@ -7,6 +7,7 @@
 | 阶段 | 入口 | 责任 |
 |---|---|---|
 | 来源 | [examples](examples.py) | 构造 i-t、SWV 与阻抗接收样例 |
+| 只读接入 | [source](source.py) | 选择来源、核对文件身份，与[记录线程](../workflow/streaming.py)配合处理追加 |
 | 文件分块 | [framing](framing.py) | 检查描述、长度与 CRC32，按设定产生坐标 |
 | 连续读取 | [rx_capture](rx_capture.py) | 一次接受一个完整块，等待跨块数据，保留中断原因 |
 | 样本组装 | [samples](samples.py) | 组合通道、原码、标定值和元数据，只给调用方已经完成的行 |

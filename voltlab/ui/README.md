@@ -10,6 +10,7 @@
 | 方法选择、工作区和小窗口适配 | [方法与状态](scripts/shell/state.js) · [视图](scripts/shell/workspace.js) | [工作台](styles/workspace.css) |
 | 导入、选曲线、刷新波形 | [曲线列表](scripts/shell/library.js) · [刷新与请求参数](scripts/shell/preview.js) | [工作台](styles/workspace.css) |
 | 实验方案与批量处理 | [规划](scripts/workflow/planning.js) · [序列](scripts/workflow/sequence.js) · [批次](scripts/workflow/worklist.js) | [实验与数据处理](styles/workflow/) |
+| 离线分块接收 | [输入与进度](scripts/workflow/stream.js) · [标记和回读](scripts/workflow/live.js) | [来源与通道](styles/workflow/stream.css) |
 | 监测、转换、回放和历史 | [目录监测](scripts/workflow/monitor.js) · [转换](scripts/workflow/conversion.js) · [回放](scripts/workflow/live.js) | [监测](styles/workflow/monitor.css) · [转换](styles/workflow/conversion.css) |
 | 扣基线、选点与裁剪 | [处理步骤](scripts/workflow/editor.js) · [基线](scripts/workflow/baseline.js) · [改点](scripts/workflow/points.js) | [编辑器](styles/workflow/editor.css) · [预览](styles/workflow/baseline.css) · [选点](styles/workflow/points.css) |
 | 缩放、读数、标注和多图对比 | [图形工具](scripts/plots/) · [指标与读数](scripts/plots/inspection.js) | [图形](styles/plots/) |

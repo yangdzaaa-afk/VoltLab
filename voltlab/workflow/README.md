@@ -1,0 +1,24 @@
+# 实验记录与分析流程
+
+[应用源码](../README.md) · [桌面控制器](../desktop/controllers/) · [采集与解码](../acquisition/) · [测试](../../tests/workflow/)
+
+## 不同来源的数据何时进入曲线
+
+| 窗口操作 | 输入与保存 | 代码 |
+|---|---|---|
+| 导入或回放 | 导入时读入全部曲线。回放按时间展示部分采样点，坐标范围可使用全程数据。 | [读取](../formats/dataio.py) · [回放](sessions.py) |
+| 离线分块接收 | 先探查 VLRX 的通道说明，再校验输入块。收到完整点后把所有通道写进同一份历史。显示范围仅取已保存的点。 | [来源](../acquisition/source.py) · [分块解码](../acquisition/rx_capture.py) · [记录线程](streaming.py) |
+| 监测 BIN 目录 | 限于已经写入文件的实验。经过连续检查，再读入曲线，按用户选择保存到历史。 | [监测](monitor.py) · [跨样品可复用的条件](incoming.py) |
+| 批量处理 | 按方案配对数据，检查差异，逐项记录结果或恢复进度。 | [批次](worklist.py) · [汇总导出](../reporting/worklist_report.py) |
+| 文件转换 | 每个输入独立核对，防止覆盖和漏掉通道。 | [转换](conversion.py) · [文本导出](../formats/text_export.py) |
+
+## 数据的保存边界
+
+- [sessions.Recorder](sessions.py) 在同一个 SQLite 事务里保存新增的行、通道说明和分析变更。事务完成后，窗口才会看到更新后的点数和条件。
+- [prefix](prefix.py) 让原始列和溢出提示与当前时间段一致。[pipeline.prepare](pipeline.py) 处理分析条件，供预览、回算和导出共用。
+- 多通道分块接收使用一份 VLT。标记按每路的采样位置保存。恢复时载入全部通道并自动选中当时显示的那一路。
+- VLRX 是独立的离线文件格式。输入停止或接收点数达到计划值，不代表仪器已经停止输出。
+
+## 复核入口
+
+[文件边写边读、截断和校验失败](../../tests/workflow/test_streaming.py) · [界面接口与历史回读](../../tests/desktop/test_capture.py) · [隐藏窗口实测](../../tools/check_desktop.py) · [接收数值核查](../../docs/verification/接收核查.md)

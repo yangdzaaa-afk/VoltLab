@@ -19,6 +19,8 @@ python -X utf8 -m voltlab
 
 依赖已就绪时可直接双击 [start.cmd](start.cmd)。在“实验设计”页选择“试用三组 CV 示例”，点“自动寻峰”查看不同扫速下的峰位和峰高，再选“特征图”比较峰电流与扫速平方根。使用真实样品前先核对参比电极、pH、温度、电流方向和面积。
 
+想试用边读边分析，可打开“工具 → 离线分块接收”，选 SWV 和自动寻峰。三路合成信号会逐块写入历史，点“标记当前时刻”后可以回到该采样位置。操作详见[使用指南](docs/guide.md)。
+
 ## 项目目录
 
 | 入口 | 内容 |
@@ -26,7 +28,8 @@ python -X utf8 -m voltlab
 | [voltlab](voltlab/) | 桌面应用、[用户界面](voltlab/ui/)、[实验编排](voltlab/experiments/)、[离线接收](voltlab/acquisition/) |
 | [voltlab/analysis](voltlab/analysis/) | [测峰与特征图](voltlab/analysis/peaks/)、[阻抗](voltlab/analysis/impedance/)、[定量](voltlab/analysis/quantitation/)、[CV 模拟](voltlab/analysis/simulation/)、腐蚀分析和信号处理 |
 | [voltlab/data](voltlab/data/) | [参比与 RHE](voltlab/data/reference.py)、[单位换算](voltlab/data/units.py)、[表格列与数值导出](voltlab/data/tables.py) |
-| [voltlab/formats](voltlab/formats/) | 数据读写与恢复，配合[实验记录](voltlab/workflow/)和[绘图导出](voltlab/reporting/) |
+| [voltlab/workflow](voltlab/workflow/) | 记录与恢复、目录监测、分块接收、批量工作流 |
+| [voltlab/formats](voltlab/formats/) · [voltlab/reporting](voltlab/reporting/) | 文件读写、图像与工作簿导出 |
 | [tests](tests/) | 按功能分组的回归测试 |
 | [tools](tools/) | Windows 构建、完整检查、原厂文件与算法对照 |
 | [docs](docs/) | 操作说明、项目结构、算法证据与已知限制 |
