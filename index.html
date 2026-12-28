@@ -29,9 +29,10 @@
 <div class="foot"><button id="enqueue" class="primary">加入实验序列</button><button type="button" id="series">批量设置</button></div></form>
 </aside>
 <div id="middle">
-<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
+<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="editSignal">数据处理</button><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button></div>
 <div id="figure">
-<div id="windowBar" hidden>
+<div id="recipeBar" hidden><span id="sequenceName"></span><button id="bypass">对照原始信号</button><button id="undoStep" title="Ctrl + Z">撤销</button><button id="redoStep" title="Ctrl + Y">重做</button></div>
+<div id="windowBar"  hidden>
 <label id="anchorStart">区间<input form="options" name="fromX" id="fromX" aria-label="区间下限" placeholder="起点"></label>
 <span>—</span>
 <label><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点"></label>
@@ -62,6 +63,21 @@
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
 <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
+<section id="transformOptions" hidden>
+<label>运算<select name="transform" id="transform">
+<option value="derivative">求导</option><option value="integral">积分</option>
+<option value="semiintegral">半积分</option><option value="semiderivative">半微分</option>
+<option value="fft">傅里叶频谱</option><option value="math">数学运算</option></select></label>
+<div id="derivParams" class="pair"><label>阶数<select name="derivOrder"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>窗口点数<input name="derivWidth" value="9"></label></div>
+<label id="orientWrap">步长方向<select name="orientation"><option value="path">按采集方向 · 原厂</option><option value="signed">按横坐标正负</option></select></label>
+<div id="fftParams" hidden><label>频谱横轴<select name="spectrumAxis"><option value="frequency">频率 / Hz</option><option value="native">原始横坐标的倒数单位</option><option value="index">频率序号</option></select></label>
+<label>分量<select name="component"><option value="abs">模</option><option value="real">实部</option><option value="imag">虚部</option></select></label></div>
+<div id="mathParams" hidden><div class="pair"><label>数据列<select name="mathAxis"><option value="y">Y</option><option value="x">X</option></select></label>
+<label>操作<select id="mathOp" name="mathOp"><option value="multiply">乘</option><option value="divide">除</option><option value="add">加</option><option value="subtract">减</option>
+<option value="abs">绝对值</option><option value="square">平方</option><option value="sqrt">开方</option><option value="reciprocal">倒数</option><option value="ln">ln</option><option value="log10">log₁₀</option><option value="exp">指数</option></select></label></div>
+<label id="mathValueWrap">常数<input name="mathValue" value="1"></label></div>
+<p id="transformHelp"></p></section>
 <section id="autoOptions" hidden>
 <label>峰形<select name="peakShape"><option value="method">按方法选择</option><option value="diffusion">扩散峰 · 峰前切线</option><option value="gaussian">高斯峰 · 两侧连线</option><option value="sigmoid">S 形波 · 双切线</option></select></label>
 <div class="pair"><label>搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal"></label>
@@ -92,4 +108,4 @@
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="studio.js"></script></html>

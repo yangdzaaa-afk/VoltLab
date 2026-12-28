@@ -15,7 +15,13 @@ def split_cycles(x):
 
 
 def number(options,key,default=0):
-    value = float(options.get(key) or default)
+    value=options.get(key)
+    if value is None or (isinstance(value,str) and not value.strip()):
+        value=default
+    try:
+        value=float(value)
+    except (TypeError,ValueError,OverflowError):
+        raise ValueError('请填写有效数字') from None
     if not np.isfinite(value):
         raise ValueError('参数需为有限数值')
     return value

@@ -25,6 +25,9 @@ function display([img,notes,names,last,labels,geometry]){
  axes=geometry
  clearMetrics()
  const measuring=$('mode').value==='window'
+ if($('mode').value==='transform'){
+  text('plotName',$('transform').selectedOptions[0].textContent)
+ }
  const scan=activeKind==='E'
  $('figure').classList.toggle('canPick',measuring&&!geometry.fit)
  if(measuring){
@@ -56,7 +59,7 @@ function display([img,notes,names,last,labels,geometry]){
    const entry=(key,value)=>{const r=el('div','');r.append(el('small',key),el('strong',value));article.append(r)}
    if(pair[1]==='最小'&&pair[2].includes(' / 最大 ')){
     const [lo,hi]=pair[2].split(' / 最大 ')
-    entry('最小',lo+' '+hi.split(' ').at(-1));entry('最大',hi)
+    entry('最小',lo+' '+hi.split(' ').slice(1).join(' '));entry('最大',hi)
    }else entry(pair[1],pair[2])
   }
   $('notes').append(article)
@@ -69,13 +72,13 @@ function display([img,notes,names,last,labels,geometry]){
  }
  $('readout').append(el('span','首条曲线末点'))
  last[0].forEach((v,i)=>{
-  const unit=labels[i].match(/\(([^()]*)\)$/)?.[1]||''
+  const unit=labels[i].match(/\(([^()]*)\)$/)?.[1]||labels[i].split(' / ')[1]||''
   $('readout').append(el('b',fmt(v)+' '+unit))
  })
 }
 function freeze(on){
  playing=on
- for(const id of ['strip','windowBar','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
+ for(const id of ['strip','windowBar','recipeBar','editSignal','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
  for(const id of ['png','pdf','xlsx','snapshot'])$(id).disabled=on
  $('limit').disabled=on;$('finish').hidden=!on
  $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
@@ -154,7 +157,7 @@ async function historyList(){
    $('options').reset();formSet($('options'),o);formSet($('styleForm'),o.paper)
    for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
    $('area').value=o.area??''
-   reflayout();mode(o.mode);drawFiles(all,ids,[],true)
+   assignRecipe(ids,o.recipe);reflayout();mode(o.mode);drawFiles(all,ids,[],true)
    panel(false)
    text('live',state==='complete'?'已恢复 · '+stamp:'历史回放 · 不完整记录')
   })

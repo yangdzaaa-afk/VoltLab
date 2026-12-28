@@ -21,6 +21,7 @@ sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
 from measure import measure,automatic
+from processing import derive,transform,NAMES
 
 ROOT=Path(__file__).resolve().parent
 lock=threading.Lock()
@@ -45,7 +46,15 @@ def book(result,items,o):
     summary=wb.create_sheet('分析记录')
     summary.append(['参数',json.dumps(o,ensure_ascii=False)])
     for msg in notes:
-        summary.append([msg])
+        summary.append(["'"+str(msg) if str(msg).startswith(('=','+','-','@')) else msg])
+    if o.get('recipe'):
+        steps=wb.create_sheet('处理步骤')
+        steps.column_dimensions['B'].width=24
+        steps.column_dimensions['C'].width=85
+        steps.append(['顺序','操作','参数 · 原始单位'])
+        for i,p in enumerate(o['recipe'],1):
+            steps.append([i,NAMES[p['op']],json.dumps(p,ensure_ascii=False)])
+
     if getattr(rows,'metrics',None):
         sheet=wb.create_sheet('自动寻峰' if hasattr(rows,'peaks') else '区间测量')
         sheet.freeze_panes='B2'
@@ -90,6 +99,10 @@ def prepare(items,o,preview=False):
         raise ValueError('请选择曲线')
     if items[0][1][0] in ('E','V','ZE') and 'basis' in o:
         o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
+    if o.get('recipe'):
+        items=derive(items,o)
+    if o.get('mode')=='transform':
+        return transform(items,o)
     if o.get('mode')=='autopeak':
         return automatic(items,o)
     if o.get('mode')=='window':
@@ -210,6 +223,14 @@ class Api:
                 except (ValueError,ArithmeticError) as e:
                     info['waiting']=str(e)
             return info
+        if cmd=='checkRecipe':
+            items=[self._items[i] for i in p['ids']]
+            o=dict(p['o'],mode='raw',r='',cycle='',scan=p['o'].get('scan',''))
+            if not items:
+                raise ValueError('请先选择原始信号')
+            if items[0][1][0] in ('E','V','ZE'):
+                o['shift']=str(reference(o['ref'])) if o.get('basis')=='raw' else '0'
+            return len(derive(items,o))
         if cmd=='catalog':
             return [GROUPS,METHODS,FIELDS,CODES,OPTIONS,LABELS]
         if cmd=='rebase':

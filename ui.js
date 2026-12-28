@@ -116,10 +116,12 @@ function payload(){
  const o={...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}
  if(k!=='E'){o.r='';o.cycle='';o.scan=''}
  if(o.mode==='autopeak'){o.cycle='';o.scan='';o.r=''}
+ if(o.mode==='transform'){o.cycle='';o.r=''}
  if(o.mode==='window'){
   o.cycle=''
   if(k!=='E')o.relationship='curve'
  }
+ if(activeSteps().length)o.recipe=activeSteps()
  if(linked)o.conditionsFrom=linked
  return {ids,o}
 }
@@ -259,6 +261,7 @@ function updateSelection(){
  $('same').disabled=!kind
  $('clear').disabled=!files.length
  $('find').hidden=!files.length
+ syncRecipe(ids)
  const current=$('mode').value
  activeKind=kind
  const techniques=ids.map(i=>files[i][4]).filter(Boolean)
@@ -267,6 +270,7 @@ function updateSelection(){
  if((kind==='E'&&!techniques.includes('SSF'))||kind==='t')allowed.push('autopeak')
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
+ if(kind&&kind!=='Z')allowed.push('transform')
  if(['E','t','V','C','Q','ZT'].includes(kind))allowed.push('window')
  mode(allowed.includes(current)?current:'raw',allowed)
  const options=$('options').elements
@@ -274,7 +278,7 @@ function updateSelection(){
  const automatic=$('mode').value==='autopeak'
  $('autoOptions').hidden=!automatic||kind!=='E'
  $('timeOptions').hidden=!automatic||kind!=='t'
- options.r.parentElement.parentElement.hidden=kind!=='E'||automatic
+ options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||current==='transform'
  const measuring=$('mode').value==='window'
  $('peakOptions').hidden=!measuring||kind!=='E'
  $('windowBar').hidden=!measuring
@@ -285,7 +289,7 @@ function updateSelection(){
  if($('relationship').parentElement.hidden)$('relationship').value='curve'
  options.cycle.parentElement.hidden=!cycle||measuring||automatic
  if(!cycle)options.cycle.value=''
- options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||$('mode').value!=='raw'
+ options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||!['raw','transform'].includes($('mode').value)
  if(options.scan.parentElement.hidden)options.scan.value=''
  $('options').hidden=!kind
  $('export').hidden=!kind
@@ -360,9 +364,10 @@ async function tick(){
 }
 function mode(v,allowed=null){
  $('mode').value=v
+ configureTransform()
  for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位',transform:'数据变换'})){
   if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)
@@ -434,7 +439,7 @@ async function init(){
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
  $('basis').onchange=changeScale
  bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
- setupStudio();mode('raw');method('cv');table([],[]);switchView('wave')
+ setupEditor();setupStudio();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }
 window.addEventListener('pywebviewready',()=>guard(init))
