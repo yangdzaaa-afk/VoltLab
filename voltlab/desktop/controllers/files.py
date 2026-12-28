@@ -6,13 +6,29 @@ from pathlib import Path
 from voltlab.analysis.simulation.chemistry import preset
 from voltlab.analysis.simulation.model import simulate
 from voltlab.analysis.simulation.results import trace
+from voltlab.data.conditions import comparison
 from voltlab.desktop import dialogs
 from voltlab.formats import cal_file, cv_file, imp_file
 from voltlab.formats.dataio import bundle
 
 
-def metadata(api, _cmd, p):
-    return [getattr(api._items[i][0], "metadata", None) or {} for i in p]
+def metadata(api, cmd, p):
+    legacy = isinstance(p, list) and cmd == "metadata"
+    ids = p if legacy else p["ids"]
+    if (
+        not isinstance(ids, list)
+        or not all(type(i) is int and 0 <= i < len(api._items) for i in ids)
+        or (not legacy and len(ids) != len(set(ids)))
+    ):
+        raise ValueError("数据列表已变化，请重新选择通道")
+    if legacy:
+        return [getattr(api._items[i][0], "metadata", None) or {} for i in ids]
+    report = comparison([api._items[i] for i in ids])
+    if cmd == "metadata":
+        return report
+    from voltlab.reporting.sheets.conditions import export
+
+    return dialogs.save_as("VoltLab-采集条件对照.xlsx", export(report))
 
 
 def example_files():
@@ -104,6 +120,7 @@ def open_quantitation(_api, _cmd, _p):
 
 COMMANDS = {
     "metadata": metadata,
+    "conditionsExcel": metadata,
     "examples": examples,
     "receiveTest": receive_test,
     "preferences": preferences,

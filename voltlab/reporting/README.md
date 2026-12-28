@@ -12,6 +12,7 @@
 | 把图像、光标坐标和分析指标交给窗口 | [preview.py](preview.py) |
 | 拖动基线或采样点时重画预览 | [baseline_preview.py](baseline_preview.py) · [point_preview.py](point_preview.py) |
 | 对齐异类图形和分面 | [panels.py](panels.py) |
+| 对照多份采集条件 | [比较规则](../data/conditions.py) · [工作簿](sheets/conditions.py) |
 | 导出单次分析或一批实验 | [workbook.py](workbook.py) · [worklist_report.py](worklist_report.py) |
 
 ## 专项工作表

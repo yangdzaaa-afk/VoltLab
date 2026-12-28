@@ -37,6 +37,16 @@ def exercise(window, inbox):
     )
     until(six_peaks, "自动寻峰")
     peaks = evaluate("JSON.stringify(axes.metrics)")
+    click("#compareConditions")
+    until("$('conditionsTable')?.textContent.includes('扫速')", "采集条件对照")
+    click("#conditionReview [data-mode='changed']")
+    speed = "Array.from($('conditionsTable').querySelectorAll('tbody tr')).find(n=>n.cells[0].textContent.includes('扫速'))"
+    if evaluate(f"Array.from({speed}.cells).slice(1).map(c=>c.textContent).join()") != "20,50,100":
+        raise RuntimeError("三组模拟扫速的条件值不符")
+    click("#conditionsTable thead th:last-child button")
+    until(f"{speed}?.cells[1].textContent==='100'", "更换对照列")
+    evaluate("$('box').close(); true")
+    until(six_peaks + " && checked().join()==='0,1,2'", "返回原曲线")
     click("#paperTab")
     click("#noteManager")
     click("#noteDirect")

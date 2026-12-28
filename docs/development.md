@@ -59,6 +59,7 @@ flowchart TD
 |---|---|---|
 | 实验设计、换算、宏导入、检查连接 | [planning](../voltlab/desktop/controllers/planning.py) | [实验方案](../voltlab/experiments/) |
 | 导入文件、演示 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
+| 并排对照采集条件 | [files](../voltlab/desktop/controllers/files.py) | [字段与缺失值](../voltlab/data/conditions.py) · [工作簿](../voltlab/reporting/sheets/conditions.py) · [回读测试](../tests/desktop/test_conditions.py) |
 | 离线分块接收、通道选择 | [capture](../voltlab/desktop/controllers/capture.py) | [接收线程](../voltlab/workflow/streaming.py) · [文件读取](../voltlab/acquisition/source.py) · [记录与恢复](../voltlab/workflow/) |
 | 监测目录和自动存档 | [monitor](../voltlab/desktop/controllers/monitor.py) | [文件监测与历史](../voltlab/workflow/monitor.py) · [文件状态核对](../voltlab/formats/snapshot.py) |
 | 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |

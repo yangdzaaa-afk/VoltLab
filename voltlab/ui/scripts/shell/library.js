@@ -96,6 +96,7 @@ function updateSelection() {
   $('single').disabled = ids.length < 2
   $('same').disabled = !kind
   $('clear').disabled = !files.length
+  $('compareConditions').hidden = !files.length
   $('find').hidden = !files.length
   syncRecipe(ids)
   const current = $('mode').value
@@ -204,6 +205,7 @@ function drawFiles(list, ids, errors, restore = false) {
 }
 function setupLibrary() {
   bind('gridOpen', openGrid)
+  bind('compareConditions', showConditions)
   bind('panelsOpen', panelView.open)
   bind('connect', conditions)
   bind('bring', () => $('open').click())
