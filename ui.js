@@ -466,7 +466,8 @@ function receiveTests(){
   btn('完整接收 · 1,000 点',()=>importFiles(false,null,'whole')),
   btn('中途断开 · 750 点',()=>importFiles(false,null,'truncated')),
   btn('SWV · 正向、反向与差值',()=>importFiles(false,null,'swv')),
-  el('p','SWV 样例把 240 个点分成小块，每块 13 字节。可在数据表中查看原码，回放后可从历史记录恢复。'),
+  btn('IMP · 51 个频率',()=>importFiles(false,null,'imp')),
+  el('p','SWV 的 240 个点按 13 字节分块。IMP 用 12 Ω 串联 180 Ω 与 80 µF 的并联电路，可在等效电路中验证。'),
   btn('打开接收记录…',()=>importFiles()),
   el('p','VLRX 是带条件说明的离线测试文件。这里不会打开串口或发送仪器命令。')
  ])

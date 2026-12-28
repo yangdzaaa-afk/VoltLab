@@ -14,6 +14,7 @@ import zlib
 import numpy as np
 
 from adc import Channel,Receiver,single,sweep,timed
+from fft_adc import Window,EIS_METHODS,SPECTRAL_FIELDS
 from charge_adc import Charge,SweepStep
 from potential_adc import Potential, MODES as POTENTIAL_METHODS
 from pulse_adc import Pulse, WIDTH as PULSE_METHODS
@@ -57,6 +58,21 @@ def _frame(stream,max_size):
 def coordinates(spec,axis):
     if type(axis) is not dict:
         raise ValueError('接收记录缺少坐标描述')
+    if isinstance(spec,Window):
+        if spec.method=='IMP':
+            if axis:
+                raise ValueError('IMP 从每一对采样窗读取设定频率')
+            return (spec.settings[j if len(spec.settings)>1 else 0][0] for j in range(spec.length))
+        column='time' if spec.method=='IMPT' else 'potential'
+        values=axis.get(column)
+        if set(axis)!={column} or type(values) is not list or len(values)!=spec.length:
+            raise ValueError('请逐窗指定时间或电位')
+        lo,hi=(0.,1.e10) if column=='time' else (-100.,100.)
+        if any(type(v) not in (int,float) or not lo<=v<=hi for v in values):
+            raise ValueError('阻抗坐标列有异常数值')
+        if column=='time' and any(v<u for u,v in zip(values,values[1:])):
+            raise ValueError('阻抗时间坐标不能倒退')
+        return iter(values)
     if spec.method in ('CV','LSV'):
         if set(axis)!={'start','low','high','up'}:
             raise ValueError('请指定扫描起点、上下限和方向')
@@ -107,10 +123,37 @@ def _descriptor(stream):
         cls=Pulse if key in PULSE_METHODS else Potential if key in POTENTIAL_METHODS else Channel
         if key in ('CC','SSF'):
             cls=Charge if key=='CC' else SweepStep
+        if key in EIS_METHODS:
+            cls=Window
         spec=cls(**channel)
         return spec,d['axis'],d['origin']
     except (AttributeError,TypeError,EOFError,OverflowError,RecursionError,UnicodeError,json.JSONDecodeError):
         raise ValueError('无法读取离线接收记录的描述') from None
+
+
+def fft_traces(a,spec,info,source,title,name_type):
+    info.update({'每点读取次数':spec.n*2,'每路窗长':spec.n,'坐标来源':'随窗给定',
+                 '第二通道满标度 / V':spec.second_scale,'第二通道零点 / V':spec.second_zero,
+                 '第二通道增益':spec.second_gain,'接收范围':'已接受的三字节双路 FFT 窗，不含重测和量程判定'})
+    values=[]
+    def push(label,data):
+        name=name_type(title+(' · '+label if label else ''))
+        name.technique=spec.method
+        name.scan=None
+        name.source=source
+        name.metadata=dict(info)
+        if label:
+            name.metadata['通道']=label
+        values.append((name,data))
+    x,re,im=a[:3]
+    if spec.method=='IMP':
+        source.pop('频率 / Hz',None)
+        push('',('Z',re,-im,x))
+    else:
+        kind='ZE' if spec.method=='IMPE' else 'ZT'
+        for label,y in (('|Z|',source['幅值 / Ω']),('Re',re),('Im',im)):
+            push(label,(kind,x,y,None))
+    return values
 
 
 def read(stream,title,name_type):
@@ -118,37 +161,44 @@ def read(stream,title,name_type):
     xs=coordinates(spec,axis)
     rec=Receiver(spec)
     h=hashlib.sha256()
-    potential=isinstance(spec,Potential)
-    multi=potential or isinstance(spec,(Pulse,Charge,SweepStep))
-    with_q=spec.charge if multi else spec.method in ('CV','LSV','CA','i-t')
-    labels=spec.labels if multi else ('',)
-    has_code=spec.mode==14 or spec.method=='BE' or (potential and bool(spec.codes))
-    has_overflow=spec.overflow_at is not None and spec.method not in ('OCPT','ACV','SHACV','BE')
-    has_current=spec.current if potential else spec.method!='OCPT'
-    cols=['ADC 计数','校准后 / V']
-    if potential:
-        cols=[f'ADC 计数 {j+1}' for j in range(len(spec.channel))]
-        cols+=[f'换算电压 {j+1} / V' for j in range(len(spec.channel))]
-        cols+=spec.extras
-    elif isinstance(spec,(Charge,SweepStep)):
-        n=2 if isinstance(spec,SweepStep) and spec.dual else 1
-        cols=[f'ADC 计数 {j+1}' for j in range(n)]
-        cols+=[f'换算电压 {j+1} / V' for j in range(n)]
-        cols+=spec.extras
-    elif multi:
-        probe=spec.sample(bytes(spec.size),1,0.)
-        cols=[f'ADC 计数 {j+1}' for j in range(len(probe.counts))]
-        cols+=[f'换算电压 {j+1} / V' for j in range(len(probe.volts))]
-        cols+=['状态字节' if spec.method=='HMV' else f'辅助电压 {j+1} / V' for j in range(len(probe.auxiliary))]
-    if has_current:
-        cols.append('灵敏度 / (A V⁻¹)')
-    if has_overflow:
-        cols.append('溢出标志')
-    if has_code:
-        cols.append('量程码')
-    if with_q:
-        cols.append('接收累积电量 / C')
-    nbase=len(labels)+1
+    fft=isinstance(spec,Window)
+    if fft:
+        cols=list(SPECTRAL_FIELDS)
+        nbase=3
+        multi=True
+        has_current=has_overflow=has_code=with_q=False
+    else:
+        potential=isinstance(spec,Potential)
+        multi=potential or isinstance(spec,(Pulse,Charge,SweepStep))
+        with_q=spec.charge if multi else spec.method in ('CV','LSV','CA','i-t')
+        labels=spec.labels if multi else ('',)
+        has_code=spec.mode==14 or spec.method=='BE' or (potential and bool(spec.codes))
+        has_overflow=spec.overflow_at is not None and spec.method not in ('OCPT','ACV','SHACV','BE')
+        has_current=spec.current if potential else spec.method!='OCPT'
+        cols=['ADC 计数','校准后 / V']
+        if potential:
+            cols=[f'ADC 计数 {j+1}' for j in range(len(spec.channel))]
+            cols+=[f'换算电压 {j+1} / V' for j in range(len(spec.channel))]
+            cols+=spec.extras
+        elif isinstance(spec,(Charge,SweepStep)):
+            n=2 if isinstance(spec,SweepStep) and spec.dual else 1
+            cols=[f'ADC 计数 {j+1}' for j in range(n)]
+            cols+=[f'换算电压 {j+1} / V' for j in range(n)]
+            cols+=spec.extras
+        elif multi:
+            probe=spec.sample(bytes(spec.size),1,0.)
+            cols=[f'ADC 计数 {j+1}' for j in range(len(probe.counts))]
+            cols+=[f'换算电压 {j+1} / V' for j in range(len(probe.volts))]
+            cols+=['状态字节' if spec.method=='HMV' else f'辅助电压 {j+1} / V' for j in range(len(probe.auxiliary))]
+        if has_current:
+            cols.append('灵敏度 / (A V⁻¹)')
+        if has_overflow:
+            cols.append('溢出标志')
+        if has_code:
+            cols.append('量程码')
+        if with_q:
+            cols.append('接收累积电量 / C')
+        nbase=len(labels)+1
     # Split the exact original bytes into integers of <= 5 bytes. Each
     # has an exact roundtrip through numeric tables and VLT floating columns.
     groups=[(j,min(j+5,spec.size)) for j in range(0,spec.size,5)] if spec.size<=80 else []
@@ -212,17 +262,21 @@ def read(stream,title,name_type):
     origin_text='合成自检' if origin=='synthetic' else '外部字节 · 未验证'
     title=f'{title} · {origin_text}'+(' · 片段' if state=='异常截断' else '')
     source=dict(zip(cols,a[nbase:],strict=True))
-    scan=spec.rate*1000 if not multi and spec.rate else None
     info={'格式':'VoltLab 接收记录 VLRX/1','来源':origin_text,'方法':spec.method,'接收状态':state,
           '设备结束':'没有设备确认','采样模式':spec.mode,'有效点数':rec.count,'计划点数':spec.length,
           '输入块数':blocks,'换算字节数':rec.offset,'每点字节数':spec.size,
-          '每点读取次数':len(spec.widths) if multi else spec.reads,'累积除数':spec.divider,'ADC 满标度 / V':spec.full_scale,
-          'ADC 零点 / V':spec.adc_zero,'ADC 增益':spec.adc_gain,'采样间隔 / s':spec.interval,
+          'ADC 满标度 / V':spec.full_scale,
+          'ADC 零点 / V':spec.adc_zero,'ADC 增益':spec.adc_gain,
           '坐标来源':'按给定实验参数推算','完整输入块 SHA-256':h.hexdigest()}
     if not groups:
         info['原始字节']='每点超过 80 字节，原始内容请保留 VLRX 文件'
     if issue or status!='payload':
         info['恢复提示']=issue or rec.detail
+    if fft:
+        return fft_traces(a,spec,info,source,title,name_type)
+    scan=spec.rate*1000 if not multi and spec.rate else None
+    info.update({'每点读取次数':len(spec.widths) if multi else spec.reads,'累积除数':spec.divider,
+                 '采样间隔 / s':spec.interval})
     if spec.positive:
         info['电流方向']='氧化为正' if spec.positive=='anodic' else '还原为正'
     if has_overflow:
@@ -328,3 +382,26 @@ def pulse_demo():
     data=values.tobytes()
     return (header(spec,{'segments':[[-.38,.004,spec.length]]},'synthetic')
             +b''.join(pack(data[i:i+13]) for i in range(0,len(data),13)))
+
+def impedance_demo():
+    """A known synthetic series R and parallel RC, using full 2048-point windows."""
+    n=2048
+    freq=np.geomspace(50000.,.5,51)
+    center=119
+    div=180
+    sens=1.e-4
+    amp=50
+    settings=[(float(f),center/(n*float(f)),div,sens,amp) for f in freq]
+    spec=Window('IMP','fft24',len(freq),n,2.5,0.,1.,2.5,0.,1.,settings)
+    cycle=np.exp(1j*2*np.pi*center*np.arange(n)/n)
+    def raw(v):
+        adc=np.rint((1+v/2.5)*32768*div).astype('<u4')
+        return adc.view(np.uint8).reshape(-1,4)[:,:3].tobytes()
+    payload=bytearray()
+    for f in freq:
+        z=12.+180./(1+2j*np.pi*f*180.*.00008)
+        u=.002*cycle
+        payload.extend(raw(-(u/z).real/sens))
+        payload.extend(raw(u.real*amp))
+    return (header(spec,{},'synthetic')
+            +b''.join(pack(payload[k:k+5017]) for k in range(0,len(payload),5017)))
