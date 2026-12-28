@@ -83,6 +83,7 @@ def clear(api, _cmd, _p):
     api._cv.stop()
     api._watch = None
     api._chart = None
+    api._editor = None
     api._examples = None
     api._items.clear()
     return

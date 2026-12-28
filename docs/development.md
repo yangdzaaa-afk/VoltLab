@@ -15,6 +15,7 @@
 | 读写 BIN、TXT、临时文件、模型和定量文件 | [formats](../voltlab/formats/) | [tests/formats](../tests/formats/) |
 | 更改算法、峰形、阻抗模型、定量、CV 机理 | [analysis](../voltlab/analysis/) | [tests/analysis](../tests/analysis/) |
 | 实验记录、逐点回放、序列和恢复 | [workflow](../voltlab/workflow/) | [tests/workflow](../tests/workflow/) |
+| 修改图上选点与裁剪 | [交互](../voltlab/ui/scripts/workflow/points.js)、[预览](../voltlab/reporting/point_preview.py)、[数值](../voltlab/analysis/points.py) | [界面接口与存档](../tests/desktop/test_point_editor.py)、[计算边界](../tests/analysis/test_points.py) |
 | 图轴、分面、样式、表格和批次报告 | [reporting](../voltlab/reporting/) | [tests/reporting](../tests/reporting/) |
 | 桌面入口、交互、资源打包 | [desktop](../voltlab/desktop/)、[ui](../voltlab/ui/) | [tests/desktop](../tests/desktop/) |
 

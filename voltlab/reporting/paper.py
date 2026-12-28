@@ -100,6 +100,22 @@ def scale_current(result, settings):
     return ((labels[0], ylabel), [(n, x, y * factor, f) for n, x, y, f in rows], adjusted)
 
 
+def display_gain(kind, cfg):
+    return {
+        "auto": 1.0,
+        "A": 1.0,
+        "mA": 1.0e3,
+        "µA": 1.0e6,
+        "nA": 1.0e9,
+        "pA": 1.0e12,
+        "C": 1.0,
+        "mC": 1.0e3,
+        "µC": 1.0e6,
+        "nC": 1.0e9,
+        "pC": 1.0e12,
+    }[cfg["chargeUnit"] if kind == "C" else cfg["unit"]]
+
+
 def nice_step(lo, hi):
     """Choose a power-of-ten multiple with about five major intervals."""
     target = (hi - lo) / 5
@@ -212,7 +228,16 @@ def set_ticks(axis, step):
 
 
 def chart(
-    result, ext, settings=None, bounds=None, geometry=None, *, pages=None, caption=None, panel=None
+    result,
+    ext,
+    settings=None,
+    bounds=None,
+    geometry=None,
+    *,
+    pages=None,
+    caption=None,
+    panel=None,
+    editing=False,
 ):
     labels, rows, _ = result
     cfg = range_config(labels, settings, geometry)
@@ -229,6 +254,11 @@ def chart(
         scale = 1.0
         if panel is None:
             fig = Figure()
+            if editing:
+                # The draggable preview shares the paper renderer, with extra horizontal room
+                # in the editor. Leave the preset and all saved image dimensions unchanged.
+                fig.set_size_inches(319 / 25.4, 186 / 25.4)
+                fig.subplots_adjust(left=0.145, right=0.952, top=0.946, bottom=0.16)
             if getattr(rows, "title", "") or caption or cfg.get("chartTitle"):
                 fig.subplots_adjust(top=min(fig.subplotpars.top, 0.89))
             ax = fig.subplots()

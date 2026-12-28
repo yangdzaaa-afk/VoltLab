@@ -5,6 +5,7 @@ import numpy as np
 from voltlab.analysis import baselines, signals
 from voltlab.analysis.core import number, process
 from voltlab.analysis.measure import branches
+from voltlab.analysis.points import keep_slice
 from voltlab.formats.dataio import TraceName
 from voltlab.reporting.paper import scale_current
 
@@ -151,14 +152,20 @@ def signal_step(name, data, p, o):
     if op == "snip":
         a = integer(p, "start", 0, 0, 10**8)
         b = integer(p, "end", 0, 0, 10**8)
-        if a + b >= len(x) - 1:
-            raise ValueError("去除首尾后需要保留至少两个点")
-        s = slice(a, len(x) - b)
+        s = keep_slice(len(x), a, b, compatible=p.get("rule") == "chi")
         return k, x[s], y[s], None if f is None else f[s]
     if k == "Z":
         raise ValueError("该操作不适用于复阻抗，请使用原始频率和实虚部")
     if op == "replace":
         i = integer(p, "index", 1, 1, len(x)) - 1
+        if "before" in p:
+            if (
+                p.get("kind") != k
+                or x[i] != required(p, "x")
+                or y[i] != required(p, "before")
+                or (p.get("trace") and p["trace"] != str(name))
+            ):
+                raise ValueError("所选点与修改前的信号不一致，不能套用这次修改")
         new = y.copy().astype(float)
         new[i] = required(p, "value")
         return k, x, new, f

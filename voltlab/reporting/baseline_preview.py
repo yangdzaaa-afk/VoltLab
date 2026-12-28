@@ -6,7 +6,7 @@ import numpy as np
 
 from voltlab.analysis.core import number
 from voltlab.analysis.processing import compute_baseline, derive, integer, slices
-from voltlab.reporting.paper import chart, scale_current
+from voltlab.reporting.paper import chart, display_gain, scale_current
 
 
 class BaselineRows(list):
@@ -69,24 +69,12 @@ def preview(items, options, request):
         raise ValueError("未知预览图型")
     cfg = dict(unit="auto", chargeUnit="auto", legend="off")
     labels, data, _ = scale_current(((xlabel, ylabel), lines, []), cfg)
-    gain = {
-        "auto": 1.0,
-        "A": 1.0,
-        "mA": 1.0e3,
-        "µA": 1.0e6,
-        "nA": 1.0e9,
-        "pA": 1.0e12,
-        "C": 1.0,
-        "mC": 1.0e3,
-        "µC": 1.0e6,
-        "nC": 1.0e9,
-        "pC": 1.0e12,
-    }[cfg["chargeUnit"] if kind == "C" else cfg["unit"]]
+    gain = display_gain(kind, cfg)
     rows = BaselineRows(data)
     rows.baseline = result
     rows.operation = step["op"]
     geometry = {}
-    image = chart((labels, rows, []), "svg", cfg, geometry=geometry)
+    image = chart((labels, rows, []), "svg", cfg, geometry=geometry, editing=True)
     used = int(result.included.sum()) if result is not None else 0
     return dict(
         svg=base64.b64encode(image).decode(),

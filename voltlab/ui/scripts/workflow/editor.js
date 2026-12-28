@@ -74,6 +74,21 @@ function renderRecipe() {
 }
 function operationSummary(p) {
   const { op, ...args } = p
+  if (op === 'replace' && 'before' in p)
+    return (
+      '第 ' +
+      p.segment +
+      ' 段 · 第 ' +
+      p.index +
+      ' 点　' +
+      Number(p.before).toPrecision(5) +
+      ' → ' +
+      Number(p.value).toPrecision(5) +
+      ' ' +
+      p.unit +
+      (p.note ? ' · ' + p.note : '')
+    )
+  if (op === 'snip') return '去除首端 ' + (p.start || 0) + ' 点、末端 ' + (p.end || 0) + ' 点'
   if (['line', 'drawLine', 'baseline'].includes(op)) {
     const mode = {
       orthogonal: '正交最小二乘',
@@ -123,6 +138,7 @@ function signalEditor(initial = 'smooth') {
   const apply = btn('应用到曲线', async () => {
     const change = getStep()
     preview.stamp(change)
+    points.stamp(change)
     const steps = [...recipe.steps, change]
     const req = payload()
     req.o.recipe = steps
@@ -133,6 +149,7 @@ function signalEditor(initial = 'smooth') {
   apply.className = 'primary'
   bench.append(el('h2', '添加处理'), menu, args, desc, apply)
   const preview = baselineBench(panel, journal, menu, args, apply, getStep)
+  const points = pointBench(panel, journal, menu, args, apply)
   function input(name, label, value, options) {
     const node = options ? select(options) : el('input', '')
     node.name = name
@@ -159,8 +176,8 @@ function signalEditor(initial = 'smooth') {
       interpolate: '在原始首尾点间加密。插值不会产生新的测量信息。',
       resample: '在每段首尾之间进行线性插值，不向外延伸。',
       segment: '按采集顺序编号，换向点属于下一段。',
-      snip: '输入从两端去除的点数，原文件不变。',
-      replace: '请只选择一条曲线。按当前处理结果的序号和原始单位录入，修改记录随结果导出。',
+      snip: '在图中点选要保留的首点或末点，或直接输入去除点数。多条曲线按相同点数裁剪。',
+      replace: '上下拖动采样点，或按右图单位输入新值。修改随步骤保存，原始数据不变。',
       offset: '按原始纵轴单位加上常量，先于面积归一化。',
       multiply: '所有选中曲线乘相同倍数，保持原始单位。',
       reverse: '切换正负电流约定，不更改原文件。',
@@ -221,10 +238,16 @@ function signalEditor(initial = 'smooth') {
     if (op === 'snip') {
       input('start', '首端点数', 0)
       input('end', '末端点数', 0)
+      input('rule', '允许范围', 'chi', [
+        ['chi', '按 CHI 限制'],
+        ['custom', '至少留两点'],
+      ])
     }
     if (['replace', 'offset', 'multiply'].includes(op))
       input('value', op === 'multiply' ? '倍率' : '数值 / ' + unit, op === 'multiply' ? 1 : '')
+    if (op === 'replace') input('note', '修改说明（选填）', '')
     preview.update()
+    points.update()
   }
   menu.onchange()
   journal.append(el('h2', '处理顺序'))

@@ -77,11 +77,29 @@ def check_recipe(api, cmd, p):
         raise ValueError("请先选择原始信号")
     if items[0][1][0] in ("E", "V", "ZE"):
         o["shift"] = str(reference(o["ref"])) if o.get("basis") == "raw" else "0"
+    if cmd == "pointPreview":
+        from voltlab.reporting.point_preview import Segment
+
+        view = Segment(items, o, p)
+        response = view.render()
+        api._editor = view
+        return response
     if cmd == "baselinePreview":
         from voltlab.reporting.baseline_preview import preview
 
         return preview(items, o, p)
     return len(derive(items, o))
+
+
+def point_selection(api, cmd, p):
+    view = api._editor
+    if cmd == "pointClose":
+        if view is not None and view.token == p["token"]:
+            api._editor = None
+        return
+    if view is None or view.token != p["token"]:
+        raise ValueError("预览已更新，请重新选点")
+    return view.select(p)
 
 
 def render(api, cmd, p):
@@ -115,6 +133,9 @@ COMMANDS = {
     "tsv": data_table,
     "checkRecipe": check_recipe,
     "baselinePreview": check_recipe,
+    "pointPreview": check_recipe,
+    "pointSelection": point_selection,
+    "pointClose": point_selection,
     "preview": render,
     "png": render,
     "svg": render,

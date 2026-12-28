@@ -39,6 +39,7 @@ class Api:
         self._eis = eis_studio.Workspace()
         self._cv = cv_studio.Workspace()
         self._chart = None
+        self._editor = None
         self._watch = None
         self._conversion = None
 

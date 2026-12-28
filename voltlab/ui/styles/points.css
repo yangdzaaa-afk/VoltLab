@@ -1,0 +1,26 @@
+#pointBench .baselineViews {
+  margin-block: 6px;
+}
+#body #pointBench .baselineViews button:last-child {
+  margin-left: auto;
+}
+#pointPad {
+  cursor: crosshair;
+  outline-offset: -1px;
+}
+#pointPad:focus-visible {
+  outline: 1px solid var(--key);
+}
+#pointCaption {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  padding-top: 9px;
+  color: var(--key);
+}
+#pointTrace {
+  flex: 1;
+}
+#pointPart {
+  margin-left: auto;
+}

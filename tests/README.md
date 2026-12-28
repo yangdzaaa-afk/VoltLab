@@ -15,6 +15,7 @@ python -X utf8 -m tools.check_desktop
 | 现象 | 测试入口 |
 |---|---|
 | 导入后点数、通道或单位不符 | [BIN](formats/test_archive.py) · [文本](formats/test_exports.py) · [临时文件](formats/test_recovery.py) |
+| 改点或裁剪结果与预览不符 | [原始坐标与边界](analysis/test_points.py) · [工作簿与记录重开](desktop/test_point_editor.py) |
 | 参数切换、参比换算或宏导入有误 | [实验设置](experiments/test_station.py) · [各方法参数](experiments/test_profiles.py) · [宏](experiments/test_macro_import.py) |
 | 峰位、基线、电流符号或拟合变化 | [自动寻峰](analysis/test_autopeak.py) · [基线](analysis/test_baselines.py) · [符号](analysis/test_convention.py) · [全部分析](analysis/) |
 | 缩放、标注错位或表格不一致 | [图形导航](reporting/test_navigation.py) · [标注](reporting/test_annotations.py) · [数据表](reporting/test_grid.py) |

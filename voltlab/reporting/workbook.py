@@ -7,7 +7,7 @@ from openpyxl import Workbook
 
 from voltlab.analysis import corrosion
 from voltlab.analysis.impedance import studio as eis_studio
-from voltlab.analysis.processing import NAMES
+from voltlab.analysis.processing import NAMES, integer
 from voltlab.analysis.quantitation import studio as quant_studio
 from voltlab.analysis.simulation import studio as cv_studio
 from voltlab.reporting.datagrid import columns, literal
@@ -45,6 +45,28 @@ def book(result, items, o):
 
     if hasattr(rows, "cv"):
         cv_studio.spreadsheet(wb, rows)
+    changes = [(i, p) for i, p in enumerate(o.get("recipe") or [], 1) if p["op"] == "replace"]
+    if changes:
+        audit = wb.create_sheet("单点修改")
+        audit.freeze_panes = "B2"
+        for c, width in zip("ABCDEFGHI", [10, 35, 10, 12, 18, 12, 22, 22, 42], strict=True):
+            audit.column_dimensions[c].width = width
+        audit.append(
+            ["步骤", "输入曲线", "段号", "点序号", "原横坐标", "纵轴单位", "该步修改前", "修改后", "说明"]
+        )
+        for i, p in changes:
+            row = [
+                i,
+                p.get("trace", ""),
+                p.get("segment"),
+                integer(p, "index", 1, 1, 10**8),
+                p.get("x"),
+                p.get("unit", ""),
+                p.get("before"),
+                float(p["value"]),
+                p.get("note", ""),
+            ]
+            audit.append([literal(v) for v in row])
     if hasattr(rows, "corrosion"):
         corrosion.spreadsheet(wb, rows)
     if hasattr(rows, "entries"):
