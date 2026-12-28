@@ -264,3 +264,10 @@ body.focus #set{display:none}
 #handList article>div:first-child{display:flex;justify-content:space-between;margin:0;font-size:14px}
 #body #handList button{margin:0;border:none;font-size:12px;color:#a4462f}
 #body #handList input{display:block;width:100%;min-width:0;margin:5px 0 0;font-size:13px;padding:5px 8px;height:31px}
+
+#graphGuide,#graphWindowLabel{display:block;color:#506779;font-size:12px;line-height:1.55}
+#graphGuide{margin:6px 0}
+#graphWindow{margin:6px 0}
+#graphWindow .pair{margin-top:4px}
+#graphWindow input{width:100%;min-width:0}
+#graphTools .pair{align-items:end}

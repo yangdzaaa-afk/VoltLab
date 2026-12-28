@@ -295,6 +295,15 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
                         ax.axhline(0,color='#9ca3af',linewidth=1.2,linestyle='--')
                     ax.plot(x,y,color=color,label='Re' if i%2==0 else 'Im',marker='o',markersize=4)
                 continue
+            if hasattr(rows,'special'):
+                if rows.fit:
+                    m,b,_=rows.fit
+                    xx=np.array([min(x),max(x)])
+                    ax.plot(xx,m*xx+b,color=color,linewidth=1.8,zorder=2)
+                ax.plot(x,y,marker='o',markersize=6.2 if len(x)<60 else 4.5,
+                        color=color,markerfacecolor='white',markeredgewidth=1.45,
+                        label=label,zorder=3,linestyle='none')
+                continue
             if getattr(rows,'fit',None):
                 m,b,_=rows.fit
                 xx=np.array([min(x),max(x)])

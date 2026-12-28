@@ -138,7 +138,7 @@ function pinLive(){
  })
 }
 
-const modeName=m=>({raw:'原始曲线',manual:'手动画线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',corrosion:'腐蚀分析',cvmodel:'CV 模型',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
+const modeName=m=>({raw:'原始曲线',manual:'手动画线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',special:'特征图',corrosion:'腐蚀分析',cvmodel:'CV 模型',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
 function stampText(name){
  return name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
 }

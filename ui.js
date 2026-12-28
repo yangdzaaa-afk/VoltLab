@@ -116,7 +116,7 @@ function payload(){
  if(o.mode==='cvmodel')o.cvmodel=cvSim.get()
  if(o.mode==='circuit')o.circuit=circuits.get()
  if(o.mode!=='manual')delete o.manualData
- if(['autopeak','manual','corrosion','cvmodel'].includes(o.mode)){o.cycle='';o.scan='';o.r=''}
+ if(['autopeak','manual','special','corrosion','cvmodel'].includes(o.mode)){o.cycle='';o.scan='';o.r=''}
  if(o.mode==='transform'){o.cycle='';o.r=''}
  if(o.mode==='window'){
   o.cycle=''
@@ -294,6 +294,7 @@ function updateSelection(){
  if((kind==='E'&&!techniques.includes('SSF'))||kind==='t')allowed.push('autopeak')
  if(['E','t'].includes(kind))allowed.push('manual')
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel','corrosion','cvmodel')
+ if(kind==='E'&&!techniques.includes('SSF'))allowed.push('special')
  if(cycle)allowed.push('cap')
  if(kind==='E'&&quant.get())allowed.push('report')
  if(kind&&kind!=='Z')allowed.push('transform')
@@ -302,11 +303,11 @@ function updateSelection(){
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
  const automatic=$('mode').value==='autopeak'
- $('currentPolarity').hidden=kind!=='E'||!['autopeak','tafel','raw','window'].includes($('mode').value)
- $('autoOptions').hidden=!automatic||kind!=='E'
+ $('currentPolarity').hidden=kind!=='E'||!['autopeak','special','tafel','raw','window'].includes($('mode').value)
+ graphs.sync(automatic&&kind==='E')
  $('timeOptions').hidden=!automatic||kind!=='t'
  $('handTools').hidden=$('mode').value!=='manual'
- options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||['manual','transform','corrosion','cvmodel'].includes(current)
+ options.r.parentElement.parentElement.hidden=kind!=='E'||automatic||['manual','special','transform','corrosion','cvmodel'].includes(current)
  const measuring=$('mode').value==='window'
  $('peakOptions').hidden=!measuring||kind!=='E'
  $('windowBar').hidden=!measuring
@@ -315,7 +316,7 @@ function updateSelection(){
  $('figure').classList.toggle('measuring',measuring||current==='corrosion')
  $('relationship').parentElement.hidden=ids.length<3||!ids.every(i=>files[i][3]&&['CV','LSV'].includes(files[i][4]))
  if($('relationship').parentElement.hidden)$('relationship').value='curve'
- options.cycle.parentElement.hidden=!cycle||measuring||automatic||current==='manual'||current==='cvmodel'
+ options.cycle.parentElement.hidden=!cycle||measuring||automatic||current==='manual'||current==='special'||current==='cvmodel'
  if(!cycle)options.cycle.value=''
  options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||!['raw','transform'].includes($('mode').value)
  if(options.scan.parentElement.hidden)options.scan.value=''
@@ -329,13 +330,13 @@ function updateSelection(){
 function selectFiles(ids){
  if(files[ids[0]]?.[1]!==activeKind)clearIntervalFields()
  const before=checked()
- if(ids.join()!==before.join())$('options').elements.rates.value=''
+ if(ids.join()!==before.join())graphs.resetSpeeds()
  for(const c of $('files').querySelectorAll('input'))c.checked=ids.includes(+c.value)
  $('limit').value=100;text('pct','100%')
  switchView('curve')
 }
 function drawFiles(list,ids,errors,restore=false){
- if(!restore){$('options').elements.rates.value='';if(list[ids[0]]?.[1]!==activeKind)clearIntervalFields()}
+ if(!restore){graphs.resetSpeeds();if(list[ids[0]]?.[1]!==activeKind)clearIntervalFields()}
  $('filter').value=''
  $('limit').value=100;text('pct','100%');files=list;$('files').replaceChildren()
  if(!list.length)$('files').append(el('p','导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
@@ -346,7 +347,7 @@ function drawFiles(list,ids,errors,restore=false){
   body.append(el('strong',name),el('small',(technique||types[k])+'　'+n.toLocaleString()+' 点'+(rate?'　'+rate+' mV/s':'')))
   c.type='checkbox';c.checked=ids.includes(i);c.value=i;c.title='叠加 '+name
   c.onchange=()=>{
-   $('options').elements.rates.value=''
+   graphs.resetSpeeds()
    selectFiles(checked().filter(j=>list[j][1]===k))
   }
   line.append(c,body);$('files').append(line)
@@ -401,9 +402,9 @@ function mode(v,allowed=null){
  configureTransform()
  for(const k of ['tafel','corrosion','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',manual:'手动画线',window:files[checked()[0]]?.[1]==='E'?'两点基线':'区间统计',report:'定量报告',tafel:'Tafel 斜率',corrosion:'腐蚀分析',cvmodel:'机理拟合',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',manual:'手动画线',window:files[checked()[0]]?.[1]==='E'?'两点基线':'区间统计',report:'定量报告',special:'特征图',tafel:'Tafel 斜率',corrosion:'腐蚀分析',cvmodel:'机理拟合',cap:'Cdl / ECSA',eis:'快速 RC 拟合',circuit:'等效电路',bode:'Bode 幅值',negative:'Bode 负相位',phase:'Bode 相位',transform:'数据变换'})){
   if(allowed&&!allowed.includes(k))continue
-  const b=btn(t,()=>{if(k==='cvmodel'&&!cvSim.get())return cvSim.open();if(k==='circuit'&&!circuits.get())return circuits.open();mode(k);switchView('curve')})
+  const b=btn(t,()=>{if(k==='special'&&v!==k)graphs.choose();if(k==='cvmodel'&&!cvSim.get())return cvSim.open();if(k==='circuit'&&!circuits.get())return circuits.open();mode(k);switchView('curve')})
   b.dataset.mode=k;desk.decorate(b,k);b.classList.toggle('selected',k===v);$('modes').append(b)
  }
 }

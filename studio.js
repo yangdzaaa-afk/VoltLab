@@ -59,6 +59,7 @@ function display([img,notes,names,last,labels,geometry]){
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if(geometry.special)return graphs.render(geometry.special,geometry.metrics,notes)
  if(geometry.hand)return hand.render(geometry.hand,colors)
  if(geometry.cvmodel)return cvSim.render(geometry.cvmodel)
  if(geometry.corrosion)return corrosion.render(geometry.corrosion,names,colors)

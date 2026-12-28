@@ -29,6 +29,7 @@ const desk=(()=>{
   manual:'M3 17L21 6M3 17h5m-5 0v-5m18-6h-5m5 0v5M9 17c3-11 5 0 8-6',
   window:'M3 16l18-3M4 15c4 0 6-10 9-10s3 7 7 8M4 18v2m16-4v2',
   tafel:'M3 4v16h18M6 16L20 6M5 12l6-2m3 4 5-2',
+  special:'M3 4v16h18M6 16L20 5M6 13h.5m4 1h.5m3-6h.5m5 1h.5',
   corrosion:'M2 4l7 7 3 9 3-9 7-7M12 4v4',
   cap:'M2 12h7m6 0h7M9 5v14m6-14v14',
   transform:'M3 15l6-6-6-6m18 6-6 6 6 6M5 20L19 4',

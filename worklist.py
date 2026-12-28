@@ -54,7 +54,9 @@ def allowed(item):
     if (k=='E' and m!='SSF') or k=='t':
         modes.append('autopeak')
     if k=='E' and m in ('TAFEL','CV','LSV'):
-        modes.append('corrosion')
+        modes+=['corrosion','rp']
+    if k=='E' and m in ('CV','LSV','NPV','SCV',None):
+        modes.append('wave')
     if k=='Z':
         modes+=['bode','phase','negative','eis']
     if k in ('E','t','V','U','C','Q','ZT'):
@@ -135,6 +137,11 @@ def normalize(row,binding,items,group,index,total,defaults,prepare):
         o['conditionsFrom']=row
     if k in ('E','ZE','V') and basis=='raw':
         reference(ref)
+    if mode in ('rp','wave'):
+        o.update(mode='special',graphKind=mode,graphSegment=binding.get('segment') or 1,
+                 graphWidth=binding.get('graphWidth') or '30',graphCenter=binding.get('graphCenter',''),
+                 graphLow=binding.get('graphLow',''),graphHigh=binding.get('graphHigh',''),
+                 peakSign='scan',searchWidth='.5',graphLog='clean',graphFit='on')
     if mode=='window':
         o.update(relationship='curve',segment=binding.get('segment') or 1,polarity='auto',
                  fromX=str(binding.get('fromX','')).strip(),toX=str(binding.get('toX','')).strip())
@@ -294,6 +301,8 @@ def details(group):
         steps.append(dict(sample=step['sample'],plan=(step.get('plan') or {}).get('name',''),
                           source=step['source'],kind=step['kind'],type=step['type'],count=step['count'],
                           mode=step.get('mode',o['mode']),state=step['state'],file=step['file'],
+                          graph={key:o[key] for key in ('graphKind','graphSegment','graphWidth','graphCenter',
+                                 'graphLow','graphHigh') if key in o} if o['mode']=='special' else None,
                           check=step.get('check'),warnings=step['warnings'],error=step.get('error',''),
                           note=step.get('note',''),shift=o.get('shift',''),basis=o.get('basis','raw'),
                           ref=o.get('ref'),area=o.get('area','')))
@@ -313,9 +322,11 @@ def reopen(key,items):
         if step.get('plan'):
             rows.append(step['plan'])
         o=step['settings']
-        bindings.append(dict(id=candidates.get(step['digest']),mode=o['mode'],sample=step['sample'],
+        bindings.append(dict(id=candidates.get(step['digest']),mode=o['graphKind'] if o['mode']=='special' else o['mode'],sample=step['sample'],
                              basis=o['basis'],currentSign=o.get('currentSign','record'),
-                             fromX=o.get('fromX',''),toX=o.get('toX',''),segment=o.get('segment',1),
+                             fromX=o.get('fromX',''),toX=o.get('toX',''),segment=o.get('graphSegment',o.get('segment',1)),
+                             graphWidth=o.get('graphWidth',''),graphCenter=o.get('graphCenter',''),
+                             graphLow=o.get('graphLow',''),graphHigh=o.get('graphHigh',''),
                              source=step['source'],recipe=o.get('recipe',[]),ref=o.get('ref'),area=o.get('area','')))
     return dict(key=key,title=group['title'],rows=rows,bindings=bindings)
 

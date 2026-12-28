@@ -200,3 +200,25 @@ def test_missing_record_is_not_a_complete_step(api):
     group['steps'][1]['file']='../x.vlt'
     with pytest.raises(ValueError):
         wl.prior(group,group['steps'][1])
+
+
+def test_graph_sequence_reopen(api):
+    from test_graphs import sample
+    api._add([sample('rp'),sample('wave')])
+    p=dict(title='special',bindings=[
+        dict(id=5,sample='p',mode='rp',basis='rhe',graphWidth='45',area='.2'),
+        dict(id=6,sample='w',mode='wave',basis='rhe',graphLow='-.12',graphHigh='.12')])
+    key=begin(api,p)
+    assert next_step(api,key)['done']==1
+    pending=wl.reopen(key,api._items)['bindings']
+    assert pending[-1]['mode']=='wave' and pending[-1]['graphHigh']=='.12'
+    assert next_step(api,key)['state']=='complete'
+    group=wl.load(key)
+    a,b=group['steps']
+    assert a['settings']['graphWidth']=='45'
+    assert b['settings']['graphHigh']=='.12'
+    content=export(group,'xlsx',prepare)
+    wb=load_workbook(io.BytesIO(content))
+    assert 'Rp / Ω cm²' in [c.value for c in wb['峰与区间'][1]]
+    assert 'Ew / V' in [c.value for c in wb['峰与区间'][1]]
+    assert export(group,'pdf',prepare).startswith(b'%PDF')

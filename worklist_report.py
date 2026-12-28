@@ -19,7 +19,7 @@ STATE={'complete':'完成','stopped':'中止','pending':'未运行','error':'异
 METHOD={'raw':'曲线与极值','autopeak':'自动寻峰','corrosion':'腐蚀分析','bode':'Bode 幅值',
         'phase':'Bode 相位','negative':'Bode 负相位','window':'区间测量','eis':'快速 RC 拟合',
         'circuit':'等效电路','cap':'双电层电容','tafel':'Tafel 斜率','transform':'数据变换',
-        'cvmodel':'CV 机理拟合'}
+        'cvmodel':'CV 机理拟合','rp':'极化电阻','wave':'半对数图'}
 
 
 def usable(group,step,prepare):
@@ -102,7 +102,8 @@ def workbook(group,prepare):
         items,o,result=info
         n,d=items[0]
         labels,rows,notes=result
-        mode=METHOD.get(o['mode'],o['mode'])
+        key=o['graphKind'] if o['mode']=='special' else o['mode']
+        mode=METHOD.get(key,key)
         evt=check_limit(n,d,plan) or {}
         y=rows[0][2]
         append(ws,[*meta,mode,len(d[1]),*labels,float(np.min(y)),float(np.max(y)),

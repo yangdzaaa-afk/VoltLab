@@ -12,7 +12,14 @@ const batches=(()=>{
  const who=(i,n)=>String(i+1).padStart(2,'0')+' / '+String(n).padStart(2,'0')
  const info=(title,text)=>node('batchNote',el('strong',title),el('span',text))
  const timeLabel=r=>r?.kind==='total'?'实测偏移 '+r.offset+' V':r?'pH '+r.ph+' · '+r.temp+' °C':''
- const modeTitle=m=>({negative:'Bode 负相位',window:'区间统计',raw:'曲线与极值'})[m]||modeName(m)
+ const modeTitle=m=>({rp:'极化电阻',wave:'半对数图',negative:'Bode 负相位',window:'区间统计',raw:'曲线与极值'})[m]||modeName(m)
+ function methodDescription(s){
+  const g=s.graph
+  if(s.mode!=='special'||!g)return modeTitle(s.mode)
+  const summary=modeTitle(g.graphKind)+' · 第 '+g.graphSegment+' 段'
+  if(g.graphKind==='rp')return summary+' · '+(g.graphCenter!==''?g.graphCenter+' V vs RHE':'自动过零')+' · '+g.graphWidth+' mV'+(s.area?' · '+s.area+' cm²':'')
+  return summary+(g.graphLow!==''?' · '+g.graphLow+' ～ '+g.graphHigh+' V vs RHE':' · 全段搜索')
+ }
  const nameOf=i=>files[i]?[files[i][0],files[i][3]?files[i][3]+' mV/s':null,files[i][2].toLocaleString()+' 点'].filter(Boolean).join('　'):''
  function attach(){
   bind('matchQueue',()=>open(true))
@@ -48,7 +55,7 @@ const batches=(()=>{
   const {rows,hints,bindings,defaults}=state
   const title=input(state.title,'batchTitle','组名')
   title.oninput=()=>state.title=title.value
-  const mode=select([['raw','曲线与极值'],['autopeak','自动寻峰'],['eis','快速 RC 拟合'],['bode','Bode 幅值'],['corrosion','腐蚀分析']])
+  const mode=select([['raw','曲线与极值'],['autopeak','自动寻峰'],['eis','快速 RC 拟合'],['bode','Bode 幅值'],['corrosion','腐蚀分析'],['rp','极化电阻'],['wave','半对数图']])
   mode.id='batchDefault'
   mode.value=state.lastMode||'raw'
   function setAll(){
@@ -86,14 +93,21 @@ const batches=(()=>{
    scale.onchange=()=>b.basis=scale.value
    sign.onchange=()=>b.currentSign=sign.value
    const start=input(b.fromX,null,'起点'),end=input(b.toX,null,'终点'),seg=input(b.segment??1,null,'段')
-   start.oninput=()=>b.fromX=start.value;end.oninput=()=>b.toX=end.value;seg.oninput=()=>b.segment=seg.value
+   let key1,key2
+   start.oninput=()=>b[key1]=start.value;end.oninput=()=>b[key2]=end.value;seg.oninput=()=>b.segment=seg.value
    const limits=node('batchInterval',start,end,seg)
    const units=el('small','')
    const reset=()=>{
     b.mode=analysis.value
-    limits.hidden=units.hidden=b.mode!=='window'
+    limits.hidden=units.hidden=!['window','rp','wave'].includes(b.mode)
+    const rp=b.mode==='rp',wave=b.mode==='wave'
+    key1=rp?'graphCenter':wave?'graphLow':'fromX'
+    key2=rp?'graphWidth':wave?'graphHigh':'toX'
+    start.value=b[key1]??'';end.value=b[key2]??''
+    start.placeholder=rp?'过零':wave?'下限':'起点'
+    end.placeholder=rp?'30':wave?'上限':'终点'
     const isE=files[b.id]?.[1]==='E'
-    seg.hidden=!isE;units.textContent=isE?'V vs RHE · 段号':'时间 / s'
+    seg.hidden=!isE;units.textContent=rp?'中心 V vs RHE · 总宽 mV · 段号':wave?'波位 V vs RHE · 段号':isE?'V vs RHE · 段号':'时间 / s'
    }
    analysis.onchange=reset
    const refresh=()=>{
@@ -136,7 +150,7 @@ const batches=(()=>{
   const rows=node('batchGrid'),warnings=group.steps.filter(s=>s.state!=='complete'&&s.warnings.length).length
   for(const [i,s] of group.steps.entries()){
    const row=node('batchCheckRow',el('strong',String(i+1).padStart(2,'0')+'　'+s.sample),
-    el('span',s.source),el('span',modeTitle(s.mode)),
+    el('span',s.source),el('span',methodDescription(s)),
     el('span',s.state==='complete'?'保留已有记录':s.shift!==''?'RHE 偏移 '+signed(+s.shift)+' V':timeLabel(s.ref)))
    if(s.warnings.length&&s.state!=='complete')row.append(el('p',s.warnings.join('　·　')))
    rows.append(row)
@@ -238,7 +252,7 @@ const batches=(()=>{
   const count=group.steps.filter(s=>s.state==='complete').length
   const canContinue=group.steps.some(s=>s.state!=='complete')
   for(const [i,s] of group.steps.entries()){
-   const row=node('batchResult',el('strong',String(i+1).padStart(2,'0')+'　'+s.sample),el('span',s.source),el('span',modeTitle(s.mode)),el('span',stateName(s.state)))
+   const row=node('batchResult',el('strong',String(i+1).padStart(2,'0')+'　'+s.sample),el('span',s.source),el('span',methodDescription(s)),el('span',stateName(s.state)))
    if(s.file&&['complete','stopped','incomplete'].includes(s.state))row.append(btn('打开分析',()=>restoreRecord(s.file)))
    if(s.error)row.append(el('p',s.error))
    if(s.check?.text)row.append(el('p',s.check.text))

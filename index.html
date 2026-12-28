@@ -110,6 +110,35 @@
 <option value="abs">绝对值</option><option value="square">平方</option><option value="sqrt">开方</option><option value="reciprocal">倒数</option><option value="ln">ln</option><option value="log10">log₁₀</option><option value="exp">指数</option></select></label></div>
 <label id="mathValueWrap">常数<input name="mathValue" value="1"></label></div>
 <p id="transformHelp"></p></section>
+<section id="graphTools" hidden>
+<label>图型<select name="graphKind" id="graphKind">
+<optgroup label="扫速与反应峰">
+<option value="sqrt">峰电流 － 扫速平方根</option><option value="rate">峰电流 － 扫速</option><option value="log">峰电位 － 扫速对数</option>
+</optgroup>
+<optgroup label="旋转电极">
+<option value="levich">Levich　|i| 与 √ω</option><option value="kl">Koutecký–Levich　双倒数</option>
+</optgroup>
+<optgroup label="单曲线">
+<option value="rp">极化电阻　Rp</option><option value="wave">S 形波　半对数</option>
+</optgroup>
+</select></label>
+<div class="pair"><label>扫描段<input name="graphSegment" type="number" min="1" value="1" step="1"></label>
+<label id="graphFitRow">线性拟合<select name="graphFit"><option value="on">拟合</option><option value="off">仅散点</option></select></label></div>
+<div class="pair" id="graphPolar" hidden><label>中心 / V vs RHE<input name="graphCenter" placeholder="电流过零" inputmode="decimal"></label>
+<label>总宽 / mV<input name="graphWidth" value="30" inputmode="decimal"></label></div>
+<div id="graphRot" hidden>
+<label>电流取法<select name="graphSource" id="graphSource"><option value="wave">窗口内首个 S 形波</option><option value="pair">两个电位的电流差</option></select></label>
+<label>各曲线转速 / rpm<input name="graphRPM" placeholder="例如 400, 900, 1600"></label>
+</div>
+<label id="graphSpeed">各曲线扫速 / mV s⁻¹<input name="graphRates" placeholder="留空读取文件记录"></label>
+<label id="graphWave" hidden>不可取对数的点<select name="graphLog"><option value="clean">排除并列出数量</option><option value="chi">按 CHI 21.02 代入极小值</option></select></label>
+<div id="graphWindow">
+<small id="graphWindowLabel">峰位窗口 / V vs RHE</small>
+<div class="pair"><input name="graphLow" aria-label="特征图电位下限" placeholder="全段下限" inputmode="decimal">
+<input name="graphHigh" aria-label="特征图电位上限" placeholder="全段上限" inputmode="decimal"></div>
+</div>
+<small id="graphGuide"></small>
+</section>
 <section id="autoOptions" hidden>
 <label>峰形<select name="peakShape"><option value="method">按方法选择</option><option value="diffusion">扩散峰 · 峰前切线</option><option value="gaussian">高斯峰 · 两侧连线</option><option value="sigmoid">S 形波 · 双切线</option></select></label>
 <div class="pair"><label>搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal"></label>
@@ -287,4 +316,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="panels.js"></script><script src="hand.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="panels.js"></script><script src="hand.js"></script><script src="graphs.js"></script><script src="studio.js"></script></html>

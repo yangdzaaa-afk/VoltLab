@@ -27,6 +27,7 @@ import worklist
 import eis_studio
 import quant_studio
 import corrosion
+import graph_studio
 import convention
 import cv_studio
 from macro_import import parse_macro
@@ -96,8 +97,18 @@ def book(result,items,o):
         quant_studio.spreadsheet(wb,result)
     if hasattr(rows,'spectra'):
         eis_studio.spreadsheet(wb,rows)
+    if hasattr(rows,'special'):
+        detail=wb.create_sheet('特征图逐点')
+        detail.freeze_panes='A2'
+        detail.append([*labels,'拟合值','残差'])
+        for point in rows.points:
+            detail.append(point)
+        if rows.native_line:
+            detail.append(['以下为偏移与显示缩放前的系数，单位见下一行'])
+            detail.append(['斜率','截距','Pearson r',rows.special['nativeUnit']])
+            detail.append(list(rows.native_line))
     if getattr(rows,'metrics',None):
-        sheet=wb.create_sheet('手动画线' if hasattr(rows,'hand') else '自动寻峰' if hasattr(rows,'peaks') else '区间测量')
+        sheet=wb.create_sheet('特征图' if hasattr(rows,'special') else '手动画线' if hasattr(rows,'hand') else '自动寻峰' if hasattr(rows,'peaks') else '区间测量')
         sheet.freeze_panes='B2'
         keys=list(dict.fromkeys(k for _,stats in rows.metrics for k in stats))
         from openpyxl.utils import get_column_letter
@@ -179,12 +190,14 @@ def prepare(items,o,preview=False):
 def analyze(items,o,preview):
     if o.get('recipe'):
         items=derive(items,o)
-    if items[0][1][0]=='E' and (o.get('mode')=='autopeak' or (o.get('r') and o.get('mode','raw') in ('raw','window','tafel'))):
+    if items[0][1][0]=='E' and (o.get('mode') in ('autopeak','special') or (o.get('r') and o.get('mode','raw') in ('raw','window','tafel'))):
         o['currentRule']=convention.describe(items,o)
     else:
         o.pop('currentRule',None)
     if o.get('mode')=='cvmodel':
         return cv_studio.calculate(items,o)
+    if o.get('mode')=='special':
+        return graph_studio.calculate(items,o)
     if o.get('mode')=='corrosion':
         return corrosion.calculate(items,o)
     if o.get('mode')=='report':
@@ -206,6 +219,8 @@ def frame(result,o,bounds=None):
     geom=dict(currentRule=o.get('currentRule',''),checks=getattr(result,'checks',[]))
     if hasattr(result[1],'cv'):
         geom['cvmodel']=result[1].summary
+    if hasattr(result[1],'special'):
+        geom['special']=result[1].special
     if hasattr(result[1],'corrosion'):
         geom['corrosion']=result[1].corrosion
     if hasattr(result[1],'entries'):
@@ -612,6 +627,9 @@ def check_renderers():
     if len(auto[1].metrics)!=1 or not frame(auto,{})[0]:
         raise RuntimeError('Auto peak')
     cy=1e-7*(10**((xx-.3)*8)-10**((.3-xx)*7))
+    special=prepare([('test',('E',xx,cy,None))],dict(mode='special',graphKind='rp',graphWidth=80))
+    if not frame(special,{})[-1]['special']['resistance']:
+        raise RuntimeError('Polarization resistance')
     corr=prepare([('test',('E',xx,cy,None))],dict(mode='corrosion',corrStyle='fit'))
     if not frame(corr,{})[-1]['corrosion'][0]['icorr']:
         raise RuntimeError('Corrosion fit')
