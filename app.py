@@ -1,6 +1,7 @@
 from pathlib import Path
 import base64
 import io
+import numpy as np
 import json
 import sys
 import threading
@@ -8,18 +9,17 @@ import threading
 import webview
 import matplotlib
 matplotlib.use('Agg')
-from matplotlib.figure import Figure
 from openpyxl import Workbook
 from analysis_core import process
 from dataio import bundle
-from plans import compile_plan, encode_mcr
 from usb_info import port_report
 from link660 import candidates, probe
 from methods import GROUPS, METHODS, FIELDS, CODES
 from station import reference, program, validate
 
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
-from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend
+from paper import chart,get_bounds,scale_current
+import sessions
 
 ROOT=Path(__file__).resolve().parent
 lock=threading.Lock()
@@ -36,27 +36,6 @@ def save_as(name,content):
     with path.open('xb') as fp:
         fp.write(content)
     return '已保存到 '+str(path)
-
-
-def chart(result,ext):
-    labels,rows,_=result
-    buf=io.BytesIO()
-    with chart_style(figsize_mm=(144,99)):
-        fig=Figure(layout='constrained')
-        ax=fig.subplots()
-        for i,((name,x,y,f),color) in enumerate(zip(rows,curve_colors(len(rows)))):
-            ax.plot(x,y,color=color,label=str(i+1),marker='o' if len(x)<25 else None)
-        if labels[0]=='Frequency (Hz)':
-            ax.set_xscale('log')
-        ax.set(xlabel=labels[0],ylabel=labels[1])
-        if len(rows)>1:
-            add_legend(ax)
-        finish_axes(ax)
-        if labels[0]=='Frequency (Hz)':
-            from matplotlib.ticker import LogLocator
-            ax.xaxis.set_major_locator(LogLocator())
-        fig.savefig(buf,format=ext,dpi=600 if ext=='png' else 160)
-    return buf.getvalue()
 
 
 def book(result,items,o):
@@ -81,29 +60,38 @@ def book(result,items,o):
 
 def waveform(row):
     d=program(row)
-    with chart_style(figsize_mm=(176,82)):
-        fig=Figure(layout='constrained')
-        ax=fig.subplots()
-        if row['tech']=='eis':
-            ax.set_yscale('log')
-        ax.plot(d.pop('x'),d.pop('y'),color=curve_colors(1)[0])
-        ax.set(xlabel=d['unit'],ylabel=d['axis'])
-        ax.margins(x=0,y=.12)
-        finish_axes(ax)
-        from matplotlib.ticker import MaxNLocator,LogLocator
-        ax.xaxis.set_major_locator(MaxNLocator(6,integer=d['unit']!='Time (s)'))
-        ax.yaxis.set_major_locator(LogLocator() if row['tech']=='eis' else MaxNLocator(5))
-        buf=io.BytesIO()
-        fig.savefig(buf,format='svg')
-        d['img']=base64.b64encode(buf.getvalue()).decode()
+    data=((d['unit'],d['axis']),[('plan',d.pop('x'),d.pop('y'),None)],[])
+    d['img']=base64.b64encode(chart(data,'svg',row.get('paper'))).decode()
     return d
+
+
+def prepare(items,o):
+    if not items:
+        raise ValueError('请选择曲线')
+    if items[0][1][0] in ('E','V','ZE') and 'basis' in o:
+        o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
+    return scale_current(process(items,o),o.setdefault("paper",{}))
+
+
+def frame(result,o,bounds=None):
+    geom={}
+    return [base64.b64encode(chart(result,'svg',o.get('paper'),bounds,geom)).decode(),
+            result[2],[row[0] for row in result[1]],
+            [[float(row[1][-1]),float(row[2][-1])] for row in result[1]],result[0],geom]
 
 
 class Api:
     def __init__(self):
         self._items=[]
+        self._session=None
+        self._chart=None
         self._watch=None
 
+
+    def _add(self,items):
+        n=len(self._items)
+        self._items.extend(items)
+        return [[(name,d[0],len(d[1])) for name,d in self._items],list(range(n,len(self._items)))]
 
     def call(self,cmd,p):
         with lock:
@@ -115,6 +103,66 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd=='point':
+            if self._chart is None:
+                return None
+            rows,geom=self._chart
+            best=None
+            dx=np.log10(geom['x']) if geom['log'] else geom['x']
+            dy=geom['y']
+            for n,(name,x,y,f) in enumerate(rows,1):
+                u=((np.log10(x) if geom['log'] else x)-dx[0])/(dx[1]-dx[0])
+                v=(y-dy[0])/(dy[1]-dy[0])
+                dist=((u-p['x'])*p['w'])**2+((v-p['y'])*p['h'])**2
+                j=int(dist.argmin())
+                if dist[j]<=24**2 and (best is None or dist[j]<best[0]):
+                    best=[float(dist[j]),n,j+1,float(x[j]),float(y[j]),float(u[j]),float(v[j])]
+            return best
+        if cmd=='examples':
+            root=Path.home()/'Desktop/chi660/chi660e'
+            files=[root/f'cv{i}.bin' for i in (4,5,6)]
+            if not all(f.is_file() for f in files):
+                raise ValueError('未找到桌面示例，可用“打开数据”选择自己的文件')
+            return self._add([entry for f in files for entry in bundle(f)])
+        if cmd=='recordings':
+            return [f.name for f in sorted(sessions.home().glob('*.vlt'),reverse=True)]
+        if cmd=='restore':
+            path=sessions.home()/Path(p).name
+            if path.suffix!='.vlt' or not path.is_file():
+                raise ValueError('找不到回放记录')
+            items,o,state=sessions.load(path)
+            return self._add(items),o,state
+        if cmd=='begin':
+            if self._session and self._session.thread.is_alive():
+                raise ValueError('已有回放')
+            items=[self._items[i] for i in p['ids']]
+            o=p['o']
+            o['limit']=100
+            result=prepare(items,o)
+            self._bounds=get_bounds(result,o.get("paper"))
+            self._session=sessions.Session(items,o,float(p['seconds']))
+            self._session.start()
+            return self._session.path.name
+        if cmd in ('poll','pause','end'):
+            run=self._session
+            if not run:
+                raise ValueError('没有正在进行的回放')
+            if cmd=='pause':
+                if p:
+                    run.paused.set()
+                else:
+                    run.paused.clear()
+                return
+            if cmd=='end':
+                run.close()
+            items,info=run.snapshot()
+            if items and info['points']!=p:
+                o=run.settings
+                try:
+                    info['frame']=frame(prepare(items,o),o,self._bounds)
+                except (ValueError,ArithmeticError) as e:
+                    info['waiting']=str(e)
+            return info
         if cmd=='catalog':
             return [GROUPS,METHODS,FIELDS,CODES]
         if cmd=='ports':
@@ -185,6 +233,7 @@ class Api:
             return [[(n,d[0],len(d[1])) for n,d in self._items],errors]
         if cmd=='clear':
             self._watch=None
+            self._chart=None
             self._items.clear()
             return
         if cmd in ('preview','png','pdf','xlsx'):
@@ -200,15 +249,12 @@ class Api:
                     n=max(2,len(x)*limit//100)
                     return (k,x[:n],y[:n],None if f is None else f[:n])
                 items=[(name,prefix(d)) for name,d in items]
-            if items and items[0][1][0] in ('E','V','ZE') and p['o'].get('basis')=='raw':
-                p['o']['shift']=str(reference(p['o']['ref']))
-            elif items and items[0][1][0] in ('E','V','ZE') and p['o'].get('basis')=='rhe':
-                p['o']['shift']='0'
-            result=process(items,p['o'])
+            result=prepare(items,p['o'])
             if cmd=='preview':
-                return [base64.b64encode(chart(result,'svg')).decode(),result[2],[row[0] for row in result[1]],
-                        [[float(row[1][-1]),float(row[2][-1])] for row in result[1]],result[0]]
-            return save_as('VoltLab.'+cmd,book(result,items,p['o']) if cmd=='xlsx' else chart(result,cmd))
+                out=frame(result,p['o'])
+                self._chart=(result[1],out[-1])
+                return out
+            return save_as('VoltLab.'+cmd,book(result,items,p['o']) if cmd=='xlsx' else chart(result,cmd,p['o'].get('paper')))
         if cmd=='load':
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,file_types=('VoltLab (*.json)',))
             if paths:
@@ -216,19 +262,13 @@ class Api:
                 validate(rows)
                 return rows
             return
-        if cmd in ('params','batch'):
-            validate(p)
-            raw=[]
-            for row in p:
-                data=program(row)
-                vals={k:f'{v[1]:.8f}' for k,v in data['values'].items()}
-                raw.append(dict(row['fields'],**vals,name=row['name'],tech=row['tech']))
-            text=compile_plan(raw,cmd=='batch')
-            return save_as(cmd+'.mcr',encode_mcr(text))
         raise ValueError('未知请求')
 
 
 if __name__=='__main__':
-    webview.create_window('VoltLab  ·  CHI660E',str(ROOT/'index.html'),js_api=Api(),
+    api=Api()
+    webview.create_window('VoltLab  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
+    if api._session:
+        api._session.close()

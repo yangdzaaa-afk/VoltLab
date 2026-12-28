@@ -1,0 +1,166 @@
+const paper=()=>Object.fromEntries(new FormData($('styleForm')))
+let playing=false,paused=false,serial=0
+let axes=null
+function display([img,notes,names,last,labels,geometry]){
+ axes=geometry
+ image(img);text('notes','')
+ for(const msg of notes){
+  const [title,...detail]=msg.split(/ · +|\n/)
+  const article=el('article','')
+  article.append(el('b',title.trim()))
+  for(const val of detail)article.append(el('span',val))
+  $('notes').append(article)
+ }
+ text('readout','')
+ const fmt=n=>+n.toPrecision(5)
+ $('readout').append(el('span','首条曲线末点'))
+ last[0].forEach((v,i)=>{
+  const unit=labels[i].match(/\(([^()]*)\)$/)?.[1]||''
+  $('readout').append(el('b',fmt(v)+' '+unit))
+ })
+}
+function freeze(on){
+ playing=on
+ for(const id of ['strip','set','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
+ for(const id of ['png','pdf','xlsx'])$(id).disabled=on
+ $('limit').disabled=on;$('finish').hidden=!on
+ $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
+}
+async function poll(token){
+ let seen=-1
+ try{
+  while(playing&&token===serial){
+   const info=await api('poll',seen)
+   if(!playing||token!==serial)return
+   if(info.error)throw Error(info.error)
+   if(info.frame)display(info.frame)
+   if(info.waiting){
+    text('notes','等待更多数据 · '+info.waiting)
+    $('plot').removeAttribute('src')
+   }
+   seen=info.points
+   const pct=Math.floor(seen/info.total*100)
+   $('limit').value=pct;text('pct',pct+'%')
+   text('source',(paused?'已暂停':'文件回放')+' · '+seen.toLocaleString()+' 点')
+   text('live','回放记录已写入 '+seen.toLocaleString()+' / '+info.total.toLocaleString()+' 点')
+   if(info.state!=='running'){
+    freeze(false);text('source','回放完成');schedule(0)
+    text('live','回放已存档 · 未连接仪器')
+    status('已保存全部点和分析条件，可在历史记录中重新打开')
+    return
+   }
+   await new Promise(r=>setTimeout(r,115))
+  }
+ }catch(e){
+  if(token===serial){
+   await api('end',null).catch(()=>{})
+   freeze(false);schedule(0);issue(e);text('live','回放异常，检查历史记录')
+  }
+ }
+}
+async function play(){
+ if(playing){
+  await api('pause',!paused);paused=!paused
+  text('play',paused?'▶　继续':'Ⅱ　暂停')
+  return
+ }
+ const p=payload()
+ if(!p.ids.length||view!=='curve')throw Error('请先选择曲线')
+ await stop()
+ $('play').disabled=true
+ try{
+  const name=await api('begin',{...p,seconds:+$('speed').value})
+  clearTimeout(timer);revision++
+  paused=false;freeze(true)
+  status('文件回放 · 按点数等比例推进 · '+name)
+  text('hint','回放按文件顺序逐块写入。在历史记录中可打开已保存的部分。')
+  $('plot').removeAttribute('src');text('notes','');text('readout','')
+  poll(++serial)
+ }finally{$('play').disabled=false}
+}
+function formSet(form,data){
+ for(const node of form.elements)if(node.name&&Object.hasOwn(data,node.name))node.value=data[node.name]
+}
+async function historyList(){
+ const list=await api('recordings')
+ const nodes=[el('p','本机文件回放 · 每次写入保留原始点和当时的分析条件。'+(list.length?'':'暂无记录。'))]
+ for(const name of list){
+  nodes.push(btn(name,async()=>{
+   await stop()
+   const [[all,ids],o,state]=await api('restore',name)
+   $('box').close()
+   formSet($('options'),o);formSet($('styleForm'),o.paper)
+   for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
+   $('area').value=o.area??''
+   reflayout();mode(o.mode);drawFiles(all,ids,[])
+   text('live',state==='complete'?'历史回放 · 全程':'历史回放 · 不完整记录')
+  }))
+ }
+ dialog('历史记录',nodes)
+}
+function panel(show){
+ $('styleForm').hidden=!show;$('analysisBody').hidden=show
+ $('analysisTab').classList.toggle('selected',!show)
+ $('paperTab').classList.toggle('selected',show)
+ $('analyze').scrollTop=0
+}
+function inspectPoints(){
+ const box=$('canvas'),dot=el('div','')
+ dot.id='cursor';box.append(dot);dot.hidden=true
+ let seq=0,pending=false
+ function hide(){dot.hidden=true;seq++}
+ box.onmouseleave=hide
+ box.onmousemove=async e=>{
+  if(pending||playing||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
+  const {width:w,height:h,left,top}=box.getBoundingClientRect()
+  const scale=Math.min(w/$('plot').naturalWidth,h/$('plot').naturalHeight)
+  const W=scale*$('plot').naturalWidth,H=scale*$('plot').naturalHeight
+  const [u,v,du,dv]=axes.box
+  const x0=(w-W)/2+u*W,y0=(h+H)/2-v*H
+  const x=(e.clientX-left-x0)/(du*W),y=(y0-e.clientY+top)/(dv*H)
+  if(x<0||x>1||y<0||y>1)return hide()
+  const token=++seq,r=revision
+  pending=true
+  try{
+   const pt=await api('point',{x,y,w:du*W,h:dv*H})
+   if(token!==seq||r!==revision||playing)return
+   if(!pt)return hide()
+   dot.hidden=false
+   dot.style.left=x0+pt[5]*du*W+'px';dot.style.top=y0-pt[6]*dv*H+'px'
+   dot.classList.toggle('flip',pt[5]>.5)
+   dot.dataset.value='曲线 '+pt[1]+' · 第 '+pt[2]+' 点  ( '+(+pt[3].toPrecision(6))+', '+(+pt[4].toPrecision(6))+' )'
+  }catch(e){issue(e)}finally{pending=false}
+ }
+ new MutationObserver(hide).observe($('plot'),{attributes:true,attributeFilter:['src']})
+}
+function setupStudio(){
+ inspectPoints()
+ const paths={open:'M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',load:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',archive:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',more:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m8 2v4m-9 2v4'}
+ for(const [id,d] of Object.entries(paths))$(id).insertAdjacentHTML('afterbegin','<svg stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="'+d+'"/></svg>')
+ for(const key of ['x','y']){
+  const row=el('div','')
+  for(const [f,title] of [['min','下限'],['max','上限'],['step','间隔']]){
+   const node=el('input','');node.name=key+f;node.placeholder='自动'
+   const label=el('label',key.toUpperCase()+' '+title);label.append(node);row.append(label)
+  }
+  $('axes').append(row)
+ }
+ $('styleForm').oninput=()=>schedule()
+ $('styleForm').onsubmit=e=>e.preventDefault()
+ bind('defaults',()=>{$('styleForm').reset();schedule(0)})
+ bind('all',catalog)
+ bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
+ bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开')})
+ bind('archive',historyList);bind('play',play)
+ bind('finish',async()=>{
+  serial++
+  try{await api('end',null)}finally{freeze(false);$('limit').value=100;text('pct','100%');schedule(0);text('live','已结束 · 返回源文件')}
+ })
+ bind('demo',async()=>{
+  await stop()
+  const [all,ids]=await api('examples')
+  $('options').reset();mode('raw');panel(false)
+  drawFiles(all,ids,[])
+  text('live','本机 CV 示例 · 参比条件为界面设定')
+ })
+}

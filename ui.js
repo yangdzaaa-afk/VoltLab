@@ -57,11 +57,11 @@ function method(k,values={}){
  if(!quick.includes(k))quick[6]=k
  for(const key of quick){
   const button=btn('',()=>pick(key))
-  button.append(el('b',code(key)),{cv:'循环',lsv:'线扫',it:'恒电位',ca:'计时',eis:'阻抗',ocp:'开路',cp:'恒流'}[key]||'当前')
+  button.append(el('b',code(key)));button.title=methods[key][0]
   if(key===k)button.className='selected'
   $('methods').append(button)
  }
- $('methods').append(btn('全部 31 项 ›',catalog))
+ $('methods').append(btn('更多',catalog))
 }
 function catalog(){
  const body=[]
@@ -77,19 +77,20 @@ function pick(k){
  switchView('wave')
 }
 function lower(jobs){
- $('replay').hidden=jobs||!files.length; $('queue').hidden=!jobs;$('files').hidden=jobs;$('clear').hidden=jobs
+ $('limit').disabled=jobs||!files.length; $('queue').hidden=!jobs;$('files').hidden=jobs;$('clear').hidden=jobs
  $('errors').hidden=jobs
  for(const id of ['jobs','datasets'])$(id).classList.toggle('selected',jobs===(id==='jobs'))
  text('total',jobs?queue.length+' 项':files.length+' 个文件')
 }
 function switchView(v){
  view=v
+ document.body.classList.toggle('planView',v==='wave')
  for(const id of ['wave','curve'])$(id).classList.toggle('selected',v===id)
  lower(v==='wave');schedule(0)
 }
 function payload(){
  return {ids:Array.from(document.querySelectorAll('#files input:checked'),n=>+n.value),
- o:{...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref()}}
+ o:{...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}}
 }
 function schedule(ms=220){
  clearTimeout(timer)
@@ -97,14 +98,14 @@ function schedule(ms=220){
  for(const id of ['xlsx','png','pdf'])$(id).disabled=true
  $('plot').removeAttribute('src');$('empty').hidden=false
  text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
- text('source',view==='wave'?'设定值 · 未采集':'文件数据')
+ text('source',view==='wave'?'设定值 · 未采集':'文件数据');$('play').disabled=view==='wave'||!payload().ids.length
  timer=setTimeout(async()=>{
   try{
    const shift=await api('reference',ref())
    if(r!==revision)return
    text('shift','RHE = E参比 '+signed(shift)+' V')
    if(view==='wave'){
-    const d=await api('wave',row())
+    const d=await api('wave',{...row(),paper:paper()})
     if(r!==revision)return
     image(d.img)
     text('resultTitle','电位对照 / V')
@@ -117,18 +118,19 @@ function schedule(ms=220){
     if(Object.keys(d.values).length)$('notes').append(table)
     else text('notes','当前方法无固定电位设定')
     $('readout').append(el('b',code(tech)),el('span',d.note),el('b',time(d.duration)))
-    text('hint','波形为离线方案。电位均以 RHE 显示。改变参比条件时，保持所选输入标度的数值。')
+    text('hint','设定电位以 RHE 为主，实际参比值见上表。')
     status('离线编排　·　'+methods[tech][0]+'　·　'+d.axis)
    }else{
     text('resultTitle','分析结果')
     text('hint','所选文件共用顶部参比条件。BIN 轴和通道按样本解析，请与原厂核对。回看按点数截取，导出请回到 100%。')
     const p=payload()
     if(!p.ids.length){text('empty','打开 BIN、TXT 或 CSV 查看曲线\n也可以监测目录，保存后自动加载新 BIN');status('等待数据');return}
-    const [img,notes,names,last,labels]=await api('preview',p)
+    const result=await api('preview',p)
+    const [,,names,,labels]=result
     if(r!==revision)return
-    image(img);text('notes',notes.join('\n\n'))
+    display(result)
     text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+names.length+' 条曲线')
-    $('readout').append(el('span','曲线 1 末点'),el('b',last[0][0].toPrecision(5)),el('b',last[0][1].toPrecision(5)))
+
     for(const id of ['xlsx','png','pdf'])$(id).disabled=+p.o.limit<100
     status(labels.join('　/　')+'　　'+names.map((n,i)=>(i+1)+' · '+n).join('　'))
    }
@@ -141,7 +143,7 @@ function table(rows,info){
  $('queue').innerHTML='<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>'
  if(!rows.length){
   const td=$('queue').insertRow().insertCell();td.colSpan=5
-  td.append(btn('添加当前实验',()=>submit()),'　',btn('批量扫速 / 重复',series))
+  td.textContent='尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。'
  }
  rows.forEach((r,i)=>{
   const tr=$('queue').insertRow()
@@ -235,10 +237,12 @@ async function ports(){
  $('body').replaceChildren(...nodes)
 }
 function tools(){
- dialog('兼容工具',[el('p','仅用于旧版 CV / LSV 流程。会按各项保存的参比条件换算为原始电位。'),
- btn('单项参数宏',async()=>{if(queue.length!==1)throw Error('限单项');text('feedback',await api('params',queue))}),
- btn('批量宏',async()=>{if(confirm('含 run，原厂执行会启动实验。仅导出文件？'))text('feedback',await api('batch',queue))}),
- el('p','预置参比适用于 0–60 °C，按 Metrohm 参比表线性插值。总偏移已含 pH，使用该模式不会重复换算。表值仅供估算，请优先使用实测校准。')])
+ dialog('工作台设置',[
+  btn('图形与坐标轴',()=>{$('box').close();panel(true)}),
+  btn('USB 端口检查',ports),
+  el('p','期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
+  el('p','回放来自已打开的数据，回放时自动保存在本机。工作站尚未接通实验采集。'),
+  el('p','预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。')])
 }
 async function init(){
  ;[groups,methods,defs,codes]=await api('catalog')
@@ -289,7 +293,7 @@ async function init(){
    prior=next;schedule(0)
   }catch(e){$('basis').value=prior;issue(e)}
  }
- mode('raw');method('cv');table([],[]);switchView('wave')
+ setupStudio();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }
 window.addEventListener('pywebviewready',()=>guard(init))

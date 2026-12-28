@@ -1,0 +1,138 @@
+"""One publication renderer for streamed snapshots, final views and downloads."""
+import io
+import math
+from decimal import Decimal
+import numpy as np
+from matplotlib.figure import Figure
+from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STYLE
+
+
+from matplotlib.ticker import MultipleLocator, FuncFormatter, AutoMinorLocator
+
+
+def scale_current(result,settings):
+    labels,rows,notes=result
+    if labels[1]!='Current (A)':
+        return result
+    unit=settings.get('unit','auto')
+    if unit=='auto':
+        peak=max(float(np.max(np.abs(r[2]))) for r in rows)
+        unit='mA' if peak>=.001 or peak==0 else 'µA' if peak>=1e-6 else 'nA' if peak>=1e-9 else 'pA'
+        settings['unit']=unit
+    factor={'A':1,'mA':1e3,'µA':1e6,'nA':1e9,'pA':1e12}[unit]
+    adjusted=[]
+    for (name,x,y,f),msg in zip(rows,notes):
+        stats=f'最小 {y.min()*factor:.4g} / 最大 {y.max()*factor:.4g} {unit}'
+        adjusted.append(msg.replace(f'最小 {y.min():.5g} / 最大 {y.max():.5g} A',stats))
+    return ((labels[0],f'Current ({unit})'),[(n,x,y*factor,f) for n,x,y,f in rows],adjusted)
+
+
+def nice_step(lo,hi):
+    """Choose a power-of-ten multiple with about five major intervals."""
+    target=(hi-lo)/5
+    power=10**math.floor(math.log10(target))
+    return min((power*i for i in (1,2,5,10)),key=lambda v:abs(math.log(v/target)))
+
+
+def limits(lo,hi,step=None):
+    if not math.isfinite(lo) or not math.isfinite(hi):
+        raise ValueError('坐标中有非有限值')
+    if step is not None and (not math.isfinite(step) or step<0):
+        raise ValueError('刻度间隔必须为正')
+    if lo==hi:
+        delta=max(.05,abs(lo)*.05)
+        lo,hi=lo-delta,hi+delta
+    step=step or nice_step(lo,hi)
+    if not math.isfinite(step) or step<=0 or (hi-lo)/step>40:
+        raise ValueError('请使用正刻度间距，每轴不超过 40 个主区间')
+    start=math.floor(lo/step+1e-9)*step
+    end=math.ceil(hi/step-1e-9)*step
+    return start,end,step
+
+
+def get_bounds(result,cfg=None):
+    cfg=cfg or {}
+    labels,rows,_=result
+    bounds=[]
+    for idx,key in enumerate(('x','y'),1):
+        lo=min(float(np.min(r[idx])) for r in rows)
+        hi=max(float(np.max(r[idx])) for r in rows)
+        if labels[idx-1]=='Frequency (Hz)':
+            low=10**math.floor(math.log10(lo))
+            bounds.append((low,max(low*10,10**math.ceil(math.log10(hi))),None))
+        else:
+            left,right,step=limits(lo,hi,float(cfg.get(key+'step') or 0))
+            # Leave clear space around a vertex without adding fractional tick labels.
+            gap=.12*step
+            if idx==2 or lo:
+                left=min(left,lo-gap)
+            right=max(right,hi+gap)
+            bounds.append((left,right,step))
+    return bounds
+
+
+def set_ticks(axis,step):
+    digits=max(0,-Decimal(str(float(f'{step:.12g}'))).normalize().as_tuple().exponent)
+    def fmt(value,_):
+        if abs(value)<step*1e-8:
+            value=0.
+        return f'{value:.{digits}f}'.replace('-','−')
+    axis.set_major_locator(MultipleLocator(step))
+    axis.set_major_formatter(FuncFormatter(fmt))
+    axis.set_minor_locator(AutoMinorLocator(STYLE['minorTicks']+1))
+
+
+def chart(result,ext,settings=None,bounds=None,geometry=None):
+    labels,rows,_=result
+    cfg=settings or {}
+    buf=io.BytesIO()
+    layout=cfg.get('layout','single')
+    bounds=bounds or get_bounds(result,cfg)
+    with chart_style(layout=layout):
+        fig=Figure()
+        ax=fig.subplots()
+        for idx,key in enumerate(('x','y')):
+            low,high,step=bounds[idx]
+            if cfg.get(key+'min','')!='':
+                low=float(cfg[key+'min'])
+            if cfg.get(key+'max','')!='':
+                high=float(cfg[key+'max'])
+            if low>=high or not all(map(math.isfinite,(low,high))):
+                raise ValueError(key.upper()+' 轴上下限无效')
+            if labels[idx]=='Frequency (Hz)':
+                if low<=0:
+                    raise ValueError('对数频率轴需要正数')
+                getattr(ax,'set_'+key+'scale')('log')
+            if step:
+                if cfg.get(key+'step','') and float(cfg[key+'step'])<=0:
+                    raise ValueError('刻度间隔必须为正')
+                if not cfg.get(key+'step','') and (cfg.get(key+'min') or cfg.get(key+'max')):
+                    step=nice_step(low,high)
+                if (high-low)/step>40:
+                    raise ValueError('主刻度太密，请增加间隔')
+                set_ticks(getattr(ax,key+'axis'),step)
+            getattr(ax,'set_'+key+'lim')(low,high)
+        if geometry is not None:
+            geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
+                            y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
+        colors=curve_colors(len(rows))
+        rates=[getattr(r[0],'scan',None) for r in rows]
+        by_rate=all(rates) and len(set(rates))==len(rows)
+        for i,((name,x,y,f),color) in enumerate(zip(rows,colors)):
+            label=f'{rates[i]:g} mV/s' if by_rate else str(name).replace('.bin','').replace('.txt','').replace('.csv','')[:24]
+            if not label or label.startswith('_') or '$' in label or not label.isascii():
+                label=str(i+1)
+            if str(name).endswith(' fit'):
+                label='Fit '+str(i//2+1)
+            marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            ax.plot(x,y,color=color,label=label,marker='o' if marker else None,
+                    linestyle='none' if name=='ΔI/2' else '-')
+            if name=='ΔI/2':
+                xx=np.array([min(x),max(x)])
+                ax.plot(xx,np.polyval(np.polyfit(x,y,1),xx),color=color)
+        ax.set(xlabel=labels[0],ylabel=labels[1])
+        if len(rows)>1 and cfg.get('legend')!='off':
+            add_legend(ax,ncols=max(1,math.ceil(len(rows)/7)))
+        finish_axes(ax)
+        fig.savefig(buf,format=ext,dpi=STYLE['exportDpi'] if ext=='png' else 160)
+    return buf.getvalue()

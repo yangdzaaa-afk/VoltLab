@@ -83,7 +83,7 @@ def test_folder(tmp_path,monkeypatch):
     assert api._dispatch('tick',None) is None
     p=dict(ids=[0],o=dict(ref=REF,basis='raw',limit=60,scan=100))
     res=api._dispatch('preview',p)
-    assert '3 点' in res[1][0] and 'RHE' in res[-1][0]
+    assert '3 点' in res[1][0] and 'RHE' in res[4][0]
     assert res[3][0][0]==pytest.approx(1.002+reference(REF))
     with pytest.raises(ValueError):
         api._dispatch('xlsx',p)

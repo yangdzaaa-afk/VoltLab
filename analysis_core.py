@@ -3,6 +3,11 @@ from scipy.stats import linregress
 from scipy.optimize import least_squares
 
 
+def charge_text(q):
+    scale,unit=next((f,u) for f,u in [(1,'C'),(1e3,'mC'),(1e6,'µC'),(1e9,'nC'),(1e12,'pC')] if abs(q)*f>=1 or f==1e12)
+    return f'{q*scale:.5g} {unit}'
+
+
 def split_cycles(x):
     turns = np.flatnonzero(np.diff(np.sign(np.diff(x)))) + 1
     turns = [j for j in turns if x[j] != x[j-1]]
@@ -112,7 +117,7 @@ def process(items, o):
                     if rate<=0:
                         raise ValueError('积分扫速必须为正')
                     charge=np.sum(items[idx][1][2])*abs(raw[1]-raw[0])*1000/rate
-                    msg+=f' · {rate:g} mV/s · 逐点电量 {charge:.6g} C'
+                    msg+=f' · {rate:g} mV/s · 电量 {charge_text(charge)}'
             if k=='E':
                 msg+=f' · 对应电位 {x[y.argmin()]:.5g} / {x[y.argmax()]:.5g} V'
             notes.append(prefix+msg)

@@ -1,10 +1,12 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站</title>
 <link rel="stylesheet" href="station.css">
-<header><b><svg width="32" height="23" viewBox="0 0 32 23"><path d="M0 12H6L11 3L19 20L25 12H32" fill="none" stroke="#69c5ff" stroke-width="2.8"/></svg>VoltLab</b>
-<button id="open">打开数据</button><button id="watch">监测 BIN 目录</button><i></i>
-<button id="load">打开方案</button><button id="save">保存方案</button><button id="more">工具</button>
-<span class="spacer"></span><button id="ports">○　CHI660E　未连接　⌄</button></header>
-<div id="strip"><strong>参比</strong><select id="kind">
+<header>
+<b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
+<button id="open">打开数据</button><button id="load">打开方案</button><button id="save">保存方案</button><button id="archive">历史记录</button>
+<button id="more">工具</button>
+<span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
+</header>
+<div id="strip"><strong>参比电极</strong><select id="kind">
 <option value="ags">Ag/AgCl · 饱和 KCl</option><option value="ag3">Ag/AgCl · 3 M KCl</option><option value="sce">甘汞 · 饱和 KCl</option><option value="she">自定义 · vs SHE</option><option value="total">实测总偏移 · 至 RHE</option></select>
 <label id="manual" hidden>偏移 <input id="offset" placeholder="V"> V</label>
 <label>pH <input id="ph" value="7.00"></label><label>温度 <input id="temp" value="25"> °C</label>
@@ -12,7 +14,7 @@
 <output id="shift">RHE</output></div>
 <main>
 <aside id="set">
-<h2>实验方法</h2><div id="methods"></div>
+<div class="head"><h2>实验设置</h2><button id="all">全部 31 项</button></div><div id="methods"></div>
 <form id="form"><h2 id="caption"></h2>
 <div class="line"><label>电位输入</label><select id="basis"><option value="rhe">V vs RHE</option><option value="raw">V vs 参比</option></select></div>
 <div id="inputs"></div>
@@ -20,14 +22,27 @@
 <div class="foot"><button id="enqueue" class="primary">加入实验序列</button><button type="button" id="series">批量设置</button></div></form>
 </aside>
 <div id="middle">
-<div class="bar"><button id="wave" class="selected">设定波形</button><button id="curve">数据曲线</button><span class="spacer"></span><small id="source">离线预览</small></div>
+<div class="bar"><button id="wave" class="selected">设定波形</button><button id="curve">数据曲线</button><span class="spacer"></span><small id="source">离线预览</small><button id="focus" title="展开绘图区">展开</button></div>
 <div id="canvas"><img id="plot"><div id="empty" hidden></div></div>
 <div id="readout"></div>
+<div id="transport"><span id="demoHelp">查看三组不同扫速的 CV 曲线</span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
+<label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
+<select id="speed" title="全程回放时长"><option value="30">30 秒</option><option value="10">10 秒</option><option value="60">60 秒</option></select>
+<button id="demo">打开示例</button></div>
 <div id="lower">
-<div class="bar"><button id="jobs" class="selected">实验序列</button><button id="datasets">数据文件</button><span class="spacer"></span><label id="replay" hidden>回看 <input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label><button id="clear" hidden>清空列表</button><small id="total"></small></div>
+<div class="bar"><button id="jobs" class="selected">实验序列</button><button id="datasets">数据文件</button><span class="spacer"></span><button id="watch">监测目录</button><button id="clear" hidden>清空列表</button><small id="total"></small></div>
 <div class="scroll"><table id="queue"></table><div id="files" hidden></div><div id="errors"></div></div></div>
 </div>
-<aside id="analyze"><h2>同步分析</h2>
+<aside id="analyze"><div class="bar"><button class="selected" id="analysisTab">分析</button><button id="paperTab">图形设置</button></div>
+<form id="styleForm" hidden>
+<h2>期刊图预设</h2>
+<label>版式<select name="layout"><option value="single">单栏</option><option value="double">双栏</option></select></label>
+<label>电流单位<select name="unit"><option value="auto">自动选择</option><option>mA</option><option>µA</option><option>nA</option><option>pA</option><option>A</option></select></label>
+<div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
+<h2>坐标轴</h2>
+<div id="axes"></div><button id="defaults" type="button">恢复默认设置</button>
+<p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
+</form><div id="analysisBody">
 <form id="options">
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
@@ -38,9 +53,9 @@
 <div class="pair cap" hidden><label>目标 / V RHE<input name="target"></label><label>Cs / μF cm⁻²<input name="cs"></label></div>
 </form>
 <h2 id="resultTitle">电位对照</h2><div id="notes"></div>
-<h2>导出当前曲线</h2><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button></div>
-<div id="hint"></div></aside>
+</div><div id="export"><h2>导出数据与图形</h2><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button></div>
+</div><div id="hint"></div></aside>
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
-<script src="ui.js"></script></html>
+<script src="ui.js"></script><script src="studio.js"></script></html>
