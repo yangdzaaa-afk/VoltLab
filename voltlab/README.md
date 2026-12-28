@@ -2,6 +2,14 @@
 
 [运行与打包](../docs/development.md) · [数值分析目录](analysis/) · [图形与工作簿](reporting/) · [对应的测试](../tests/) · [项目首页](../README.md)
 
+## 按模块浏览
+
+| 界面与结果 | 实验与记录 | 数据与计算 |
+|---|---|---|
+| [desktop · 窗口和操作入口](desktop/) | [experiments · 方法与时序](experiments/) | [formats · 文件解析](formats/) |
+| [ui · 交互和布局](ui/) | [acquisition · 离线接收和解码](acquisition/) | [data · 参比、列和单位](data/) |
+| [reporting · 图形与工作簿](reporting/) | [workflow · 回放、批次和存储](workflow/) | [analysis · 数值计算](analysis/) |
+
 ## 从窗口找到算法
 
 以导入 CV 并自动寻峰为例。下表沿一次实际操作列出代码入口。
@@ -17,6 +25,7 @@
 | 选择自动寻峰 | [桌面命令分发](desktop/app.py) · [绘图控制器](desktop/controllers/plotting.py) | [测量](analysis/measure.py) · [峰位和基线计算](analysis/peaks/autopeak.py) |
 | 扣基线、改点和裁剪 | [处理步骤](ui/scripts/workflow/editor.js) · [图上选点](ui/scripts/workflow/points.js) | [处理顺序](analysis/processing.py) · [基线](analysis/baselines.py) · [改点与裁剪](analysis/points.py) |
 | 核对峰形、导出图表 | [单位](data/units.py) · [图形预览](reporting/preview.py) | [图形渲染](reporting/paper.py) · [工作簿](reporting/workbook.py) |
+| 从上次的项目继续 | [项目菜单](ui/scripts/projects/) · [窗口](desktop/) | [项目内容](workflow/projects.py) · [通道存取](workflow/storage/channels.py) |
 | 重新打开记录 | [历史控制器](desktop/controllers/history.py) | [实验存储和校验](workflow/sessions.py) |
 
 ## 其他工作区

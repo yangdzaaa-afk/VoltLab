@@ -12,6 +12,12 @@
 | 批量处理 | 按方案配对数据，检查差异，逐项记录结果或恢复进度。 | [批次](worklist.py) · [汇总导出](../reporting/worklist_report.py) |
 | 文件转换 | 每个输入独立核对，防止覆盖和漏掉通道。 | [转换](conversion.py) · [文本导出](../formats/text_export.py) |
 
+## 项目和历史的保存范围
+
+[项目文件](projects.py)包含全部已载入通道、实验序列、未完成的草稿和各组选中曲线的处理步骤。窗口把[状态](../ui/scripts/projects/snapshot.js)交给[控制器](../desktop/controllers/projects.py)，数值数组留在本地 Python 进程里。[项目存储](storage/project.py)写入临时文件，通过校验后发布到没有被占用的新文件名。
+
+[历史记录](sessions.py)适用于一次分析、回放或接收，保留分析参数的变化和标记位置。它与项目文件共用[原始列和数据块](storage/channels.py)，各有独立的清单和打开入口。[范围与核查](../../docs/verification/formats/项目存取核查.md)
+
 ## 数据的保存边界
 
 - [sessions.Recorder](sessions.py) 在同一个 SQLite 事务里保存新增的行、通道说明和分析变更。事务完成后，窗口才会看到更新后的点数和条件。

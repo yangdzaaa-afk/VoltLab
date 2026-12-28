@@ -73,3 +73,14 @@ def test_method_inventory_covers_editor_and_distinguishes_real_samples():
         "ECN",
         "FTACV",
     }
+
+
+def test_source_navigation_reaches_each_layer():
+    source = ROOT / "voltlab"
+    guide = (source / "README.md").read_text(encoding="utf-8")
+    links = set(re.findall(r"\]\(([^)\n]+)/\)", guide))
+    for layer in source.iterdir():
+        if not ((layer / "__init__.py").is_file() or (layer / "index.html").is_file()):
+            continue
+        assert (layer / "README.md").is_file(), layer.name
+        assert layer.name in links, layer.name

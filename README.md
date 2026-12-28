@@ -1,12 +1,12 @@
 # VoltLab Studio
 
-[使用指南](docs/guide.md)　·　[开发指南](docs/development.md)　·　[方法清单](docs/verification/方法覆盖.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
+[使用指南](docs/guide.md)　·　[按操作查源码](voltlab/)　·　[开发指南](docs/development.md)　·　[方法清单](docs/verification/方法覆盖.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
 
 Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
 
 > **当前为离线版。** 可预览 31 种实验方法，分析文件和模拟数据。真实 USB 采集、输出控制、校准、联锁和停机尚未完成实机验证。回放进度只表示已读数据量。
 
-![三条模拟 CV 在 RHE 标度下的自动寻峰、基线和峰电流](docs/assets/autopeak.png)
+![同一项目的三条模拟 CV 与一组阻抗，按 RHE 标度显示峰位、基线和电流密度](docs/assets/autopeak.png)
 
 ## 快速开始
 
@@ -19,6 +19,8 @@ python -X utf8 -m voltlab
 
 依赖已就绪时可直接双击 [start.cmd](start.cmd)。在“实验设计”页选择“试用三组 CV 示例”，点“自动寻峰”查看不同扫速下的峰位和峰高，再选“特征图”比较峰电流与扫速平方根。使用真实样品前先核对参比电极、pH、温度、电流方向和面积。
 
+用左上角“项目”菜单或 **Ctrl+S** 将当前草稿、实验序列、全部曲线和分析设置另存为 `.vlproj`。按 **Ctrl+Shift+O** 在独立窗口中打开，原窗口保留。也可以把项目文件拖到 Windows 版程序图标上。[项目、VLT 和实验方案的区别](docs/guide.md#保存整个项目)
+
 想试用边读边分析，可打开“工具 → 离线分块接收”，选 SWV 和自动寻峰。三路合成信号会逐块写入历史，点“标记当前时刻”后可以回到该采样位置。操作详见[使用指南](docs/guide.md)。
 
 用“数据与通道 → 条件对照”检查多份样品的扫速、灵敏度和其他采集条件。按 **F1** 可查当前方法、公式与使用说明。试算和正式数据相互独立。[方程核查与限制](docs/verification/analysis/方程与帮助核查.md)
@@ -27,10 +29,10 @@ python -X utf8 -m voltlab
 
 | 入口 | 内容 |
 |---|---|
-| [voltlab](voltlab/) | 桌面应用、[用户界面](voltlab/ui/)、[实验编排](voltlab/experiments/)、[离线接收](voltlab/acquisition/) |
+| [voltlab](voltlab/) | [桌面窗口与控制器](voltlab/desktop/)、[用户界面](voltlab/ui/)、[实验编排](voltlab/experiments/)、[离线接收](voltlab/acquisition/) |
 | [voltlab/analysis](voltlab/analysis/) | [测峰与特征图](voltlab/analysis/peaks/)、[阻抗](voltlab/analysis/impedance/)、[定量](voltlab/analysis/quantitation/)、[CV 模拟](voltlab/analysis/simulation/)、腐蚀分析和信号处理 |
 | [voltlab/data](voltlab/data/) | [参比与 RHE](voltlab/data/reference.py)、[单位换算](voltlab/data/units.py)、[表格列与数值导出](voltlab/data/tables.py) |
-| [voltlab/workflow](voltlab/workflow/) | 记录与恢复、目录监测、分块接收、批量工作流 |
+| [voltlab/workflow](voltlab/workflow/) | [项目与草稿](voltlab/workflow/projects.py)、记录与恢复、目录监测、分块接收、批量工作流 |
 | [voltlab/formats](voltlab/formats/) · [voltlab/reporting](voltlab/reporting/) | 文件读写、图像与工作簿导出 |
 | [tests](tests/) | 按功能分组的回归测试 |
 | [tools](tools/) | Windows 构建、完整检查、原厂文件与算法对照 |

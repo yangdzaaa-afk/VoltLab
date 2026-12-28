@@ -6,7 +6,7 @@
 
 | 操作 | 命令 |
 |---|---|
-| [Windows 桌面自检](check_desktop.py)，模拟数据、临时历史、目录监测、转换回读及追加文件的分块接收 | `python -X utf8 -m tools.check_desktop` |
+| [Windows 桌面自检](check_desktop.py)，模拟数据、[独立项目窗口](verify/desktop/projects.py)、临时历史、目录监测、转换回读及追加文件的分块接收 | `python -X utf8 -m tools.check_desktop` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |

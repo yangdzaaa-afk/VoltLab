@@ -20,6 +20,7 @@ python -X utf8 -m tools.check_desktop
 | 峰位、基线、电流符号或拟合变化 | [自动寻峰](analysis/test_autopeak.py) · [基线](analysis/test_baselines.py) · [符号](analysis/test_convention.py) · [全部分析](analysis/) |
 | 缩放、标注错位或表格不一致 | [图形导航](reporting/test_navigation.py) · [标注](reporting/test_annotations.py) · [数据表](reporting/test_grid.py) |
 | 边读边写、通道和标记 | [接收线程](workflow/test_streaming.py) · [桌面命令与导出](desktop/test_capture.py) |
+| 另存项目、打开和切换窗口 | [项目存储](workflow/test_projects.py) · [窗口状态](desktop/test_projects.py) · [实际 WebView2 场景](../tools/verify/desktop/projects.py) |
 | 回放、续做或重开记录异常 | [监测](workflow/test_monitor.py) · [回放](workflow/test_live.py) · [批次](workflow/test_worklist.py) · [实验记录](workflow/test_workflow.py) |
 | 窗口、资源或命令分发报错 | [包结构与导入方向](desktop/test_package.py) · [命令注册](desktop/test_controllers.py) · [全部桌面测试](desktop/) |
 | 采样换算结果变化 | [离线解码测试](acquisition/) |
