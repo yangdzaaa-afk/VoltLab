@@ -30,7 +30,7 @@ let groups,methods,defs,codes,tech='cv',queue=[],edit=-1,files=[],view='wave',re
 const code=k=>codes[k]||k.toUpperCase()
 const ref=()=>Object.fromEntries(['kind','offset','ph','temp'].map(k=>[k,$(k).value]))
 const fields=()=>Object.fromEntries(new FormData($('form')))
-const row=()=>({name:$('name').value.trim(),ref:ref(),tech,basis:$('basis').value,fields:fields()})
+const row=()=>({name:$('name').value.trim(),ref:ref(),area:$('area').value,tech,basis:$('basis').value,fields:fields()})
 function reflayout(){
  const k=$('kind').value
  $('manual').hidden=!['total','she'].includes(k)
@@ -76,34 +76,48 @@ function pick(k){
  $('name').value=code(k)+'_'+String(queue.length+1).padStart(2,'0')
  switchView('wave')
 }
-function lower(jobs){
- $('limit').disabled=jobs||!files.length; $('queue').hidden=!jobs;$('files').hidden=jobs;$('clear').hidden=jobs
- $('errors').hidden=jobs
- for(const id of ['jobs','datasets'])$(id).classList.toggle('selected',jobs===(id==='jobs'))
- text('total',jobs?queue.length+' 项':files.length+' 个文件')
-}
+const styles={}
 function switchView(v){
+ const changed=view!==v
+ if(changed){
+  styles[view]=paper()
+  $('styleForm').reset();formSet($('styleForm'),styles[v]||{})
+  panel(false)
+  document.body.classList.remove('focus')
+  text('focus','展开')
+ }
  view=v
  document.body.classList.toggle('planView',v==='wave')
  for(const id of ['wave','curve'])$(id).classList.toggle('selected',v===id)
- lower(v==='wave');schedule(0)
+ text('analysisTab',v==='wave'?'实验条件':'分析')
+ if(v==='curve')updateSelection()
+ else {
+  $('next').hidden=false;$('resultTitle').hidden=false
+  text('plotName',methods[tech][0]+' · 设定波形')
+ }
+ schedule(0)
 }
 function payload(){
- return {ids:Array.from(document.querySelectorAll('#files input:checked'),n=>+n.value),
- o:{...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}}
+ const ids=checked(),k=files[ids[0]]?.[1]
+ const o={...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}
+ if(k!=='E'){o.r='';o.cycle='';o.scan=''}
+ if(linked)o.conditionsFrom=linked
+ return {ids,o}
 }
 function schedule(ms=220){
  clearTimeout(timer)
  const r=++revision
- for(const id of ['xlsx','png','pdf'])$(id).disabled=true
+ for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=true
  $('plot').removeAttribute('src');$('empty').hidden=false
  text('empty','正在更新…');text('readout','');text('notes','');text('shift','RHE …')
+ for(const line of $('files').children)line.style.removeProperty('--series')
  text('source',view==='wave'?'设定值 · 未采集':'文件数据');$('play').disabled=view==='wave'||!payload().ids.length
  timer=setTimeout(async()=>{
   try{
-   const shift=await api('reference',ref())
+   const needsRef=view==='wave'||(['E','V','ZE'].includes(files[checked()[0]]?.[1])&&$('options').elements.basis.value==='raw')
+   const shift=needsRef?await api('reference',ref()):null
    if(r!==revision)return
-   text('shift','RHE = E参比 '+signed(shift)+' V')
+   text('shift',needsRef?'RHE = E参比 '+signed(shift)+' V':'当前数据不换算电位')
    if(view==='wave'){
     const d=await api('wave',{...row(),paper:paper()})
     if(r!==revision)return
@@ -118,20 +132,23 @@ function schedule(ms=220){
     if(Object.keys(d.values).length)$('notes').append(table)
     else text('notes','当前方法无固定电位设定')
     $('readout').append(el('b',code(tech)),el('span',d.note),el('b',time(d.duration)))
-    text('hint','设定电位以 RHE 为主，实际参比值见上表。')
+    text('hint','波形按 RHE 显示。此处仅预览设定，未向仪器发送指令。')
     status('离线编排　·　'+methods[tech][0]+'　·　'+d.axis)
    }else{
     text('resultTitle','分析结果')
-    text('hint','所选文件共用顶部参比条件。BIN 轴和通道按样本解析，请与原厂核对。回看按点数截取，导出请回到 100%。')
+    text('hint','')
     const p=payload()
-    if(!p.ids.length){text('empty','打开 BIN、TXT 或 CSV 查看曲线\n也可以监测目录，保存后自动加载新 BIN');status('等待数据');return}
+    if(!p.ids.length){
+     text('empty',files.length?'点击左侧文件名查看曲线，勾选多条可叠加':'导入 BIN、TXT 或 CSV 查看曲线\n也可以监测目录，保存后自动加载新 BIN')
+     status('等待数据');return
+    }
     const result=await api('preview',p)
     const [,,names,,labels]=result
     if(r!==revision)return
     display(result)
     text('source',(+p.o.limit<100?'回看 '+p.o.limit+'% · ':'')+names.length+' 条曲线')
 
-    for(const id of ['xlsx','png','pdf'])$(id).disabled=+p.o.limit<100
+    for(const id of ['xlsx','png','pdf','snapshot'])$(id).disabled=+p.o.limit<100
     status(labels.join('　/　')+'　　'+names.map((n,i)=>(i+1)+' · '+n).join('　'))
    }
   }catch(e){if(r===revision){text('empty',e.message);issue(e)}}
@@ -151,12 +168,12 @@ function table(rows,info){
   const ops=tr.insertCell()
   ops.append(btn('编辑',()=>{
    edit=i;method(r.tech,r.fields)
-   for(const k of ['kind','offset','temp','ph'])$(k).value=r.ref[k]??''
+   applySettings(r);linked=null;text('connect','套用实验条件')
    reflayout();$('basis').value=r.basis;$('name').value=r.name;text('enqueue','保存修改');switchView('wave')
   }),btn('移除',()=>replace(rows.filter((_,j)=>j!==i))))
   if(i)ops.append(btn('↑',()=>{let a=rows.slice();a.splice(i,1);a.splice(i-1,0,r);return replace(a)}))
  })
- lower(true)
+ text('total',rows.length+' 项');$('save').disabled=!rows.length
 }
 async function replace(rows){
  const data=rows.length?await api('queue',rows):[]
@@ -183,14 +200,104 @@ function series(){
   await replace([...queue,...rows]);$('box').close()
  })])
 }
-function drawFiles(list,ids,errors){
+const types={E:'电位–电流',t:'时间–电流',V:'时间–电位',C:'时间–电量',Z:'阻抗谱',ZE:'电位–阻抗',ZT:'时间–阻抗',index:'序号',Q:'频移'}
+const checked=()=>Array.from(document.querySelectorAll('#files input:checked'),n=>+n.value)
+const primary=name=>!(/ · (正向|反向|同相|正交|分量 [12]|Re|Im|通道 [234]|首块 · 电量|电量)$/.test(name))
+let linked=null
+function applySettings(r){
+ for(const k of ['kind','offset','temp','ph'])$(k).value=r.ref[k]??''
+ $('area').value=r.area??''
+ reflayout()
+}
+function conditions(){
+ const options=queue.map((r,i)=>[i,code(r.tech)+'　'+r.name])
+ if(!options.length)return dialog('套用实验条件',[el('p','先在实验设计里加入实验，或打开一份已保存的方案。'),btn('去实验设计',()=>{$('box').close();switchView('wave')})])
+ const pick=select(options),summary=el('p','')
+ pick.onchange=()=>{
+  const r=queue[+pick.value],ref=r.ref
+  const name=Array.from($('kind').options).find(o=>o.value===ref.kind)?.text
+  summary.textContent=[name,['she','total'].includes(ref.kind)?ref.offset+' V':'',ref.kind==='total'?'':'pH '+ref.ph+'　'+ref.temp+' °C',r.area?r.area+' cm²':'面积未填'].filter(Boolean).join('　')
+ }
+ pick.onchange()
+ dialog('套用实验条件',[line('选择实验',pick),summary,el('p','对当前工作区的全部曲线使用这组参比、pH、温度和电极面积。请确认原始电位标度。不会改变文件内的扫速和原始点。'),btn('应用并更新曲线',()=>{
+  linked=structuredClone(queue[+pick.value]);applySettings(linked)
+  text('connect','条件 · '+linked.name);$('box').close();schedule(0)
+ })])
+}
+function updateSelection(){
+ const ids=checked(),kind=files[ids[0]]?.[1]
+ text('selected','已选 '+ids.length+' / '+files.length+' 条'+(kind?'　'+types[kind]:''))
+ text('plotName',kind?types[kind]:'数据曲线')
+ $('single').disabled=ids.length<2
+ $('same').disabled=!kind
+ $('clear').disabled=!files.length
+ $('find').hidden=!files.length
+ const current=$('mode').value
+ const techniques=ids.map(i=>files[i][4]).filter(Boolean)
+ const cycle=kind==='E'&&techniques.every(k=>k==='CV')
+ const allowed=kind==='Z'?['raw','bode','phase','eis']:['raw']
+ if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
+ if(cycle)allowed.push('cap')
+ mode(allowed.includes(current)?current:'raw',allowed)
+ const options=$('options').elements
+ options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
+ options.r.parentElement.parentElement.hidden=kind!=='E'
+ options.cycle.parentElement.hidden=!cycle
+ if(!cycle)options.cycle.value=''
+ options.scan.parentElement.hidden=kind!=='E'||!ids.some(i=>files[i][3])||$('mode').value!=='raw'
+ if(options.scan.parentElement.hidden)options.scan.value=''
+ $('options').hidden=!kind
+ $('export').hidden=!kind
+ $('resultTitle').hidden=!kind
+ $('next').hidden=!!kind
+ $('same').title='在搜索结果中选择同方法、同通道的曲线'
+ $('connect').disabled=!kind
+}
+function selectFiles(ids){
+ const before=checked()
+ if(ids.join()!==before.join())$('options').elements.rates.value=''
+ for(const c of $('files').querySelectorAll('input'))c.checked=ids.includes(+c.value)
+ $('limit').value=100;text('pct','100%')
+ switchView('curve')
+}
+function drawFiles(list,ids,errors,restore=false){
+ if(!restore)$('options').elements.rates.value=''
+ $('filter').value=''
  $('limit').value=100;text('pct','100%');files=list;$('files').replaceChildren()
- list.forEach(([name,k,n],i)=>{
-  const label=el('label',''),c=el('input','')
-  c.type='checkbox';c.checked=ids.includes(i);c.value=i;c.onchange=()=>switchView('curve')
-  label.append(c,' '+name+'　',el('small',({E:'电位–电流',t:'时间–电流',V:'时间–电位',C:'电量',Z:'阻抗',ZE:'电位–阻抗',ZT:'时间–阻抗',index:'序号',Q:'频移'})[k]+'　'+n+' 点'));$('files').append(label)
+ if(!list.length)$('files').append(el('p','导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
+ list.forEach(([name,k,n,rate,technique],i)=>{
+  const line=el('div',''),c=el('input','')
+  const body=btn('',()=>selectFiles([i]))
+  body.title='单独查看 '+name
+  body.append(el('strong',name),el('small',(technique||types[k])+'　'+n.toLocaleString()+' 点'+(rate?'　'+rate+' mV/s':'')))
+  c.type='checkbox';c.checked=ids.includes(i);c.value=i;c.title='叠加 '+name
+  c.onchange=()=>{
+   $('options').elements.rates.value=''
+   selectFiles(checked().filter(j=>list[j][1]===k))
+  }
+  line.append(c,body);$('files').append(line)
  })
- text('errors',errors.join('\n'));switchView('curve')
+ text('errors',errors.join('\n'));switchView('curve');$('library').querySelector('.scroll').scrollTop=0
+ if(ids.length&&!errors.length)$('files').children[ids[0]].scrollIntoView({block:'nearest'})
+}
+function setupLibrary(){
+ bind('connect',conditions)
+ bind('bring',()=>$('open').click())
+ bind('single',()=>selectFiles(checked().slice(0,1)))
+ bind('same',()=>{
+  const first=files[checked()[0]]
+  const channel=name=>name.split(' · ').slice(1).join()
+  const ids=files.flatMap(([name,k,,,m],i)=>{
+   const match=k===first[1]&&m===first[4]&&channel(name)===channel(first[0])
+   return match&&!$('files').children[i].hidden?[i]:[]
+  })
+  if(!ids.length)throw Error('筛选结果中没有同类曲线')
+  selectFiles(ids)
+ })
+ $('filter').oninput=()=>{
+  const q=$('filter').value.toLowerCase().trim()
+  for(const line of $('files').children)line.hidden=!line.textContent.toLowerCase().includes(q)
+ }
 }
 async function stop(){
  if(watching)await api('stop')
@@ -205,15 +312,16 @@ async function tick(){
   const [list,ids,errors]=result
   if(ids.length){
    const k=list[ids.at(-1)][1]
-   drawFiles(list,[...payload().ids,...ids].filter(i=>list[i][1]===k),errors)
-  }else{lower(false);text('errors',errors.join('\n'));status(errors.join(' / '),true)}
+   drawFiles(list,[...payload().ids,...ids].filter(i=>list[i][1]===k&&list[i][4]===list[ids.at(-1)][4]),errors)
+  }else{text('errors',errors.join('\n'));status(errors.join(' / '),true)}
  }finally{busy=false}
 }
-function mode(v){
+function mode(v,allowed=null){
  $('mode').value=v
  for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
  for(const [k,t] of Object.entries({raw:'曲线 / 极值',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
+  if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)
  }
@@ -249,20 +357,24 @@ async function init(){
  $('limit').oninput=()=>{text('pct',$('limit').value+'%');schedule(90)}
  bind('ports',ports);bind('more',tools)
  bind('wave',()=>switchView('wave'));bind('curve',()=>switchView('curve'))
- bind('jobs',()=>lower(true));bind('datasets',()=>lower(false))
+ setupLibrary()
  bind('series',series)
  bind('save',async()=>status(await api('savequeue',queue)))
  bind('load',async()=>{
   if(queue.length&&!confirm('替换当前实验序列？'))return
-  const rows=await api('load');if(rows)await replace(rows)
+  const rows=await api('load');if(rows){await replace(rows);switchView('wave');$('queue').querySelector('td button')?.click()}
  })
  bind('open',async()=>{
-  await stop()
   const [list,errors]=await api('open')
-  const ids=payload().ids
-  for(let i=files.length;i<list.length;i++){
-   if(/ · (分量|Re$|Im$|通道 [234])/.test(list[i][0]))continue
-   if(!ids.length||list[ids[0]][1]===list[i][1])ids.push(i)
+  if(list.length===files.length&&!errors.length)return
+  await stop()
+  const added=list.slice(files.length)
+  const first=added[0]?.[1]
+  const ids=added.length?added.flatMap(([name,k,,,m],i)=>k===first&&m===added[0][4]&&primary(name)?[files.length+i]:[]):checked()
+  if(added.length&&!ids.length)ids.push(files.length)
+  if(added.length){
+   $('options').reset();panel(false)
+   text('live','文件分析 · 请核对参比和标度')
   }
   drawFiles(list,ids,errors)
  })
@@ -271,9 +383,9 @@ async function init(){
   const folder=await api('watch')
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
- bind('clear',async()=>{await stop();await api('clear');drawFiles([],[],[])})
+ bind('clear',async()=>{await stop();await api('clear');$('options').reset();drawFiles([],[],[])})
  for(const k of ['xlsx','png','pdf'])bind(k,async()=>status(await api(k,payload())))
- $('strip').oninput=()=>{reflayout();schedule()}
+ $('strip').oninput=()=>{linked=null;text('connect','套用实验条件');reflayout();schedule()}
  $('form').oninput=()=>view==='wave'?schedule():switchView('wave')
  $('form').onsubmit=e=>{e.preventDefault();guard(submit)}
  $('options').onsubmit=e=>e.preventDefault()
@@ -284,7 +396,8 @@ async function init(){
   const next=$('basis').value
   if(prior===next)return
   try{
-   const shift=await api('reference',ref())*(next==='raw'?-1:1)
+   const needsRef=view==='wave'||(['E','V','ZE'].includes(files[checked()[0]]?.[1])&&$('options').elements.basis.value==='raw')
+   const shift=needsRef?await api('reference',ref()):null*(next==='raw'?-1:1)
    const adjust=v=>String(+(Number(v)+shift).toFixed(9))
    for(const node of $('inputs').querySelectorAll('input')){
     if(['ei','ef','el','eh','e3'].includes(node.name)&&node.value.trim())node.value=adjust(node.value)

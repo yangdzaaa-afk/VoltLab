@@ -3,12 +3,28 @@ let playing=false,paused=false,serial=0
 let axes=null
 function display([img,notes,names,last,labels,geometry]){
  axes=geometry
+ const colors=geometry.colors||[]
+ const colorAt=i=>$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
+ checked().forEach((id,i)=>{
+  const row=$('files').children[id]
+  if(colorAt(i))row.style.setProperty('--series',colorAt(i))
+ })
  image(img);text('notes','')
  for(const msg of notes){
-  const [title,...detail]=msg.split(/ · +|\n/)
+  const [title,...detail]=msg.split(/ +·  +|\n/)
   const article=el('article','')
   article.append(el('b',title.trim()))
-  for(const val of detail)article.append(el('span',val))
+  const color=colorAt($('notes').childElementCount)
+  if(color)article.style.setProperty('--series',color)
+  for(const val of detail.flatMap(v=>v.split(' · '))){
+   const pair=val.trim().match(/^(最小|对应电位|电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
+   if(!pair){article.append(el('span',val));continue}
+   const entry=(key,value)=>{const r=el('div','');r.append(el('small',key),el('strong',value));article.append(r)}
+   if(pair[1]==='最小'&&pair[2].includes(' / 最大 ')){
+    const [lo,hi]=pair[2].split(' / 最大 ')
+    entry('最小',lo+' '+hi.split(' ').at(-1));entry('最大',hi)
+   }else entry(pair[1],pair[2])
+  }
   $('notes').append(article)
  }
  text('readout','')
@@ -21,8 +37,8 @@ function display([img,notes,names,last,labels,geometry]){
 }
 function freeze(on){
  playing=on
- for(const id of ['strip','set','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
- for(const id of ['png','pdf','xlsx'])$(id).disabled=on
+ for(const id of ['strip','set','library','analyze','lower','wave','curve','open','watch','load','save','archive','more','ports','speed','demo'])$(id).inert=on
+ for(const id of ['png','pdf','xlsx','snapshot'])$(id).disabled=on
  $('limit').disabled=on;$('finish').hidden=!on
  $('play').textContent=on?'Ⅱ　暂停':'▶　回放'
 }
@@ -83,18 +99,26 @@ function formSet(form,data){
 }
 async function historyList(){
  const list=await api('recordings')
- const nodes=[el('p','本机文件回放 · 每次写入保留原始点和当时的分析条件。'+(list.length?'':'暂无记录。'))]
- for(const name of list){
-  nodes.push(btn(name,async()=>{
+ const nodes=[el('p',list.length?'打开记录将恢复所选曲线、参比条件和图形设置。':'还没有记录。在数据分析中保存一次分析，或回放文件。')]
+ for(const item of list){
+  const name=item.file
+  if(item.state==='unavailable'){nodes.push(el('p',name+' · 无法读取记录'));continue}
+  const stamp=name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
+  const label=[item.plan,item.first,item.count+' 条',item.source==='analysis'?'分析':'回放',item.state!=='complete'?'未完成':''].filter(Boolean).join(' · ')
+  const button=btn('',async()=>{
    await stop()
    const [[all,ids],o,state]=await api('restore',name)
    $('box').close()
+   if(view!=='curve')switchView('curve')
+   linked=o.conditionsFrom??null;text('connect',linked?'条件 · '+linked.name:'套用实验条件')
    formSet($('options'),o);formSet($('styleForm'),o.paper)
    for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
    $('area').value=o.area??''
-   reflayout();mode(o.mode);drawFiles(all,ids,[])
-   text('live',state==='complete'?'历史回放 · 全程':'历史回放 · 不完整记录')
-  }))
+   reflayout();mode(o.mode);drawFiles(all,ids,[],true)
+   panel(false)
+   text('live',state==='complete'?'已恢复 · '+stamp:'历史回放 · 不完整记录')
+  })
+  button.className='record';button.append(el('strong',label),el('small',stamp));nodes.push(button)
  }
  dialog('历史记录',nodes)
 }
@@ -151,6 +175,13 @@ function setupStudio(){
  bind('all',catalog)
  bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
  bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开')})
+ bind('snapshot',async()=>{
+  $('snapshot').disabled=true
+  try{
+   await api('snapshot',payload())
+   text('live','分析已保存 · 可从历史记录重新打开')
+  }finally{$('snapshot').disabled=false}
+ })
  bind('archive',historyList);bind('play',play)
  bind('finish',async()=>{
   serial++

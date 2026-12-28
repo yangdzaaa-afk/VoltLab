@@ -1,5 +1,6 @@
 """Append-only experiment records. The producer never waits for the UI to render."""
 from datetime import datetime
+from contextlib import closing
 from pathlib import Path
 import json
 import os
@@ -16,13 +17,16 @@ def home():
 
 
 def load(path):
-    with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
         state,settings,meta=db.execute('select state,settings,meta from run').fetchone()
         settings=json.loads(settings)
         result=[]
-        for i,(label,rate,k,n,cols) in enumerate(json.loads(meta)):
+        for i,(label,rate,k,n,cols,*extra) in enumerate(json.loads(meta)):
             name=TraceName(label)
             name.scan=rate
+            name.technique=extra[0] if extra else None
+            if cols!=(3 if k=='Z' else 2) or not isinstance(n,int) or n<2:
+                raise ValueError('记录通道或长度异常')
             buf=bytearray()
             for at,raw in db.execute('select pos,raw from chunks where series=? order by pos',(i,)):
                 if at*cols*8!=len(buf):
@@ -31,11 +35,21 @@ def load(path):
             if len(buf)<16*cols:
                 raise ValueError('记录尚不足两个点')
             arr=np.frombuffer(buf,dtype='<f8').reshape(-1,cols)
+            if not np.isfinite(arr).all():
+                raise ValueError('记录包含非有限数值')
             if len(arr)>n or (state=='complete' and len(arr)!=n):
                 raise ValueError('记录长度与清单不匹配')
             result.append((name,(k,arr[:,0],arr[:,1],arr[:,2] if cols==3 else None)))
-    db.close()
     return result,settings,state
+
+
+def describe(path):
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        source,state,settings,meta=db.execute('select * from run').fetchone()
+        o=json.loads(settings)
+        rows=json.loads(meta)
+        return dict(file=path.name,source=source,state=state,first=rows[0][0],
+                    count=len(rows),mode=o.get('mode','raw'),plan=(o.get('conditionsFrom') or {}).get('name',''))
 
 
 class Session:
@@ -77,16 +91,22 @@ class Session:
         with self.lock:
             self.counts=counts
 
-    def _work(self):
+    def save_analysis(self):
+        self._work(instant=True)
+        if self.state!='complete':
+            raise IOError(self.error or '保存不完整')
+        return self.path.name
+
+    def _work(self,instant=False):
         db=None
         try:
             db=sqlite3.connect(self.path)
             db.execute('pragma synchronous=FULL')
             db.execute('create table run(source,state,settings,meta)')
             db.execute('create table chunks(series integer,pos integer,raw blob,primary key(series,pos))')
-            meta=[(str(n),getattr(n,'scan',None),k,len(x),2 if f is None else 3)
+            meta=[(str(n),getattr(n,'scan',None),k,len(x),2 if f is None else 3,getattr(n,'technique',None))
                   for n,(k,x,y,f) in self.items]
-            db.execute('insert into run values(?,?,?,?)',('replay','incomplete',json.dumps(self.settings),json.dumps(meta)))
+            db.execute('insert into run values(?,?,?,?)',('analysis' if instant else 'replay','incomplete',json.dumps(self.settings),json.dumps(meta)))
             db.commit()
             elapsed=0
             last=time.monotonic()
@@ -94,7 +114,7 @@ class Session:
                 now=time.monotonic()
                 if not self.paused.is_set():
                     elapsed+=now-last
-                    ratio=min(1,elapsed/self.seconds)
+                    ratio=1 if instant else min(1,elapsed/self.seconds)
                     self._commit(db,[max(2,int(m[3]*ratio)) for m in meta])
                     if ratio==1:
                         break

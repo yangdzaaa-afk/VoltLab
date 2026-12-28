@@ -2,7 +2,8 @@
 <link rel="stylesheet" href="station.css">
 <header>
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
-<button id="open">打开数据</button><button id="load">打开方案</button><button id="save">保存方案</button><button id="archive">历史记录</button>
+<nav><button id="wave">实验设计</button><button id="curve">数据分析</button></nav>
+<button id="open">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
 <button id="more">工具</button>
 <span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
 </header>
@@ -13,25 +14,31 @@
 <label>面积 <input id="area" placeholder="选填"> cm²</label><span class="spacer"></span>
 <output id="shift">RHE</output></div>
 <main>
+<aside id="library">
+<div class="head"><h2>数据与通道</h2><button id="clear">清空</button></div>
+<div id="find"><input id="filter" placeholder="搜索文件或通道" type="search"><div class="foot"><button id="same">叠加同类</button><button id="single">仅保留首条</button></div></div>
+<div class="scroll"><div id="errors"></div><div id="files"></div></div>
+<div id="link"><small id="selected"></small><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button></div>
+</aside>
 <aside id="set">
-<div class="head"><h2>实验设置</h2><button id="all">全部 31 项</button></div><div id="methods"></div>
+<div class="head"><h2>实验设置</h2><button id="all">全部方法　›</button></div><div id="methods"></div>
 <form id="form"><h2 id="caption"></h2>
-<div class="line"><label>电位输入</label><select id="basis"><option value="rhe">V vs RHE</option><option value="raw">V vs 参比</option></select></div>
+<div class="line"><label>输入标度</label><select id="basis"><option value="rhe">V vs RHE</option><option value="raw">V vs 参比</option></select></div>
 <div id="inputs"></div>
 <div class="line"><label for="name">实验名称</label><input id="name" value="CV_01"></div>
 <div class="foot"><button id="enqueue" class="primary">加入实验序列</button><button type="button" id="series">批量设置</button></div></form>
 </aside>
 <div id="middle">
-<div class="bar"><button id="wave" class="selected">设定波形</button><button id="curve">数据曲线</button><span class="spacer"></span><small id="source">离线预览</small><button id="focus" title="展开绘图区">展开</button></div>
+<div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><button id="focus" title="展开绘图区">展开</button></div>
 <div id="canvas"><img id="plot"><div id="empty" hidden></div></div>
 <div id="readout"></div>
-<div id="transport"><span id="demoHelp">查看三组不同扫速的 CV 曲线</span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
+<div id="transport"><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
 <label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
 <select id="speed" title="全程回放时长"><option value="30">30 秒</option><option value="10">10 秒</option><option value="60">60 秒</option></select>
-<button id="demo">打开示例</button></div>
+</div>
 <div id="lower">
-<div class="bar"><button id="jobs" class="selected">实验序列</button><button id="datasets">数据文件</button><span class="spacer"></span><button id="watch">监测目录</button><button id="clear" hidden>清空列表</button><small id="total"></small></div>
-<div class="scroll"><table id="queue"></table><div id="files" hidden></div><div id="errors"></div></div></div>
+<div class="bar"><strong>实验序列</strong><small id="total"></small><span class="spacer"></span><button id="save">保存方案</button></div>
+<div class="scroll"><table id="queue"></table></div></div>
 </div>
 <aside id="analyze"><div class="bar"><button class="selected" id="analysisTab">分析</button><button id="paperTab">图形设置</button></div>
 <form id="styleForm" hidden>
@@ -44,17 +51,21 @@
 <p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
 </form><div id="analysisBody">
 <form id="options">
+<div id="modes"></div>
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
-<label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><div id="modes"></div><input type="hidden" name="mode" id="mode" value="raw">
+<label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
 <div class="pair tafel" hidden><label>下限 / V<input name="low"></label><label>上限 / V<input name="high"></label></div>
 <label class="tafel" hidden>平衡电位 / V vs RHE<input name="eq"></label>
 <label class="cap" hidden>各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40"></label>
 <div class="pair cap" hidden><label>目标 / V RHE<input name="target"></label><label>Cs / μF cm⁻²<input name="cs"></label></div>
 </form>
 <h2 id="resultTitle">电位对照</h2><div id="notes"></div>
-</div><div id="export"><h2>导出数据与图形</h2><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button></div>
-</div><div id="hint"></div></aside>
+</div><div id="export"><button id="snapshot" class="primary">保存分析到历史记录</button><div class="foot"><button id="xlsx">Excel</button><button id="png">PNG</button><button id="pdf">PDF</button></div>
+</div><div id="hint"></div>
+<div id="next"><h2>查看实验数据</h2>
+<button id="bring" class="primary">导入 BIN / TXT / CSV</button>
+<button id="demo">试用三组 CV 示例</button></div></aside>
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>

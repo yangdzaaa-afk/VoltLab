@@ -194,6 +194,8 @@ def validate(rows):
             raise ValueError('旧版模板没有参比信息，请重新设置电位')
         if not isinstance(row.get('name'),str) or not row['name'].strip():
             raise ValueError('请填写实验名称')
+        if str(row.get('area','')).strip() and value(row,'area')<=0:
+            raise ValueError('请填写正的电极面积')
         data=program(row)
         summaries.append({k:data[k] for k in ('values','shift','note','duration')})
     return summaries

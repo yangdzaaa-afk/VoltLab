@@ -83,15 +83,19 @@ def frame(result,o,bounds=None):
 class Api:
     def __init__(self):
         self._items=[]
+        self._examples=None
         self._session=None
         self._chart=None
         self._watch=None
 
 
+    def _list(self):
+        return [(name,d[0],len(d[1]),getattr(name,'scan',None),getattr(name,'technique',None)) for name,d in self._items]
+
     def _add(self,items):
         n=len(self._items)
         self._items.extend(items)
-        return [[(name,d[0],len(d[1])) for name,d in self._items],list(range(n,len(self._items)))]
+        return [self._list(),list(range(n,len(self._items)))]
 
     def call(self,cmd,p):
         with lock:
@@ -119,13 +123,28 @@ class Api:
                     best=[float(dist[j]),n,j+1,float(x[j]),float(y[j]),float(u[j]),float(v[j])]
             return best
         if cmd=='examples':
+            if self._examples is not None:
+                return self._list(),self._examples
             root=Path.home()/'Desktop/chi660/chi660e'
             files=[root/f'cv{i}.bin' for i in (4,5,6)]
             if not all(f.is_file() for f in files):
                 raise ValueError('未找到桌面示例，可用“打开数据”选择自己的文件')
-            return self._add([entry for f in files for entry in bundle(f)])
+            rows,self._examples=self._add([entry for f in files for entry in bundle(f)])
+            return rows,self._examples
         if cmd=='recordings':
-            return [f.name for f in sorted(sessions.home().glob('*.vlt'),reverse=True)]
+            records=[]
+            for path in sorted(sessions.home().glob('*.vlt'),reverse=True):
+                try:
+                    records.append(sessions.describe(path))
+                except Exception:
+                    records.append(dict(file=path.name,state='unavailable'))
+            return records
+        if cmd=='snapshot':
+            if int(p['o'].get('limit') or 100)!=100:
+                raise ValueError('请先回到 100% 再保存分析')
+            items=[self._items[i] for i in p['ids']]
+            prepare(items,p['o'])
+            return sessions.Session(items,p['o'],1).save_analysis()
         if cmd=='restore':
             path=sessions.home()/Path(p).name
             if path.suffix!='.vlt' or not path.is_file():
@@ -218,10 +237,9 @@ class Api:
                     self._items.extend(parsed)
                 self._known[f.name]=stamp
             if added or errors:
-                return [[(n,d[0],len(d[1])) for n,d in self._items],added,errors]
+                return [self._list(),added,errors]
             return None
         if cmd=='open':
-            self._watch=None
             paths=webview.windows[0].create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('CHI (*.txt;*.csv;*.bin)',))
             errors=[]
             for path in paths or []:
@@ -230,10 +248,11 @@ class Api:
                     self._items.extend(bundle(file))
                 except Exception as e:
                     errors.append(file.name+' · '+str(e))
-            return [[(n,d[0],len(d[1])) for n,d in self._items],errors]
+            return [self._list(),errors]
         if cmd=='clear':
             self._watch=None
             self._chart=None
+            self._examples=None
             self._items.clear()
             return
         if cmd in ('preview','png','pdf','xlsx'):
@@ -265,7 +284,26 @@ class Api:
         raise ValueError('未知请求')
 
 
+def check_renderers():
+    # Exercise dynamic backends inside the frozen executable without a GUI.
+    x=np.array([0.,.1,.2])
+    items=[('sample',('E',x,x*.01,None))]
+    o=dict(mode='raw',basis='raw',ref={'kind':'total','offset':'.4'})
+    result=prepare(items,o)
+    for fmt,marker in [('svg',b'<svg'),('png',b'PNG'),('pdf',b'%PDF')]:
+        if marker not in chart(result,fmt)[:1024]:
+            raise RuntimeError(fmt)
+    if not book(result,items,o).startswith(b'PK'):
+        raise RuntimeError('Excel')
+
+
 if __name__=='__main__':
+    if sys.argv[1:]==['--check-renderers']:
+        try:
+            check_renderers()
+        except Exception:
+            sys.exit(1)
+        sys.exit(0)
     api=Api()
     webview.create_window('VoltLab  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))

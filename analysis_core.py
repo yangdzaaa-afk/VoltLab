@@ -38,6 +38,11 @@ def process(items, o):
         labels = labels[0],'Current density (mA cm⁻²)'
     out, notes, caps = [],[],[]
     mode = o.get('mode','raw')
+    methods={n.technique for n,_ in items if getattr(n,'technique',None)}
+    if (mode=='cap' or o.get('cycle')) and methods-{'CV'}:
+        raise ValueError('圈号和双电层电容只适用于循环伏安数据')
+    if mode=='tafel' and methods-{'TAFEL','LSV','CV'}:
+        raise ValueError('请选择单向极化扫描数据')
     rates=[]
     if mode=='cap':
         rates=([float(v) for v in o['rates'].replace('，',',').split(',')] if o.get('rates','').strip()
@@ -60,7 +65,9 @@ def process(items, o):
                 x,y = x[sl],y[sl]
             x = x + shift - y*r
         if mode=='cap':
-            target = float(o['target'])
+            if not str(o.get('target','')).strip():
+                raise ValueError('请填写取双电层电流的目标电位')
+            target = number(o,'target')
             hits = np.flatnonzero((x[:-1]>target)!=(x[1:]>target))
             if len(hits)!=2 or min(x)>=target or max(x)<=target:
                 raise ValueError(prefix+'请选单圈，确保目标电位有两次交点')
@@ -71,11 +78,18 @@ def process(items, o):
         if mode=='tafel':
             if k!='E' or not area:
                 raise ValueError('Tafel 需要电位曲线和电极面积')
-            mask = (x>=float(o['low'])) & (x<=float(o['high'])) & (y!=0)
+            if any(not str(o.get(key,'')).strip() for key in ('low','high','eq')):
+                raise ValueError('请填写拟合区间和 RHE 平衡电位')
+            low,high,eq=(number(o,key) for key in ('low','high','eq'))
+            if low>=high:
+                raise ValueError('拟合上限必须高于下限')
+            mask = (x>=low) & (x<=high) & (y!=0)
+            if np.any(np.diff(np.flatnonzero(mask))!=1):
+                raise ValueError('拟合区间包含多段或过零点，请缩小范围或分段')
             a,b=x[mask],y[mask]
             if len(a)<3 or np.ptp(np.sign(b)) or (np.diff(a).min()<0<np.diff(a).max()):
                 raise ValueError('请选择单向、同号的拟合段，至少 3 点')
-            x,y=np.log10(abs(b)),1000*(a-float(o['eq']))
+            x,y=np.log10(abs(b)),1000*(a-eq)
             fit=linregress(x,y)
             notes.append(prefix+f'{fit.slope:.4g} mV/dec  ·  R² {fit.rvalue**2:.5f}')
             labels=('log₁₀ |j / (mA cm⁻²)|','η (mV)')

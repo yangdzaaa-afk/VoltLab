@@ -116,6 +116,9 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
             geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
                             y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
         colors=curve_colors(len(rows))
+        if geometry is not None:
+            from matplotlib.colors import to_hex
+            geometry['colors']=[to_hex(c) for c in colors]
         rates=[getattr(r[0],'scan',None) for r in rows]
         by_rate=all(rates) and len(set(rates))==len(rows)
         for i,((name,x,y,f),color) in enumerate(zip(rows,colors)):

@@ -1,0 +1,20 @@
+"""Run with an output root. Publish only a self-tested Windows bundle."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess,sys,os
+base=Path(sys.argv[1]).resolve()
+os.chdir(Path(__file__).resolve().parent)
+for sub in ['work','outputs']:
+ (base/sub).mkdir(exist_ok=True,parents=True)
+preset=Path.home()/'.codex/chart-presets'
+with TemporaryDirectory(dir=base/'work') as t:
+ cmd=[sys.executable,'-X','utf8','-m','PyInstaller','--noconfirm','--log-level','ERROR','--onefile','--windowed','--name','VoltLab','--workpath',t+'/build','--specpath',t,'--distpath',t+'/out','--paths',str(preset)]
+ for backend in ['svg','pdf','agg']:
+  cmd+=['--hidden-import','matplotlib.backends.backend_'+backend]
+ for path in [preset/'electrodesk.json',Path.cwd()/'index.html',Path.cwd()/'ui.js',Path.cwd()/'station.css',Path.cwd()/'studio.js']:
+  cmd+=['--add-data',str(path)+';.']
+ for mod in 'PyQt5 pandas IPython pytest tkinter torch sympy jupyter notebook skimage sklearn'.split():
+  cmd+=['--exclude-module',mod]
+ subprocess.run(cmd+['app.py'],check=True)
+ subprocess.run([str(Path(t)/'out/VoltLab.exe'),'--check-renderers'],check=True,timeout=120)
+ os.replace(Path(t)/'out/VoltLab.exe',base/'outputs/VoltLab Studio 0.3.exe')

@@ -131,6 +131,7 @@ def binary(raw):
 class TraceName(str):
     # Keep the captured scan rate with the trace even after the file is replaced.
     scan=None
+    technique=None
 
 
 def bundle(path):
@@ -140,6 +141,7 @@ def bundle(path):
     out=[]
     for label,d in decode_block(key,p,data):
         name=TraceName(path.name+(' · '+label if label else ''))
+        name.technique=key
         if key in ('CV','LSV','TAFEL') and p[4]>0:
             name.scan=float(p[4])*1000
         out.append((name,d))
