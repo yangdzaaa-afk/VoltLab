@@ -123,6 +123,8 @@ def unpack(raw,noise=None):
         info['横轴说明']='原程序恢复文件写入时间，保留原始时间坐标'
     if key=='ECN':
         info['通道选择']='手动 · '+noise
+        if 't' in kinds:
+            info['电流记录说明']='该接收分支在显示平均、正负号切换之前写入，恢复值可能与屏幕不同'
     if counts:
         info['各段计划点数']=', '.join(map(str,counts))
     return Snapshot(key,info,a.astype(float),kinds,counts,rate)

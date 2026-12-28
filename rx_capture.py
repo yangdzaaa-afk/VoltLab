@@ -14,6 +14,7 @@ import zlib
 import numpy as np
 
 from adc import Channel,Receiver,single,sweep,timed
+from potential_adc import Potential, MODES as POTENTIAL_METHODS
 from pulse_adc import Pulse, WIDTH as PULSE_METHODS
 
 MAGIC=b'VLRX/1\n'
@@ -83,7 +84,7 @@ def coordinates(spec,axis):
         return steps()
     if axis:
         raise ValueError('计时记录使用采样间隔')
-    if isinstance(spec,Pulse):
+    if isinstance(spec,(Pulse,Potential)):
         return (j*spec.interval for j in range(1,spec.length+1))
     return timed(spec)
 
@@ -99,7 +100,8 @@ def _descriptor(stream):
         if d['origin'] not in ('synthetic','external'):
             raise ValueError('需标明是合成数据还是外部字节')
         channel=d['channel']
-        cls=Pulse if channel.get('method') in PULSE_METHODS else Channel
+        key=channel.get('method')
+        cls=Pulse if key in PULSE_METHODS else Potential if key in POTENTIAL_METHODS else Channel
         spec=cls(**channel)
         return spec,d['axis'],d['origin']
     except (AttributeError,TypeError,EOFError,OverflowError,RecursionError,UnicodeError,json.JSONDecodeError):
@@ -111,18 +113,24 @@ def read(stream,title,name_type):
     xs=coordinates(spec,axis)
     rec=Receiver(spec)
     h=hashlib.sha256()
-    multi=isinstance(spec,Pulse)
+    potential=isinstance(spec,Potential)
+    multi=potential or isinstance(spec,Pulse)
     with_q=spec.charge if multi else spec.method in ('CV','LSV','CA','i-t')
     labels=spec.labels if multi else ('',)
-    has_code=spec.mode==14 or spec.method=='BE'
-    has_overflow=spec.method not in ('OCPT','ACV','SHACV','BE')
+    has_code=spec.mode==14 or spec.method=='BE' or (potential and bool(spec.codes))
+    has_overflow=spec.overflow_at is not None and spec.method not in ('OCPT','ACV','SHACV','BE')
+    has_current=spec.current if potential else spec.method!='OCPT'
     cols=['ADC 计数','校准后 / V']
-    if multi:
+    if potential:
+        cols=[f'ADC 计数 {j+1}' for j in range(len(spec.channel))]
+        cols+=[f'换算电压 {j+1} / V' for j in range(len(spec.channel))]
+        cols+=spec.extras
+    elif multi:
         probe=spec.sample(bytes(spec.size),1,0.)
         cols=[f'ADC 计数 {j+1}' for j in range(len(probe.counts))]
         cols+=[f'换算电压 {j+1} / V' for j in range(len(probe.volts))]
         cols+=['状态字节' if spec.method=='HMV' else f'辅助电压 {j+1} / V' for j in range(len(probe.auxiliary))]
-    if spec.method!='OCPT':
+    if has_current:
         cols.append('灵敏度 / (A V⁻¹)')
     if has_overflow:
         cols.append('溢出标志')
@@ -168,7 +176,7 @@ def read(stream,title,name_type):
                 for j,p in enumerate(ps):
                     row=([next(xs),*p.values,*p.counts,*p.volts,*p.auxiliary] if multi else
                          [next(xs),p.value,p.adc,p.volts])
-                    if spec.method!='OCPT':
+                    if has_current:
                         row.append(p.sensitivity)
                     if has_overflow:
                         row.append(p.overflow)
@@ -218,7 +226,20 @@ def read(stream,title,name_type):
         info['下限电位 / V']=axis['low']
     if has_code:
         info['特殊量程分支']=int(spec.special_range)
-    if multi:
+    if potential:
+        if spec.method=='ECN':
+            info['显示平均点数']=1
+            if with_q:
+                info['电量方向']='按方向切换前的电流累积，与显示的正负号可能不同'
+            if spec.channel=='IU':
+                info['第二通道满标度 / V']=spec.second_scale
+                info['第二通道零点 / V']=spec.second_zero
+                info['第二通道增益']=spec.second_gain
+        if spec.channel!='I':
+            info['电压放大倍数']=spec.amplification
+        if spec.codes:
+            info['状态 2 和 3 的量程码']=list(spec.codes)
+    elif multi:
         if spec.pulse is not None:
             info['脉冲幅度 / V']=spec.pulse
         if spec.divisors:
@@ -241,7 +262,7 @@ def read(stream,title,name_type):
             name.metadata['通道']=label
         out.append((name,(kind,a[0],y,None)))
     for j,label in enumerate(labels,1):
-        emit(label,k,a[j])
+        emit(label,spec.kinds[j-1] if potential else k,a[j])
     if spec.method=='BE':
         emit('电量','C',source['接收累积电量 / C'])
     return out

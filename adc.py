@@ -104,9 +104,13 @@ class Channel:
         return self.mode in (4,5,6) or (self.mode==3 and self.method in ('CA','SCV'))
 
 
-def range_value(code,special=False):
+def range_base(code,special=False):
     _integer(code,'量程码',0,12)
-    value=single(10.**-code if code else 2. if special else 1.)
+    return single(10.**-code if code else 2. if special else 1.)
+
+
+def range_value(code,special=False):
+    value=range_base(code,special)
     return single(value/10) if special else value
 
 
@@ -212,6 +216,13 @@ class Receiver:
             self.overflows+=bool(p.overflow)
             offset+=step
             out.append(p)
+        if (self.count<self.spec.length and offset<len(self.pending) and self.state!='invalid'
+                and hasattr(self.spec,'validate_prefix')):
+            try:
+                self.spec.validate_prefix(self.pending[offset])
+            except ValueError as exc:
+                self.state='invalid'
+                self.detail=f'第 {self.count+1} 点 · {exc}'
         del self.pending[:offset]
         self.offset+=offset
         if self.state=='invalid':
