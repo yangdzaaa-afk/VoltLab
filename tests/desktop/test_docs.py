@@ -36,7 +36,7 @@ def test_command_inventory_matches_chi660e_2102_message_map():
     )
     for section in page.split("\n## ")[1:]:
         overview, evidence = section.split("<details>")
-        labels = set(re.findall(r"^\| (.+?) \| (?:可用|部分|实机待验|未实现|待判定) \|", overview, re.M))
+        labels = set(re.findall(r"^\| (.+?) \| (?:可用|部分|实机待验|未实现|内部消息) \|", overview, re.M))
         assert labels and labels == set(re.findall(r"^\| (.+?) \| 0x", evidence, re.M))
 
 
