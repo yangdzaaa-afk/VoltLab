@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_internal_markdown_links_exist():
-    documents = [ROOT / "README.md", ROOT / "tools" / "README.md", *(ROOT / "docs").rglob("*.md")]
+    documents = [ROOT / "README.md"]
+    for directory in ("voltlab", "tools", "tests", "docs", "requirements"):
+        documents.extend((ROOT / directory).rglob("*.md"))
     for page in documents:
         for href in re.findall(r"\]\(([^)\n]+)\)", page.read_text(encoding="utf-8")):
             url = urlsplit(href)

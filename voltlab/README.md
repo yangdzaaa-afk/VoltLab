@@ -1,0 +1,25 @@
+# 应用源码
+
+[运行与打包](../docs/development.md) · [对应的测试](../tests/) · [项目首页](../README.md)
+
+## 从窗口找到算法
+
+以导入 CV 并自动寻峰为例。下表沿一次实际操作列出代码入口。
+
+| 操作 | 先看这里 | 继续追踪 |
+|---|---|---|
+| 打开程序 | [启动入口](__main__.py) | [页面](ui/index.html) · [脚本](ui/scripts/) · [样式](ui/styles/) |
+| 选择 BIN 文件 | [导入控制器](desktop/controllers/files.py) | [按通道读取](formats/dataio.py) · [原始记录结构](formats/chi_archive.py) |
+| 设置参比、pH 和温度 | [实验条件](experiments/station.py) | [工作流](workflow/pipeline.py) · [电流正负号](analysis/convention.py) |
+| 选择自动寻峰 | [桌面命令分发](desktop/app.py) · [绘图控制器](desktop/controllers/plotting.py) | [测量](analysis/measure.py) · [峰位和基线计算](analysis/peaks/autopeak.py) |
+| 核对峰形、导出图表 | [图形预览](reporting/preview.py) | [图形渲染](reporting/paper.py) · [工作簿](reporting/workbook.py) |
+| 重新打开记录 | [历史控制器](desktop/controllers/history.py) | [实验存储和校验](workflow/sessions.py) |
+
+## 其他工作区
+
+- [实验方法和参数](experiments/) · [宏导入](experiments/macro_import.py) · [批量处理](workflow/worklist.py)
+- [信号处理](analysis/signals.py) · [特征图](analysis/peaks/plots.py) · [腐蚀分析](analysis/corrosion.py)
+- [等效电路](analysis/impedance/) · [定量分析](analysis/quantitation/) · [CV 机理模拟](analysis/simulation/)
+- [设备识别与接收](acquisition/) · [离线数据解码](acquisition/decoders/) · [实机验证边界](../docs/verification/README.md)
+
+窗口与文件选择框集中在 [desktop](desktop/)。数值算法可单独导入测试。原厂对照和打包用的工具在 [tools](../tools/)，独立运行应用时无需加载。

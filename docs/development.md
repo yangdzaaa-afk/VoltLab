@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [使用指南](guide.md) · [数值核查](verification/README.md)
 
+[按操作找源码](../voltlab/) · [按现象找测试](../tests/)
+
 ## 从哪个文件改起
 
 从 [voltlab/__main__.py](../voltlab/__main__.py) 启动应用。桌面通过 pywebview 加载本地页面，前端与 Python 通过 [桌面接口](../voltlab/desktop/app.py) 交换参数和结果。导入 `voltlab` 包本身不会创建窗口或打开串口。
@@ -50,7 +52,7 @@ python -X utf8 -m voltlab
 
 | 检查范围 | 命令 |
 |---|---|
-| 脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
+| Python 格式和导入、脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
 | Windows 隐藏窗口，模拟 CV 寻峰、保存和重开 | `python -X utf8 -m tools.check_desktop` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
@@ -58,6 +60,21 @@ python -X utf8 -m voltlab
 | 指定本机原厂样本复核 | [工具用法与输入说明](../tools/README.md) |
 
 运行依赖集中在 [runtime.txt](../requirements/runtime.txt)，[dev.txt](../requirements/dev.txt) 在此基础上添加核查、打包与测试工具。可选样例测试在没有对应外部文件时跳过。离线测试不能说明仪器控制已通过验证。
+
+## 统一代码格式
+
+`tools.check` 只检查文件，不会自动改写。Python 使用 [pyproject.toml](../pyproject.toml) 中的 Ruff 配置。以下两条命令可单独检查，开发时可把目录换成改动的文件路径。
+
+```powershell
+python -m ruff check --no-cache voltlab tools tests
+python -m ruff format --check --no-cache voltlab tools tests
+```
+
+前端使用 Prettier 3.6.2。以下命令用于核对界面文件，首次运行 npx 可能会下载工具。运行软件和常规离线检查都不需要 Prettier。
+
+```powershell
+npx --yes prettier@3.6.2 --print-width 106 --single-quote --no-semi --embedded-language-formatting off --check voltlab/ui
+```
 
 ## 构建和交付
 
