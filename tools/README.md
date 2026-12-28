@@ -35,6 +35,7 @@ python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
 python -X utf8 -m tools.verify.acquisition.serial_settings $exe (Join-Path $sample 'chi660e.cfg')
 python -X utf8 -m tools.verify.acquisition.transport $exe .\work\checks\transport
 python -X utf8 -m tools.verify.acquisition.ocpt $exe .\work\checks\ocpt
+python -X utf8 -m tools.verify.acquisition.ocpt_history $exe .\work\checks\ocpt-history.csv
 python -X utf8 -m tools.verify.acquisition.routes $exe .\work\checks\routes
 python -X utf8 -m tools.verify.acquisition.replay .\work\checks\replay.csv
 ```
@@ -48,6 +49,7 @@ python -X utf8 -m tools.verify.acquisition.replay .\work\checks\replay.csv
 | [acquisition](verify/acquisition/) | [serial_settings](verify/acquisition/serial_settings.py) | 21.02 EXE 和 CFG 文件 | 核对保存的 COM 号与速率，全程离线 |
 | [acquisition](verify/acquisition/) | [transport](verify/acquisition/transport.py) | 21.02 EXE 和空输出目录 | 指令布局、停止注入报告。仅在内存中模拟 |
 | [acquisition](verify/acquisition/) | [ocpt](verify/acquisition/ocpt.py) | 21.02 EXE 和空输出目录 | OCPT 计时、接收、合并、退出及逐次缺失回显 |
+| [acquisition](verify/acquisition/) | [ocpt_history](verify/acquisition/ocpt_history.py) | 21.02 EXE 和新 CSV 路径 | 同一合成输入经原厂代码片段与 VoltLab 本地存盘后，按同一分组比较数组 |
 | [acquisition](verify/acquisition/) | [routes](verify/acquisition/routes.py) | 21.02 EXE 和空输出目录 | 方法分派和孤立的发送调用，各自单独验证 |
 | [acquisition](verify/acquisition/) | [replay](verify/acquisition/replay.py) | 新 CSV 路径 | 合成数据的完整记录、末点缺字节、末块截断和校验失败，逐列重开对照 |
 | [formats](verify/formats/) | archive、recovery | EXE 和原厂样例所在目录 | CSV 文件 |
