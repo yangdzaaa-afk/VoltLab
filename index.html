@@ -31,6 +31,7 @@
 </aside>
 <div id="middle">
 <div class="bar"><strong id="plotName">设定波形</strong><span class="spacer"></span><small id="source">离线预览</small><div id="viewTools" role="toolbar" aria-label="坐标范围" hidden>
+<button id="copyChart" aria-label="复制当前图" title="复制当前图像 · Ctrl+Shift+C"></button>
 <button id="enlarge" aria-label="框选放大" title="框选放大 · 或用滚轮缩放，Ctrl 只缩放 X，Shift 只缩放 Y"></button>
 <button id="translate" aria-label="平移" title="平移 · 也可按 Alt 或中键拖动，Esc 退出"></button>
 <button id="previousRange" aria-label="上一个范围" title="上一个范围"></button>
@@ -59,11 +60,27 @@
 <h2>期刊图预设</h2>
 <label>版式<select name="layout"><option value="single">单栏</option><option value="double">双栏</option></select></label>
 <label>电流单位<select name="unit"><option value="auto">自动选择</option><option>mA</option><option>µA</option><option>nA</option><option>pA</option><option>A</option></select></label>
-<div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
+<div class="pair"><label>图例<select name="legend"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label><label>数据点<select name="points"><option value="auto">自动</option><option value="on">显示</option><option value="off">隐藏</option></select></label></div>
+<input hidden name="series"><button id="curveAppearance" type="button">编辑曲线和图例</button>
+<div class="pair"><label>图例位置<select name="legendPos"><option value="best">自动</option><option value="upper left">左上</option><option value="upper right">右上</option><option value="lower left">左下</option><option value="lower right">右下</option><option value="center left">靠左</option><option value="center right">靠右</option></select></label>
+<label>网格线<select name="grid"><option value="off">隐藏</option><option value="both">横纵</option><option value="x">纵线</option><option value="y">横线</option></select></label></div>
 <label id="zAspect" hidden>Nyquist 比例<select name="aspect"><option value="equal">横纵等比例</option><option value="auto">自动填满画布</option></select></label>
+<details id="typeSettings"><summary>标题、字体与线条</summary>
+<label>图题<input name="chartTitle" placeholder="不填写则沿用预设" maxlength="60"></label>
+<label>X 轴标题<input name="xLabel" maxlength="60"></label>
+<label>Y 轴标题<input name="yLabel" maxlength="60"></label>
+<div class="pair"><label>字体<select name="fontFace"><option value="">预设</option><option>Arial</option><option>Times New Roman</option><option>Calibri</option><option value="Microsoft YaHei">微软雅黑</option></select></label>
+<label>字号<select name="fontScale"><option value="">预设</option><option value="0.75">75%</option><option value="0.85">85%</option><option value="1.1">110%</option><option value="1.2">120%</option></select></label></div>
+<div class="pair"><label>线宽 / pt<input name="lineWidth" inputmode="decimal" placeholder="预设"></label>
+<label>光标<select name="cursorMode"><option value="point">吸附数据点</option><option value="free">自由读数</option><option value="off">关闭</option></select></label></div>
+<p>手填的轴标题只改变文字，换单位请使用电流单位选项。</p></details>
 <h2>坐标轴</h2>
-<input hidden name="rangeX"><input hidden name="rangeY"><div id="axes"></div><button id="defaults" type="button">恢复默认设置</button>
+<div class="pair"><label>X 轴方向<select name="xOrder"><option value="normal">向右增加</option><option value="reverse">向左增加</option></select></label><label>Y 轴方向<select name="yOrder"><option value="normal">向上增加</option><option value="reverse">向下增加</option></select></label></div>
+<input hidden name="rangeX"><input hidden name="rangeY"><div id="axes"></div>
 <p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
+<button id="writePlotProfile" type="button">设为我的默认图形</button>
+<div class="foot"><button id="readPlotProfile" type="button">使用我的默认</button><button id="defaults" type="button">恢复期刊预设</button></div>
+<p>下次启动自动使用个人设置。坐标范围、方向、标题和单条曲线样式只随分析记录保存。</p>
 </form><div id="analysisBody">
 <form id="options">
 <div id="modes"></div>
@@ -262,4 +279,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="navigation.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="studio.js"></script></html>

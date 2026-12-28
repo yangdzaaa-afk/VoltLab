@@ -21,6 +21,7 @@ from station import reference, program, validate, rebase, upgrade_plan
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+import appearance
 import worklist
 import eis_studio
 import quant_studio
@@ -242,6 +243,10 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd=='plotClipboard':
+            return appearance.clipboard(p)
+        if cmd in ('readPlotStyle','savePlotStyle'):
+            return appearance.profile(cmd,p)
         if cmd.startswith('batch'):
             return self._batch.dispatch(cmd,p,self,prepare,get_bounds,save_as)
         if cmd.startswith('quant'):

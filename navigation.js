@@ -37,6 +37,7 @@ const plotNav=(()=>{
   const id=key()
   if(context[view]&&context[view]!==id){
    stacks[view]=[]
+   for(const k of ['xLabel','yLabel','chartTitle'])val(k).value=''
    for(const k of fields)val(k).value=''
    tool('')
   }
@@ -47,10 +48,11 @@ const plotNav=(()=>{
  function shown(geom,labels){
   axes=geom
   axes.labels=labels
+  appearanceUI.show(geom,labels)
   val('rangeX').value=labels[0];val('rangeY').value=labels[1]
   toolbar.hidden=false
   if(axes.rangeReset){
-   for(const k of fields)val(k).value=''
+   for(const k of [...fields,'xLabel','yLabel'])val(k).value=''
    stacks[view]=[]
   }
   buffer=null
@@ -90,7 +92,7 @@ const plotNav=(()=>{
  function setRange(x,y,incremental=false){
   const values={}
   for(const [name,range] of Object.entries({x,y})){
-   const [lo,hi]=range.map(n=>+n.toPrecision(12))
+   const [lo,hi]=range.map(n=>+n.toPrecision(12)).sort((a,b)=>a-b)
    if(!(lo<hi)||!Number.isFinite(hi-lo)||(axes.log&&name==='x'&&(lo<=0||hi/lo>1e20))||
       hi-lo<1e-9*Math.max(Math.abs(lo),Math.abs(hi))){
     status('已到可显示的缩放范围',true);return

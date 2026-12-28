@@ -3,6 +3,7 @@ import io
 import sys
 from pathlib import Path
 import math
+import appearance
 from decimal import Decimal
 import numpy as np
 from matplotlib.figure import Figure
@@ -64,7 +65,7 @@ def limits(lo,hi,step=None):
 def range_config(labels,cfg,geometry=None):
     cfg=cfg or {}
     if any(cfg.get('range'+axis) and cfg['range'+axis]!=label for axis,label in zip('XY',labels)):
-        hidden={a+b for a in 'xy' for b in ('min','max','step')}
+        hidden={a+b for a in 'xy' for b in ('min','max','step','Label')}
         if geometry is not None and any(cfg.get(k) for k in hidden):
             geometry['rangeReset']=True
         return {k:v for k,v in cfg.items() if k not in hidden}
@@ -157,8 +158,9 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
         # Curve names and user axis titles are plain text. Preserve the preset's
         # Latin family and let the installed CJK face supply missing glyphs.
         matplotlib.rcParams['font.family']=[*matplotlib.rcParams['font.family'],'Microsoft YaHei']
+        appearance.configure(matplotlib,cfg)
         fig=Figure()
-        if getattr(rows,'title','') or caption:
+        if getattr(rows,'title','') or caption or cfg.get('chartTitle'):
             fig.subplots_adjust(top=min(fig.subplotpars.top,.89))
         ax=fig.subplots()
         for idx,key in enumerate(('x','y')):
@@ -201,23 +203,26 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
                     getattr(ax,'set_'+key+'lim')(lo,hi)
                     set_ticks(getattr(ax,key+'axis'),nice_step(lo,hi))
             ax.set_aspect('equal',adjustable='box')
+        if cfg.get('xOrder')=='reverse':
+            ax.invert_xaxis()
+        if cfg.get('yOrder')=='reverse':
+            ax.invert_yaxis()
+        if cfg.get('grid','off')!='off':
+            ax.set_axisbelow(True)
+            ax.grid(visible=True,axis=cfg['grid'],color='#a3b6c0',linewidth=.85,alpha=.48,linestyle='--')
         if geometry is not None:
             geometry.update(box=list(ax.get_position().bounds),x=list(ax.get_xlim()),
                             y=list(ax.get_ylim()),log=ax.get_xscale()=='log')
         if geometry is not None and hasattr(rows,'metrics'):
             geometry.update(warning=rows.warning,segments=rows.segments,fit=bool(rows.fit))
-        colors=curve_colors(len(rows))
+        traces=appearance.traces(cfg,rows,curve_colors(len(rows)))
+        colors=[r['color'] for r in traces]
         if geometry is not None:
-            from matplotlib.colors import to_hex
-            geometry['colors']=[to_hex(c) for c in colors]
-        rates=[getattr(r[0],'scan',None) for r in rows]
-        by_rate=all(rates) and len(set(rates))==len(rows)
+            geometry['colors']=colors
+            geometry['traces']=traces
+            geometry['managed']=any(hasattr(rows,n) for n in ('cv','corrosion','styles','tags')) or bool(getattr(rows,'fit',None))
         for i,((name,x,y,f),color) in enumerate(zip(rows,colors)):
-            label=f'{rates[i]:g} mV/s' if by_rate else str(name).replace('.bin','').replace('.txt','').replace('.csv','')[:24]
-            if not label or label.startswith('_') or '$' in label:
-                label=str(i+1)
-            if str(name).endswith(' fit'):
-                label='Fit '+str(i//2+1)
+            label=traces[i]['label']
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
             if hasattr(rows,'cv'):
                 import cv_studio
@@ -298,19 +303,18 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
                     ax.axvspan(left,right,color='#a8b2b6',alpha=.12,zorder=0)
                 breaks=np.flatnonzero(missing)+1
                 x,y=np.insert(x,breaks,np.nan),np.insert(y,breaks,np.nan)
-            ax.plot(x,y,color=color,label=label,marker='o' if marker else None,
-                    linestyle='none' if name=='ΔI/2' else '-')
+            appearance.draw_line(ax,x,y,traces[i],marker,name=='ΔI/2')
             if name=='ΔI/2':
                 xx=np.array([min(x),max(x)])
                 ax.plot(xx,np.polyval(np.polyfit(x,y,1),xx),color=color)
-        ax.set_xlabel(labels[0],parse_math=False)
-        ax.set_ylabel(labels[1],parse_math=False)
-        title=caption or getattr(rows,'title','')
+        ax.set_xlabel(appearance.plain(cfg.get('xLabel','')) or labels[0],parse_math=False)
+        ax.set_ylabel(appearance.plain(cfg.get('yLabel','')) or labels[1],parse_math=False)
+        title=caption or appearance.plain(cfg.get('chartTitle','')) or getattr(rows,'title','')
         if title:
             size=sum(2 if ord(ch)>255 else 1 for ch in title)
             ax.set_title(title[:60],fontsize=max(11,min(25,690/max(1,size))),parse_math=False)
-        if len(rows)>1 and cfg.get('legend')!='off' and getattr(rows,'edge',None) is None:
-            add_legend(ax,ncols=max(1,math.ceil(len(rows)/7)))
+        if getattr(rows,'edge',None) is None:
+            appearance.legend(ax,cfg,len(rows),add_legend)
         finish_axes(ax)
         if pages is not None:
             pages.savefig(fig,dpi=160)

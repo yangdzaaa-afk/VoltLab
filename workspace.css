@@ -209,3 +209,18 @@ body.focus #set{display:none}
  #middle>.bar #viewTools button svg{width:16px;height:16px}
  #export>.foot button{padding-inline:1px}
 }
+
+#styleForm #curveAppearance,#writePlotProfile{width:100%;color:var(--key);border-color:#b0cecb;margin:2px 0 10px}
+#styleForm .foot button{font-size:12px;padding:6px 2px}
+#styleForm .foot{margin-top:0}
+#styleForm summary{padding:9px 0;cursor:pointer;font-size:14px;color:#315064;font-weight:600}
+#styleForm details{border-block:1px solid var(--line);margin:5px 0 12px}
+#styleForm p{font-size:12px}
+#box:has(#curveEdit){width:min(94vw,940px)}
+#curveEdit{overflow-y:auto;max-height:58vh;padding-right:7px;margin-bottom:16px;scrollbar-width:thin}
+#curveEdit>div{display:grid;grid-template-columns:minmax(100px,1fr) minmax(130px,1.2fr) 64px 102px 100px 65px;gap:10px;align-items:center;border-bottom:1px solid #e5eaee;padding:8px 0}
+#curveEdit>div:first-child{position:sticky;top:0;z-index:1;background:#fff;font-size:13px}
+#curveEdit span{font-size:13px;overflow-wrap:anywhere;max-height:64px;overflow:auto}
+#body #curveEdit :is(input,select,button){margin:0;width:100%;min-width:0}
+#body #curveEdit [type=color]{padding:1px;height:30px;cursor:pointer}
+#body #curveEdit button{border:none;color:var(--key);font-size:12px;padding-inline:5px}

@@ -509,7 +509,7 @@ async function init(){
   const folder=await api('watch')
   if(folder){watching=true;text('live','监测已保存的 BIN · '+folder);text('watch','停止监测');switchView('curve')}
  })
- bind('clear',async()=>{await stop();await api('clear');associate(null);$('options').reset();mode('raw');drawFiles([],[],[])})
+ bind('clear',async()=>{await stop();await api('clear');associate(null);$('styleForm').elements.namedItem('series').value='';$('options').reset();mode('raw');drawFiles([],[],[])})
  for(const k of ['xlsx','png','svg','pdf'])bind(k,async()=>status(await api(k,payload())))
  $('strip').oninput=()=>{associate(null);reflayout();schedule()}
  $('form').oninput=e=>{if(e.target.id!=='basis')view==='wave'?schedule():switchView('wave')}
@@ -518,6 +518,7 @@ async function init(){
  $('options').oninput=()=>view==='curve'?schedule():switchView('curve')
  $('basis').onchange=changeScale
  bind('detail',()=>{planDetails=planDetails==='full'?'zoom':'full';schedule(0)})
+ await appearanceUI.attach()
  setupEditor();setupStudio();desk.attach();batches.attach();circuits.attach();quant.attach();mode('raw');method('cv');table([],[]);switchView('wave')
  setInterval(()=>guard(tick),1800)
 }

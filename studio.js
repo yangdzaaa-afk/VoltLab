@@ -110,11 +110,22 @@ function inspectPoints(){
  function hide(){dot.hidden=true;seq++}
  box.onmouseleave=hide
  box.onmousemove=async e=>{
-  if(!$('selection').hidden||pending||!axes||view!=='curve'||!$('plot').hasAttribute('src'))return
+  if(!$('selection').hidden||pending||!axes||!$('plot').hasAttribute('src'))return
+  const how=$('styleForm').elements.cursorMode.value
+  if(how==='off'||(view!=='curve'&&how!=='free'))return hide()
   if(plotNav.busy()||$('plot').classList.contains('pending'))return hide()
   const r0=plotNav.frame(e)
   if(!r0?.inside)return hide()
   const {x,y,w,h,x0,y0}=r0
+  if(how==='free'){
+   dot.hidden=false
+   dot.style.left=x0+x*w+'px';dot.style.top=y0+(1-y)*h+'px'
+   dot.classList.toggle('flip',x>.5)
+   const u=axes.log?axes.x[0]*(axes.x[1]/axes.x[0])**x:axes.x[0]+x*(axes.x[1]-axes.x[0])
+   const v=axes.y[0]+y*(axes.y[1]-axes.y[0])
+   dot.dataset.value='坐标  ( '+(+u.toPrecision(6))+', '+(+v.toPrecision(6))+' )'
+   return
+  }
   const token=++seq,r=revision
   pending=true
   try{
@@ -203,7 +214,7 @@ function setupInterval(){
   const xs=[Math.min(start,end),Math.max(start,end)]
   band.style.left=(x0+xs[0])+'px'
   band.style.width=(xs[1]-xs[0])+'px'
-  const range=xs.map(t=>+(drag.span[0]+t/width*(drag.span[1]-drag.span[0])).toPrecision(7))
+  const range=xs.map(t=>+(drag.span[0]+t/width*(drag.span[1]-drag.span[0])).toPrecision(7)).sort((a,b)=>a-b)
   text('readout',range.join('   –   ')+' '+$('axisUnit').textContent)
   return {range,pixels:xs[1]-xs[0]}
  }
