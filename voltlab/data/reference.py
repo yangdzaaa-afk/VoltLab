@@ -4,6 +4,9 @@ import math
 
 import numpy as np
 
+F = 96485.33212331  # C/mol
+R = 8.31446261815324  # J/(mol K)
+
 # Metrohm 8.108.5083EN, appendix tables 1–2. mV versus SHE.
 TABLES = {
     "ag3": (
@@ -43,4 +46,4 @@ def reference(ref):
         e = value(ref, "offset", -10, 10)
     else:
         raise ValueError("未知参比类型")
-    return e + math.log(10) * 8.31446261815324 * (273.15 + t) * ph / 96485.33212331
+    return e + math.log(10) * R * (273.15 + t) * ph / F
