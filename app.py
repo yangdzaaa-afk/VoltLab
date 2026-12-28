@@ -502,7 +502,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab 0.6  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.7  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     if api._session:

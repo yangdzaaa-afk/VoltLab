@@ -17,4 +17,4 @@ with TemporaryDirectory(dir=base/'work') as t:
   cmd+=['--exclude-module',mod]
  subprocess.run(cmd+['app.py'],check=True)
  subprocess.run([str(Path(t)/'out/VoltLab.exe'),'--check-renderers'],check=True,timeout=120)
- os.replace(Path(t)/'out/VoltLab.exe',base/'outputs/VoltLab Studio 0.6.exe')
+ os.replace(Path(t)/'out/VoltLab.exe',base/'outputs/VoltLab Studio 0.7.exe')
