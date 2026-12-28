@@ -540,6 +540,16 @@ class Api:
 
 def check_renderers():
     # Exercise dynamic backends inside the frozen executable without a GUI.
+    from rx_capture import read,demo,pulse_demo,impedance_demo
+    from dataio import TraceName
+    if len(read(io.BytesIO(demo(True)),'check',TraceName)[0][1][1])!=750:
+        raise RuntimeError('Partial packet')
+    if len(read(io.BytesIO(pulse_demo()),'check',TraceName))!=3:
+        raise RuntimeError('Pulse components')
+    name,(kind,real,neg,f)=read(io.BytesIO(impedance_demo()),'check',TraceName)[0]
+    expected=12+180/(1+2j*np.pi*f*180*8.e-5)
+    if kind!='Z' or len(f)!=51 or not np.allclose(real-1j*neg,expected,rtol=3e-7):
+        raise RuntimeError('Impedance windows')
     x=np.array([0.,.1,.2])
     items=[('sample',('E',x,x*.01,None))]
     o=dict(mode='raw',basis='raw',ref={'kind':'total','offset':'.4'})
@@ -587,7 +597,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab 0.8  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.9  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     api._eis.stop()
