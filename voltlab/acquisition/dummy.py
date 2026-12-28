@@ -8,7 +8,7 @@ automatic retry. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import alternating, amperometric, pulses
+from .checks import alternating, amperometric, pulses, spectral
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -329,7 +329,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if set(settings) == {"method", "width", "rate", "up"}:
+    if settings.get("method") in spectral.METHODS and "frequency" in settings:
+        p = spectral.resolve(settings)
+    elif set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
         p = step_check(**settings)
@@ -358,6 +360,10 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
         trace["ratio"] = ratio
         if link.profile() != 0:
             raise ValueError("当前硬件配置与内置电阻检查不匹配")
+        if isinstance(plan, spectral.Check):
+            return spectral.execute(
+                link, plan, ratio, rows, ready, received, cancel, preflight=preflight, check=CHECK
+            )
         if plan.method in alternating.WAVE_COUNTS:
             plan = alternating.calibrated(plan, ratio)
             trace["dac"] = alternating.verification(plan, ratio)

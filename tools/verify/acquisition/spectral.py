@@ -1,0 +1,220 @@
+"""Compare finite 99-mode FFT checks to 21.02 without starting the vendor GUI."""
+
+import argparse
+import struct
+from pathlib import Path
+
+import numpy as np
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_EBP
+
+from tools.verify.acquisition.dummy import DEFAULT_CHECK, ECHO, OBJ, InternalHost, X, Y
+from tools.verify.acquisition.fft_adc import vector
+from voltlab.acquisition import dummy
+from voltlab.acquisition.checks import spectral as sp
+from voltlab.acquisition.decoders.adc import single
+
+SITES = (0x75F242, 0x75F6E7)
+
+
+class SpectralHost(InternalHost):
+    def __init__(self, exe):
+        super().__init__(exe)
+        for lo, hi in (
+            (0x75B510, 0x7643C0),
+            (0x7C6400, 0x7C8200),
+            (0x7323C0, 0x733830),
+            (0x791E90, 0x792080),
+            (0x7C9370, 0x7C9770),
+            (0x51C1F0, 0x51C27F),
+            (0x588BE0, 0x588C1F),
+        ):
+            self.load(lo, hi)
+        self.map_pages(0x3100000, 0x3150000)
+        for x, data in (
+            (0xBA4004, "dd442404d9fac3"),
+            (0xBA3EC0, "dd442404d9fec3"),
+            (0xBA55E0, "dd442404d9ffc3"),
+            (0xBA55C0, "dd442404dd44240cd9f3c3"),
+        ):
+            self.map_pages(x, x + 16)
+            self.em.mem_write(x, bytes.fromhex(data))
+        for site in SITES:
+            self.em.hook_add(UC_HOOK_CODE, self.output, begin=site, end=site)
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        p = self.plan
+        for offset, val in (
+            (0xFF0, 0),
+            (0xFF4, 0),
+            (0x13D0, 4),
+            (0x1368, 1),  # Route the voltage gain to the second input.
+            (0x198C, 0x3100000),
+            (0x1990, 0x3120000),
+        ):
+            self.put(OBJ + offset, val)
+        self.floats(
+            {
+                0x15D8: -p.mv / 1000,
+                0x15DC: 0.02,
+                0x15E0: -0.02,
+                0x15EC: p.step_mv / 1000,
+                0x1604: 1.0,
+                0x1620: p.count,
+                0x1628: 0.005,
+                0x162C: p.frequency,
+            }
+        )
+        self.em.mem_write(0xE177AC, struct.pack("<f", self.voltage["zero"]))
+        self.em.mem_write(0xD9161C, struct.pack("<f", self.voltage["gain"]))
+
+    def run(self, entry, *args, **kw):
+        if entry == 0x702570:
+            kw["limit"] = 120_000_000
+        return super().run(entry, *args, **kw)
+
+    def output(self, em, addr, *_):
+        i = len(self.original)
+        if addr == SITES[1]:
+            if self.partial and i == len(self.frames_in):
+                self.halted = "prefix"
+                em.emu_stop()
+            return
+        bp = em.reg_read(UC_X86_REG_EBP)
+        self.original.append(
+            tuple(struct.unpack("<f", em.mem_read(bp - off, 4))[0] for off in (0xC4, 0x64, 0x8C))
+        )
+        # Simulated USB completion times. The timed target is 1 s. Avoid
+        # discarding windows just because emulator calls have no wire latency.
+        self.ticks = self.get(OBJ + 0x1F3C) + (i + 1) * 1000 - 1
+
+    def observe(self, em, addr, *args):
+        super().observe(em, addr, *args)
+        if addr != 0x7CC592 or self.frames[-1][0] != 99:
+            return
+        i = len(self.original)
+        assert self.get(OBJ + 0x1B88) == sp.N and self.cursor == len(self.rx)
+        if not self.get(OBJ + 0x1B94):
+            assert self.get(OBJ + 0x1B9C) == 2
+            if self.simulate:
+                self.frames_in.append(self.synthesize(i))
+            self.rx += self.frames_in[i][:8]
+        else:
+            assert self.get(OBJ + 0x1B9C) == 63
+            assert self.get(OBJ + 0x136C) > 0
+            bp = self.get(em.reg_read(UC_X86_REG_EBP))
+            dt, amp = [struct.unpack("<f", em.mem_read(bp - off, 4))[0] for off in (0x94, 0xC0)]
+            f, t, d, s, a = self.spec.window().settings[0]
+            assert (self.f(0x162C), dt, self.get(OBJ + 0x1B9C), self.f(0x1E5C), amp) == (f, t, d, s, a)
+            assert (self.f(0x18A0), self.f(0x18A4)) == (10.0, 10.0)
+            self.rx += self.frames_in[i][8:]
+
+    def synthesize(self, i):
+        center = self.get(OBJ + 0x136C)
+        p = 2 * np.pi * center * np.arange(sp.N) / sp.N
+        u = 0.005 * np.sin(p)
+        cur = -0.005 / (1000 + i * 3) * np.sin(p - 0.1 - 0.01 * i)
+        raw = struct.pack("<HHI", 32960, 32576, 32768 * sp.N)
+        raw += vector(
+            (32768 + (cur / self.f(0x1E5C) * self.f(0x1828) + self.f(0x1820)) * 32768 / 10) * 63
+        )
+        raw += vector((32768 + (u * sp.VOLTAGE_GAIN * self.f(0x182C) + self.f(0x1824)) * 32768 / 10) * 63)
+        return raw
+
+    def verify(
+        self,
+        plan,
+        *,
+        frames=None,
+        ratio=1.0,
+        current=None,
+        voltage=None,
+        check=DEFAULT_CHECK,
+        internal=True,
+    ):
+        self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
+        current = current or dict(zero=single(0.007), gain=single(0.993))
+        self.voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
+        self.spec = plan.channel(current, self.voltage)
+        self.simulate = frames is None
+        self.frames_in = [] if self.simulate else list(frames)
+        self.original = []
+        n = plan.count if self.simulate else len(frames)
+        assert 0 < n <= plan.count
+        self.replay(
+            plan,
+            check=check,
+            internal=internal,
+            zero=current["zero"],
+            gain=current["gain"],
+            partial=n < plan.count,
+        )
+        assert self.cursor == len(self.rx)
+        assert (
+            self.start_V
+            == dummy.preflight(check, dict(channel=1, span=10.0, **current), plan.mv)["potential_V"]
+        )
+        assert self.get(OBJ + 0x1340) == n == len(self.original) == len(self.frames_in)
+        expected = [
+            *plan.setup(ratio),
+            *(cmd for i, x in enumerate(plan.positions()) if i < n for cmd in plan.steps(i, x, ratio)),
+        ]
+        if not self.partial:
+            expected.extend(plan.finish())
+        replies = []
+        for tx, echo in self.records:
+            assert echo == ECHO
+            if tx[2:4] != b"\2\0":
+                replies.append(tx)
+        assert len(self.records) - len(replies) == int(not internal)
+        assert len(replies) == len(expected), (len(replies), len(expected))
+        for i, (tx, (packet, _)) in enumerate(zip(replies, expected, strict=True)):
+            assert tx == ECHO + packet, (i, tx.hex(), packet.hex())
+        if internal:
+            assert self.tx == b"".join(replies)
+            waits = [
+                (i, t)
+                for i, (_, ms) in enumerate(expected, 1)
+                for t in ((100, 5, 10) if ms == 115 else (ms,) if ms else ())
+            ]
+            assert waits == self.waits
+        if plan.method == "IMPE":
+            assert tuple(plan.positions())[:n] == self.series(X, n)
+        else:
+            assert self.series(X, n) == tuple(range(1, n + 1))
+        for i, raw in enumerate(self.frames_in):
+            pkt, _ = self.spec.sample(raw, i + 1)
+            assert (*pkt.values, pkt.auxiliary[14]) == self.original[i], (i, pkt.values, self.original[i])
+            offset = self.get(OBJ + 0x1348) // 2 if self.partial else n
+            assert self.series(Y + 4 * i, 1)[0] == pkt.values[0]
+            assert self.series(Y + 4 * (i + offset), 1)[0] == pkt.values[1]
+        return n
+
+
+def verify(exe):
+    host = SpectralHost(exe)
+    n = cases = 0
+    for f in sp.CLOCKS:
+        plans = [
+            sp.resolve(dict(method="IMPE", frequency=f, step_mv=d, up=up))
+            for d in sp.STEPS
+            for up in (True, False)
+        ]
+        plans += [sp.resolve(dict(method="IMPT", frequency=f, windows=k)) for k in sp.REPEATS]
+        for p in plans:
+            n += host.verify(p, ratio=single(1.00016))
+            cases += 1
+            prefix = host.frames_in[:2]
+            assert host.verify(p, frames=prefix, ratio=1.0) == 2
+            if f == 2000:
+                host.verify(p, frames=prefix, internal=False)
+    return cases, n
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("核对工具依赖断言，请勿使用 -O")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    print("定频阻抗核查 %d 组、%d 点，未连接仪器。" % verify(parser.parse_args().exe))

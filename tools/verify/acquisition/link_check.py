@@ -29,6 +29,7 @@ def main(argv=None):
             *dummy.pulses.PERIODS,
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
+            *dummy.spectral.METHODS,
         ),
         help="Internal resistor check only. Disconnect external leads.",
     )
@@ -36,7 +37,10 @@ def main(argv=None):
     parser.add_argument("--width", type=int)
     parser.add_argument("--hold-ms", type=int, choices=dummy.HOLD_MS)
     parser.add_argument("--period-ms", type=int)
-    parser.add_argument("--frequency", type=int, choices=dummy.alternating.AVERAGES)
+    parser.add_argument(
+        "--frequency", type=int, choices=(*dummy.alternating.AVERAGES, *dummy.spectral.CLOCKS)
+    )
+    parser.add_argument("--step-mv", type=int, choices=dummy.spectral.STEPS)
     parser.add_argument("--phase-ms", type=int, choices=dummy.amperometric.HOLD_MS)
     parser.add_argument("--segments", type=int, choices=(1, 2))
     parser.add_argument("--rate", type=int, choices=dummy.RATES)
@@ -76,11 +80,32 @@ def main(argv=None):
         parser.error("Use --millivolts only with --internal i-t.")
     if (args.internal in dummy.amperometric.MEASURED) != (args.phase_ms is not None):
         parser.error("Use --phase-ms only for DPA, DDPA or TPA.")
-    if (args.internal in dummy.alternating.WAVE_COUNTS) != (args.frequency is not None):
-        parser.error("Use --frequency only for ACV or SHACV.")
+    if (args.internal in (*dummy.alternating.WAVE_COUNTS, *dummy.spectral.METHODS)) != (
+        args.frequency is not None
+    ):
+        parser.error("Use --frequency only for ACV, SHACV, IMPE or IMPT.")
+    if (args.internal == "IMPE") != (args.step_mv is not None):
+        parser.error("Only IMPE requires --step-mv.")
     if (args.internal in dummy.pulses.PERIODS) != (args.period_ms is not None):
         parser.error("Use --period-ms only with a pulse method.")
-    if args.internal in (
+    if args.internal in dummy.spectral.METHODS:
+        if any(x is not None for x in (args.width, args.rate, args.hold_ms, args.segments)):
+            parser.error("Unexpected impedance settings.")
+        internal = dict(method=args.internal, frequency=args.frequency)
+        if args.internal == "IMPE":
+            if args.direction is None:
+                parser.error("Specify --direction.")
+            internal.update(step_mv=args.step_mv, up=args.direction == "up")
+        else:
+            if args.points is None or args.direction is not None:
+                parser.error("Use --points without --direction for IMPT.")
+            internal.update(windows=args.points)
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal in (
         *dummy.SWEEPS,
         *dummy.STEPS,
         *dummy.pulses.PERIODS,

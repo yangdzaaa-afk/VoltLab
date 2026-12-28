@@ -24,11 +24,19 @@ def _spec(message, timing):
         codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
         if isinstance(timing, dummy.Internal) and timing.pulse:
             codec = Pulse
+        if isinstance(timing, dummy.spectral.Check):
+            codec = dummy.spectral.Input
         c = codec(**message["spec"])
     except (KeyError, TypeError):
         raise ValueError("未收到完整的通道设置") from None
     if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):
         raise ValueError("实验电脑的 ADC 标定异常")
+    if isinstance(timing, dummy.spectral.Check):
+        if c != timing.channel(
+            dict(zero=c.adc_zero, gain=c.adc_gain), dict(zero=c.second_zero, gain=c.second_gain)
+        ):
+            raise ValueError("实验电脑的双路采样窗与本机计划不符")
+        return c
     if isinstance(timing, dummy.Internal):
         if c != timing.channel(dict(zero=c.adc_zero, gain=c.adc_gain)):
             raise ValueError("实验电脑测试方法、灵敏度或采样计划与本机不符")
@@ -49,11 +57,11 @@ def _spec(message, timing):
     return c
 
 
-def _pump(reader, inbox, limit):
+def _pump(reader, inbox, limit, line_limit=8192):
     try:
         for _ in range(limit + 4):
-            row = reader.readline(8193)
-            if not row or len(row) > 8192 or not row.endswith(b"\n"):
+            row = reader.readline(line_limit + 1)
+            if not row or len(row) > line_limit or not row.endswith(b"\n"):
                 break
             inbox.put(row)
     except OSError:
@@ -99,7 +107,10 @@ def _finish(message, trace, count, points, stopped):
 def receive(process, port, *, interval, points, trace, ready, received, cancel, internal=None):
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     inbox = Queue(maxsize=points + 5)
-    reader = Thread(target=_pump, args=(process.stdout, inbox, points), daemon=True)
+    line_limit = (
+        2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.spectral.Check) else 8192
+    )
+    reader = Thread(target=_pump, args=(process.stdout, inbox, points, line_limit), daemon=True)
     reader.start()
     index, last, heartbeat = 0, 0, 0
     stage, spec, stopped, done = "hello", None, False, False
@@ -156,6 +167,12 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     if observed != dummy.alternating.verification(physical, ratio):
                         raise ValueError("实验电脑的直流电位字与实读参考系数不一致")
                     trace["dac"] = observed
+                if isinstance(timing, dummy.spectral.Check):
+                    observed = m.get("dac")
+                    ratio = observed.get("ratio") if isinstance(observed, dict) else None
+                    if observed != timing.verification(ratio):
+                        raise ValueError("阻抗直流设置与实读系数不一致")
+                    trace["dac"] = observed
                 trace["firmware"] = m["firmware"]
                 stage = "recording"
                 if not stopped:
@@ -176,7 +193,10 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 ):
                     raise ValueError("实验电脑采样点的点号、时间或原码长度异常")
                 data = bytes.fromhex(raw)
-                validate_counts(data, spec)
+                if isinstance(spec, dummy.spectral.Input):
+                    spec.validate(data)
+                else:
+                    validate_counts(data, spec)
                 received(data, t)
                 index, last = index + 1, t
             elif kind == "done" and stage != "hello":

@@ -1,0 +1,316 @@
+"""Two 24-bit FFT windows on the internal resistor, fixed 5 mV excitation.
+
+No automatic range, external output, custom frames, unbounded sweep or retries.
+One small pilot and one full two-channel capture form a complete saved point.
+"""
+
+import struct
+from dataclasses import asdict, dataclass
+from time import perf_counter
+
+from ..decoders.adc import single
+from ..ocpt_run import _packet
+from . import dac
+from .common import SENSITIVITY, _finish, _setup
+
+# 21.02 synthesizer words and time-base prescaler for this one signal path.
+CLOCKS = {2000: (10737, 0, 232), 3000: (16106, 0, 236), 5000: (10459, 1, 166)}
+METHODS = ("IMPT", "IMPE")
+LABELS = ("|Z|", "Re", "Im")
+STEPS = (2, 5)
+REPEATS = (5, 10)
+N = 2048
+DIVISOR = 63
+PILOT_SIZE = 8
+WINDOW_SIZE = N * 6
+SAMPLE_SIZE = PILOT_SIZE + WINDOW_SIZE
+LIMIT = 1e-4
+ZERO = _packet(11, 32768)
+VOLTAGE_GAIN = 100.0
+MUX = _packet(123, 0, 1, 1)
+FILTER = _packet(6, 6, 0, 0)
+
+
+def level(potential, ratio):
+    # 70D540 and 70D5B0 use the same high word on the second-input path.
+    return dac.bias(potential, ratio)[0]
+
+
+def _window_command(frequency, record):
+    lo, hi, ticks = CLOCKS[frequency]
+    return _packet(
+        99,
+        0,
+        0,
+        1,
+        lo,
+        hi,
+        289,
+        0,
+        N,
+        65516,
+        0,
+        1,
+        2,
+        int(record),
+        DIVISOR if record else 2,
+        ticks,
+        65536 - 2 * ticks,
+        0,
+    )
+
+
+@dataclass(frozen=True)
+class Check:
+    method: str
+    frequency: int
+    count: int
+    step_mv: int
+    up: bool
+    interval = 1.0
+    sensitivity = SENSITIVITY
+    range_code = 4
+    pulse = False
+    mode = "fft24"
+
+    @property
+    def mv(self):
+        return (-10 if self.up else 10) if self.method == "IMPE" else 0
+
+    def channel(self, current, voltage):
+        return Input(
+            self.method,
+            self.count,
+            self.frequency,
+            current["zero"],
+            current["gain"],
+            voltage["zero"],
+            voltage["gain"],
+        )
+
+    def positions(self):
+        x = single(self.mv / 1000)
+        step = single((self.step_mv if self.up else -self.step_mv) / 1000)
+        for i in range(self.count):
+            yield x
+            x = single(x + step)
+
+    def setup(self, ratio):
+        base = list(_setup(1, 32768, 0))
+        # The generic initialization uses code 3. Slot 120 then selects
+        # 10^-4 A/V. The two selections must not be interchanged.
+        base[2] = (_packet(0, 3), 18)
+        first = self.mv / 1000
+        base[10] = (_packet(4, dac.bias(first, ratio)[0]), 2)
+        offset = (_packet(5, level(first, ratio), 1), 2)
+        return (
+            *base[:17],
+            *base[9:11],
+            *base[17:],
+            (_packet(120, 4), 5),
+            (_packet(117, 1), 115),
+            offset,
+            (MUX, 5),
+            (ZERO, 2),
+            (_packet(9, 1, 1), 5),
+            offset,
+            (MUX, 5),
+        )
+
+    def steps(self, index, x, ratio):
+        if index and self.method == "IMPE":
+            yield _packet(4, dac.bias(x, ratio)[0]), 2
+        offset = _packet(5, level(x, ratio), 1)
+        yield offset, 2
+        yield MUX, 5
+        yield FILTER, 100
+        yield _window_command(self.frequency, False), 0
+        yield FILTER, 100
+        yield offset, 2
+        yield MUX, 5
+        yield _window_command(self.frequency, True), 0
+
+    def finish(self):
+        exit_steps = _finish()
+        return (
+            (ZERO, 2),
+            (_packet(1), 17),
+            (_packet(43, 0), 0),
+            *exit_steps[:-1],
+            (_packet(98, 0, 0, 1, 5368, 0, 0, 0), 0),
+            exit_steps[-1],
+        )
+
+    def verification(self, ratio):
+        return dict(ratio=ratio, dc=[[dac.bias(x, ratio)[0], level(x, ratio)] for x in self.positions()])
+
+
+def resolve(settings):
+    method = settings["method"]
+    f = settings["frequency"]
+    if type(f) is not int or f not in CLOCKS or type(method) is not str:
+        raise ValueError("请核对阻抗检查频率")
+    if method == "IMPE" and set(settings) == {"method", "frequency", "step_mv", "up"}:
+        d = settings["step_mv"]
+        up = settings["up"]
+        if type(d) is int and d in STEPS and type(up) is bool:
+            return Check(method, f, 1 + 20 // d, d, up)
+    if method == "IMPT" and set(settings) == {"method", "frequency", "windows"}:
+        n = settings["windows"]
+        if type(n) is int and n in REPEATS:
+            return Check(method, f, n, 0, True)
+    raise ValueError("请核对内置电阻阻抗检查的步长、方向或点数")
+
+
+@dataclass(frozen=True)
+class Input:
+    method: str
+    length: int
+    frequency: int
+    adc_zero: float
+    adc_gain: float
+    second_zero: float
+    second_gain: float
+    size = SAMPLE_SIZE
+    full_scale = 10.0
+    second_scale = 10.0
+    interval = 1.0
+    mode = "fft24"
+    divider = DIVISOR
+    sensitivity = SENSITIVITY
+
+    def __post_init__(self):
+        if self.method not in METHODS or type(self.frequency) is not int or self.frequency not in CLOCKS:
+            raise ValueError("阻抗检查的接收设置异常")
+        for z, g in ((self.adc_zero, self.adc_gain), (self.second_zero, self.second_gain)):
+            if (
+                type(z) not in (int, float)
+                or type(g) not in (int, float)
+                or not (abs(z) < single(0.12) and single(0.95) < g < single(1.05))
+            ):
+                raise ValueError("阻抗检查必须提供两路有效 ADC 标定")
+        if type(self.length) is not int or self.length not in (5, 10, 11):
+            raise ValueError("阻抗采样计划与窗数不符")
+
+    def window(self):
+        # FFT runs on the analysis computer, not in the minimal serial helper.
+        from ..decoders.fft_adc import Window
+
+        dt = single(CLOCKS[self.frequency][2] * 2e-8)
+        return Window(
+            self.method,
+            self.mode,
+            self.length,
+            N,
+            10.0,
+            self.adc_zero,
+            self.adc_gain,
+            10.0,
+            self.second_zero,
+            self.second_gain,
+            [(self.frequency, dt, DIVISOR, self.sensitivity, VOLTAGE_GAIN)],
+        )
+
+    def pilot(self, data):
+        if len(data) != PILOT_SIZE:
+            raise ValueError("阻抗试读长度不符")
+        upper, lower, total = struct.unpack("<HHI", data)
+        if upper < lower or total > N * 65535:
+            raise ValueError("阻抗试读原码异常")
+        values = tuple(
+            single(single((k - 32768) * 10 / 32768 - self.adc_zero) / self.adc_gain)
+            for k in (upper, lower, single(total) / N)
+        )
+        if max(map(abs, values)) * self.sensitivity >= LIMIT:
+            raise IOError("阻抗试读电流超过内置电阻检查预期")
+        # A 5 mV probe should not span 100 µA peak-to-peak on 1 kΩ.
+        # The other analog routing can be below the absolute bound at zero DC.
+        if (values[0] - values[1]) * self.sensitivity >= LIMIT:
+            raise IOError("阻抗试读峰峰值异常，请核对双通道增益")
+        return values
+
+    def validate(self, raw):
+        if len(raw) != self.size:
+            raise ValueError("阻抗双通道采样窗长度不符")
+        pilot = self.pilot(raw[:PILOT_SIZE])
+        data = raw[PILOT_SIZE:]
+        for offset, z, g, limit in (
+            (0, self.adc_zero, self.adc_gain, LIMIT / self.sensitivity),
+            (3 * N, self.second_zero, self.second_gain, 9.8),
+        ):
+            counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * N, 3)]
+            if max(counts) > DIVISOR * 65535:
+                raise ValueError("阻抗原码超出累加范围")
+            for count in (min(counts), max(counts)):
+                v = single(single((single(count / DIVISOR) - 32768) * 10 / 32768 - z) / g)
+                if abs(v) >= limit:
+                    raise IOError("阻抗检查输入超出预期，已中止")
+        return pilot
+
+    def sample(self, raw, index):
+        pilot = self.validate(raw)
+        point = self.window().sample(raw[PILOT_SIZE:], index, 0.0)
+        if point.auxiliary[6] != point.auxiliary[5] or point.auxiliary[7] != point.auxiliary[5]:
+            raise IOError("电流或电压主频偏离目标频点，不能确认阻抗")
+        return point, pilot
+
+
+def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check):
+    spec = plan.channel(rows[0], rows[2])
+    link.trace["dac"] = plan.verification(ratio)
+    series = link.trace["series"] = dict(
+        spec=asdict(spec), state="initializing", received=0, internal=True, isolated=True
+    )
+    ready(spec)
+    if cancel():
+        series["state"] = "cancelled"
+        return
+    link.trace["exit_sequence"] = "pending"
+    try:
+        for packet, delay in plan.setup(ratio):
+            if cancel():
+                series["state"] = "cancelled"
+                return
+            if packet == check:
+                observed = preflight(link.request(packet, size=4, timeout=0.55), rows[0], plan.mv)
+                link.trace["connection_check"] = observed
+                if not observed["passed"]:
+                    raise IOError("启动前电位核对未通过")
+            else:
+                link.request(packet, wait_ms=delay)
+        series["state"] = "receiving"
+        start = perf_counter()
+        for i, x in enumerate(plan.positions()):
+            pilot = None
+            for packet, delay in plan.steps(i, x, ratio):
+                if cancel():
+                    series["state"] = "cancelled"
+                    return
+                if packet[:2] != b"\x63\x00":
+                    link.request(packet, wait_ms=delay)
+                elif pilot is None:
+                    pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
+                    series["last_pilot"] = pilot.hex()
+                    spec.pilot(pilot)
+                else:
+                    # The finite block takes just over 1 s at 115200 baud.
+                    # Complete this read before another echo, even on cancel.
+                    data = link.request(packet, size=WINDOW_SIZE, timeout=2.6)
+                    elapsed = perf_counter() - start
+                    raw = pilot + data
+                    spec.validate(raw)
+                    received(raw, elapsed)
+                    series["received"] = i + 1
+        series["state"] = "complete"
+    except BaseException:
+        series["state"] = "interrupted"
+        raise
+    finally:
+        if link.aligned:
+            try:
+                for packet, delay in plan.finish():
+                    link.request(packet, wait_ms=delay)
+                link.trace["exit_sequence"] = "sent"
+            except BaseException:
+                series["state"] = "interrupted"
+                raise

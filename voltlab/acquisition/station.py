@@ -251,7 +251,13 @@ class Station:
         else:
             trial = dummy.resolve(internal, interval, points)
             selection = ["--internal", trial.method]
-            if trial.method == "i-t":
+            if isinstance(trial, dummy.spectral.Check):
+                selection.extend(["--frequency", str(trial.frequency)])
+                if trial.method == "IMPE":
+                    selection.extend(
+                        ["--step-mv", str(trial.step_mv), "--direction", "up" if trial.up else "down"]
+                    )
+            elif trial.method == "i-t":
                 selection.extend(["--millivolts", str(trial.mv)])
             else:
                 selection.extend(
