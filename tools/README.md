@@ -14,11 +14,13 @@
 | 只列举本机 USB 候选，不打开串口 | `python -m tools.verify.acquisition.link_check` |
 | 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |
 
-## 单次串口握手
+## 单次串口握手与固件信息
 
 [link_check](verify/acquisition/link_check.py) 与桌面端共用 [link660](../voltlab/acquisition/link660.py)。默认只列出候选。需要实际测试时，先核对端口、速率和设备，确认工作站空闲、已断开真实电解池且其他程序未使用该端口。指定 `--port`、`--baud` 和 `--isolated` 才执行一次双字节测试。禁止用轮询猜测端口或速率。
 
 输出为 JSON。每次回显记录从写入到读回的毫秒数，包含系统调度耗时。收到意外排队字节、首字节不匹配或等待超限，均不再写入下一字节。握手没有采样、输出或停机命令。它只能确认这一轮收发结果。常规离线测试不会调用实际串口。
+
+另加 `--firmware` 才在握手通过后查询一次版本和日期。只接受完整的 26 字节回复，不重试。界面由“仅测试握手”和“读取固件版本”两个按钮分开选择。
 
 ## 用本地文件核对算法
 
@@ -34,6 +36,7 @@ python -X utf8 -m tools.verify.analysis.graphs $sample .\work\checks\graphs.csv
 python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
 python -X utf8 -m tools.verify.acquisition.serial_settings $exe (Join-Path $sample 'chi660e.cfg')
 python -X utf8 -m tools.verify.acquisition.transport $exe .\work\checks\transport
+python -X utf8 -m tools.verify.acquisition.firmware $exe
 python -X utf8 -m tools.verify.acquisition.ocpt $exe .\work\checks\ocpt
 python -X utf8 -m tools.verify.acquisition.ocpt_history $exe .\work\checks\ocpt-history.csv
 python -X utf8 -m tools.verify.acquisition.routes $exe .\work\checks\routes
@@ -48,6 +51,7 @@ python -X utf8 -m tools.verify.acquisition.replay .\work\checks\replay.csv
 | [acquisition](verify/acquisition/) | adc、pulse_adc、potential_adc、charge_adc、fft_adc | EXE 文件 | CSV 文件 |
 | [acquisition](verify/acquisition/) | [serial_settings](verify/acquisition/serial_settings.py) | 21.02 EXE 和 CFG 文件 | 核对保存的 COM 号与速率，全程离线 |
 | [acquisition](verify/acquisition/) | [transport](verify/acquisition/transport.py) | 21.02 EXE 和空输出目录 | 指令布局、停止注入报告。仅在内存中模拟 |
+| [acquisition](verify/acquisition/) | [firmware](verify/acquisition/firmware.py) | 21.02 EXE | 信息窗口与实验初始化的版本读取对照，不访问设备 |
 | [acquisition](verify/acquisition/) | [ocpt](verify/acquisition/ocpt.py) | 21.02 EXE 和空输出目录 | OCPT 计时、接收、合并、退出及逐次缺失回显 |
 | [acquisition](verify/acquisition/) | [ocpt_history](verify/acquisition/ocpt_history.py) | 21.02 EXE 和新 CSV 路径 | 同一合成输入经原厂代码片段与 VoltLab 本地存盘后，按同一分组比较数组 |
 | [acquisition](verify/acquisition/) | [routes](verify/acquisition/routes.py) | 21.02 EXE 和空输出目录 | 方法分派和孤立的发送调用，各自单独验证 |

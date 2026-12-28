@@ -32,7 +32,7 @@ python -X utf8 -m voltlab
 | 数据何时能看到 | [原厂运行与保存路径](docs/verification/CHI660E.md)分别处理采样、传输和文件保存。目录监测可读取已保存的 BIN，无法看到原厂窗口中尚未落盘的点。 |
 | 自动寻峰依据是什么 | 从 21.02 的计算入口追踪高斯峰、扩散峰、S 形波和计时峰，按相同输入完成 792 组数值对照。[算法证据与误差](docs/verification/analysis/自动寻峰核查.md) · [实现](voltlab/analysis/peaks/autopeak.py) |
 | 31 种方法都验证过了吗 | 31 种均可预览。33 份随附 BIN 覆盖 22 种方法，其余 9 种暂用构造记录。[逐项核查](docs/verification/方法覆盖.md) |
-| 能直接控制仪器吗 | 实机仅验证了串口回显。[原厂程序对照](docs/verification/CHI660E.md)覆盖方法分派、局部通信和开路电位部分流程。USB 实验下发、校准、联锁和停机仍未完成。[接收证据与限制](docs/verification/接收核查.md) |
+| 能直接控制仪器吗 | 实机已验证串口回显与固件版本读取。[原厂程序对照](docs/verification/CHI660E.md)覆盖方法分派、局部通信和开路电位部分流程。USB 实验下发、校准、联锁和停机仍未完成。[接收证据与限制](docs/verification/接收核查.md) |
 
 ## 项目目录
 

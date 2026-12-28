@@ -40,9 +40,13 @@ def adapter(monkeypatch):
 
         def write(self, value):
             self.sent.append(value)
+            if len(value) == 4:
+                return getattr(self, "payload_written", 4)
             return self.written
 
         def read(self, count):
+            if count == 26:
+                return self.payload
             assert count == 1
             return next(self.rx)
 
@@ -51,6 +55,69 @@ def adapter(monkeypatch):
 
 
 ARGS = ["--port", "COM8", "--baud", "115200", "--isolated"]
+PAYLOAD = b"private-example" + bytes([1]) + bytes.fromhex("089A") + bytes([2, 2, 1, 0, 1, 1, 31, 37])
+
+
+def test_explicit_firmware_read(adapter, capsys):
+    serial = adapter.return_value
+    serial.queue = iter([0] * 5)
+    serial.payload = PAYLOAD
+    assert link_check.main([*ARGS, "--firmware"]) == 0
+    result = capsys.readouterr().out
+    assert "private" not in result
+    assert json.loads(result)["firmware"] == dict(
+        version="22.02", revision="2022-10-11", received=26, ms=0
+    )
+    assert serial.sent == [b"\x55", b"\xaa", bytes([62, 0, 0, 0])] and not serial.is_open
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        PAYLOAD[:24],
+        PAYLOAD[:25],
+        PAYLOAD + b"x",
+        bytes(26),
+        PAYLOAD[:20] + bytes([1, 3]) + PAYLOAD[22:],
+        PAYLOAD[:22] + bytes([5, 5]) + PAYLOAD[24:],
+        PAYLOAD[:22] + bytes([0, 11]) + PAYLOAD[24:],
+    ],
+)
+def test_firmware_rejects_short_extra_and_invalid_data(adapter, bad, capsys):
+    serial = adapter.return_value
+    serial.payload = bad
+    serial.queue = iter([0] * 5)
+    assert link_check.main([*ARGS, "--firmware"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert not result["ok"] and "firmware" not in result and result["closed"]
+    assert len(serial.sent) == 3
+
+
+def test_firmware_never_runs_after_bad_echo(adapter):
+    with pytest.raises(SystemExit):
+        link_check.main(["--firmware"])
+    adapter.assert_not_called()
+    serial = adapter.return_value
+    serial.rx = iter([b"\x55", b""])
+    assert link_check.main([*ARGS, "--firmware"]) == 1
+    assert len(serial.sent) == 2 and not serial.is_open
+
+
+def test_partial_request_is_not_retried(adapter):
+    serial = adapter.return_value
+    serial.queue = iter([0] * 4)
+    serial.payload_written = 2
+    assert link_check.main([*ARGS, "--firmware"]) == 1
+    assert len(serial.sent) == 3 and not serial.is_open
+
+
+@pytest.mark.parametrize("queued", [[0, 0, 0, 1], [0, 0, 0, 0, 1]])
+def test_duplicate_bytes_cancel_version(adapter, queued):
+    serial = adapter.return_value
+    serial.queue = iter(queued)
+    serial.payload = PAYLOAD
+    assert link_check.main([*ARGS, "--firmware"]) == 1
+    assert len(serial.sent) == len(queued) - 2 and not serial.is_open
 
 
 def test_list_and_missing_confirmation_never_open(adapter, capsys):

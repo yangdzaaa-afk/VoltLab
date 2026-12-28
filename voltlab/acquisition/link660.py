@@ -1,5 +1,6 @@
 """Direct CHI 660 link check. No experiment command or background polling."""
 
+from datetime import date
 from time import perf_counter, sleep
 
 import serial
@@ -18,6 +19,42 @@ def candidates():
 
 
 TIMEOUT = 0.110
+# Both 21.02 host paths request only firmware information here. This constant
+# deliberately cannot take arbitrary slot numbers, payloads or user bytes.
+VERSION_QUERY = b"\x3e\x00\x00\x00"
+
+
+def firmware_fields(reply):
+    """Keep version and revision date only. Do not log identifiers or trailing bytes."""
+    if len(reply) != 26:
+        raise ValueError("固件信息不完整或存在多余字节")
+    version = int.from_bytes(reply[16:18], "big")
+    digits = reply[18:24]
+    if not 100 <= version <= 9999 or any(n > 9 for n in digits):
+        raise ValueError("无法识别固件版本或日期")
+    year, month, day = (10 * digits[i] + digits[i + 1] for i in (0, 2, 4))
+    try:
+        revised = date(2000 + year, month, day)
+    except ValueError:
+        raise ValueError("固件修订日期无效") from None
+    return dict(version=f"{version // 100:02d}.{version % 100:02d}", revision=revised.isoformat())
+
+
+def _firmware(port):
+    started = perf_counter()
+    if port.in_waiting:
+        raise IOError("查询前有额外数据，已取消")
+    if port.write(VERSION_QUERY) != len(VERSION_QUERY):
+        raise IOError("固件查询写入不完整，未重试")
+    reply = port.read(26)
+    elapsed = perf_counter() - started
+    if elapsed > TIMEOUT:
+        raise TimeoutError("固件查询超时，未重试")
+    fields = firmware_fields(reply)
+    sleep(0.03)
+    if port.in_waiting:
+        raise IOError("版本数据之后还有字节，结果未采用")
+    return dict(**fields, ms=round(elapsed * 1000, 3), received=len(reply))
 
 
 def exchange(port, *, frames=None):
@@ -47,6 +84,7 @@ def exchange(port, *, frames=None):
 def probe(p, *, trace=None):
     if (
         p.get("confirmed") is not True
+        or type(p.get("firmware", False)) is not bool
         or p.get("port") not in candidates()
         or p.get("baud") not in (19200, 115200)
     ):
@@ -60,6 +98,11 @@ def probe(p, *, trace=None):
         with port:
             sleep(0.030)
             result = exchange(port, frames=frames)
+            if p.get("firmware"):
+                info = _firmware(port)
+                if trace is not None:
+                    trace["firmware"] = info
+                result += f"固件 {info['version']}，修订日期 {info['revision']}。"
     finally:
         if trace is not None:
             trace.update(frames=frames, closed=not port.is_open)

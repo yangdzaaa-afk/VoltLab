@@ -1,4 +1,4 @@
-"""One-shot CHI660E echo test. No experiment commands, polling or retries."""
+"""One-shot CHI660E echo test and optional firmware query. No experiments or retries."""
 
 import argparse
 import json
@@ -14,13 +14,16 @@ def main(argv=None):
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
     parser.add_argument(
+        "--firmware", action="store_true", help="Also read firmware revision once after the echo test."
+    )
+    parser.add_argument(
         "--isolated",
         action="store_true",
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
     if not args.isolated:
-        if args.port is not None or args.baud is not None:
+        if args.port is not None or args.baud is not None or args.firmware:
             parser.error("Testing requires --isolated. No port opened.")
         print(json.dumps({"candidates": candidates(), "opened": False}))
         return 0
@@ -35,7 +38,7 @@ def main(argv=None):
     )
     start = perf_counter()
     try:
-        probe(dict(port=args.port, baud=args.baud, confirmed=True), trace=trace)
+        probe(dict(port=args.port, baud=args.baud, confirmed=True, firmware=args.firmware), trace=trace)
         trace["ok"] = True
     except (ValueError, RuntimeError, OSError) as error:
         trace["error"] = str(error)

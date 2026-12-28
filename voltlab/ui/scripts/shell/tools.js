@@ -40,28 +40,33 @@ async function ports() {
     result.setAttribute('role', 'status')
     result.hidden = true
     port.onchange = baud.onchange = () => { result.hidden = true }
-    const check = btn('测试握手', async () => {
+    const check = btn('仅测试握手', () => run(false))
+    const query = btn('读取固件版本', () => run(true))
+    async function run(firmware) {
       if (!port.value || !baud.value) throw Error('请选择端口和速率')
-      if (!confirm('确认 ' + port.value + ' 属于空闲且已断开电解池的 CHI660E 并发送握手？')) return
-      check.disabled = port.disabled = baud.disabled = true
+      const action = firmware ? '握手后查询固件版本' : '仅发送握手'
+      if (!confirm('确认 ' + port.value + ' 属于空闲且已断开电解池的 CHI660E，' + action + '？')) return
+      query.disabled = check.disabled = port.disabled = baud.disabled = true
       result.hidden = true
       try {
-        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true })
+        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true, firmware })
         const times = trace.frames.map((row) => row.rx + ' 回显 ' + row.ms.toFixed(2) + ' ms')
+        if (trace.firmware) times.push('查询 ' + trace.firmware.ms.toFixed(2) + ' ms')
         result.textContent = [trace.port, trace.baud + ' baud', ...times].join(' · ') + '。' + trace.summary
         result.hidden = false
       } finally {
-        check.disabled = port.disabled = baud.disabled = false
+        query.disabled = check.disabled = port.disabled = baud.disabled = false
       }
-    })
+    }
     nodes.push(
       line('候选端口', port),
       line('波特率', baud),
       el(
         'p',
-        '测试会主动发送 55 和 AA 两个握手字节。请先确认设备为空闲的 660E，断开电解池，关闭其他串口程序。',
+        '两项检查都会主动握手。请先确认仪器空闲、已断开电解池并关闭其他串口程序。读取固件只显示版本和日期。',
       ),
       check,
+      query,
       result,
     )
   }

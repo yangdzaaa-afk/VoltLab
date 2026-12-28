@@ -35,6 +35,21 @@ def exercise(host, api, inbox):
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
+    click("#ports")
+    until("$('body').textContent.includes('读取固件版本')", "固件信息入口")
+    evaluate("""
+        const fields=$('body').querySelectorAll('select')
+        fields[0].value='COM8'
+        fields[1].value='115200'
+        const original=window.confirm
+        try {
+            window.confirm=()=>true
+            ;[...$('body').querySelectorAll('button')].find(b=>b.textContent==='读取固件版本').click()
+        } finally {window.confirm=original}
+        true
+    """)
+    until("$('body').textContent.includes('模拟固件 11.02')", "模拟固件查询与结果")
+    evaluate("$('box').close(); true")
     click("#trySignal")
     until(
         "$('inputSource')?.value==='method/CV' && !$('inputBegin').disabled && "
@@ -216,11 +231,21 @@ def main():
     import webview
 
     from voltlab.desktop import dialogs
-    from voltlab.desktop.controllers import files
+    from voltlab.desktop.controllers import files, planning
     from voltlab.desktop.windows import Windows
     from voltlab.workflow import sessions
 
+    def dummy_probe(p, *, trace):
+        assert p == dict(port="COM8", baud=115200, confirmed=True, firmware=True)
+        trace.update(
+            frames=[dict(rx="55", ms=2.0), dict(rx="AA", ms=3.0)], closed=True, firmware=dict(ms=4.0)
+        )
+        return "模拟固件 11.02"
+
     with (
+        patch.object(planning, "candidates", return_value=["COM8"]),
+        patch.object(planning, "port_report", return_value="模拟串口"),
+        patch.object(planning, "probe", side_effect=dummy_probe),
         tempfile.TemporaryDirectory(prefix="voltlab-ui-") as temp,
         patch.object(sessions, "home", return_value=Path(temp)),
         patch.object(files, "example_files", return_value=[]),
