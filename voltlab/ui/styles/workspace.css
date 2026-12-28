@@ -227,6 +227,15 @@ aside .head h2 {
   gap: 8px;
   margin: 14px 0 11px;
 }
+#trySignal {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--key);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  min-height: 26px;
+}
 #caption {
   margin: 0;
   font-weight: 650;

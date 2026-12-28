@@ -6,7 +6,8 @@
 
 | 阶段 | 入口 | 责任 |
 |---|---|---|
-| 来源 | [examples](examples.py) | 构造 i-t、SWV 与阻抗接收样例 |
+| 来源 | [examples](examples.py) | 31 种方法的固定合成数据及断包样例，按[接收和恢复核查](../../tools/verify/acquisition/replay.py)复测 |
+| 通信记录核对 | [requests](requests.py) · [ocpt](ocpt.py) | 解析已分隔的主机记录，核对计时字段，保留每处失败 |
 | 只读接入 | [source](source.py) | 选择来源、核对文件身份，与[记录线程](../workflow/streaming.py)配合处理追加 |
 | 文件分块 | [framing](framing.py) | 检查描述、长度与 CRC32，按设定产生坐标 |
 | 连续读取 | [rx_capture](rx_capture.py) | 一次接受一个完整块，等待跨块数据，保留中断原因 |

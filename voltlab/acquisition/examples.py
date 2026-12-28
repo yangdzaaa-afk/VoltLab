@@ -4,9 +4,11 @@ import io
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import Channel
+from voltlab.acquisition.decoders.adc import Channel, sweep
+from voltlab.acquisition.decoders.charge_adc import Charge, SweepStep
 from voltlab.acquisition.decoders.fft_adc import Window
-from voltlab.acquisition.decoders.pulse_adc import Pulse
+from voltlab.acquisition.decoders.potential_adc import MODES, Potential
+from voltlab.acquisition.decoders.pulse_adc import WIDTH, Pulse
 from voltlab.acquisition.framing import header, pack
 
 
@@ -59,16 +61,27 @@ def pulse_demo():
     )
 
 
-def impedance_demo():
+def impedance_demo(method="IMP"):
     """A known synthetic series R and parallel RC, using full 2048-point windows."""
     n = 2048
+    axis = {}
     freq = np.geomspace(50000.0, 0.5, 51)
+    resistance = np.full(51, 180.0)
+    if method == "IMPT":
+        axis = {"time": list(range(1, 52))}
+        resistance = 180 + 50 * np.exp(-np.arange(51) / 15)
+        freq[:] = 20
+    elif method == "IMPE":
+        potential = np.linspace(-0.25, 0.25, 51)
+        axis = {"potential": potential.tolist()}
+        resistance = 180 - 70 * np.exp(-((potential / 0.09) ** 2))
+        freq[:] = 20
     center = 119
     div = 180
     sens = 1.0e-4
     amp = 50
     settings = [(float(f), center / (n * float(f)), div, sens, amp) for f in freq]
-    spec = Window("IMP", "fft24", len(freq), n, 2.5, 0.0, 1.0, 2.5, 0.0, 1.0, settings)
+    spec = Window(method, "fft24", len(freq), n, 2.5, 0.0, 1.0, 2.5, 0.0, 1.0, settings)
     cycle = np.exp(1j * 2 * np.pi * center * np.arange(n) / n)
 
     def raw(v):
@@ -76,17 +89,104 @@ def impedance_demo():
         return adc.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
 
     payload = bytearray()
-    for f in freq:
-        z = 12.0 + 180.0 / (1 + 2j * np.pi * f * 180.0 * 0.00008)
+    for f, r in zip(freq, resistance):
+        z = 12.0 + r / (1 + 2j * np.pi * f * r * 0.00008)
         u = 0.002 * cycle
         payload.extend(raw(-(u / z).real / sens))
         payload.extend(raw(u.real * amp))
-    return header(spec, {}, "synthetic") + b"".join(
+    return header(spec, axis, "synthetic") + b"".join(
         pack(payload[k : k + 5017]) for k in range(0, len(payload), 5017)
     )
 
 
+def _blocks(spec, axis, signals):
+    """Interleave synthetic ADC readings, deliberately splitting across point boundaries."""
+    widths = getattr(spec, "widths", (spec.size,))
+    if len(signals) != len(widths):
+        raise ValueError("合成信号与采样分量数不符")
+    values = []
+    for width, signal in zip(widths, signals):
+        column = np.broadcast_to(signal, (spec.length,))
+        values.append(column if width == 1 else np.rint(32768 * (1 + column / spec.full_scale)))
+    data = b"".join(int(v).to_bytes(w, "little") for row in zip(*values) for w, v in zip(widths, row))
+    return header(spec, axis, "synthetic") + b"".join(
+        pack(data[i : i + 73]) for i in range(0, len(data), 73)
+    )
+
+
+def _signals(key):
+    """Representative resolved segments. These are transport fixtures, never response predictions."""
+    n = 241
+    u = np.linspace(0, 1, n)
+    base = dict(method=key, length=n, full_scale=2.5, adc_zero=0.0, adc_gain=1.0, interval=0.04)
+    current = dict(overflow_at=2.4, positive="anodic", sensitivity=1e-5)
+    ramp = {"segments": [[-0.48, 0.004, n]]}
+    peak = 0.8 * np.exp(-(((u - 0.37) / 0.08) ** 2)) + 0.35 * np.exp(-(((u - 0.74) / 0.05) ** 2))
+    decay = 1.4 / np.sqrt(1 + u * 120)
+    if key in ("CV", "LSV"):
+        axis = dict(start=-0.48, low=-0.48, high=0.48, up=True)
+        base["length"] = 480 if key == "CV" else 240
+        spec = Channel(**base, mode=1, step=0.004, rate=0.1, **dict(current, sensitivity=0.001))
+        # A 1 kΩ load with current in A, relative to the unshifted source voltage.
+        return _blocks(spec, axis, [np.array(list(sweep(spec, **axis)))])
+    if key == "OCPT":
+        spec = Channel(**base, mode=2, overflow_at=2.4)
+        return _blocks(spec, {}, [-0.215 + 0.03 * np.exp(-u * 6)])
+    if key in ("SCV", "CA", "TAFEL"):
+        spec = Channel(**base, mode=4 if key == "TAFEL" else 1, **current)
+        voltage = {"CA": decay, "TAFEL": 0.006 * np.sinh(12 * (u - 0.5)), "SCV": peak + 0.05 * u}[key]
+        return _blocks(spec, {} if key == "CA" else ramp, [voltage])
+    if key == "CC":
+        return _blocks(Charge(**base, mode=1, **current), {}, [decay])
+    if key == "SSF":
+        return _blocks(SweepStep(**base, mode=1, phase="sweep", **current), ramp, [peak + 0.04 * u])
+    if key == "ECN":
+        spec = Potential(
+            **base, mode=5, channel="IU", second_scale=2.5, second_zero=0.0, second_gain=1.0, **current
+        )
+        rng = np.random.default_rng(660)
+        return _blocks(spec, {}, [rng.normal(0, 0.04, n), rng.normal(0, 0.002, n)])
+    if key in MODES:
+        spec = Potential(**base, mode=2)
+        y = -0.2 - 0.1 * u - 0.05 * np.tanh(16 * (u - 0.5))
+        return _blocks(spec, {}, [0, y] if key in ("CP", "PSA") else [y])
+    if key not in WIDTH:
+        raise ValueError("请指定自检类型")
+    mode = next(iter(WIDTH[key]))
+    if key == "BE":
+        current.update(sensitivity=None, fixed_code=5)
+    if key == "FTACV":
+        current.update(positive="cathodic")
+    if key == "DPV":
+        current.update(pulse=0.05)
+    if key in ("ACV", "SHACV"):
+        current.update(cycles=4)
+    if key in ("DPA", "DDPA", "TPA"):
+        current.update(divisors=(1,) * len(WIDTH[key][mode]))
+    spec = Pulse(**base, mode=mode, **current)
+    y = decay if spec.kind == "t" else peak + 0.03 * u
+    signals = {
+        "ACV": [y, 0.4 * y, -y, -0.4 * y, 0, 0],
+        "SHACV": [0.4 * y, y, -0.4 * y, -y, 0, 0],
+        "IPAD": [0.3, -0.3, y],
+        "HMV": [y, -y, 0],
+        "DNPV": [-0.4 * y, y],
+        "FTACV": [y + 0.18 * np.sin(24 * np.pi * u)],
+    }
+    values = signals.get(key)
+    if values is None:
+        values = [y * (-0.55) ** j for j in range(len(spec.widths))]
+    return _blocks(spec, ramp if spec.kind == "E" else {}, values)
+
+
 def demonstration(p):
+    if isinstance(p, str) and p.startswith("method/"):
+        key = p[7:]
+        if key in ("IMP", "SWV", "i-t"):
+            return demonstration({"IMP": "imp", "SWV": "swv", "i-t": "whole"}[key])
+        if key in ("IMPE", "IMPT"):
+            return impedance_demo(key), key + " · 20 Hz"
+        return _signals(key), key + " · 合成信号"
     if p not in ("truncated", "whole", "swv", "imp"):
         raise ValueError("请指定自检类型")
     if p == "imp":

@@ -5,27 +5,41 @@
 const signalInput = (() => {
   let active = null
 
-  const sources = [
-    ['swv', '方波伏安　SWV'],
-    ['whole', '计时电流　i-t'],
-    ['truncated', '计时电流　中途断开'],
-    ['imp', '交流阻抗　IMP'],
-    ['file', '从 VLRX 文件读取…'],
-  ]
+  function sourceMenu() {
+    const source = select([['file', '打开 VLRX 文件…']])
+    for (const [group, rows] of Object.entries(groups)) {
+      const section = document.createElement('optgroup')
+      section.label = group
+      for (const [id, label] of rows) {
+        const key = code(id)
+        section.append(new Option(key + '　' + label, 'method/' + key))
+      }
+      source.append(section)
+    }
+    source.add(new Option('中途断开　i-t 仅收到 750 个完整点', 'truncated'))
+    return source
+  }
   const descriptions = {
-    swv: '用合成信号观察正向、反向电流及其差值。切换显示通道不会少存数据。',
-    whole: '合成信号的第 351 点带有溢出标志，可在原始数据表中检查。',
+    SWV: '可分别查看正向、反向电流或差值。所有通道会同步保存。',
+    'i-t': '第 351 点带有溢出标志，可在原始数据表中检查。',
     truncated: '合成信号在第 751 点中断。程序只保留此前完整的采样点。',
-    imp: '合成阻抗谱采用 12 Ω 串联 180 Ω 与 80 µF 的并联支路。',
+    IMP: '阻抗谱采用 12 Ω 串联 180 Ω 与 80 µF 的并联支路。',
+    IMPT: '20 Hz 下观察并联电阻随时间减小的过程。',
+    IMPE: '20 Hz 下观察并联电阻随电位变化的过程。',
+    CV: '1 kΩ 电阻往返扫描。电流按原始电位计算，切换 RHE 时只平移电位轴。',
+    LSV: '1 kΩ 电阻单向扫描。每变化 0.1 V，电流变化约 0.1 mA。',
+    OCPT: '观察电位逐渐稳定的过程。图上换算到 RHE，原始记录保留参比电位。',
+    SSF: '本例只演示一个扫描段。',
+    ECN: '分开查看电流与电压噪声，两个通道同步保存。',
     file: '跟随写入时，程序等到当前块完整并通过校验后才更新曲线。可随时手动结束。',
   }
 
-  function open() {
+  function open(method) {
     if (watching) throw Error('请先停止目录监测')
     if (playing) throw Error('请先结束当前记录')
     const pane = el('div', '')
     pane.id = 'inputPane'
-    const source = select(sources)
+    const source = sourceMenu()
     const summary = el('div', '')
     summary.className = 'streamSummary'
     const name = el('strong', '')
@@ -105,7 +119,12 @@ const signalInput = (() => {
           input.channels.length + ' 路全部保存',
         ].join('　')
         choose.hidden = !input.file
-        note.textContent = descriptions[key]
+        note.textContent = input.file
+          ? descriptions.file
+          : [
+              descriptions[key === 'truncated' ? key : input.method],
+              '示例使用固定采样参数，不预测当前实验的结果。',
+            ].filter(Boolean).join(' ')
         channel.replaceChildren()
         input.channels.forEach(({ label, kind }, i) => {
           const title = [label, types[kind] || kind].filter(Boolean).join(' · ')
@@ -181,7 +200,7 @@ const signalInput = (() => {
       actions,
     )
     dialog('离线分块接收', [pane])
-    return inspect('swv')
+    return inspect('method/' + (typeof method === 'string' && method ? method : code(tech)))
   }
 
   function progress(info) {

@@ -35,6 +35,19 @@ def exercise(host, api, inbox):
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
+    click("#trySignal")
+    until(
+        "$('inputSource')?.value==='method/CV' && !$('inputBegin').disabled && "
+        "$('inputSource').querySelectorAll('optgroup option').length===31",
+        "当前方法试读与分组列表",
+    )
+    evaluate("$('inputSource').value='method/OCPT'; $('inputSource').onchange(); true")
+    until(
+        "!$('inputBegin').disabled && $('inputPane').querySelector('strong').textContent.includes('OCPT')"
+        " && $('inputPane').querySelector('.streamReference').textContent.includes('RHE')",
+        "开路电位与参比",
+    )
+    evaluate("$('box').close(); true")
     click("#helpOpen")
     until(
         "$('helpArticle').dataset.topic==='method-cv' && document.querySelector('.guideSetting strong')",
@@ -167,8 +180,10 @@ def check_stream(inbox, evaluate, until, click, loaded):
     evaluate("$('inputSource').value='file'; $('inputSource').onchange(); true")
     until("$('inputPane')?.textContent.includes('信号.vlrx') && !$('inputBegin').disabled", "探查通道")
     evaluate(
-        "$('inputChannel').value='2'; $('inputChannel').onchange(); $('inputSpeed').value='follow'; true"
+        "$('inputChannel').value='2'; $('inputChannel').onchange(); $('inputSpeed').value='follow';"
+        "$('inputSpeed').onchange(); true"
     )
+    until("$('inputIdle').offsetWidth>0 && $('inputIdle').value==='0'", "跟随等待设置")
     click("#inputBegin")
     until(loaded + " && playing && livePointCount===78 && checked().join()==='2'", "分块首帧")
     click("#snapshot")

@@ -10,6 +10,8 @@ from voltlab.acquisition.framing import HEADER, MAGIC
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.desktop.app import Api
+from voltlab.experiments.methods import CODES, GROUPS
+from voltlab.formats.chi_archive import NUMBER
 from voltlab.workflow import sessions
 
 
@@ -105,6 +107,40 @@ def test_preview_archive_and_restore(desk, source, channel, points, curves, comp
     for i in range(curves):
         for before, after in zip(desk._items[i + 1][1], desk._items[i + curves + 1][1], strict=True):
             np.testing.assert_array_equal(before, after)
+
+
+def test_menu_matches_method_list():
+    assert [k for rows in GROUPS.values() for k, _, _ in rows]
+    assert {CODES.get(k, k.upper()) for rows in GROUPS.values() for k, _, _ in rows} == set(NUMBER)
+
+
+@pytest.mark.parametrize("method", NUMBER)
+def test_method_sample_through_live_preview_and_history(desk, method):
+    source = "method/" + method
+    descriptor = call(desk, "captureInspect", dict(source=source))
+    assert descriptor["origin"] == "synthetic" and descriptor["method"] == method
+    last = len(descriptor["channels"]) - 1
+    settings = parameters(desk, source, last, mode="raw")
+    start = call(desk, "captureStart", settings)
+    info = wait(desk, lambda s: s["state"] != "running")
+    assert info["state"] == "complete" and info["points"] == descriptor["planned"]
+    assert "frame" in info and len(desk._items) == last + 1
+    if descriptor["channels"][last]["kind"] in ("E", "V", "ZE"):
+        assert float(start["options"]["shift"]) == reference(settings["options"]["ref"])
+    (record,) = call(desk, "recordings")
+    (_, ids), restored, state = call(desk, "restore", record["file"])
+    assert state == "complete" and ids == [2 * last + 1]
+    assert restored["capture"]["origin"] == "synthetic" and restored["capture"]["method"] == method
+    for (name, before), (_, after) in zip(desk._items[: last + 1], desk._items[last + 1 :], strict=True):
+        assert name.metadata["设备结束"] == "没有设备确认"
+        for x, y in zip(before, after, strict=True):
+            np.testing.assert_array_equal(x, y)
+    if method in ("LSV", "CV"):
+        _, x, y, _ = desk._items[0][1]
+        np.testing.assert_allclose(y, x / 1000, atol=3.85e-8, rtol=0)
+    if method == "OCPT":
+        _, x, y, _ = desk._items[0][1]
+        np.testing.assert_allclose(y, 0.215 - 0.03 * np.exp(-np.linspace(0, 6, len(x))), atol=3.85e-5)
 
 
 def setup_file(desk, tmp_path, monkeypatch, extra=0):
