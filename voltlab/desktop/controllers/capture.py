@@ -99,7 +99,14 @@ def start(api, _cmd, p):
     settings.update(mode=mode, paper=preferences(options.get("paper", {})))
     if has_potential:
         settings["shift"] = str(reference(settings["ref"]))
-    run = Stream(source, settings, channel=channel, seconds=p["seconds"], follow=p.get("follow", False))
+    run = Stream(
+        source,
+        settings,
+        channel=channel,
+        seconds=p["seconds"],
+        follow=p.get("follow", False),
+        idle=p.get("idle", 0),
+    )
     offset = len(api._items)
     files = api._list() + api._list(source.items)
     run.start()

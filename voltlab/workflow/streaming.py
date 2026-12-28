@@ -2,6 +2,7 @@
 
 import time
 from copy import deepcopy
+from math import ceil
 
 from voltlab.data import TraceName
 from voltlab.workflow.sessions import Recorder, Recording, describe_items
@@ -10,18 +11,23 @@ from voltlab.workflow.sessions import Recorder, Recording, describe_items
 class Stream(Recording):
     """Record every channel on a worker thread. Preview only the chosen channel."""
 
-    def __init__(self, source, settings, *, channel=0, seconds=0, follow=False, folder=None):
+    def __init__(self, source, settings, *, channel=0, seconds=0, follow=False, idle=0, folder=None):
         if type(channel) is not int or not 0 <= channel < len(source.items):
             raise ValueError("请选择有效的显示通道")
         if type(seconds) not in (float, int) or not 0 <= seconds <= 600:
             raise ValueError("请核对离线接收时长")
-        if follow and (source.path is None or seconds):
+        if type(follow) is not bool or (follow and (source.path is None or seconds)):
             raise ValueError("跟随写入只适用于正在追加的 VLRX 文件")
+        if type(idle) not in (int, float) or (idle != 0 and (not follow or not 0.1 <= idle <= 86400)):
+            raise ValueError("跟随超时需为 0（手动结束）或 0.1 至 86400 秒")
         self.source = source
         self.channel = channel
         self.seconds = seconds
         self.follow = follow
-        self.context = dict(channel=channel, method=source.method, origin=source.origin)
+        self.idle = idle
+        self.remaining = None
+        self.tail = 0
+        self.context = dict(channel=channel, method=source.method, origin=source.origin, idle=idle)
         self.message = ""
         self.waiting = ""
         meta = describe_items(source.items, planned=source.planned)
@@ -56,6 +62,9 @@ class Stream(Recording):
                     blocks=conditions.get("输入块数", 0),
                     overflows=conditions.get("溢出点数", 0),
                     follow=self.follow,
+                    remaining=self.remaining,
+                    pendingBytes=self.tail,
+                    sampleBytes=self.source.sample_bytes,
                 ),
             )
             return items[self.channel : self.channel + 1], info, items, deepcopy(self.published)
@@ -72,15 +81,20 @@ class Stream(Recording):
             with self.source.open() as (fp, capture, previous):
                 elapsed = 0
                 last = time.monotonic()
+                last_complete = 0.0
+                was_paused = False
                 last_commit = last
                 target = 0.0
                 while True:
                     now = time.monotonic()
                     paused = self.paused.is_set()
-                    if not paused:
+                    if not paused and not was_paused:
                         elapsed += now - last
+                    was_paused = paused
                     last = now
                     read = False
+                    before = capture.count
+                    remaining = None
                     if self.stop.is_set():
                         capture.finish("已手动结束离线接收")
                     elif not paused and elapsed >= target:
@@ -91,7 +105,22 @@ class Stream(Recording):
                             capture.finish(str(exc))
                         received = capture.receiver.offset + len(capture.receiver.pending)
                         target = self.seconds * min(1.0, received / (capture.spec.size * self.total))
+                    if self.idle and not capture.closed:
+                        # A stream of lone bytes must not keep a stalled point alive.
+                        if capture.count > before:
+                            last_complete = elapsed
+                        remaining = max(0, ceil(last_complete + self.idle - elapsed))
+                        if not remaining and not paused:
+                            pending = len(capture.receiver.pending)
+                            reason = f"连续 {self.idle:g} 秒没有完整新点，已停止跟随"
+                            if pending:
+                                reason += f"。下一点仅收到 {pending}/{capture.spec.size} 字节"
+                            if capture.waiting:
+                                reason += f"（{capture.waiting}）"
+                            capture.finish(reason)
                     with self.lock:
+                        self.remaining = None if capture.closed else remaining
+                        self.tail = len(capture.receiver.pending)
                         self.waiting = capture.waiting
                         self.message = capture.issue
                         revisions = bool(self.pending)

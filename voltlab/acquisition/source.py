@@ -32,6 +32,7 @@ class Source:
             fp.seek(0)
             self.descriptor = fp.read(size)
         self.planned = capture.spec.length
+        self.sample_bytes = capture.spec.size
         if self.planned < 2:
             raise ValueError("至少需要两个采样点")
         self.origin = capture.origin

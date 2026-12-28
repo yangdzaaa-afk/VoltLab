@@ -41,6 +41,19 @@ const signalInput = (() => {
       ['follow', '跟随文件写入'],
     ])
     speed.value = '15'
+    const idle = select([
+      ['0', '等到手动结束'],
+      ['5', '5 秒无完整新点'],
+      ['30', '30 秒无完整新点'],
+      ['120', '2 分钟无完整新点'],
+      ['600', '10 分钟无完整新点'],
+      ['3600', '1 小时无完整新点'],
+    ])
+    const deadline = field('停止跟随', 'inputIdle', idle)
+    deadline.hidden = true
+    speed.onchange = () => {
+      deadline.hidden = speed.value !== 'follow'
+    }
     const mode = select([
       ['raw', '曲线与极值'],
       ['autopeak', '自动寻峰'],
@@ -101,6 +114,7 @@ const signalInput = (() => {
         channel.disabled = channel.length === 1
         speed.options[4].disabled = !input.file
         if (speed.value === 'follow' && !input.file) speed.value = '15'
+        speed.onchange()
         update()
       } finally {
         source.value = previous
@@ -124,6 +138,7 @@ const signalInput = (() => {
           channel: +channel.value,
           mode: mode.value,
           follow,
+          idle: follow ? +idle.value : 0,
           seconds: follow ? 0 : +speed.value,
           options,
         })
@@ -160,6 +175,7 @@ const signalInput = (() => {
       field('显示通道', 'inputChannel', channel),
       field('同步分析', 'inputMode', mode),
       field('读取速度', 'inputSpeed', speed),
+      deadline,
       reference,
       note,
       actions,
@@ -178,6 +194,8 @@ const signalInput = (() => {
       [
         '已存 ' + count + ' / ' + info.total.toLocaleString() + ' 点',
         s.channels + ' 路',
+        s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
+        s.waiting && s.remaining != null && !paused ? '等待上限还剩 ' + s.remaining + ' 秒' : '',
         s.overflows ? '溢出 ' + s.overflows + ' 点' : '',
         info.saved ? info.saved + ' 次变更或标记' : '',
       ]

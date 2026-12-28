@@ -167,6 +167,80 @@ def test_empty_capture_stops_without_fabricating_points_or_files(tmp_path):
         Stream(Source(data=demo()), {}, follow=True, folder=tmp_path)
 
 
+@pytest.mark.parametrize("idle", [True, -1, 0.001, 86401, "1", float("nan"), float("inf")])
+def test_follow_timeout_validation(tmp_path, idle):
+    path = tmp_path / "follow.vlrx"
+    path.write_bytes(demo())
+    with pytest.raises(ValueError, match="超时"):
+        Stream(Source(path), {}, follow=True, idle=idle, folder=tmp_path)
+    with pytest.raises(ValueError, match="超时"):
+        Stream(Source(path), {}, follow=False, idle=3, folder=tmp_path)
+
+
+@pytest.mark.parametrize("incomplete_block", [False, True])
+def test_stalled_point_timeout_is_durable(tmp_path, incomplete_block):
+    raw = demo()
+    path = tmp_path / "idle.vlrx"
+    first = raw[: head_size(raw) + 65]
+    data = first + (pack(b"abcd")[:-1] if incomplete_block else b"")
+    path.write_bytes(data)
+    stream = Stream(Source(path), {}, follow=True, idle=0.25, folder=tmp_path)
+    stream.start()
+    try:
+        waiting = wait(stream, lambda d: d["points"] == 28 and d["capture"]["waiting"])
+        assert waiting["capture"]["remaining"] == 1
+        assert waiting["capture"]["pendingBytes"] == 1
+        assert waiting["capture"]["sampleBytes"] == 2
+        state = wait(stream, lambda d: d["state"] != "running")
+    finally:
+        stream.close()
+    saved, settings, status = sessions.load(stream.path)
+    assert status == state["state"] == "stopped"
+    assert settings["capture"]["idle"] == 0.25
+    assert state["points"] == len(saved[0][1][1]) == 28
+    assert state["capture"]["remaining"] is None
+    info = saved[0][0].metadata
+    assert "1/2 字节" in info["恢复提示"] and "没有完整新点" in info["恢复提示"]
+    assert ("中途截断" in info["恢复提示"]) == incomplete_block
+    assert info["设备结束"] == "没有设备确认"
+    expected = read(io.BytesIO(raw), "reference", TraceName)
+    np.testing.assert_array_equal(saved[0][1][2], expected[0][1][2][:28])
+    assert path.read_bytes() == data
+
+
+def test_pause_excludes_idle_time_and_new_complete_point_resumes(tmp_path):
+    raw = demo()
+    path = tmp_path / "pause.vlrx"
+    n = head_size(raw)
+    path.write_bytes(raw[:n])
+    stream = Stream(Source(path), {}, follow=True, idle=0.3, folder=tmp_path)
+    stream.paused.set()
+    stream.start()
+    try:
+        time.sleep(0.45)
+        assert stream.snapshot()[1]["state"] == "running"
+        append(path, raw[n:])
+        stream.paused.clear()
+        wait(stream, lambda d: d["state"] == "complete")
+    finally:
+        stream.close()
+    assert stream.snapshot()[1]["points"] == 1000
+
+
+def test_stall_without_a_full_point_retains_input_without_empty_history(tmp_path):
+    raw = demo()
+    path = tmp_path / "stall.vlrx"
+    path.write_bytes(raw[: head_size(raw)] + pack(bytes(1)))
+    stream = Stream(Source(path), {}, follow=True, idle=0.12, folder=tmp_path)
+    stream.start()
+    try:
+        state = wait(stream, lambda d: d["state"] != "running")
+    finally:
+        stream.close()
+    assert not stream.path.exists() and state["points"] == 0
+    assert "1/2 字节" in state["capture"]["issue"]
+
+
 def test_recorder_cannot_change_the_data_schema(tmp_path):
     raw = demo()
     data = read(io.BytesIO(raw), "test", TraceName)
