@@ -7,6 +7,7 @@ import webview
 from voltlab import __version__
 from voltlab.desktop.app import Api
 from voltlab.desktop.assets import index_path
+from voltlab.workflow import projects
 
 CLOSE_NOTE = (
     "此窗口里有未保存的项目内容。确认直接关闭？\n如需保存，请点“取消”，再按 Ctrl+S。其他窗口不受影响。"
@@ -25,7 +26,18 @@ class Windows:
         self._counter = 0
         self._lock = threading.RLock()
 
-    def create(self, name=None, project=None):
+    def startup(self, path):
+        if path is None:
+            return self.create()
+        try:
+            if path.suffix.lower() != ".vlproj":
+                raise ValueError("请拖入 .vlproj 项目文件。BIN、TXT 等数据可从“导入数据”打开。")
+            project = projects.load(path)
+        except (ValueError, OSError) as exc:
+            return self.create(problem=str(exc))
+        return self.create(path.name, project)
+
+    def create(self, name=None, project=None, *, problem=None):
         with self._lock:
             self._counter += 1
             key = self._counter
@@ -33,6 +45,8 @@ class Windows:
         api._host = self
         api._number = key
         api._name = name or f"未命名项目 {key}"
+        if problem:
+            api._initial = dict(problem=problem)
         if project is not None:
             api._items, state, summary = project
             api._initial = dict(files=api._list(), state=state, summary=summary, name=api._name)

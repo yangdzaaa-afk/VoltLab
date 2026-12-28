@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from pathlib import Path
 
 from voltlab import __version__
 from voltlab.desktop.assets import validate_resources
@@ -13,6 +14,7 @@ def main(argv=None):
     parser.add_argument(
         "--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备"
     )
+    parser.add_argument("project", nargs="?", type=Path, help="直接打开已有的 .vlproj 项目")
     args = parser.parse_args(argv)
     import matplotlib
 
@@ -21,6 +23,10 @@ def main(argv=None):
         try:
             from voltlab.desktop.checks import check_renderers
 
+            if args.project is not None:
+                from voltlab.workflow import projects
+
+                projects.load(args.project)
             validate_resources()
             check_renderers()
         except Exception:
@@ -35,7 +41,7 @@ def main(argv=None):
 
     windows = Windows()
     try:
-        windows.create()
+        windows.startup(args.project)
         webview.start(gui="edgechromium")
     finally:
         windows.shutdown()

@@ -146,7 +146,10 @@ const projectMenu = (() => {
   }
   async function start() {
     const opened = await api('projectBoot')
-    if (opened) {
+    if (opened?.problem) {
+      switchView('wave')
+      dialog('无法打开项目', [el('p', opened.problem)])
+    } else if (opened) {
       label = opened.name
       projectState.restore(opened)
     } else switchView('wave')

@@ -127,3 +127,23 @@ def test_cannot_save_during_live_read_or_stale_selection(host, tmp_path):
     api._capture.pending = False
     assert "列表已变化" in api.call("projectSave", state(1))["error"]
     assert not api._window.path.exists()
+
+
+def test_open_project_from_command_line_without_replacing_any_window(host, tmp_path):
+    from voltlab.workflow import projects
+
+    path = tmp_path / "多组 数据.VLPROJ"
+    projects.save(path, sample(), state(2))
+    current = host.startup(path)
+    assert current._initial["state"] == state(2) and current._initial["name"] == path.name
+    assert len(current._items) == 2
+    assert host.startup(None)._initial is None
+    other = tmp_path / "错误.bin"
+    other.write_bytes(b"original")
+    assert "导入数据" in host.startup(other)._initial["problem"]
+    assert host.startup(tmp_path / "missing.vlproj")._initial["problem"]
+    damaged = tmp_path / "截断.vlproj"
+    damaged.write_bytes(b"bad")
+    assert "项目" in host.startup(damaged)._initial["problem"]
+    assert other.read_bytes() == b"original"
+    assert current._initial["state"] == state(2)
