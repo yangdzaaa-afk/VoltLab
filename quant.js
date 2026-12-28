@@ -69,7 +69,7 @@ const quant=(()=>{
    if(applied)host.append(button('上次报告设置',()=>setMethod(q.method,{...applied,method:q.method})))
   }else{
    if(q.method!=='xy'){
-    const b=button(source.o.mode==='window'?'读取区间测量':'读取所选曲线的峰',extract,'qExtract')
+    const b=button(source.o.mode==='window'?'读取区间测量':source.o.mode==='manual'?'读取手动标注':'读取所选曲线的峰',extract,'qExtract')
     b.disabled=!source.ids.length
     host.append(b)
    }
@@ -366,7 +366,7 @@ const quant=(()=>{
    if((q.source?.field??q.field)!=='current'||!Object.hasOwn(units,q.yunit)||q.source&&q.source.unit!==q.yunit)throw Error('报告使用峰高，请用电流单位的峰高建立外标曲线')
    const o=source.o,s=cached.stats
    const sp=species();sp.slope=s.m;sp.intercept=s.b
-   const kind=o.peakShape
+   const kind=o.mode==='manual'?o.handShape:o.peakShape
    const tech=files[source.ids[0]]?.[4]
    const shape=['gaussian','diffusion','sigmoid'].includes(kind)?kind:tech==='NPV'?'sigmoid':
     ['DPV','DNPV','SWV','ACV','SHACV'].includes(tech)?'gaussian':'diffusion'

@@ -146,7 +146,7 @@ const plotNav=(()=>{
   }
  }
  function scroll(e){
-  if(drag||!$('selection').hidden||!e.deltaY)return
+  if(drag||hand.busy()||!$('selection').hidden||!e.deltaY)return
   const r=frame(e)
   if(!r?.inside)return
   e.preventDefault()
@@ -179,5 +179,5 @@ const plotNav=(()=>{
   window.addEventListener('resize',cancel)
   $('styleForm').addEventListener('change',buttons)
  }
- return {attach,restore,frame,before,shown,tool,hasRange,busy:()=>!!drag||!!action}
+ return {attach,restore,frame,before,shown,tool,hasRange,dragging:()=>!!drag,busy:()=>!!drag||!!action}
 })()

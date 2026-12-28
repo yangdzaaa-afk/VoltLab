@@ -23,6 +23,7 @@ from paper import chart,get_bounds,scale_current
 import sessions
 import appearance
 import panels
+import manual_studio
 import worklist
 import eis_studio
 import quant_studio
@@ -63,7 +64,12 @@ def book(result,items,o):
     labels,rows,notes=result
     wb=Workbook(write_only=True)
     summary=wb.create_sheet('分析记录')
-    summary.append(['参数',json.dumps(o,ensure_ascii=False)])
+    from openpyxl.cell import WriteOnlyCell
+    params=json.dumps(o,ensure_ascii=False)
+    for i in range(0,len(params),15000):
+        chunk=WriteOnlyCell(summary,value=params[i:i+15000])
+        chunk.data_type='s'
+        summary.append(['参数' if not i else '续',chunk])
     for msg in notes:
         summary.append(["'"+str(msg) if str(msg).startswith(('=','+','-','@')) else msg])
     if any(getattr(n,'metadata',None) for n,_ in items):
@@ -92,7 +98,7 @@ def book(result,items,o):
     if hasattr(rows,'spectra'):
         eis_studio.spreadsheet(wb,rows)
     if getattr(rows,'metrics',None):
-        sheet=wb.create_sheet('自动寻峰' if hasattr(rows,'peaks') else '区间测量')
+        sheet=wb.create_sheet('手动画线' if hasattr(rows,'hand') else '自动寻峰' if hasattr(rows,'peaks') else '区间测量')
         sheet.freeze_panes='B2'
         keys=list(dict.fromkeys(k for _,stats in rows.metrics for k in stats))
         from openpyxl.utils import get_column_letter
@@ -190,6 +196,8 @@ def analyze(items,o,preview):
         return transform(items,o)
     if o.get('mode')=='autopeak':
         return automatic(items,o)
+    if o.get('mode')=='manual':
+        return manual_studio.calculate(items,o,preview)
     if o.get('mode')=='window':
         return measure(items,o,preview)
     return scale_current(process(items,o),o.setdefault('paper',{}))
@@ -205,6 +213,8 @@ def frame(result,o,bounds=None):
         geom.update(report=result[1].entries)
     if hasattr(result[1],'spectra'):
         geom.update(circuits=result[1].details,fitted=result[1].fitted,styles=result[1].styles)
+    if hasattr(result[1],'hand'):
+        geom.update(hand=result[1].hand)
     if hasattr(result[1],'metrics'):
         geom['metrics']=[{key:(float(value) if isinstance(value,np.number) else value)
                           for key,value in stats.items()} for _,stats in result[1].metrics]

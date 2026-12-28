@@ -26,6 +26,7 @@ const desk=(()=>{
   showValues:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
   raw:'M3 17l4-4 3 2 6-9 5 2',
   autopeak:'M2 19h4c4 0 3-15 7-15s1 13 9 13M13 10v2m0 4v2',
+  manual:'M3 17L21 6M3 17h5m-5 0v-5m18-6h-5m5 0v5M9 17c3-11 5 0 8-6',
   window:'M3 16l18-3M4 15c4 0 6-10 9-10s3 7 7 8M4 18v2m16-4v2',
   tafel:'M3 4v16h18M6 16L20 6M5 12l6-2m3 4 5-2',
   corrosion:'M2 4l7 7 3 9 3-9 7-7M12 4v4',

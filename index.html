@@ -45,7 +45,7 @@
 <label><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点"></label>
 <span id="axisUnit">V</span><button id="resetWindow">重选</button>
 </div>
-<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><div id="zoomBox" hidden></div><div id="selection" hidden></div></div></div>
+<div id="canvas"><img id="plot" draggable="false"><div id="empty" hidden></div><svg id="drawBase" aria-hidden="true" hidden><line/><circle r="3"/><circle r="3"/></svg><div id="zoomBox" hidden></div><div id="selection" hidden></div></div></div>
 <div id="readout"></div>
 <div id="transport"><span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button><button id="finish" hidden>结束回放</button>
 <label id="replay"><input id="limit" type="range" min="1" max="100" value="100"><output id="pct">100%</output></label>
@@ -125,6 +125,13 @@
 <div class="pair"><label>扫描段<input type="number" name="segment" id="segment" min="1" step="1" value="1"></label>
 <label>峰方向<select name="polarity"><option value="auto">最大绝对值</option><option value="up">向上</option><option value="down">向下</option></select></label></div>
 <label>查看<select name="relationship" id="relationship"><option value="curve">原曲线与两点基线</option><option value="rate">净峰高与扫速</option><option value="sqrt">净峰高与扫速平方根</option><option value="log">峰电位与扫速对数</option></select></label>
+</section>
+<section id="handTools" hidden>
+<input hidden name="manualData" id="manualData"><input hidden name="manualCurve" id="manualCurve" value="0">
+<label>正在标注<select id="handTarget"></select></label>
+<div class="pair"><label>峰形<select id="handShape" name="handShape"><option value="gaussian">高斯峰</option><option value="diffusion">扩散峰</option><option value="sigmoid">S 形波</option></select></label><label>段号<input name="manualSegment" id="manualSegment" type="number" min="1" step="1" value="1"></label></div>
+<label>曲线显示<select name="manualFocus"><option value="active">突出当前段</option><option value="all">全部等深</option></select></label>
+<div class="foot"><button id="handUndo" type="button">撤销画线</button><button id="handEdit" type="button">管理标注</button></div>
 </section>
 <section class="corrosion" hidden>
 <div class="pair"><label>扫描段<input name="corrSegment" type="number" min="1" step="1" value="1"></label><label>宽度 / mV<input name="corrWidth" value="60"></label></div>
@@ -280,4 +287,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="panels.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="corrosion.js"></script><script src="cv_sim.js"></script><script src="worklist.js"></script><script src="workspace.js"></script><script src="appearance.js"></script><script src="navigation.js"></script><script src="panels.js"></script><script src="hand.js"></script><script src="studio.js"></script></html>

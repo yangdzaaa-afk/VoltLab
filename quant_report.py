@@ -173,7 +173,10 @@ def responses(items,o,source):
     if manual and not o.get('fromX') and not o.get('toX'):
         raise ValueError('请先在主图选取测量区间')
     opts=dict(o,paper={'unit':'A'},area='',r=o.get('r','') if manual else '',cycle='',relationship='curve')
-    if manual:
+    if o.get('mode')=='manual':
+        import manual_studio
+        _,rows,_=manual_studio.calculate(items,opts,False)
+    elif manual:
         _,rows,_=measure(items,opts)
     else:
         _,rows,_=automatic(items,opts)
@@ -185,13 +188,13 @@ def responses(items,o,source):
         raise ValueError('信号单位无效')
     for ii,(_,d) in enumerate(rows.metrics):
         i=ii if manual else int(d['曲线'])-1
-        loc=next((d[k] for k in ('Ep / V','Ew / V','tp / s') if k in d),None)
+        loc=next((d[k] for k in ('Ep / V','Ew / V','tp / s','tw / s') if k in d),None)
         unit=scale
         if field=='charge':
-            value=next((d[k] for k in ('电量 / C','有符号净电量 / C','区间电量 / C') if d.get(k) is not None),None)
+            value=next((d[k] for k in ('电量 / C','有符号净电量 / C','区间电量 / C','净电量 / C') if d.get(k) is not None),None)
             unit='C'
         elif field=='area':
-            value=d.get('面积 / (V A)')
+            value=next((d[k] for k in ('面积 / (V A)','Ah / V·A','Ap / V·A') if k in d),None)
             unit='V A'
         elif field=='current':
             value=next((d[k] for k in ('ip / A','iw / A','净峰电流 / A','时间均值 / A') if k in d),None)
@@ -208,7 +211,7 @@ def responses(items,o,source):
         meta=dict(file=str(items[i][0]),point=d,absolute=bool(source.get('absolute',True)),unit=unit,
                   shift=opts.get('shift'),recipe=opts.get('recipe',[]))
         where=(str(d.get('扫描段',''))+' 段 · ' if '扫描段' in d else '')
-        where+=f"{loc:.5g} "+('s' if 'tp / s' in d else 'V') if loc is not None else '区间均值'
+        where+=f"{loc:.5g} "+('s' if 'tp / s' in d or 'tw / s' in d else 'V') if loc is not None else '区间均值'
         candidates[i].append(dict(location=where,y=value,unit=unit,
             origin=json.dumps(meta,ensure_ascii=False,default=lambda v:float(v))))
     if not units:

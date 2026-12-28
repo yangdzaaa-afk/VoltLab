@@ -47,7 +47,7 @@ async function poll(token){
    const info=await api('poll',liveShown)
    if(!playing||token!==serial)return
    if(info.error)throw Error(info.error)
-   if(id===revision&&!livePending&&!liveIssue&&$('selection').hidden){
+   if(id===revision&&!livePending&&!liveIssue&&$('selection').hidden&&!hand.busy()&&!plotNav.dragging()){
     if(info.frame)display(info.frame)
     if(info.waiting){
      clearMetrics()
@@ -138,13 +138,13 @@ function pinLive(){
  })
 }
 
-const modeName=m=>({raw:'原始曲线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',corrosion:'腐蚀分析',cvmodel:'CV 模型',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
+const modeName=m=>({raw:'原始曲线',manual:'手动画线',window:'区间测量',cap:'Cdl / ECSA',tafel:'Tafel',corrosion:'腐蚀分析',cvmodel:'CV 模型',autopeak:'自动寻峰',transform:'数据变换',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})[m]||m
 function stampText(name){
  return name.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*/,'$1-$2-$3  $4:$5:$6')
 }
 function presentRecord(all,ids,o){
  if(view!=='curve')switchView('curve')
- plotNav.restore()
+ plotNav.restore();hand.restore()
  associate(o.conditionsFrom,ids)
  $('options').reset();$('styleForm').reset()
  formSet($('options'),o);formSet($('styleForm'),o.paper||{})

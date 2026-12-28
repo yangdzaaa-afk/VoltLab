@@ -330,9 +330,17 @@ def chart(result,ext,settings=None,bounds=None,geometry=None,*,pages=None,captio
                 breaks=np.flatnonzero(missing)+1
                 x,y=np.insert(x,breaks,np.nan),np.insert(y,breaks,np.nan)
             appearance.draw_line(ax,x,y,traces[i],marker,name=='ΔI/2')
+            if getattr(rows,'focus',None):
+                ax.lines[-1].set_alpha(.30)
+                if rows.focus[0]==i:
+                    sl=rows.focus[1]
+                    ax.plot(x[sl],y[sl],color=color,zorder=4)
             if name=='ΔI/2':
                 xx=np.array([min(x),max(x)])
                 ax.plot(xx,np.polyval(np.polyfit(x,y,1),xx),color=color)
+        if hasattr(rows,'hand'):
+            import manual_studio
+            manual_studio.plot(ax,rows,colors)
         ax.set_xlabel(appearance.plain(cfg.get('xLabel','')) or labels[0],parse_math=False)
         ax.set_ylabel(appearance.plain(cfg.get('yLabel','')) or labels[1],parse_math=False)
         title=caption or appearance.plain(cfg.get('chartTitle','')) or getattr(rows,'title','')

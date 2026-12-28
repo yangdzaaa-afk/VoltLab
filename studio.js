@@ -42,7 +42,7 @@ function display([img,notes,names,last,labels,geometry]){
   text('plotName',$('transform').selectedOptions[0].textContent)
  }
  const scan=activeKind==='E'
- $('figure').classList.toggle('canPick',(measuring||!!geometry.corrosion)&&!geometry.fit)
+ $('figure').classList.toggle('canPick',(measuring||!!geometry.corrosion||!!geometry.hand)&&!geometry.fit)
  if(measuring){
   const measuredCharge=geometry.metrics?.some(m=>m['有符号净电量 / C']!=null)
   const peakHelp='虚线连接两端，竖线为净峰高。'+(measuredCharge?'净电量保留正负号。':'当前通道不推算电量。')
@@ -59,6 +59,7 @@ function display([img,notes,names,last,labels,geometry]){
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if(geometry.hand)return hand.render(geometry.hand,colors)
  if(geometry.cvmodel)return cvSim.render(geometry.cvmodel)
  if(geometry.corrosion)return corrosion.render(geometry.corrosion,names,colors)
  if(geometry.report)return quant.render(geometry.report)
@@ -113,7 +114,7 @@ function inspectPoints(){
   if(!$('selection').hidden||pending||!axes||!$('plot').hasAttribute('src'))return
   const how=$('styleForm').elements.cursorMode.value
   if(how==='off'||(view!=='curve'&&how!=='free'))return hide()
-  if(plotNav.busy()||$('plot').classList.contains('pending'))return hide()
+  if(plotNav.busy()||hand.busy()||$('plot').classList.contains('pending'))return hide()
   const r0=plotNav.frame(e)
   if(!r0?.inside)return hide()
   const {x,y,w,h,x0,y0}=r0
