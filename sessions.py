@@ -26,7 +26,10 @@ def load(path):
             name.scan=rate
             name.technique=extra[0] if extra else None
             name.metadata=extra[1] if len(extra)>1 and isinstance(extra[1],dict) else None
-            if cols!=(3 if k=='Z' else 2) or not isinstance(n,int) or n<2:
+            labels=extra[2] if len(extra)>2 else []
+            primary=3 if k=='Z' else 2
+            if (not isinstance(labels,list) or len(labels)>128 or not all(isinstance(v,str) for v in labels)
+                    or len(labels)!=len(set(labels)) or cols!=primary+len(labels) or not isinstance(n,int) or n<2):
                 raise ValueError('记录通道或长度异常')
             buf=bytearray()
             for at,raw in db.execute('select pos,raw from chunks where series=? order by pos',(i,)):
@@ -40,7 +43,8 @@ def load(path):
                 raise ValueError('记录包含非有限数值')
             if len(arr)>n or (state=='complete' and len(arr)!=n):
                 raise ValueError('记录长度与清单不匹配')
-            result.append((name,(k,arr[:,0],arr[:,1],arr[:,2] if cols==3 else None)))
+            name.source={key:arr[:,j] for j,key in enumerate(labels,primary)}
+            result.append((name,(k,arr[:,0],arr[:,1],arr[:,2] if k=='Z' else None)))
     return result,settings,state
 
 
@@ -81,12 +85,13 @@ class Session:
 
     def _commit(self,db,counts):
         with db:
-            for i,((_,(_,x,y,f)),at,end) in enumerate(zip(self.items,self.counts,counts)):
+            for i,((name,(_,x,y,f)),at,end) in enumerate(zip(self.items,self.counts,counts)):
                 if end<=at:
                     continue
                 cols=[x[at:end],y[at:end]]
                 if f is not None:
                     cols.append(f[at:end])
+                cols.extend(v[at:end] for v in (getattr(name,'source',None) or {}).values())
                 raw=np.column_stack(cols).astype('<f8',copy=False).tobytes()
                 db.execute('insert into chunks values (?,?,?)',(i,at,raw))
         with self.lock:
@@ -105,8 +110,14 @@ class Session:
             db.execute('pragma synchronous=FULL')
             db.execute('create table run(source,state,settings,meta)')
             db.execute('create table chunks(series integer,pos integer,raw blob,primary key(series,pos))')
-            meta=[(str(n),getattr(n,'scan',None),k,len(x),2 if f is None else 3,getattr(n,'technique',None),getattr(n,'metadata',None))
-                  for n,(k,x,y,f) in self.items]
+            meta=[]
+            for n,(k,x,y,f) in self.items:
+                extra=getattr(n,'source',None) or {}
+                cols=(2 if f is None else 3)+len(extra)
+                if len(extra)>128 or any(len(v)!=len(x) for v in extra.values()):
+                    raise ValueError('原表附列数量或长度异常')
+                meta.append((str(n),getattr(n,'scan',None),k,len(x),cols,getattr(n,'technique',None),
+                             getattr(n,'metadata',None),list(extra)))
             db.execute('insert into run values(?,?,?,?)',('analysis' if instant else 'replay','incomplete',json.dumps(self.settings),json.dumps(meta)))
             db.commit()
             elapsed=0

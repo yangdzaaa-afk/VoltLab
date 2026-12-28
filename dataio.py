@@ -1,5 +1,5 @@
 """Strict readers for selected CHI exports. SI units internally."""
-import re
+from chi_text import read_text
 import numpy as np
 
 
@@ -135,6 +135,7 @@ class TraceName(str):
     scan=None
     technique=None
     metadata=None
+    source=None
 
 
 def bundle(path):
@@ -160,106 +161,4 @@ def read(path):
 
 
 def text_bundle(path):
-    raw = path.read_bytes()
-    try:
-        lines = raw.decode('utf-8-sig').splitlines()
-    except UnicodeError:
-        lines = raw.decode('gb18030').splitlines()
-    extra={
-        ('potential/v','total(i/a)','in-phase(i/a)','out-of-phase(i/a)'):('E',['幅值','同相','正交']),
-        ('potential/v','diff(i/a)','for(i/a)','rev(i/a)'):('E',['差值','正向','反向']),
-        ('time/s','diff(i/a)','for(i/a)','rev(i/a)'):('t',['差值','正向','反向']),
-        ('time/s','i1/a','i2/a','i3/a','i4/a'):('t',[f'通道 {i}' for i in range(1,5)]),
-        ('time/sec','charge/c','current/a'):('BE',[]),
-    }
-    labels=[]
-    for i, line in enumerate(lines):
-        h = re.sub(r'\s+', '', line.lower().replace('\t', ',')).split(',')
-        if h==['potential/v','i/a__or__time/sec','i/a']:
-            kind='SSF'
-            break
-        if tuple(h) in extra:
-            kind,labels=extra[tuple(h)]
-            break
-        if h[0] in ('potential/v','time/s') and h[1:]==["z'/ohm",'z"/ohm','z/ohm','phase/deg']:
-            kind='ZE' if h[0]=='potential/v' else 'ZT'
-            labels=['Re','Im','|Z|']
-            break
-        if h[0] in ('potential/v','e/v','time/sec','time/s') and len(h)>1 and h[1] in ('current/a','i/a','current/ma','i/ma'):
-            kind = 't' if h[0].startswith('time') else 'E'
-            break
-        if h[0] in ('time/sec','time/s','t/s') and len(h)>1 and h[1] in ('potential/v','e/v','charge/c','q/c'):
-            kind='V' if h[1].endswith('/v') else 'C'
-            break
-        if h[0] in ('freq/hz','frequency/hz') and len(h)>=3 and h[1] in ("z'/ohm","zre/ohm") and h[2] in ("z''/ohm","-z''/ohm","zim/ohm",'z"/ohm'):
-            kind = 'Z'
-            break
-        if h[:2] == ['time/sec','df/hz']:
-            kind = 'Q'
-            break
-    else:
-        raise ValueError('未找到支持的列名和单位，请检查原厂 TXT')
-    rows = []
-    n = len(h) if labels else (3 if kind in ('Z','BE') else 2)
-    for j, line in enumerate(lines[i+1:], i+2):
-        if not line.strip():
-            continue
-        try:
-            row = [float(s) for s in re.split('[,\t]',line)[:n]]
-            if len(row)!=n or not np.isfinite(row).all():
-                raise ValueError
-        except ValueError:
-            raise ValueError(f'第 {j} 行异常或有多段表头，请分表导出') from None
-        rows.append(row)
-    if len(rows)<2:
-        raise ValueError('有效点不足')
-    a = np.asarray(rows).T
-    if kind=='SSF':
-        # The shared axis column changes units. Split only with exact counts.
-        meta='\n'.join(lines[:i])
-        def setting(title,body):
-            match=re.search(re.escape(title)+r'\s*=\s*(\S+)',body)
-            if not match:
-                raise ValueError('SSF 分段参数不完整')
-            return float(match[1])
-        dv=setting('Sweep Smpl Int (V)',meta)
-        dt=setting('Step Smpl Int (s)',meta)
-        if min(dv,dt)<=0:
-            raise ValueError('SSF 采样间隔异常')
-        segments=re.split(r'(?m)^Segment = (\d+)\s*$',meta)[1:]
-        parts=[]
-        pos=0
-        for no,body in zip(segments[::2],segments[1::2]):
-            if 'Step Time (s)' in body:
-                size=setting('Step Time (s)',body)/dt
-                label,axis='阶跃','t'
-            else:
-                size=abs(setting('Final E (V)',body)-setting('Init E (V)',body))/dv
-                label,axis='扫描','E'
-            stop=pos+round(size)
-            if not np.isclose(size,round(size)) or stop-pos<2 or stop>a.shape[1]:
-                raise ValueError('SSF 分段点数不符')
-            parts.append((f'{path.name} · 第 {no} 段 · {label}',(axis,a[0,pos:stop],a[1,pos:stop],None)))
-            pos=stop
-        if pos!=a.shape[1]:
-            raise ValueError('SSF 分段与文件长度不符')
-        return parts
-    if kind=='Z':
-        if min(a[0])<=0:
-            raise ValueError('频率必须为正')
-        return [(path.name,(kind,a[1],a[2] if h[2].startswith('-') else -a[2],a[0]))]
-    if kind=='BE':
-        return [(path.name+' · 电流',('t',a[0],a[2],None)),
-                (path.name+' · 电量',('C',a[0],a[1],None))]
-    if labels:
-        order=[3,1,2] if kind in ('ZE','ZT') else range(1,len(labels)+1)
-        parts=[]
-        for j in order:
-            name=TraceName(path.name+' · '+labels[j-1])
-            if kind=='t':
-                name.technique='DDPA' if len(labels)==4 else 'DPA'
-            if kind=='E' and labels[0]=='差值':
-                name.technique='SWV'
-            parts.append((name,(kind,a[0],a[j],None)))
-        return parts
-    return [(path.name,(kind,a[0],a[1]*(.001 if h[1].endswith('/ma') else 1),None))]
+    return read_text(path,TraceName)

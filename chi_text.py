@@ -1,0 +1,324 @@
+"""Text and CSV import. Preserve printed columns when rebuilding rounded times."""
+import csv
+import hashlib
+import re
+
+import numpy as np
+
+TITLES={
+    'CV':'Cyclic Voltammetry','LSV':'Linear Sweep Voltammetry','TAFEL':'Tafel Plot','SCV':'Staircase Voltammetry',
+    'CA':'Chronoamperometry','CC':'Chronocoulometry','CP':'Chronopotentiometry','OCPT':'Open Circuit Potential - Time',
+    'CPCR':'Chronopotentiometry with Current Ramp','BE':'Bulk Electrolysis with Coulometry','i-t':'Amperometric i-t Curve',
+    'DPV':'Differential Pulse Voltammetry','NPV':'Normal Pulse Voltammetry','DNPV':'Differential Normal Pulse Voltammetry',
+    'SWV':'Square Wave Voltammetry','ACV':'A.C. Voltammetry','SHACV':'2nd Harmonic A.C. Voltammetry',
+    'FTACV':'FT A.C. Voltammetry','HMV':'Hydrodynamic Modulation Voltammetry','IPAD':'Integrated Pulse Amperometric Detection',
+    'TPA':'Triple Pulse Amperometry','DPA':'Differential Pulse Amperometry','DDPA':'Double Differential Pulse Amperometry',
+    'SSF':'Sweep-Step Functions','IMP':'A.C. Impedance','IMPT':'Impedance - Time','IMPE':'Impedance - Potential',
+    'STEP':'Multi-Potential Steps','ISTEP':'Multi-Current Steps','PSA':'Potentiometric Stripping Analysis',
+    'ECN':'Electrochemical Noise Measurement',
+}
+NAMES={v.lower():k for k,v in TITLES.items()}|{k.lower():k for k in TITLES}
+CURRENT={'a':1.,'ma':1e-3,'ua':1e-6,'na':1e-9,'pa':1e-12}
+VOLT={'v':1.,'mv':.001}
+TIME={'sec':1.,'s':1.,'ms':.001,'min':60.,'h':3600.}
+CHARGE={'c':1.,'mc':1e-3,'uc':1e-6,'nc':1e-9}
+NUM=r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?'
+IMP_REAL=("z'/ohm",'zre/ohm',"re(z)/ohm","zreal/ohm")
+IMP_IMAG=("z''/ohm","zim/ohm",'z"/ohm','im(z)/ohm','zimag/ohm')
+
+
+def decode(raw):
+    if raw[:2] in (b'\xff\xfe',b'\xfe\xff'):
+        return raw.decode('utf-16')
+    try:
+        return raw.decode('utf-8-sig')
+    except UnicodeError:
+        return raw.decode('gb18030')
+
+
+def norm(s):
+    s=re.sub(r'\s+','',s.lower().strip().replace('μ','u').replace('µ','u').replace('ω','ohm')
+             .replace('′',"'").replace('″','"').replace('−','-'))
+    s=re.sub(r'^(time|t|potential|e|current|i|voltage|charge|q|frequency|freq|zre|zim|-?z\'\'|-?z\")(?:\(|\[)([a-z]+)(?:\)|\])$',r'\1/\2',s)
+    return s
+
+
+def unit(s,names,options):
+    key,_,u=s.partition('/')
+    return options.get(u) if key in names else None
+
+
+def columns(line,sep):
+    if line.lstrip().startswith('"') or sep+'"' in line:
+        return [v.strip() for v in next(csv.reader([line],delimiter=sep,skipinitialspace=True))]
+    return [v.strip() for v in line.split(sep)]
+
+
+def header(line):
+    if not line or line[0].isdigit() or line[0] in '+-.':
+        return None
+    for sep in ('\t',',',';'):
+        if sep not in line:
+            continue
+        names=columns(line,sep)
+        h=[norm(s) for s in names]
+        if len(h)<2 or len(h)>128:
+            continue
+        fp=unit(h[0],('e','potential'),VOLT)
+        ft=unit(h[0],('time','t'),TIME)
+        ff=unit(h[0],('freq','frequency'),{'hz':1.,'khz':1000.})
+        if h[:3]==['re/ohm','-im/ohm','f/hz']:
+            return sep,names,h,'Nyquist',1.,len(h)
+        if not (ft or fp or ff):
+            continue
+        if h==['potential/v','i/a__or__time/sec','i/a']:
+            return sep,names,h,'SSF',1.,2
+        return sep,names,h,'Z' if ff else 'E' if fp else 't',ft or fp or ff,len(h)
+    return None
+
+
+def setting(title,body):
+    match=re.search(re.escape(title)+r'\s*=\s*('+NUM+')',body,re.I)
+    if not match or not np.isfinite(float(match[1])):
+        raise ValueError('缺失或无效的参数 '+title)
+    return float(match[1])
+
+
+def ssf(meta,a):
+    dv=setting('Sweep Smpl Int (V)',meta)
+    dt=setting('Step Smpl Int (s)',meta)
+    if min(dv,dt)<=0:
+        raise ValueError('SSF 采样间隔异常')
+    segments=re.split(r'(?im)^Segment\s*=\s*(\d+)\s*$',meta)[1:]
+    pos=0
+    for no,body in zip(segments[::2],segments[1::2]):
+        if 'Step Time (s)' in body:
+            size=setting('Step Time (s)',body)/dt
+            label,axis='阶跃','t'
+        else:
+            size=abs(setting('Final E (V)',body)-setting('Init E (V)',body))/dv
+            label,axis='扫描','E'
+        stop=pos+round(size)
+        if not np.isclose(size,round(size)) or stop-pos<2 or stop>a.shape[1]:
+            raise ValueError('SSF 分段点数不符')
+        yield f'第 {no} 段 · {label}',(axis,a[0,pos:stop],a[1,pos:stop],None)
+        pos=stop
+    if pos!=a.shape[1]:
+        raise ValueError('SSF 分段与文件长度不符')
+
+
+def quantum(token):
+    digits,_,power=token.lower().partition('e')
+    return 10.**max(-300,min(300,int(power or 0)-len(digits.partition('.')[2])))
+
+
+def time_axis(original,tokens,scale,dt,info,source):
+    repeats=int(np.count_nonzero(np.diff(original)==0))
+    if not repeats:
+        return original
+    info['原表相邻重复时间数']=repeats
+    if dt and dt>0 and np.all(np.diff(original)>=0):
+        half_width=np.fromiter((quantum(t)*.5*scale for t in tokens),dtype=float)
+        for first in (1,0):
+            ideal=dt*(np.arange(len(original),dtype=float)+first)
+            if np.all(np.abs(ideal-original)<=half_width+np.abs(ideal)*1e-12):
+                info['时间轴']='按文件采样间隔重建，逐行符合原表显示精度'
+                info['最大时间修正 / s']=float(max(abs(ideal-original)))
+                source['原表时间 / s']=original
+                return ideal
+    info['时间轴']='原表时间有重复，未重建。时间积分和频谱需先核对采样间隔'
+    return original
+
+
+def settings(lines):
+    info={}
+    method=None
+    rate=dt=None
+    for line in lines:
+        title=line.lower()
+        if title in NAMES:
+            method=NAMES[title]
+        elif ' = ' in line and len(info)<80:
+            key,_,v=line.partition(' = ')
+            if len(key)>72 or len(v)>96 or not key.isascii():
+                continue
+            info[key]=v
+            if re.fullmatch(NUM,v) and np.isfinite(float(v)):
+                if norm(key) in ('scanrate(v/s)','scanrate(mv/s)','scanrate(v/sec)'):
+                    rate=float(v)*(1 if 'mv/' in norm(key) else 1000)
+                if norm(key) in ('sampleinterval(s)','sampleinterval(sec)','sampleinterval(ms)'):
+                    dt=float(v)*(.001 if norm(key).endswith('(ms)') else 1)
+        elif title.startswith(('instrument model:','data source:','channel ')):
+            label,_,v=line.partition(':')
+            info[label]=v.strip() or label
+        elif re.search(r'\d{4}\s+\d{1,2}:\d\d:\d\d$',line):
+            info['实验时间']=line[:60]
+    if method:
+        info['方法']=method
+    return info,method,rate,dt
+
+
+def table(path,kind,names,h,a,scale,tokens,lines,base,trace,block):
+    info,method,rate,dt=settings(lines)
+    info.update(base)
+    info['每通道点数']=len(a[0])
+    source={}
+    x=a[0]*scale
+    if kind=='t':
+        x=time_axis(x,tokens,scale,dt,info,source)
+    out=[]
+
+    def add(label,k,values,*,f=None,coord=None,extras=None,tech=None):
+        title=' · '.join(v for v in [path.name,block,label] if v)
+        name=trace(title)
+        name.technique=method or tech
+        name.scan=rate if k=='E' and rate and rate>0 else None
+        name.metadata=info.copy()
+        if name.technique:
+            name.metadata['方法']=name.technique
+        if name.scan:
+            name.metadata['扫速 / mV s⁻¹']=rate
+        if label:
+            name.metadata['通道']=label
+        name.source=source|dict(extras or {})
+        axis=x if coord is None else coord
+        if not all(np.isfinite(arr).all() for arr in (axis,values)):
+            raise ValueError('数据超出量程')
+        name.metadata['每通道点数']=len(axis)
+        out.append((name,(k,axis,values,f)))
+
+    if kind=='Nyquist':
+        if min(a[2])<=0:
+            raise ValueError('频率必须为正')
+        add('','Z',a[1],coord=a[0],f=a[2],extras=dict(zip(names[3:],a[3:])),tech='IMP')
+        return out
+    if h[1]=='z/ohm' and kind in ('t','E'):
+        add('','ZT' if kind=='t' else 'ZE',a[1],extras=dict(zip(names[2:],a[2:])))
+        return out
+    if kind=='SSF':
+        for label,(k,axis,values,_) in ssf('\n'.join(lines),a):
+            add(label,k,values,coord=axis,tech='SSF')
+        return out
+    if len(h)>2 and h[1] in IMP_REAL and h[2].lstrip('-') in IMP_IMAG:
+        zreal=a[1]
+        zimag=-a[2] if h[2].startswith('-') else a[2]
+        if kind=='Z':
+            if min(x)<=0:
+                raise ValueError('频率必须为正')
+            add('','Z',-zimag,coord=zreal,f=x,extras={s:y for s,y in zip(names[3:],a[3:])},tech='IMP')
+        else:
+            k='ZE' if kind=='E' else 'ZT'
+            zmag=a[3] if len(h)>=4 and h[3] in ('z/ohm','|z|/ohm') else np.hypot(zreal,zimag)
+            for label,values in [('|Z|',zmag),('Re',zreal),('Im',zimag)]:
+                add(label,k,values,tech='IMPE' if k=='ZE' else 'IMPT',extras={s:y for s,y in zip(names[4:],a[4:])})
+        return out
+    if kind=='Z':
+        raise ValueError('请提供带单位的阻抗实部和虚部')
+    shared={
+        ('total(i/a)','in-phase(i/a)','out-of-phase(i/a)'):['幅值','同相','正交'],
+        ('diff(i/a)','for(i/a)','rev(i/a)'):['差值','正向','反向'],
+    }
+    if tuple(h[1:]) in shared:
+        labels=shared[tuple(h[1:])]
+        technique=('DPA' if kind=='t' else 'SWV') if labels[0]=='差值' else None
+        for j,label in enumerate(labels,1):
+            add(label,kind,a[j],tech=technique)
+        return out
+    currents=[]
+    others=[]
+    for j,c in enumerate(h[1:],1):
+        factor=unit(c,('current','i','i1','i2','i3','i4'),CURRENT)
+        if factor:
+            currents.append((j,a[j]*factor))
+            continue
+        potential=unit(c,('e','potential','voltage','u'),VOLT)
+        charge=unit(c,('charge','q'),CHARGE)
+        if potential and kind=='t':
+            others.append((j,'U' if c.startswith(('voltage/','u/')) or method=='ECN' else 'V',a[j]*potential))
+        elif charge and kind=='t':
+            others.append((j,'C',a[j]*charge))
+        elif c in ('df/hz','δf/hz') and kind=='t':
+            others.append((j,'Q',a[j]))
+        elif len(c)>0:
+            key=names[j]
+            if key in source:
+                raise ValueError('原表有重名列 '+key)
+            source[key]=a[j]
+    multi=len(currents)+len(others)>1
+    if len(currents)==4 and kind=='t':
+        method=method or 'DDPA'
+    if kind=='t' and currents and any(k=='U' for _,k,_ in others):
+        method=method or 'ECN'
+    if kind=='t' and currents and any(k=='C' for _,k,_ in others):
+        method=method or ('BE' if h[1]=='charge/c' else None)
+    for idx,(j,y) in enumerate(currents,1):
+        title=f'通道 {idx}' if len(currents)>1 else '电流' if multi else ''
+        extra={'原表电量 / C':v for _,k,v in others if k=='C'}
+        add(title,kind,y,extras=extra)
+    for j,k,values in others:
+        title={'U':'电压','V':'电位','C':'电量','Q':'频移'}[k] if multi else ''
+        add(title,k,values)
+    if not out:
+        raise ValueError('未找到可识别的信号列和单位')
+    return out
+
+
+def read_text(path,trace):
+    raw=path.read_bytes()
+    body=decode(raw).replace('\r\r\n','\n').splitlines()
+    sections=[]
+    meta=[]
+    fields=None
+    values=[]
+    tokens=[]
+    shared=[]
+    for i,row in enumerate(body,1):
+        line=row.strip().strip('\ufeff')
+        if not line:
+            continue
+        head=header(line)
+        if head:
+            if fields:
+                sections.append((fields,values,tokens,meta))
+                meta=shared.copy()
+                values=[]
+                tokens=[]
+            fields=head
+            if not shared:
+                shared=[s for s in meta if not s.lower().startswith('channel ')]
+            continue
+        if not fields:
+            meta.append(line)
+            continue
+        if re.fullmatch(r'(?i)channel\s+\d+\s*:',line):
+            sections.append((fields,values,tokens,meta))
+            fields=None
+            meta=shared+[line]
+            values=[]
+            tokens=[]
+            continue
+        sep,names,h,kind,scale,n=fields
+        cols=columns(line,sep)
+        try:
+            if len(cols)!=n:
+                raise ValueError
+            nums=[float(s) for s in cols]
+        except ValueError:
+            raise ValueError(f'第 {i} 行异常，应有 {n} 个数值。请核对列数和单位') from None
+        values.append(nums)
+        tokens.append(cols[0])
+    if fields:
+        sections.append((fields,values,tokens,meta))
+    if not sections:
+        raise ValueError('未找到可识别的列名和单位，请检查 TXT 或 CSV 的表头')
+    base={'格式':'TXT / CSV','SHA-256':hashlib.sha256(raw).hexdigest()}
+    items=[]
+    for j,((sep,names,h,kind,scale,n),values,tokens,meta) in enumerate(sections,1):
+        if len(values)<2:
+            raise ValueError(f'第 {j} 个数据区有效点不足')
+        a=np.asarray(values).T
+        if not np.isfinite(a).all():
+            raise ValueError(f'第 {j} 个数据区存在非有限数值')
+        group=f'第 {j} 组' if len(sections)>1 else ''
+        items.extend(table(path,kind,names,h,a,scale,tokens,meta,base,trace,group))
+    return items

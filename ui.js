@@ -257,6 +257,7 @@ function updateSelection(){
  const ids=checked(),kind=files[ids[0]]?.[1]
  text('selected','已选 '+ids.length+' / '+files.length+' 条'+(kind?'　'+types[kind]:''))
  text('plotName',kind?types[kind]:'数据曲线')
+ $('gridOpen').disabled=!kind
  $('single').disabled=ids.length<2
  $('same').disabled=!kind
  $('clear').disabled=!files.length
@@ -327,6 +328,7 @@ function drawFiles(list,ids,errors,restore=false){
  if(ids.length&&!errors.length)$('files').children[ids[0]].scrollIntoView({block:'nearest'})
 }
 function setupLibrary(){
+ bind('gridOpen',openGrid)
  bind('connect',conditions)
  bind('bring',()=>$('open').click())
  bind('single',()=>selectFiles(checked().slice(0,1)))

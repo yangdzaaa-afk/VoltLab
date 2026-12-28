@@ -128,8 +128,13 @@ def process(items, o):
             unit = 'mA/cm²' if area and k in ('E','t') else {'E':'A','t':'A','Z':'Ω','Q':'Hz','C':'C','V':'V','U':'V','index':'A','ZE':'Ω','ZT':'Ω'}[k]
             msg=f'{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}'
             if k=='t' and np.all(np.diff(x)>0) and getattr(name,'technique',None) not in ('DPA','DDPA','TPA','IPAD','ECN'):
+                printed=(getattr(name,'source',None) or {}).get('原表电量 / C')
+                if printed is not None and len(printed)>=len(x) and not o.get('recipe'):
+                    msg+=f' · 原表电量 {printed[len(x)-1]:.6g} C'
                 msg+=f' · 积分 {np.trapezoid(y,x):.5g} '+('mC/cm²' if area else 'C')
-            if k=='E' and name.lower().endswith('.bin') and not o.get('cycle'):
+            if (getattr(name,'metadata',None) or {}).get('时间轴'):
+                msg+=' · '+name.metadata['时间轴']
+            if k=='E' and getattr(name,'technique',None) in ('CV','LSV','TAFEL') and not o.get('cycle') and not o.get('recipe'):
                 # The axis may have been iR-corrected. Use raw potential steps.
                 raw=items[idx][1][1]
                 rate=number(o,'scan',getattr(name,'scan',None) or 0)

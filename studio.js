@@ -54,7 +54,7 @@ function display([img,notes,names,last,labels,geometry]){
   const color=colorAt($('notes').childElementCount)
   if(color)article.style.setProperty('--series',color)
   for(const val of detail.flatMap(v=>v.split(' · '))){
-   const pair=val.trim().match(/^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
+   const pair=val.trim().match(/^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
    if(!pair){article.append(el('span',val));continue}
    const entry=(key,value)=>{const r=el('div','');r.append(el('small',key),el('strong',value));article.append(r)}
    if(pair[1]==='最小'&&pair[2].includes(' / 最大 ')){

@@ -20,6 +20,7 @@ from station import reference, program, validate, rebase, upgrade_plan
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
+from datagrid import choose,columns,delimited,literal,page,table_of
 from measure import measure,automatic
 from processing import derive,transform,NAMES
 
@@ -55,8 +56,6 @@ def book(result,items,o):
         meta.append(['文件','项目','原始设置或来源'])
         for n,_ in items:
             for title,value in (getattr(n,'metadata',None) or {}).items():
-                def literal(s):
-                    return "'"+s if isinstance(s,str) and s.startswith(('=','+','-','@')) else s
                 meta.append([literal(str(n)),literal(title),literal(value)])
     if o.get('recipe'):
         steps=wb.create_sheet('处理步骤')
@@ -84,9 +83,9 @@ def book(result,items,o):
         for i,(name,x,y,f) in enumerate(data,1):
             ws=wb.create_sheet(group+str(i))
             ws.append(['文件',"'"+name]+(['文件扫速 / mV/s',name.scan] if getattr(name,'scan',None) else []))
-            headers=labels if group=='结果' else {'E':['E/V','I/A'],'t':['t/s','I/A'],'Z':['Re/Ω','-Im/Ω'],'Q':['t/s','Δf/Hz'],'C':['t/s','Q/C'],'V':['t/s','E/V'],'U':['t/s','U/V'],'ZE':['E/V','Z/Ω'],'ZT':['t/s','Z/Ω'],'index':['Point','I/A']}[items[0][1][0]]
-            ws.append(list(headers)+(['f/Hz'] if f is not None else []))
-            for row in zip(x,y,*([f] if f is not None else [])):
+            headers,arrays=columns(name,x,y,f,kind=items[i-1][1][0] if group=='原始' else None,labels=labels)
+            ws.append([literal(key) for key in headers])
+            for row in zip(*arrays):
                 ws.append(list(row))
     buf=io.BytesIO()
     wb.save(buf)
@@ -103,6 +102,14 @@ def waveform(row):
     data=((d['unit'],d['axis']),rows,[])
     d['img']=base64.b64encode(chart(data,'svg',row.get('paper'))).decode()
     return d
+
+
+def portion(items,percent):
+    out=[]
+    for name,(k,x,y,f) in items:
+        n=max(2,len(x)*percent//100)
+        out.append((name,(k,x[:n],y[:n],None if f is None else f[:n])))
+    return out
 
 
 def prepare(items,o,preview=False):
@@ -178,6 +185,29 @@ class Api:
                 if dist[j]<=24**2 and (best is None or dist[j]<best[0]):
                     best=[float(dist[j]),n,j+1,float(x[j]),float(y[j]),float(u[j]),float(v[j])]
             return best
+        if cmd in ('dataTable','csv','tsv'):
+            if p.get('live'):
+                if not self._session:
+                    raise ValueError('没有正在采集的记录')
+                items,info=self._session.snapshot()
+            else:
+                items=[self._items[i] for i in p['ids']]
+                limit=int(p['o'].get('limit') or 100)
+                if not 1<=limit<=100:
+                    raise ValueError('回放范围超出限制')
+                if limit<100:
+                    items=portion(items,limit)
+            if not items:
+                raise ValueError('尚无可用数据')
+            result=prepare(items,p['o'],preview=True) if p.get('derived') else None
+            tables=table_of(items,result)
+            index=int(p.get('index',0))
+            if cmd=='dataTable':
+                return page(tables,index,int(p.get('start',0)),int(p.get('size',100)))
+            label=('结果' if result else '原始')+'-'+str(index+1)
+            if p.get('live') or int(p['o'].get('limit') or 100)<100:
+                label+='-片段'
+            return save_as('VoltLab-'+label+'.'+cmd,delimited(choose(tables,index),'\t' if cmd=='tsv' else ','))
         if cmd=='metadata':
             return [getattr(self._items[i][0],'metadata',None) or {} for i in p]
         if cmd=='examples':
@@ -332,11 +362,7 @@ class Api:
             if limit<100:
                 if cmd!='preview':
                     raise ValueError('仅允许全程数据导出')
-                def prefix(d):
-                    k,x,y,f=d
-                    n=max(2,len(x)*limit//100)
-                    return (k,x[:n],y[:n],None if f is None else f[:n])
-                items=[(name,prefix(d)) for name,d in items]
+                items=portion(items,limit)
             result=prepare(items,p['o'],preview=cmd=='preview')
             if cmd=='preview':
                 out=frame(result,p['o'])
