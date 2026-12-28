@@ -51,7 +51,9 @@ def describe_items(items, *, planned=None):
     return meta
 
 
-def read_channels(db, rows, *, complete=True, current=True, counts=None, recording=False):
+def read_channels(
+    db, rows, *, complete=True, current=True, counts=None, recording=False, single_input=False
+):
     """Decode exactly the requested prefixes after validating all recorded chunks."""
     result = []
     query = (
@@ -83,7 +85,17 @@ def read_channels(db, rows, *, complete=True, current=True, counts=None, recordi
             if current and zlib.crc32(raw) != crc:
                 raise ValueError(f"第 {i + 1} 条记录从第 {at + 1} 点起的数据块校验失败")
             buf.extend(raw)
-        if len(buf) < 16 * cols:
+        one = (
+            single_input
+            and recording
+            and not complete
+            and counts is None
+            and len(rows) == 1
+            and k == "V"
+            and name.technique == "OCPT"
+            and (name.metadata or {}).get("格式") == "VoltLab USB"
+        )
+        if len(buf) < (8 if one else 16) * cols:
             raise ValueError("记录尚不足两个点")
         arr = np.frombuffer(buf, dtype="<f8").reshape(-1, cols)
         if not np.isfinite(arr).all():

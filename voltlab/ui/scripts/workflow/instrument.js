@@ -11,10 +11,13 @@ async function instrumentDialog() {
   if (!pane.isConnected || !$('box').open) return
   const head = el('div', '')
   head.className = 'benchHead'
-  head.append(el('strong', 'CHI660E'), el('span', info.target + '　·　115200 baud　·　50 Hz'))
-  const port = select([['', '选择已核对的端口'], ...info.ports.map((x) => [x, x])])
+  head.append(el('strong', 'CHI660E'), el('span', '115200 baud　·　50 Hz'))
+  const target = select(info.remote
+    ? [['remote', '实验电脑 USB'], ['local', info.target]]
+    : [['local', info.target]])
+  target.id = 'benchTarget'
+  const port = select([])
   port.id = 'benchPort'
-  if (info.ports.length === 1) port.value = info.ports[0]
   const dt = select(info.intervals.map((v) => [String(v), v >= 1 ? v + ' s' : Math.round(v * 1000) + ' ms']))
   dt.id = 'benchInterval'
   const plan = tech === 'ocp' ? fields() : {}
@@ -68,7 +71,9 @@ async function instrumentDialog() {
     summary.classList.toggle('invalid', !valid)
     one.disabled = busy || !isolated.checked || !port.value
     start.disabled = one.disabled || !valid
-    for (const c of [isolated, port, dt, duration, refresh]) c.disabled = busy
+    for (const c of [target, dt, duration, refresh]) c.disabled = busy
+    port.disabled = busy || port.options.length < 2
+    isolated.disabled = busy || !port.value
   }
   async function begin(series) {
     validate()
@@ -77,9 +82,9 @@ async function instrumentDialog() {
     busy = true
     validate()
     try {
-      const common = { port: port.value, confirmed: isolated.checked }
+      const common = { target: target.value, port: port.value, confirmed: isolated.checked }
       if (!series) {
-        feedback.textContent = '正在读取…'
+        feedback.textContent = target.value === 'remote' ? '正在连接实验电脑并读取…' : '正在读取…'
         const r = await api('instrumentSpot', common)
         feedback.textContent = '空载输入　' + (r.potential_V * 1000).toFixed(3) + ' mV' +
           (r.near_limit ? '　接近量程上限' : '') + '　·　端口已关闭'
@@ -100,18 +105,26 @@ async function instrumentDialog() {
       validate()
     }
   }
-  hint.textContent = info.ports.length
-    ? '检查会切换测量通道。只适用于固件 22.02 的空载工作站。悬空读数不能作为样品电位。'
-    : '当前未发现可用的 CP210x 端口。请检查工作站供电和 USB 连接，再点重新检测。'
+  target.onchange = () => {
+    const remote = target.value === 'remote'
+    const ports = remote ? (info.remote.available ? [info.remote.port] : []) : info.ports
+    port.replaceChildren(new Option(ports.length ? '选择已核对的端口' : '未连接', ''))
+    for (const name of ports) port.add(new Option(name, name))
+    if (ports.length === 1) port.value = ports[0]
+    hint.textContent = ports.length
+      ? (remote ? '记录保存在本机。' : '') + '检查会切换测量通道。仅限固件 22.02，悬空读数不能作为样品电位。'
+      : remote ? info.remote.issue : '未发现可用的 CP210x 端口。请检查工作站供电和 USB 连接，再点重新检测。'
+    port.onchange()
+  }
   port.onchange = () => {
     isolated.checked = false
     feedback.textContent = ''
     validate()
   }
   duration.oninput = dt.onchange = isolated.onchange = validate
-  pane.replaceChildren(head, row('串口', port), row('采样间隔', dt), row('采集时长 / s', duration),
+  pane.replaceChildren(head, ...(info.remote ? [row('工作站连接', target)] : []), row('串口', port), row('采样间隔', dt), row('采集时长 / s', duration),
     summary, el('p', '显示换算　' + reference), hint, confirm, feedback, footer)
   if (tech === 'ocp' && !follow)
     summary.after(el('p', '原设置的间隔未经台架验证，当前选中 100 ms。'))
-  validate()
+  target.onchange()
 }

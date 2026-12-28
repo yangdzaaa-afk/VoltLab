@@ -90,7 +90,17 @@ class Api:
         return [self._list(), list(range(n, len(self._items)))]
 
     def call(self, cmd, p):
+        # A chart render in any project may hold the global lock. Wake the
+        # matching USB worker immediately. Publishing still happens under lock.
+        requested = p.get("record") if cmd == "end" and isinstance(p, dict) else None
+        if requested is not None:
+            run = self._session
+            if not isinstance(run, capture.InstrumentStream) or run.path.name != requested:
+                return dict(ok=False, error="记录已变更，停止请求已取消")
+            run.stop.set()
         with lock, dialogs.owner(self._window):
+            if requested is not None and self._session is not run:
+                return dict(ok=False, error="记录已变更，未影响新记录")
             try:
                 return dict(ok=True, value=self._dispatch(cmd, p))
             except FileExistsError:

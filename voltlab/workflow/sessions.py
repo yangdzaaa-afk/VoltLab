@@ -30,9 +30,11 @@ def versioned(db):
     return db.execute("pragma user_version").fetchone()[0] >= 2
 
 
-def load(path, revision=None, cut=False):
+def load(path, revision=None, cut=False, *, single_input=False):
     with closing(reader(path)) as db:
-        state, settings, meta = db.execute("select state,settings,meta from run").fetchone()
+        source, state, settings, meta = db.execute(
+            "select source,state,settings,meta from run"
+        ).fetchone()
         current = versioned(db)
         if state not in ("complete", "stopped", "incomplete"):
             raise ValueError("未知的记录状态")
@@ -57,7 +59,13 @@ def load(path, revision=None, cut=False):
         ):
             raise ValueError("记录清单不完整")
         result = read_channels(
-            db, rows, complete=state == "complete", current=current, counts=counts, recording=True
+            db,
+            rows,
+            complete=state == "complete",
+            current=current,
+            counts=counts,
+            recording=True,
+            single_input=single_input and current and source == "instrument",
         )
     return result, settings, ("bookmark" if counts is not None else state)
 

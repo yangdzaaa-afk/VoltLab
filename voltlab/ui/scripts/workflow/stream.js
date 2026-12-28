@@ -188,7 +188,7 @@ const signalInput = (() => {
   }
 
   async function present(reply, last, device = false) {
-    active = { last, offset: reply.offset, device }
+    active = { last, offset: reply.offset, device, record: reply.record }
     $('box').close()
     try {
       presentRecord(reply.files, reply.ids, reply.options)
@@ -228,7 +228,7 @@ const signalInput = (() => {
         .join(' · '),
     )
     $('live').title = s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
-    $('snapshot').disabled = !info.points || livePending || !!liveIssue
+    $('snapshot').disabled = info.points < 2 || livePending || !!liveIssue
     for (let i = active.offset; i < files.length; ++i) {
       files[i][2] = info.points
       const line = $('files').children[i].querySelector('small')
@@ -253,6 +253,7 @@ const signalInput = (() => {
     }
     const problem = info?.error || info?.capture?.issue
     const count = info?.points?.toLocaleString() || '0'
+    const single = device && !data && info?.points === 1 && !info?.error
     const summary = data
       ? (info.state === 'complete' ? '已收齐' : '保留片段') +
         ' · ' +
@@ -260,18 +261,22 @@ const signalInput = (() => {
         ' 点 × ' +
         info.capture.channels +
         ' 路'
-      : '未生成记录'
+      : single ? '已保存单个读数' : '未生成记录'
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
     $('live').title = problem || (device ? '空载读数已写入历史记录' : '离线接收记录已保存到历史')
     const saved = device ? '空载检查已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
-    status(problem || (data ? saved : '接收已结束，未形成曲线'), !!problem)
+    const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
+    status(problem || (data ? saved : empty), !!problem)
   }
 
   return {
     open,
     present,
+    get record() {
+      return active?.record
+    },
     get device() {
       return !!active?.device
     },

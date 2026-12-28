@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from voltlab.acquisition import station
 from voltlab.acquisition.examples import demonstration
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
@@ -41,6 +42,7 @@ MUTATIONS = {
 
 class Workspace:
     def __init__(self):
+        self.station = None
         self.token = None
         self.instrument = False
         self.source = None
@@ -84,7 +86,20 @@ def inspect(api, _cmd, p):
 
 
 def bench_info(api, cmd, p):
-    return dict(ports=candidates(), intervals=sorted(FILTER), target="本机 USB")
+    remote = api._capture.station = station.configured()
+    available, issue = False, ""
+    if remote is not None:
+        try:
+            remote.check()
+            available = True
+        except OSError as exc:
+            issue = str(exc)
+    return dict(
+        ports=candidates(),
+        intervals=sorted(FILTER),
+        target="本机 USB",
+        remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
+    )
 
 
 def _idle(api):
@@ -148,12 +163,18 @@ def _start_record(api, run):
 
 def bench(api, cmd, p):
     _idle(api)
-    if p.get("confirmed") is not True or p.get("port") not in candidates():
+    location = p.get("target", "local")
+    remote = api._capture.station if location == "remote" else None
+    if location != "local" and not remote:
+        raise ValueError("请点重新检测，确认要使用的实验电脑")
+    ports = [remote.port] if remote else candidates()
+    if p.get("confirmed") is not True or p.get("port") not in ports:
         raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
     if cmd == "instrumentSpot":
         trace = {}
         try:
-            return isolated_spot(p["port"], confirmed=True, trace=trace)
+            driver = remote.spot if remote else isolated_spot
+            return driver(p["port"], confirmed=True, trace=trace)
         except (OSError, RuntimeError, ValueError) as exc:
             if trace.get("exit_sequence") == "pending":
                 raise ValueError(f"{exc}。退出未确认，请保持断开并现场核实仪器状态") from exc
@@ -166,7 +187,13 @@ def bench(api, cmd, p):
     return _start_record(
         api,
         InstrumentStream(
-            port=p["port"], confirmed=True, interval=p["interval"], points=p["points"], settings=settings
+            port=p["port"],
+            confirmed=True,
+            interval=p["interval"],
+            points=p["points"],
+            settings=settings,
+            driver=remote.acquire if remote else None,
+            remote=remote is not None,
         ),
     )
 

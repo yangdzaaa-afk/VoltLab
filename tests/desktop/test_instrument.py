@@ -24,6 +24,7 @@ SPEC = Channel("OCPT", 4, 12, 10.0, 0.007, 0.99, 9.8, single(0.1), divider=40000
 
 @pytest.fixture
 def bench(monkeypatch, tmp_path):
+    monkeypatch.delenv("VOLTLAB_STATION", raising=False)
     api = Api()
     release, ready = threading.Event(), threading.Event()
     args = {"release": release, "ready": ready}
@@ -133,3 +134,46 @@ def test_preflight(bench):
     ]:
         assert not api.call("instrumentStart", dict(PAYLOAD, **change))["ok"]
     assert api._session is None and not api._capture.pending
+
+
+def test_stop_does_not_wait_for_renderer_or_stop_another_record(bench):
+    from voltlab.desktop import app
+
+    api, args = bench
+    reply = call(api, "instrumentStart", PAYLOAD)
+    assert args["ready"].wait(2)
+    run = api._session
+    assert not api.call("end", {"record": "stale.vlt"})["ok"]
+    assert not run.stop.is_set()
+    results = []
+    worker = threading.Thread(target=lambda: results.append(api.call("end", {"record": reply["record"]})))
+    with app.lock:
+        worker.start()
+        assert run.stop.wait(1)
+        run.thread.join(2)
+        assert not run.thread.is_alive()
+        assert not results
+    worker.join(2)
+    assert results[0]["ok"] and results[0]["value"]["state"] == "stopped"
+
+
+def test_one_point_is_recoverable_without_creating_a_curve(bench, monkeypatch):
+    api, _ = bench
+
+    def one(port, *, trace, ready, received, **kw):
+        trace.update(firmware=dict(version="22.02"))
+        ready(SPEC)
+        received((32768 * 40000).to_bytes(4, "little"), 0.191)
+        trace.update(closed=True, exit_sequence="sent", series=dict(state="cancelled"))
+
+    monkeypatch.setattr(ocpt_run, "acquire", one)
+    reply = call(api, "instrumentStart", PAYLOAD)
+    api._session.thread.join(2)
+    final = call(api, "end")
+    assert final["points"] == 1 and not final["library"]["ids"] and not api._items
+    with pytest.raises(ValueError, match="两个点"):
+        sessions.load(api._session.path)
+    reading = call(api, "restore", reply["record"])
+    assert not api._items and reading["closed"]
+    assert dict(reading["single"])[ARRIVAL] == 0.191
+    assert dict(reading["single"])["原码字节 1–4 / LE"] == 32768 * 40000

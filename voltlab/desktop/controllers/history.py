@@ -61,7 +61,20 @@ def restore(api, cmd, p):
         raise ValueError("找不到实验记录")
     if cmd == "timeline":
         return sessions.timeline(path)
-    items, o, state = sessions.load(path, options.get("revision"), options.get("cut", False))
+    items, o, state = sessions.load(
+        path, options.get("revision"), options.get("cut", False), single_input=True
+    )
+    if len(items) == 1 and len(items[0][1][1]) == 1:
+        name, (_, times, volts, _) = items[0]
+        meta = name.metadata or {}
+        cols = [["采样时间 / s", float(times[0])], ["空载输入 / V", float(volts[0])]]
+        cols.extend([key, float(values[0])] for key, values in name.source.items())
+        return dict(
+            single=cols,
+            title=str(name),
+            warning=meta.get("恢复提示", ""),
+            closed=meta.get("端口关闭") is True and meta.get("退出序列") == "已发送",
+        )
     selected = items
     if "capture" in o:
         channel = o["capture"].get("channel") if isinstance(o["capture"], dict) else None

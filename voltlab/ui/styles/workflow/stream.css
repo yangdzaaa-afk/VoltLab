@@ -118,3 +118,13 @@ header #ports.isReading em {
   border-color: #a63231;
   font-weight: 600;
 }
+
+
+.benchSingle .line {
+  grid-template-columns: minmax(155px, 1fr) auto;
+  font-variant-numeric: tabular-nums;
+}
+.benchSingle output {
+  user-select: text;
+  color: var(--key);
+}

@@ -125,3 +125,26 @@ python -X utf8 -m tools.build_windows D:\Builds\VoltLab
 ## 数据边界
 
 本地记录位于 `%LOCALAPPDATA%\VoltLab\Sessions`。保留原始实验数据，分享前检查报告与截图中的样品标识。原厂程序、原始 BIN、个人设置、运行记录与密钥均不提交。独立验证所需的外部文件由本机提供。
+
+
+## 远程空载采集
+
+桌面与实验电脑各使用同一版本。用 `python -m tools.build_link <输出根目录>` 构建独立采集程序。两台 Windows 电脑使用预先核对过的 OpenSSH 公钥登录和固定的 Ed25519 主机密钥。使用实验电脑用户自己的标准临时目录。服务启动、账户授权和密钥登记不在应用中进行。
+
+专用启动器在本次进程设置 `VOLTLAB_STATION`，值为私有 UTF-8 JSON 的绝对路径。字段如下。
+
+| 字段 | 含义 |
+| --- | --- |
+| profile | 固定为 `voltlab-usb-v1` |
+| host、client | 目标及本机绑定的 IPv4 地址 |
+| user、port | Windows 帐户和已核对的 CP210x 串口名 |
+| identity、known_hosts | 现有专用私钥文件及已验证的单主机记录文件的绝对路径 |
+| helper、sha256 | 与桌面同版本的 `VoltLab-LinkCheck-版本.exe` 的绝对路径及其 64 位十六进制 SHA-256 |
+
+`python -m voltlab --check-station` 仅检查实验电脑端口和原厂程序占用状态，不开串口。退出码 0 为检查通过，1 为不可用，2 为未配置或参数冲突。
+
+每次动作使用独立临时文件，先验证本地程序和远端临时目录，再用 SFTP 传输并复核摘要。结束后仅移除本次创建且摘要匹配的文件。连接完全丢失时，错误信息会显示待核对的临时文件名。
+
+持续采集分为程序就绪、通道就绪、逐点数据和最终状态四类事件。主机按点号检查长度和累加范围。文件未建好不允许启动采集。缺少终态、计数不符、子进程失败、串口关闭或退出序列未确认均不能标为完成。SSH 控制管道只接受通信阶段确认、心跳和停止信号。
+
+`tools.check` 与 `tools.check_desktop` 均使用模拟输入。另有显式实机验收入口 `python -m tools.verify.desktop.bench --isolated --port <已核实端口> <已有记录目录>`，会运行真实的 6 秒空载 OCPT 并在中途添加标记。可选 `--spot` 先读取单次空载输入，`--stop` 在标记后提前停止。只有已断开电极夹且仪器空闲时才能使用。

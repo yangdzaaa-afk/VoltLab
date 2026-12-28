@@ -1,0 +1,116 @@
+"""Opt-in end-to-end verification for an isolated lab station. Opens a real port.
+
+Excluded from offline checks. Requires an operator-provided private station
+profile, the exact remote COM port and explicit confirmation of disconnection.
+"""
+
+import argparse
+import json
+import traceback
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.check_desktop import controls
+from voltlab.acquisition.station import configured
+from voltlab.workflow import sessions
+
+
+def exercise(api, port, stop, with_spot):
+    evaluate, until, click = controls(api._window)
+    loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
+    until(loaded + " && view === 'wave'", "实验设计")
+    evaluate("method('ocp'); true")
+    click("#benchStart")
+    until("$('benchTarget')?.value==='remote' && $('benchPort')", "实验电脑入口")
+    if evaluate("$('benchPort').value") != port:
+        raise ValueError("实验电脑端口不一致或未连接，未执行采集")
+    if with_spot:
+        click("#benchIsolated")
+        click("#benchSpot")
+        until("$('benchValue')?.textContent.includes('端口已关闭')", "单次空载读数")
+        if evaluate("$('benchIsolated').checked"):
+            raise ValueError("单次读数后没有清除确认状态")
+    evaluate("""
+        $('benchDuration').value='6'
+        $('benchInterval').value='0.05'
+        $('benchInterval').onchange()
+        true
+    """)
+    click("#benchIsolated")
+    until(
+        "$('benchTarget').value==='remote' && $('benchPlan').textContent.includes('120 点')"
+        " && !$('benchBegin').disabled",
+        "校验计划",
+    )
+    click("#benchBegin")
+    until(loaded + " && playing && signalInput.device && livePointCount >= 4", "收到首帧")
+    run = api._session
+    if sessions.load(run.path)[2] != "incomplete":
+        raise ValueError("实时记录状态异常")
+    click("#snapshot")
+    until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "实时标记")
+    if stop:
+        click("#finish")
+    until(loaded + " && !playing && !signalInput.active && files.at(-1)[0].includes('空载')", "结束")
+    items, settings, state = sessions.load(run.path)
+    name, (_, times, _, _) = items[0]
+    (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
+    history = sessions.load(run.path, mark["seq"], cut=True)[0][0][1][1]
+    if (
+        state != ("stopped" if stop else "complete")
+        or len(history) != mark["points"]
+        or mark["note"] != "空载采集标记"
+        or not 2 <= len(history) <= len(times) <= 120
+        or (len(times) == 120) == stop
+        or name.metadata.get("连接位置") != "实验电脑 USB"
+        or name.metadata.get("退出序列") != "已发送"
+        or name.metadata.get("端口关闭") is not True
+        or name.metadata.get("恢复提示")
+        or settings["capture"]["origin"] != "isolated"
+    ):
+        raise ValueError("恢复记录、实时标记、退出检查或点数与预期不符")
+    return dict(
+        record=run.path.name, marked=len(history), samples=len(times), state=state, port_closed=True
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", required=True)
+    parser.add_argument("--isolated", required=True, action="store_true")
+    parser.add_argument("--stop", action="store_true", help="Stop after the first live bookmark.")
+    parser.add_argument("--spot", action="store_true", help="First take a separate input reading.")
+    parser.add_argument("folder", type=Path)
+    args = parser.parse_args()
+    remote = configured()
+    if not remote or remote.port != args.port or not args.isolated or not args.folder.is_dir():
+        parser.error("检查实验电脑配置、串口、断开确认和保存目录")
+    import webview
+
+    from voltlab.desktop.windows import Windows
+
+    with patch.object(sessions, "home", return_value=args.folder.resolve()):
+        host = Windows(hidden=True)
+        api = host.create()
+        outcome = []
+
+        def verify():
+            try:
+                outcome.append(exercise(api, args.port, args.stop, args.spot))
+            except Exception:
+                traceback.print_exc()
+            finally:
+                for window in reversed(list(webview.windows)):
+                    window.destroy()
+
+        try:
+            webview.start(verify, gui="edgechromium", private_mode=True)
+        finally:
+            host.shutdown()
+        if not outcome:
+            raise SystemExit("未完成实机检查，请核对记录和仪器状态")
+        print(json.dumps(outcome[0]))
+
+
+if __name__ == "__main__":
+    main()

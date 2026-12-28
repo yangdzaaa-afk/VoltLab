@@ -317,6 +317,7 @@ def main():
         return "模拟固件 11.02"
 
     with (
+        patch.object(capture.station, "configured", return_value=None),
         patch.object(capture, "candidates", return_value=["COM8"]),
         patch.object(
             capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}

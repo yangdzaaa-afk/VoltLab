@@ -214,7 +214,8 @@ async function finishReplay() {
       $('finish').disabled = true
     }
     try {
-      return signalInput.finish(await api('end'))
+      const target = signalInput.device ? { record: signalInput.record } : null
+      return signalInput.finish(await api('end', target))
     } finally {
       $('finish').disabled = false
     }
@@ -329,6 +330,17 @@ async function restoreRecord(config = null) {
   await stop()
   const data = await api(config ? 'restore' : 'importRecord', config)
   if (!data) return
+  if (data.single) {
+    const pane = el('div', '')
+    pane.className = 'benchSingle'
+    pane.append(el('strong', data.title), el('p', '只收到一个采样点，保留读数，不绘制曲线。'))
+    for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
+    pane.append(el('p', data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'))
+    if (data.warning) pane.append(el('p', data.warning))
+    pane.append(btn('返回历史记录', historyList))
+    dialog('单点空载记录', [pane])
+    return
+  }
   const [[all, ids], o, state] = data
   if ($('box').open) $('box').close()
   presentRecord(all, ids, o)

@@ -17,7 +17,9 @@ ARRIVAL = "主机收到时间 / s"
 class InstrumentStream(Stream):
     """Own the device on the recording thread. Never wait for the GUI or chart."""
 
-    def __init__(self, *, port, confirmed, interval, points, settings, folder=None, driver=None):
+    def __init__(
+        self, *, port, confirmed, interval, points, settings, folder=None, driver=None, remote=False
+    ):
         if (
             confirmed is not True
             or type(port) is not str
@@ -41,6 +43,8 @@ class InstrumentStream(Stream):
             "来源": "CHI660E · 电极夹断开",
             "方法": "OCPT",
             "端口": port,
+            "连接位置": "实验电脑 USB" if remote else "本机 USB",
+            "接收时钟": "按工作站所连电脑的单调时钟，单位为秒，不含网络传送时间",
             "开始时间": self.created,
             "计划点数": points,
             "采样间隔 / s": interval,
@@ -56,7 +60,7 @@ class InstrumentStream(Stream):
             path=None,
         )
         super().__init__(src, settings, folder=folder)
-        self.waiting = "正在核对固件和标定"
+        self.waiting = "正在连接实验电脑并核对端口" if remote else "正在核对固件和标定"
         self.thread.daemon = False
 
     def _items(self, state):
