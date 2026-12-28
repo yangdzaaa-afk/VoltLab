@@ -39,10 +39,11 @@ function display([img,notes,names,last,labels,geometry]){
  const colorAt=i=>geometry.fit||$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
  checked().forEach((id,i)=>{
   const row=$('files').children[id]
-  if(geometry.metrics?.[i])quickValues(row,geometry.metrics[i])
+  if(measuring&&geometry.metrics?.[i])quickValues(row,geometry.metrics[i])
   if(colorAt(i))row.style.setProperty('--series',colorAt(i))
  })
  image(img);text('notes','')
+ if($('mode').value==='autopeak')return autoResults(geometry.metrics,names,colors)
  for(const msg of notes){
   const [title,...detail]=msg.split(/ +·  +|\n/)
   const article=el('article','')
@@ -296,4 +297,54 @@ function setupInterval(){
  })
  box.addEventListener('lostpointercapture',clear)
  box.addEventListener('pointercancel',clear)
+}
+
+function autoResults(metrics,names,colors){
+ const partial=playing||+$('limit').value<100
+ text('plotName','自动寻峰')
+ text('readout',(partial?'回放暂算 · ':'')+names.length+' 条曲线　'+metrics.length+' 个峰　·　虚线为基线，竖线为净峰高')
+ text('resultTitle','峰参数')
+ text('measureNote',partial?'当前段尚未结束，峰和基线会随新数据变化。':'按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。')
+ $('measureNote').classList.remove('pending')
+ names.forEach((name,i)=>{
+  const results=metrics.filter(m=>m['曲线']===i+1)
+  const section=el('article','')
+  section.style.setProperty('--series',colors[i])
+  section.append(el('b',name))
+  if(!results.length)section.append(el('p','未检出峰。请检查段长、峰方向和搜索宽度。'))
+  const row=$('files').children[checked()[i]]
+  const quick=el('div','')
+  quick.className='quickValues peakQuick'
+  const fmt=n=>Number(n.toPrecision(5))
+  for(const m of results){
+   const unitKey=Object.keys(m).find(k=>k.startsWith('净峰高 / '))
+   const unit=unitKey.split(' / ')[1]
+   const height=fmt(m[unitKey])+' '+unit
+   const ep=fmt(m['Ep / V'])+' V'
+   const heading=el('div','')
+   heading.className='peakHead'
+   heading.append(el('small','第 '+m['扫描段']+' 段 · '+m['方向']),el('small',m['峰形']))
+   section.append(heading)
+   const entry=(key,value)=>{
+    const r=el('div','')
+    r.append(el('small',key),el('strong',value));section.append(r)
+   }
+   entry('峰电位 Ep',ep)
+   entry('半峰电位 Eh',fmt(m['Eh / V'])+' V')
+   if(m['半高宽 / V']!=null)entry('半高宽',fmt(m['半高宽 / V']*1000)+' mV')
+   entry(unit.includes('cm')?'净峰电流密度':'峰电流 ip',height)
+   if(unit.includes('cm'))entry('峰电流 ip',fmt(m['ip / A']*1e6)+' µA')
+   const q=m['电量 / C']
+   const kind=m['峰面积类型']
+   if(q==null)entry(kind+' 面积',fmt(m['面积 / (V A)'])+' V·A')
+   else{
+    const [scale,label]=[[1,'C'],[1e3,'mC'],[1e6,'µC'],[1e9,'nC'],[1e12,'pC']].find(([f])=>Math.abs(q)*f>=1||f===1e12)
+    entry(kind+' 电量',fmt(q*scale)+' '+label)
+   }
+   const item=el('span',m['方向']+'　'+ep+'　')
+   item.append(el('b',height));quick.append(item)
+  }
+  if(results.length)row.querySelector('button').append(quick)
+  $('notes').append(section)
+ })
 }

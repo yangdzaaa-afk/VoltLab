@@ -187,3 +187,64 @@ def regression(rows,kind,unit,notes):
                       '残差':vy-(fit.slope*vx+fit.intercept)})
     notes.insert(0,f'线性拟合  ·  {len(x)} 组 · 斜率 {fit.slope:.6g} · 截距 {fit.intercept:.6g} · R² {fit.rvalue**2:.6f}')
     return (xlabel,ylabel),result,notes
+
+
+def automatic(items,o):
+    """Find peaks on unshifted, unscaled data; annotate the displayed axes."""
+    from autopeak import detect
+    if any(d[0]!='E' for _,d in items):
+        raise ValueError('自动寻峰只适用于电位扫描')
+    if number(o,'r') or o.get('cycle'):
+        raise ValueError('自动寻峰使用原始分段，请清空 iR 和圈号')
+    span=number(o,'searchWidth',.5)
+    if not 0<span<=100:
+        raise ValueError('搜索宽度应大于 0 且不超过 100 V')
+    labels,lines,_=scale_current(process(items,dict(o,mode='raw',scan='')),o.setdefault('paper',{}))
+    rows=MeasuredRows(lines)
+    rows.peaks=[]
+    notes=[]
+    unit=labels[1].split('(')[-1].rstrip(')')
+    gain=unit_factor(unit,number(o,'area'))
+    for index,((name,(_,x,y,_)),(_,shown,ordinate,_)) in enumerate(zip(items,lines),1):
+        technique=getattr(name,'technique',None)
+        shape=o.get('peakShape','method')
+        if shape=='method':
+            shape='gaussian' if technique in ('DPV','DNPV','SWV','ACV','SHACV') else 'diffusion'
+        diffusive=shape=='diffusion'
+        label='扩散峰' if diffusive else '高斯峰'
+        rate=getattr(name,'scan',None) if technique in ('CV','LSV','TAFEL') else None
+        polarity=o.get('peakSign','scan')
+        found=[]
+        for segment,sl in enumerate(branches(x),1):
+            # In equal-length CHI BIN scans the vertex starts the next segment.
+            stop=sl.stop-int(sl.stop<len(x) and technique in ('CV','TAFEL','SCV'))
+            section=slice(sl.start,stop)
+            sx,sy=x[section],y[section]
+            if len(sx)<6:
+                continue
+            direction='降电位' if sx[0]>sx[-1] else '升电位'
+            for p in detect(sx,sy,span,shape,polarity):
+                left,right=sl.start+p.left,sl.start+p.right
+                j,h=sl.start+p.apex,sl.start+p.half
+                last=j if diffusive else right
+                vx=shown[left:last+1]
+                base=(y[left]+(p.base_end-y[left])*(x[left:last+1]-x[left])/(x[right]-x[left]))/gain
+                found.append((vx,ordinate[left:last+1],base,j-left,1 if p.current>0 else -1))
+                area='Ah' if diffusive else 'Ap'
+                stats={'曲线':index,'扫描段':segment,'方向':direction,'峰形':label,
+                       '搜索宽度 / V':span,'峰点序号':j+1,'起点序号':left+1,'搜索终点序号':right+1,
+                       '原始 Ep / V':x[j],'Ep / V':shown[j],'Eh / V':shown[h],
+                       '半高宽 / V':None if p.trailing is None else abs(x[sl.start+p.trailing]-x[h]),
+                       '原始峰点电流 / A':y[j],'基线电流 / A':y[j]-p.current,
+                       'ip / A':p.current,'净峰高 / '+unit:p.current/gain,
+                       '峰面积类型':area,'面积 / (V A)':p.area,
+                       '扫速 / (mV/s)':rate,'电量 / C':p.area*1000/rate if rate else None}
+                rows.metrics.append((str(name),stats))
+                value=charge_text(stats['电量 / C']) if rate else f'{p.area:.6g} V·A'
+                notes.append(f'{index:02}  {name}  ·  第 {segment} 段 {direction} · {label} · '
+                             f'Ep {shown[j]:.6g} V · Eh {shown[h]:.6g} V · '
+                             f'ip {p.current:.6g} A · {area} {value}')
+        rows.peaks.append(found)
+        if not found:
+            notes.append(f'{index:02}  {name}  ·  未检出符合条件的峰')
+    return labels,rows,notes

@@ -208,3 +208,14 @@ body.focus #analyze,#analyze:has(#styleForm:not([hidden])) #next{display:none}
 #options #modes{margin-bottom:11px}
 #peakOptions select,#peakOptions input{margin-block:4px 8px}
 #peakOptions+div[hidden]{display:none}
+
+#files button .peakQuick{display:grid;gap:4px}
+#files .peakQuick span{font-size:12px}
+#autoOptions label{display:block}
+#autoOptions .pair label:first-child{width:43%}
+#autoOptions .pair label:last-child{width:57%}
+#notes article .peakHead{margin:10px 0 5px;padding:5px 7px;background:#f1f6f5}
+#notes article .peakHead small{font-size:12px;color:#315d58}
+#options #modes:has(button:nth-child(5):last-child){grid-template-columns:repeat(6,1fr);gap:5px}
+#modes:has(button:nth-child(5):last-child) button{grid-column:span 3}
+#modes:has(button:nth-child(5):last-child) button:nth-child(-n+3){grid-column:span 2}

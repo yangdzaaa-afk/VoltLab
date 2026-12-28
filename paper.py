@@ -141,6 +141,13 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
                 ax.plot(xx,m*xx+b,color=color,linewidth=1.8)
                 ax.plot(x,y,marker='o',color=color,linestyle='none')
                 continue
+            if hasattr(rows,'peaks'):
+                for v,w,base,j,sign in rows.peaks[i]:
+                    ax.fill_between(v,w,base,where=(w-base)*sign>=0,interpolate=True,
+                                    color=color,alpha=.10)
+                    ax.plot(v,base,color=color,linestyle='--',linewidth=1.6)
+                    ax.vlines(v[j],base[j],w[j],color=color,linewidth=1.7)
+                    ax.plot(v[j],w[j],'o',color=color,markeredgecolor='white',zorder=5)
             if getattr(rows,'overlay',None):
                 v,w,base,j=rows.overlay[i]
                 if base is not None:

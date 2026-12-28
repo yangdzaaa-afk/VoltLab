@@ -20,7 +20,7 @@ from station import reference, program, validate
 sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
-from measure import measure
+from measure import measure,automatic
 
 ROOT=Path(__file__).resolve().parent
 lock=threading.Lock()
@@ -47,7 +47,7 @@ def book(result,items,o):
     for msg in notes:
         summary.append([msg])
     if getattr(rows,'metrics',None):
-        sheet=wb.create_sheet('区间测量')
+        sheet=wb.create_sheet('自动寻峰' if hasattr(rows,'peaks') else '区间测量')
         sheet.freeze_panes='B2'
         keys=list(dict.fromkeys(k for _,stats in rows.metrics for k in stats))
         from openpyxl.utils import get_column_letter
@@ -85,6 +85,8 @@ def prepare(items,o,preview=False):
         raise ValueError('请选择曲线')
     if items[0][1][0] in ('E','V','ZE') and 'basis' in o:
         o['shift']=str(reference(o['ref'])) if o['basis']=='raw' else '0'
+    if o.get('mode')=='autopeak':
+        return automatic(items,o)
     if o.get('mode')=='window':
         return measure(items,o,preview)
     return scale_current(process(items,o),o.setdefault("paper",{}))
@@ -319,6 +321,11 @@ def check_renderers():
     measured=prepare(items,o)
     if not measured[1].metrics or not frame(measured,{})[0]:
         raise RuntimeError('Peak measurement')
+    xx=np.arange(600)*.001
+    yy=-1e-5*np.exp(-((xx-.29)/.035)**2)
+    auto=prepare([('test',('E',xx,yy,None))],dict(mode='autopeak',peakShape='gaussian'))
+    if len(auto[1].metrics)!=1 or not frame(auto,{})[0]:
+        raise RuntimeError('Auto peak')
     if not book(measured,items,o).startswith(b'PK'):
         raise RuntimeError('Excel')
 
@@ -331,7 +338,7 @@ if __name__=='__main__':
             sys.exit(1)
         sys.exit(0)
     api=Api()
-    webview.create_window('VoltLab 0.4  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
+    webview.create_window('VoltLab 0.5  ·  CHI660E',str(ROOT/'index.html'),js_api=api,
                           width=1300,height=850,min_size=(990,700))
     webview.start(gui='edgechromium')
     if api._session:

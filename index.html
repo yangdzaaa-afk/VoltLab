@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站 0.4</title>
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>VoltLab · 工作站 0.5</title>
 <link rel="stylesheet" href="station.css">
 <header>
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
@@ -62,6 +62,11 @@
 <label>导入数据的电位标度<select name="basis"><option value="raw">参比电位 → RHE</option><option value="rhe">已是 RHE，不再换算</option></select></label>
 <div class="pair"><label>iR 扣除 / Ω<input name="r" placeholder="0"></label><label>CV 圈号<input name="cycle" placeholder="全部"></label></div>
 <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录"></label><input type="hidden" name="mode" id="mode" value="raw">
+<section id="autoOptions" hidden>
+<label>峰形<select name="peakShape"><option value="method">按方法选择</option><option value="diffusion">扩散峰 · 峰前切线</option><option value="gaussian">高斯峰 · 两侧连线</option></select></label>
+<div class="pair"><label>搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal"></label>
+<label>峰方向<select name="peakSign"><option value="scan">随扫描方向</option><option value="up">向上</option><option value="down">向下</option></select></label></div>
+</section>
 <section id="peakOptions" hidden>
 <div class="pair"><label>扫描段<input type="number" name="segment" id="segment" min="1" step="1" value="1"></label>
 <label>峰方向<select name="polarity"><option value="auto">最大绝对值</option><option value="up">向上</option><option value="down">向下</option></select></label></div>

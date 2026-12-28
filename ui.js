@@ -93,7 +93,7 @@ function switchView(v){
  $('windowBar').hidden=v!=='curve'||$('mode').value!=='window'
  if(v==='curve')updateSelection()
  else {
-  $('next').hidden=false;$('resultTitle').hidden=false
+  $('next').hidden=false;$('resultTitle').hidden=false;$('measureNote').hidden=true
   text('plotName',methods[tech][0]+' · 设定波形')
  }
  schedule(0)
@@ -102,6 +102,7 @@ function payload(){
  const ids=checked(),k=files[ids[0]]?.[1]
  const o={...Object.fromEntries(new FormData($('options'))),area:$('area').value,limit:$('limit').value,ref:ref(),paper:paper()}
  if(k!=='E'){o.r='';o.cycle='';o.scan=''}
+ if(o.mode==='autopeak'){o.cycle='';o.scan='';o.r=''}
  if(o.mode==='window'){
   o.cycle=''
   if(k!=='E')o.relationship='curve'
@@ -142,6 +143,7 @@ function schedule(ms=220){
     status('离线编排　·　'+methods[tech][0]+'　·　'+d.axis)
    }else{
     text('resultTitle',$('mode').value==='window'?'区间结果':'分析结果')
+    $('measureNote').classList.remove('pending')
     text('hint','')
     const p=payload()
     if(!p.ids.length){
@@ -245,16 +247,20 @@ function updateSelection(){
  const techniques=ids.map(i=>files[i][4]).filter(Boolean)
  const cycle=kind==='E'&&techniques.every(k=>k==='CV')
  const allowed=kind==='Z'?['raw','bode','phase','eis']:['raw']
+ if(kind==='E'&&!techniques.includes('SSF'))allowed.push('autopeak')
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
  if(['E','t','V','C','Q','ZT'].includes(kind))allowed.push('window')
  mode(allowed.includes(current)?current:'raw',allowed)
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)
- options.r.parentElement.parentElement.hidden=kind!=='E'
+ const automatic=$('mode').value==='autopeak'
+ $('autoOptions').hidden=!automatic
+ options.r.parentElement.parentElement.hidden=kind!=='E'||automatic
  const measuring=$('mode').value==='window'
  $('peakOptions').hidden=!measuring||kind!=='E'
- $('windowBar').hidden=$('measureNote').hidden=!measuring
+ $('windowBar').hidden=!measuring
+ $('measureNote').hidden=!measuring&&!automatic
  $('axisUnit').textContent=kind==='E'?'V':'s'
  $('figure').classList.toggle('measuring',measuring)
  $('relationship').parentElement.hidden=ids.length<3||!ids.every(i=>files[i][3]&&['CV','LSV'].includes(files[i][4]))
@@ -338,7 +344,7 @@ function mode(v,allowed=null){
  $('mode').value=v
  for(const k of ['tafel','cap'])document.querySelectorAll('.'+k).forEach(n=>n.hidden=k!==v)
  $('modes').replaceChildren()
- for(const [k,t] of Object.entries({raw:'曲线 / 极值',window:files[checked()[0]]?.[1]==='E'?'峰分析':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
+ for(const [k,t] of Object.entries({raw:'曲线 / 极值',autopeak:'自动寻峰',window:files[checked()[0]]?.[1]==='E'?'手动基线':'区间统计',tafel:'Tafel',cap:'Cdl / ECSA',eis:'阻抗拟合',bode:'Bode 幅值',phase:'Bode 相位'})){
   if(allowed&&!allowed.includes(k))continue
   const b=btn(t,()=>{mode(k);switchView('curve')})
   b.classList.toggle('selected',k===v);$('modes').append(b)
