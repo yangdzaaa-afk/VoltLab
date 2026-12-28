@@ -22,11 +22,13 @@ def main(argv=None):
     )
     group.add_argument(
         "--internal",
-        choices=("i-t", *dummy.SWEEPS),
+        choices=("i-t", *dummy.SWEEPS, *dummy.STEPS),
         help="Internal resistor check only. Disconnect external leads.",
     )
     parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
-    parser.add_argument("--width", type=int, choices=dummy.SPANS)
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--hold-ms", type=int, choices=dummy.HOLD_MS)
+    parser.add_argument("--segments", type=int, choices=(1, 2))
     parser.add_argument("--rate", type=int, choices=dummy.RATES)
     parser.add_argument("--direction", choices=("up", "down"))
     parser.add_argument("--interval", type=float)
@@ -59,20 +61,28 @@ def main(argv=None):
     if args.stream and (not (args.ocpt or args.internal) or args.stop_after is not None):
         parser.error("--stream requires --ocpt or --internal without --stop-after.")
     internal = None
-    sweep = (args.width, args.rate, args.direction)
+    waveform = (args.width, args.rate, args.direction, args.segments, args.hold_ms)
     if (args.internal == "i-t") != (args.millivolts is not None):
         parser.error("Use --millivolts only with --internal i-t.")
-    if args.internal in dummy.SWEEPS:
-        if None in sweep:
-            parser.error("Sweep requires --width, --rate and --direction.")
-        internal = dict(method=args.internal, width=args.width, rate=args.rate, up=args.direction == "up")
+    if args.internal in (*dummy.SWEEPS, *dummy.STEPS):
+        if args.width is None or args.direction is None:
+            parser.error("Specify --width and --direction.")
+        internal = dict(method=args.internal, width=args.width, up=args.direction == "up")
+        if args.internal in dummy.STEPS:
+            if args.rate is not None or None in (args.hold_ms, args.segments):
+                parser.error("CA and CC require --hold-ms and --segments, without --rate.")
+            internal.update(hold_ms=args.hold_ms, segments=args.segments)
+        else:
+            if args.rate is None or args.hold_ms is not None or args.segments is not None:
+                parser.error("Sweep requires --rate, without --hold-ms or --segments.")
+            internal.update(rate=args.rate)
         try:
             selected = dummy.resolve(internal, args.interval, args.points)
         except ValueError as exc:
             parser.error(str(exc))
         args.interval, args.points = selected.interval, selected.count
-    elif any(x is not None for x in sweep):
-        parser.error("Sweep settings require an internal sweep.")
+    elif any(x is not None for x in waveform):
+        parser.error("Waveform settings require a sweep or step check.")
     elif args.internal:
         internal = dict(method="i-t", mv=args.millivolts)
     if args.ocpt or args.internal:

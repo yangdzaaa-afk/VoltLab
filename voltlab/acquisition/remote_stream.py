@@ -11,6 +11,7 @@ from voltlab import __version__
 
 from . import dummy
 from .decoders.adc import Channel, single
+from .decoders.charge_adc import Charge
 from .ocpt_run import plan
 
 
@@ -19,7 +20,8 @@ def _spec(message, timing):
     if not isinstance(fw, dict) or (fw.get("version"), fw.get("revision")) != ("22.02", "2022-10-11"):
         raise ValueError("实验电脑返回的工作站固件不符")
     try:
-        c = Channel(**message["spec"])
+        codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
+        c = codec(**message["spec"])
     except (KeyError, TypeError):
         raise ValueError("未收到完整的通道设置") from None
     if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):

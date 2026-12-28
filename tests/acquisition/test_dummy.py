@@ -152,3 +152,75 @@ def test_reject_conflicting_plan_before_connection():
         dummy.resolve(fields, 0.1, 30)
     with pytest.raises(ValueError):
         dummy.resolve(fields, 0.05, 40)
+
+
+@pytest.mark.parametrize("method", dummy.STEPS)
+@pytest.mark.parametrize("ms", dummy.HOLD_MS)
+@pytest.mark.parametrize("segments", [1, 2])
+@pytest.mark.parametrize("up", [False, True])
+@pytest.mark.parametrize("stop", [False, True])
+def test_step_timing_current_and_end(bench, method, ms, segments, up, stop):
+    go, points, log = bench
+    p = dummy.step_check(method, 20, ms, segments, up)
+    s = p.channel(COEFF)
+    assert s.length == segments * 100 and p.interval == ms / 100000
+    assert int.from_bytes(p.request[:2], "little") == 16
+    assert not any(pkt[:2] == b"\x02\0" for pkt, _ in p.setup + p.finish)
+    word = (s.divider * 33000).to_bytes(4, "little")
+    port = Peer(p, word * s.length)
+    go(port, p, stop_after=8 if stop else None)
+    assert not port.steps and port.stops == (2 if stop else 0)
+    assert log["series"]["state"] == ("cancelled" if stop else "complete")
+    assert log["exit_sequence"] == "sent" and len(points) == (8 if stop else p.count)
+    decode = dummy.Decoder(s)
+    for j, (t, raw) in enumerate(zip(dummy.coordinates(p, s), points)):
+        sample = decode(raw, j)
+        assert t == pytest.approx((j + 1) * ms / 100000)
+        assert sample.current == pytest.approx((33000 - 32768) * 10 / 32768 * 1e-4)
+        assert sample.charge == pytest.approx(sample.current * t, rel=5e-6)
+        assert sample.value == (sample.charge if method == "CC" else sample.current)
+
+
+@pytest.mark.parametrize("m", dummy.STEPS)
+def test_steps_cutoff_uses_current_even_when_charge_is_small(bench, m):
+    go, points, log = bench
+    plan = dummy.step_check(m, 20, 500, 1, True)
+    n = plan.timing.low
+    port = Peer(plan, (n * 37000).to_bytes(4, "little"))
+    with pytest.raises(IOError, match="电流"):
+        go(port, plan)
+    assert len(points) == 1 and log["exit_sequence"] == "sent" and port.stops == 2 and not port.steps
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(width=10),
+        dict(segments=0),
+        dict(segments=True),
+        dict(hold_ms=50),
+        dict(rate=10),
+        dict(method="CA", width=21),
+        dict(up=0),
+    ],
+)
+def test_step_input_bounds(bad):
+    base = dict(method="CC", width=15, hold_ms=500, segments=2, up=True)
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(base, **bad))
+    with pytest.raises(ValueError):
+        dummy.resolve(base, 0.01, 200)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--internal", "CA", "--width", "20", "--direction", "up", "--rate", "20"],
+        ["--internal", "CC", "--width", "10", "--direction", "up", "--hold-ms", "500", "--segments", "1"],
+        ["--internal", "CV", "--width", "20", "--direction", "up", "--rate", "20", "--segments", "2"],
+        ["--internal", "i-t", "--millivolts", "0", "--hold-ms", "1000"],
+    ],
+)
+def test_step_cli_rejects_wrong_method_fields(args):
+    with pytest.raises(SystemExit):
+        main(["--isolated", "--port", "COM8", "--baud", "115200", *args])

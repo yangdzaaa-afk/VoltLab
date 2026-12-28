@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from . import ocpt_run
 from .chi660 import isolated
 from .decoders.adc import Channel, single, sweep, timed
+from .decoders.charge_adc import Charge
 from .ocpt import Timing, _clock
 from .ocpt_run import _packet
 from .spot import reading
@@ -21,6 +22,9 @@ SENSITIVITY = single(1e-4)
 CHECK = _packet(12, 50000)
 CURRENT_LIMIT = 1e-4
 LEVELS = (-10, -5, 0, 5, 10)
+STEPS = ("CA", "CC")
+STEP_MV = {"CA": (5, 10, 15, 20), "CC": (15, 20)}
+HOLD_MS = (500, 1000, 2000)
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,8 @@ class Internal:
     width: int = 0
     rate: int = 0
     up: bool = True
+    hold_ms: int = 0
+    segments: int = 0
 
     def __post_init__(self):
         if self.range_code != RANGE or self.sensitivity != SENSITIVITY:
@@ -47,6 +53,20 @@ class Internal:
 
     def channel(self, coeff):
         t = self.timing
+        if self.method == "CC":
+            return Charge(
+                method="CC",
+                mode=t.mode,
+                length=self.count,
+                full_scale=10.0,
+                adc_zero=coeff["zero"],
+                adc_gain=coeff["gain"],
+                interval=t.interval,
+                overflow_at=single(10 * single(0.98)),
+                sensitivity=self.sensitivity,
+                positive="anodic",
+                divider=t.low,
+            )
         return Channel(
             self.method,
             t.mode,
@@ -64,11 +84,42 @@ class Internal:
         )
 
 
-def _setup(k, dac, bandwidth, pole=1):
+@dataclass(frozen=True)
+class Reading:
+    value: float
+    volts: float
+    overflow: bool
+    charge: float | None
+    current: float | None
+
+
+class Decoder:
+    """Each invocation belongs to one run, in acquisition order."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.charge = 0.0
+        self.cc = spec.converter() if isinstance(spec, Charge) else None
+
+    def __call__(self, raw, index):
+        if self.cc is not None:
+            pkt = self.cc(raw, index + 1, self.charge)
+            self.charge = pkt.charge
+            # The CC working accumulator and the anodic-positive display have
+            # opposite signs. Use the measured current, not Q, for the guard.
+            v = pkt.volts[0]
+            return Reading(pkt.values[0], v, pkt.overflow, pkt.values[0], single(v * pkt.sensitivity))
+        point = self.spec.sample(raw, index, self.charge)
+        self.charge = point.charge or 0.0
+        current = point.value if self.spec.method != "OCPT" else None
+        return Reading(point.value, point.volts, point.overflow, point.charge, current)
+
+
+def _setup(k, dac, bandwidth, pole=1, *, second_filter=None):
     filters = _packet(6, pole, bandwidth, k)
     return (
         (filters, 100),
-        (_packet(126, 0, k), 100),
+        (_packet(126, 0, k if second_filter is None else second_filter), 100),
         (_packet(0, RANGE), 18),
         (_packet(8, 0, 0, 0), 5),
         (_packet(9, 1, 1), 5),
@@ -189,10 +240,66 @@ def sweep_check(method, width, rate, up):
     )
 
 
+def step_levels(plan):
+    if plan.method not in STEPS:
+        raise ValueError("需要阶跃检查设置")
+    first = plan.width if plan.up else -plan.width
+    return (first, 0 if plan.method == "CC" else -first)[: plan.segments]
+
+
+def step_check(method, width, hold_ms, segments, up):
+    """The verified CA/CC profile always has 100 conversions per step."""
+    if (
+        type(method) is not str
+        or method not in STEPS
+        or type(width) is not int
+        or width not in STEP_MV[method]
+        or type(hold_ms) is not int
+        or hold_ms not in HOLD_MS
+        or type(segments) is not int
+        or segments not in (1, 2)
+        or type(up) is not bool
+    ):
+        raise ValueError("请核对内置电阻阶跃电位、脉宽、段数和方向")
+    dt = hold_ms / 100000
+    count = 100 * segments
+    delta = width * 10 * (1 if up else -1)
+    args = [0] * 37
+    args[0] = args[1] = 32768
+    args[5] = 32768 + delta
+    args[6] = 32768 if method == "CC" else 32768 - delta
+    args[7] = RANGE
+    reload, prescale, factor = _clock(single(dt))
+    args[9:12] = [reload, prescale, factor or 0]
+    args[15] = count
+    args[17:20] = [100, 1, 4]
+    args[21] = divider = hold_ms * 5 - 200
+    args[24:26] = [segments, int(up)]
+    t = Timing(single(dt), count, 4, reload, prescale, factor, divider, 0)
+    k, band = (3, 5) if hold_ms == 500 else (5, 6)
+    return Internal(
+        method,
+        0,
+        dt,
+        count,
+        t,
+        _setup(k, 32768, band, second_filter=max(k, 4)),
+        _packet(16, *args),
+        _finish(),
+        width=width,
+        hold_ms=hold_ms,
+        segments=segments,
+        up=up,
+    )
+
+
 def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
+    elif plan.method in STEPS:
+        for i in range(plan.count):
+            yield single((i + 1) * spec.interval)
     elif plan.method in ("CV", "LSV"):
         a = plan.width / 1000
         yield from sweep(spec, plan.mv / 1000, -a, a, plan.up)
@@ -218,6 +325,8 @@ def execute(link, plan, coeff, ready, received, cancel):
         level_mV=plan.mv,
         width_mV=plan.width,
         rate_mV_s=plan.rate,
+        hold_ms=plan.hold_ms,
+        segments=plan.segments,
         up=plan.up,
         received=0,
         state="initializing",
@@ -229,10 +338,12 @@ def execute(link, plan, coeff, ready, received, cancel):
         series["state"] = "cancelled"
         return
 
+    decode = Decoder(spec)
+
     def checked_sample(raw, elapsed):
-        p = spec.sample(raw, series["received"], 0)
+        p = decode(raw, series["received"])
         received(raw, elapsed)
-        if p.overflow or abs(p.value) >= CURRENT_LIMIT:
+        if p.overflow or abs(p.current) >= CURRENT_LIMIT:
             series["received"] += 1
             raise IOError("电流超出内部测试预期，已中止并保留异常点")
 
@@ -263,9 +374,9 @@ def execute(link, plan, coeff, ready, received, cancel):
         if link.aligned:
             try:
                 if launched:
-                    # A normally completed staircase has no ESC bytes. Allow
-                    # its last conversion period to settle before the echo.
-                    ocpt_run._stop(link, abort=plan.method != "SCV" or not completed)
+                    # Completed staircase and step methods return without ESC.
+                    # Wait for the final conversion to settle before the echo.
+                    ocpt_run._stop(link, abort=plan.method not in ("SCV", *STEPS) or not completed)
                 for packet, delay in plan.finish:
                     link.request(packet, wait_ms=delay)
                 link.trace["exit_sequence"] = "sent"
@@ -285,15 +396,18 @@ def resolve(settings, interval=None, points=None):
         return amperometry(settings["mv"], interval, points)
     if set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
-        if (
-            interval is not None
-            and (type(interval) not in (int, float) or interval != p.interval)
-            or points is not None
-            and (type(points) is not int or points != p.count)
-        ):
-            raise ValueError("扫描点数或间隔与计划不符")
-        return p
-    raise ValueError("内置电阻检查参数不完整或有多余选项")
+    elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
+        p = step_check(**settings)
+    else:
+        raise ValueError("内置电阻检查参数不完整或有多余选项")
+    if (
+        interval is not None
+        and (type(interval) not in (int, float) or interval != p.interval)
+        or points is not None
+        and (type(points) is not int or points != p.count)
+    ):
+        raise ValueError("采样点数或间隔与计划不符")
+    return p
 
 
 def acquire(port, *, confirmed, interval, points, internal, trace, ready, received, cancel):

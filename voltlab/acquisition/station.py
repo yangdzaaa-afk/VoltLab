@@ -258,12 +258,14 @@ class Station:
                     [
                         "--width",
                         str(trial.width),
-                        "--rate",
-                        str(trial.rate),
                         "--direction",
                         "up" if trial.up else "down",
                     ]
                 )
+                if trial.method in dummy.STEPS:
+                    selection.extend(["--hold-ms", str(trial.hold_ms), "--segments", str(trial.segments)])
+                else:
+                    selection.extend(["--rate", str(trial.rate)])
         if cancel():
             trace.update(closed=True, series=dict(state="cancelled"))
             return

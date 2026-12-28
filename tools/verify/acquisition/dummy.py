@@ -41,6 +41,8 @@ class InternalHost(Host):
             (0x713C90, 0x717535),
             (0x71DCA0, 0x722160),
             (0x728020, 0x728BD0),
+            (0x722160, 0x725CE0),
+            (0xD91544, 0xD91548),
         ):
             self.load(lo, hi)
         self.stub(0x491390, 1)  # graph drawing
@@ -100,6 +102,23 @@ class InternalHost(Host):
                     0x1604: 0.001,
                 }
             )
+        if self.plan.method in dummy.STEPS:
+            assert self.get(0xD91544) == 256000  # original maximum point count
+            p = self.plan
+            width = p.width / 1000
+            self.floats(
+                {
+                    0x15D8: width if p.up else -width,
+                    0x15DC: width,
+                    0x15E0: -width,
+                    0x15F0: int(p.up),
+                    0x15F4: p.segments,
+                    0x15F8: p.segments,
+                    0x15FC: p.interval,
+                    0x1604: p.interval,
+                    0x1614: p.hold_ms / 1000,
+                }
+            )
         self.put(FRAME - 0x27C, OBJ)
         self.put(FRAME + 8, self.ui)
 
@@ -122,7 +141,7 @@ class InternalHost(Host):
 
     def observe(self, em, addr, *args):
         super().observe(em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 20, 26):
+        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 20, 26):
             return
         n = self.get(OBJ + 0x1B88)
         size = self.get(OBJ + 0x1B94)
@@ -176,7 +195,9 @@ class InternalHost(Host):
             return plan.count
         assert not any(slot == 2 for slot, _ in self.frames)
         waits = []
-        launch = len(plan.setup) + 1 if plan.method != "SCV" and not self.partial else -1
+        launch = (
+            len(plan.setup) + 1 if plan.method not in ("SCV", *dummy.STEPS) and not self.partial else -1
+        )
         for i, ((tx, echo), (frame, delay)) in enumerate(zip(self.records, expected, strict=True), 1):
             assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
             if delay:
@@ -188,15 +209,14 @@ class InternalHost(Host):
             row[0] + (bytes((27, 27)) if i == launch else b"") for i, row in enumerate(self.records, 1)
         )
         spec = plan.channel(coeff)
-        charge = 0.0
+        decode = dummy.Decoder(spec)
         axis = dummy.coordinates(plan, spec)
         for i, (x, y) in enumerate(zip(self.series(X, count), self.series(Y, count), strict=True)):
-            p = spec.sample(self.raw[i * spec.size : (i + 1) * spec.size], i, charge)
-            charge = p.charge
+            p = decode(self.raw[i * spec.size : (i + 1) * spec.size], i)
             time = next(axis)
             assert time == x and p.value == y, (i, x, time, y, p.value)
-        if charge is not None:
-            assert charge == self.f(0x1814), (charge, self.f(0x1814))
+        if p.charge is not None:
+            assert decode.charge == self.f(0x1814), (decode.charge, self.f(0x1814))
         return count
 
 
@@ -225,6 +245,17 @@ def verify(exe):
                     total += host.verify(plan)
                     count += 1
                     host.verify(plan, internal=False)
+    for method in dummy.STEPS:
+        for width in dummy.STEP_MV[method]:
+            for hold in dummy.HOLD_MS:
+                for segments in (1, 2):
+                    for up in (False, True):
+                        plan = dummy.step_check(method, width, hold, segments, up)
+                        total += host.verify(plan)
+                        count += 1
+                        host.verify(plan, internal=False)
+                        raw = (32767 * plan.timing.low + 1).to_bytes(4, "little") * 12
+                        assert host.verify(plan, raw=raw, partial=True) == 12
     for method in (*dummy.SWEEPS, "i-t"):
         plan = (
             dummy.sweep_check(method, 20, 20, True) if method != "i-t" else dummy.amperometry(0, 0.2, 15)
