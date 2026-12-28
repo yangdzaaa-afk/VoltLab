@@ -180,7 +180,7 @@ def test_one_point_is_recoverable_without_creating_a_curve(bench, monkeypatch):
     assert dict(reading["single"])["原码字节 1–4 / LE"] == 32768 * 40000
 
 
-@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "SCV", "TAFEL"])
+@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "SCV", "TAFEL", "CA", "CC"])
 @pytest.mark.parametrize("single_point", [False, True])
 def test_resistor_desktop(bench, monkeypatch, method, single_point):
     from voltlab.acquisition import dummy
@@ -190,6 +190,8 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     req = (
         dict(method=method, mv=5) if method == "i-t" else dict(method=method, width=20, rate=20, up=False)
     )
+    if method in dummy.STEPS:
+        req = dict(method=method, width=15, hold_ms=2000, segments=2, up=False)
     plan = dummy.resolve(req, *((0.1, 12) if method == "i-t" else (None, None)))
     spec = plan.channel(dict(zero=0.0, gain=1.0))
     count = 1 if single_point else plan.count
@@ -241,14 +243,29 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     name, (kind, x, y, _) = items[0]
     assert name.technique == method and name.metadata["内置电阻"] is True
     assert name.metadata["启动检查"] == check and name.metadata["溢出点数"] == 0
-    assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t"))
+    assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t", "CA"))
     assert np.array_equal(x, list(dummy.coordinates(plan, spec)))
     assert np.array_equal(name.source[run.raw_key], (32768 + np.arange(count)) * spec.divider)
-    assert np.array_equal(
-        name.source["ADC 校正电压 / V"],
-        [spec.sample(int(c).to_bytes(spec.size, "little"), 0, 0).volts for c in name.source[run.raw_key]],
-    )
-    assert len(y) == count and kind == ("t" if method == "i-t" else "E")
+    decoder = dummy.Decoder(spec)
+    readings = [
+        decoder(int(c).to_bytes(spec.size, "little"), i) for i, c in enumerate(name.source[run.raw_key])
+    ]
+    assert np.array_equal(name.source["ADC 校正电压 / V"], [q.volts for q in readings])
+    assert np.array_equal(y, [q.value for q in readings])
+    assert len(y) == count and kind == {"CC": "C", "CA": "t", "i-t": "t"}.get(method, "E")
+    if method in dummy.STEPS:
+        from voltlab.workflow.pipeline import portion
+
+        assert np.array_equal(
+            name.source["名义阶跃电位 / V"], np.repeat([-0.015, 0 if method == "CC" else 0.015], 100)
+        )
+        if method == "CC":
+            assert np.array_equal(name.source["电流 / A"], [q.current for q in readings])
+        saved = prepare(items, dict(o)).bench
+        cut = prepare(portion(items, 50), dict(o)).bench
+        assert cut["phase"] == 1 and saved["phase"] == 2
+        assert cut["charge"] == pytest.approx(readings[99].charge * 1e6)
+        assert saved["segmentMean"] == pytest.approx(np.mean([q.current for q in readings[100:]]) * 1e6)
     opts = dict(o, area="2", shift="0.6", r="10", currentSign="cathodic")
     labels, _, _ = prepare(items, opts)
     assert not opts["area"] and not opts["shift"] and not opts["r"] and opts["currentSign"] == "record"

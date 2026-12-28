@@ -98,7 +98,14 @@ def bench_info(api, cmd, p):
         ports=candidates(),
         intervals=sorted(FILTER),
         target="本机 USB",
-        internal=dict(levels=dummy.LEVELS, widths=dummy.SPANS, rates=dummy.RATES, sweeps=dummy.SWEEPS),
+        internal=dict(
+            levels=dummy.LEVELS,
+            widths=dummy.SPANS,
+            rates=dummy.RATES,
+            sweeps=dummy.SWEEPS,
+            steps=dummy.STEP_MV,
+            holds=dummy.HOLD_MS,
+        ),
         remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
     )
 

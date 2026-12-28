@@ -51,7 +51,11 @@ function showResistorStats(s) {
   text('resistorPlan', s.traces > 1 ? s.traces + ' 组检查' : s.method + '　' + plan)
   const value = $('resistorStats')
   value.title = ''
-  if (s.resistance != null) {
+  if (s.levels) {
+    text('resistorPlan', s.method + '　' + [0, ...s.levels].join(' → ') + ' mV · ' + s.hold + ' ms/段')
+    value.textContent = '第 ' + s.phase + ' 段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
+    value.title = '分段均值包括当前段已经收到的全部原始点。累计电量从第一段起点算起。'
+  } else if (s.resistance != null) {
     value.textContent = '拟合电阻 ' + s.resistance.toFixed(1) + ' Ω　截距 ' + s.intercept.toFixed(3) + ' µA'
     value.title = '按当前可见的 ' + s.n + ' 个原始点拟合 I = G × E + b，电阻取 1/G。含仪器响应与扫描滞后，仅用于检查。'
   } else if (s.mean != null) {

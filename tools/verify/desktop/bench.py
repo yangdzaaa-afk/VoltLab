@@ -31,8 +31,8 @@ def exercise(api, port, stop, with_spot, internal=None):
         if evaluate("$('benchIsolated').checked"):
             raise ValueError("单次读数后没有清除确认状态")
     if internal:
-        if with_spot or internal not in ("CV", "i-t"):
-            raise ValueError("此验收只适用于 CV 或 i-t")
+        if with_spot or internal not in ("CV", "i-t", "CA", "CC"):
+            raise ValueError("此验收只适用于 CV、i-t、CA 或 CC")
         click("#benchIsolated")
         evaluate(f"""
             $('benchMethod').value='{internal}'
@@ -42,7 +42,16 @@ def exercise(api, port, stop, with_spot, internal=None):
         until(
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
-    if internal == "CV":
+    if internal in ("CA", "CC"):
+        evaluate("""
+            $('benchSegments').value='2'
+            $('benchHold').value='2000'
+            $('benchAmplitude').value='15'
+            $('benchPolarity').value='down'
+            $('benchPolarity').onchange()
+            true
+        """)
+    elif internal == "CV":
         evaluate("""
             $('benchWidth').value='20'
             $('benchRate').value='10'
@@ -57,7 +66,7 @@ def exercise(api, port, stop, with_spot, internal=None):
             $('benchInterval').onchange()
             true
         """)
-    count = 60 if internal == "CV" else 120
+    count = 200 if internal in ("CA", "CC") else 60 if internal == "CV" else 120
     title = "内置电阻" if internal else "空载"
     click("#benchIsolated")
     until(
@@ -82,7 +91,7 @@ def exercise(api, port, stop, with_spot, internal=None):
             "files.at(-1)[5] === 'internal' && $('shift').textContent.includes('内置电阻')",
             "检查数据标记",
         )
-        metric = "拟合电阻" if internal == "CV" else "平均电流"
+        metric = "段均值" if internal in ("CA", "CC") else "拟合电阻" if internal == "CV" else "平均电流"
         until(
             f"$('resistorStats').textContent.includes('{metric}') && axes.bench?.n===files.at(-1)[2]",
             "复核实时统计",
@@ -119,7 +128,9 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--isolated", required=True, action="store_true")
     parser.add_argument("--stop", action="store_true", help="Stop after the first live bookmark.")
-    parser.add_argument("--internal", choices=("CV", "i-t"), help="Test only the built-in resistor.")
+    parser.add_argument(
+        "--internal", choices=("CV", "i-t", "CA", "CC"), help="Test only the built-in resistor."
+    )
     parser.add_argument("--spot", action="store_true", help="First take a separate input reading.")
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()

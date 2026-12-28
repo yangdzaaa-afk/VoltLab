@@ -13,6 +13,8 @@ async function instrumentDialog() {
   const types = {
     OCPT: '开路电位',
     'i-t': '计时电流',
+    CA: '计时电流 · 阶跃',
+    CC: '计时电量',
     CV: '循环伏安',
     LSV: '线性扫描伏安',
     SCV: '阶梯伏安',
@@ -35,7 +37,7 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const methods = ['OCPT', 'i-t', ...info.internal.sweeps]
+  const methods = ['OCPT', 'i-t', ...Object.keys(info.internal.steps), ...info.internal.sweeps]
   const choose = identify(select(methods.map((m) => [m, m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
@@ -47,6 +49,11 @@ async function instrumentDialog() {
   const numbers = (values, unit) => select(values.map((v) => [String(v), v + ' ' + unit]))
   const level = identify(numbers(info.internal.levels, 'mV'), 'Level')
   level.value = '0'
+  const amplitude = identify(select([]), 'Amplitude')
+  const hold = identify(numbers(info.internal.holds, 'ms'), 'Hold')
+  hold.value = '1000'
+  const segments = identify(select([['2', '双阶跃'], ['1', '单阶跃']]), 'Segments')
+  const polarity = identify(select([['up', '先正向'], ['down', '先负向']]), 'Polarity')
   const width = identify(select(info.internal.widths.map((v) => [String(v), '±' + v + ' mV'])), 'Width')
   const rate = identify(numbers(info.internal.rates, 'mV/s'), 'Rate')
   rate.value = '20'
@@ -73,9 +80,17 @@ async function instrumentDialog() {
     ? 'RHE 总偏移 ' + $('offset').value + ' V'
     : [$('kind').selectedOptions[0]?.textContent, 'pH ' + $('ph').value, $('temp').value + ' °C'].join(' · ')
   let busy = false
+  const isStep = () => Object.hasOwn(info.internal.steps, choose.value)
   const isScan = () => info.internal.sweeps.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (isStep()) {
+      return {
+        internal: { method, width: +amplitude.value, hold_ms: +hold.value, segments: +segments.value, up: polarity.value === 'up' },
+        points: 100 * +segments.value,
+        interval: +hold.value / 100000,
+      }
+    }
     if (isScan()) {
       const span = +width.value
       const staircase = method === 'SCV'
@@ -95,7 +110,7 @@ async function instrumentDialog() {
     const p = plan()
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
-    const valid = isScan() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = isScan() || isStep() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
@@ -104,7 +119,11 @@ async function instrumentDialog() {
       : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。'
     summary.classList.toggle('invalid', !valid)
     let path = ''
-    if (isScan()) {
+    if (isStep()) {
+      const v = p.internal.width * (p.internal.up ? 1 : -1)
+      const sequence = [0, v, method === 'CC' ? 0 : -v].slice(0, 1 + p.internal.segments)
+      path = sequence.join(' → ') + ' mV，每段 100 点，间隔 ' + (p.interval * 1000) + ' ms。'
+    } else if (isScan()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
         (method === 'SCV' ? '4' : '1') + ' mV / 点。'
@@ -118,7 +137,7 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, detect]) control.disabled = busy
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
     port.disabled = busy || port.options.length < 2
@@ -132,7 +151,13 @@ async function instrumentDialog() {
   function layout() {
     const method = choose.value
     const rows = [field('检查方法', choose)]
-    if (isScan()) {
+    if (isStep()) {
+      const last = +amplitude.value
+      const options = info.internal.steps[method]
+      amplitude.replaceChildren(...options.map((v) => new Option(v + ' mV', String(v))))
+      if (options.includes(last)) amplitude.value = String(last)
+      rows.push(field('阶跃方式', segments), field('幅度', amplitude), field('每段时长', hold), field('第一段', polarity))
+    } else if (isScan()) {
       if (method === 'SCV') rate.value = '20'
       rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
     } else {
@@ -189,6 +214,7 @@ async function instrumentDialog() {
     }
   }
   port.onchange = level.onchange = width.onchange = rate.onchange = direction.onchange = reset
+  amplitude.onchange = hold.onchange = segments.onchange = polarity.onchange = reset
   duration.oninput = dt.onchange = reset
   isolated.onchange = validate
   choose.onchange = layout

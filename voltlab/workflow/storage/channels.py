@@ -148,7 +148,7 @@ def read_channels(
             and len(rows) == 1
             and (
                 (k == "V" and name.technique == "OCPT")
-                or (k in ("E", "t") and (name.metadata or {}).get("内置电阻") is True)
+                or (k in ("E", "t", "C") and (name.metadata or {}).get("内置电阻") is True)
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )

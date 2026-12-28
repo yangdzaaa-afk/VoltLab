@@ -39,6 +39,21 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
+    levels = meta.get("阶跃序列 / mV")
+    if name.technique in ("CA", "CC") and levels and meta.get("每段点数") == 100:
+        phase = (len(x) - 1) // 100
+        if phase < len(levels):
+            values = y if kind == "t" else name.source.get("电流 / A")
+            q = y if kind == "C" else name.source.get("接收累积电量 / C")
+            if values is not None and q is not None and len(values) >= len(x) and len(q) >= len(x):
+                result.update(
+                    levels=levels,
+                    phase=phase + 1,
+                    hold=meta.get("脉宽 / ms"),
+                    segmentMean=float(np.mean(values[phase * 100 : len(x)]) * 1e6),
+                    charge=float(q[len(x) - 1] * 1e6),
+                )
+        return result
     if kind == "t":
         result.update(mean=float(np.mean(y) * 1e6))
         if len(y) > 1:

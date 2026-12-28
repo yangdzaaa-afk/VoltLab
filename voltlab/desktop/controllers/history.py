@@ -69,7 +69,7 @@ def restore(api, cmd, p):
         meta = name.metadata or {}
         cols = [
             ["设定电位 / V" if kind == "E" else "采样时间 / s", float(x[0])],
-            ["空载输入 / V" if kind == "V" else "电流 / A", float(y[0])],
+            [{"V": "空载输入 / V", "C": "电量 / C"}.get(kind, "电流 / A"), float(y[0])],
         ]
         cols.extend([key, float(values[0])] for key, values in name.source.items())
         return dict(

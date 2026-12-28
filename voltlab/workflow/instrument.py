@@ -42,9 +42,9 @@ class InstrumentStream(Stream):
             interval, points = self.check.interval, self.check.count
         timing = self.check.timing if self.check else ocpt_run.plan(interval, points)
         self.method = self.check.method if self.check else "OCPT"
-        self.kind = "V" if not self.check else "t" if self.method == "i-t" else "E"
+        self.kind = {"OCPT": "V", "CA": "t", "i-t": "t", "CC": "C"}.get(self.method, "E")
         self.axis = None
-        self.charge = 0.0
+        self.decode = None
         self.overflows = 0
         self.port = port
         self.interval = interval
@@ -55,7 +55,7 @@ class InstrumentStream(Stream):
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
-        self.matrix = np.empty((points, 7), dtype=float)
+        self.matrix = np.empty((points, 9), dtype=float)
         self.count = 0
         self.raw_key = f"原码字节 1–{timing.mode} / LE"
         self.info = {
@@ -85,6 +85,16 @@ class InstrumentStream(Stream):
                     "起始电位 / mV": self.check.mv,
                 }
             )
+            if self.method in dummy.STEPS:
+                self.levels = dummy.step_levels(self.check)
+                self.info.update(
+                    {
+                        "阶跃序列 / mV": list(self.levels),
+                        "脉宽 / ms": self.check.hold_ms,
+                        "每段点数": 100,
+                        "设定值说明": "按采集计划标注，并非独立测得的端子电压",
+                    }
+                )
             if self.kind == "E":
                 self.info.update(
                     {
@@ -116,7 +126,11 @@ class InstrumentStream(Stream):
         if self.check:
             name.metadata["溢出点数"] = self.overflows
             name.source["溢出标志"] = a[6]
-            if self.method in ("CV", "LSV", "i-t"):
+            if self.method in dummy.STEPS:
+                name.source["名义阶跃电位 / V"] = a[7]
+                if self.method == "CC":
+                    name.source["电流 / A"] = a[8]
+            if self.method in ("CV", "LSV", "i-t", "CA"):
                 name.source["接收累积电量 / C"] = a[5]
         return [(name, (self.kind, a[0], a[1], None))]
 
@@ -134,6 +148,7 @@ class InstrumentStream(Stream):
                 raise ValueError("通道与内置电阻测试条件不符")
             self.axis = dummy.coordinates(self.check, spec)
         self.spec = spec
+        self.decode = dummy.Decoder(spec)
         self.info.update(
             {
                 "固件": self.trace["firmware"]["version"],
@@ -164,8 +179,7 @@ class InstrumentStream(Stream):
             or (i and elapsed < self.matrix[i - 1, 3])
         ):
             raise ValueError("采样点号或接收时间异常")
-        p = self.spec.sample(raw, i, self.charge)
-        self.charge = p.charge or 0.0
+        p = self.decode(raw, i)
         self.overflows += bool(p.overflow)
         self.matrix[i] = (
             next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval),
@@ -173,8 +187,10 @@ class InstrumentStream(Stream):
             int.from_bytes(raw, "little"),
             elapsed,
             p.volts,
-            self.charge,
+            p.charge or 0.0,
             int(bool(p.overflow)),
+            self.levels[i // 100] / 1000 if self.method in dummy.STEPS else 0.0,
+            p.current or 0.0,
         )
         self.count += 1
         self._save("采集中")
