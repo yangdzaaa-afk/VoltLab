@@ -28,6 +28,7 @@ async function instrumentDialog() {
     TPA: '三脉冲电流',
     ACV: '交流伏安',
     SHACV: '二次谐波交流伏安',
+    IMP: '交流阻抗 · 扫频',
     IMPE: '定频阻抗 · 电位扫描',
     IMPT: '定频阻抗 · 时间跟踪',
   }
@@ -71,6 +72,12 @@ async function instrumentDialog() {
   const direction = identify(select([['up', '先正扫'], ['down', '先负扫']]), 'Direction')
   const pulseWidth = identify(select(info.internal.pulseWidths.map((v) => [String(v), '±' + v + ' mV'])), 'PulseWidth')
   const period = identify(select([]), 'Period')
+  const band = identify(select(info.internal.bands.map((v, index) => [
+    String(index), v.high / 1000 + ' → ' + v.low / 1000 + ' kHz · ' + v.density + ' 点/十倍频',
+  ])), 'Band')
+  const plot = identify(select([
+    ['raw', 'Nyquist · 复平面'], ['bode', 'Bode · 幅值'], ['phase', 'Bode · 相位'], ['negative', 'Bode · 负相位'],
+  ]), 'Plot')
   const probeFrequency = identify(select(info.internal.probeFrequencies.map((v) => [String(v), (v / 1000) + ' kHz'])), 'ProbeFrequency')
   const probeStep = identify(numbers(info.internal.probeSteps, 'mV'), 'ProbeStep')
   const probeCount = identify(numbers(info.internal.probeCounts, '点'), 'ProbeCount')
@@ -111,6 +118,10 @@ async function instrumentDialog() {
   const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (method === 'IMP') {
+      const { low, high, density, points } = info.internal.bands[+band.value]
+      return { internal: { method, low, high, density }, points, interval: 1, plotMode: plot.value }
+    }
     if (isSpectral()) {
       const timed = method === 'IMPT'
       const extra = timed ? { windows: +probeCount.value } : { step_mv: +probeStep.value, up: direction.value === 'up' }
@@ -169,11 +180,12 @@ async function instrumentDialog() {
     const p = plan()
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
-    const valid = isSpectral() || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const impedance = choose.value === 'IMP' || isSpectral()
+    const valid = impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
-    summary.textContent = isSpectral()
+    summary.textContent = impedance
       ? load + '　·　' + p.points + ' 点　·　约 2 秒 / 点'
       : valid
         ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + ' 点'
@@ -188,6 +200,8 @@ async function instrumentDialog() {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
         (method === 'SCV' ? '4' : '1') + ' mV / 点。'
+    } else if (method === 'IMP') {
+      path = '直流 0 mV，正弦 5 mV。从高频扫到低频，图中显示实际频率。保存每一点的双路原始波形。'
     } else if (isSpectral()) {
       const dc = method === 'IMPT' ? '0 mV' : p.internal.up ? '−10 → 10 mV' : '10 → −10 mV'
       path = dc + '，叠加 5 mV 正弦波。同步保存阻抗、相位、实收时间和原始波形。'
@@ -214,7 +228,7 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, plot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
     port.disabled = busy || port.options.length < 2
@@ -237,6 +251,8 @@ async function instrumentDialog() {
     } else if (isScan()) {
       if (method === 'SCV') rate.value = '20'
       rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
+    } else if (method === 'IMP') {
+      rows.push(field('频段与密度', band), field('实时图', plot))
     } else if (isSpectral()) {
       rows.push(field('正弦频率', probeFrequency))
       if (method === 'IMPE') rows.push(field('电位步长', probeStep), field('扫描方向', direction))
@@ -313,6 +329,7 @@ async function instrumentDialog() {
   port.onchange = level.onchange = width.onchange = rate.onchange = direction.onchange = reset
   amplitude.onchange = hold.onchange = segments.onchange = polarity.onchange = reset
   phase.onchange = phaseWidth.onchange = cycles.onchange = reset
+  band.onchange = plot.onchange = reset
   probeFrequency.onchange = probeStep.onchange = probeCount.onchange = reset
   frequency.onchange = period.onchange = channel.onchange = pulseWidth.onchange = reset
   duration.oninput = dt.onchange = reset

@@ -107,3 +107,36 @@ class SpectralComponents(Components):
         for name, _ in items:
             name.frames = frames
         return items
+
+
+class SweepComponents:
+    """IMP uses signed imaginary impedance in the receiver, −Im on Nyquist axes."""
+
+    kind = "Z"
+    size = spectral.WINDOW_SIZE
+
+    def __init__(self, plan, arrival):
+        self.tones = plan.tones
+        self.names = [arrival, "两路 ADC 满标度 / V", *SPECTRAL_FIELDS[1:]]
+        self.values = np.empty((plan.count, 3 + len(self.names)), dtype=float)
+        self.frames = []
+
+    def append(self, index, x, point, raw, elapsed):
+        packet, _ = point
+        re, im = packet.values
+        f, *rest = packet.auxiliary
+        tone = self.tones[index]
+        if f != tone.frequency:
+            raise ValueError("频率顺序不符")
+        self.values[index] = (re, -im, f, elapsed, 2.5 if tone.high else 10.0, *rest)
+        self.frames.append(bytes(raw))
+
+    def items(self, title, count, meta):
+        view = self.values[:count].T.view()
+        view.flags.writeable = False
+        name = TraceName(title)
+        name.technique = "IMP"
+        name.metadata = dict(meta)
+        name.frames = tuple(self.frames[:count])
+        name.source = dict(zip(self.names, view[3:], strict=True))
+        return [(name, ("Z", view[0], view[1], view[2]))]

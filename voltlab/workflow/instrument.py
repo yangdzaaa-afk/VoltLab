@@ -8,12 +8,35 @@ import numpy as np
 from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
-from voltlab.workflow.components import Components, SpectralComponents
+from voltlab.workflow.components import Components, SpectralComponents, SweepComponents
 from voltlab.workflow.sessions import Recorder, describe_items
 from voltlab.workflow.storage import waveforms
 from voltlab.workflow.streaming import Stream
 
 ARRIVAL = "主机收到时间 / s"
+
+
+def _adc_metadata(spec):
+    if isinstance(spec, dummy.frequency.Input):
+        result = {"标定说明": "启动检查使用 10 V 档。阻抗窗按每点满标度选择两路对应标定。"}
+        for label, pair in zip(
+            ("第一通道 10 V", "第二通道 10 V", "第一通道 2.5 V", "第二通道 2.5 V"),
+            spec.coefficients(),
+            strict=True,
+        ):
+            result[label + " 档零点 / V"] = pair["zero"]
+            result[label + " 档增益"] = pair["gain"]
+        return result
+    result = {"ADC 满标度 / V": spec.full_scale, "ADC 零点 / V": spec.adc_zero, "ADC 增益": spec.adc_gain}
+    if isinstance(spec, dummy.spectral.Input):
+        result.update(
+            {
+                "第二通道满标度 / V": spec.second_scale,
+                "第二通道零点 / V": spec.second_zero,
+                "第二通道增益": spec.second_gain,
+            }
+        )
+    return result
 
 
 class InstrumentStream(Stream):
@@ -43,7 +66,7 @@ class InstrumentStream(Stream):
         self.check = dummy.resolve(self.internal, interval, points) if self.internal is not None else None
         if self.check:
             interval, points = self.check.interval, self.check.count
-        self.spectral = isinstance(self.check, dummy.spectral.Check)
+        self.spectral = isinstance(self.check, dummy.IMPEDANCE_CHECKS)
         timing = (
             self.check
             if self.spectral
@@ -66,7 +89,9 @@ class InstrumentStream(Stream):
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
         self.compound = Components(self.check, ARRIVAL) if self.check and self.check.pulse else None
-        if self.spectral:
+        if self.method == "IMP":
+            self.compound = SweepComponents(self.check, ARRIVAL)
+        elif self.spectral:
             self.compound = SpectralComponents(self.check, ARRIVAL)
         if self.compound:
             self.kind = self.compound.kind
@@ -116,15 +141,27 @@ class InstrumentStream(Stream):
                 self.info.pop("采样间隔 / s")
                 self.info.update(
                     {
-                        "频率 / Hz": p.frequency,
                         "交流幅值 / mV": 5,
                         "每路窗长": dummy.spectral.N,
                         waveforms.FIELD: self.compound.size,
                         "每点读取次数": 2 * dummy.spectral.N,
-                        "电压放大倍数": dummy.spectral.VOLTAGE_GAIN,
                         "坐标来源": "电位为计划值，时间为 USB 实际收到完整采样窗的时间。",
                     }
                 )
+                if p.method == "IMP":
+                    self.info.update(
+                        {
+                            "频率下限 / Hz": p.low,
+                            "频率上限 / Hz": p.high,
+                            "每十倍频程点数": p.density,
+                            "正负号": "存储 Z′ 和 −Z″，相位按 Z′ + jZ″ 计算。",
+                            "坐标来源": "频率按合成器设置字换算，另存每点实收时间。",
+                        }
+                    )
+                else:
+                    self.info.update(
+                        {"频率 / Hz": p.frequency, "电压放大倍数": dummy.spectral.VOLTAGE_GAIN}
+                    )
                 if p.method == "IMPE":
                     self.info.update(
                         {
@@ -237,18 +274,9 @@ class InstrumentStream(Stream):
         ):
             raise ValueError("仪器采样设置与已选计划不符")
         if self.spectral:
-            if not isinstance(spec, dummy.spectral.Input) or spec != self.check.channel(
-                dict(zero=spec.adc_zero, gain=spec.adc_gain),
-                dict(zero=spec.second_zero, gain=spec.second_gain),
-            ):
+            codec = dummy.frequency.Input if self.method == "IMP" else dummy.spectral.Input
+            if not isinstance(spec, codec) or spec != self.check.channel(*spec.coefficients()):
                 raise ValueError("双通道设置与阻抗测试条件不符")
-            self.info.update(
-                {
-                    "第二通道满标度 / V": spec.second_scale,
-                    "第二通道零点 / V": spec.second_zero,
-                    "第二通道增益": spec.second_gain,
-                }
-            )
             if self.method == "IMPE":
                 self.axis = self.check.positions()
         elif self.check:
@@ -259,6 +287,8 @@ class InstrumentStream(Stream):
         if self.trace.get("dac"):
             self.info["设备参考系数"] = self.trace["dac"]["ratio"]
             self.info["直流电位字"] = self.trace["dac"]["dc"]
+            if "clocks" in self.trace["dac"]:
+                self.info["合成器字与采样时钟"] = self.trace["dac"]["clocks"]
         if not self.spectral:
             self.decode = dummy.Decoder(spec)
         self.info.update(
@@ -266,13 +296,11 @@ class InstrumentStream(Stream):
                 "固件": self.trace["firmware"]["version"],
                 "采样模式": spec.mode,
                 "ADC 电压列版本": 1,
-                "ADC 满标度 / V": spec.full_scale,
-                "ADC 零点 / V": spec.adc_zero,
-                "ADC 增益": spec.adc_gain,
                 "累积除数": spec.divider,
                 "每点字节数": spec.size,
             }
         )
+        self.info.update(_adc_metadata(spec))
         if getattr(spec, "divisors", ()):
             self.info.pop("累积除数")
         self.recorder = Recorder(

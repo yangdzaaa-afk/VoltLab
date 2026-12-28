@@ -292,8 +292,14 @@ def chart(
             ) or bool(getattr(rows, "fit", None))
         for i, ((name, x, y, f), color) in enumerate(zip(rows, colors)):
             label = traces[i]["label"]
+            bode = labels[0] == "Frequency (Hz)" and labels[1] in (
+                "|Z| (Ω)",
+                "Phase (°)",
+                "−Phase angle (°)",
+            )
             marker = cfg.get("points") == "on" or (
-                cfg.get("points") != "off" and (f is not None or name == "ΔI/2")
+                cfg.get("points") != "off"
+                and (f is not None or name == "ΔI/2" or (bode and len(x) <= 150))
             )
             if hasattr(rows, "baseline"):
                 layers.baseline(ax, rows, i, x, y, name)

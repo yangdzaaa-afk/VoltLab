@@ -32,16 +32,19 @@ function renderChecks(checks = []) {
   const hit = checks.some((x) => x.includes('首次达限'))
   const overflow = checks.some((x) => x.includes('量程溢出'))
   const stopped = checks.some((x) => x.includes('接收中断'))
+  const weak = checks.some((x) => x.includes('建议复测这一频点'))
   const heading = overflow
     ? '量程溢出'
     : stopped
       ? '接收中断'
       : hit
         ? '首次达限'
-        : mismatch
-          ? '条件有差异'
-          : '数据与条件'
-  box.classList.toggle('attention', mismatch || hit || overflow || stopped)
+        : weak
+          ? '信号偏弱，建议复测'
+          : mismatch
+            ? '条件有差异'
+            : '数据与条件'
+  box.classList.toggle('attention', mismatch || hit || overflow || stopped || weak)
   box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
@@ -55,6 +58,10 @@ function showResistorStats(s) {
     text('resistorPlan', s.method + '　' + s.traces + ' 个通道')
     value.textContent = s.channels.join(' · ')
     value.title = '来自同一次检查，按相同的点号对齐。'
+  } else if (s.real != null && s.impedance != null) {
+    text('resistorPlan', 'IMP　' + +(s.frequency / 1000).toFixed(3) + ' kHz')
+    value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'
+    value.title = '最新点实部 ' + s.real.toFixed(3) + ' Ω，虚部 ' + s.imaginary.toFixed(3) + ' Ω。'
   } else if (s.impedance != null) {
     text('resistorPlan', s.method + '　' + s.frequency / 1000 + ' kHz · ' + s.label)
     value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'

@@ -152,7 +152,10 @@ def read_channels(
             and (len(rows) == 1 or len(rows) == len(group_labels(name.technique, k)))
             and (
                 (k == "V" and name.technique == "OCPT")
-                or (k in ("E", "t", "C", "ZE", "ZT") and (name.metadata or {}).get("内置电阻") is True)
+                or (
+                    k in ("E", "t", "C", "ZE", "ZT", "Z")
+                    and (name.metadata or {}).get("内置电阻") is True
+                )
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )

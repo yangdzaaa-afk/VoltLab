@@ -4,7 +4,7 @@
 
 Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
 
-> **独立 USB 检查已覆盖开路和内置电阻。** 已在 CHI660E 固件 22.02 验证单次读数、连续 OCPT、内置电阻上的 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMPE、IMPT 低幅检查、提前停止和串口退出。可通过[实验电脑](docs/guide.md#实验电脑连接)收点，在主电脑显示、分析和落盘。请保持真实电解池断开。外接负载上的准确度、端子断电和故障联锁还需现场验收。31 种方法均可离线预览。
+> **独立 USB 检查已覆盖开路和内置电阻。** 已在 CHI660E 固件 22.02 验证单次读数、连续 OCPT、内置电阻上的 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMP、IMPE、IMPT 低幅检查、提前停止和串口退出。可通过[实验电脑](docs/guide.md#实验电脑连接)收点，在主电脑显示、分析和落盘。请保持真实电解池断开。外接负载上的准确度、端子断电和故障联锁还需现场验收。31 种方法均可离线预览。
 
 ![同一项目的三条模拟 CV 与一组阻抗，按 RHE 标度显示峰位、基线和电流密度](docs/assets/autopeak.png)
 

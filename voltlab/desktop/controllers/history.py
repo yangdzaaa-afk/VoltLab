@@ -68,12 +68,14 @@ def restore(api, cmd, p):
     if any(len(item[1][1]) == 1 for item in items):
         if not all(len(item[1][1]) == 1 for item in items):
             raise ValueError("USB 各通道记录长度不一致")
-        name, (kind, x, y, _) = items[0]
+        name, (kind, x, y, frequency) = items[0]
         meta = name.metadata or {}
         cols = [
             ["设定电位 / V" if kind in ("E", "ZE") else "采样时间 / s", float(x[0])],
             [{"V": "空载输入 / V", "C": "电量 / C"}.get(kind, "电流 / A"), float(y[0])],
         ]
+        if kind == "Z" and frequency is not None:
+            cols = [["频率 / Hz", float(frequency[0])], ["Z′ / Ω", float(x[0])], ["−Z″ / Ω", float(y[0])]]
         if len(items) > 1:
             cols = cols[:1]
             unit = " / Ω" if kind in ("ZE", "ZT") else " / A"

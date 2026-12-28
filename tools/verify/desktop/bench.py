@@ -18,11 +18,13 @@ PULSES = ("DPV", "NPV", "SWV", "DNPV")
 TIMED = ("DPA", "DDPA", "TPA")
 ALTERNATING = ("ACV", "SHACV")
 SPECTRAL = ("IMPE", "IMPT")
-METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED, *ALTERNATING, *SPECTRAL)
+METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED, *ALTERNATING, *SPECTRAL, "IMP")
 
 
 def exercise(api, port, stop, with_spot, internal=None):
-    evaluate, until, click = controls(api._window, timeout=35 if internal in SPECTRAL else 15)
+    evaluate, until, click = controls(
+        api._window, timeout=65 if internal == "IMP" else 35 if internal in SPECTRAL else 15
+    )
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
     evaluate("method('cv'); true" if internal else "method('ocp'); true")
@@ -49,7 +51,14 @@ def exercise(api, port, stop, with_spot, internal=None):
         until(
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
-    if internal in SPECTRAL:
+    if internal == "IMP":
+        evaluate("""
+            $('benchBand').value='6'
+            $('benchPlot').value='bode'
+            $('benchBand').onchange()
+            true
+        """)
+    elif internal in SPECTRAL:
         evaluate("""
             $('benchProbeFrequency').value='3000'
             if ($('benchProbeStep')) $('benchProbeStep').value='2'
@@ -112,7 +121,9 @@ def exercise(api, port, stop, with_spot, internal=None):
             true
         """)
     count = (
-        11
+        19
+        if internal == "IMP"
+        else 11
         if internal == "IMPE"
         else 10
         if internal == "IMPT"
@@ -174,7 +185,7 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
         metric = (
             "阻抗"
-            if internal in SPECTRAL
+            if internal in (*SPECTRAL, "IMP")
             else "最新"
             if internal in (*PULSES, *TIMED, *ALTERNATING)
             else "段均值"
@@ -203,7 +214,14 @@ def exercise(api, port, stop, with_spot, internal=None):
     (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
     saved, opts, _ = sessions.load(run.path, mark["seq"], cut=True)
     history = saved[0][1][1]
-    if internal in SPECTRAL and (
+    if internal == "IMP" and (
+        settings["mode"] != "bode"
+        or opts["mode"] != "bode"
+        or not name.source
+        or len(name.source["幅值 / Ω"]) != len(times)
+    ):
+        raise ValueError("未恢复扫频图或频点")
+    if internal in (*SPECTRAL, "IMP") and (
         len(name.frames) != len(times) or any(n.frames != name.frames[: len(history)] for n, _ in saved)
     ):
         raise ValueError("原始波形和标记点数不一致")

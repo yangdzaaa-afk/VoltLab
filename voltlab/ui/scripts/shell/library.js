@@ -266,7 +266,7 @@ function mode(v, allowed = null) {
     document.querySelectorAll('.' + k).forEach((n) => (n.hidden = k !== v))
   $('modes').replaceChildren()
   for (const [k, t] of Object.entries({
-    raw: '曲线 / 极值',
+    raw: activeKind === 'Z' ? 'Nyquist' : '曲线 / 极值',
     autopeak: '自动寻峰',
     manual: '手动画线',
     window: files[checked()[0]]?.[1] === 'E' ? '两点基线' : '区间统计',

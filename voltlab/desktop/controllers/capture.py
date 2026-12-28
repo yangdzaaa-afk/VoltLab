@@ -115,6 +115,10 @@ def bench_info(api, cmd, p):
             alternating=list(dummy.alternating.WAVE_COUNTS),
             frequencies=list(dummy.alternating.AVERAGES),
             spectral=dummy.spectral.METHODS,
+            bands=[
+                dict(low=s.low, high=s.high, density=s.density, points=s.count)
+                for s in (dummy.frequency.Sweep(*band) for band in dummy.frequency.BANDS)
+            ],
             probeFrequencies=list(dummy.spectral.CLOCKS),
             probeSteps=dummy.spectral.STEPS,
             probeCounts=dummy.spectral.REPEATS,
@@ -216,7 +220,11 @@ def bench(api, cmd, p):
     if internal is not None:
         settings = profile(dict(options, area="", basis="raw", currentSign="record"), has_potential=False)
         settings.pop("ref", None)
-        settings.update(mode="raw", paper=preferences(options.get("paper", {})), shift="")
+        mode = p.get("plotMode", "raw")
+        allowed = ("raw", "bode", "phase", "negative") if internal["method"] == "IMP" else ("raw",)
+        if mode not in allowed:
+            raise ValueError("请核对所选方法的实时图")
+        settings.update(mode=mode, paper=preferences(options.get("paper", {})), shift="")
     else:
         settings = profile(dict(options, basis="raw", currentSign="record"))
         settings.update(

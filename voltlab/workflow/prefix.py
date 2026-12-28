@@ -49,5 +49,27 @@ def quality_notes(name):
         if count:
             first = int(np.argmax(flags != 0)) + 1
             yield f"{name} · 量程溢出 {count} 点，首个在第 {first} 点。保留原值，峰高、积分和拟合可能受影响。"
+    source = getattr(name, "source", None) or {}
+    spans = source.get("两路 ADC 满标度 / V")
+    if info.get("内置电阻") is True and getattr(name, "technique", None) == "IMP":
+        if spans is not None and len(spans) > 1:
+            for i in np.flatnonzero(np.diff(spans))[:3]:
+                yield (
+                    f"{name} · 第 {i + 2} 点起两路满标度由 {spans[i]:g} V 切至 {spans[i + 1]:g} V。"
+                    "注意量程切换处可能出现的相位差。"
+                )
+            peaks = source.get("最大电压通道电压 / V")
+            gains = source.get("电压放大倍数")
+            if peaks is not None and gains is not None:
+                # Compare only like-for-like ADC spans and gains in the visible data.
+                # This display hint does not alter the record or reject points.
+                peaks, gains, spans = map(np.asarray, (peaks, gains, spans))
+                for i, peak in enumerate(peaks):
+                    maximum = np.max(peaks[(spans == spans[i]) & (gains == gains[i])])
+                    if 0 <= peak < maximum * 0.2:
+                        yield (
+                            f"{name} · 第 {i + 1} 点电压通道峰值 {peak * 1000:.2f} mV，"
+                            f"仅为同档最高值的 {peak / maximum:.0%}。保留原值，建议复测这一频点。"
+                        )
     if info.get("恢复提示"):
         yield f"{name} · 接收中断 · {info['恢复提示']}。仅分析已保存的完整点。"

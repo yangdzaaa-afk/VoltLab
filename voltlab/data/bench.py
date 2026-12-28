@@ -55,7 +55,7 @@ def statistics(items):
         if names:
             return dict(traces=len(items), method=items[0][0].technique, channels=names)
         return {"traces": len(items)}
-    name, (kind, x, y, _) = items[0]
+    name, (kind, x, y, frequencies) = items[0]
     meta = name.metadata
     result = dict(
         traces=1,
@@ -69,6 +69,18 @@ def statistics(items):
         target=meta.get("连接位置"),
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
+        return result
+    if kind == "Z" and name.technique == "IMP":
+        mag = name.source.get("幅值 / Ω")
+        phase = name.source.get("相位 / °")
+        if mag is not None and phase is not None and frequencies is not None:
+            result.update(
+                frequency=float(frequencies[-1]),
+                impedance=float(mag[len(x) - 1]),
+                angle=float(phase[len(x) - 1]),
+                real=float(x[-1]),
+                imaginary=float(-y[-1]),
+            )
         return result
     if kind in ("ZT", "ZE") and name.technique in ("IMPE", "IMPT"):
         mag = name.source.get("幅值 / Ω")

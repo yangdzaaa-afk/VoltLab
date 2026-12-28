@@ -24,6 +24,7 @@ def catalog(_api, _cmd, _p):
         *dummy.amperometric.MEASURED,
         *dummy.alternating.WAVE_COUNTS,
         *dummy.spectral.METHODS,
+        "IMP",
     )
     return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS, checks]
 
