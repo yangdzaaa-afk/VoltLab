@@ -1,0 +1,6 @@
+-r runtime.txt
+pytest
+pyinstaller
+capstone
+pefile
+unicorn

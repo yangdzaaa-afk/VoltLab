@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voltlab-studio"
+dynamic = ["version", "dependencies"]
+description = "Offline electrochemistry desktop for acquisition planning, analysis and figure export"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[project.gui-scripts]
+voltlab = "voltlab.__main__:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "voltlab.__version__"}
+dependencies = {file = ["requirements/runtime.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["voltlab", "voltlab.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+voltlab = ["ui/index.html", "ui/styles/*.css", "ui/scripts/*.js", "ui/scripts/*/*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,61 +1,42 @@
 # VoltLab Studio
 
-Windows 电化学工作台。将实验编排、按采样点回放、同步测量、分析记录和论文图放在一个工作区里，离线功能无需安装或启动辰华程序。
+[使用指南](docs/guide.md)　·　[开发指南](docs/development.md)　·　[原厂功能核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
 
-**当前为离线开发版。** 可预览 31 种实验方法并处理已有数据。真实 USB 采集、施加电位或电流、量程切换、校准、联锁和停机还没有完成实机验证。回放进度表示文件中已读的点数，不能用于判断仪器输出。
+Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
 
-## 启动
+> **当前为离线版。** 可预览 31 种实验方法，分析文件和模拟数据。真实 USB 采集、输出控制、校准、联锁和停机尚未完成实机验证。回放进度只表示已读数据量。
 
-开发基线为 Windows、Python 3.13、Edge WebView2。在已有 Python 环境中运行以下命令。
+![三条模拟 CV 在 RHE 标度下的自动寻峰、基线和峰电流](docs/assets/autopeak.png)
+
+## 快速开始
+
+Windows 上需安装 Python 和 Edge WebView2。项目主要在 Python 3.13 上验证。在仓库根目录运行以下命令。
 
 ```powershell
-python -m pip install -r requirements.txt
-python -X utf8 app.py
+python -m pip install -r requirements/runtime.txt
+python -X utf8 -m voltlab
 ```
 
-也可以双击 `start.cmd`。启动器优先使用本机已有的 D 盘 Python 3.13，再尝试系统 Python。程序优先采用本机已有的 ElectroDesk 绘图预设，其他电脑使用仓库自带的绘图默认值。个人预设、原厂软件、实验记录和打包成品不随源码上传。
+依赖已就绪时可直接双击 [start.cmd](start.cmd)。在“数据分析”选择“试用三组 CV 示例”，点“自动寻峰”查看不同扫速下的峰位和峰高，再选“特征图”比较峰电流与扫速平方根。使用真实样品前先核对参比电极、pH、温度、电流方向和面积。
 
-## 走一遍实验和分析
+## 项目目录
 
-1. 在顶部选参比电极，填写实验温度、pH 和实际面积。预填值仅供示例。已换算的数据请选择“原数据已是 RHE”，避免重复平移。
-2. 在“实验设计”按 Ctrl+K 搜索方法。先核对波形、时序和参比电位对照，再将条件加入实验序列。可批量设置扫速、导入宏或保存方案。
-3. 在“数据分析”按 Ctrl+O 导入 BIN、TXT 或 CSV。没有样品时，点击“试用三组 CV 示例”。本机如有对应的原厂桌面样例会直接读入，否则独立模拟 20、50、100 mV/s 的三条 CV。
-4. 点“自动寻峰”查看各段结果。需要亲自确定基线时选“手动画线”，沿背景画出一条直线，S 形波分别画波前与平台。“两点基线”把区间端点插值到信号上，口径与手动画线不同。
-5. 点“回放”逐点查看数据。在过程中可更改分析条件、暂停并标记。需要整组处理时，选“配对回放”或“批量分析所选数据”。复核文件与方案的差异，再保存汇总工作簿和多页 PDF。
-6. 图上滚轮缩放，Ctrl 或 Shift 限定横轴或纵轴，Alt 拖动平移，双击恢复全图。可并排比较不同方法，调整图例、颜色、线型、字体与坐标方向。Ctrl+Shift+C 复制图像。图形可导出为 PNG、PDF、SVG，数据和结果可导出为 Excel。
-7. “历史记录”可重新打开分析或标记点。VLT 保存数列、条件、分析参数及绘图设置。历史记录按当前版本重算，请独立保留原始文件。
-
-## 电位、电流和数据完整性
-
-- E(RHE) = E(参比) + Eref(SHE,T) + ln(10) RT × pH / F。温度输入摄氏度，计算用开尔文。Ag/AgCl 和甘汞电极预置在 0–60 °C 按[参比电极表](https://www.metrohm.com/content/dam/metrohm/shared/documents/monographs/81085083EN.pdf#page=55)插值。实测总偏移已含 pH 项，直接加到参比电位。
-- 导入时核对原始电流的正方向。缺少方向记录时，执行 iR 校正前须明确选择。面积用于显示电流密度，原数列和电量仍按物理单位保存。电位、电流及电量轴支持自动单位和 1、2、5 乘十的整数次幂的刻度。
-- 若用过 0.5 的 RHE 转参比输入，请按实验记录核对当时保存的方案。0.8 及更早版本的 iR 计算按氧化电流为正，采用还原为正的数据需要确认方向后重算。
-- 文件监测只读已经落盘的 BIN。“恢复中断的实验”可检查可用的原厂临时文件。原厂是否生成这类文件取决于设置及运行状态。
-- 本地记录保存在 `%LOCALAPPDATA%\VoltLab\Sessions`。每批已提交的原始点可恢复。程序异常退出时，尚未提交的最后一批可能丢失。清空工作区不删除原始文件和历史记录。
-
-## 功能核查
-
-原厂对象是提供的 CHI660E 21.02 编译程序。以下文档分别记录了代码定位、输入输出核对、独立计算和仍待验证的内容。通过隔离计算测试不能推断仪器控制已通过验证。
-
-| 主题 | 核查记录 |
+| 入口 | 内容 |
 |---|---|
-| 程序结构和命令 | [程序与数据流](CHI660E.md) · [实验方法与波形](实验编排核查.md) · [宏导入](宏导入核查.md) |
-| 文件和数据 | [BIN 布局](BIN核查.md) · [临时记录](恢复记录核查.md) · [离线接收数值](接收核查.md) |
-| 曲线与测量 | [自动寻峰](自动寻峰核查.md) · [手动测峰](手动测峰核查.md) · [信号处理](数据处理核查.md) |
-| 定量、模型和拟合 | [标定与标准加入](定量核查.md) · [阻抗](阻抗核查.md) · [腐蚀](腐蚀分析核查.md) · [CV 模拟与拟合](CV模拟核查.md) |
+| [voltlab](voltlab/) | 桌面应用、[用户界面](voltlab/ui/)、[实验编排](voltlab/experiments/)、[离线接收](voltlab/acquisition/) |
+| [voltlab/analysis](voltlab/analysis/) | [测峰与特征图](voltlab/analysis/peaks/)、[阻抗](voltlab/analysis/impedance/)、[定量](voltlab/analysis/quantitation/)、[CV 模拟](voltlab/analysis/simulation/)、腐蚀分析和信号处理 |
+| [voltlab/formats](voltlab/formats/) | 数据读写与恢复，配合[实验记录](voltlab/workflow/)和[绘图导出](voltlab/reporting/) |
+| [tests](tests/) | 按功能分组的回归测试 |
+| [tools](tools/) | Windows 构建、完整检查、原厂文件与算法对照 |
+| [docs](docs/) | 操作说明、项目结构、算法证据与已知限制 |
+| [requirements](requirements/) | 运行和开发依赖 |
 
-33 个原厂 BIN 涵盖 22 种方法。另有 HMV、PSA、TPA、CPCR、STEP、ISTEP、IPAD、ECN、FTACV 共 9 种目前只核对了构造记录。文件布局、拟合算法、采集协议和固件应分别核验。
-
-## 开发与验证
+## 参与开发
 
 ```powershell
-python -m pip install -r requirements-dev.txt
-python -X utf8 -m pytest -q
-python -X utf8 app.py --check-renderers
-Get-ChildItem -Filter *.js | ForEach-Object { node --check $_.FullName }
-python -X utf8 build_studio.py .
+python -m pip install -r requirements/dev.txt
+python -X utf8 -m tools.check
+python -X utf8 -m tools.build_windows --portable
 ```
 
-打包命令在 `outputs` 生成 Windows 可执行文件，发布到本地目录前会运行渲染自检。JavaScript 语法检查需要 Node.js。部分可选对照测试仅在找到相应的本机原厂样例时运行。
-
-`verify_*.py` 和 `inspect_chi.py` 用于开发期核查，按各脚本说明提供对应版本的外部文件。工作台运行时不调用这些脚本。右上角的端口列表只读，单独确认的回显测试会打开串口。本项目尚无经过实机验证的控制流程。
+完整检查需要 Node.js。构建产物通过独立自检后写入 `outputs/`。原厂程序、实验样本、本机私有配置和打包产物均不纳入源码。详见[开发指南](docs/development.md)。

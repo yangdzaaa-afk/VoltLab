@@ -38,3 +38,9 @@ __pycache__/
 /.venv/
 .env
 .env.*
+*.egg-info/
+*.whl
+*.py[cod]
+.coverage
+htmlcov/
+!docs/assets/*.png

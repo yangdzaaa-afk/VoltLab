@@ -1,0 +1,36 @@
+# 本地开发工具
+
+[开发指南](../docs/development.md) · [算法与数据核查记录](../docs/verification/README.md)
+
+在仓库根目录以模块方式调用。常规检查与打包不需要原厂程序，离线计算对照需要自行提供匹配版本的本地文件。
+
+| 操作 | 命令 |
+|---|---|
+| 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
+| 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
+| 原厂结构盘点 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
+| 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |
+
+## 用本地文件核对算法
+
+以下命令使用示例路径，输入目录应含 `chi660e.exe` 和随附样例。输出目录请与原始样本分开。不要使用 Python 的 `-O` 模式，部分工具会以断言核对边界。
+
+```powershell
+$sample = 'D:\Reference\chi660e'
+$exe = Join-Path $sample 'chi660e.exe'
+New-Item -ItemType Directory -Force -Path .\work\checks | Out-Null
+python -X utf8 -m tools.verify.analysis.autopeak $sample .\work\checks\autopeak.csv
+python -X utf8 -m tools.verify.analysis.graphs $sample .\work\checks\graphs.csv
+python -X utf8 -m tools.verify.acquisition.adc $exe .\work\checks\adc.csv
+```
+
+| 类别 | 模块名 | 输入 | 输出 |
+|---|---|---|---|
+| [analysis](verify/analysis/) | autopeak、manual、polarity、processing、corrosion、graphs | EXE 和原厂样例所在目录 | CSV 文件 |
+| [analysis](verify/analysis/) | impedance、calibration、cv | EXE 文件 | CSV 文件 |
+| [acquisition](verify/acquisition/) | adc、pulse_adc、potential_adc、charge_adc、fft_adc | EXE 文件 | CSV 文件 |
+| [formats](verify/formats/) | archive、recovery | EXE 和原厂样例所在目录 | CSV 文件 |
+| [formats](verify/formats/) | exports | 同名 BIN、TXT 所在目录 | CSV 文件 |
+| [formats](verify/formats/) | macro | 包含 chi660e 子目录和原厂宏的上级目录 | 已存在的输出目录 |
+
+数值核查针对已确认的 CHI660E 21.02 文件，使用本地输入做限定范围的计算对照。运行程序无需导入这些工具。设备的时序、校准与停机能力仍需实机验证。

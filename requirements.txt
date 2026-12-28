@@ -1,9 +1,0 @@
-numpy>=2.0
-scipy
-matplotlib
-openpyxl
-pywebview>=6
-pytest
-pyserial==3.5
-Pillow
-pywin32; sys_platform == "win32"

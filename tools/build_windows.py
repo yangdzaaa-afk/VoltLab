@@ -1,0 +1,64 @@
+"""Build and exercise a Windows one-file distribution. Run with python -m tools.build_windows."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from voltlab import __version__
+from voltlab.desktop.assets import validate_resources
+
+ROOT = Path(__file__).resolve().parents[1]
+EXCLUDED = ("PyQt5", "pandas", "IPython", "pytest", "tkinter", "torch", "sympy", "jupyter",
+            "notebook", "skimage", "sklearn", "tools", "tests", "unicorn", "capstone")
+
+
+def command(work, portable=False):
+    """Bundle exactly the local assets referenced by index.html, preserving subpaths."""
+    args = [
+        sys.executable, "-X", "utf8", "-m", "PyInstaller", "--noconfirm", "--log-level", "ERROR",
+        "--onefile", "--windowed", "--name", "VoltLab", "--paths", str(ROOT),
+        "--workpath", str(work / "build"), "--specpath", str(work), "--distpath", str(work / "dist"),
+    ]
+    preset = Path.home() / ".codex" / "chart-presets"
+    if not portable and all((preset / n).is_file() for n in ("matplotlib_style.py", "electrodesk.json")):
+        args += ["--paths", str(preset), "--add-data", f"{preset / 'electrodesk.json'}{os.pathsep}."]
+    for backend in ("svg", "pdf", "agg"):
+        args += ["--hidden-import", f"matplotlib.backends.backend_{backend}"]
+    for path in validate_resources():
+        args += ["--add-data", f"{path}{os.pathsep}{path.parent.relative_to(ROOT)}"]
+    for name in EXCLUDED:
+        args += ["--exclude-module", name]
+    return [*args, str(ROOT / "voltlab" / "__main__.py")]
+
+
+def build(root, portable=False):
+    if sys.platform != "win32":
+        raise SystemExit("请在 Windows 上构建桌面版")
+    root = Path(root).resolve()
+    for folder in ("work", "outputs"):
+        (root / folder).mkdir(exist_ok=True, parents=True)
+    output = root / "outputs" / f"VoltLab Studio {__version__}.exe"
+    with TemporaryDirectory(dir=root / "work", prefix="windows-") as tmp:
+        work = Path(tmp)
+        subprocess.run(command(work, portable), cwd=ROOT, check=True)
+        exe = work / "dist" / "VoltLab.exe"
+        # Run from an empty directory. Relative repository paths must never be required.
+        isolated = work / "test"
+        isolated.mkdir()
+        subprocess.run([str(exe), "--check-renderers"], cwd=isolated, check=True, timeout=120)
+        os.replace(exe, output)
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", nargs="?", type=Path, default=ROOT, help="存放 work 和 outputs 的目录")
+    parser.add_argument("--portable", action="store_true", help="只使用仓库中的绘图默认值")
+    args = parser.parse_args()
+    print(build(args.root, args.portable))
+
+
+if __name__ == "__main__":
+    main()

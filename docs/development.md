@@ -1,0 +1,59 @@
+# 开发指南
+
+[项目首页](../README.md) · [使用指南](guide.md) · [数值核查](verification/README.md)
+
+## 从哪个文件改起
+
+从 [voltlab/__main__.py](../voltlab/__main__.py) 启动应用。桌面通过 pywebview 加载本地页面，前端与 Python 通过 [桌面接口](../voltlab/desktop/app.py) 交换参数和结果。导入 `voltlab` 包本身不会创建窗口或打开串口。
+
+| 需求 | 实现 | 回归测试 |
+|---|---|---|
+| 修改方法、时序、参比换算或宏导入 | [experiments](../voltlab/experiments/) | [tests/experiments](../tests/experiments/) |
+| 更改采样帧、通道换算、设备识别 | [acquisition](../voltlab/acquisition/) 与 [decoders](../voltlab/acquisition/decoders/) | [tests/acquisition](../tests/acquisition/) |
+| 读写 BIN、TXT、临时文件、模型和定量文件 | [formats](../voltlab/formats/) | [tests/formats](../tests/formats/) |
+| 更改算法、峰形、阻抗模型、定量、CV 机理 | [analysis](../voltlab/analysis/) | [tests/analysis](../tests/analysis/) |
+| 实验记录、逐点回放、序列和恢复 | [workflow](../voltlab/workflow/) | [tests/workflow](../tests/workflow/) |
+| 图轴、分面、样式、表格和批次报告 | [reporting](../voltlab/reporting/) | [tests/reporting](../tests/reporting/) |
+| 桌面入口、交互、资源打包 | [desktop](../voltlab/desktop/)、[ui](../voltlab/ui/) | [tests/desktop](../tests/desktop/) |
+
+## 数据如何通过各层
+
+1. [dataio.bundle](../voltlab/formats/dataio.py) 读取文件及通道。各通道携带原始数组、方法、来源和条件，后处理按配方派生数列。
+2. [sessions](../voltlab/workflow/sessions.py) 管理原始点、历史选项与标记点。[worklist](../voltlab/workflow/worklist.py) 负责批量配对、预检和续做。
+3. [桌面接口](../voltlab/desktop/app.py) 通过 `prepare` 统一核对条件、参考标度和离线阈值，再分派到分析模块。图像预览、历史回算与文件导出应使用同一组参数。
+4. [paper](../voltlab/reporting/paper.py) 负责坐标、单位、图形和几何数据。界面位于 [ui/index.html](../voltlab/ui/index.html)，[脚本](../voltlab/ui/scripts/)按工作流、分析和图形交互分组，[样式](../voltlab/ui/styles/)单独维护。增加脚本时按依赖顺序在 HTML 声明，打包工具会检查并保留相对目录。
+
+## 开发和测试
+
+推荐 Windows、Python 3.13、Edge WebView2。Node.js 用于检查 JavaScript 语法。命令均从仓库根目录运行，无需逐个配置模块搜索路径。
+
+```powershell
+python -m pip install -r requirements/dev.txt
+python -X utf8 -m voltlab --version
+python -X utf8 -m voltlab
+```
+
+| 检查范围 | 命令 |
+|---|---|
+| 脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
+| 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
+| 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
+| 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |
+| 指定本机原厂样本复核 | [工具用法与输入说明](../tools/README.md) |
+
+运行依赖集中在 [runtime.txt](../requirements/runtime.txt)，[dev.txt](../requirements/dev.txt) 在此基础上添加核查、打包与测试工具。可选样例测试在没有对应外部文件时跳过。离线测试不能说明仪器控制已通过验证。
+
+## 构建和交付
+
+```powershell
+python -X utf8 -m tools.build_windows --portable
+python -X utf8 -m tools.build_windows D:\Builds\VoltLab
+```
+
+第一条命令使用仓库内置绘图默认值。第二条将构建输出放在指定目录，若本机有共享绘图预设，会使用该预设。可执行文件名取自 [包版本](../voltlab/__init__.py)，构建命令先在空目录运行成品自检。打包失败时不会用未验证的文件替换已有成品。
+
+也可用 `python -m pip wheel --no-deps . -w dist` 生成 Python wheel。包只收录运行模块和本地页面资源，独立测试及原厂核查仅存在于源码仓库中。
+
+## 数据边界
+
+本地记录位于 `%LOCALAPPDATA%\VoltLab\Sessions`。保留原始实验数据，分享前检查报告与截图中的样品标识。原厂程序、原始 BIN、个人设置、运行记录与密钥均不提交。独立验证所需的外部文件由本机提供。
