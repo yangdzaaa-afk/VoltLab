@@ -148,3 +148,43 @@ def test_failures(config, monkeypatch, where):
         assert "未确认清理" in str(caught.value)
     if where in ("pre", "upload", "verify"):
         assert "action" not in calls
+
+
+@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "TAFEL", "SCV"])
+def test_internal_station_command(config, monkeypatch, method):
+    from unittest.mock import MagicMock
+
+    remote = station.Station(**config)
+    mock = Mock(return_value=ok())
+    monkeypatch.setattr(station.subprocess, "run", mock)
+    proc = MagicMock()
+    monkeypatch.setattr(station.subprocess, "Popen", proc)
+    sink = Mock()
+    monkeypatch.setattr(station.remote_stream, "receive", sink)
+    choice = (
+        dict(method=method, mv=-5)
+        if method == "i-t"
+        else dict(method=method, width=20, rate=20, up=False)
+    )
+    plan = station.dummy.resolve(choice, *((0.05, 30) if method == "i-t" else (None, None)))
+    opts = dict(
+        confirmed=True,
+        trace={},
+        points=plan.count,
+        interval=plan.interval,
+        ready=Mock(),
+        received=Mock(),
+        cancel=lambda: False,
+    )
+    with pytest.raises(ValueError):
+        remote.acquire("COM8", internal=dict(choice, method="CV --ocp"), **opts)
+    mock.assert_not_called()
+    remote.acquire("COM8", internal=choice, **opts)
+    cmd = proc.call_args.args[0]
+    assert cmd[cmd.index("--internal") + 1] == method and "--ocpt" not in cmd and "--stream" in cmd
+    assert sink.call_args.kwargs["internal"] == choice
+    if method == "i-t":
+        assert cmd[cmd.index("--millivolts") + 1] == "-5"
+    else:
+        assert cmd[cmd.index("--direction") + 1] == "down"
+        assert cmd[cmd.index("--width") + 1] == "20" and cmd[cmd.index("--rate") + 1] == "20"

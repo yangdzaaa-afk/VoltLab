@@ -70,7 +70,7 @@ def exercise(monkeypatch, stop=None):
     return rows
 
 
-def receive(rows, *, exit_code=0, stop=None, fail=None):
+def receive(rows, *, exit_code=0, stop=None, fail=None, internal=None):
     trace, samples, specs, keys = {}, [], [], []
     data = b"".join(row if isinstance(row, bytes) else json.dumps(row).encode() + b"\n" for row in rows)
     proc = Mock(stdout=io.BytesIO(data))
@@ -88,6 +88,7 @@ def receive(rows, *, exit_code=0, stop=None, fail=None):
             PORT,
             interval=RATE,
             points=N,
+            internal=internal,
             trace=trace,
             ready=specs.append,
             received=arrived,
@@ -183,3 +184,57 @@ def test_reject_missing_trailer_extra_events_disk_errors_and_nonzero_exit(monkey
 def test_invalid_cli_mode(args):
     with pytest.raises(SystemExit):
         main(["--isolated", "--port", PORT, "--baud", "115200", "--stream", *args])
+
+
+INTERNAL = dict(method="i-t", mv=5)
+
+
+def internal_rows(monkeypatch):
+    from dataclasses import asdict
+
+    from voltlab.acquisition import dummy
+
+    control, rows = worker.Control(), []
+
+    def acquire(port, *, interval, points, internal, trace, ready, received, confirmed, cancel):
+        assert port == PORT and confirmed is True and internal == INTERNAL
+        check = dummy.resolve(internal, interval, points)
+        spec = check.channel(COEFF)
+        trace.update(
+            firmware=dict(version="22.02", revision="2022-10-11"), series=dict(spec=asdict(spec))
+        )
+        ready(spec)
+        assert not cancel()
+        for i in range(points):
+            received(GOOD, i * interval)
+        trace["connection_check"] = dummy.preflight(
+            (32768 * 50000).to_bytes(4, "little"), dict(channel=1, span=10.0, **COEFF), check.mv
+        )
+        trace["series"]["state"] = "complete"
+        trace.update(closed=True, exit_sequence="sent")
+
+    def emit(kind, **fields):
+        rows.append(dict(event=kind, **fields))
+        control.consume({"hello": b"B", "ready": b"A"}.get(kind, b"H"))
+
+    monkeypatch.setattr(dummy, "acquire", acquire)
+    assert worker.serve(PORT, RATE, N, control, emit, internal=INTERNAL) == 0
+    return rows
+
+
+def test_internal_header_ready_and_preflight_must_agree(monkeypatch):
+    rows = internal_rows(monkeypatch)
+    trace, samples, specs, keys = receive(rows, internal=INTERNAL)
+    assert keys == [b"B", b"A"] and len(samples) == N and specs[0].method == "i-t"
+    assert trace["closed"] and trace["connection_check"]["passed"]
+    for choice in (None, dict(method="i-t", mv=-5)):
+        with pytest.raises(ValueError, match="条件"):
+            receive(rows, internal=choice)
+    rows[1]["spec"]["sensitivity"] *= 10
+    with pytest.raises(ValueError, match="灵敏度"):
+        receive(rows, internal=INTERNAL)
+    for value in (None, {"raw": True}, {"raw": -1}, dict(rows[-1]["connection_check"], passed=False)):
+        trial = internal_rows(monkeypatch)
+        trial[-1]["connection_check"] = value
+        with pytest.raises(ValueError, match="启动检查"):
+            receive(trial, internal=INTERNAL)

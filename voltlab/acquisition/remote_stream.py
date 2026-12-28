@@ -1,4 +1,4 @@
-"""Validate the lab computer's OCPT events before publishing them to the recorder."""
+"""Validate the lab computer's bench events before publishing them to the recorder."""
 
 import json
 import re
@@ -9,6 +9,7 @@ from time import monotonic
 
 from voltlab import __version__
 
+from . import dummy
 from .decoders.adc import Channel, single
 from .ocpt_run import plan
 
@@ -23,6 +24,10 @@ def _spec(message, timing):
         raise ValueError("未收到完整的通道设置") from None
     if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):
         raise ValueError("实验电脑的 ADC 标定异常")
+    if isinstance(timing, dummy.Internal):
+        if c != timing.channel(dict(zero=c.adc_zero, gain=c.adc_gain)):
+            raise ValueError("实验电脑测试方法、灵敏度或采样计划与本机不符")
+        return c
     expected = Channel(
         "OCPT",
         timing.mode,
@@ -85,8 +90,8 @@ def _finish(message, trace, count, points, stopped):
         raise IOError("实验电脑未完成采集或退出")
 
 
-def receive(process, port, *, interval, points, trace, ready, received, cancel):
-    timing = plan(interval, points)
+def receive(process, port, *, interval, points, trace, ready, received, cancel, internal=None):
+    timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     inbox = Queue(maxsize=points + 5)
     reader = Thread(target=_pump, args=(process.stdout, inbox, points), daemon=True)
     reader.start()
@@ -130,6 +135,8 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel):
                     points,
                 ):
                     raise ValueError("实验电脑采集程序、端口或计划不一致")
+                if m.get("internal") != internal:
+                    raise ValueError("实验电脑测试条件与本机不符")
                 stage = "opening"
                 if not stopped:
                     send(b"B")
@@ -163,6 +170,19 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel):
             elif kind == "done" and stage != "hello":
                 done = True
                 _finish(m, trace, index, points, stopped)
+                if internal is not None and index:
+                    check = m.get("connection_check")
+                    code = check.get("raw") if isinstance(check, dict) else None
+                    if type(code) is not int or not 0 <= code <= 0xFFFFFFFF:
+                        raise ValueError("实验电脑未提供完整的启动检查原码")
+                    checked = dummy.preflight(
+                        code.to_bytes(4, "little"),
+                        dict(channel=1, span=10.0, zero=spec.adc_zero, gain=spec.adc_gain),
+                        timing.mv,
+                    )
+                    if not checked["passed"] or checked != check:
+                        raise ValueError("实验电脑启动检查结果不一致")
+                    trace["connection_check"] = checked
                 try:
                     if inbox.get(timeout=8) is not None or process.wait(timeout=3) != 0:
                         raise IOError("采集程序退出异常或有多余的采样数据")

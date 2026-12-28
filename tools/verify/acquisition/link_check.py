@@ -32,7 +32,7 @@ def main(argv=None):
     parser.add_argument("--interval", type=float)
     parser.add_argument("--points", type=int)
     parser.add_argument(
-        "--stream", action="store_true", help="Authenticated OCPT pipe, explicit handshake required."
+        "--stream", action="store_true", help="Authenticated bench pipe, explicit handshake required."
     )
     parser.add_argument(
         "--stop-after", type=int, help="Exercise early stop after this many input readings."
@@ -56,8 +56,8 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
-    if args.stream and (not args.ocpt or args.stop_after is not None):
-        parser.error("--stream requires --ocpt without --stop-after.")
+    if args.stream and (not (args.ocpt or args.internal) or args.stop_after is not None):
+        parser.error("--stream requires --ocpt or --internal without --stop-after.")
     internal = None
     sweep = (args.width, args.rate, args.direction)
     if (args.internal == "i-t") != (args.millivolts is not None):
@@ -100,7 +100,7 @@ def main(argv=None):
     if args.stream:
         from voltlab.acquisition.bench_stream import stream
 
-        return stream(args.port, args.interval, args.points)
+        return stream(args.port, args.interval, args.points, internal=internal)
     trace = dict(
         version=__version__,
         utc=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from voltlab import __version__
 
-from . import remote_stream
+from . import dummy, remote_stream
 from .ocpt_run import plan
 from .spot import reading
 
@@ -242,8 +242,28 @@ class Station:
             trace.update(reply)
             return checked
 
-    def acquire(self, port, *, confirmed, interval, points, trace, ready, received, cancel):
-        plan(interval, points)
+    def acquire(
+        self, port, *, confirmed, interval, points, trace, ready, received, cancel, internal=None
+    ):
+        if internal is None:
+            plan(interval, points)
+            selection = ["--ocpt"]
+        else:
+            trial = dummy.resolve(internal, interval, points)
+            selection = ["--internal", trial.method]
+            if trial.method == "i-t":
+                selection.extend(["--millivolts", str(trial.mv)])
+            else:
+                selection.extend(
+                    [
+                        "--width",
+                        str(trial.width),
+                        "--rate",
+                        str(trial.rate),
+                        "--direction",
+                        "up" if trial.up else "down",
+                    ]
+                )
         if cancel():
             trace.update(closed=True, series=dict(state="cancelled"))
             return
@@ -251,14 +271,17 @@ class Station:
             if cancel():
                 trace.update(closed=True, series=dict(state="cancelled"))
                 return
-            args = command + [
-                "--ocpt",
-                "--stream",
-                "--points",
-                str(points),
-                "--interval",
-                f"{interval:g}",
-            ]
+            args = (
+                command
+                + selection
+                + [
+                    "--stream",
+                    "--points",
+                    str(points),
+                    "--interval",
+                    f"{interval:g}",
+                ]
+            )
             with subprocess.Popen(
                 args,
                 stdin=subprocess.PIPE,
@@ -275,4 +298,5 @@ class Station:
                     ready=ready,
                     received=received,
                     cancel=cancel,
+                    internal=internal,
                 )

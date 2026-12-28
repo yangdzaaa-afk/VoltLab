@@ -1,4 +1,4 @@
-"""Finite, point-by-point OCPT transport over one already authenticated pipe.
+"""Finite, point-by-point bench transport over one already authenticated pipe.
 
 Control input is never forwarded to the instrument. A disconnect or expired
 heartbeat asks the local USB driver to stop through its normal shutdown path.
@@ -13,7 +13,7 @@ from time import monotonic
 
 from voltlab import __version__
 
-from . import ocpt_run
+from . import dummy, ocpt_run
 
 
 class Control:
@@ -110,8 +110,11 @@ class Pipe:
             self.control.stop("write")
 
 
-def serve(port, interval, points, control, emit):
-    ocpt_run.plan(interval, points)
+def serve(port, interval, points, control, emit, *, internal=None):
+    if internal is None:
+        ocpt_run.plan(interval, points)
+    else:
+        dummy.resolve(internal, interval, points)
     trace = {}
     index = 0
 
@@ -125,11 +128,12 @@ def serve(port, interval, points, control, emit):
         emit("point", index=index, raw=raw.hex(), elapsed=elapsed)
         index += 1
 
-    emit("hello", version=__version__, port=port, interval=interval, points=points)
+    emit("hello", version=__version__, port=port, interval=interval, points=points, internal=internal)
     error = ""
     try:
         if control.wait(control.begin):
-            ocpt_run.acquire(
+            driver = dummy.acquire if internal is not None else ocpt_run.acquire
+            driver(
                 port,
                 confirmed=True,
                 interval=interval,
@@ -138,6 +142,7 @@ def serve(port, interval, points, control, emit):
                 ready=ready,
                 received=received,
                 cancel=control.cancel,
+                **(dict(internal=internal) if internal is not None else {}),
             )
         else:
             trace.update(closed=True, series={"state": "cancelled"})
@@ -152,13 +157,14 @@ def serve(port, interval, points, control, emit):
         closed=trace.get("closed", False),
         exit_sequence=trace.get("exit_sequence"),
         stop=trace.get("stop"),
+        connection_check=trace.get("connection_check"),
         reason=control.reason,
         error=error,
     )
     return 1 if error else 0
 
 
-def stream(port, interval, points):
+def stream(port, interval, points, *, internal=None):
     control = Control()
     reader, writer = sys.stdin.fileno(), sys.stdout.fileno()
     if sys.platform == "win32":
@@ -169,6 +175,6 @@ def stream(port, interval, points):
     pipe = Pipe(control, writer)
     try:
         Thread(target=control.listen, args=(reader,), daemon=True).start()
-        return serve(port, interval, points, control, pipe.emit)
+        return serve(port, interval, points, control, pipe.emit, internal=internal)
     finally:
         pipe.close()
