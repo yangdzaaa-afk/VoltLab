@@ -1,273 +1,1273 @@
 /* Workbench chrome. Keep the plot background and the exported curves independent. */
-:root{
- --ink:#1a2d3c;--dim:#526a7b;--key:#006d67;--tint:#e0f3f0;--line:#d7e1e6;--bg:#eff3f5;
- --nav:#162d3d;--navText:#cee0e9;--sub:#edf3f5;--mainHead:46px;--pad:17px;
+:root {
+  --ink: #1a2d3c;
+  --dim: #526a7b;
+  --key: #006d67;
+  --tint: #e0f3f0;
+  --line: #d7e1e6;
+  --bg: #eff3f5;
+  --nav: #162d3d;
+  --navText: #cee0e9;
+  --sub: #edf3f5;
+  --mainHead: 46px;
+  --pad: 17px;
 }
-body{font:14px/1.43 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}
-button,input,select{border-radius:5px}
-button:focus-visible,summary:focus-visible{outline:2px solid #55b5ad;outline-offset:2px}
-header{height:53px;background:var(--nav);padding:0 16px;color:white;gap:5px;border:none}
-header b#brand{font-size:21px;letter-spacing:-.65px;margin-right:9px;padding-right:22px;border-color:#ffffff29;gap:8px;flex-shrink:0}
-header button{color:var(--navText);height:34px;line-height:1;font-size:13px;padding:0 10px;flex-shrink:0}
-header button:hover,header nav button:hover{color:white;background:#ffffff12}
-header nav{gap:1px;margin-right:10px}
-header nav button{height:100%;padding-inline:15px;font-size:14px}
-header nav .selected{background:#ffffff0e;color:#fff;box-shadow:inset 0 -3px #71d6c2}
-header nav button.selected svg{color:#83dece}
-header .divider,#strip .divider{width:1px;height:20px;background:#ffffff2c;flex-shrink:0;margin:0 5px}
-button .deskIcon,header button svg{width:17px;height:17px;vertical-align:-3.5px;margin-right:6px}
-header #ports{color:#d0dce2;font-size:12px;padding:0 4px}
-header #ports em{display:inline-block;width:7px;height:7px;border-radius:50%;background:#acbecb;vertical-align:1px;margin-right:6px}
-#strip{height:49px;padding:0 20px;gap:18px;background:#f2f6f8;border-bottom:1px solid #cddbe2}
-#strip .divider{background:#d6dfe6;margin-inline:0}
-#strip label,#strip strong{font-size:13px;color:#455d6d;white-space:nowrap}
-#strip strong{margin-right:-10px}
-#strip input,#strip select{border-color:#ccd8df;border-radius:4px;height:30px;color:var(--ink);font-size:13px;line-height:18px;padding-block:4px}
-#strip select{min-width:165px}
-#strip input{width:65px;font-weight:500;margin:0 2px 0 6px}
-#strip #offset{width:92px}
-#strip output{font:600 14px "Segoe UI","Microsoft YaHei UI";letter-spacing:.18px;color:var(--key);white-space:nowrap}
-main{height:calc(100vh - 129px);grid-template-columns:clamp(279px,21%,342px) minmax(0,1fr) clamp(303px,22.8%,372px)}
-aside{padding-inline:var(--pad)}
-aside h2{font-size:14px;color:var(--ink)}
-aside .head{height:var(--mainHead);min-height:var(--mainHead)}
-aside .head h2{font-size:15px}
-#clear,#all{font-size:12px}
-#all .deskIcon{width:15px;height:15px;vertical-align:-3px}
-#set{display:flex;flex-direction:column;padding-bottom:0;overflow:hidden}
-#methods{padding:0 0 13px;gap:5px}
-#methods button{color:#486070;background:#f3f6f9;border-color:transparent;height:30px;padding:0 4px}
-#methods button:hover{color:var(--key);border-color:#b4d6d2}
-#methods button.selected{background:#d9f1ed;border-color:#a4d6cd;color:#035d59}
-#methods button b{font-size:13px}
-#form{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin-inline:calc(-1 * var(--pad));padding:0 var(--pad) 10px;scrollbar-width:thin;scrollbar-color:#c4d2db transparent}
-#planIdentity{display:flex;align-items:center;gap:8px;margin:14px 0 11px}
-#caption{margin:0;font-weight:650;font-size:15px;line-height:1.4}
-#form .line{margin:6px 0;gap:5px;min-height:30px;align-items:center}
-#form .line label{font-size:13px;color:#425a6b}
-#form .line input,#form .line select,#styleForm input,#styleForm select,#options select,#options input{border-color:#d6dfe5;background:#fafcfd;border-radius:4px;padding:5px 8px;font-size:13px;line-height:18px;min-height:31px;transition:border-color .15s,background .15s}
-#form .line input,#form .line select{text-align:right;font-size:14px;font-weight:500}
-#form .line select{font-size:13px}
-#form .planName input{width:63%;text-align:left}
-#form .line :is(select,input):hover,#options :is(select,input):hover{background:white;border-color:#b8cad5}
-#form #inputs{border-top:1px solid #e8edf1;margin-top:12px;padding-top:6px}
-#extraSettings{margin:12px 0 5px;padding:10px 0 2px;border-block:1px solid #e9eef1}
-#extraSettings summary{font-size:13px;font-weight:600;cursor:pointer;color:#334e60;padding:2px 2px 9px}
-#extraSettings summary small{display:block;font-size:12px;color:#718595;margin:4px 0 0 13px;font-weight:400}
-#extraSettings[open] summary small{display:none}
-#extraSettings[open] summary{padding-bottom:2px}
-#planActions{flex:none;margin:0 calc(-1 * var(--pad));padding:13px var(--pad);border-top:1px solid var(--line);background:#fff}
-#planActions button{height:36px;padding:0 8px;font-weight:600}
-#planActions button:first-child{flex:1.25}
-#planActions .deskIcon{width:15px}
-#middle>.bar,#analyze>.bar{height:var(--mainHead);padding-inline:12px;gap:2px;background:white;border-color:#e1e9ec}
-#middle>.bar #plotName{padding-left:5px;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#middle>.bar #source{flex:none;font-size:12px;color:#587082;margin-right:6px}
-#middle .bar button{height:29px;font-size:12px;color:#375367;border-radius:4px;padding:0 8px}
-#middle .bar button:hover{color:var(--key);background:#eaf4f3}
-#middle .bar button svg{width:15px;height:15px;vertical-align:-3px;margin-right:5px}
-#middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 37px 54px}
-.planView #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 40px clamp(136px,21%,220px)}
-#canvas{background:#fff}
-#readout{font-size:13px;background:#f6f9fb;color:#52697a;border-block:1px solid #e2ebef;gap:18px}
-#readout b{font-weight:600}
-#lower .bar{padding:0 12px 0 17px;gap:3px}
-#lower .bar strong{font-size:14px;font-weight:600}
-#lower .bar #total{margin-left:4px}
-#queue td,#queue th{font-size:12px;vertical-align:middle}
-#queue th{background:#f1f5f7}
-#queue td:only-child{padding-block:16px;font-size:13px}
-#queue td button{padding:3px 6px;font-size:12px}
-#library .head,#find,#link,#files p{padding-inline:var(--pad)}
-#library .head{border-bottom:none}
-#library .scroll{background:white}
-#files>div{padding-inline:11px 3px;border-left:3px solid transparent}
-#files>div:has(:checked){border-left-color:#138279;background:#edf7f5}
-#files button{padding-block:12px}
-#files button strong{font-size:14px;font-weight:600}
-#files button small{font-size:12px;color:#506979}
-#find .foot button{height:29px;padding-block:4px;font-size:12px}
-#link small{order:-1;font-size:12px}
-#link{padding-block:12px;gap:6px}
-#link button{text-align:left;height:33px;line-height:1;padding:0 12px}
-#link button .deskIcon{color:var(--key);margin-right:9px}
-#analyze{padding:0 var(--pad);overflow:hidden}
-#analyze>.bar{margin:0 calc(-1 * var(--pad));padding-inline:var(--pad);gap:6px}
-#analyze>.bar button{height:100%;padding:0 13px}
-#analyze>.bar .selected{background:none;color:var(--key)}
-#analyze #analysisBody,#analyze #styleForm{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#bdcdd5 transparent;margin-inline:calc(-1 * var(--pad));padding:0 var(--pad) 16px}
-#analysisBody #options{margin-top:13px}
-#options #modes{gap:5px;margin-bottom:13px;grid-template-columns:repeat(2,minmax(0,1fr))}
-#options #modes:has(button:nth-child(3):last-child),#options #modes:has(button:nth-child(5):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
-#options #modes button{padding:5px 8px;grid-column:auto;text-align:left;color:#345266;background:#f3f6f8;border:1px solid transparent;font-size:13px;min-height:32px}
-#options #modes .deskIcon{margin-right:7px;color:#537187}
-#options #modes button.selected{color:#095e59;background:#ddf2ee;border-color:#a8d6ce}
-#options #modes button.selected .deskIcon{color:var(--key)}
-#options #modes button:hover{border-color:#92c3bb}
-#options input,#options select,#styleForm :is(select,input){margin:4px 0 9px}
-#options label,#styleForm label{font-size:12.5px;color:#4e6978}
-#options #currentRule{font-size:12px;line-height:1.5}
-#analyze.reading #options,#analyze.reading #measureNote{display:none}
-#resultsHead{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin:11px 0 0;padding:10px 0 1px}
-#analysisBody #resultsHead h2{margin:0;border:0;padding:0;font-size:14px}
-#showValues{border:0;padding:4px 0 4px 8px;background:none;color:var(--key);font-size:12px}
-#showValues .deskIcon{width:14px;height:14px;vertical-align:-2px}
-#analyze.reading #resultsHead,.planView #resultsHead{border-top:none;margin-top:4px}
-#resultsHead:has([hidden]),.planView #showValues{display:none}
-#resultSheet{max-height:62vh;overflow:auto;scrollbar-width:thin;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));align-content:start;gap:18px;user-select:text;margin:18px 0}
-#box:has(#resultSheet){width:min(94vw,980px)}
-#resultSheet article{padding:14px;background:#f6f9fa;border:1px solid var(--line);border-radius:5px;line-height:1.6;overflow-wrap:anywhere}
-#resultSheet article>b{display:block;border-left:3px solid var(--series,var(--key));padding-left:8px;margin:0 0 8px}
-#resultSheet article>div{display:flex;justify-content:space-between;gap:8px}
-#resultSheet table{width:100%}
-#resultSheet th,#resultSheet td{padding:6px;text-align:left;font-size:13px}
-#export,#next{flex:none;padding:11px 0 13px;border-top:1px solid var(--line);margin:0}
-#next h2{margin:0 0 7px;font-size:13px}
-#next button{height:34px;font-size:13px;line-height:1}
-#next button:last-child{margin-bottom:0}
-#snapshot{font-weight:600;margin:0;height:35px}
-#export .foot button{padding:5px 4px;height:30px}
-#hint{font-size:12px;line-height:1.5;margin:0 0 7px}
-#analyze:has(#styleForm:not([hidden])) #hint{display:none}
-#transport button{font-weight:600;min-height:32px}
-#box:has(#methodLibrary){width:min(910px,94vw)}
-#methodLibrary{display:flex;flex-direction:column;gap:16px;max-height:62vh;overflow-y:auto;scrollbar-width:thin;padding:4px 0}
-#methodLibrary section{display:grid;gap:5px;grid-template-columns:repeat(3,minmax(0,1fr))}
-#methodLibrary h2{grid-column:1/-1;font-size:13px;margin:0 0 4px}
-#body #methodLibrary button{display:flex;gap:6px;margin:0;padding:9px;text-align:left;align-items:baseline;border:1px solid transparent;background:#f3f6f8;font-size:13px}
-#body #methodLibrary button b{color:#106460;min-width:61px}
-#body #methodLibrary button:hover,#body #methodLibrary button.current{border-color:#92ccc3;background:#e6f5f2}
-#body #methodLibrary button[hidden]{display:none}
-#body #methodQuery{display:block;width:100%;margin:14px 0 18px;height:38px;font-size:14px}
-footer{background:#eef3f6;line-height:1;height:27px;color:#4e687b}
-#status,#live{font-size:12px}
-#status{flex-shrink:1}
-#live{white-space:nowrap}
-@media(max-height:805px){
- :root{--mainHead:42px}
- #planIdentity{margin:10px 0 8px}
- #form .line{margin:4px 0}
- #form .line :is(input,select){min-height:28px;padding-block:3px}
- #methods{padding-bottom:9px}
- #planActions,#export,#next{padding-block:9px}
- #next h2{display:none}
+body {
+  font:
+    14px/1.43 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
 }
-@media(max-width:1270px){
- :root{--pad:13px}
- header{gap:3px;padding-inline:11px}
- header b#brand{padding-right:13px;margin-right:4px}
- header button{padding-inline:6px}
- header nav{margin-right:3px}
- header nav button{padding-inline:10px}
- #strip{gap:12px;padding-inline:14px}
- main{grid-template-columns:265px minmax(0,1fr) 284px}
- #options #modes button{font-size:12px;padding:5px}
- #middle .bar button{padding-inline:5px}
- #middle>.bar #source{display:none}
+button,
+input,
+select {
+  border-radius: 5px;
 }
-@media(max-width:1110px){
- :root{--pad:12px}
- header button svg,#ports span,#strip strong,#strip .divider{display:none}
- #strip{gap:9px}
- #strip input{width:53px}
- #strip output{font-size:12px}
- #strip select{min-width:144px}
- #strip #offset{width:72px}
- main{grid-template-columns:241px minmax(0,1fr) 254px}
- #options #modes .deskIcon{width:15px;margin-right:4px}
- #analyze>.bar button{padding-inline:10px}
- #form .line label{font-size:12px}
- #form .line input,#form .line select{font-size:13px}
- #lower .bar{padding-inline:8px}
- #lower .bar button,#middle>.bar button{font-size:12px}
- #lower .bar button svg,#middle>.bar button svg{display:none}
- #queue td,#queue th{padding-inline:5px}
- #lower .bar strong{font-size:13px}
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #55b5ad;
+  outline-offset: 2px;
 }
-body.focus main{grid-template-columns:1fr}
-body.focus #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 37px 54px}
-body.focus.planView #middle{grid-template-rows:var(--mainHead) minmax(0,1fr) 40px}
-body.focus #set{display:none}
-
-#middle>.bar #viewTools{display:flex;flex:none;gap:1px;padding-right:8px;margin-right:4px;border-right:1px solid var(--line)}
-#middle>.bar #viewTools button{display:grid;place-items:center;width:29px;height:28px;padding:0;flex:none}
-#middle>.bar #viewTools button svg{display:block;margin:0;width:17px;height:17px}
-#middle>.bar #viewTools button.selected{background:#d9f1ed;color:var(--key);box-shadow:inset 0 0 0 1px #94d0c4}
-#middle>.bar #viewTools button:disabled{opacity:.35}
-#middle>.bar #viewTools #fullRange:enabled{color:var(--key)}
-#canvas{touch-action:none;user-select:none}
-#figure #canvas[data-tool=enlarge]{cursor:zoom-in}
-#figure #canvas[data-tool=translate]{cursor:grab}
-#figure #canvas.moving{cursor:grabbing}
-#zoomBox{position:absolute;pointer-events:none;box-sizing:border-box;border:1.5px solid #0e776e;background:#087f761f;box-shadow:0 0 0 1px #fff9}
-.moving #zoomBox{background:none;box-shadow:0 0 0 200vw #30475e11;border:1.5px dashed #0e776e}
-#canvas #plot.pending{opacity:.78}
-#export>.foot{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
-@media(max-width:1170px){
- #middle>.bar #viewTools{gap:0;padding-right:4px;margin-right:1px}
- #middle>.bar #viewTools button{width:25px}
- #middle>.bar #viewTools button svg{width:16px;height:16px}
- #export>.foot button{padding-inline:1px}
+header {
+  height: 53px;
+  background: var(--nav);
+  padding: 0 16px;
+  color: white;
+  gap: 5px;
+  border: none;
+}
+header b#brand {
+  font-size: 21px;
+  letter-spacing: -0.65px;
+  margin-right: 9px;
+  padding-right: 22px;
+  border-color: #ffffff29;
+  gap: 8px;
+  flex-shrink: 0;
+}
+header button {
+  color: var(--navText);
+  height: 34px;
+  line-height: 1;
+  font-size: 13px;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+header button:hover,
+header nav button:hover {
+  color: white;
+  background: #ffffff12;
+}
+header nav {
+  gap: 1px;
+  margin-right: 10px;
+}
+header nav button {
+  height: 100%;
+  padding-inline: 15px;
+  font-size: 14px;
+}
+header nav .selected {
+  background: #ffffff0e;
+  color: #fff;
+  box-shadow: inset 0 -3px #71d6c2;
+}
+header nav button.selected svg {
+  color: #83dece;
+}
+header .divider,
+#strip .divider {
+  width: 1px;
+  height: 20px;
+  background: #ffffff2c;
+  flex-shrink: 0;
+  margin: 0 5px;
+}
+button .deskIcon,
+header button svg {
+  width: 17px;
+  height: 17px;
+  vertical-align: -3.5px;
+  margin-right: 6px;
+}
+header #ports {
+  color: #d0dce2;
+  font-size: 12px;
+  padding: 0 4px;
+}
+header #ports em {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #acbecb;
+  vertical-align: 1px;
+  margin-right: 6px;
+}
+#strip {
+  height: 49px;
+  padding: 0 20px;
+  gap: 18px;
+  background: #f2f6f8;
+  border-bottom: 1px solid #cddbe2;
+}
+#strip .divider {
+  background: #d6dfe6;
+  margin-inline: 0;
+}
+#strip label,
+#strip strong {
+  font-size: 13px;
+  color: #455d6d;
+  white-space: nowrap;
+}
+#strip strong {
+  margin-right: -10px;
+}
+#strip input,
+#strip select {
+  border-color: #ccd8df;
+  border-radius: 4px;
+  height: 30px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  padding-block: 4px;
+}
+#strip select {
+  min-width: 165px;
+}
+#strip input {
+  width: 65px;
+  font-weight: 500;
+  margin: 0 2px 0 6px;
+}
+#strip #offset {
+  width: 92px;
+}
+#strip output {
+  font:
+    600 14px 'Segoe UI',
+    'Microsoft YaHei UI';
+  letter-spacing: 0.18px;
+  color: var(--key);
+  white-space: nowrap;
+}
+main {
+  height: calc(100vh - 129px);
+  grid-template-columns: clamp(279px, 21%, 342px) minmax(0, 1fr) clamp(303px, 22.8%, 372px);
+}
+aside {
+  padding-inline: var(--pad);
+}
+aside h2 {
+  font-size: 14px;
+  color: var(--ink);
+}
+aside .head {
+  height: var(--mainHead);
+  min-height: var(--mainHead);
+}
+aside .head h2 {
+  font-size: 15px;
+}
+#clear,
+#all {
+  font-size: 12px;
+}
+#all .deskIcon {
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+}
+#set {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+#methods {
+  padding: 0 0 13px;
+  gap: 5px;
+}
+#methods button {
+  color: #486070;
+  background: #f3f6f9;
+  border-color: transparent;
+  height: 30px;
+  padding: 0 4px;
+}
+#methods button:hover {
+  color: var(--key);
+  border-color: #b4d6d2;
+}
+#methods button.selected {
+  background: #d9f1ed;
+  border-color: #a4d6cd;
+  color: #035d59;
+}
+#methods button b {
+  font-size: 13px;
+}
+#form {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin-inline: calc(-1 * var(--pad));
+  padding: 0 var(--pad) 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #c4d2db transparent;
+}
+#planIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 11px;
+}
+#caption {
+  margin: 0;
+  font-weight: 650;
+  font-size: 15px;
+  line-height: 1.4;
+}
+#form .line {
+  margin: 6px 0;
+  gap: 5px;
+  min-height: 30px;
+  align-items: center;
+}
+#form .line label {
+  font-size: 13px;
+  color: #425a6b;
+}
+#form .line input,
+#form .line select,
+#styleForm input,
+#styleForm select,
+#options select,
+#options input {
+  border-color: #d6dfe5;
+  background: #fafcfd;
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 18px;
+  min-height: 31px;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+#form .line input,
+#form .line select {
+  text-align: right;
+  font-size: 14px;
+  font-weight: 500;
+}
+#form .line select {
+  font-size: 13px;
+}
+#form .planName input {
+  width: 63%;
+  text-align: left;
+}
+#form .line :is(select, input):hover,
+#options :is(select, input):hover {
+  background: white;
+  border-color: #b8cad5;
+}
+#form #inputs {
+  border-top: 1px solid #e8edf1;
+  margin-top: 12px;
+  padding-top: 6px;
+}
+#extraSettings {
+  margin: 12px 0 5px;
+  padding: 10px 0 2px;
+  border-block: 1px solid #e9eef1;
+}
+#extraSettings summary {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #334e60;
+  padding: 2px 2px 9px;
+}
+#extraSettings summary small {
+  display: block;
+  font-size: 12px;
+  color: #718595;
+  margin: 4px 0 0 13px;
+  font-weight: 400;
+}
+#extraSettings[open] summary small {
+  display: none;
+}
+#extraSettings[open] summary {
+  padding-bottom: 2px;
+}
+#planActions {
+  flex: none;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 13px var(--pad);
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+#planActions button {
+  height: 36px;
+  padding: 0 8px;
+  font-weight: 600;
+}
+#planActions button:first-child {
+  flex: 1.25;
+}
+#planActions .deskIcon {
+  width: 15px;
+}
+#middle > .bar,
+#analyze > .bar {
+  height: var(--mainHead);
+  padding-inline: 12px;
+  gap: 2px;
+  background: white;
+  border-color: #e1e9ec;
+}
+#middle > .bar #plotName {
+  padding-left: 5px;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#middle > .bar #source {
+  flex: none;
+  font-size: 12px;
+  color: #587082;
+  margin-right: 6px;
+}
+#middle .bar button {
+  height: 29px;
+  font-size: 12px;
+  color: #375367;
+  border-radius: 4px;
+  padding: 0 8px;
+}
+#middle .bar button:hover {
+  color: var(--key);
+  background: #eaf4f3;
+}
+#middle .bar button svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+  margin-right: 5px;
+}
+#middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 37px 54px;
+}
+.planView #middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 40px clamp(136px, 21%, 220px);
+}
+#canvas {
+  background: #fff;
+}
+#readout {
+  font-size: 13px;
+  background: #f6f9fb;
+  color: #52697a;
+  border-block: 1px solid #e2ebef;
+  gap: 18px;
+}
+#readout b {
+  font-weight: 600;
+}
+#lower .bar {
+  padding: 0 12px 0 17px;
+  gap: 3px;
+}
+#lower .bar strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+#lower .bar #total {
+  margin-left: 4px;
+}
+#queue td,
+#queue th {
+  font-size: 12px;
+  vertical-align: middle;
+}
+#queue th {
+  background: #f1f5f7;
+}
+#queue td:only-child {
+  padding-block: 16px;
+  font-size: 13px;
+}
+#queue td button {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+#library .head,
+#find,
+#link,
+#files p {
+  padding-inline: var(--pad);
+}
+#library .head {
+  border-bottom: none;
+}
+#library .scroll {
+  background: white;
+}
+#files > div {
+  padding-inline: 11px 3px;
+  border-left: 3px solid transparent;
+}
+#files > div:has(:checked) {
+  border-left-color: #138279;
+  background: #edf7f5;
+}
+#files button {
+  padding-block: 12px;
+}
+#files button strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+#files button small {
+  font-size: 12px;
+  color: #506979;
+}
+#find .foot button {
+  height: 29px;
+  padding-block: 4px;
+  font-size: 12px;
+}
+#link small {
+  order: -1;
+  font-size: 12px;
+}
+#link {
+  padding-block: 12px;
+  gap: 6px;
+}
+#link button {
+  text-align: left;
+  height: 33px;
+  line-height: 1;
+  padding: 0 12px;
+}
+#link button .deskIcon {
+  color: var(--key);
+  margin-right: 9px;
+}
+#analyze {
+  padding: 0 var(--pad);
+  overflow: hidden;
+}
+#analyze > .bar {
+  margin: 0 calc(-1 * var(--pad));
+  padding-inline: var(--pad);
+  gap: 6px;
+}
+#analyze > .bar button {
+  height: 100%;
+  padding: 0 13px;
+}
+#analyze > .bar .selected {
+  background: none;
+  color: var(--key);
+}
+#analyze #analysisBody,
+#analyze #styleForm {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #bdcdd5 transparent;
+  margin-inline: calc(-1 * var(--pad));
+  padding: 0 var(--pad) 16px;
+}
+#analysisBody #options {
+  margin-top: 13px;
+}
+#options #modes {
+  gap: 5px;
+  margin-bottom: 13px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#options #modes:has(button:nth-child(3):last-child),
+#options #modes:has(button:nth-child(5):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#options #modes button {
+  padding: 5px 8px;
+  grid-column: auto;
+  text-align: left;
+  color: #345266;
+  background: #f3f6f8;
+  border: 1px solid transparent;
+  font-size: 13px;
+  min-height: 32px;
+}
+#options #modes .deskIcon {
+  margin-right: 7px;
+  color: #537187;
+}
+#options #modes button.selected {
+  color: #095e59;
+  background: #ddf2ee;
+  border-color: #a8d6ce;
+}
+#options #modes button.selected .deskIcon {
+  color: var(--key);
+}
+#options #modes button:hover {
+  border-color: #92c3bb;
+}
+#options input,
+#options select,
+#styleForm :is(select, input) {
+  margin: 4px 0 9px;
+}
+#options label,
+#styleForm label {
+  font-size: 12.5px;
+  color: #4e6978;
+}
+#options #currentRule {
+  font-size: 12px;
+  line-height: 1.5;
+}
+#analyze.reading #options,
+#analyze.reading #measureNote {
+  display: none;
+}
+#resultsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin: 11px 0 0;
+  padding: 10px 0 1px;
+}
+#analysisBody #resultsHead h2 {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+}
+#showValues {
+  border: 0;
+  padding: 4px 0 4px 8px;
+  background: none;
+  color: var(--key);
+  font-size: 12px;
+}
+#showValues .deskIcon {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+#analyze.reading #resultsHead,
+.planView #resultsHead {
+  border-top: none;
+  margin-top: 4px;
+}
+#resultsHead:has([hidden]),
+.planView #showValues {
+  display: none;
+}
+#resultSheet {
+  max-height: 62vh;
+  overflow: auto;
+  scrollbar-width: thin;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  align-content: start;
+  gap: 18px;
+  user-select: text;
+  margin: 18px 0;
+}
+#box:has(#resultSheet) {
+  width: min(94vw, 980px);
+}
+#resultSheet article {
+  padding: 14px;
+  background: #f6f9fa;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#resultSheet article > b {
+  display: block;
+  border-left: 3px solid var(--series, var(--key));
+  padding-left: 8px;
+  margin: 0 0 8px;
+}
+#resultSheet article > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+#resultSheet table {
+  width: 100%;
+}
+#resultSheet th,
+#resultSheet td {
+  padding: 6px;
+  text-align: left;
+  font-size: 13px;
+}
+#export,
+#next {
+  flex: none;
+  padding: 11px 0 13px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+#next h2 {
+  margin: 0 0 7px;
+  font-size: 13px;
+}
+#next button {
+  height: 34px;
+  font-size: 13px;
+  line-height: 1;
+}
+#next button:last-child {
+  margin-bottom: 0;
+}
+#snapshot {
+  font-weight: 600;
+  margin: 0;
+  height: 35px;
+}
+#export .foot button {
+  padding: 5px 4px;
+  height: 30px;
+}
+#hint {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0 0 7px;
+}
+#analyze:has(#styleForm:not([hidden])) #hint {
+  display: none;
+}
+#transport button {
+  font-weight: 600;
+  min-height: 32px;
+}
+#box:has(#methodLibrary) {
+  width: min(910px, 94vw);
+}
+#methodLibrary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 62vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px 0;
+}
+#methodLibrary section {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#methodLibrary h2 {
+  grid-column: 1/-1;
+  font-size: 13px;
+  margin: 0 0 4px;
+}
+#body #methodLibrary button {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 9px;
+  text-align: left;
+  align-items: baseline;
+  border: 1px solid transparent;
+  background: #f3f6f8;
+  font-size: 13px;
+}
+#body #methodLibrary button b {
+  color: #106460;
+  min-width: 61px;
+}
+#body #methodLibrary button:hover,
+#body #methodLibrary button.current {
+  border-color: #92ccc3;
+  background: #e6f5f2;
+}
+#body #methodLibrary button[hidden] {
+  display: none;
+}
+#body #methodQuery {
+  display: block;
+  width: 100%;
+  margin: 14px 0 18px;
+  height: 38px;
+  font-size: 14px;
+}
+footer {
+  background: #eef3f6;
+  line-height: 1;
+  height: 27px;
+  color: #4e687b;
+}
+#status,
+#live {
+  font-size: 12px;
+}
+#status {
+  flex-shrink: 1;
+}
+#live {
+  white-space: nowrap;
+}
+@media (max-height: 805px) {
+  :root {
+    --mainHead: 42px;
+  }
+  #planIdentity {
+    margin: 10px 0 8px;
+  }
+  #form .line {
+    margin: 4px 0;
+  }
+  #form .line :is(input, select) {
+    min-height: 28px;
+    padding-block: 3px;
+  }
+  #methods {
+    padding-bottom: 9px;
+  }
+  #planActions,
+  #export,
+  #next {
+    padding-block: 9px;
+  }
+  #next h2 {
+    display: none;
+  }
+}
+@media (max-width: 1270px) {
+  :root {
+    --pad: 13px;
+  }
+  header {
+    gap: 3px;
+    padding-inline: 11px;
+  }
+  header b#brand {
+    padding-right: 13px;
+    margin-right: 4px;
+  }
+  header button {
+    padding-inline: 6px;
+  }
+  header nav {
+    margin-right: 3px;
+  }
+  header nav button {
+    padding-inline: 10px;
+  }
+  #strip {
+    gap: 12px;
+    padding-inline: 14px;
+  }
+  main {
+    grid-template-columns: 265px minmax(0, 1fr) 284px;
+  }
+  #options #modes button {
+    font-size: 12px;
+    padding: 5px;
+  }
+  #middle .bar button {
+    padding-inline: 5px;
+  }
+  #middle > .bar #source {
+    display: none;
+  }
+}
+@media (max-width: 1110px) {
+  :root {
+    --pad: 12px;
+  }
+  header button svg,
+  #ports span,
+  #strip strong,
+  #strip .divider {
+    display: none;
+  }
+  #strip {
+    gap: 9px;
+  }
+  #strip input {
+    width: 53px;
+  }
+  #strip output {
+    font-size: 12px;
+  }
+  #strip select {
+    min-width: 144px;
+  }
+  #strip #offset {
+    width: 72px;
+  }
+  main {
+    grid-template-columns: 241px minmax(0, 1fr) 254px;
+  }
+  #options #modes .deskIcon {
+    width: 15px;
+    margin-right: 4px;
+  }
+  #analyze > .bar button {
+    padding-inline: 10px;
+  }
+  #form .line label {
+    font-size: 12px;
+  }
+  #form .line input,
+  #form .line select {
+    font-size: 13px;
+  }
+  #lower .bar {
+    padding-inline: 8px;
+  }
+  #lower .bar button,
+  #middle > .bar button {
+    font-size: 12px;
+  }
+  #lower .bar button svg,
+  #middle > .bar button svg {
+    display: none;
+  }
+  #queue td,
+  #queue th {
+    padding-inline: 5px;
+  }
+  #lower .bar strong {
+    font-size: 13px;
+  }
+}
+body.focus main {
+  grid-template-columns: 1fr;
+}
+body.focus #middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 37px 54px;
+}
+body.focus.planView #middle {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 40px;
+}
+body.focus #set {
+  display: none;
 }
 
-#styleForm #curveAppearance,#writePlotProfile{width:100%;color:var(--key);border-color:#b0cecb;margin:2px 0 10px}
-#styleForm .foot button{font-size:12px;padding:6px 2px}
-#styleForm .foot{margin-top:0}
-#styleForm summary{padding:9px 0;cursor:pointer;font-size:14px;color:#315064;font-weight:600}
-#styleForm details{border-block:1px solid var(--line);margin:5px 0 12px}
-#styleForm p{font-size:12px}
-#box:has(#curveEdit){width:min(94vw,940px)}
-#curveEdit{overflow-y:auto;max-height:58vh;padding-right:7px;margin-bottom:16px;scrollbar-width:thin}
-#curveEdit>div{display:grid;grid-template-columns:minmax(100px,1fr) minmax(130px,1.2fr) 64px 102px 100px 65px;gap:10px;align-items:center;border-bottom:1px solid #e5eaee;padding:8px 0}
-#curveEdit>div:first-child{position:sticky;top:0;z-index:1;background:#fff;font-size:13px}
-#curveEdit span{font-size:13px;overflow-wrap:anywhere;max-height:64px;overflow:auto}
-#body #curveEdit :is(input,select,button){margin:0;width:100%;min-width:0}
-#body #curveEdit [type=color]{padding:1px;height:30px;cursor:pointer}
-#body #curveEdit button{border:none;color:var(--key);font-size:12px;padding-inline:5px}
+#middle > .bar #viewTools {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  padding-right: 8px;
+  margin-right: 4px;
+  border-right: 1px solid var(--line);
+}
+#middle > .bar #viewTools button {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+}
+#middle > .bar #viewTools button svg {
+  display: block;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+}
+#middle > .bar #viewTools button.selected {
+  background: #d9f1ed;
+  color: var(--key);
+  box-shadow: inset 0 0 0 1px #94d0c4;
+}
+#middle > .bar #viewTools button:disabled {
+  opacity: 0.35;
+}
+#middle > .bar #viewTools #fullRange:enabled {
+  color: var(--key);
+}
+#canvas {
+  touch-action: none;
+  user-select: none;
+}
+#figure #canvas[data-tool='enlarge'] {
+  cursor: zoom-in;
+}
+#figure #canvas[data-tool='translate'] {
+  cursor: grab;
+}
+#figure #canvas.moving {
+  cursor: grabbing;
+}
+#zoomBox {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1.5px solid #0e776e;
+  background: #087f761f;
+  box-shadow: 0 0 0 1px #fff9;
+}
+.moving #zoomBox {
+  background: none;
+  box-shadow: 0 0 0 200vw #30475e11;
+  border: 1.5px dashed #0e776e;
+}
+#canvas #plot.pending {
+  opacity: 0.78;
+}
+#export > .foot {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+@media (max-width: 1170px) {
+  #middle > .bar #viewTools {
+    gap: 0;
+    padding-right: 4px;
+    margin-right: 1px;
+  }
+  #middle > .bar #viewTools button {
+    width: 25px;
+  }
+  #middle > .bar #viewTools button svg {
+    width: 16px;
+    height: 16px;
+  }
+  #export > .foot button {
+    padding-inline: 1px;
+  }
+}
 
-#find .foot{gap:5px}
-#find .foot button{font-size:12.5px;white-space:nowrap;padding:6px 2px}
-#box:has(#multiDesk){max-width:97vw;width:min(96vw,1760px);max-height:98vh;padding:16px 21px 8px}
-#box:has(#multiDesk) h3{margin:2px 0 10px}
-#multiDesk{display:grid;grid-template-columns:clamp(235px,22vw,320px) minmax(0,1fr);grid-template-rows:42px minmax(0,1fr);height:calc(96vh - 90px);gap:9px 16px}
-#panelTools,#panelFilters>div,#panelAdd>div,#panelFooter,#panelSelection section>div{display:flex;align-items:center;gap:6px}
-#panelTools{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:12px}
-#panelTools select{flex:1}
-#body #multiDesk :is(button,input,select){margin:0;padding:5px 8px;font-size:13px;min-width:0;height:31px}
-#body #multiDesk button{white-space:nowrap}
-#panelFilters,#panelPlots{min-width:0;min-height:0;display:flex;flex-direction:column}
-#panelFilters #panelAdd{display:grid;gap:6px;grid-template-columns:minmax(0,1fr);margin-bottom:13px}
-#panelAdd :is(select,input),#panelSelection :is(select,input){width:100%}
-#panelAdd button,#panelFooter span,#panelFilters span{flex:1}
-#panelFilters span{color:var(--dim);font-size:13px}
-#panelFilters #panelSelection{overflow-y:auto;scrollbar-width:thin;display:block;min-height:0;flex:1;scroll-behavior:smooth;margin-top:7px}
-#panelSelection section{padding:6px 9px;margin:0 4px 6px 0;display:grid;gap:4px;grid-template-columns:minmax(0,1fr);border-left:3px solid #c7d5db;background:#f2f6f8}
-#panelSelection section.here{border-color:var(--key);background:#ecf7f6}
-#body #multiDesk #panelSelection button{border:none;background:transparent;padding:0 4px;height:23px}
-#body #multiDesk #panelSelection button:hover{background:white}
-#panelSelection button:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left;font-weight:600;flex:1}
-#panelSelection small{font-size:12px;color:var(--key)}
-#panelFilters p{color:#52697a;font-size:12px;margin:8px 0 0}
-#panelPlots{border-left:1px solid var(--line);padding-left:13px}
-#panelPlots>div:first-child{display:grid;place-items:center;min-height:0;background:#fff;position:relative;flex:1}
-#panelPlots img{position:absolute;width:100%;height:100%;object-fit:contain}
-#panelFooter{padding-top:12px;border-top:1px solid var(--line)}
-#panelFooter strong{font-size:13px;padding:0 6px}
+#styleForm #curveAppearance,
+#writePlotProfile {
+  width: 100%;
+  color: var(--key);
+  border-color: #b0cecb;
+  margin: 2px 0 10px;
+}
+#styleForm .foot button {
+  font-size: 12px;
+  padding: 6px 2px;
+}
+#styleForm .foot {
+  margin-top: 0;
+}
+#styleForm summary {
+  padding: 9px 0;
+  cursor: pointer;
+  font-size: 14px;
+  color: #315064;
+  font-weight: 600;
+}
+#styleForm details {
+  border-block: 1px solid var(--line);
+  margin: 5px 0 12px;
+}
+#styleForm p {
+  font-size: 12px;
+}
+#box:has(#curveEdit) {
+  width: min(94vw, 940px);
+}
+#curveEdit {
+  overflow-y: auto;
+  max-height: 58vh;
+  padding-right: 7px;
+  margin-bottom: 16px;
+  scrollbar-width: thin;
+}
+#curveEdit > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.2fr) 64px 102px 100px 65px;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid #e5eaee;
+  padding: 8px 0;
+}
+#curveEdit > div:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+  font-size: 13px;
+}
+#curveEdit span {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 64px;
+  overflow: auto;
+}
+#body #curveEdit :is(input, select, button) {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+}
+#body #curveEdit [type='color'] {
+  padding: 1px;
+  height: 30px;
+  cursor: pointer;
+}
+#body #curveEdit button {
+  border: none;
+  color: var(--key);
+  font-size: 12px;
+  padding-inline: 5px;
+}
 
-#drawBase{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;stroke:#087866;stroke-width:1.7;fill:white}
-#handTools .foot{margin:0 0 7px}
-#handTools .foot button{margin:0;padding:5px 3px;font-size:13px}
-#box:has(#handList){width:min(880px,94vw)}
-#handList{max-height:58vh;overflow:auto;margin:12px 0;scrollbar-width:thin}
-#handList article{padding:12px 14px;margin:0 0 8px;border:1px solid var(--line);border-radius:5px}
-#handList article>div{display:grid;align-items:center;gap:10px;grid-template-columns:45px repeat(4,minmax(0,1fr));font-size:13px;margin:10px 0}
-#handList article>div:first-child{display:flex;justify-content:space-between;margin:0;font-size:14px}
-#body #handList button{margin:0;border:none;font-size:12px;color:#a4462f}
-#body #handList input{display:block;width:100%;min-width:0;margin:5px 0 0;font-size:13px;padding:5px 8px;height:31px}
+#find .foot {
+  gap: 5px;
+}
+#find .foot button {
+  font-size: 12.5px;
+  white-space: nowrap;
+  padding: 6px 2px;
+}
+#box:has(#multiDesk) {
+  max-width: 97vw;
+  width: min(96vw, 1760px);
+  max-height: 98vh;
+  padding: 16px 21px 8px;
+}
+#box:has(#multiDesk) h3 {
+  margin: 2px 0 10px;
+}
+#multiDesk {
+  display: grid;
+  grid-template-columns: clamp(235px, 22vw, 320px) minmax(0, 1fr);
+  grid-template-rows: 42px minmax(0, 1fr);
+  height: calc(96vh - 90px);
+  gap: 9px 16px;
+}
+#panelTools,
+#panelFilters > div,
+#panelAdd > div,
+#panelFooter,
+#panelSelection section > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#panelTools {
+  grid-column: 1/-1;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+#panelTools select {
+  flex: 1;
+}
+#body #multiDesk :is(button, input, select) {
+  margin: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+  min-width: 0;
+  height: 31px;
+}
+#body #multiDesk button {
+  white-space: nowrap;
+}
+#panelFilters,
+#panelPlots {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#panelFilters #panelAdd {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 13px;
+}
+#panelAdd :is(select, input),
+#panelSelection :is(select, input) {
+  width: 100%;
+}
+#panelAdd button,
+#panelFooter span,
+#panelFilters span {
+  flex: 1;
+}
+#panelFilters span {
+  color: var(--dim);
+  font-size: 13px;
+}
+#panelFilters #panelSelection {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: block;
+  min-height: 0;
+  flex: 1;
+  scroll-behavior: smooth;
+  margin-top: 7px;
+}
+#panelSelection section {
+  padding: 6px 9px;
+  margin: 0 4px 6px 0;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  border-left: 3px solid #c7d5db;
+  background: #f2f6f8;
+}
+#panelSelection section.here {
+  border-color: var(--key);
+  background: #ecf7f6;
+}
+#body #multiDesk #panelSelection button {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  height: 23px;
+}
+#body #multiDesk #panelSelection button:hover {
+  background: white;
+}
+#panelSelection button:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-weight: 600;
+  flex: 1;
+}
+#panelSelection small {
+  font-size: 12px;
+  color: var(--key);
+}
+#panelFilters p {
+  color: #52697a;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+#panelPlots {
+  border-left: 1px solid var(--line);
+  padding-left: 13px;
+}
+#panelPlots > div:first-child {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  background: #fff;
+  position: relative;
+  flex: 1;
+}
+#panelPlots img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#panelFooter {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#panelFooter strong {
+  font-size: 13px;
+  padding: 0 6px;
+}
 
-#graphGuide,#graphWindowLabel{display:block;color:#506779;font-size:12px;line-height:1.55}
-#graphGuide{margin:6px 0}
-#graphWindow{margin:6px 0}
-#graphWindow .pair{margin-top:4px}
-#graphWindow input{width:100%;min-width:0}
-#graphTools .pair{align-items:end}
+#drawBase {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  stroke: #087866;
+  stroke-width: 1.7;
+  fill: white;
+}
+#handTools .foot {
+  margin: 0 0 7px;
+}
+#handTools .foot button {
+  margin: 0;
+  padding: 5px 3px;
+  font-size: 13px;
+}
+#box:has(#handList) {
+  width: min(880px, 94vw);
+}
+#handList {
+  max-height: 58vh;
+  overflow: auto;
+  margin: 12px 0;
+  scrollbar-width: thin;
+}
+#handList article {
+  padding: 12px 14px;
+  margin: 0 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+#handList article > div {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 45px repeat(4, minmax(0, 1fr));
+  font-size: 13px;
+  margin: 10px 0;
+}
+#handList article > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 14px;
+}
+#body #handList button {
+  margin: 0;
+  border: none;
+  font-size: 12px;
+  color: #a4462f;
+}
+#body #handList input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 5px 0 0;
+  font-size: 13px;
+  padding: 5px 8px;
+  height: 31px;
+}
+
+#graphGuide,
+#graphWindowLabel {
+  display: block;
+  color: #506779;
+  font-size: 12px;
+  line-height: 1.55;
+}
+#graphGuide {
+  margin: 6px 0;
+}
+#graphWindow {
+  margin: 6px 0;
+}
+#graphWindow .pair {
+  margin-top: 4px;
+}
+#graphWindow input {
+  width: 100%;
+  min-width: 0;
+}
+#graphTools .pair {
+  align-items: end;
+}

@@ -1,306 +1,466 @@
-const paper=()=>({...Object.fromEntries(new FormData($('styleForm'))),...chartNotes.settings()})
-let playing=false,paused=false,serial=0
-let axes=null
-function clearMetrics(){
- for(const n of $('files').querySelectorAll('.quickValues'))n.remove()
+const paper = () => ({ ...Object.fromEntries(new FormData($('styleForm'))), ...chartNotes.settings() })
+let playing = false,
+  paused = false,
+  serial = 0
+let axes = null
+function clearMetrics() {
+  for (const n of $('files').querySelectorAll('.quickValues')) n.remove()
 }
-function quickValues(row,m){
- const values=el('div','')
- values.className='quickValues'
- const field=(prefix,label,unit)=>{
-  const key=Object.keys(m).find(s=>s.startsWith(prefix+' / '))
-  if(key&&m[key]!=null){
-   const n=el('span',label+' ')
-   n.append(el('b',Number(m[key].toPrecision(5))+' '+(unit||key.split(' / ')[1])))
-   values.append(n)
+function quickValues(row, m) {
+  const values = el('div', '')
+  values.className = 'quickValues'
+  const field = (prefix, label, unit) => {
+    const key = Object.keys(m).find((s) => s.startsWith(prefix + ' / '))
+    if (key && m[key] != null) {
+      const n = el('span', label + ' ')
+      n.append(el('b', Number(m[key].toPrecision(5)) + ' ' + (unit || key.split(' / ')[1])))
+      values.append(n)
+    }
   }
- }
- field('Ep','Ep')
- field('净峰高','净峰高')
- field('时间均值','均值')
- field('变化量','变化量')
- row.querySelector('button').append(values)
+  field('Ep', 'Ep')
+  field('净峰高', '净峰高')
+  field('时间均值', '均值')
+  field('变化量', '变化量')
+  row.querySelector('button').append(values)
 }
-function renderChecks(checks=[]){
- const box=$('conditionNotes')
- box.hidden=!checks.length
- box.replaceChildren()
- if(!checks.length)return
- const mismatch=checks.some(x=>x.includes('条件差异'))
- const hit=checks.some(x=>x.includes('首次达限'))
- box.classList.toggle('attention',mismatch||hit)
- box.append(el('summary',(hit?'首次达限':mismatch?'条件有差异':'数据与条件')+' · '+checks.length+' 项'))
- for(const message of checks)box.append(el('p',message))
+function renderChecks(checks = []) {
+  const box = $('conditionNotes')
+  box.hidden = !checks.length
+  box.replaceChildren()
+  if (!checks.length) return
+  const mismatch = checks.some((x) => x.includes('条件差异'))
+  const hit = checks.some((x) => x.includes('首次达限'))
+  box.classList.toggle('attention', mismatch || hit)
+  box.append(
+    el(
+      'summary',
+      (hit ? '首次达限' : mismatch ? '条件有差异' : '数据与条件') + ' · ' + checks.length + ' 项',
+    ),
+  )
+  for (const message of checks) box.append(el('p', message))
 }
-function display([img,notes,names,last,labels,geometry]){
- renderChecks(geometry.checks)
- plotNav.shown(geometry,labels)
- text('currentRule',geometry.currentRule||'')
- clearMetrics()
- const measuring=$('mode').value==='window'
- if($('mode').value==='transform'){
-  text('plotName',$('transform').selectedOptions[0].textContent)
- }
- const scan=activeKind==='E'
- $('figure').classList.toggle('canPick',(measuring||!!geometry.corrosion||!!geometry.hand)&&!geometry.fit)
- if(measuring){
-  const measuredCharge=geometry.metrics?.some(m=>m['有符号净电量 / C']!=null)
-  const peakHelp='虚线连接两端，竖线为净峰高。'+(measuredCharge?'净电量保留正负号。':'当前通道不推算电量。')
-  text('measureNote',geometry.warning||(geometry.fit?'等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。':scan?peakHelp:'阴影为选定区间，端点线性插值。'))
-  text('plotName',geometry.fit?'扫速关系':scan?'两点基线 · 第 '+$('segment').value+' 段 / '+geometry.segments:'区间统计')
-  $('measureNote').classList.toggle('pending',!!geometry.warning)
-  $('play').disabled=false
- }
- const colors=geometry.colors||[]
- const colorAt=i=>geometry.fit||$('mode').value==='cap'?null:colors[$('mode').value==='eis'?i*2+1:i]
- checked().forEach((id,i)=>{
-  const row=$('files').children[id]
-  if(measuring&&geometry.metrics?.[i])quickValues(row,geometry.metrics[i])
-  if(colorAt(i))row.style.setProperty('--series',colorAt(i))
- })
- image(img);text('notes','')
- if(geometry.special)return graphs.render(geometry.special,geometry.metrics,notes)
- if(geometry.hand)return hand.render(geometry.hand,colors)
- if(geometry.cvmodel)return cvSim.render(geometry.cvmodel)
- if(geometry.corrosion)return corrosion.render(geometry.corrosion,names,colors)
- if(geometry.report)return quant.render(geometry.report)
- if(geometry.circuits?.length)return circuits.render(geometry)
- if($('mode').value==='autopeak')return autoResults(geometry.metrics,names,colors)
- for(const msg of notes){
-  const [title,...detail]=msg.split(/ +·  +|\n/)
-  const article=el('article','')
-  article.append(el('b',title.trim()))
-  const color=colorAt($('notes').childElementCount)
-  if(color)article.style.setProperty('--series',color)
-  for(const val of detail.flatMap(v=>v.split(' · '))){
-   const pair=val.trim().match(/^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/)
-   if(!pair){article.append(el('span',val));continue}
-   const entry=(key,value)=>{const r=el('div','');r.append(el('small',key),el('strong',value));article.append(r)}
-   if(pair[1]==='最小'&&pair[2].includes(' / 最大 ')){
-    const [lo,hi]=pair[2].split(' / 最大 ')
-    entry('最小',lo+' '+hi.split(' ').slice(1).join(' '));entry('最大',hi)
-   }else entry(pair[1],pair[2])
+function display([img, notes, names, last, labels, geometry]) {
+  renderChecks(geometry.checks)
+  plotNav.shown(geometry, labels)
+  text('currentRule', geometry.currentRule || '')
+  clearMetrics()
+  const measuring = $('mode').value === 'window'
+  if ($('mode').value === 'transform') {
+    text('plotName', $('transform').selectedOptions[0].textContent)
   }
-  $('notes').append(article)
- }
- text('readout','')
- const fmt=n=>+n.toPrecision(5)
- if(measuring){
-  text('readout',geometry.warning?'拖选区间后显示结果':geometry.fit?'峰参数拟合 · '+checked().length+' 条曲线':scan?'按采集顺序分段　·　拖动可重新选择两端':'时间加权均值　·　拖动可重新选择区间')
-  return
- }
- $('readout').append(el('span','首条曲线末点'))
- last[0].forEach((v,i)=>{
-  const unit=labels[i].match(/\(([^()]*)\)$/)?.[1]||labels[i].split(' / ')[1]||''
-  $('readout').append(el('b',fmt(v)+' '+unit))
- })
-}
-function formSet(form,data){
- for(const node of form.elements)if(node.name&&Object.hasOwn(data,node.name))node.value=data[node.name]
-}
-function panel(show){
- $('styleForm').hidden=!show;$('analysisBody').hidden=show
- $('analysisTab').classList.toggle('selected',!show)
- $('paperTab').classList.toggle('selected',show)
- $('analyze').scrollTop=0
- desk.resultsOnly(false)
-}
-function inspectPoints(){
- const box=$('canvas'),dot=el('div','')
- dot.id='cursor';box.append(dot);dot.hidden=true
- let seq=0,pending=false
- function hide(){dot.hidden=true;seq++}
- box.onmouseleave=hide
- box.onmousemove=async e=>{
-  if(!$('selection').hidden||pending||!axes||!$('plot').hasAttribute('src'))return
-  const how=$('styleForm').elements.cursorMode.value
-  if(how==='off'||(view!=='curve'&&how!=='free'))return hide()
-  if(plotNav.busy()||hand.busy()||$('plot').classList.contains('pending'))return hide()
-  const r0=plotNav.frame(e)
-  if(!r0?.inside)return hide()
-  const {x,y,w,h,x0,y0}=r0
-  if(how==='free'){
-   dot.hidden=false
-   dot.style.left=x0+x*w+'px';dot.style.top=y0+(1-y)*h+'px'
-   dot.classList.toggle('flip',x>.5)
-   const u=axes.log?axes.x[0]*(axes.x[1]/axes.x[0])**x:axes.x[0]+x*(axes.x[1]-axes.x[0])
-   const v=axes.y[0]+y*(axes.y[1]-axes.y[0])
-   dot.dataset.value='坐标  ( '+(+u.toPrecision(6))+', '+(+v.toPrecision(6))+' )'
-   return
+  const scan = activeKind === 'E'
+  $('figure').classList.toggle(
+    'canPick',
+    (measuring || !!geometry.corrosion || !!geometry.hand) && !geometry.fit,
+  )
+  if (measuring) {
+    const measuredCharge = geometry.metrics?.some((m) => m['有符号净电量 / C'] != null)
+    const peakHelp =
+      '虚线连接两端，竖线为净峰高。' + (measuredCharge ? '净电量保留正负号。' : '当前通道不推算电量。')
+    text(
+      'measureNote',
+      geometry.warning ||
+        (geometry.fit
+          ? '等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。'
+          : scan
+            ? peakHelp
+            : '阴影为选定区间，端点线性插值。'),
+    )
+    text(
+      'plotName',
+      geometry.fit
+        ? '扫速关系'
+        : scan
+          ? '两点基线 · 第 ' + $('segment').value + ' 段 / ' + geometry.segments
+          : '区间统计',
+    )
+    $('measureNote').classList.toggle('pending', !!geometry.warning)
+    $('play').disabled = false
   }
-  const token=++seq,r=revision
-  pending=true
-  try{
-   const pt=await api('point',{x,y,w,h})
-   if(token!==seq||r!==revision)return
-   if(!pt)return hide()
-   dot.hidden=false
-   dot.style.left=x0+pt[5]*w+'px';dot.style.top=y0+(1-pt[6])*h+'px'
-   dot.classList.toggle('flip',pt[5]>.5)
-   dot.dataset.value='曲线 '+pt[1]+' · 第 '+pt[2]+' 点  ( '+(+pt[3].toPrecision(6))+', '+(+pt[4].toPrecision(6))+' )'
-  }catch(e){issue(e)}finally{pending=false}
- }
- new MutationObserver(hide).observe($('plot'),{attributes:true,attributeFilter:['src']})
-}
-function clearIntervalFields(){
- $('fromX').value=$('toX').value=''
- $('segment').value='1';$('relationship').value='curve'
-}
-function setupStudio(){
- chartNotes.attach()
- plotNav.attach()
- setupInterval()
- inspectPoints()
- const paths={open:'M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',load:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',archive:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',more:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m8 2v4m-9 2v4'}
- for(const [id,d] of Object.entries(paths))$(id).insertAdjacentHTML('afterbegin','<svg stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="'+d+'"/></svg>')
- for(const key of ['x','y']){
-  const row=el('div','')
-  for(const [f,title] of [['min','下限'],['max','上限'],['step','间隔']]){
-   const node=el('input','');node.name=key+f;node.placeholder='自动'
-   const label=el('label',key.toUpperCase()+' '+title);label.append(node);row.append(label)
+  const colors = geometry.colors || []
+  const colorAt = (i) =>
+    geometry.fit || $('mode').value === 'cap' ? null : colors[$('mode').value === 'eis' ? i * 2 + 1 : i]
+  checked().forEach((id, i) => {
+    const row = $('files').children[id]
+    if (measuring && geometry.metrics?.[i]) quickValues(row, geometry.metrics[i])
+    if (colorAt(i)) row.style.setProperty('--series', colorAt(i))
+  })
+  image(img)
+  text('notes', '')
+  if (geometry.special) return graphs.render(geometry.special, geometry.metrics, notes)
+  if (geometry.hand) return hand.render(geometry.hand, colors)
+  if (geometry.cvmodel) return cvSim.render(geometry.cvmodel)
+  if (geometry.corrosion) return corrosion.render(geometry.corrosion, names, colors)
+  if (geometry.report) return quant.render(geometry.report)
+  if (geometry.circuits?.length) return circuits.render(geometry)
+  if ($('mode').value === 'autopeak') return autoResults(geometry.metrics, names, colors)
+  for (const msg of notes) {
+    const [title, ...detail] = msg.split(/ +·  +|\n/)
+    const article = el('article', '')
+    article.append(el('b', title.trim()))
+    const color = colorAt($('notes').childElementCount)
+    if (color) article.style.setProperty('--series', color)
+    for (const val of detail.flatMap((v) => v.split(' · '))) {
+      const pair = val
+        .trim()
+        .match(
+          /^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
+        )
+      if (!pair) {
+        article.append(el('span', val))
+        continue
+      }
+      const entry = (key, value) => {
+        const r = el('div', '')
+        r.append(el('small', key), el('strong', value))
+        article.append(r)
+      }
+      if (pair[1] === '最小' && pair[2].includes(' / 最大 ')) {
+        const [lo, hi] = pair[2].split(' / 最大 ')
+        entry('最小', lo + ' ' + hi.split(' ').slice(1).join(' '))
+        entry('最大', hi)
+      } else entry(pair[1], pair[2])
+    }
+    $('notes').append(article)
   }
-  $('axes').append(row)
- }
- $('styleForm').oninput=()=>schedule()
- $('styleForm').onsubmit=e=>e.preventDefault()
- bind('defaults',()=>{plotNav.tool('');$('styleForm').reset();schedule(0)})
- bind('all',catalog)
- bind('analysisTab',()=>panel(false));bind('paperTab',()=>panel(true))
- bind('focus',()=>{text('focus',document.body.classList.toggle('focus')?'收起':'展开');desk.decorate($('focus'))})
- bind('snapshot',async()=>{
-  if(playing)return pinLive()
-  $('snapshot').disabled=true
-  try{
-   await api('snapshot',payload())
-   text('live','分析已保存 · 可从历史记录重新打开')
-  }finally{$('snapshot').disabled=false}
- })
- bind('archive',historyList);bind('play',play)
- bind('finish',finishReplay)
- bind('vlt',async()=>status(await api('exportRecord',payload())))
- bind('demo',async()=>{
-  await stop()
-  const [all,ids]=await api('examples')
-  $('options').reset();mode('raw');panel(false)
-  drawFiles(all,ids,[])
-  const generated=all[ids[0]]?.[0].startsWith('模拟 CV')
-  text('live',generated?'独立模拟 CV · 非仪器采集':'本机 CV 示例 · 参比条件为界面设定')
- })
+  text('readout', '')
+  const fmt = (n) => +n.toPrecision(5)
+  if (measuring) {
+    text(
+      'readout',
+      geometry.warning
+        ? '拖选区间后显示结果'
+        : geometry.fit
+          ? '峰参数拟合 · ' + checked().length + ' 条曲线'
+          : scan
+            ? '按采集顺序分段　·　拖动可重新选择两端'
+            : '时间加权均值　·　拖动可重新选择区间',
+    )
+    return
+  }
+  $('readout').append(el('span', '首条曲线末点'))
+  last[0].forEach((v, i) => {
+    const unit = labels[i].match(/\(([^()]*)\)$/)?.[1] || labels[i].split(' / ')[1] || ''
+    $('readout').append(el('b', fmt(v) + ' ' + unit))
+  })
+}
+function formSet(form, data) {
+  for (const node of form.elements)
+    if (node.name && Object.hasOwn(data, node.name)) node.value = data[node.name]
+}
+function panel(show) {
+  $('styleForm').hidden = !show
+  $('analysisBody').hidden = show
+  $('analysisTab').classList.toggle('selected', !show)
+  $('paperTab').classList.toggle('selected', show)
+  $('analyze').scrollTop = 0
+  desk.resultsOnly(false)
+}
+function inspectPoints() {
+  const box = $('canvas'),
+    dot = el('div', '')
+  dot.id = 'cursor'
+  box.append(dot)
+  dot.hidden = true
+  let seq = 0,
+    pending = false
+  function hide() {
+    dot.hidden = true
+    seq++
+  }
+  box.onmouseleave = hide
+  box.onmousemove = async (e) => {
+    if (!$('selection').hidden || pending || !axes || !$('plot').hasAttribute('src')) return
+    const how = $('styleForm').elements.cursorMode.value
+    if (how === 'off' || (view !== 'curve' && how !== 'free')) return hide()
+    if (plotNav.busy() || hand.busy() || $('plot').classList.contains('pending')) return hide()
+    const r0 = plotNav.frame(e)
+    if (!r0?.inside) return hide()
+    const { x, y, w, h, x0, y0 } = r0
+    if (how === 'free') {
+      dot.hidden = false
+      dot.style.left = x0 + x * w + 'px'
+      dot.style.top = y0 + (1 - y) * h + 'px'
+      dot.classList.toggle('flip', x > 0.5)
+      const u = axes.log
+        ? axes.x[0] * (axes.x[1] / axes.x[0]) ** x
+        : axes.x[0] + x * (axes.x[1] - axes.x[0])
+      const v = axes.y[0] + y * (axes.y[1] - axes.y[0])
+      dot.dataset.value = '坐标  ( ' + +u.toPrecision(6) + ', ' + +v.toPrecision(6) + ' )'
+      return
+    }
+    const token = ++seq,
+      r = revision
+    pending = true
+    try {
+      const pt = await api('point', { x, y, w, h })
+      if (token !== seq || r !== revision) return
+      if (!pt) return hide()
+      dot.hidden = false
+      dot.style.left = x0 + pt[5] * w + 'px'
+      dot.style.top = y0 + (1 - pt[6]) * h + 'px'
+      dot.classList.toggle('flip', pt[5] > 0.5)
+      dot.dataset.value =
+        '曲线 ' +
+        pt[1] +
+        ' · 第 ' +
+        pt[2] +
+        ' 点  ( ' +
+        +pt[3].toPrecision(6) +
+        ', ' +
+        +pt[4].toPrecision(6) +
+        ' )'
+    } catch (e) {
+      issue(e)
+    } finally {
+      pending = false
+    }
+  }
+  new MutationObserver(hide).observe($('plot'), { attributes: true, attributeFilter: ['src'] })
+}
+function clearIntervalFields() {
+  $('fromX').value = $('toX').value = ''
+  $('segment').value = '1'
+  $('relationship').value = 'curve'
+}
+function setupStudio() {
+  chartNotes.attach()
+  plotNav.attach()
+  setupInterval()
+  inspectPoints()
+  const paths = {
+    open: 'M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',
+    load: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+    save: 'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',
+    archive: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
+    more: 'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m8 2v4m-9 2v4',
+  }
+  for (const [id, d] of Object.entries(paths))
+    $(id).insertAdjacentHTML(
+      'afterbegin',
+      '<svg stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="' +
+        d +
+        '"/></svg>',
+    )
+  for (const key of ['x', 'y']) {
+    const row = el('div', '')
+    for (const [f, title] of [
+      ['min', '下限'],
+      ['max', '上限'],
+      ['step', '间隔'],
+    ]) {
+      const node = el('input', '')
+      node.name = key + f
+      node.placeholder = '自动'
+      const label = el('label', key.toUpperCase() + ' ' + title)
+      label.append(node)
+      row.append(label)
+    }
+    $('axes').append(row)
+  }
+  $('styleForm').oninput = () => schedule()
+  $('styleForm').onsubmit = (e) => e.preventDefault()
+  bind('defaults', () => {
+    plotNav.tool('')
+    $('styleForm').reset()
+    schedule(0)
+  })
+  bind('all', catalog)
+  bind('analysisTab', () => panel(false))
+  bind('paperTab', () => panel(true))
+  bind('focus', () => {
+    text('focus', document.body.classList.toggle('focus') ? '收起' : '展开')
+    desk.decorate($('focus'))
+  })
+  bind('snapshot', async () => {
+    if (playing) return pinLive()
+    $('snapshot').disabled = true
+    try {
+      await api('snapshot', payload())
+      text('live', '分析已保存 · 可从历史记录重新打开')
+    } finally {
+      $('snapshot').disabled = false
+    }
+  })
+  bind('archive', historyList)
+  bind('play', play)
+  bind('finish', finishReplay)
+  bind('vlt', async () => status(await api('exportRecord', payload())))
+  bind('demo', async () => {
+    await stop()
+    const [all, ids] = await api('examples')
+    $('options').reset()
+    mode('raw')
+    panel(false)
+    drawFiles(all, ids, [])
+    const generated = all[ids[0]]?.[0].startsWith('模拟 CV')
+    text('live', generated ? '独立模拟 CV · 非仪器采集' : '本机 CV 示例 · 参比条件为界面设定')
+  })
 }
 
-function setupInterval(){
- const box=$('canvas'),band=$('selection')
- let drag=null
- const clear=()=>{drag=null;band.hidden=true}
- const refresh=()=>{
-  $('relationship').value='curve'
-  schedule()
- }
- bind('resetWindow',()=>{
-  $('fromX').value=$('toX').value=''
-  refresh()
- })
- $('fromX').oninput=$('toX').oninput=refresh
- box.addEventListener('pointerdown',e=>{
-  if(e.button!==0||view!=='curve'||!['window','corrosion'].includes($('mode').value)||!axes||axes.fit||!$('plot').hasAttribute('src'))return
-  const rect=plotNav.frame(e)
-  if(!rect?.inside||plotNav.busy()||$('plot').classList.contains('pending'))return
-  const {left,x0,y0,w,h,x}=rect,start=x*w
-  drag={id:e.pointerId,left,x0,width:w,start,rev:revision,span:axes.x}
-  box.setPointerCapture(e.pointerId)
-  Object.assign(band.style,{top:y0+'px',left:(x0+start)+'px',width:'0px',height:h+'px'})
-  band.hidden=false;$('cursor').hidden=true
-  e.preventDefault()
- })
- const bounds=e=>{
-  const {left,x0,width,start}=drag
-  const end=Math.max(0,Math.min(width,e.clientX-left-x0))
-  const xs=[Math.min(start,end),Math.max(start,end)]
-  band.style.left=(x0+xs[0])+'px'
-  band.style.width=(xs[1]-xs[0])+'px'
-  const range=xs.map(t=>+(drag.span[0]+t/width*(drag.span[1]-drag.span[0])).toPrecision(7)).sort((a,b)=>a-b)
-  text('readout',range.join('   –   ')+' '+$('axisUnit').textContent)
-  return {range,pixels:xs[1]-xs[0]}
- }
- box.addEventListener('pointermove',e=>{
-  if(!drag||drag.id!==e.pointerId)return
-  if(drag.rev!==revision)return clear()
-  bounds(e)
- })
- box.addEventListener('pointerup',e=>{
-  if(!drag||drag.id!==e.pointerId)return
-  if(drag.rev!==revision)return clear()
-  const {range,pixels}=bounds(e)
-  clear()
-  if(pixels<4){text('readout','请横向拖动选择区间');return}
-  if($('mode').value==='corrosion')return corrosion.pick(axes.corrosion,range)
-  $('fromX').value=range[0];$('toX').value=range[1]
-  refresh()
- })
- box.addEventListener('lostpointercapture',clear)
- box.addEventListener('pointercancel',clear)
+function setupInterval() {
+  const box = $('canvas'),
+    band = $('selection')
+  let drag = null
+  const clear = () => {
+    drag = null
+    band.hidden = true
+  }
+  const refresh = () => {
+    $('relationship').value = 'curve'
+    schedule()
+  }
+  bind('resetWindow', () => {
+    $('fromX').value = $('toX').value = ''
+    refresh()
+  })
+  $('fromX').oninput = $('toX').oninput = refresh
+  box.addEventListener('pointerdown', (e) => {
+    if (
+      e.button !== 0 ||
+      view !== 'curve' ||
+      !['window', 'corrosion'].includes($('mode').value) ||
+      !axes ||
+      axes.fit ||
+      !$('plot').hasAttribute('src')
+    )
+      return
+    const rect = plotNav.frame(e)
+    if (!rect?.inside || plotNav.busy() || $('plot').classList.contains('pending')) return
+    const { left, x0, y0, w, h, x } = rect,
+      start = x * w
+    drag = { id: e.pointerId, left, x0, width: w, start, rev: revision, span: axes.x }
+    box.setPointerCapture(e.pointerId)
+    Object.assign(band.style, { top: y0 + 'px', left: x0 + start + 'px', width: '0px', height: h + 'px' })
+    band.hidden = false
+    $('cursor').hidden = true
+    e.preventDefault()
+  })
+  const bounds = (e) => {
+    const { left, x0, width, start } = drag
+    const end = Math.max(0, Math.min(width, e.clientX - left - x0))
+    const xs = [Math.min(start, end), Math.max(start, end)]
+    band.style.left = x0 + xs[0] + 'px'
+    band.style.width = xs[1] - xs[0] + 'px'
+    const range = xs
+      .map((t) => +(drag.span[0] + (t / width) * (drag.span[1] - drag.span[0])).toPrecision(7))
+      .sort((a, b) => a - b)
+    text('readout', range.join('   –   ') + ' ' + $('axisUnit').textContent)
+    return { range, pixels: xs[1] - xs[0] }
+  }
+  box.addEventListener('pointermove', (e) => {
+    if (!drag || drag.id !== e.pointerId) return
+    if (drag.rev !== revision) return clear()
+    bounds(e)
+  })
+  box.addEventListener('pointerup', (e) => {
+    if (!drag || drag.id !== e.pointerId) return
+    if (drag.rev !== revision) return clear()
+    const { range, pixels } = bounds(e)
+    clear()
+    if (pixels < 4) {
+      text('readout', '请横向拖动选择区间')
+      return
+    }
+    if ($('mode').value === 'corrosion') return corrosion.pick(axes.corrosion, range)
+    $('fromX').value = range[0]
+    $('toX').value = range[1]
+    refresh()
+  })
+  box.addEventListener('lostpointercapture', clear)
+  box.addEventListener('pointercancel', clear)
 }
 
-function autoResults(metrics,names,colors){
- const partial=playing||+$('limit').value<100
- const timed=files[checked()[0]]?.[1]==='t'
- const waves=metrics.some(m=>m['Ew / V']!=null)
- text('plotName',waves?'波位与波高':'自动寻峰')
- text('readout',(partial?'回放暂算 · ':'')+names.length+' 条曲线　'+metrics.length+(waves?' 处结果　·　波高取两条切线之差':' 个峰　·　虚线为基线，竖线为净峰高'))
- text('resultTitle',waves?'自动测量':'峰参数')
- text('measureNote',partial?'当前段尚未结束，峰和基线会随新数据变化。':timed?'按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。':waves?'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为 RHE。':'按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。')
- $('measureNote').classList.remove('pending')
- names.forEach((name,i)=>{
-  const results=metrics.filter(m=>m['曲线']===i+1)
-  const section=el('article','')
-  section.style.setProperty('--series',colors[i])
-  section.append(el('b',name))
-  if(!results.length)section.append(el('p','未检出峰。请检查段长、峰方向和搜索宽度。'))
-  const row=$('files').children[checked()[i]]
-  const quick=el('div','')
-  quick.className='quickValues peakQuick'
-  const fmt=n=>Number(n.toPrecision(5))
-  for(const m of results){
-   const wave=m['Ew / V']!=null
-   const unitKey=Object.keys(m).find(k=>k.startsWith(wave?'净波高 / ':'净峰高 / '))
-   const unit=unitKey.split(' / ')[1]
-   const height=fmt(m[unitKey])+' '+unit
-   const ep=timed?fmt(m['tp / s'])+' s':fmt(m[wave?'Ew / V':'Ep / V'])+' V'
-   const heading=el('div','')
-   heading.className='peakHead'
-   heading.append(el('small',(timed?'第 '+m['峰序号']+' 峰':'第 '+m['扫描段']+' 段')+' · '+m['方向']),el('small',m['峰形']))
-   section.append(heading)
-   const entry=(key,value)=>{
-    const r=el('div','')
-    r.append(el('small',key),el('strong',value));section.append(r)
-   }
-   if(wave){
-    entry('波电位 Ew',ep)
-    entry(unit.includes('cm')?'净波电流密度':'波电流 iw',height)
-    if(unit.includes('cm'))entry('波电流 iw',fmt(m['iw / A']*1e6)+' µA')
-   }else{
-   if(timed){
-    entry('峰时间 tp',ep)
-    entry('半高宽',fmt(m['半高宽 / s'])+' s')
-   }else{
-   entry('峰电位 Ep',ep)
-   entry('半峰电位 Eh',fmt(m['Eh / V'])+' V')
-   if(m['半高宽 / V']!=null)entry('半高宽',fmt(m['半高宽 / V']*1000)+' mV')
-   }
-   entry(unit.includes('cm')?'净峰电流密度':'峰电流 ip',height)
-   if(unit.includes('cm'))entry('峰电流 ip',fmt(m['ip / A']*1e6)+' µA')
-   const q=m['电量 / C']
-   const kind=m['峰面积类型']
-   if(q==null)entry(kind+' 面积',fmt(m['面积 / (V A)'])+' V·A')
-   else{
-    const [scale,label]=[[1,'C'],[1e3,'mC'],[1e6,'µC'],[1e9,'nC'],[1e12,'pC']].find(([f])=>Math.abs(q)*f>=1||f===1e12)
-    entry(kind+' 电量',fmt(q*scale)+' '+label)
-   }
-   }
-   const item=el('span',m['方向']+'　'+ep+'　')
-   item.append(el('b',height));quick.append(item)
-  }
-  if(results.length)row.querySelector('button').append(quick)
-  $('notes').append(section)
- })
+function autoResults(metrics, names, colors) {
+  const partial = playing || +$('limit').value < 100
+  const timed = files[checked()[0]]?.[1] === 't'
+  const waves = metrics.some((m) => m['Ew / V'] != null)
+  text('plotName', waves ? '波位与波高' : '自动寻峰')
+  text(
+    'readout',
+    (partial ? '回放暂算 · ' : '') +
+      names.length +
+      ' 条曲线　' +
+      metrics.length +
+      (waves ? ' 处结果　·　波高取两条切线之差' : ' 个峰　·　虚线为基线，竖线为净峰高'),
+  )
+  text('resultTitle', waves ? '自动测量' : '峰参数')
+  text(
+    'measureNote',
+    partial
+      ? '当前段尚未结束，峰和基线会随新数据变化。'
+      : timed
+        ? '按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。'
+        : waves
+          ? 'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为 RHE。'
+          : '按原始电位寻峰，Ep 和 Eh 显示为 RHE。扩散峰只积至峰顶。',
+  )
+  $('measureNote').classList.remove('pending')
+  names.forEach((name, i) => {
+    const results = metrics.filter((m) => m['曲线'] === i + 1)
+    const section = el('article', '')
+    section.style.setProperty('--series', colors[i])
+    section.append(el('b', name))
+    if (!results.length) section.append(el('p', '未检出峰。请检查段长、峰方向和搜索宽度。'))
+    const row = $('files').children[checked()[i]]
+    const quick = el('div', '')
+    quick.className = 'quickValues peakQuick'
+    const fmt = (n) => Number(n.toPrecision(5))
+    for (const m of results) {
+      const wave = m['Ew / V'] != null
+      const unitKey = Object.keys(m).find((k) => k.startsWith(wave ? '净波高 / ' : '净峰高 / '))
+      const unit = unitKey.split(' / ')[1]
+      const height = fmt(m[unitKey]) + ' ' + unit
+      const ep = timed ? fmt(m['tp / s']) + ' s' : fmt(m[wave ? 'Ew / V' : 'Ep / V']) + ' V'
+      const heading = el('div', '')
+      heading.className = 'peakHead'
+      heading.append(
+        el(
+          'small',
+          (timed ? '第 ' + m['峰序号'] + ' 峰' : '第 ' + m['扫描段'] + ' 段') + ' · ' + m['方向'],
+        ),
+        el('small', m['峰形']),
+      )
+      section.append(heading)
+      const entry = (key, value) => {
+        const r = el('div', '')
+        r.append(el('small', key), el('strong', value))
+        section.append(r)
+      }
+      if (wave) {
+        entry('波电位 Ew', ep)
+        entry(unit.includes('cm') ? '净波电流密度' : '波电流 iw', height)
+        if (unit.includes('cm')) entry('波电流 iw', fmt(m['iw / A'] * 1e6) + ' µA')
+      } else {
+        if (timed) {
+          entry('峰时间 tp', ep)
+          entry('半高宽', fmt(m['半高宽 / s']) + ' s')
+        } else {
+          entry('峰电位 Ep', ep)
+          entry('半峰电位 Eh', fmt(m['Eh / V']) + ' V')
+          if (m['半高宽 / V'] != null) entry('半高宽', fmt(m['半高宽 / V'] * 1000) + ' mV')
+        }
+        entry(unit.includes('cm') ? '净峰电流密度' : '峰电流 ip', height)
+        if (unit.includes('cm')) entry('峰电流 ip', fmt(m['ip / A'] * 1e6) + ' µA')
+        const q = m['电量 / C']
+        const kind = m['峰面积类型']
+        if (q == null) entry(kind + ' 面积', fmt(m['面积 / (V A)']) + ' V·A')
+        else {
+          const [scale, label] = [
+            [1, 'C'],
+            [1e3, 'mC'],
+            [1e6, 'µC'],
+            [1e9, 'nC'],
+            [1e12, 'pC'],
+          ].find(([f]) => Math.abs(q) * f >= 1 || f === 1e12)
+          entry(kind + ' 电量', fmt(q * scale) + ' ' + label)
+        }
+      }
+      const item = el('span', m['方向'] + '　' + ep + '　')
+      item.append(el('b', height))
+      quick.append(item)
+    }
+    if (results.length) row.querySelector('button').append(quick)
+    $('notes').append(section)
+  })
 }
