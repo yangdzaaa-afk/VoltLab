@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from voltlab import __version__
+from voltlab.acquisition import dummy
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.ocpt_run import acquire
 from voltlab.acquisition.spot import isolated_spot
@@ -19,6 +20,15 @@ def main(argv=None):
     group.add_argument(
         "--ocpt", action="store_true", help="Isolated OCPT input series. Changes measurement paths."
     )
+    group.add_argument(
+        "--internal",
+        choices=("i-t", *dummy.SWEEPS),
+        help="Internal resistor check only. Disconnect external leads.",
+    )
+    parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
+    parser.add_argument("--width", type=int, choices=dummy.SPANS)
+    parser.add_argument("--rate", type=int, choices=dummy.RATES)
+    parser.add_argument("--direction", choices=("up", "down"))
     parser.add_argument("--interval", type=float)
     parser.add_argument("--points", type=int)
     parser.add_argument(
@@ -48,7 +58,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.stream and (not args.ocpt or args.stop_after is not None):
         parser.error("--stream requires --ocpt without --stop-after.")
-    if args.ocpt:
+    internal = None
+    sweep = (args.width, args.rate, args.direction)
+    if (args.internal == "i-t") != (args.millivolts is not None):
+        parser.error("Use --millivolts only with --internal i-t.")
+    if args.internal in dummy.SWEEPS:
+        if None in sweep:
+            parser.error("Sweep requires --width, --rate and --direction.")
+        internal = dict(method=args.internal, width=args.width, rate=args.rate, up=args.direction == "up")
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif any(x is not None for x in sweep):
+        parser.error("Sweep settings require an internal sweep.")
+    elif args.internal:
+        internal = dict(method="i-t", mv=args.millivolts)
+    if args.ocpt or args.internal:
         if (
             not args.isolated
             or args.baud != 115200
@@ -56,7 +83,7 @@ def main(argv=None):
             or args.interval is None
             or not 2 <= args.points <= (3000 if args.stream else 300)
         ):
-            parser.error("OCPT requires --isolated --baud 115200 --interval and --points (2 to 300).")
+            parser.error("Series requires --isolated --baud 115200 --interval and bounded --points.")
         if args.stop_after is not None and not 1 <= args.stop_after < args.points:
             parser.error("--stop-after must be positive and smaller than --points.")
     elif any(x is not None for x in (args.points, args.interval, args.stop_after)):
@@ -83,9 +110,11 @@ def main(argv=None):
     )
     start = perf_counter()
     try:
-        if args.ocpt:
+        if args.ocpt or args.internal:
             points = trace["samples"] = []
-            acquire(
+            driver = dummy.acquire if args.internal else acquire
+            extra = dict(internal=internal) if args.internal else {}
+            driver(
                 args.port,
                 confirmed=args.isolated,
                 interval=args.interval,
@@ -96,6 +125,7 @@ def main(argv=None):
                     (round(t * 1000, 3), int.from_bytes(raw, "little"))
                 ),
                 cancel=lambda: len(points) == args.stop_after,
+                **extra,
             )
         elif args.ocp:
             isolated_spot(args.port, confirmed=args.isolated, trace=trace)

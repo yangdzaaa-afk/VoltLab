@@ -121,7 +121,11 @@ class Host(Cycle):
         self.put(0xE17680, 2202)
         self.em.mem_write(0xE177A4, struct.pack("<4f", zero, 0.003, 0.008, 0.0032))
         self.em.mem_write(0xD91614, struct.pack("<4f", gain, 0.998, 0.994, 0.999))
+        self.settings_boundary()
         self.run(0x702570, end=0x708A08, limit=12000000)
+
+    def settings_boundary(self):
+        """Set additional method fields before entering the common validation path."""
 
     def verify_series(self, interval, n):
         self.init(interval, interval * n)

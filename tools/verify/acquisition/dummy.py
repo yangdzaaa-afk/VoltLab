@@ -1,0 +1,243 @@
+"""Compare the internal resistor route to the original with synthetic USB input.
+
+Runs only native numerical and communication fragments in Unicorn. The second
+route is a negative control for the internal/external selection. It never opens
+a device and is not available in the desktop or in the acquisition helper.
+"""
+
+import argparse
+import struct
+from pathlib import Path
+
+from unicorn import UC_HOOK_CODE
+
+from tools.verify.acquisition.ocpt_run import ECHO, FRAME, OBJ, Host, X, Y
+from voltlab.acquisition import dummy
+from voltlab.acquisition.decoders.adc import single
+from voltlab.formats.chi_archive import NUMBER
+
+VIEW = 0x2800000
+SOURCE = FRAME - 0x325C
+DEFAULT_CHECK = (32768 * 50000).to_bytes(4, "little")
+
+
+class InternalHost(Host):
+    def __init__(self, exe):
+        super().__init__(exe)
+        self.map_pages(FRAME - 0x7000, FRAME - 0x6000)
+        self.map_pages(VIEW + 0x800000, VIEW + 0x803000)
+        for lo, hi in (
+            (0x4F3E18, 0x4F3E80),
+            (0xC28368, 0xC2838A),
+            (0x4E7167, 0x4E7179),
+            (0x4F126E, 0x4F12A6),
+            (0x4E73EE, 0x4E7424),
+            (0x6D5E70, 0x6D615E),
+            (0x431800, 0x431861),
+            (0x70DD70, 0x70DF30),
+            (0x709D50, 0x70B270),
+            (0x70E110, 0x713B60),
+            (0x733830, 0x7354C0),
+            (0x713C90, 0x717535),
+            (0x71DCA0, 0x722160),
+            (0x728020, 0x728BD0),
+        ):
+            self.load(lo, hi)
+        self.stub(0x491390, 1)  # graph drawing
+        for addr in (0x7C9BE0, 0x7C9D00):
+            self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
+        for site in (0x706C87, 0x706D31, 0x706D74):
+            self.em.hook_add(UC_HOOK_CODE, self.check_input, begin=site, end=site)
+
+    def selector(self, internal):
+        # The macro condition has selected one of these two assignments.
+        for start, text in ((0x4F3E18, "dummyon"), (0x4F3E4C, "dummyoff")):
+            ptr = self.get(start + 1)
+            assert self.em.mem_read(ptr, 2 * len(text) + 2).decode("utf-16le") == text + "\0"
+        self.put(FRAME - 0x1AAC, VIEW)
+        self.put(FRAME - 0x6630, VIEW)
+        self.put(VIEW + 0x8024FC, 1 - internal)
+        entry = 0x4F3E32 if internal else 0x4F3E66
+        self.run(entry, end=entry + 16)
+        self.run(0x4E7167, end=0x4E7179)
+        assert self.get(SOURCE + 0xFAC) == internal
+        self.put(OBJ + 0xFAC, self.get(SOURCE + 0xFAC))
+
+    def range_pair(self, sensitivity):
+        # Run the sensitivity conversion, both view assignments, and both
+        # independent transfers into the instrument object's stack image.
+        self.put(FRAME - 0x1AAC, VIEW)
+        self.put(FRAME - 0x6630, VIEW)
+        self.em.mem_write(FRAME - 0x10, struct.pack("<f", sensitivity))
+        self.em.mem_write(FRAME - 0xAA4, bytes(0x200))
+        self.run(0x4F126E, end=0x4F12A6)
+        self.run(0x4E73EE, end=0x4E7424)
+        return self.get(SOURCE + 0x12FC), struct.unpack("<f", self.em.mem_read(SOURCE + 0x1608, 4))[0]
+
+    def settings_boundary(self):
+        self.selector(self.internal)
+        # The complete common method entry executes the hold-field transfer.
+        self.put(OBJ + 0xF68, 0)
+        index, value = self.range_pair(self.plan.sensitivity)
+        assert index + 1 == self.plan.range_code and value == self.plan.sensitivity
+        self.put(OBJ + 0x12FC, index)
+        self.put(OBJ + 0xF18, 0)  # positive anodic convention
+        self.floats({0x1608: value, 0x15CC: self.plan.mv / 1000})
+        if self.plan.method in dummy.SWEEPS:
+            p = self.plan
+            width = p.width / 1000
+            segments = 2 if p.method == "CV" else 1
+            self.floats(
+                {
+                    0x15D8: width if p.up else -width,
+                    0x15DC: width,
+                    0x15E0: -width,
+                    0x15E8: p.rate / 1000,
+                    0x15F0: int(p.up),
+                    0x15F4: segments,
+                    0x15F8: segments,
+                    0x15FC: 0.001,
+                    0x1604: 0.001,
+                }
+            )
+        self.put(FRAME - 0x27C, OBJ)
+        self.put(FRAME + 8, self.ui)
+
+    def check_input(self, em, addr, *_):
+        if addr == 0x706C87:
+            assert self.cursor == len(self.rx)
+            self.rx += self.check
+        elif addr == 0x706D31:
+            self.halted = "connection"
+            em.emu_stop()
+        elif addr == 0x706D74:
+            self.start_V = struct.unpack("<f", em.mem_read(FRAME - 0x10, 4))[0]
+
+    def next_byte(self, em, *_):
+        # Stop at the next requested byte. Never synthesize the rest of a
+        # recorded measurement when replaying an interrupted run.
+        if self.partial and self.payload and self.cursor == len(self.rx):
+            self.halted = "end of recorded prefix"
+            em.emu_stop()
+
+    def observe(self, em, addr, *args):
+        super().observe(em, addr, *args)
+        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 20, 26):
+            return
+        n = self.get(OBJ + 0x1B88)
+        size = self.get(OBJ + 0x1B94)
+        divider = int(self.f(0x1E3C))
+        assert 2 <= n <= 3000 and size in (4, 5) and divider > 0
+        if self.raw is None:
+            self.raw = b"".join(
+                (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n)
+            )
+        assert self.cursor == len(self.rx)
+        if self.partial:
+            assert 0 < len(self.raw) < n * size and len(self.raw) % size == 0
+        else:
+            assert len(self.raw) == n * size
+        self.payload = True
+        self.rx += self.raw
+
+    def replay(
+        self, plan, *, raw=None, check=DEFAULT_CHECK, internal=True, zero=0.007, gain=0.993, partial=False
+    ):
+        self.partial, self.payload = partial, False
+        self.plan, self.check, self.internal = plan, check, int(internal)
+        self.start_V = None
+        self.init(
+            plan.interval, plan.count * plan.interval, NUMBER[plan.method], raw=raw, zero=zero, gain=gain
+        )
+
+    def verify(self, plan, **kw):
+        self.replay(plan, **kw)
+        coeff = dict(channel=1, span=10.0, zero=self.f(0x1820), gain=self.f(0x1828))
+        connection = dummy.preflight(self.check, coeff, plan.mv)
+        assert connection["passed"] == (self.halted != "connection")
+        if not connection["passed"]:
+            assert len(self.records) == 13
+            return 0
+        assert self.start_V == connection["potential_V"]
+        count = len(self.raw) // plan.channel(coeff).size
+        assert self.get(OBJ + 0x1340) == count and self.cursor == len(self.rx)
+        if self.partial:
+            assert self.halted == "end of recorded prefix"
+        assert self.f(0x1E5C) == plan.sensitivity
+        expected = [*plan.setup, (plan.request, 0)]
+        if not self.partial:
+            expected.extend(plan.finish)
+        if not self.internal:
+            assert [k for k, _ in self.frames].count(2) == 1
+            assert len(self.records) == len(expected) + 1
+            assert [tx for tx, _ in self.records if tx[2:4] != b"\x02\0"] == [
+                ECHO + tx for tx, _ in expected
+            ]
+            return plan.count
+        assert not any(slot == 2 for slot, _ in self.frames)
+        waits = []
+        launch = len(plan.setup) + 1 if plan.method != "SCV" and not self.partial else -1
+        for i, ((tx, echo), (frame, delay)) in enumerate(zip(self.records, expected, strict=True), 1):
+            assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
+            if delay:
+                waits.append((i, delay))
+            if i == launch:
+                waits.extend([(i, 100), (i, 100)])
+        assert self.waits == waits, (self.waits, waits)
+        assert self.tx == b"".join(
+            row[0] + (bytes((27, 27)) if i == launch else b"") for i, row in enumerate(self.records, 1)
+        )
+        spec = plan.channel(coeff)
+        charge = 0.0
+        axis = dummy.coordinates(plan, spec)
+        for i, (x, y) in enumerate(zip(self.series(X, count), self.series(Y, count), strict=True)):
+            p = spec.sample(self.raw[i * spec.size : (i + 1) * spec.size], i, charge)
+            charge = p.charge
+            time = next(axis)
+            assert time == x and p.value == y, (i, x, time, y, p.value)
+        if charge is not None:
+            assert charge == self.f(0x1814), (charge, self.f(0x1814))
+        return count
+
+
+def verify(exe):
+    host = InternalHost(exe)
+    for i in range(12):
+        expected = single(10 ** (-i - 1))
+        assert host.range_pair(expected) == (i, expected)
+    count = total = 0
+    for mv in dummy.LEVELS:
+        for dt in (0.02, 0.05, 0.1, 0.125, 0.2, 0.25, 0.5):
+            for n in (2, 3, 10, 35, 60, 100, 300, 600):
+                if n * dt <= 30:
+                    plan = dummy.amperometry(mv, dt, n)
+                    total += host.verify(plan)
+                    count += 1
+            host.verify(dummy.amperometry(mv, dt, 10), internal=False)
+        for v in (-0.125, -0.10001, -0.09999, 0, 0.09999, 0.10001, 0.125):
+            raw = int((32768 - (v + mv / 1000) * 32768 / 10) * 50000).to_bytes(4, "little")
+            host.verify(dummy.amperometry(mv, 0.1, 5), check=raw, zero=0, gain=1)
+    for method in dummy.SWEEPS:
+        for width in dummy.SPANS:
+            for rate in [20] if method == "SCV" else dummy.RATES:
+                for up in (True, False):
+                    plan = dummy.sweep_check(method, width, rate, up)
+                    total += host.verify(plan)
+                    count += 1
+                    host.verify(plan, internal=False)
+    for method in (*dummy.SWEEPS, "i-t"):
+        plan = (
+            dummy.sweep_check(method, 20, 20, True) if method != "i-t" else dummy.amperometry(0, 0.2, 15)
+        )
+        spec = plan.channel(dict(zero=0.007, gain=0.993))
+        raw = (32768 * int(spec.divider)).to_bytes(spec.size, "little") * 4
+        assert host.verify(plan, raw=raw, partial=True) == 4
+    return count, total
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("核对工具依赖断言，请勿使用 -O")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    print("内置电阻方法核查 %d 组、%d 点，未连接仪器。" % verify(parser.parse_args().exe))

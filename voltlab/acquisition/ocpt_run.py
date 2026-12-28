@@ -65,19 +65,19 @@ def setup(interval):
     )
 
 
-def _series(t):
+def _series(t, *, dac=32768, range_code=1, direction=0):
     # Fields shared by several methods include constructor defaults and
     # DAC midscale. A zero-filled array is not a valid OCPT request.
     return _packet(
         26,
+        dac,
         32768,
-        32768,
         0,
         0,
         0,
         0,
         0,
-        1,
+        range_code,
         0,
         t.reload,
         t.prescale,
@@ -95,7 +95,7 @@ def _series(t):
         t.high,
         0,
         2,
-        0,
+        direction,
         0,
         0,
         0,
@@ -130,10 +130,10 @@ def finish():
     )
 
 
-def _stop(link):
+def _stop(link, *, abort=True):
     port = link.port
     stop = link.trace["stop"] = {"sent": 0}
-    for _ in range(2):
+    for _ in range(2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
         stop["sent"] += 1
@@ -157,6 +157,8 @@ def _stop(link):
             sleep(0.01)
             continue
         data = port.read(n)
+        if not capture:
+            stop["first_tail_ms"] = round((perf_counter() - t0) * 1000, 1)
         capture += data
         last = perf_counter()
         stop["trailing_bytes"] = len(capture)
@@ -165,7 +167,7 @@ def _stop(link):
             raise IOError("读取停止后的尾部数据失败，请现场检查")
     stop["quiet_ms"] = round((now - t0) * 1000, 1)
     marker = b"\x55" + b"\xe0" * 10
-    if capture.endswith(marker):
+    if abort and capture.endswith(marker):
         link.stop_reply = marker
         del capture[-len(marker) :]
         stop["marker_bytes"] = len(marker)
