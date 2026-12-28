@@ -25,6 +25,52 @@ WORDS = (
 )
 # fmt: on
 
+# Literal calls in the examined routines. Shared slots do not identify
+# the method. The absence of a slot here does not prove it is impossible.
+SITES = {
+    "CV": (13, 14),
+    "LSV": (13, 14),
+    "SCV": (20,),
+    "TAFEL": (7, 13),
+    "CA": (16,),
+    "CC": (16, 17),
+    "DPV": (19,),
+    "NPV": (19,),
+    "SWV": (22,),
+    "ACV": (23, 24, 67),
+    "SHACV": (23, 24, 67),
+    "i-t": (26,),
+    "BE": (27,),
+    "HMV": (50, 51),
+    "IMP": (7, 23, 38, 40, 41, 43, 47, 48, 52, 55, 56, 58, 67, 98, 99, 100),
+    "CP": (28, 40, 41, 47, 48),
+    "PSA": (28, 40, 41, 47, 48),
+    "IMPT": (23, 38, 43, 67, 99, 100),
+    "DPA": (69,),
+    "TPA": (71,),
+    "DDPA": (70,),
+    "CPCR": (40, 41, 47, 48, 68),
+    "DNPV": (72,),
+    "OCPT": (26, 47, 48),
+    "SSF": (81,),
+    "IMPE": (23, 38, 43, 67, 99, 100),
+    "STEP": (82,),
+    "ISTEP": (40, 41, 88),
+    "IPAD": (85,),
+    "ECN": (7, 30, 47, 48),
+    "FTACV": (21, 23, 67),
+}
+
+
+def check_method_slot(method, request):
+    """Cross-check a parsed recording with a separately established method."""
+    if type(method) is not str or method not in SITES:
+        raise ValueError("请独立给出实验方法，不能从指令号猜测")
+    if request.slot not in SITES[method]:
+        raise ValueError("尚未在该方法的已查调用位置确认此槽位")
+    if len(request.words) != WORDS[request.slot]:
+        raise ValueError("记录长度不符")
+
 
 @dataclass(frozen=True, slots=True)
 class Request:
@@ -59,9 +105,9 @@ class OpenCircuitFields:
     width: int
 
 
-def open_circuit_fields(request: Request) -> OpenCircuitFields:
-    """Read the shared 37-word layout only for the verified OCPT dispatch."""
-    if request.slot != 26 or len(request.words) != 37:
+def open_circuit_fields(request: Request, *, method: str) -> OpenCircuitFields:
+    """OCPT must be established externally. Slot 26 also appears in i-t."""
+    if method != "OCPT" or request.slot != 26 or len(request.words) != 37:
         raise ValueError("请提供 OCPT 指令记录")
     words = request.words
     # +0x1B88 is used as an exact point limit only by modes 0 and 1.

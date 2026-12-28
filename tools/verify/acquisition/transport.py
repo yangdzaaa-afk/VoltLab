@@ -245,7 +245,7 @@ def verify_open_circuit(native):
             native.put(OBJ + 0x1B88, count)
             native.put(OBJ + 0x1B94, mode)
             native.run(SEND, 26)
-            info = open_circuit_fields(inspect_request(bytes(native.tx), native.rx))
+            info = open_circuit_fields(inspect_request(bytes(native.tx), native.rx), method="OCPT")
             assert (info.count_field, info.mode) == (count, mode)
             yield info
 

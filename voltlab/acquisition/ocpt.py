@@ -22,7 +22,7 @@ class Timing:
     high: int | None
 
     def mismatches(self, request):
-        info = open_circuit_fields(request)
+        info = open_circuit_fields(request, method="OCPT")
         words = request.words
         actual = dict(
             count=info.count_field,
@@ -158,7 +158,7 @@ def audit_cycle(records, *, omit_first_exit=False):
             if slot != request.slot or (words is not None and words != request.words):
                 raise ValueError("不匹配的通信记录")
             if slot == 26:
-                open_circuit_fields(request)
+                open_circuit_fields(request, method="OCPT")
         except ValueError:
             failures.append(index)
     return Audit(

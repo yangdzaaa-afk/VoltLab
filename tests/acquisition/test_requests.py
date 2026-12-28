@@ -4,9 +4,36 @@ import struct
 
 import pytest
 
-from voltlab.acquisition.requests import WORDS, inspect_request, open_circuit_fields
+from voltlab.acquisition.requests import (
+    SITES,
+    WORDS,
+    check_method_slot,
+    inspect_request,
+    open_circuit_fields,
+)
+from voltlab.formats.chi_archive import NUMBER
 
 ECHO = b"\x55\xaa"
+
+
+def test_shared_slot_needs_independent_method_context():
+    assert set(SITES) == set(NUMBER)
+    request = inspect_request(record(26, [0] * 37), ECHO)
+    for method in ("OCPT", "i-t"):
+        check_method_slot(method, request)
+    for method in ("i-t", None, 26, "CV"):
+        with pytest.raises(ValueError):
+            open_circuit_fields(request, method=method)
+    for method in (None, "CV", "26"):
+        with pytest.raises(ValueError):
+            check_method_slot(method, request)
+
+
+def test_all_audited_slots_have_valid_layouts():
+    for method, slots in SITES.items():
+        for slot in slots:
+            assert WORDS[slot] >= 0
+            check_method_slot(method, inspect_request(record(slot, [0] * WORDS[slot]), ECHO))
 
 
 def record(slot, args=()):
@@ -41,7 +68,7 @@ def test_never_resynchronize_on_numeric_data():
     with pytest.raises(TypeError):
         inspect_request("55AA", ECHO)
     with pytest.raises(ValueError, match="OCPT"):
-        open_circuit_fields(inspect_request(record(13, [0] * 37), ECHO))
+        open_circuit_fields(inspect_request(record(13, [0] * 37), ECHO), method="OCPT")
 
 
 @pytest.mark.parametrize("mode,width", [(0, 2), (1, 2), (2, 2), (4, 4), (5, 5), (3, None)])
@@ -52,7 +79,7 @@ def test_open_circuit(mode, width):
     request = inspect_request(record(26, args), ECHO)
     if width is None:
         with pytest.raises(ValueError, match="采样模式"):
-            open_circuit_fields(request)
+            open_circuit_fields(request, method="OCPT")
     else:
-        fields = open_circuit_fields(request)
+        fields = open_circuit_fields(request, method="OCPT")
         assert (fields.count_field, fields.mode, fields.width) == (0x12345678, mode, width)
