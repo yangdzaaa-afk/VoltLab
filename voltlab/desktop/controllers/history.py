@@ -10,6 +10,7 @@ from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import frame
 from voltlab.workflow import sessions
 from voltlab.workflow.pipeline import prepare, raw_view
+from voltlab.workflow.streaming import Stream
 
 
 def recordings(_api, _cmd, _p):
@@ -60,12 +61,21 @@ def restore(api, cmd, p):
     if cmd == "timeline":
         return sessions.timeline(path)
     items, o, state = sessions.load(path, options.get("revision"), options.get("cut", False))
-    if state != "complete":
+    selected = items
+    if "capture" in o:
+        channel = o["capture"].get("channel") if isinstance(o["capture"], dict) else None
+        if type(channel) is not int or not 0 <= channel < len(items):
+            raise ValueError("记录中的显示通道无效")
+        selected = [items[channel]]
+    if state != "complete" or "capture" in o:
         try:
-            prepare(items, deepcopy(o), preview=True)
+            prepare(selected, deepcopy(o), preview=True)
         except (ValueError, ArithmeticError):
             o = raw_view(o)
-    return api._add(items), o, state
+    library, ids = api._add(items)
+    if "capture" in o:
+        ids = [ids[channel]]
+    return (library, ids), o, state
 
 
 def begin(api, _cmd, p):
@@ -84,20 +94,26 @@ def begin(api, _cmd, p):
 def revise(api, cmd, p):
     run = api._session
     if not run:
-        raise ValueError("没有正在进行的回放")
+        raise ValueError("没有正在进行的记录")
     if cmd == "pin":
         note = str(p.get("note", "")).strip()
         return run.change(run.settings, note or "数据标记")
-    # Validate against the full source before changing the replay.
-    # Only the committed prefix is drawn by poll.
     o = deepcopy(p["o"])
     if run is api._batch.run:
         for k in ("sample", "batch", "conditionsFrom"):
             if k in run.settings:
                 o[k] = deepcopy(run.settings[k])
     o["limit"] = 100
-    result = prepare(run.items, o, preview=True)
-    bounds = get_bounds(result, o.get("paper"))
+    if isinstance(run, Stream):
+        current, _ = run.snapshot()
+        if not current:
+            raise ValueError("请在接收到两个完整点后修改分析")
+        prepare(current, o, preview=True)
+        bounds = None
+    else:
+        # Playback has a known end, so lock bounds to the whole experiment.
+        result = prepare(run.items, o, preview=True)
+        bounds = get_bounds(result, o.get("paper"))
     seq = run.change(o)
     api._bounds = bounds
     return dict(revision=seq, shift=o.get("shift"))
@@ -106,7 +122,7 @@ def revise(api, cmd, p):
 def playback(api, cmd, p):
     run = api._session
     if not run:
-        raise ValueError("没有正在进行的回放")
+        raise ValueError("没有正在进行的记录")
     if cmd == "pause":
         if p:
             run.paused.set()
@@ -115,12 +131,18 @@ def playback(api, cmd, p):
         return
     if cmd == "end":
         run.close()
-    items, info = run.snapshot()
+    streaming = isinstance(run, Stream)
+    if streaming:
+        items, info, all_items, options = run.view()
+        if info["state"] != "running":
+            info["library"] = api._capture.publish(api, all_items, run.channel, options)
+    else:
+        items, info = run.snapshot()
     info["record"] = run.path.name
     known = p if isinstance(p, dict) else dict(points=p, revision=0)
     changed = info["points"] != known.get("points") or info["revision"] != known.get("revision")
     if items and changed and cmd == "poll":
-        o = deepcopy(run.settings)
+        o = deepcopy(options if streaming else run.settings)
         try:
             result = prepare(items, o, preview=True)
             info["frame"] = frame(result, o, api._bounds)
@@ -128,6 +150,8 @@ def playback(api, cmd, p):
         except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as e:
             info["waiting"] = str(e)
             base = raw_view(o)
+            if "library" in info:
+                info["library"]["options"] = base
             fallback = prepare(items, base)
             info["raw"] = frame(fallback, base)
             api._chart = (fallback[1], info["raw"][-1])

@@ -4,6 +4,7 @@ import threading
 
 from voltlab.desktop.controllers import (
     batch,
+    capture,
     conversion,
     files,
     history,
@@ -23,6 +24,7 @@ def _routes():
     result = {}
     for module in (
         batch,
+        capture,
         conversion,
         files,
         history,
@@ -49,6 +51,7 @@ class Api:
         self._batch = worklist.Workspace()
         self._examples = None
         self._session = None
+        self._capture = capture.Workspace()
         self._imported_macro = None
         self._eis = impedance.Workspace()
         self._cv = simulation.Workspace()
@@ -57,10 +60,10 @@ class Api:
         self._watch = None
         self._conversion = None
 
-    def _list(self):
+    def _list(self, items=None):
         return [
             (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
-            for name, d in self._items
+            for name, d in (self._items if items is None else items)
         ]
 
     def _add(self, items):
@@ -78,6 +81,7 @@ class Api:
                 return dict(ok=False, error=str(e) or type(e).__name__)
 
     def _dispatch(self, cmd, p):
+        self._capture.check(cmd)
         action = COMMANDS.get(cmd)
         if action is not None:
             return action(self, cmd, p)

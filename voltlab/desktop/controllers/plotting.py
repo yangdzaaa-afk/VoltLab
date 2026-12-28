@@ -71,7 +71,10 @@ def data_table(api, cmd, p):
 
 
 def check_recipe(api, cmd, p):
-    items = [api._items[i] for i in p["ids"]]
+    if api._capture.pending:
+        items, _ = api._session.snapshot()
+    else:
+        items = [api._items[i] for i in p["ids"]]
     o = dict(p["o"], mode="raw", r="", cycle="", scan=p["o"].get("scan", ""))
     if not items:
         raise ValueError("请先选择原始信号")

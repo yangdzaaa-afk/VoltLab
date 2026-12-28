@@ -5,9 +5,10 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from voltlab.data.reference import reference, value
 from voltlab.formats.snapshot import Stamp, read_bin
 from voltlab.workflow import sessions
+from voltlab.workflow.incoming import can_find_peaks
+from voltlab.workflow.incoming import profile as profile
 from voltlab.workflow.pipeline import prepare
 
 
@@ -110,33 +111,6 @@ class Monitor:
         return arrivals, errors
 
 
-def profile(options):
-    """Only reusable quantities can accompany a new file, never a prior sample's fit or annotations."""
-    basis = options.get("basis", "raw")
-    current_sign = options.get("currentSign", "record")
-    if basis not in ("raw", "rhe") or current_sign not in ("record", "anodic", "cathodic"):
-        raise ValueError("请确认电位标度和原始电流方向")
-    ref = options.get("ref", {})
-    if basis == "raw":
-        if not isinstance(ref, dict) or not ref.get("kind"):
-            raise ValueError("请确认参比电极")
-        reference(ref)
-    area = options.get("area", "")
-    if area != "" and value(options, "area") <= 0:
-        raise ValueError("电极面积必须为正")
-    keys = (
-        "peakShape",
-        "searchWidth",
-        "peakSign",
-        "minDuration",
-        "maxDuration",
-        "minCurrent",
-        "timeSign",
-    )
-    peak = {key: options[key] for key in keys if key in options}
-    return dict(basis=basis, currentSign=current_sign, ref=dict(ref), area=area, limit=100, **peak)
-
-
 def archive(arrival, mode, options):
     """A single VLT needs compatible axes. Keep non-primary channels and both SSF axis types."""
     groups = {}
@@ -145,8 +119,7 @@ def archive(arrival, mode, options):
     saved, errors = [], []
     for kind, items in groups.items():
         # The analysis view offers SSF peaks only for the time segments.
-        available = kind == "t" or (kind == "E" and items[0][0].technique != "SSF")
-        auto = mode == "autopeak" and available
+        auto = mode == "autopeak" and can_find_peaks(items[0])
         config = dict(options, mode="autopeak" if auto else "raw")
         seen = None
         try:

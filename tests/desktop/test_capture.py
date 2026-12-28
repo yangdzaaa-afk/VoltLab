@@ -1,0 +1,152 @@
+"""Test the same public commands as the incoming signal tool. Never open a device."""
+
+import time
+
+import numpy as np
+import pytest
+
+from voltlab.acquisition.examples import demo
+from voltlab.acquisition.framing import HEADER, MAGIC
+from voltlab.data.reference import reference
+from voltlab.desktop import dialogs
+from voltlab.desktop.app import Api
+from voltlab.workflow import sessions
+
+
+@pytest.fixture
+def desk(monkeypatch, tmp_path):
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path / "history")
+    api = Api()
+    yield api
+    if api._session:
+        api._session.close()
+
+
+def call(api, command, p=None):
+    result = api.call(command, p)
+    assert result["ok"], (command, result)
+    return result["value"]
+
+
+def parameters(api, source, channel=0, **kw):
+    descriptor = call(api, "captureInspect", dict(source=source))
+    settings = dict(
+        ref=dict(kind="ag3", ph=9, temp=27),
+        basis="rhe",
+        currentSign="anodic",
+        area=0.25,
+        conditionsFrom={"name": "old"},
+        r=76,
+        cycle=2,
+        recipe=[dict(op="reverse")],
+        paper=dict(annotations=[dict(text="old")], width="1.2"),
+    )
+    return dict(token=descriptor["token"], seconds=0, options=settings, channel=channel, **kw)
+
+
+def wait(api, condition):
+    until = time.monotonic() + 6
+    while time.monotonic() < until:
+        info = call(api, "poll")
+        assert not info["error"], info["error"]
+        if condition(info):
+            return info
+        time.sleep(0.04)
+    pytest.fail("Timed out waiting for input")
+
+
+@pytest.mark.parametrize(
+    "source,channel,points,curves,complete",
+    [
+        ("whole", 0, 1000, 1, True),
+        ("truncated", 0, 750, 1, False),
+        ("swv", 2, 240, 3, True),
+        ("imp", 0, 51, 1, True),
+    ],
+)
+def test_preview_archive_and_restore(desk, source, channel, points, curves, complete):
+    call(desk, "receiveTest", "whole")
+    options = parameters(desk, source, channel, mode="autopeak" if source != "imp" else "raw")
+    assert len(desk._items) == 1
+    assert not sessions.home().exists()
+    start = call(desk, "captureStart", options)
+    assert start["ids"] == [1 + channel] and len(start["files"]) == 1 + curves
+    assert start["files"][1][2] == 0 and len(desk._items) == 1
+    assert start["options"]["currentSign"] == "record" and start["options"]["basis"] == "raw"
+    assert not {"recipe", "r", "cycle", "conditionsFrom"} & start["options"].keys()
+    assert "annotations" not in start["options"]["paper"]
+    if source == "swv":
+        assert float(start["options"]["shift"]) == reference(options["options"]["ref"])
+    for action in (
+        "clear",
+        "retrieve",
+        "examples",
+        "watch",
+        "open",
+        "begin",
+        "batchResume",
+        "captureStart",
+    ):
+        assert "结束离线接收" in desk.call(action, None)["error"]
+    info = wait(desk, lambda s: s["state"] != "running")
+    assert info["points"] == points and info["state"] == ("complete" if complete else "stopped")
+    assert "frame" in info and "waiting" not in info
+    current = info["library"]
+    assert current["ids"] == start["ids"] and len(desk._items) == curves + 1
+    assert [line[2] for line in current["files"]] == [1000] + [points] * curves
+    for action in ("end", "poll"):
+        assert call(desk, action)["library"]["ids"] == start["ids"]
+        assert len(desk._items) == curves + 1
+    (record,) = call(desk, "recordings")
+    assert record["source"] == "capture" and record["count"] == curves
+    (all_files, ids), restored, state = call(desk, "restore", record["file"])
+    assert ids == [1 + curves + channel] and state == info["state"] and len(all_files) == 1 + 2 * curves
+    assert restored["capture"]["channel"] == channel
+    for i in range(curves):
+        for before, after in zip(desk._items[i + 1][1], desk._items[i + curves + 1][1], strict=True):
+            np.testing.assert_array_equal(before, after)
+
+
+def setup_file(desk, tmp_path, monkeypatch, extra=0):
+    raw = demo()
+    at = len(MAGIC) + HEADER.size + HEADER.unpack_from(raw, len(MAGIC))[0] + extra
+    path = tmp_path / "追加接收.vlrx"
+    path.write_bytes(raw[:at])
+    monkeypatch.setattr(dialogs, "open_file", lambda *_: path)
+    config = parameters(desk, "file", follow=True)
+    return path, raw[at:], call(desk, "captureStart", config)
+
+
+def test_follow_save_mode_changes_and_restore_prefix(desk, tmp_path, monkeypatch):
+    path, remainder, start = setup_file(desk, tmp_path, monkeypatch, 65)
+    info = wait(desk, lambda s: s["points"] == 28 and s["capture"]["waiting"])
+    assert "library" not in info and not desk._items
+    payload = dict(ids=start["ids"], o=dict(start["options"], mode="autopeak", capture={"channel": 13}))
+    call(desk, "pause", True)
+    revision = call(desk, "configureLive", payload)
+    assert revision["revision"] == 1
+    assert call(desk, "checkRecipe", payload) == 1
+    mark = call(desk, "pin", dict(note="等待后续输入"))
+    wait(desk, lambda s: s["saved"] == mark)
+    with path.open("ab") as fp:
+        fp.write(remainder)
+    assert call(desk, "poll")["points"] == 28
+    call(desk, "pause", False)
+    info = wait(desk, lambda s: s["state"] == "complete")
+    assert info["points"] == 1000 and info["library"]["options"]["mode"] == "autopeak"
+    (_, ids), o, state = call(desk, "restore", dict(file=info["record"], revision=mark, cut=True))
+    assert ids == [1] and state == "bookmark" and o["capture"]["channel"] == 0
+    assert len(desk._items[1][1][1]) == 28
+
+
+def test_no_empty_trace_or_stale_input(desk, tmp_path, monkeypatch):
+    stale = parameters(desk, "swv")
+    fresh = parameters(desk, "imp", mode="autopeak")
+    assert "来源已变化" in desk.call("captureStart", stale)["error"]
+    assert "不支持" in desk.call("captureStart", fresh)["error"]
+    setup_file(desk, tmp_path, monkeypatch)
+    assert "完整点" in desk.call("configureLive", {"o": {}})["error"]
+    info = call(desk, "end")
+    assert not info["library"]["ids"] and not desk._items and not call(desk, "recordings")
+    assert "未生成记录" in info["capture"]["issue"]
+    call(desk, "clear")

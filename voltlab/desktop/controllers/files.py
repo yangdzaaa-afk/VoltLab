@@ -37,17 +37,11 @@ def examples(api, _cmd, _p):
 
 
 def receive_test(api, _cmd, p):
-    from voltlab.acquisition.rx_capture import demo, impedance_demo, pulse_demo, read
+    from voltlab.acquisition.examples import demonstration
+    from voltlab.acquisition.rx_capture import read
     from voltlab.data import TraceName
 
-    if p not in ("truncated", "whole", "swv", "imp"):
-        raise ValueError("请指定自检类型")
-    if p == "imp":
-        raw, title = impedance_demo(), "IMP · 12 Ω + (180 Ω ∥ 80 µF)"
-    elif p == "swv":
-        raw, title = pulse_demo(), "SWV"
-    else:
-        raw, title = demo(p == "truncated"), "i-t"
+    raw, title = demonstration(p)
     trace = read(io.BytesIO(raw), title + " 接收测试", TraceName)
     api._items.extend(trace)
     return [api._list(), []]

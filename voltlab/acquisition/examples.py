@@ -84,3 +84,15 @@ def impedance_demo():
     return header(spec, {}, "synthetic") + b"".join(
         pack(payload[k : k + 5017]) for k in range(0, len(payload), 5017)
     )
+
+
+def demonstration(p):
+    if p not in ("truncated", "whole", "swv", "imp"):
+        raise ValueError("请指定自检类型")
+    if p == "imp":
+        raw, title = impedance_demo(), "IMP · 12 Ω + (180 Ω ∥ 80 µF)"
+    elif p == "swv":
+        raw, title = pulse_demo(), "SWV"
+    else:
+        raw, title = demo(p == "truncated"), "i-t"
+    return raw, title
