@@ -5,7 +5,7 @@ import csv
 import numpy as np
 import pytest
 
-from tests.formats.test_archive import raw_record
+from tests.fixtures.chi import raw_record
 from voltlab.formats.dataio import TraceName, binary_bundle, bundle
 from voltlab.formats.text_export import SEPARATORS, Options, lines, tables
 

@@ -1,4 +1,4 @@
-from tests.formats.test_archive import raw_record
+from tests.fixtures.chi import raw_record
 from voltlab.desktop import dialogs
 from voltlab.desktop.app import Api
 

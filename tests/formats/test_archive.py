@@ -7,34 +7,14 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
+from tests.fixtures.chi import raw_record
 from voltlab.analysis.core import process
 from voltlab.experiments.methods import CODES, METHODS
-from voltlab.formats.chi_archive import MAGIC, NUMBER, TRIAL, prefix, sweep, unpack
+from voltlab.formats.chi_archive import NUMBER, TRIAL, prefix, sweep, unpack
 from voltlab.formats.dataio import bundle, channels
 from voltlab.reporting.workbook import book
 from voltlab.workflow import sessions
 from voltlab.workflow.pipeline import prepare
-
-
-def raw_record(key="CV", n=300, p=None, mode=0, cols=1, explicit=False, notes="说明", tail=b""):
-    def field(text):
-        b = text.encode("gb18030")
-        return struct.pack("<I", len(b)) + b
-
-    strings = field(key) + field("title") + field(notes) + bytes(14 * 4)
-    strings += struct.pack("<I", 1) + field(notes) + struct.pack("<I", 0)
-    u = np.zeros(335, dtype="<u4")
-    u[[73, 91, 96, 98, 164]] = 1, NUMBER[key], n, n, mode
-    u[17] = int(explicit)
-    u[99:105] = 2026, 3, 1, 17, 54, 12
-    a = u.view("<f4")
-    a[185:194] = p if p is not None else [0.5, 0, 0.5, -0.1, 0.1, 0.004, 0, 2, 0.004]
-    a[246] = 0.02
-    a[291] = n
-    d = np.arange(n * cols, dtype="<f4").reshape(n, cols)
-    if explicit:
-        d = np.column_stack([np.tile(np.arange(n, dtype="<f4")[:, None], (1, cols)) * 0.01, d])
-    return MAGIC + strings + a.tobytes() + d.tobytes() + tail
 
 
 def mutate(raw, at, v):

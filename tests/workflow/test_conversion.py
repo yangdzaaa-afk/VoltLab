@@ -2,7 +2,7 @@ import csv
 
 import pytest
 
-from tests.formats.test_archive import raw_record
+from tests.fixtures.chi import raw_record
 from voltlab.formats.snapshot import read_bin, stamp
 from voltlab.formats.text_export import Options
 from voltlab.workflow.conversion import Batch, Document
