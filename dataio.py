@@ -3,56 +3,61 @@ import re
 import numpy as np
 
 
-WIDTHS={'CV':1,'LSV':1,'TAFEL':1,'SCV':1,'DPV':1,'NPV':1,'DNPV':1,
-        'i-t':1,'CA':1,'CC':1,'CP':1,'OCPT':1,'SSF':1,'BE':2,
-        'IMP':4,'IMPT':4,'IMPE':4,'ACV':3,'SHACV':3,'SWV':3,'DPA':2,'DDPA':4}
+from chi_archive import WIDTHS,unpack,sweep,accumulated
 
 
 def block(raw):
-    if raw[:4]!=bytes.fromhex('80f21c00'):
-        raise ValueError('未验证的 BIN 版本')
-    size=int.from_bytes(raw[4:8],'little')
-    key=raw[8:8+size].decode('ascii','replace')
-    if key not in WIDTHS:
-        raise ValueError('未验证的 BIN 方法')
-    matches=[]
-    for align in range(4):
-        a=np.frombuffer(raw,'<f4',count=(len(raw)-align)//4,offset=align)
-        u=a.view('<u4')
-        for i in range(100,min(190,len(a)-239)):
-            n=int(u[i])
-            if n<2 or u[i+1]!=0 or n!=u[i+2] or not 1990<=u[i+3]<=2100:
-                continue
-            end=i+239+n*WIDTHS[key]
-            extra=len(raw)-align-end*4
-            if extra==0 or (key=='IMP' and extra==5) or (key=='BE' and extra==8*n+1):
-                matches.append((a,i,n,end))
-    if len(matches)!=1:
-        raise ValueError('点数、通道或文件长度不符')
-    a,i,n,end=matches[0]
-    y=a[i+239:end].astype(float).reshape(n,-1)
-    if not np.isfinite(y).all():
-        raise ValueError('记录中存在非法数值')
-    p=np.array([float(f'{v:.7g}') for v in a[i+89:i+99]])
-    if key=='SSF':
-        stops=a[i+32:i+44].view('<u4')
-        settings=[float(f'{v:.7g}') for v in a[i+177:i+195]]
-        p=np.r_[p,stops,settings,float(f'{a[i+103]:.7g}')]
-    return key,p,y
+    record=unpack(raw)
+    return record.key,record.p,record.data
 
 
 def channels(raw):
-    return decode_block(*block(raw))
+    r=unpack(raw)
+    return decode_block(r.key,r.p,r.data,r.axis)
 
 
-def decode_block(key,p,data):
+def decode_block(key,p,data,axis=None):
     n=len(data)
     step=abs(p[8])
-    if not np.isfinite(p).all() or step<=0:
+    if not np.isfinite(p).all() or (step<=0 and axis is None and key not in ('IMP','IMPT','IMPE','HMV','TPA')):
         raise ValueError('采样参数异常')
     x=np.arange(n)
     y=data[:,0]
-    t=step*(x+1)
+    t=step*(x+1) if axis is None else axis
+    if axis is not None and (len(axis)!=n or not np.isfinite(axis).all()):
+        raise ValueError('文件坐标列异常')
+    if key=='ECN':
+        mode=int(p[10])
+        if mode==1:
+            return [('电压',('U',t,y,None))]
+        out=[('电流',('t',t,y,None))]
+        if mode==2:
+            out.append(('电压',('U',t,data[:,1],None)))
+        return out
+    if key=='TPA':
+        if not p[5]:
+            if axis is None and step<=0:
+                raise ValueError('缺少 TPA 采样间隔')
+            return [('',('t',t,y,None))]
+        if axis is None:
+            if p[10]==p[1] or p[5]<0:
+                raise ValueError('TPA 电位范围或增量异常')
+            axis=accumulated(p[10],np.sign(p[1]-p[10])*p[5],n)
+        return [('',('E',axis,y,None))]
+    if key=='FTACV':
+        if p[7] not in (1,2) or p[10]!=n:
+            raise ValueError('FTACV 点数或扫描段数不符')
+        increments=np.full(n+1,p[8],dtype=np.float32)
+        increments[0]=p[0]
+        if p[7]==2:
+            increments[1+n//2:]*=-1
+        return [('',('E',np.cumsum(increments)[1:].astype(float),y,None))]
+    if key=='HMV':
+        if axis is None:
+            if not p[5] or p[1]==p[0]:
+                raise ValueError('缺少 HMV 电位范围或增量')
+            axis=accumulated(p[0],np.sign(p[1]-p[0])*abs(p[5]),n)
+        return [('',('E',axis,y,None))]
     if key=='SSF':
         # 6 alternating sweep/hold pairs. End counts include empty slots.
         if len(p)!=41 or p[-1]<=0 or p[21]!=n:
@@ -91,8 +96,8 @@ def decode_block(key,p,data):
             return [('',('Z',re_z,-im_z,y))]
         kind='ZE' if key=='IMPE' else 'ZT'
         return [(label,(kind,y,v,None)) for label,v in [('|Z|',np.hypot(re_z,im_z)),('Re',re_z),('Im',im_z)]]
-    if key in ('i-t','CP','OCPT','CA','CC'):
-        kind={'CP':'V','OCPT':'V','CC':'C'}.get(key,'t')
+    if key in ('i-t','CP','OCPT','CA','CC','STEP','ISTEP','IPAD','PSA','CPCR'):
+        kind={'CP':'V','OCPT':'V','CC':'C','ISTEP':'V','PSA':'V','CPCR':'V'}.get(key,'t')
         return [('',(kind,t,y,None))]
     if key=='BE':
         return [('首块 · 电流',('t',t,data[:,1],None)),('首块 · 电量',('C',t,y,None))]
@@ -102,13 +107,10 @@ def decode_block(key,p,data):
     if key=='DDPA':
         return [(f'通道 {j+1}',('t',t,v,None)) for j,v in enumerate(data.T)]
     start,end,high,low=p[:4]
-    if key in ('CV','SCV','TAFEL'):
-        span=high-low
-        segments=round(p[7])
-        if span<=0 or not np.isclose(segments*span,n*step,rtol=2e-5) or not (np.isclose(start,high) or np.isclose(start,low)):
-            raise ValueError('仅支持从顶点起扫的等长完整扫描段')
-        rise=span-abs(x*step%(2*span)-span)
-        e=low+rise if np.isclose(start,low) else high-rise
+    if axis is not None:
+        e=axis
+    elif key in ('CV','LSV','SCV','TAFEL'):
+        e=sweep(key,p,n)
     else:
         if not np.isclose(abs(end-start),n*step,rtol=2e-5):
             raise ValueError('扫描区间与点数不符')
@@ -132,16 +134,21 @@ class TraceName(str):
     # Keep the captured scan rate with the trace even after the file is replaced.
     scan=None
     technique=None
+    metadata=None
 
 
 def bundle(path):
     if path.suffix.lower()!='.bin':
         return text_bundle(path)
-    key,p,data=block(path.read_bytes())
+    rec=unpack(path.read_bytes())
+    key,p,data=rec.key,rec.p,rec.data
     out=[]
-    for label,d in decode_block(key,p,data):
+    for label,d in decode_block(key,p,data,rec.axis):
         name=TraceName(path.name+(' · '+label if label else ''))
         name.technique=key
+        name.metadata=dict(rec.metadata)
+        if label:
+            name.metadata["通道"]=label
         if key in ('CV','LSV','TAFEL') and p[4]>0:
             name.scan=float(p[4])*1000
         out.append((name,d))

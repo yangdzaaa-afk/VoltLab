@@ -228,7 +228,7 @@ function series(){
   await replace([...queue,...rows]);$('box').close()
  })])
 }
-const types={E:'电位–电流',t:'时间–电流',V:'时间–电位',C:'时间–电量',Z:'阻抗谱',ZE:'电位–阻抗',ZT:'时间–阻抗',index:'序号',Q:'频移'}
+const types={E:'电位–电流',t:'时间–电流',V:'时间–电位',U:'时间–电压',C:'时间–电量',Z:'阻抗谱',ZE:'电位–阻抗',ZT:'时间–阻抗',index:'序号',Q:'频移'}
 const checked=()=>Array.from(document.querySelectorAll('#files input:checked'),n=>+n.value)
 const primary=name=>!(/ · (正向|反向|同相|正交|分量 [12]|Re|Im|通道 [234]|首块 · 电量|电量)$/.test(name))
 let linked=null
@@ -271,7 +271,7 @@ function updateSelection(){
  if(kind==='E'&&techniques.every(k=>['CV','LSV','TAFEL'].includes(k)))allowed.push('tafel')
  if(cycle)allowed.push('cap')
  if(kind&&kind!=='Z')allowed.push('transform')
- if(['E','t','V','C','Q','ZT'].includes(kind))allowed.push('window')
+ if(['E','t','V','U','C','Q','ZT'].includes(kind))allowed.push('window')
  mode(allowed.includes(current)?current:'raw',allowed)
  const options=$('options').elements
  options.basis.parentElement.hidden=!['E','V','ZE'].includes(kind)

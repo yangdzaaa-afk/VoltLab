@@ -47,6 +47,17 @@ def book(result,items,o):
     summary.append(['参数',json.dumps(o,ensure_ascii=False)])
     for msg in notes:
         summary.append(["'"+str(msg) if str(msg).startswith(('=','+','-','@')) else msg])
+    if any(getattr(n,'metadata',None) for n,_ in items):
+        meta=wb.create_sheet('采集条件')
+        meta.freeze_panes='B2'
+        for col,width in zip('ABC',[32,28,74]):
+            meta.column_dimensions[col].width=width
+        meta.append(['文件','项目','原始设置或来源'])
+        for n,_ in items:
+            for title,value in (getattr(n,'metadata',None) or {}).items():
+                def literal(s):
+                    return "'"+s if isinstance(s,str) and s.startswith(('=','+','-','@')) else s
+                meta.append([literal(str(n)),literal(title),literal(value)])
     if o.get('recipe'):
         steps=wb.create_sheet('处理步骤')
         steps.column_dimensions['B'].width=24
@@ -73,7 +84,7 @@ def book(result,items,o):
         for i,(name,x,y,f) in enumerate(data,1):
             ws=wb.create_sheet(group+str(i))
             ws.append(['文件',"'"+name]+(['文件扫速 / mV/s',name.scan] if getattr(name,'scan',None) else []))
-            headers=labels if group=='结果' else {'E':['E/V','I/A'],'t':['t/s','I/A'],'Z':['Re/Ω','-Im/Ω'],'Q':['t/s','Δf/Hz'],'C':['t/s','Q/C'],'V':['t/s','E/V'],'ZE':['E/V','Z/Ω'],'ZT':['t/s','Z/Ω'],'index':['Point','I/A']}[items[0][1][0]]
+            headers=labels if group=='结果' else {'E':['E/V','I/A'],'t':['t/s','I/A'],'Z':['Re/Ω','-Im/Ω'],'Q':['t/s','Δf/Hz'],'C':['t/s','Q/C'],'V':['t/s','E/V'],'U':['t/s','U/V'],'ZE':['E/V','Z/Ω'],'ZT':['t/s','Z/Ω'],'index':['Point','I/A']}[items[0][1][0]]
             ws.append(list(headers)+(['f/Hz'] if f is not None else []))
             for row in zip(x,y,*([f] if f is not None else [])):
                 ws.append(list(row))
@@ -107,7 +118,12 @@ def prepare(items,o,preview=False):
         return automatic(items,o)
     if o.get('mode')=='window':
         return measure(items,o,preview)
-    return scale_current(process(items,o),o.setdefault("paper",{}))
+    labels,rows,notes=scale_current(process(items,o),o.setdefault("paper",{}))
+    for name,_ in items:
+        info=getattr(name,'metadata',None) or {}
+        if info.get('核验范围'):
+            notes.append(str(name)+' · '+info['核验范围'])
+    return labels,rows,notes
 
 
 def frame(result,o,bounds=None):
@@ -162,6 +178,8 @@ class Api:
                 if dist[j]<=24**2 and (best is None or dist[j]<best[0]):
                     best=[float(dist[j]),n,j+1,float(x[j]),float(y[j]),float(u[j]),float(v[j])]
             return best
+        if cmd=='metadata':
+            return [getattr(self._items[i][0],'metadata',None) or {} for i in p]
         if cmd=='examples':
             if self._examples is not None:
                 return self._list(),self._examples

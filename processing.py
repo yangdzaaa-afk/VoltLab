@@ -61,7 +61,7 @@ def slices(name,k,x):
 
 
 def spacing_seconds(name,k,x,o):
-    if k in ('t','V','C','Q','ZT'):
+    if k in ('t','V','U','C','Q','ZT'):
         return abs(axis_step(x))
     if k=='E':
         rate=number(o,'scan') or getattr(name,'scan',0)

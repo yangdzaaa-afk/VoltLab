@@ -74,7 +74,7 @@ def peak(x,y,raw,polarity):
 
 def measure(items,o,preview=False):
     kind=items[0][1][0]
-    if kind not in ('E','t','V','C','Q','ZT') or any(d[0]!=kind for _,d in items):
+    if kind not in ('E','t','V','U','C','Q','ZT') or any(d[0]!=kind for _,d in items):
         raise ValueError('请选择同类的电位扫描或时间序列')
     potential=kind=='E'
     area=number(o,'area')
@@ -97,7 +97,7 @@ def measure(items,o,preview=False):
     rows=MeasuredRows(lines)
     rows.segments=min(counts)
     unit=labels[1].split('(')[-1].rstrip(')')
-    if kind=='V':
+    if kind in ('V','U'):
         unit='V'
     notes=[]
     try:

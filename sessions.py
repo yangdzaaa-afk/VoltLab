@@ -25,6 +25,7 @@ def load(path):
             name=TraceName(label)
             name.scan=rate
             name.technique=extra[0] if extra else None
+            name.metadata=extra[1] if len(extra)>1 and isinstance(extra[1],dict) else None
             if cols!=(3 if k=='Z' else 2) or not isinstance(n,int) or n<2:
                 raise ValueError('记录通道或长度异常')
             buf=bytearray()
@@ -104,7 +105,7 @@ class Session:
             db.execute('pragma synchronous=FULL')
             db.execute('create table run(source,state,settings,meta)')
             db.execute('create table chunks(series integer,pos integer,raw blob,primary key(series,pos))')
-            meta=[(str(n),getattr(n,'scan',None),k,len(x),2 if f is None else 3,getattr(n,'technique',None))
+            meta=[(str(n),getattr(n,'scan',None),k,len(x),2 if f is None else 3,getattr(n,'technique',None),getattr(n,'metadata',None))
                   for n,(k,x,y,f) in self.items]
             db.execute('insert into run values(?,?,?,?)',('analysis' if instant else 'replay','incomplete',json.dumps(self.settings),json.dumps(meta)))
             db.commit()

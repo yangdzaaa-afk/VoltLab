@@ -56,7 +56,7 @@ function signalEditor(initial='smooth'){
  const bench=el('div',''),journal=el('div','')
  panel.append(bench,journal)
  const kind=activeKind
- const unit=({E:'A',t:'A',index:'A',V:'V',C:'C',Q:'Hz',ZE:'Ω',ZT:'Ω'})[kind]
+ const unit=({E:'A',t:'A',index:'A',V:'V',U:'V',C:'C',Q:'Hz',ZE:'Ω',ZT:'Ω'})[kind]
  const xunit=kind==='E'||kind==='ZE'?'V vs RHE':kind==='index'?'序号':'s'
  const allowed=Object.entries(operationNames).filter(([k])=>{
   if(kind==='Z')return ['snip','subtract','mean'].includes(k)
