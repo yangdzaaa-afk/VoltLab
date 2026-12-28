@@ -113,11 +113,18 @@ class SweepComponents:
     """IMP uses signed imaginary impedance in the receiver, −Im on Nyquist axes."""
 
     kind = "Z"
-    size = spectral.WINDOW_SIZE
 
     def __init__(self, plan, arrival):
         self.tones = plan.tones
-        self.names = [arrival, "两路 ADC 满标度 / V", *SPECTRAL_FIELDS[1:]]
+        self.sizes = [t.n * 6 for t in plan.tones]
+        self.size = max(self.sizes)
+        self.names = [
+            arrival,
+            "两路 ADC 满标度 / V",
+            "每路采样数",
+            "合成器频率 / Hz",
+            *SPECTRAL_FIELDS[1:],
+        ]
         self.values = np.empty((plan.count, 3 + len(self.names)), dtype=float)
         self.frames = []
 
@@ -128,7 +135,16 @@ class SweepComponents:
         tone = self.tones[index]
         if f != tone.frequency:
             raise ValueError("频率顺序不符")
-        self.values[index] = (re, -im, f, elapsed, 2.5 if tone.high else 10.0, *rest)
+        self.values[index] = (
+            re,
+            -im,
+            f,
+            elapsed,
+            2.5 if tone.high else 10.0,
+            tone.n,
+            tone.synthesized,
+            *rest,
+        )
         self.frames.append(bytes(raw))
 
     def items(self, title, count, meta):

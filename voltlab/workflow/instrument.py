@@ -149,13 +149,18 @@ class InstrumentStream(Stream):
                     }
                 )
                 if p.method == "IMP":
+                    sizes = self.compound.sizes
+                    variable = len(set(sizes)) > 1
                     self.info.update(
                         {
                             "频率下限 / Hz": p.low,
                             "频率上限 / Hz": p.high,
                             "每十倍频程点数": p.density,
                             "正负号": "存储 Z′ 和 −Z″，相位按 Z′ + jZ″ 计算。",
-                            "坐标来源": "频率按合成器设置字换算，另存每点实收时间。",
+                            waveforms.FIELD: sizes if variable else sizes[0],
+                            "每路窗长": [v // 6 for v in sizes] if variable else sizes[0] // 6,
+                            "每点读取次数": [v // 3 for v in sizes] if variable else sizes[0] // 3,
+                            "坐标来源": "频率沿用原厂坐标。交织采样段取 FFT 目标频点，分路段按合成器字换算。另列合成器频率和实收时间。",
                         }
                     )
                 else:
@@ -289,6 +294,8 @@ class InstrumentStream(Stream):
             self.info["直流电位字"] = self.trace["dac"]["dc"]
             if "clocks" in self.trace["dac"]:
                 self.info["合成器字与采样时钟"] = self.trace["dac"]["clocks"]
+                if "prescale" in self.trace["dac"]:
+                    self.info["合成器分频"] = self.trace["dac"]["prescale"]
         if not self.spectral:
             self.decode = dummy.Decoder(spec)
         self.info.update(
@@ -301,8 +308,10 @@ class InstrumentStream(Stream):
             }
         )
         self.info.update(_adc_metadata(spec))
-        if getattr(spec, "divisors", ()):
+        if getattr(spec, "divisors", ()) or (self.method == "IMP" and len(set(self.compound.sizes)) > 1):
             self.info.pop("累积除数")
+        if self.method == "IMP" and len(set(self.compound.sizes)) > 1:
+            self.info["每点字节数"] = self.compound.sizes
         self.recorder = Recorder(
             self.path,
             describe_items(self._items("准备采集"), planned=self.total),

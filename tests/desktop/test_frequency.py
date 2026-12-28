@@ -101,3 +101,93 @@ def test_weak_signal_compares_only_the_visible_adc_range():
     assert not any("建议复测" in s for s in quality_notes(visible_name(n, 2)))
     hints = [s for s in quality_notes(n) if "建议复测" in s]
     assert len(hints) == 1 and "第 3 点" in hints[0] and "11%" in hints[0]
+
+
+@pytest.mark.parametrize(
+    "band,count,at",
+    [
+        ((100, 1000, 10), 11, 3),
+        ((100, 5000, 5), 4, 2),
+        ((100, 5000, 5), 5, 4),
+        ((100, 5000, 5), 9, 6),
+        ((100, 80000, 10), 30, 21),
+    ],
+)
+def test_variable_sweep(tmp_path, band, count, at):
+    import sqlite3
+
+    from voltlab.workflow.instrument import InstrumentStream
+    from voltlab.workflow.storage import waveforms
+
+    req = settings(band)
+    p = dummy.resolve(req)
+    spec = p.from_adc(CAL)
+    raw = tuple(waveform(spec, i + 1) for i in range(count))
+
+    def driver(port, *, trace, ready, received, **kw):
+        trace.update(firmware=FW, dac=p.verification(RATIO))
+        ready(spec)
+        for i, frame in enumerate(raw):
+            received(frame, 2 * (i + 1))
+            if i + 1 == at:
+                run.change(run.settings, "标记")
+                [(n, _)], _, status = sessions.load(run.path)
+                assert status == "incomplete" and n.frames == raw[:at]
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            series=dict(state="complete" if count == p.count else "cancelled"),
+        )
+
+    run = InstrumentStream(
+        port="COM3",
+        confirmed=True,
+        interval=p.interval,
+        points=p.count,
+        internal=req,
+        settings={"mode": "phase"},
+        driver=driver,
+        folder=tmp_path,
+        remote=True,
+    )
+    run._work()
+    assert not run.error and not run.message, (run.error, run.message)
+    items, _, state = sessions.load(run.path)
+    assert state == ("stopped" if count < p.count else "complete")
+    [(name, (_, re, negim, hz))] = items
+    assert np.array_equal(hz, list(p.positions())[:count])
+    assert np.array_equal(name.source["每路采样数"], [t.n for t in p.tones[:count]])
+    assert np.array_equal(name.source["合成器频率 / Hz"], [t.synthesized for t in p.tones[:count]])
+    assert np.array_equal(name.source["累积除数"], [t.divider for t in p.tones[:count]])
+    assert name.frames == raw and np.all((re > 990) & (negim < 0))
+    assert any("采集方式" in msg for msg in quality_notes(name)) == (len(set(map(len, raw))) > 1)
+    if band[1] > 1000:
+        assert name.metadata[waveforms.FIELD] == [t.n * 6 for t in p.tones]
+        assert "累积除数" not in name.metadata
+    else:
+        assert name.metadata[waveforms.FIELD] == 6144 and name.metadata["累积除数"] == 5
+    mark, _, _ = sessions.load(run.path, 1, True)
+    assert mark[0][0].frames == raw[:at]
+    for j, src in enumerate([items, mark]):
+        proj = tmp_path / f"rebuilt-{j}.vlproj"
+        project.write(proj, src, {})
+        saved, _ = project.read(proj)
+        assert saved[0][0].frames == src[0][0].frames
+    if len(set(map(len, raw))) == 2:
+        # Valid digest and matching blob, but assigned to the wrong frame length.
+        with sqlite3.connect(run.path) as db:
+            db.execute(
+                "update wave_index set hash=(select hash from wave_index where pos=0) where pos=?",
+                (count - 1,),
+            )
+        db.close()
+        with pytest.raises(ValueError, match="采样窗校验失败"):
+            sessions.load(run.path, 1, True)
+
+
+@pytest.mark.parametrize("value", [[], [0], [True], ["6144"], [3.0], [6144] * 10001, [131072] * 1025])
+def test_reject_frame_width(value):
+    from voltlab.workflow.storage import waveforms
+
+    with pytest.raises(ValueError):
+        waveforms.width({waveforms.FIELD: value})

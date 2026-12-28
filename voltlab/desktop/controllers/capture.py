@@ -116,7 +116,14 @@ def bench_info(api, cmd, p):
             frequencies=list(dummy.alternating.AVERAGES),
             spectral=dummy.spectral.METHODS,
             bands=[
-                dict(low=s.low, high=s.high, density=s.density, points=s.count)
+                dict(
+                    low=s.low,
+                    high=s.high,
+                    density=s.density,
+                    points=s.count,
+                    first=s.tones[0].frequency,
+                    last=s.tones[-1].frequency,
+                )
                 for s in (dummy.frequency.Sweep(*band) for band in dummy.frequency.BANDS)
             ],
             probeFrequencies=list(dummy.spectral.CLOCKS),

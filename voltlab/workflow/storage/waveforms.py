@@ -17,20 +17,39 @@ def width(info):
     if not isinstance(info, dict) or FIELD not in info:
         return None
     value = info[FIELD]
+    if isinstance(value, list):
+        if (
+            not 1 <= len(value) <= 10000
+            or any(type(v) is not int or not 1 <= v <= MAX_WIDTH for v in value)
+            or sum(value) > MAX_BYTES
+        ):
+            raise ValueError("原始采样窗长度表异常")
+        return tuple(value)
     if type(value) is not int or not 1 <= value <= MAX_WIDTH:
         raise ValueError("原始采样窗长度异常")
     return value
 
 
-def check(size, frames, count):
+def _width_at(size, index):
+    if type(size) is int:
+        return size
+    if not 0 <= index < len(size):
+        raise ValueError("原始采样窗长度表缺少对应点号")
+    return size[index]
+
+
+def check(size, frames, count, *, start=0):
     if size is None:
         if frames is not None:
             raise ValueError("未登记的原始采样窗")
     elif (
         not isinstance(frames, tuple)
         or len(frames) != count
-        or size * count > MAX_BYTES
-        or any(type(buf) is not bytes or len(buf) != size for buf in frames)
+        or (type(size) is int and size * count > MAX_BYTES)
+        or any(
+            type(buf) is not bytes or len(buf) != _width_at(size, i)
+            for i, buf in enumerate(frames, start)
+        )
     ):
         raise ValueError("原始采样窗与数据点不匹配")
 
@@ -47,15 +66,15 @@ def add(db, series, at, frames):
 
 
 def read(db, series, count, size):
-    if size * count > MAX_BYTES:
+    if type(size) is int and size * count > MAX_BYTES:
         raise ValueError("原始采样窗超过记录上限")
     out = []
     try:
         rows = db.execute(
-            "select pos,w.hash,case when length(d.raw)=? then d.raw end "
+            "select pos,w.hash,case when length(d.raw)<=? then d.raw end "
             "from wave_index w left join wave_data d on w.hash=d.hash "
             "where w.series=? order by pos",
-            (size, series),
+            (size if type(size) is int else max(size), series),
         )
         for i, key, raw in rows:
             if (
@@ -63,6 +82,7 @@ def read(db, series, count, size):
                 or i != len(out)
                 or i >= count
                 or type(raw) is not bytes
+                or len(raw) != _width_at(size, i)
                 or hashlib.sha256(raw).digest() != key
             ):
                 raise ValueError(f"第 {series + 1} 条曲线原始采样窗校验失败")

@@ -72,9 +72,22 @@ async function instrumentDialog() {
   const direction = identify(select([['up', '先正扫'], ['down', '先负扫']]), 'Direction')
   const pulseWidth = identify(select(info.internal.pulseWidths.map((v) => [String(v), '±' + v + ' mV'])), 'PulseWidth')
   const period = identify(select([]), 'Period')
-  const band = identify(select(info.internal.bands.map((v, index) => [
-    String(index), v.high / 1000 + ' → ' + v.low / 1000 + ' kHz · ' + v.density + ' 点/十倍频',
-  ])), 'Band')
+  const hz = (v) => v >= 1000 ? +(v / 1000).toFixed(3) + ' kHz' : +v.toFixed(2) + ' Hz'
+  const bands = new Map()
+  for (const v of info.internal.bands) {
+    const key = v.high + '-' + v.low
+    if (!bands.has(key)) bands.set(key, [])
+    bands.get(key).push(v)
+  }
+  const band = identify(select([...bands].map(([key, [v]]) => [key, hz(v.high) + ' → ' + hz(v.low)])), 'Band')
+  const sampling = identify(select([]), 'Density')
+  const sweep = () => bands.get(band.value).find((v) => v.density === +sampling.value)
+  function selectBand() {
+    const values = bands.get(band.value)
+    const prev = +sampling.value
+    sampling.replaceChildren(...values.map((s) => new Option(s.density + ' 点 / 十倍频程', s.density)))
+    if (values.some((s) => s.density === prev)) sampling.value = String(prev)
+  }
   const plot = identify(select([
     ['raw', 'Nyquist · 复平面'], ['bode', 'Bode · 幅值'], ['phase', 'Bode · 相位'], ['negative', 'Bode · 负相位'],
   ]), 'Plot')
@@ -119,7 +132,7 @@ async function instrumentDialog() {
   function plan() {
     const method = choose.value
     if (method === 'IMP') {
-      const { low, high, density, points } = info.internal.bands[+band.value]
+      const { low, high, density, points } = sweep()
       return { internal: { method, low, high, density }, points, interval: 1, plotMode: plot.value }
     }
     if (isSpectral()) {
@@ -201,7 +214,8 @@ async function instrumentDialog() {
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
         (method === 'SCV' ? '4' : '1') + ' mV / 点。'
     } else if (method === 'IMP') {
-      path = '直流 0 mV，正弦 5 mV。从高频扫到低频，图中显示实际频率。保存每一点的双路原始波形。'
+      const { first, last } = sweep()
+      path = '图中频率 ' + hz(first) + ' → ' + hz(last) + '。直流 0 mV，正弦 5 mV。保存两路原码和合成器频率。'
     } else if (isSpectral()) {
       const dc = method === 'IMPT' ? '0 mV' : p.internal.up ? '−10 → 10 mV' : '10 → −10 mV'
       path = dc + '，叠加 5 mV 正弦波。同步保存阻抗、相位、实收时间和原始波形。'
@@ -228,7 +242,8 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, plot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
+    sampling.disabled = busy || sampling.options.length < 2
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
     port.disabled = busy || port.options.length < 2
@@ -252,7 +267,8 @@ async function instrumentDialog() {
       if (method === 'SCV') rate.value = '20'
       rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
     } else if (method === 'IMP') {
-      rows.push(field('频段与密度', band), field('实时图', plot))
+      selectBand()
+      rows.push(field('扫描频段', band), field('取点密度', sampling), field('实时图', plot))
     } else if (isSpectral()) {
       rows.push(field('正弦频率', probeFrequency))
       if (method === 'IMPE') rows.push(field('电位步长', probeStep), field('扫描方向', direction))
@@ -329,7 +345,11 @@ async function instrumentDialog() {
   port.onchange = level.onchange = width.onchange = rate.onchange = direction.onchange = reset
   amplitude.onchange = hold.onchange = segments.onchange = polarity.onchange = reset
   phase.onchange = phaseWidth.onchange = cycles.onchange = reset
-  band.onchange = plot.onchange = reset
+  band.onchange = () => {
+    selectBand()
+    reset()
+  }
+  sampling.onchange = plot.onchange = reset
   probeFrequency.onchange = probeStep.onchange = probeCount.onchange = reset
   frequency.onchange = period.onchange = channel.onchange = pulseWidth.onchange = reset
   duration.oninput = dt.onchange = reset

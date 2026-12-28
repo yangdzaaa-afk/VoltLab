@@ -23,7 +23,7 @@ METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED, *ALTERNATING, *SPECTRAL, "I
 
 def exercise(api, port, stop, with_spot, internal=None):
     evaluate, until, click = controls(
-        api._window, timeout=65 if internal == "IMP" else 35 if internal in SPECTRAL else 15
+        api._window, timeout=90 if internal == "IMP" else 35 if internal in SPECTRAL else 15
     )
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
@@ -53,9 +53,11 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
     if internal == "IMP":
         evaluate("""
-            $('benchBand').value='6'
-            $('benchPlot').value='bode'
+            $('benchBand').value='80000-100'
             $('benchBand').onchange()
+            $('benchDensity').value='10'
+            $('benchPlot').value='bode'
+            $('benchDensity').onchange()
             true
         """)
     elif internal in SPECTRAL:
@@ -121,7 +123,7 @@ def exercise(api, port, stop, with_spot, internal=None):
             true
         """)
     count = (
-        19
+        30
         if internal == "IMP"
         else 11
         if internal == "IMPE"
@@ -172,8 +174,20 @@ def exercise(api, port, stop, with_spot, internal=None):
             + f" && playing && axes.bench?.label==='{expected}' && !$('snapshot').disabled && checked().join()==='2'",
             "采集中切换通道",
         )
+    if internal == "IMP":
+        until(
+            "playing && $('mode').value==='bode' && !livePending && axes.bench?.impedance>0", "扫频幅值"
+        )
+        click("#modes [data-mode=phase]")
+        until(
+            loaded
+            + " && playing && $('mode').value==='phase' && !livePending && axes.y[1]<10 && !$('snapshot').disabled",
+            "边测边切到相位",
+        )
+        if not stop:
+            until("playing && livePointCount >= 22 && !$('snapshot').disabled", "跨段标记")
     click("#snapshot")
-    edits = 2 if switched else 1
+    edits = 2 if switched or internal == "IMP" else 1
     until(f"!paused && !$('box').open && $('live').textContent.includes('{edits} 次')", "实时标记")
     if stop:
         click("#finish")
@@ -215,8 +229,9 @@ def exercise(api, port, stop, with_spot, internal=None):
     saved, opts, _ = sessions.load(run.path, mark["seq"], cut=True)
     history = saved[0][1][1]
     if internal == "IMP" and (
-        settings["mode"] != "bode"
-        or opts["mode"] != "bode"
+        settings["mode"] != "phase"
+        or opts["mode"] != "phase"
+        or (not stop and set(map(len, name.frames)) != {12288, 6144})
         or not name.source
         or len(name.source["幅值 / Ω"]) != len(times)
     ):

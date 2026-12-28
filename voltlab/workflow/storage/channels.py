@@ -204,7 +204,9 @@ def write_chunks(db, meta, counts, blocks):
         if len(extra) > 1:
             raise ValueError("记录块含有额外的采样窗")
         frames = extra[0] if extra else None
-        waveforms.check(waveforms.width(meta[i][6]) if len(meta[i]) > 6 else None, frames, len(a))
+        waveforms.check(
+            waveforms.width(meta[i][6]) if len(meta[i]) > 6 else None, frames, len(a), start=pos
+        )
         raw = a.tobytes()
         db.execute("insert into chunks values (?,?,?,?)", (i, pos, raw, zlib.crc32(raw)))
         if frames is not None:

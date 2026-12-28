@@ -52,6 +52,13 @@ def quality_notes(name):
     source = getattr(name, "source", None) or {}
     spans = source.get("两路 ADC 满标度 / V")
     if info.get("内置电阻") is True and getattr(name, "technique", None) == "IMP":
+        counts = source.get("每路采样数")
+        if counts is not None and len(counts) > 1:
+            for i in np.flatnonzero(np.diff(counts))[:3]:
+                yield (
+                    f"{name} · 第 {i + 2} 点起每路从 {counts[i]:g} 个采样改为 {counts[i + 1]:g} 个。"
+                    "请留意采集方式切换处的幅值和相位变化。"
+                )
         if spans is not None and len(spans) > 1:
             for i in np.flatnonzero(np.diff(spans))[:3]:
                 yield (
