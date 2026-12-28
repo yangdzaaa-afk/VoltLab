@@ -15,8 +15,9 @@ from datetime import datetime
 
 import numpy as np
 
+from voltlab.data.reference import reference
 from voltlab.experiments.methods import CODES
-from voltlab.experiments.station import reference, validate
+from voltlab.experiments.station import validate
 from voltlab.experiments.thresholds import check_limit, differences
 from voltlab.workflow import sessions
 

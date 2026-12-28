@@ -16,7 +16,7 @@ from voltlab.workflow.pipeline import prepare
 def check_renderers():
     # Exercise dynamic backends inside the frozen executable without a GUI.
     from voltlab.acquisition.rx_capture import demo, impedance_demo, pulse_demo, read
-    from voltlab.formats.dataio import TraceName
+    from voltlab.data import TraceName
 
     if len(read(io.BytesIO(demo(True)), "check", TraceName)[0][1][1]) != 750:
         raise RuntimeError("Partial packet")

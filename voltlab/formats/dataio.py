@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from voltlab.data import TraceName as TraceName
 from voltlab.formats.chi_archive import WIDTHS as WIDTHS
 from voltlab.formats.chi_archive import accumulated, sweep, unpack
 from voltlab.formats.chi_text import read_text
@@ -137,14 +138,6 @@ def decode_block(key, p, data, axis=None):
 
 def binary(raw):
     return channels(raw)[0][1]
-
-
-class TraceName(str):
-    # Keep the captured scan rate with the trace even after the file is replaced.
-    scan = None
-    technique = None
-    metadata = None
-    source = None
 
 
 def bundle(path, noise=None):

@@ -10,8 +10,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from voltlab.data.tables import literal
 from voltlab.experiments.thresholds import check_limit
-from voltlab.reporting.datagrid import literal
 from voltlab.reporting.paper import chart
 from voltlab.workflow.worklist import prior
 

@@ -11,11 +11,11 @@ import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
+from voltlab.data.units import charge_unit
 from voltlab.reporting import appearance
 from voltlab.reporting.paper import (
     PRESET,
     STYLE,
-    charge_unit,
     chart,
     chart_style,
     curve_colors,

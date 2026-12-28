@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from voltlab.formats.dataio import TraceName
+from voltlab.data import TraceName
 
 
 def home():

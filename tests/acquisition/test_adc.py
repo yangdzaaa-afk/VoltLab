@@ -17,9 +17,9 @@ from voltlab.acquisition.decoders.adc import (
     word,
 )
 from voltlab.acquisition.rx_capture import demo, header, pack, read
+from voltlab.data.tables import table_of
 from voltlab.experiments.thresholds import check_limit
 from voltlab.formats.dataio import TraceName, bundle
-from voltlab.reporting.datagrid import table_of
 from voltlab.workflow import sessions
 from voltlab.workflow.pipeline import prepare
 

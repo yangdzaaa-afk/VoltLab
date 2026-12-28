@@ -10,10 +10,10 @@ from voltlab.analysis.processing import derive
 from voltlab.analysis.simulation import fit as cv_fit
 from voltlab.analysis.simulation.chemistry import PRESETS, Network, mechanism, preset, validate
 from voltlab.analysis.simulation.model import simulate
-from voltlab.experiments.station import reference
+from voltlab.data import TraceName
+from voltlab.data.reference import reference
+from voltlab.data.tables import literal
 from voltlab.formats import cv_file
-from voltlab.formats.dataio import TraceName
-from voltlab.reporting.datagrid import literal
 
 
 class Lines(list):

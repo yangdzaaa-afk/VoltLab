@@ -10,7 +10,8 @@
 
 | 需求 | 实现 | 回归测试 |
 |---|---|---|
-| 修改方法、时序、参比换算或宏导入 | [experiments](../voltlab/experiments/) | [tests/experiments](../tests/experiments/) |
+| 修改参比、单位或数表的公用规则 | [data](../voltlab/data/) | [参比换算](../tests/experiments/test_station.py)、[表格](../tests/reporting/test_grid.py) |
+| 修改方法、时序或宏导入 | [experiments](../voltlab/experiments/) | [tests/experiments](../tests/experiments/) |
 | 更改采样帧、通道换算、设备识别 | [acquisition](../voltlab/acquisition/) 与 [decoders](../voltlab/acquisition/decoders/) | [tests/acquisition](../tests/acquisition/) |
 | 读写 BIN、TXT、临时文件、模型和定量文件 | [formats](../voltlab/formats/) | [tests/formats](../tests/formats/) |
 | 更改算法、峰形、阻抗模型、定量、CV 机理 | [analysis](../voltlab/analysis/) | [tests/analysis](../tests/analysis/) |

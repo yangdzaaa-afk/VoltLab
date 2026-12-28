@@ -1,0 +1,78 @@
+"""Scale result columns and matching labels without loading any graphics backend."""
+
+import numpy as np
+
+
+def charge_unit(peak):
+    return (
+        "C"
+        if peak == 0 or peak >= 1
+        else "mC"
+        if peak >= 1.0e-3
+        else "µC"
+        if peak >= 1.0e-6
+        else "nC"
+        if peak >= 1.0e-9
+        else "pC"
+    )
+
+
+def scale_current(result, settings):
+    labels, rows, notes = result
+    if labels[1] == "Charge (C)":
+        legacy = any(settings.get(k) for k in ("ymin", "ymax", "ystep")) and not settings.get("rangeY")
+        unit = settings.get("chargeUnit", "C" if legacy else "auto")
+        if unit == "auto":
+            unit = charge_unit(max(float(np.max(np.abs(r[2]))) for r in rows))
+            settings["chargeUnit"] = unit
+        scale = {"C": 1.0, "mC": 1.0e3, "µC": 1.0e6, "nC": 1.0e9, "pC": 1.0e12}[unit]
+        adjusted = list(notes)
+        for i, (name, x, y, f) in enumerate(rows[: len(notes)]):
+            adjusted[i] = notes[i].replace(
+                f"最小 {y.min():.5g} / 最大 {y.max():.5g} C",
+                f"最小 {y.min() * scale:.5g} / 最大 {y.max() * scale:.5g} {unit}",
+            )
+        return ((labels[0], f"Charge ({unit})"), [(n, x, y * scale, f) for n, x, y, f in rows], adjusted)
+    density = labels[1] == "Current density (mA cm⁻²)"
+    if labels[1] != "Current (A)" and not density:
+        return result
+    # Legacy analysis records without a unit selector stored mA cm^-2.
+    unit = settings.get("unit", "mA" if density else "auto")
+    original = 1.0e-3 if density else 1.0
+    if unit == "auto":
+        peak = max(float(np.max(np.abs(r[2]))) for r in rows) * original
+        unit = (
+            "mA"
+            if peak >= 0.001 or peak == 0
+            else "µA"
+            if peak >= 1e-6
+            else "nA"
+            if peak >= 1e-9
+            else "pA"
+        )
+        settings["unit"] = unit
+    factor = original * {"A": 1, "mA": 1e3, "µA": 1e6, "nA": 1e9, "pA": 1e12}[unit]
+    before = "mA/cm²" if density else "A"
+    after = unit + ("/cm²" if density else "")
+    ylabel = f"Current density ({unit} cm⁻²)" if density else f"Current ({unit})"
+    adjusted = list(notes)
+    for i, (name, x, y, f) in enumerate(rows[: len(notes)]):
+        stats = f"最小 {y.min() * factor:.5g} / 最大 {y.max() * factor:.5g} {after}"
+        adjusted[i] = notes[i].replace(f"最小 {y.min():.5g} / 最大 {y.max():.5g} {before}", stats)
+    return ((labels[0], ylabel), [(n, x, y * factor, f) for n, x, y, f in rows], adjusted)
+
+
+def display_gain(kind, cfg):
+    return {
+        "auto": 1.0,
+        "A": 1.0,
+        "mA": 1.0e3,
+        "µA": 1.0e6,
+        "nA": 1.0e9,
+        "pA": 1.0e12,
+        "C": 1.0,
+        "mC": 1.0e3,
+        "µC": 1.0e6,
+        "nC": 1.0e9,
+        "pC": 1.0e12,
+    }[cfg["chargeUnit"] if kind == "C" else cfg["unit"]]

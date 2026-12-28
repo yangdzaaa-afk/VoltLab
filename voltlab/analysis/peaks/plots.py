@@ -18,7 +18,7 @@ from voltlab.analysis.peaks.transforms import (
     scalar,
     semilog,
 )
-from voltlab.reporting.paper import scale_current
+from voltlab.data.units import scale_current
 
 KINDS = {
     "rate": "峰电流与扫速",

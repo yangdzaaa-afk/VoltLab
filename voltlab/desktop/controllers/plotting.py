@@ -3,10 +3,10 @@
 import numpy as np
 
 from voltlab.analysis.processing import derive
+from voltlab.data.reference import reference
+from voltlab.data.tables import choose, delimited, page, table_of
 from voltlab.desktop import dialogs
-from voltlab.experiments.station import reference
 from voltlab.reporting import appearance, panels
-from voltlab.reporting.datagrid import choose, delimited, page, table_of
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame
 from voltlab.reporting.workbook import book

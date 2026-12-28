@@ -37,7 +37,7 @@ def examples(api, _cmd, _p):
 
 def receive_test(api, _cmd, p):
     from voltlab.acquisition.rx_capture import demo, impedance_demo, pulse_demo, read
-    from voltlab.formats.dataio import TraceName
+    from voltlab.data import TraceName
 
     if p not in ("truncated", "whole", "swv", "imp"):
         raise ValueError("请指定自检类型")

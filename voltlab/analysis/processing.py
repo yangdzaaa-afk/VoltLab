@@ -6,8 +6,8 @@ from voltlab.analysis import baselines, signals
 from voltlab.analysis.core import number, process
 from voltlab.analysis.measure import branches
 from voltlab.analysis.points import keep_slice
-from voltlab.formats.dataio import TraceName
-from voltlab.reporting.paper import scale_current
+from voltlab.data import TraceName
+from voltlab.data.units import scale_current
 
 NAMES = {
     "smooth": "最小二乘平滑",

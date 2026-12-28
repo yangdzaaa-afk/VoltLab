@@ -8,7 +8,8 @@ import numpy as np
 from voltlab.analysis.core import number
 from voltlab.analysis.points import moved, nearest
 from voltlab.analysis.processing import derive, integer, required, slices
-from voltlab.reporting.paper import chart, display_gain, scale_current
+from voltlab.data.units import display_gain, scale_current
+from voltlab.reporting.paper import chart
 
 Y_LABELS = {
     "E": "Current (A)",

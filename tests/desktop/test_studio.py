@@ -3,9 +3,10 @@ import time
 import numpy as np
 import pytest
 
+from voltlab.data.units import scale_current
 from voltlab.desktop.app import Api
 from voltlab.formats.dataio import TraceName
-from voltlab.reporting.paper import chart, get_bounds, limits, nice_step, scale_current
+from voltlab.reporting.paper import chart, get_bounds, limits, nice_step
 from voltlab.workflow import sessions
 from voltlab.workflow.pipeline import prepare
 

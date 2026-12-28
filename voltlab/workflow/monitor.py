@@ -5,7 +5,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from voltlab.experiments.station import reference, value
+from voltlab.data.reference import reference, value
 from voltlab.formats.snapshot import Stamp, read_bin
 from voltlab.workflow import sessions
 from voltlab.workflow.pipeline import prepare

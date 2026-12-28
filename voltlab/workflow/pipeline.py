@@ -9,9 +9,9 @@ from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import studio as quant_studio
 from voltlab.analysis.simulation import studio as cv_studio
-from voltlab.experiments.station import reference
+from voltlab.data.reference import reference
+from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
-from voltlab.reporting.paper import scale_current
 
 
 def portion(items, percent):

@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
+from voltlab.data.tables import delimited, page, table_of
 from voltlab.desktop.app import Api
 from voltlab.formats.dataio import TraceName, bundle
-from voltlab.reporting.datagrid import delimited, page, table_of
 from voltlab.reporting.workbook import book
 from voltlab.workflow.pipeline import prepare
 from voltlab.workflow.sessions import Session, load

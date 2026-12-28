@@ -5,10 +5,11 @@ from pathlib import Path
 
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.usb_info import port_report
+from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.experiments.macro_import import parse_macro
 from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS
-from voltlab.experiments.station import rebase, reference, upgrade_plan, validate
+from voltlab.experiments.station import rebase, upgrade_plan, validate
 from voltlab.experiments.thresholds import differences
 from voltlab.reporting.preview import waveform
 

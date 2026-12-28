@@ -11,9 +11,9 @@ from openpyxl.utils import get_column_letter
 from voltlab.analysis.processing import derive
 from voltlab.analysis.quantitation.calibration import compute
 from voltlab.analysis.quantitation.report import report, responses
-from voltlab.experiments.station import reference
+from voltlab.data.reference import reference
+from voltlab.data.tables import literal
 from voltlab.formats import cal_file
-from voltlab.reporting.datagrid import literal
 from voltlab.reporting.paper import chart
 
 FIELDS = {

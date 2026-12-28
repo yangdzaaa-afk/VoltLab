@@ -11,10 +11,10 @@
 | 打开程序 | [启动入口](__main__.py) | [页面](ui/index.html) · [脚本](ui/scripts/) · [样式](ui/styles/) |
 | 选择 BIN 文件 | [导入控制器](desktop/controllers/files.py) | [按通道读取](formats/dataio.py) · [原始记录结构](formats/chi_archive.py) |
 | 监测目录或批量转换 | [监测](desktop/controllers/monitor.py) · [转换](desktop/controllers/conversion.py) | [稳定文件识别](workflow/monitor.py) · [按通道导出](formats/text_export.py) |
-| 设置参比、pH 和温度 | [实验条件](experiments/station.py) | [工作流](workflow/pipeline.py) · [电流正负号](analysis/convention.py) |
+| 设置参比、pH 和温度 | [参比换算](data/reference.py) · [实验条件](experiments/station.py) | [工作流](workflow/pipeline.py) · [电流正负号](analysis/convention.py) |
 | 选择自动寻峰 | [桌面命令分发](desktop/app.py) · [绘图控制器](desktop/controllers/plotting.py) | [测量](analysis/measure.py) · [峰位和基线计算](analysis/peaks/autopeak.py) |
 | 扣基线、改点和裁剪 | [处理步骤](ui/scripts/workflow/editor.js) · [图上选点](ui/scripts/workflow/points.js) | [处理顺序](analysis/processing.py) · [基线](analysis/baselines.py) · [改点与裁剪](analysis/points.py) |
-| 核对峰形、导出图表 | [图形预览](reporting/preview.py) | [图形渲染](reporting/paper.py) · [工作簿](reporting/workbook.py) |
+| 核对峰形、导出图表 | [单位](data/units.py) · [图形预览](reporting/preview.py) | [图形渲染](reporting/paper.py) · [工作簿](reporting/workbook.py) |
 | 重新打开记录 | [历史控制器](desktop/controllers/history.py) | [实验存储和校验](workflow/sessions.py) |
 
 ## 其他工作区

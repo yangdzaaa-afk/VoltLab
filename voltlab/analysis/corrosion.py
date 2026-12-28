@@ -359,7 +359,7 @@ def plot(ax, trace, color, x, y, single_trace, label):
 
 
 def spreadsheet(wb, rows):
-    from voltlab.reporting.datagrid import literal
+    from voltlab.data.tables import literal
 
     ws = wb.create_sheet("腐蚀分析")
     ws.freeze_panes = "B2"

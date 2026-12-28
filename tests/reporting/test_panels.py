@@ -3,9 +3,9 @@ import base64
 import numpy as np
 import pytest
 
+from voltlab.data.units import scale_current
 from voltlab.desktop.app import Api
 from voltlab.reporting import panels
-from voltlab.reporting.paper import scale_current
 from voltlab.workflow.pipeline import prepare
 
 

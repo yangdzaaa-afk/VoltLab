@@ -8,9 +8,9 @@ from pathlib import Path
 
 from voltlab.analysis.convention import positive
 from voltlab.analysis.measure import automatic
+from voltlab.data.tables import literal
 from voltlab.formats.snapshot import Stamp, read_bin, stamp
 from voltlab.formats.text_export import Options, lines, tables
-from voltlab.reporting.datagrid import literal
 
 HEADINGS = (
     "源文件",

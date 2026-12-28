@@ -10,7 +10,7 @@ from voltlab.analysis.impedance import studio as eis_studio
 from voltlab.analysis.processing import NAMES, integer
 from voltlab.analysis.quantitation import studio as quant_studio
 from voltlab.analysis.simulation import studio as cv_studio
-from voltlab.reporting.datagrid import columns, literal
+from voltlab.data.tables import columns, literal
 
 
 def book(result, items, o):

@@ -25,6 +25,7 @@ python -X utf8 -m voltlab
 |---|---|
 | [voltlab](voltlab/) | 桌面应用、[用户界面](voltlab/ui/)、[实验编排](voltlab/experiments/)、[离线接收](voltlab/acquisition/) |
 | [voltlab/analysis](voltlab/analysis/) | [测峰与特征图](voltlab/analysis/peaks/)、[阻抗](voltlab/analysis/impedance/)、[定量](voltlab/analysis/quantitation/)、[CV 模拟](voltlab/analysis/simulation/)、腐蚀分析和信号处理 |
+| [voltlab/data](voltlab/data/) | [参比与 RHE](voltlab/data/reference.py)、[单位换算](voltlab/data/units.py)、[表格列与数值导出](voltlab/data/tables.py) |
 | [voltlab/formats](voltlab/formats/) | 数据读写与恢复，配合[实验记录](voltlab/workflow/)和[绘图导出](voltlab/reporting/) |
 | [tests](tests/) | 按功能分组的回归测试 |
 | [tools](tools/) | Windows 构建、完整检查、原厂文件与算法对照 |
