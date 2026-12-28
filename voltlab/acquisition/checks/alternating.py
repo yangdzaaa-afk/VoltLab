@@ -10,18 +10,17 @@ import struct
 from ..decoders.adc import single
 from ..ocpt import Timing
 from ..ocpt_run import _packet
+from . import dac
 from .common import RANGE, Internal, _finish, _setup
 
 WAVE_COUNTS = {"ACV": 500, "SHACV": 1000}
 AVERAGES = {25: 3, 50: 7, 100: 15}
-START = {-20: (32704, 6834), -10: (32736, 3417), 10: (32799, 62118), 20: (32831, 58701)}
-STEP = {True: (25543, 6), False: (39992, 65529)}
 WAVE_QUERY = _packet(67)
 PROFILE = _packet(63)
 ZERO = _packet(11, 32768)
 
 
-def alternating_check(method, width, frequency, up):
+def alternating_check(method, width, frequency, up, *, ratio=1.0):
     if (
         type(method) is not str
         or method not in WAVE_COUNTS
@@ -33,7 +32,7 @@ def alternating_check(method, width, frequency, up):
     ):
         raise ValueError("请核对内置电阻交流方法、电位范围、频率和方向")
     mv = -width if up else width
-    first, fine = START[mv]
+    first, fine = dac.bias(mv / 1000, ratio)
     n = WAVE_COUNTS[method]
     averages = AVERAGES[frequency]
     base = list(_setup(3, 32768, 4, pole=3))
@@ -48,7 +47,7 @@ def alternating_check(method, width, frequency, up):
         (_packet(117, 3), 115),
     )
     args = [0] * 37
-    args[:5] = [32768, first, fine, *STEP[up]]
+    args[:5] = [32768, first, fine, *dac.increment(0.002 if up else -0.002, ratio)]
     args[7] = RANGE
     args[9] = 65536 - 100_000_000 // (frequency * n)
     # The 2 mV step over [-width, width] produces exactly width points.
@@ -73,6 +72,14 @@ def alternating_check(method, width, frequency, up):
         up=up,
         phase_count=n // 5,
     )
+
+
+def calibrated(plan, ratio):
+    return alternating_check(plan.method, plan.width, plan.frequency, plan.up, ratio=ratio)
+
+
+def verification(plan, ratio):
+    return dict(ratio=ratio, dc=list(struct.unpack_from("<4H", plan.request, 6)))
 
 
 def identifier(plan):

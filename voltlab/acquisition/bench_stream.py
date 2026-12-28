@@ -120,7 +120,7 @@ def serve(port, interval, points, control, emit, *, internal=None):
 
     def ready(spec):
         control.stage = "ready"
-        emit("ready", firmware=trace["firmware"], spec=trace["series"]["spec"])
+        emit("ready", firmware=trace["firmware"], spec=trace["series"]["spec"], dac=trace.get("dac"))
         control.wait(control.arm)
 
     def received(raw, elapsed):

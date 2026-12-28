@@ -358,4 +358,7 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
         trace["ratio"] = ratio
         if link.profile() != 0:
             raise ValueError("当前硬件配置与内置电阻检查不匹配")
+        if plan.method in alternating.WAVE_COUNTS:
+            plan = alternating.calibrated(plan, ratio)
+            trace["dac"] = alternating.verification(plan, ratio)
         execute(link, plan, rows[0], ready, received, cancel)

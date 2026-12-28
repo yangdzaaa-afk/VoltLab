@@ -209,6 +209,9 @@ class InstrumentStream(Stream):
                 raise ValueError("通道与内置电阻测试条件不符")
             self.axis = dummy.coordinates(self.check, spec)
         self.spec = spec
+        if self.trace.get("dac"):
+            self.info["设备参考系数"] = self.trace["dac"]["ratio"]
+            self.info["直流电位字"] = self.trace["dac"]["dc"]
         self.decode = dummy.Decoder(spec)
         self.info.update(
             {

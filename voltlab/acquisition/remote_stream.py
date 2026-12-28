@@ -149,6 +149,13 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     heartbeat = monotonic() + 0.4
             elif kind == "ready" and stage == "opening":
                 spec = _spec(m, timing)
+                if isinstance(timing, dummy.Internal) and timing.method in dummy.alternating.WAVE_COUNTS:
+                    observed = m.get("dac")
+                    ratio = observed.get("ratio") if isinstance(observed, dict) else None
+                    physical = dummy.alternating.calibrated(timing, ratio)
+                    if observed != dummy.alternating.verification(physical, ratio):
+                        raise ValueError("实验电脑的直流电位字与实读参考系数不一致")
+                    trace["dac"] = observed
                 trace["firmware"] = m["firmware"]
                 stage = "recording"
                 if not stopped:

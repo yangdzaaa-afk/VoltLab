@@ -88,6 +88,9 @@ class AlternatingHost(InternalHost):
         self.rx += self.raw
 
     def verify(self, plan, *, cached=True, profile=0, **kw):
+        ratio = kw.pop("ratio", 1.0)
+        self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
+        plan = ac.calibrated(plan, ratio)
         self.current = ac.identifier(plan) if cached else 0
         self.profile = profile
         self.replay(plan, **kw)
@@ -169,6 +172,9 @@ def verify(exe):
                     assert host.verify(p, raw=prefix, partial=True) == 4
                     host.verify(p, internal=False)
                     host.verify(p, profile=3)
+                # Non-unity reference and boundary fine-code rounding.
+                for ratio in (0.981, 0.99871, 1.00016, 1.00039, 1.019):
+                    host.verify(p, ratio=struct.unpack("<f", struct.pack("<f", ratio))[0], cached=False)
                 for d in (-0.10001, -0.09999, 0.09999, 0.10001):
                     check = int(50000 * (32768 - (d + p.mv / 1000) * 32768 / 10)).to_bytes(4, "little")
                     host.verify(p, check=check, zero=0, gain=1)

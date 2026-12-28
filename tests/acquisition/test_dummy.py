@@ -436,3 +436,59 @@ def test_ac_request_is_finite():
     ]:
         with pytest.raises(ValueError):
             dummy.resolve(dict(args, **bad))
+
+
+@pytest.mark.parametrize(
+    "width,up,dc",
+    [
+        (10, True, [32736, 3752, 25476, 6]),
+        (10, False, [32799, 61783, 40059, 65529]),
+        (20, True, [32704, 7504, 25476, 6]),
+        (20, False, [32831, 58031, 40059, 65529]),
+    ],
+)
+def test_device_fine_words_are_rebuilt_after_reference_read(width, up, dc, monkeypatch):
+    from contextlib import contextmanager
+
+    from voltlab.acquisition.decoders.adc import single
+
+    ratio = single(1.00016)
+    plan = dummy.alternating.alternating_check("SHACV", width, 25, up)
+    raw_plan = dummy.alternating.calibrated(plan, ratio)
+    assert dummy.alternating.verification(raw_plan, ratio)["dc"] == dc
+    assert raw_plan.request != plan.request and raw_plan.channel(COEFF) == plan.channel(COEFF)
+    assert dummy.alternating.tables(raw_plan) == dummy.alternating.tables(plan)
+
+    class Instrument:
+        def read_calibration(self):
+            return ratio, [COEFF]
+
+        def profile(self):
+            return 0
+
+    @contextmanager
+    def isolated(*a, **kw):
+        yield Instrument()
+
+    plans = []
+    monkeypatch.setattr(dummy, "isolated", isolated)
+    monkeypatch.setattr(dummy, "execute", lambda link, p, *a: plans.append(p))
+    trace = {}
+    settings = dict(method=plan.method, width=width, up=up, frequency=25)
+    dummy.acquire(
+        "COM8",
+        confirmed=True,
+        interval=plan.interval,
+        points=plan.count,
+        trace=trace,
+        internal=settings,
+        ready=None,
+        received=None,
+        cancel=None,
+    )
+    assert plans == [raw_plan] and trace["dac"] == dict(ratio=ratio, dc=dc)
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(settings, ratio=1.0))
+    for bad in (None, float("nan"), 0.97, 1.03, True, 1.000000000003):
+        with pytest.raises(ValueError):
+            dummy.alternating.calibrated(plan, bad)

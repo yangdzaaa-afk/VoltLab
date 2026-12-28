@@ -278,6 +278,15 @@ def test_ac_phase_groups_and_cache_verified_on_both_hosts(monkeypatch, method):
     raw = (32768 * d + 1).to_bytes(5, "little") * 4 + b"\x00\x80" * 2
     rows = internal_rows(monkeypatch, request, p.interval, p.count, raw)
     opts = dict(internal=request, dt=p.interval, count=p.count)
+    with pytest.raises(ValueError, match="参考系数"):
+        receive(rows, **opts)
+    rows[1]["dac"] = dict(ratio=1.0, dc=[1, 2, 3, 4])
+    with pytest.raises(ValueError, match="电位字"):
+        receive(rows, **opts)
+    from voltlab.acquisition.decoders.adc import single
+
+    ratio = single(1.00016)
+    rows[1]["dac"] = dummy.alternating.verification(dummy.alternating.calibrated(p, ratio), ratio)
     for wave in (None, dict(previous=key, selected=99), dict(previous=0, selected=key, verified=key + 1)):
         rows[-1]["wave"] = wave
         with pytest.raises(ValueError, match="波形编号"):
