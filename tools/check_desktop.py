@@ -1,4 +1,4 @@
-"""Run a hidden, isolated Windows WebView2 smoke test with simulated CV curves only."""
+"""Run a hidden, isolated Windows WebView2 smoke test with simulated inputs only."""
 
 import sys
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def exercise(window):
+def exercise(window, inbox):
     """Wait for observable UI changes, never infer success from a fixed delay."""
     if not window.events.loaded.wait(15):
         raise TimeoutError("窗口未加载")
@@ -56,7 +56,51 @@ def exercise(window):
     )
     if evaluate("JSON.stringify(axes.metrics)") != peaks:
         raise RuntimeError("恢复后的寻峰结果不一致")
-    return "实验设计 → 三条模拟 CV → 六个峰与图中标注 → 保存、清空、重开，逐项结果相同"
+    check_folder_workflow(inbox, evaluate, until, click, loaded)
+    return "模拟 CV → 六个峰与标注 → 保存、重开 → 监测新 BIN → 自动存档 → 转文本、回读，检查通过"
+
+
+def check_folder_workflow(inbox, evaluate, until, click, loaded):
+    from tests.fixtures.chi import raw_record
+    from voltlab.formats.dataio import bundle
+    from voltlab.workflow import sessions
+
+    click("#clear")
+    until("files.length === 0 && !$('box').open", "准备监测")
+    click("#watch")
+    until("$('monitorSave')", "监测设置")
+    evaluate("$('monitorSave').value='autopeak'; true")
+    click("#startMonitor")
+    until("watching && !$('box').open", "开始监测")
+    source = inbox / "样品.bin"
+    sample = raw_record()
+    source.write_bytes(sample)
+    # The same tick exposed to the actual timer. Wait for two independent file checks.
+    evaluate("tick().then(()=>tick()); true")
+    until(loaded + " && files.length===1 && $('mode').value==='autopeak'", "监测导入")
+    click("#watchLog")
+    until("$('monitorLog')?.textContent.includes('已存 1 条记录')", "监测记录")
+    evaluate("$('box').close(); true")
+    click("#watch")
+    until("!watching", "停止监测")
+    saved = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "monitor"]
+    if len(saved) != 1 or sessions.load(saved[0])[2] != "complete":
+        raise RuntimeError("目录监测存档不完整")
+    click("#more")
+    evaluate(
+        "[...$('body').querySelectorAll('button')].find(b=>b.textContent.includes('批量转换')).click(); true"
+    )
+    until("$('binConvert')?.querySelector('pre').textContent.includes('Potential/V')", "转换预览")
+    click("#binConvert .primary")
+    until("$('binConvert')?.textContent.includes('成功 1 份')", "转换结束")
+    (exported,) = inbox.glob("*/样品.txt")
+    curves = bundle(exported)
+    raw = bundle(source)
+    if source.read_bytes() != sample or len(curves) != 1 or curves[0][0].technique != "CV":
+        raise RuntimeError("转换原件或曲线数异常")
+    for ref, got in zip(raw[0][1][1:3], curves[0][1][1:3], strict=True):
+        if not (ref == got).all():
+            raise RuntimeError("原始数据与转换表不一致")
 
 
 def main():
@@ -64,6 +108,7 @@ def main():
         raise SystemExit("此命令需要 Windows 和 Edge WebView2")
     import webview
 
+    from voltlab.desktop import dialogs
     from voltlab.desktop.app import Api
     from voltlab.desktop.assets import index_path
     from voltlab.desktop.controllers import files
@@ -73,7 +118,11 @@ def main():
         tempfile.TemporaryDirectory(prefix="voltlab-ui-") as temp,
         patch.object(sessions, "home", return_value=Path(temp)),
         patch.object(files, "example_files", return_value=[]),
+        patch.object(dialogs, "folder", return_value=Path(temp) / "inbox"),
+        patch.object(dialogs, "open_files", return_value=[Path(temp) / "inbox" / "样品.bin"]),
     ):
+        inbox = Path(temp) / "inbox"
+        inbox.mkdir()
         api = Api()
         window = webview.create_window(
             "VoltLab 自检", str(index_path()), js_api=api, width=1300, height=850, hidden=True
@@ -82,7 +131,7 @@ def main():
 
         def run():
             try:
-                outcome.append(exercise(window))
+                outcome.append(exercise(window, inbox))
             except Exception:
                 traceback.print_exc()
             finally:
@@ -95,7 +144,7 @@ def main():
             api._cv.stop()
             if api._session:
                 api._session.close()
-        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 1:
+        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 2:
             raise SystemExit("桌面自检没有完成")
         print(outcome[0])
 

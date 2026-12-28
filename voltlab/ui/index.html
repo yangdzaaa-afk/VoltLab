@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="styles/baseline.css" />
   <link rel="stylesheet" href="styles/annotations.css" />
   <link rel="stylesheet" href="styles/conversion.css" />
+  <link rel="stylesheet" href="styles/monitor.css" />
   <header>
     <b id="brand"
       ><svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
@@ -68,7 +69,8 @@
       </div>
       <div id="link">
         <button id="batchFiles">批量分析所选数据</button><small id="selected"></small
-        ><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button>
+        ><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button
+        ><button id="watchLog" hidden></button>
       </div>
     </aside>
     <aside id="set">
@@ -956,6 +958,7 @@
   <script src="scripts/workflow/macro.js"></script>
   <script src="scripts/workflow/grid.js"></script>
   <script src="scripts/workflow/conversion.js"></script>
+  <script src="scripts/workflow/monitor.js"></script>
   <script src="scripts/workflow/live.js"></script>
   <script src="scripts/analysis/quant.js"></script>
   <script src="scripts/analysis/circuits.js"></script>

@@ -1,4 +1,4 @@
-"""Import signals and models, watch a folder and manage curves in the current workspace."""
+"""Import signals and models, manage curves in the current workspace."""
 
 import io
 from pathlib import Path
@@ -33,55 +33,6 @@ def examples(api, _cmd, _p):
             samples.append(cv_studio.trace(cv_studio.simulate(cfg)))
     rows, api._examples = api._add(samples)
     return rows, api._examples
-
-
-def watch(api, _cmd, _p):
-    path = dialogs.folder()
-    if path is None:
-        return None
-    api._watch = path
-    api._known = {
-        f.name: (f.stat().st_mtime_ns, f.stat().st_size) for f in api._watch.glob("*.bin") if f.is_file()
-    }
-    api._pending = {}
-    return api._watch.name
-
-
-def stop_watching(api, _cmd, _p):
-    api._watch = None
-    return
-
-
-def tick(api, _cmd, p):
-    if api._watch is None:
-        return None
-    added = []
-    errors = []
-    if not api._watch.is_dir():
-        raise ValueError("监测文件夹已断开")
-    for f in sorted(api._watch.glob("*.bin"), key=lambda p: p.name):
-        if not f.is_file():
-            continue
-        stat = f.stat()
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        if api._known.get(f.name) == stamp:
-            continue
-        if api._pending.get(f.name) != stamp:
-            api._pending[f.name] = stamp
-            continue
-        try:
-            parsed = bundle(f)
-        except OSError:
-            continue
-        except ValueError as e:
-            errors.append(f.name + " · " + str(e))
-        else:
-            added.append(len(api._items))
-            api._items.extend(parsed)
-        api._known[f.name] = stamp
-    if added or errors:
-        return [api._list(), added, errors]
-    return None
 
 
 def receive_test(api, _cmd, p):
@@ -158,9 +109,6 @@ def open_quantitation(_api, _cmd, _p):
 COMMANDS = {
     "metadata": metadata,
     "examples": examples,
-    "watch": watch,
-    "stop": stop_watching,
-    "tick": tick,
     "receiveTest": receive_test,
     "preferences": preferences,
     "open": open_data,

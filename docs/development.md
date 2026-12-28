@@ -34,7 +34,8 @@
 | 用户操作 | 控制器 | 核心逻辑 |
 |---|---|---|
 | 实验设计、换算、宏导入、检查连接 | [planning](../voltlab/desktop/controllers/planning.py) | [实验方案](../voltlab/experiments/) |
-| 导入文件、演示、监测目录 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
+| 导入文件、演示 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
+| 监测目录和自动存档 | [monitor](../voltlab/desktop/controllers/monitor.py) | [文件监测与历史](../voltlab/workflow/monitor.py) · [文件状态核对](../voltlab/formats/snapshot.py) |
 | 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |
 | 记录、标记、还原、回放 | [history](../voltlab/desktop/controllers/history.py) | [记录存储](../voltlab/workflow/sessions.py) |
 | 数据表、图中读点、预览、导出 | [plotting](../voltlab/desktop/controllers/plotting.py) | [预览](../voltlab/reporting/preview.py)、[Excel](../voltlab/reporting/workbook.py) |
@@ -54,7 +55,7 @@ python -X utf8 -m voltlab
 | 检查范围 | 命令 |
 |---|---|
 | Python 格式和导入、脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
-| Windows 隐藏窗口，模拟 CV 寻峰、保存和重开 | `python -X utf8 -m tools.check_desktop` |
+| Windows 隐藏窗口，模拟 CV 寻峰、标注、历史、目录监测和文本回读 | `python -X utf8 -m tools.check_desktop` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
 | 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |

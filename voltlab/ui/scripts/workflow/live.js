@@ -332,7 +332,7 @@ async function historyList() {
     const row = el('div', '')
     const button = btn('', () => restoreRecord(name))
     const state = item.state === 'complete' ? '' : ' · 未完成'
-    const source = item.source === 'analysis' ? '分析' : item.source === 'replay' ? '回放' : '记录'
+    const source = { analysis: '分析', replay: '回放', monitor: '目录监测' }[item.source] || '记录'
     const desc = [stamp, source + state, item.technique, modeName(item.mode)].filter(Boolean).join('　')
     button.className = 'record'
     button.append(el('strong', label), el('small', desc))

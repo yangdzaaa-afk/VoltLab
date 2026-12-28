@@ -328,16 +328,16 @@ class Session:
             if state:
                 self.state = state
 
-    def save_analysis(self):
-        self._work(instant=True)
+    def save_analysis(self, *, source="analysis"):
+        self._work(instant=True, source=source)
         if self.state != "complete":
             raise IOError(self.error or "保存不完整")
         return self.path.name
 
-    def _work(self, instant=False):
+    def _work(self, instant=False, source="analysis"):
         rec = None
         try:
-            rec = Recorder(self.path, self.meta, self.initial, "analysis" if instant else "replay")
+            rec = Recorder(self.path, self.meta, self.initial, source if instant else "replay")
             elapsed = 0
             last = time.monotonic()
             while True:

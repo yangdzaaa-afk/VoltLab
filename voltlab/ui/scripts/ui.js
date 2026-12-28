@@ -78,8 +78,7 @@ let groups,
   view = 'wave',
   revision = 0,
   timer,
-  watching = false,
-  busy = false
+  watching = false
 const code = (k) => codes[k] || k.toUpperCase()
 const ref = () => Object.fromEntries(['kind', 'offset', 'ph', 'temp'].map((k) => [k, $(k).value]))
 const fields = () => Object.fromEntries(new FormData($('form')))
@@ -582,6 +581,29 @@ function selectFiles(ids) {
   text('pct', '100%')
   switchView('curve')
 }
+function addTraceLine([name, k, n, rate, technique], i, selected) {
+  const line = el('div', ''),
+    c = el('input', '')
+  const body = btn('', () => selectFiles([i]))
+  body.title = '单独查看 ' + name
+  body.append(
+    el('strong', name),
+    el(
+      'small',
+      (technique || types[k]) + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : ''),
+    ),
+  )
+  c.type = 'checkbox'
+  c.checked = selected
+  c.value = i
+  c.title = '叠加 ' + name
+  c.onchange = () => {
+    graphs.resetSpeeds()
+    selectFiles(checked().filter((j) => files[j][1] === k))
+  }
+  line.append(c, body)
+  $('files').append(line)
+}
 function drawFiles(list, ids, errors, restore = false) {
   if (!restore) {
     graphs.resetSpeeds()
@@ -593,29 +615,7 @@ function drawFiles(list, ids, errors, restore = false) {
   files = list
   $('files').replaceChildren()
   if (!list.length) $('files').append(el('p', '导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
-  list.forEach(([name, k, n, rate, technique], i) => {
-    const line = el('div', ''),
-      c = el('input', '')
-    const body = btn('', () => selectFiles([i]))
-    body.title = '单独查看 ' + name
-    body.append(
-      el('strong', name),
-      el(
-        'small',
-        (technique || types[k]) + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : ''),
-      ),
-    )
-    c.type = 'checkbox'
-    c.checked = ids.includes(i)
-    c.value = i
-    c.title = '叠加 ' + name
-    c.onchange = () => {
-      graphs.resetSpeeds()
-      selectFiles(checked().filter((j) => list[j][1] === k))
-    }
-    line.append(c, body)
-    $('files').append(line)
-  })
+  list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))
   text('errors', errors.join('\n'))
   switchView('curve')
   $('library').querySelector('.scroll').scrollTop = 0
@@ -640,35 +640,6 @@ function setupLibrary() {
   $('filter').oninput = () => {
     const q = $('filter').value.toLowerCase().trim()
     for (const line of $('files').children) line.hidden = !line.textContent.toLowerCase().includes(q)
-  }
-}
-async function stop() {
-  if (watching) await api('stop')
-  watching = false
-  text('watch', '监测 BIN 目录')
-  desk.decorate($('watch'))
-  text('live', '仪器采集未接通')
-}
-async function tick() {
-  if (!watching || busy) return
-  busy = true
-  try {
-    const result = await api('tick')
-    if (!result || !watching) return
-    const [list, ids, errors] = result
-    if (ids.length) {
-      const k = list[ids.at(-1)][1]
-      drawFiles(
-        list,
-        [...payload().ids, ...ids].filter((i) => list[i][1] === k && list[i][4] === list[ids.at(-1)][4]),
-        errors,
-      )
-    } else {
-      text('errors', errors.join('\n'))
-      status(errors.join(' / '), true)
-    }
-  } finally {
-    busy = false
   }
 }
 function mode(v, allowed = null) {
@@ -886,16 +857,8 @@ async function init() {
     }
   })
   bind('open', () => importFiles())
-  bind('watch', async () => {
-    if (watching) return stop()
-    const folder = await api('watch')
-    if (folder) {
-      watching = true
-      text('live', '监测已保存的 BIN · ' + folder)
-      text('watch', '停止监测')
-      switchView('curve')
-    }
-  })
+  bind('watch', folderMonitor.toggle)
+  bind('watchLog', folderMonitor.show)
   bind('clear', async () => {
     await stop()
     await api('clear')

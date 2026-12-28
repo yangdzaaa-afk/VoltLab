@@ -1,0 +1,54 @@
+#link #watchLog {
+  border: none;
+  padding: 5px 8px;
+  color: var(--key);
+  background: var(--tint);
+  font-size: 12px;
+}
+#link #watchLog[hidden] {
+  display: none;
+}
+#link #watchLog.problem {
+  color: #954716;
+  background: #fff3df;
+}
+#body #monitorView,
+#body #monitorSave {
+  width: 64%;
+}
+#body:has(#startMonitor) p {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 6px 0 16px;
+}
+#body #startMonitor {
+  display: block;
+  margin-left: auto;
+}
+#box:has(#monitorLog) {
+  width: min(640px, 95vw);
+}
+#monitorLog > div {
+  border-block: 1px solid var(--line);
+  max-height: 52vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+#monitorLog > div > div {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr) max-content;
+  align-items: center;
+  font-size: 13px;
+  gap: 10px;
+  line-height: 1.6;
+  padding: 9px 0;
+  overflow-wrap: anywhere;
+}
+#monitorLog > div > div + div {
+  border-top: 1px solid var(--line);
+}
+#body #monitorLog button {
+  margin: 0 6px 0 0;
+  padding: 4px 9px;
+}
