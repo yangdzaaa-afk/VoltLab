@@ -6,6 +6,8 @@ from time import perf_counter, sleep
 import serial
 from serial.tools import list_ports
 
+from .calibration import adc_fields, check_prefix
+
 
 def candidates():
     return [
@@ -22,6 +24,8 @@ TIMEOUT = 0.110
 # Both 21.02 host paths request only firmware information here. This constant
 # deliberately cannot take arbitrary slot numbers, payloads or user bytes.
 VERSION_QUERY = b"\x3e\x00\x00\x00"
+ADC_PREFIX_QUERY = bytes((112, 0, 2, 0, 0, 0, 4, 0))
+ADC_RECORD_QUERY = bytes((112, 0, 2, 0, 0, 0, 72, 0))
 
 
 def firmware_fields(reply):
@@ -57,6 +61,30 @@ def _firmware(port):
     return dict(**fields, ms=round(elapsed * 1000, 3), received=len(reply))
 
 
+def _adc_read(port, *, frames):
+    # The only two fixed records selected by the 21.02 ADC loading branch.
+    timing = []
+    for request, size in ((ADC_PREFIX_QUERY, 4), (ADC_RECORD_QUERY, 72)):
+        if port.in_waiting:
+            raise IOError("标定读取前有额外数据，已停止")
+        start = perf_counter()
+        if port.write(request) != len(request):
+            raise IOError("标定读取请求写入不完整，未重试")
+        data = port.read(size)
+        elapsed = perf_counter() - start
+        if len(data) != size or elapsed > TIMEOUT:
+            raise IOError("标定数据不完整或超时，已停止")
+        timing.append(round(elapsed * 1000, 3))
+        sleep(0.03)
+        if port.in_waiting:
+            raise IOError("标定数据之后仍有字节，已停止")
+        if size == 4:
+            check_prefix(data)
+            prefix = data
+            exchange(port, frames=frames)
+    return dict(ms=timing, rows=adc_fields(prefix, data))
+
+
 def exchange(port, *, frames=None):
     for token in (b"\x55", b"\xaa"):
         if port.in_waiting:
@@ -85,6 +113,8 @@ def probe(p, *, trace=None):
     if (
         p.get("confirmed") is not True
         or type(p.get("firmware", False)) is not bool
+        or type(p.get("adc", False)) is not bool
+        or (p.get("adc") and p.get("firmware"))
         or p.get("port") not in candidates()
         or p.get("baud") not in (19200, 115200)
     ):
@@ -103,6 +133,11 @@ def probe(p, *, trace=None):
                 if trace is not None:
                     trace["firmware"] = info
                 result += f"固件 {info['version']}，修订日期 {info['revision']}。"
+            elif p.get("adc"):
+                adc = _adc_read(port, frames=frames)
+                if trace is not None:
+                    trace["adc"] = adc
+                result = "已读取 ADC 系数，未执行校准或写回。"
     finally:
         if trace is not None:
             trace.update(frames=frames, closed=not port.is_open)

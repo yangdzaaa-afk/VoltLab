@@ -49,6 +49,18 @@ def exercise(host, api, inbox):
         true
     """)
     until("$('body').textContent.includes('模拟固件 11.02')", "模拟固件查询与结果")
+    evaluate("""
+        const original=window.confirm
+        try {
+            window.confirm=()=>true
+            ;[...$('body').querySelectorAll('button')].find(b=>b.textContent.includes('ADC')).click()
+        } finally {window.confirm=original}
+        true
+    """)
+    until(
+        "$('body').querySelector('table')?.rows.length===5 && $('body').textContent.includes('1.2340')",
+        "模拟标定系数",
+    )
     evaluate("$('box').close(); true")
     click("#trySignal")
     until(
@@ -236,7 +248,12 @@ def main():
     from voltlab.workflow import sessions
 
     def dummy_probe(p, *, trace):
-        assert p == dict(port="COM8", baud=115200, confirmed=True, firmware=True)
+        if p.get("adc"):
+            assert not p["firmware"]
+            rows = [dict(channel=k, span=s, zero=0.001234, gain=1.0) for k in (1, 2) for s in (10.0, 2.5)]
+            trace.update(closed=True, adc=dict(ms=[2.0, 5.0], rows=rows))
+            return "模拟 ADC"
+        assert p == dict(port="COM8", baud=115200, confirmed=True, firmware=True, adc=False)
         trace.update(
             frames=[dict(rx="55", ms=2.0), dict(rx="AA", ms=3.0)], closed=True, firmware=dict(ms=4.0)
         )

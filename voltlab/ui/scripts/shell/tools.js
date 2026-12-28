@@ -39,23 +39,40 @@ async function ports() {
     const result = el('p', '')
     result.setAttribute('role', 'status')
     result.hidden = true
-    port.onchange = baud.onchange = () => { result.hidden = true }
+    const table = el('table', '')
+    table.hidden = true
+    port.onchange = baud.onchange = () => { result.hidden = table.hidden = true }
     const check = btn('仅测试握手', () => run(false))
     const query = btn('读取固件版本', () => run(true))
-    async function run(firmware) {
+    const readAdc = btn('查看已存 ADC 系数', () => run(false, true))
+    async function run(firmware, adc = false) {
       if (!port.value || !baud.value) throw Error('请选择端口和速率')
-      const action = firmware ? '握手后查询固件版本' : '仅发送握手'
+      const action = adc ? '只读取已存标定记录，不执行校准' : firmware ? '握手后查询固件版本' : '仅发送握手'
       if (!confirm('确认 ' + port.value + ' 属于空闲且已断开电解池的 CHI660E，' + action + '？')) return
-      query.disabled = check.disabled = port.disabled = baud.disabled = true
-      result.hidden = true
+      readAdc.disabled = query.disabled = check.disabled = port.disabled = baud.disabled = true
+      result.hidden = table.hidden = true
       try {
-        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true, firmware })
-        const times = trace.frames.map((row) => row.rx + ' 回显 ' + row.ms.toFixed(2) + ' ms')
+        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true, firmware, adc })
+        const times = adc
+          ? trace.adc.ms.map((ms, i) => (i ? '记录 ' : '首项 ') + ms.toFixed(2) + ' ms')
+          : trace.frames.map((row) => row.rx + ' 回显 ' + row.ms.toFixed(2) + ' ms')
         if (trace.firmware) times.push('查询 ' + trace.firmware.ms.toFixed(2) + ' ms')
+        if (trace.adc) {
+          table.replaceChildren()
+          const header = table.insertRow()
+          for (const label of ['输入', '满标度 / V', '零点 / mV', '增益']) header.append(el('th', label))
+          for (const row of trace.adc.rows) {
+            const tr = table.insertRow()
+            for (const v of [row.channel, row.span, (row.zero * 1000).toFixed(4), row.gain.toFixed(7)]) {
+              tr.insertCell().textContent = v
+            }
+          }
+          table.hidden = false
+        }
         result.textContent = [trace.port, trace.baud + ' baud', ...times].join(' · ') + '。' + trace.summary
         result.hidden = false
       } finally {
-        query.disabled = check.disabled = port.disabled = baud.disabled = false
+        readAdc.disabled = query.disabled = check.disabled = port.disabled = baud.disabled = false
       }
     }
     nodes.push(
@@ -63,11 +80,13 @@ async function ports() {
       line('波特率', baud),
       el(
         'p',
-        '两项检查都会主动握手。请先确认仪器空闲、已断开电解池并关闭其他串口程序。读取固件只显示版本和日期。',
+        '以下检查都会主动握手。请先确认仪器空闲、已断开电解池并关闭其他串口程序。读取的系数仅供查看，不会套用到历史数据。',
       ),
       check,
       query,
+      readAdc,
       result,
+      table,
     )
   }
   $('body').replaceChildren(...nodes)

@@ -13,7 +13,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="List candidates or test one isolated CHI660E once.")
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--adc",
+        action="store_true",
+        help="Read stored ADC calibration coefficients. Does not calibrate the instrument.",
+    )
+    group.add_argument(
         "--firmware", action="store_true", help="Also read firmware revision once after the echo test."
     )
     parser.add_argument(
@@ -23,7 +29,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if not args.isolated:
-        if args.port is not None or args.baud is not None or args.firmware:
+        if args.port is not None or args.baud is not None or args.firmware or args.adc:
             parser.error("Testing requires --isolated. No port opened.")
         print(json.dumps({"candidates": candidates(), "opened": False}))
         return 0
@@ -38,7 +44,10 @@ def main(argv=None):
     )
     start = perf_counter()
     try:
-        probe(dict(port=args.port, baud=args.baud, confirmed=True, firmware=args.firmware), trace=trace)
+        probe(
+            dict(port=args.port, baud=args.baud, confirmed=True, firmware=args.firmware, adc=args.adc),
+            trace=trace,
+        )
         trace["ok"] = True
     except (ValueError, RuntimeError, OSError) as error:
         trace["error"] = str(error)
