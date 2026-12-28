@@ -56,6 +56,7 @@ python -X utf8 -m tools.verify.acquisition.replay .\work\checks\replay.csv
 | [acquisition](verify/acquisition/) | [transport](verify/acquisition/transport.py) | 21.02 EXE 和空输出目录 | 指令布局、停止注入报告。仅在内存中模拟 |
 | [acquisition](verify/acquisition/) | [firmware](verify/acquisition/firmware.py) | 21.02 EXE | 信息窗口与实验初始化的版本读取对照，不访问设备 |
 | [acquisition](verify/acquisition/) | [calibration](verify/acquisition/calibration.py) | 21.02 EXE | 对照两步读取布局和零点增益计算，不访问设备 |
+| [acquisition](verify/acquisition/) | [dummy](verify/acquisition/dummy.py) | 21.02 EXE | 内置电阻的路由、量程、请求、数值、停止和退出，离线执行 |
 | [acquisition](verify/acquisition/) | [ocpt](verify/acquisition/ocpt.py) | 21.02 EXE 和空输出目录 | OCPT 计时、接收、合并、退出及逐次缺失回显 |
 | [acquisition](verify/acquisition/) | [ocpt_history](verify/acquisition/ocpt_history.py) | 21.02 EXE 和新 CSV 路径 | 同一合成输入经原厂代码片段与 VoltLab 本地存盘后，按同一分组比较数组 |
 | [acquisition](verify/acquisition/) | [routes](verify/acquisition/routes.py) | 21.02 EXE 和空输出目录 | 方法分派和孤立的发送调用，各自单独验证 |
