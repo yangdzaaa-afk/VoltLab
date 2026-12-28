@@ -1,9 +1,14 @@
 """One publication renderer for streamed snapshots, final views and downloads."""
 import io
+import sys
+from pathlib import Path
 import math
 from decimal import Decimal
 import numpy as np
 from matplotlib.figure import Figure
+preset_dir=str(Path.home()/'.codex/chart-presets')
+if preset_dir not in sys.path:
+    sys.path.append(preset_dir)
 from matplotlib_style import chart_style,finish_axes,curve_colors,add_legend,STYLE
 
 
@@ -57,6 +62,10 @@ def get_bounds(result,cfg=None):
     for idx,key in enumerate(('x','y'),1):
         lo=min(float(np.min(r[idx])) for r in rows)
         hi=max(float(np.max(r[idx])) for r in rows)
+        if getattr(rows,'line',None):
+            data=rows.line[idx-1]
+            lo=min(lo,float(min(data)))
+            hi=max(hi,float(max(data)))
         if idx==2 and getattr(rows,'fit',None):
             m,b,_=rows.fit
             ends=rows[0][1]*m+b
@@ -68,7 +77,10 @@ def get_bounds(result,cfg=None):
             high=max(low*10,10**math.ceil(math.log10(hi)-1e-7))
             bounds.append((min(lo,low),max(hi,high),None))
         else:
-            left,right,step=limits(lo,hi,float(cfg.get(key+'step') or 0))
+            tick=float(cfg.get(key+'step') or 0)
+            if not tick and labels[idx-1] in ('File index','Point') and hi-lo<5:
+                tick=1.
+            left,right,step=limits(lo,hi,tick)
             # Leave clear space around a vertex without adding fractional tick labels.
             gap=.12*step
             if idx==2 or lo:
@@ -96,7 +108,13 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
     layout=cfg.get('layout','single')
     bounds=bounds or get_bounds(result,cfg)
     with chart_style(layout=layout):
+        import matplotlib
+        # Curve names and user axis titles are plain text. Preserve the preset's
+        # Latin family and let the installed CJK face supply missing glyphs.
+        matplotlib.rcParams['font.family']=[*matplotlib.rcParams['font.family'],'Microsoft YaHei']
         fig=Figure()
+        if getattr(rows,'title',''):
+            fig.subplots_adjust(top=min(fig.subplotpars.top,.89))
         ax=fig.subplots()
         for idx,key in enumerate(('x','y')):
             low,high,step=bounds[idx]
@@ -146,11 +164,27 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
         by_rate=all(rates) and len(set(rates))==len(rows)
         for i,((name,x,y,f),color) in enumerate(zip(rows,colors)):
             label=f'{rates[i]:g} mV/s' if by_rate else str(name).replace('.bin','').replace('.txt','').replace('.csv','')[:24]
-            if not label or label.startswith('_') or '$' in label or not label.isascii():
+            if not label or label.startswith('_') or '$' in label:
                 label=str(i+1)
             if str(name).endswith(' fit'):
                 label='Fit '+str(i//2+1)
             marker=cfg.get('points')=='on' or (cfg.get('points')!='off' and (f is not None or name=='ΔI/2'))
+            if getattr(rows,'tags',None):
+                tag=rows.tags[i]
+                if i==0 and getattr(rows,'line',None):
+                    ax.plot(*rows.line,linewidth=2.2,color=color)
+                if tag=='extension':
+                    ax.plot(x,y,color=colors[0],ls='--',linewidth=1.8)
+                    ax.plot(x[:1],y[:1],color=color,marker='x',markersize=9)
+                elif tag in ('standards','sample','gaps'):
+                    ax.plot(x,y,marker='D' if tag=='sample' else 'o',color=color,linestyle='none',
+                            label=label,markeredgecolor='white',markeredgewidth=1.1,markersize=9)
+                    if tag=='sample':
+                        for x1,y1 in zip(x[:10],y[:10]):
+                            ax.vlines(x1,ax.get_ylim()[0],y1,color=color,linestyle=':',linewidth=1.2)
+                else:
+                    ax.plot(x,y,color=color,label=label,marker='o' if len(x)<=150 else None)
+                continue
             if getattr(rows,'styles',None):
                 style=rows.styles[i]
                 if style in ('prediction','model'):
@@ -211,8 +245,12 @@ def chart(result,ext,settings=None,bounds=None,geometry=None):
             if name=='ΔI/2':
                 xx=np.array([min(x),max(x)])
                 ax.plot(xx,np.polyval(np.polyfit(x,y,1),xx),color=color)
-        ax.set(xlabel=labels[0],ylabel=labels[1])
-        if len(rows)>1 and cfg.get('legend')!='off':
+        ax.set_xlabel(labels[0],parse_math=False)
+        ax.set_ylabel(labels[1],parse_math=False)
+        if getattr(rows,'title',''):
+            size=sum(2 if ord(ch)>255 else 1 for ch in rows.title)
+            ax.set_title(rows.title[:60],fontsize=max(13,min(25,800/max(1,size))),parse_math=False)
+        if len(rows)>1 and cfg.get('legend')!='off' and getattr(rows,'edge',None) is None:
             add_legend(ax,ncols=max(1,math.ceil(len(rows)/7)))
         finish_axes(ax)
         fig.savefig(buf,format=ext,dpi=STYLE['exportDpi'] if ext=='png' else 160)

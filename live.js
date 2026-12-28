@@ -2,7 +2,7 @@
 let livePending=false,liveIssue='',livePointCount=0,liveShown={points:-1,revision:-1}
 function freeze(on){
  playing=on
- for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','circuits','ports','speed','demo'])$(id).inert=on
+ for(const id of ['set','library','lower','wave','curve','open','watch','load','save','archive','more','quant','circuits','ports','speed','demo'])$(id).inert=on
  for(const id of ['png','pdf','xlsx','vlt'])$(id).disabled=on
  $('snapshot').disabled=false
  text('snapshot',on?'标记当前时刻':'保存分析到历史记录')
@@ -148,6 +148,7 @@ async function restoreRecord(config=null){
  if(o.ref)for(const k of ['kind','offset','temp','ph'])$(k).value=o.ref[k]??''
  $('area').value=o.area??''
  assignRecipe(ids,o.recipe)
+ if(o.quant)quant.restore(o.quant)
  if(o.circuit)circuits.restore(o.circuit)
  reflayout();mode(o.mode||'raw');drawFiles(all,ids,[],true)
  panel(false)

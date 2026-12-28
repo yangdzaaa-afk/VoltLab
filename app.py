@@ -22,6 +22,7 @@ sys.path.insert(0,str(Path.home()/'.codex/chart-presets'))
 from paper import chart,get_bounds,scale_current
 import sessions
 import eis_studio
+import quant_studio
 from macro_import import parse_macro
 from thresholds import check_limit,differences
 from datagrid import choose,columns,delimited,literal,page,table_of
@@ -76,6 +77,8 @@ def book(result,items,o):
         for i,p in enumerate(o['recipe'],1):
             steps.append([i,NAMES[p['op']],json.dumps(p,ensure_ascii=False)])
 
+    if hasattr(rows,'entries'):
+        quant_studio.spreadsheet(wb,result)
     if hasattr(rows,'spectra'):
         eis_studio.spreadsheet(wb,rows)
     if getattr(rows,'metrics',None):
@@ -139,6 +142,8 @@ def prepare(items,o,preview=False):
     events=[(name,check_limit(name,d,plan),differences(name,plan)) for name,d in items]
     if o.get('recipe'):
         items=derive(items,o)
+    if o.get('mode')=='report':
+        return quant_studio.calculate(items,o)
     if o.get('mode')=='circuit':
         return eis_studio.evaluate(items,o['circuit'],preview)
     if o.get('mode')=='transform':
@@ -162,6 +167,8 @@ def prepare(items,o,preview=False):
 
 def frame(result,o,bounds=None):
     geom={}
+    if hasattr(result[1],'entries'):
+        geom.update(report=result[1].entries)
     if hasattr(result[1],'spectra'):
         geom.update(circuits=result[1].details,fitted=result[1].fitted,styles=result[1].styles)
     if hasattr(result[1],'metrics'):
@@ -201,6 +208,8 @@ class Api:
                 return dict(ok=False,error=str(e) or type(e).__name__)
 
     def _dispatch(self,cmd,p):
+        if cmd.startswith('quant'):
+            return quant_studio.dispatch(cmd,p,self,frame,save_as)
         if cmd.startswith('eis'):
             return self._eis.call(cmd,p,self,frame,save_as)
         if cmd=='point':
@@ -501,6 +510,10 @@ def check_renderers():
     auto=prepare([('test',('E',xx,yy,None))],dict(mode='autopeak',peakShape='gaussian'))
     if len(auto[1].metrics)!=1 or not frame(auto,{})[0]:
         raise RuntimeError('Auto peak')
+    sheet=quant_studio.compute(dict(method='addition',rule='chi21',
+                             rows=[dict(x=i,y=i+2) for i in range(4)]))
+    if abs(sheet[1].stats['value']-2)>1e-5 or not frame(sheet,{})[0]:
+        raise RuntimeError('Standard addition')
     circuit=eis_studio.impedance.preset('rqw')
     simulated=eis_studio.simulate(circuit,{})
     fit=eis_studio.solve(simulated,dict(model=circuit),None,None)

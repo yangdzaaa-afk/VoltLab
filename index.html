@@ -4,7 +4,7 @@
 <b><svg width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#1d534e"/><path d="M5 15h5l3 9 6-17 3 9h5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" fill="none"/></svg>VoltLab</b>
 <nav><button id="wave">实验设计</button><button id="curve">数据分析</button></nav>
 <button id="open">导入数据</button><button id="load">打开方案</button><button id="archive">历史记录</button>
-<button id="circuits">等效电路</button><button id="more">工具</button>
+<button id="quant">定量分析</button><button id="circuits">等效电路</button><button id="more">工具</button>
 <span class="spacer"></span><button id="ports"><em></em> CHI660E　未连接</button>
 </header>
 <div id="strip"><strong>参比电极</strong><select id="kind">
@@ -61,6 +61,7 @@
 </form><div id="analysisBody">
 <form id="options">
 <div id="modes"></div>
+<button type="button" hidden id="toQuant">用于标定与定量…</button>
 <section id="circuitTools" hidden>
 <button type="button" id="editCircuit">编辑电路与拟合…</button>
 <label>显示内容<select id="circuitView"></select></label>
@@ -113,6 +114,30 @@
 </main>
 <footer><span id="status">就绪</span><span class="spacer"></span><span id="live">仪器采集未接通</span></footer>
 <dialog id="box"><form method="dialog"><button class="close">×</button></form><h3 id="title"></h3><div id="body"></div><p id="feedback"></p></dialog>
+<dialog id="quantBox" aria-label="定量分析">
+<div class="qTop"><strong>定量分析</strong>
+<select id="qMethod" aria-label="定量方式"><option value="external">外标法</option><option value="addition">标准加入法</option><option value="volume">加标 · 体积校正</option><option value="report">多组分报告</option><option value="time">时间趋势</option><option value="xy">自定 X–Y</option></select>
+<button id="qLoad">读取</button><button id="qSave">保存设置与数据</button><button id="qChi">另存 CHI</button>
+<span class="spacer"></span><button id="qClose" aria-label="返回">×</button>
+</div>
+<div class="qPane">
+<div class="qLeft">
+<div class="qMenu" id="qSettings"></div>
+<div class="qBar" id="qTools"></div>
+<div id="qTable"></div>
+<div class="qBar" id="qPaging" hidden></div>
+<div class="qInfo" id="qExplain"></div>
+<details id="qLabels"><summary>标题、单位与实验备注</summary><div class="qMenu" id="qLabelFields"></div></details>
+</div>
+<div class="qRight">
+<div id="qChart"><img id="qImage" hidden alt="定量曲线"><span id="qEmpty"></span></div>
+<div id="qResults"></div>
+</div>
+</div>
+<div class="qFoot"><span id="qStatus" role="status"></span><span class="spacer"></span>
+<select id="qFormat" aria-label="导出格式"><option value="xlsx">Excel 工作簿</option><option value="csv">CSV 数据</option><option value="txt">制表符文本</option><option value="svg">SVG 矢量图</option><option value="pdf">PDF 图</option><option value="png">PNG 图</option></select>
+<button id="qExport">导出</button><button class="primary" id="qUse">用于多组分报告</button></div>
+</dialog>
 <dialog id="eisBox" aria-labelledby="eisTitle">
 <div class="ezTop">
 <strong id="eisTitle">等效电路</strong>
@@ -160,4 +185,4 @@
 <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
 <button class="primary" id="ezApply">应用至分析</button></div>
 </dialog>
-<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="circuits.js"></script><script src="studio.js"></script></html>
+<script src="ui.js"></script><script src="planning.js"></script><script src="editor.js"></script><script src="macro.js"></script><script src="grid.js"></script><script src="live.js"></script><script src="quant.js"></script><script src="circuits.js"></script><script src="studio.js"></script></html>
