@@ -7,6 +7,7 @@ import re
 import numpy as np
 
 from voltlab.data.noise import pair as pair_noise
+from voltlab.formats.fourier import text_metadata, text_section
 
 TITLES = {
     "CV": "Cyclic Voltammetry",
@@ -224,10 +225,16 @@ def settings(lines):
     return info, method, rate, dt
 
 
-def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block):
+def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block, section=""):
     info, method, rate, dt = settings(lines)
     info.update(base)
     info["每通道点数"] = len(a[0])
+    if section:
+        if method not in (None, "FTACV") or kind != "E":
+            raise ValueError("FTACV 分区与文件方法或坐标冲突")
+        method = "FTACV"
+    if method == "FTACV" and kind == "E":
+        info.update(text_metadata(info, section))
     source = {}
     x = a[0] * scale
     if kind == "t":
@@ -368,7 +375,8 @@ def read_text(path, trace):
         if line == "# VoltLab · 每个数值单独一行" and fields is None:
             vertical = True
             continue
-        head = header(line)
+        section, heading = text_section(line)
+        head = header(heading)
         if cells and (head or line.lower().startswith("channel ")):
             raise ValueError(f"第 {i} 行前有未完成的换行数据")
         if head:
@@ -377,7 +385,7 @@ def read_text(path, trace):
                 meta = shared.copy()
                 values = []
                 tokens = []
-            fields = head
+            fields = (*head, section)
             if not shared:
                 shared = [s for s in meta if not s.lower().startswith("channel ")]
             continue
@@ -392,7 +400,7 @@ def read_text(path, trace):
             values = []
             tokens = []
             continue
-        sep, names, h, kind, scale, n = fields
+        sep, names, h, kind, scale, n, _ = fields
         if vertical:
             cells.append(line)
             if len(cells) < n:
@@ -416,12 +424,12 @@ def read_text(path, trace):
         raise ValueError("未找到可识别的列名和单位，请检查 TXT 或 CSV 的表头")
     base = {"格式": "TXT / CSV", "SHA-256": hashlib.sha256(raw).hexdigest()}
     items = []
-    for j, ((sep, names, h, kind, scale, n), values, tokens, meta) in enumerate(sections, 1):
+    for j, ((sep, names, h, kind, scale, n, section), values, tokens, meta) in enumerate(sections, 1):
         if len(values) < 2:
             raise ValueError(f"第 {j} 个数据区有效点不足")
         a = np.asarray(values).T
         if not np.isfinite(a).all():
             raise ValueError(f"第 {j} 个数据区存在非有限数值")
-        group = f"第 {j} 组" if len(sections) > 1 else ""
-        items.extend(table(path, kind, names, h, a, scale, tokens, meta, base, trace, group))
+        group = section or (f"第 {j} 组" if len(sections) > 1 else "")
+        items.extend(table(path, kind, names, h, a, scale, tokens, meta, base, trace, group, section))
     return items

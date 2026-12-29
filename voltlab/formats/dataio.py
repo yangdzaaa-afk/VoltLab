@@ -3,6 +3,7 @@
 import numpy as np
 
 from voltlab.data import TraceName as TraceName
+from voltlab.data.fourier import reopen_axis
 from voltlab.data.noise import pair as pair_noise
 from voltlab.formats.chi_archive import WIDTHS as WIDTHS
 from voltlab.formats.chi_archive import accumulated, sweep, unpack
@@ -52,11 +53,9 @@ def decode_block(key, p, data, axis=None):
     if key == "FTACV":
         if p[7] not in (1, 2) or p[10] != n:
             raise ValueError("FTACV 点数或扫描段数不符")
-        increments = np.full(n + 1, p[8], dtype=np.float32)
-        increments[0] = p[0]
-        if p[7] == 2:
-            increments[1 + n // 2 :] *= -1
-        return [("", ("E", np.cumsum(increments)[1:].astype(float), y, None))]
+        if axis is None:
+            axis = reopen_axis(p[0], p[8], n, p[7])
+        return [("", ("E", axis, y, None))]
     if key == "HMV":
         if axis is None:
             if not p[5] or p[1] == p[0]:
@@ -163,6 +162,8 @@ def binary_bundle(filename, raw):
         name = TraceName(filename + (" · " + label if label else ""))
         name.technique = key
         name.metadata = dict(rec.metadata)
+        if rec.source:
+            name.source = rec.source.copy()
         if key == "BE":
             # Two separately selectable curves share the same measured block.
             # Keep the paired column, even if only one trace is saved to VLT.

@@ -11,6 +11,8 @@ from datetime import datetime
 
 import numpy as np
 
+from .fourier import bin_axis
+
 MAGIC = bytes.fromhex("80f21c00")
 NWORDS = 335
 NAMES = "CV LSV SCV TAFEL CA CC DPV NPV SWV ACV SHACV i-t BE HMV IMP CP PSA IMPT DPA TPA DDPA CPCR DNPV".split()
@@ -83,6 +85,7 @@ class Record:
     data: np.ndarray
     metadata: dict
     axis: np.ndarray | None = None
+    source: dict | None = None
 
 
 def details(key, fields, u, a, p, raw, n, tail, explicit):
@@ -221,9 +224,12 @@ def unpack(raw):
         if not np.array_equal(data[:, : width // 2], np.broadcast_to(axis[:, None], (n, width // 2))):
             raise ValueError("不同通道的显式坐标不一致")
         data = data[:, width // 2 :]
+    info = details(key, fields, u, a, p, raw, n, tail, explicit)
+    source = None
     if key == "FTACV":
         data = data[:, -1:]
-    return Record(key, p, data, details(key, fields, u, a, p, raw, n, tail, explicit), axis)
+        axis, source = bin_axis(a, info, n)
+    return Record(key, p, data, info, axis, source)
 
 
 def sweep(key, p, n):
