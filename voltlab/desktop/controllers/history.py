@@ -1,10 +1,13 @@
 """Snapshot, restore, replay controls and revision-aware incremental previews."""
 
+import sqlite3
 from copy import deepcopy
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 
+from voltlab.data import TraceName
 from voltlab.desktop import dialogs
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import frame
@@ -15,11 +18,39 @@ from voltlab.workflow.pipeline import prepare, raw_view
 from voltlab.workflow.streaming import Stream
 
 
-def recordings(_api, _cmd, _p):
+def _identity(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _registered(api, options):
+    key = options.get("opened")
+    if key is None:
+        return sessions.home() / Path(options["file"]).name
+    entry = api._opened_records.get(key) if isinstance(key, str) else None
+    if not entry or entry[0].name != options.get("file"):
+        raise ValueError("请从本窗口重新打开这份记录")
+    path, identity = entry
+    if not path.is_file() or _identity(path) != identity:
+        raise ValueError("原记录已移动或更新，请重新打开文件")
+    return path
+
+
+def recordings(api, _cmd, _p):
     records = []
+    opened = set()
+    for key, (path, identity) in reversed(api._opened_records.items()):
+        try:
+            if _identity(path) != identity:
+                raise ValueError
+            records.append(dict(sessions.describe(path), opened=key))
+        except Exception:
+            records.append(dict(file=path.name, opened=key, state="unavailable"))
+        opened.add(path)
     for path in sorted(sessions.home().glob("*.vlt"), reverse=True):
         try:
-            records.append(sessions.describe(path))
+            if path.resolve() not in opened:
+                records.append(sessions.describe(path))
         except Exception:
             records.append(dict(file=path.name, state="unavailable"))
     return records
@@ -48,20 +79,42 @@ def snapshot(api, _cmd, p):
     return sessions.Session(items, p["o"], 1).save_analysis()
 
 
+def open_record(api, path):
+    """Open an explicit desktop selection. Never accept a pathname over the JS bridge."""
+    path = Path(path).resolve()
+    if path.suffix.lower() != ".vlt" or not path.is_file():
+        raise ValueError("找不到实验记录")
+    try:
+        identity = _identity(path)
+        summary = sessions.describe(path)
+        key = (
+            next((t for t, old in api._opened_records.items() if old == (path, identity)), None)
+            or uuid4().hex
+        )
+        data = _read(api, path, dict(opened=key))
+    except (sqlite3.DatabaseError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as exc:
+        raise ValueError("无法读取 VLT 记录，请检查文件是否完整") from exc
+    for token, (old, _) in list(api._opened_records.items()):
+        if old == path:
+            del api._opened_records[token]
+    api._opened_records[key] = (path, identity)
+    return dict(record=data, item=dict(summary, opened=key), name=path.name)
+
+
 def restore(api, cmd, p):
     if cmd == "importRecord":
         selected = dialogs.open_files(("VoltLab 记录 (*.vlt)",))
-        if not selected:
-            return
-        path = Path(selected[0])
-        options = {}
-    else:
-        options = p if isinstance(p, dict) else {"file": p}
-        path = sessions.home() / Path(options["file"]).name
+        return open_record(api, selected[0]) if selected else None
+    options = p if isinstance(p, dict) else {"file": p}
+    path = _registered(api, options)
     if path.suffix.lower() != ".vlt" or not path.is_file():
         raise ValueError("找不到实验记录")
     if cmd == "timeline":
         return sessions.timeline(path)
+    return _read(api, path, options)
+
+
+def _read(api, path, options):
     items, o, state = sessions.load(
         path, options.get("revision"), options.get("cut", False), single_input=True
     )
@@ -110,7 +163,31 @@ def restore(api, cmd, p):
             prepare(selected, deepcopy(o), preview=True)
         except (ValueError, ArithmeticError):
             o = raw_view(o)
-    library, ids = api._add(items)
+    # A full trace and a bookmark can be compared side by side. Reopening
+    # either only selects the existing rows, including multi-channel files.
+    token = options.get("opened")
+    key = (token, options.get("revision") if state == "bookmark" else None)
+    ids = []
+    if token:
+        found = {getattr(name, "_opened_view", None): i for i, (name, _) in enumerate(api._items)}
+        if all((key, j) in found for j in range(len(items))):
+            ids = [found[key, j] for j in range(len(items))]
+        else:
+            for j, (name, columns) in enumerate(items):
+                if state == "bookmark":
+                    label = TraceName(f"{name} · 标记 {options['revision']}")
+                    label.scan, label.technique = name.scan, name.technique
+                    label.source = name.source
+                    label.metadata = dict(name.metadata or {}, 标记序号=options["revision"])
+                    if getattr(name, "frames", None) is not None:
+                        label.frames = name.frames
+                    name = label
+                    items[j] = (name, columns)
+                name._opened_view = (key, j)
+    if ids:
+        library = api._list()
+    else:
+        library, ids = api._add(items)
     if "capture" in o:
         ids = [ids[channel]]
     return (library, ids), o, state

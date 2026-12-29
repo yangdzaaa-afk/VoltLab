@@ -75,11 +75,14 @@ def describe(path):
         source, state, settings, meta = db.execute("select * from run").fetchone()
         o = json.loads(settings)
         rows = json.loads(meta)
+        details = rows[0][6] if len(rows[0]) > 6 and isinstance(rows[0][6], dict) else {}
         changes = marks = 0
         if versioned(db):
             changes, marks = db.execute("select count(*),sum(note!='') from revisions").fetchone()
         return dict(
             file=path.name,
+            finish=details.get("接收状态"),
+            points=details.get("有效点数"),
             source=source,
             state=state,
             first=rows[0][0],

@@ -147,3 +147,85 @@ def test_open_project_from_command_line_without_replacing_any_window(host, tmp_p
     assert "项目" in host.startup(damaged)._initial["problem"]
     assert other.read_bytes() == b"original"
     assert current._initial["state"] == state(2)
+
+
+def recorded(path, n):
+    from voltlab.workflow import sessions
+
+    cfg = dict(mode="raw", shift="", area="", currentSign="record", paper={})
+    run = sessions.Session(sample(n)[:1], cfg, 1, folder=path.parent, destination=path)
+    db = sessions.Recorder(path, run.meta, run.initial, "replay")
+    try:
+        run._commit(db, [n // 2])
+        run.change(cfg, f"中点 {n // 2}")
+        run._commit(db, [n], "complete")
+    finally:
+        db.close()
+    return path.read_bytes()
+
+
+def test_vlt_command_line_uses_the_selected_file_and_never_starts_capture(host, tmp_path, monkeypatch):
+    from voltlab.desktop.controllers import capture
+    from voltlab.workflow import sessions
+
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path / "local")
+    monkeypatch.setattr(capture.station, "configured", lambda: pytest.fail("unexpected SSH"))
+    monkeypatch.setattr(capture, "candidates", lambda: pytest.fail("unexpected USB"))
+    name = "同名 空白 # 2.VLT"
+    local = sessions.home() / name
+    other = tmp_path / "other" / name
+    recorded(local, 12)
+    source = recorded(other, 18)
+    opened = host.startup(other)
+    boot = opened.call("projectBoot", None)["value"]
+    assert boot["name"] == name and opened._session is None
+    assert boot["record"][0][0][0][2] == 18 and boot["record"][2] == "complete"
+    assert opened.call("projectBoot", None)["value"] is None
+    files = opened.call("recordings", None)["value"]
+    assert files[0]["opened"] == boot["item"]["opened"]
+    assert files[0]["marks"] == 1 and "opened" not in files[1]
+    ref = dict(opened=files[0]["opened"], file=name)
+    assert opened.call("timeline", ref)["value"][0]["note"] == "中点 9"
+    assert opened.call("timeline", name)["value"][0]["note"] == "中点 6"
+    assert not host.create().call("timeline", ref)["ok"]
+    assert not opened.call("restore", dict(ref, file="伪造.vlt"))["ok"]
+    for _ in range(2):
+        cut = opened.call("restore", dict(ref, revision=1, cut=True))["value"]
+        assert cut[2] == "bookmark" and cut[0][1] == [1] and cut[0][0][1][2] == 9
+        assert cut[0][0][1][0].endswith("标记 1") and opened._items[1][0].metadata["标记序号"] == 1
+        assert opened.call("restore", dict(ref, revision=1))["value"][0][1] == [0]
+        assert opened.call("restore", ref)["value"][0][1] == [0]
+    assert len(opened._items) == 2 and source == other.read_bytes()
+    opened._window.path = other
+    again = opened.call("importRecord", None)["value"]
+    assert again["item"]["opened"] == ref["opened"] and len(opened._items) == 2
+    assert source == other.read_bytes()
+    assert not tuple(other.parent.glob("*-journal"))
+    opened._items.clear()
+    assert opened.call("restore", ref)["value"][0][1] == [0]
+    assert len(opened._items) == 1
+    # Mimic replacement between selecting a row and opening its timeline.
+    other.write_bytes(source + b"x")
+    assert not opened.call("restore", ref)["ok"] and not opened.call("timeline", ref)["ok"]
+    assert opened.call("recordings", None)["value"][0]["state"] == "unavailable"
+    assert len(opened._items) == 1
+
+
+def test_opening_a_vlt_in_a_new_window_preserves_the_current_project(host, tmp_path, monkeypatch):
+    from voltlab.workflow import sessions
+
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    first = host.create()
+    first._items = sample()
+    first._window.path = tmp_path / "曲线.vlt"
+    source = recorded(first._window.path, 52)
+    assert first.call("projectOpen", None)["ok"]
+    new = host._windows[2]
+    assert len(first._items) == 2 and len(new._items) == 1
+    assert len(new.call("recordings", None)["value"]) == 1
+    assert first._window.path.read_bytes() == source
+    bad = tmp_path / "bad.vlt"
+    bad.write_bytes(b"broken")
+    assert host.startup(bad)._initial["recordError"]
+    assert host.startup(tmp_path / "missing.vlt")._initial["recordError"]
+    assert bad.read_bytes() == b"broken"

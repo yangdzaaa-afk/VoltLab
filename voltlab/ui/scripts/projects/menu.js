@@ -148,7 +148,11 @@ const projectMenu = (() => {
     const opened = await api('projectBoot')
     if (opened?.problem) {
       switchView('wave')
-      dialog('无法打开项目', [el('p', opened.problem)])
+      dialog(opened.recordError ? '无法打开实验记录' : '无法打开项目', [el('p', opened.problem)])
+    } else if (opened?.record) {
+      label = opened.name
+      if (opened.record.single) switchView('wave')
+      showVlt(opened.record, opened.item)
     } else if (opened) {
       label = opened.name
       projectState.restore(opened)

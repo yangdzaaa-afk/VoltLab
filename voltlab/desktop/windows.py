@@ -7,6 +7,7 @@ import webview
 from voltlab import __version__
 from voltlab.desktop.app import Api
 from voltlab.desktop.assets import index_path
+from voltlab.desktop.controllers.history import open_record
 from voltlab.workflow import projects
 
 CLOSE_NOTE = (
@@ -29,15 +30,19 @@ class Windows:
     def startup(self, path):
         if path is None:
             return self.create()
+        if path.suffix.lower() == ".vlt":
+            return self.create(path.name, record=path)
         try:
             if path.suffix.lower() != ".vlproj":
-                raise ValueError("请拖入 .vlproj 项目文件。BIN、TXT 等数据可从“导入数据”打开。")
+                raise ValueError(
+                    "请拖入 .vlproj 项目或 .vlt 实验记录。BIN、TXT 等数据可从“导入数据”打开。"
+                )
             project = projects.load(path)
         except (ValueError, OSError) as exc:
             return self.create(problem=str(exc))
         return self.create(path.name, project)
 
-    def create(self, name=None, project=None, *, problem=None):
+    def create(self, name=None, project=None, *, problem=None, record=None):
         with self._lock:
             self._counter += 1
             key = self._counter
@@ -45,6 +50,12 @@ class Windows:
         api._host = self
         api._number = key
         api._name = name or f"未命名项目 {key}"
+        if record is not None:
+            try:
+                api._initial = open_record(api, record)
+            except (OSError, ValueError, RuntimeError) as exc:
+                api._initial = dict(problem=str(exc), recordError=True)
+                api._name = f"未命名项目 {key}"
         if problem:
             api._initial = dict(problem=problem)
         if project is not None:

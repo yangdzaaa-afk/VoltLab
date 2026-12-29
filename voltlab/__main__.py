@@ -18,7 +18,7 @@ def main(argv=None):
     verify.add_argument(
         "--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备"
     )
-    parser.add_argument("project", nargs="?", type=Path, help="直接打开已有的 .vlproj 项目")
+    parser.add_argument("project", nargs="?", type=Path, help="打开 .vlproj 项目或 .vlt 实验记录")
     args = parser.parse_args(argv)
     if args.check_station:
         from voltlab.acquisition.station import configured
@@ -39,9 +39,15 @@ def main(argv=None):
             from voltlab.desktop.checks import check_renderers
 
             if args.project is not None:
-                from voltlab.workflow import projects
+                if args.project.suffix.lower() == ".vlt":
+                    from voltlab.desktop.app import Api
+                    from voltlab.desktop.controllers.history import open_record
 
-                projects.load(args.project)
+                    open_record(Api(), args.project)
+                else:
+                    from voltlab.workflow import projects
+
+                    projects.load(args.project)
             validate_resources()
             check_renderers()
         except Exception:

@@ -339,10 +339,23 @@ function presentRecord(all, ids, o) {
   drawFiles(all, ids, [], true)
   panel(false)
 }
-async function restoreRecord(config = null) {
+function historyRef(item) {
+  return { file: item.file, ...(item.opened ? { opened: item.opened } : {}) }
+}
+function recordState(item) {
+  if (item.state === 'complete') return '已收齐'
+  if (item.state === 'stopped' && item.finish === '手动停止') return '手动停止'
+  if (item.finish === '异常中断') return '异常中断'
+  return '未完成'
+}
+async function restoreRecord(config = null, item = null) {
   await stop()
   const data = await api(config ? 'restore' : 'importRecord', config)
   if (!data) return
+  if (data.record) showVlt(data.record, data.item)
+  else showVlt(data, item)
+}
+function showVlt(data, item) {
   if (data.single) {
     const pane = el('div', '')
     pane.className = 'benchSingle'
@@ -357,19 +370,22 @@ async function restoreRecord(config = null) {
   const [[all, ids], o, state] = data
   if ($('box').open) $('box').close()
   presentRecord(all, ids, o)
-  text(
-    'live',
-    state === 'complete'
-      ? '已恢复记录'
-      : state === 'bookmark'
-        ? '已恢复至标记点'
-        : '记录未完成 · 仅加载已保存点',
-  )
+  const count = all[ids[0]]?.[2]
+  const summary = state === 'bookmark' ? '已恢复至标记点 ·'
+    : state === 'complete' ? '已恢复记录'
+    : item ? recordState(item) + ' · 已恢复' : '记录未完成 · 仅加载已保存点'
+  text('live', summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''))
+  if (item?.changes) {
+    const marks = btn(item.marks ? '查看 ' + item.marks + ' 个标记' : '查看分析变更', () => timelineView(item))
+    marks.className = 'recordShortcut'
+    marks.title = item.file
+    $('live').append(marks)
+  }
 }
 async function timelineView(item) {
   const table = el('div', '')
   table.className = 'recordEvents'
-  const changes = await api('timeline', item.file)
+  const changes = await api('timeline', historyRef(item))
   for (const change of changes) {
     const row = el('div', '')
     const detail = el('div', '')
@@ -389,15 +405,16 @@ async function timelineView(item) {
           ' 个处理步骤',
       ),
     )
-    const params = { file: item.file, revision: change.seq }
+    const params = { ...historyRef(item), revision: change.seq }
     row.append(detail)
-    if (change.available) row.append(btn('回到此时', () => restoreRecord({ ...params, cut: true })))
-    row.append(btn('应用到整条记录', () => restoreRecord(params)))
+    if (change.available) row.append(btn('回到此时', () => restoreRecord({ ...params, cut: true }, item)))
+    row.append(btn('应用到整条记录', () => restoreRecord(params, item)))
     table.append(row)
   }
   const box = el('div', '')
   box.id = 'eventPane'
-  box.append(el('p', item.first + '　' + stampText(item.file)), table, btn('返回历史记录', historyList))
+  box.append(el('p', item.first + '　' + stampText(item.file)), table,
+    btn('查看整份记录', () => restoreRecord(historyRef(item), item)), btn('返回历史记录', historyList))
   dialog('标记和分析变更', [box])
 }
 async function historyList() {
@@ -421,12 +438,15 @@ async function historyList() {
       .filter(Boolean)
       .join(' · ')
     const row = el('div', '')
-    const button = btn('', () => restoreRecord(name))
-    const state = item.state === 'complete' ? '' : ' · 未完成'
+    const button = btn('', () => restoreRecord(historyRef(item), item))
+    button.title = name
+    if (item.opened) row.classList.add('openedRecord')
+    const state = item.state === 'complete' ? '' : ' · ' + recordState(item)
     const source =
       { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: '工作站检查' }[item.source] ||
       '记录'
-    const desc = [stamp, source + state, item.technique, modeName(item.mode)].filter(Boolean).join('　')
+    const desc = [item.opened ? '本窗口打开' : '', stamp, source + state,
+      item.points ? item.points.toLocaleString() + ' 点' : '', item.technique, modeName(item.mode)].filter(Boolean).join('　')
     button.className = 'record'
     button.append(el('strong', label), el('small', desc))
     row.append(button)
@@ -446,7 +466,8 @@ async function historyList() {
   const update = () => {
     let visible = 0
     for (const row of records.children) {
-      row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase())
+      const filename = row.querySelector('.record')?.title || ''
+      row.hidden = !(row.textContent + ' ' + filename).toLowerCase().includes(search.value.trim().toLowerCase())
       if (!row.hidden) visible++
     }
     note.textContent = !list.length

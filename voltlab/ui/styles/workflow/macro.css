@@ -181,3 +181,23 @@
   font-size: 12px;
   padding: 6px 5px;
 }
+
+#body .historyList .openedRecord .record {
+  border-left: 3px solid var(--key);
+  background: #eff8f6;
+}
+#live .recordShortcut {
+  min-height: 20px;
+  height: 20px;
+  margin-left: 10px;
+  padding: 0 5px;
+  color: var(--key);
+  background: transparent;
+  font-weight: 600;
+  font-size: inherit;
+  border: 0;
+}
+#live .recordShortcut:hover {
+  background: #dfefed;
+  text-decoration: underline;
+}

@@ -60,6 +60,8 @@ class Api:
         self._name = ""
         self._number = 0
         self._items = []
+        # Only user-selected VLT paths are registered, per window and in memory.
+        self._opened_records = {}
         self._batch = worklist.Workspace()
         self._examples = None
         self._session = None
