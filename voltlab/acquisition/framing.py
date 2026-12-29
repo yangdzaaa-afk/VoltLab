@@ -108,7 +108,11 @@ def coordinates(spec, axis):
                     val = single(val + inc)
 
         return steps()
-    if axis:
+    if axis and spec.method in ("CPCR", "ISTEP"):
+        from .current_stream import Drive
+
+        Drive.from_axis(spec, axis)
+    elif axis:
         raise ValueError("计时记录使用采样间隔")
     if spec.method == "ECN":
         return timed(spec)

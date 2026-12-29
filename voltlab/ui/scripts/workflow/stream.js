@@ -7,6 +7,11 @@ const signalInput = (() => {
 
   function sourceMenu() {
     const source = select([['file', '打开 VLRX 文件…']])
+    if (['istep', 'cpcr'].includes(tech)) {
+      const name = code(tech) + ' · 本次设定'
+      source.add(new Option(name + '　完整接收', 'drive'))
+      source.add(new Option(name + '　模拟越限', 'driveLimit'))
+    }
     for (const [group, rows] of Object.entries(groups)) {
       const section = document.createElement('optgroup')
       section.label = group
@@ -20,6 +25,8 @@ const signalInput = (() => {
     return source
   }
   const descriptions = {
+    drive: '使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。',
+    driveLimit: '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
     SWV: '可分别查看正向、反向电流或差值。所有通道会同步保存。',
     'i-t': '第 351 点带有溢出标志，可在原始数据表中检查。',
     truncated: '合成信号在第 751 点中断。程序只保留此前完整的采样点。',
@@ -114,7 +121,8 @@ const signalInput = (() => {
       busy(true)
       text('feedback', '')
       try {
-        const descriptor = await api('captureInspect', { source: key })
+        const custom = key === 'drive' || key === 'driveLimit'
+        const descriptor = await api('captureInspect', { source: key, ...(custom ? { row: row() } : {}) })
         if (!descriptor) return
         input = descriptor
         previous = key
@@ -125,7 +133,7 @@ const signalInput = (() => {
           input.channels.length + ' 路全部保存',
         ].join('　')
         choose.hidden = !input.file
-        note.textContent = input.file
+        note.textContent = custom ? descriptions[key] : input.file
           ? descriptions.file
           : [
               descriptions[key === 'truncated' ? key : input.method],
@@ -190,7 +198,8 @@ const signalInput = (() => {
       actions,
     )
     dialog('离线分块接收', [pane])
-    return inspect('method/' + (typeof method === 'string' && method ? method : code(tech)))
+    const key = typeof method === 'string' && method ? method : code(tech)
+    return inspect(['istep', 'cpcr'].includes(tech) && key === code(tech) ? 'drive' : 'method/' + key)
   }
 
   function liveChannels(reply) {

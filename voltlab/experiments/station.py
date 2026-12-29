@@ -131,3 +131,26 @@ def validate(rows):
             {k: data[k] for k in ("values", "shift", "note", "duration", "warnings", "samples")}
         )
     return summaries
+
+
+def resolve_drive(row):
+    """Re-use the exact waveform validation and conversion, including reference offset."""
+    from dataclasses import replace
+
+    from .profiles import Profile
+
+    if (
+        not isinstance(row, dict)
+        or row.get("tech") not in ("istep", "cpcr")
+        or row.get("basis") not in ("rhe", "raw")
+        or not isinstance(row.get("fields"), dict)
+        or not isinstance(row.get("ref"), dict)
+    ):
+        raise ValueError("请先填写多电流阶跃或电流斜坡方案")
+    form = Profile(row, reference(row["ref"]), True)
+    form.render()
+    if not form.current_plan:
+        raise ValueError("无法按当前条件试读。" + "。".join(form.warnings))
+    # The limits in the offline word model are binary32. Keep full entry
+    # precision for the independent receiver and for reversible RHE conversion.
+    return replace(form.current_plan, low=form.potentials["el"][1], high=form.potentials["eh"][1])

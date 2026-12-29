@@ -4,6 +4,7 @@ import hashlib
 from itertools import chain
 
 from voltlab.acquisition import framing
+from voltlab.acquisition.current_stream import CurrentReceiver
 from voltlab.acquisition.decoders.adc import Receiver
 from voltlab.acquisition.examples import demo, impedance_demo, pulse_demo
 from voltlab.acquisition.framing import header, pack
@@ -21,7 +22,11 @@ class Capture:
         axis = framing.coordinates(self.spec, self.axis)
         # Validate lazy sweep settings now, before creating a recording.
         self.coordinates = chain((next(axis),), axis)
-        self.receiver = Receiver(self.spec)
+        self.receiver = (
+            CurrentReceiver(self.spec, self.axis)
+            if self.axis and self.spec.method in ("CPCR", "ISTEP")
+            else Receiver(self.spec)
+        )
         self.samples = Samples(self.spec)
         self.digest = hashlib.sha256()
         self.blocks = 0
@@ -35,6 +40,8 @@ class Capture:
 
     @property
     def status(self):
+        if self.receiver.state == "limit":
+            return "电位越限"
         if self.closed:
             return "异常截断" if self.issue else "收齐预期字节"
         return "等待数据" if self.waiting else "正在接收"
@@ -99,7 +106,7 @@ class Capture:
             if points:
                 self.samples.append(points, data, self.coordinates)
                 data = data[len(points) * self.spec.size :]
-            if rec.state in ("invalid", "excess"):
+            if rec.state in ("invalid", "excess", "limit"):
                 self.finish(rec.detail)
                 return
 

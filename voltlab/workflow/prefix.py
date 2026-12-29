@@ -23,7 +23,7 @@ def visible_name(name, count, *, bookmark=False):
     title.source = {k: v[:count] for k, v in source.items()}
     if partial:
         info = dict(info)
-        for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数"):
+        for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数", "越限读数"):
             info.pop(key, None)
         if info.get("格式") == "VoltLab USB":
             info.pop("退出序列", None)
@@ -82,4 +82,5 @@ def quality_notes(name):
                             f"仅为同档最高值的 {peak / maximum:.0%}。保留原值，建议复测这一频点。"
                         )
     if info.get("恢复提示"):
-        yield f"{name} · 接收中断 · {info['恢复提示']}。仅分析已保存的完整点。"
+        why = "电位越限" if info.get("越限读数") else "接收中断"
+        yield f"{name} · {why} · {info['恢复提示']}。仅分析已保存的完整点。"

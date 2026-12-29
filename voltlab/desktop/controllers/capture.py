@@ -70,6 +70,13 @@ def inspect(api, _cmd, p):
         if not path:
             return None
         source = Source(path)
+    elif p["source"] in ("drive", "driveLimit"):
+        from voltlab.acquisition.examples import current_trial
+        from voltlab.experiments.station import resolve_drive
+
+        plan = resolve_drive(p.get("row"))
+        raw, title = current_trial(plan, trip=p["source"] == "driveLimit")
+        source = Source(data=raw, title=title)
     else:
         raw, title = demonstration(p["source"])
         source = Source(data=raw, title=title)

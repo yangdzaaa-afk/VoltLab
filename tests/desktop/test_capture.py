@@ -219,3 +219,36 @@ def test_overflow_history_is_local_to_the_interval_and_export(desk):
         assert set(result.checks).issubset(summary)
     finally:
         workbook.close()
+
+
+@pytest.mark.parametrize("tech", ["istep", "cpcr"])
+@pytest.mark.parametrize("origin", ["drive", "driveLimit"])
+def test_current_design_through_stream_and_history(desk, tech, origin):
+    from tests.experiments.test_station import setup_row
+
+    row = setup_row(tech)
+    description = call(desk, "captureInspect", dict(source=origin, row=row))
+    assert description["planned"] == 100 and description["origin"] == "synthetic"
+    options = dict(
+        token=description["token"],
+        seconds=0,
+        options=dict(ref=row["ref"], area=""),
+        channel=0,
+        mode="raw",
+    )
+    call(desk, "captureStart", options)
+    info = wait(desk, lambda s: s["state"] != "running")
+    trip = origin == "driveLimit"
+    assert info["points"] == (66 if trip else 100)
+    assert info["state"] == ("stopped" if trip else "complete")
+    assert ("越过上限" in info["capture"]["issue"]) == trip
+    (record,) = call(desk, "recordings")
+    call(desk, "restore", record["file"])
+    (name, (_, x, y, _)), (copy, (_, xx, yy, _)) = desk._items
+    np.testing.assert_array_equal(x, xx)
+    np.testing.assert_array_equal(y, yy)
+    assert copy.metadata == (dict(name.metadata, 已记录点数=66) if trip else name.metadata)
+    assert ("越限读数" in copy.metadata) == trip
+    assert "设定电流 / mA" in copy.source
+    for key, values in name.source.items():
+        np.testing.assert_array_equal(values, copy.source[key])

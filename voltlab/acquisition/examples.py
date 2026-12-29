@@ -196,3 +196,45 @@ def demonstration(p):
     else:
         raw, title = demo(p == "truncated"), "i-t"
     return raw, title
+
+
+def current_trial(plan, *, trip=False):
+    """Exercise the selected drive schedule with synthetic, quantized voltages.
+
+    This signal tests the timing and the limit path. It is not a cell model.
+    """
+    from .current_stream import drive_axis
+
+    spec = plan.channel(dict(span=getattr(plan, "span", 10), channel=1, zero=0.0, gain=1.0))
+    axis = drive_axis(plan)
+    n = spec.length
+    if n < (4 if trip else 2):
+        raise ValueError("试读至少需要两个读数，模拟越限至少需要四个读数")
+    a, b = plan.low, plan.high
+    resolution = spec.full_scale / (32768 * spec.divider * spec.amplification)
+    if b - a < 8 * resolution:
+        raise ValueError("电位窗口过窄，无法区分试读信号与电位限值")
+    # Pick a bounded test signal independent of the programmed current.
+    u = np.arange(1, n + 1) / n
+    values = (a + b) / 2 + (b - a) * (0.30 * np.sin(4 * np.pi * u) - 0.09 * np.cos(10 * np.pi * u))
+    if trip:
+        start = min(n - 2, max(2, n * 2 // 3))
+        bound = spec.full_scale / spec.amplification
+        margin = min(max(4 * resolution, (b - a) * 0.025), max(bound - b, a + bound - resolution))
+        if margin < 4 * resolution:
+            raise ValueError("电位窗口覆盖可表示的电位范围，无法模拟越限")
+        if b + margin <= bound:
+            values[start] = b + margin
+        elif a - margin >= -spec.full_scale / spec.amplification + resolution:
+            values[start] = a - margin
+        else:
+            raise ValueError("电位窗口覆盖可表示的电位范围，无法模拟越限")
+    codes = np.rint(32768 * spec.divider - values / resolution)
+    if min(codes) < 0 or max(codes) > 65535 * spec.divider:
+        raise ValueError("试读信号超出当前电位量程")
+    raw = b"".join(int(v).to_bytes(spec.size, "little") for v in codes)
+    stride = max(3, len(raw) // 100) | 1
+    data = header(spec, axis, "synthetic") + b"".join(
+        pack(raw[i : i + stride]) for i in range(0, len(raw), stride)
+    )
+    return data, plan.method + (" · 模拟越限" if trip else " · 当前时序")

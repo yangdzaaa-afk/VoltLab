@@ -477,6 +477,7 @@ class Profile:
                 if not 0 <= duration <= 10000:
                     raise ValueError(f"第 {i} 步时长应在 0 到 10000 s 之间")
             plan, dt = assessed_clock(self, dt, rows)
+            self.current_plan = plan
             if plan:
                 rows = [(s.ma, s.count * dt) for s in plan.steps]
         else:
@@ -714,6 +715,7 @@ class Profile:
             if self.duration < dt:
                 raise ValueError("采样周期超过扫描时长")
             plan, dt = assessed_clock(self, dt)
+            self.current_plan = plan
             self.samples = plan.count if plan else intervals(self.duration, dt)
             if plan:
                 elapsed = self.samples * dt

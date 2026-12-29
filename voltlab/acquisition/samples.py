@@ -184,6 +184,9 @@ class Samples:
             "坐标来源": "按给定实验参数推算",
             "完整输入块 SHA-256": h.hexdigest(),
         }
+        if hasattr(rec, "drive"):
+            source.update(rec.drive.columns(self.count))
+            info.update(rec.metadata())
         if not self.groups:
             info["原始字节"] = "每点超过 80 字节，原始内容请保留 VLRX 文件"
         if capture.issue:
