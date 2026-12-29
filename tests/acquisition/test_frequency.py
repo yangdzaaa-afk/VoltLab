@@ -303,3 +303,46 @@ def test_first_switch_settling(monkeypatch, band):
     assert len(
         fr.validate_communication(fr.communication(trace["steps"]), plan.count, plan)["phase"]
     ) == sum(t.integrated for t in plan.tones)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_exit_before_a_sweep(monkeypatch, valid):
+    monkeypatch.setattr(chi660, "sleep", lambda _: None)
+    p = fr.Sweep(1, 100, 10)
+    prefix = p.setup(RATIO)[:13]
+    assert all(fr.Sweep(*band).setup(RATIO)[:13] == prefix for band in fr.BANDS)
+    assert prefix[-1][0] == dummy.CHECK
+    raw = TEST if valid else bytes(4)
+    tx = [(k, raw if k == dummy.CHECK else b"") for k, _ in (*prefix, *p.finish(0))]
+    assert not any(int.from_bytes(k[:2], "little") in (2, 23, 53, 67, 99, 100) for k, _ in tx)
+    peer = Replies([(b"\x55\xaa" + cmd, reply) for cmd, reply in tx])
+    trace = {}
+
+    def check():
+        sp.connection_test(
+            chi660.Link(peer, trace), p, RATIO, CAL, preflight=dummy.preflight, check=dummy.CHECK
+        )
+
+    if valid:
+        check()
+    else:
+        with pytest.raises(IOError, match="启动前"):
+            check()
+    assert not peer.steps and trace["exit_sequence"] == "sent"
+    assert trace["connection_check"]["passed"] == valid and "series" not in trace
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        [],
+        ["--isolated"],
+        ["--isolated", "--baud", "9600"],
+        ["--isolated", "--baud", "115200", "--ocpt"],
+        ["--isolated", "--baud", "115200", "--points", "2"],
+    ],
+)
+def test_check_only_rejects_mixed_modes(monkeypatch, other):
+    monkeypatch.setattr(dummy, "isolated", lambda *a, **kw: pytest.fail("no serial access"))
+    with pytest.raises(SystemExit):
+        main(["--imp-check", "--port", PORT, *other])

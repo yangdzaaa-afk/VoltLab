@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 
 from . import ocpt_run
 from .checks import alternating, amperometric, frequency, pulses, spectral
-from .checks.common import CHECK, RANGE, Internal, _finish, _setup
+from .checks.common import CHECK, RANGE, Internal, _finish, _setup, check_start
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
 from .decoders.adc import single, sweep, timed
@@ -288,11 +288,7 @@ def execute(link, plan, coeff, ready, received, cancel):
                 if link.profile() != 0:
                     raise IOError("交流采集前的配置码发生变化，已取消测量")
             elif packet == CHECK:
-                raw = link.request(packet, size=4, timeout=0.55)
-                result = preflight(raw, coeff, plan.mv)
-                link.trace["connection_check"] = result
-                if not result["passed"]:
-                    raise IOError("启动前检查与起始电位偏差超过 0.1 V，已取消测量")
+                check_start(link, coeff, plan.mv, preflight)
             else:
                 link.request(packet, wait_ms=delay)
         else:

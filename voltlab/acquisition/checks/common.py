@@ -139,3 +139,14 @@ def _finish():
         (_packet(9, 1, 1), 5),
         (_packet(145, 0), 0),
     )
+
+
+def check_start(link, coeff, mv, preflight):
+    """Retain the failed reading even when the first sample is never requested."""
+    result = preflight(link.request(CHECK, size=4, timeout=0.55), coeff, mv)
+    link.trace["connection_check"] = result
+    if not result["passed"]:
+        raise IOError(
+            f"启动前电位核对未通过。实测 {1000 * result['potential_V']:.2f} mV，"
+            f"设定 {mv:g} mV，允许偏差 ±100 mV。未发出采集请求。"
+        )

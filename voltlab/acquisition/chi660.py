@@ -136,7 +136,10 @@ class Link:
         self.steps.append(step)
         start = perf_counter()
         try:
-            if p.timeout != TIMEOUT:
+            # Re-arm the Windows port before each normal command, as on the
+            # verified startup path. Only the finite phase read keeps the
+            # existing timeout throughout, including the handshake.
+            if slot != 53 or p.timeout != TIMEOUT:
                 p.timeout = TIMEOUT
             if self.stop_reply:
                 if packet != bytes((1, 0, 0, 0)) and not (

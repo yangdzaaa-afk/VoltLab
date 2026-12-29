@@ -11,7 +11,7 @@ from time import perf_counter
 from ..decoders.adc import single
 from ..ocpt_run import _packet
 from . import dac, lockin
-from .common import SENSITIVITY, _finish, _setup
+from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
 CLOCKS = {2000: (10737, 0, 232), 3000: (16106, 0, 236), 5000: (10459, 1, 166)}
@@ -287,6 +287,36 @@ class Input(WindowInput):
         return values
 
 
+def _initial_packet(link, plan, packet, delay):
+    # Separate timing margin from the host's nominal per-command delays.
+    if plan.method == "IMP" and packet == ZERO and "connection_check" not in link.trace:
+        delay += 40
+    link.request(packet, wait_ms=delay)
+
+
+def connection_test(link, plan, ratio, rows, *, preflight, check):
+    """The startup prefix and neutral exit only. No acquisition request."""
+    prefix = plan.setup(ratio)[:13]
+    if (
+        plan.method != "IMP"
+        or check != CHECK
+        or prefix[-1][0] != check
+        or [int.from_bytes(p[:2], "little") for p, _ in prefix]
+        != [6, 126, 0, 8, 9, 43, 145, 39, 74, 3, 4, 11, 12]
+    ):
+        raise ValueError("启动检查序列不匹配")
+    link.trace["exit_sequence"] = "pending"
+    try:
+        for packet, delay in prefix[:-1]:
+            _initial_packet(link, plan, packet, delay)
+        check_start(link, rows[0], plan.mv, preflight)
+    finally:
+        if link.aligned:
+            for packet, delay in plan.finish(0):
+                link.request(packet, wait_ms=delay)
+            link.trace["exit_sequence"] = "sent"
+
+
 def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check):
     spec = plan.from_adc(rows)
     link.trace["dac"] = plan.verification(ratio)
@@ -307,16 +337,9 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
             if packet == lockin.WAVE_QUERY:
                 lockin.prepare(link)
             elif packet == check:
-                observed = preflight(link.request(packet, size=4, timeout=0.55), rows[0], plan.mv)
-                link.trace["connection_check"] = observed
-                if not observed["passed"]:
-                    raise IOError("启动前电位核对未通过")
+                check_start(link, rows[0], plan.mv, preflight)
             else:
-                # Do not rely on Windows driver reconfiguration time to
-                # settle the initial zero bias before the connection check.
-                if plan.method == "IMP" and packet == ZERO and "connection_check" not in link.trace:
-                    delay += 40
-                link.request(packet, wait_ms=delay)
+                _initial_packet(link, plan, packet, delay)
         series["state"] = "receiving"
         start = perf_counter()
         for i, x in enumerate(plan.positions()):
