@@ -140,7 +140,7 @@ def _schedule(times, segments, first, sample_us):
         high = 5 + int(us >= 130) + int(us >= 258)
         low = 1 << high
     else:
-        mode, low = cr.sample_mode(dt)
+        mode, low = g.sample_mode(dt)
         high = 0
     return Timing(dt, volt + amp, mode, *_clock(dt), low, high), counts, volt, amp
 

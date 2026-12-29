@@ -97,3 +97,42 @@ def test_corrupted_data():
 def test_reject_settings(rows, ms, cycles):
     with pytest.raises(ValueError):
         g.istep(rows, ms, cycles)
+
+
+@pytest.mark.parametrize(
+    "us,width,div",
+    [(10, 2, 1), (100, 2, 1), (333, 2, 1), (334, 3, 17), (810, 3, 255), (811, 4, 205), (1000, 4, 300)],
+)
+def test_fast_trace_preserves_violations(us, width, div):
+    p = g.sequence([(0.01, 8)], us, 1)
+    c = p.channel(COEFF)
+    assert (c.size, c.divider) == (width, div)
+    normal = (32768 * div).to_bytes(width, "little")
+    trip = (40960 * div).to_bytes(width, "little")
+    r = p.decode(normal + trip, COEFF)
+    if width == 2:
+        assert r.state == "partial" and r.trigger is None and len(r.points) == 2
+        assert r.violations == (r.points[-1],) and r.violations[0].stop == "low"
+        data = p.decode(normal + trip + normal * (p.count - 2), COEFF)
+        assert data.state == "complete" and data.violations == r.violations
+    else:
+        assert r.state == "limit" and len(r.points) == 1 and r.trigger.stop == "low"
+
+
+def test_interval_adjustment_and_skipped_rows():
+    # 40 s / single(.01) is slightly greater than 4000.
+    assert g.sequence([(1, 40000)], 10000, 1).count == 2000
+    raw = g.sequence([(1, 39999)], 10000, 1)
+    assert raw.count == 3999
+    assert g.sequence([(1, 5999)], 100, 1).count == 59990
+    assert g.sequence([(1, 6000)], 100, 1).count == 30000
+    p = g.sequence([(0.005, 5), (-10, 0.5), (-0.1, 7)], 10, 1)
+    assert [r.count for r in p.steps] == [500, 0, 700]
+    assert p.steps[0].code == 2
+    p = g.sequence([(1, 10000000), (0.2, 1)], 1000, 1)
+    assert p.count == 2441 and p.steps[1].count == 0
+    assert p.timing.interval == pytest.approx(4.096)
+    with pytest.raises(ValueError):
+        g.sequence([(1, 0.8)], 10, 1)
+    with pytest.raises(ValueError):
+        g.sequence([(1, 10000000)], 1000, 10000)

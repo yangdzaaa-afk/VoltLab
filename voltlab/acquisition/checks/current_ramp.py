@@ -43,18 +43,6 @@ def thresholds(spec, low, high):
     return words
 
 
-def sample_mode(dt, *, fast=1):
-    # +1E48, +1E40, +181C for the 660E at the high-speed link.
-    if dt < single(single(0.00199999) / 6):
-        if fast == 1 and dt >= single(single(0.0012499) / 6):
-            return 2, 1
-        return 1, fast
-    divider = single((dt - 3 * single(0.0001)) / single(0.000002))
-    if divider <= 255:
-        return 3, int(divider)
-    return 4, min(65535, int(single((dt - 4 * single(0.0001)) / single(0.000002))))
-
-
 def schedule(start_ma, end_ma, rate, sample_us):
     if any(not g._finite(x) or abs(x) > 400 for x in (start_ma, end_ma)) or abs(start_ma - end_ma) < 1e-6:
         raise ValueError("请核对斜坡起止电流，至少相差 1 nA")
@@ -75,7 +63,7 @@ def schedule(start_ma, end_ma, rate, sample_us):
         n = int(duration / dt + single(0.001))
     if dt > 32:
         raise ValueError("自动调整后的记录间隔超过 32 s")
-    mode, divider = sample_mode(dt)
+    mode, divider = g.sample_mode(dt)
     return Timing(dt, n, mode, *_clock(dt), divider, 0)
 
 

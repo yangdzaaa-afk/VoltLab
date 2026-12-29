@@ -197,9 +197,7 @@ def psa(dep, end, ma, duration, quiet, sample_us, *, positive="anodic"):
     if type(sample_us) is not int or not 100 <= sample_us <= 50000000:
         raise ValueError("溶出间隔应为 100 µs 至 50 s 的整微秒数")
     dt = single(sample_us / 1e6)
-    mode, divider = cr.sample_mode(dt)
-    if mode == 2:
-        mode = 1
+    mode, divider = g.sample_mode(dt, allow_two=False)
     t = Timing(dt, 1, mode, *_clock(dt), divider, 0)
     span, amp = cr.input_range(*sorted((dep, end)))
     a = single(ma / 1000)

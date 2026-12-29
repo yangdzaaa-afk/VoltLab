@@ -5,6 +5,8 @@ import random
 import struct
 from pathlib import Path
 
+from unicorn import UC_HOOK_CODE
+
 from voltlab.acquisition.checks import galvanostatic as g
 from voltlab.acquisition.decoders.adc import single
 from voltlab.formats.chi_archive import NUMBER
@@ -16,6 +18,8 @@ class CurrentHost(InternalHost):
     def __init__(self, exe):
         super().__init__(exe)
         self.load(0x753DA0, 0x754E70)
+        for addr in (0x7C9A80, 0x7C9B30):
+            self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
 
     def settings_boundary(self):
         p = self.plan
@@ -154,6 +158,106 @@ def sample(p):
     return b"".join(struct.pack("<I", (32705 + i * 23 % 126) * p.timing.low + i) for i in range(p.count))
 
 
+def adjusted_trials():
+    for us in (
+        10,
+        15,
+        16,
+        29,
+        30,
+        31,
+        32,
+        63,
+        64,
+        100,
+        127,
+        128,
+        130,
+        200,
+        255,
+        256,
+        300,
+        333,
+        334,
+        350,
+        400,
+        500,
+        810,
+        811,
+        1000,
+        1130,
+        2000,
+        3000,
+        10000,
+        100000,
+        1000000,
+    ):
+        for shared in (True, False):
+            for anodic in (True, False):
+                yield g.sequence(
+                    [(1, max(1, us * 0.004)), (-10, 0.5), (-0.03, max(1, us * 0.005 + 0.02))],
+                    us,
+                    1,
+                    shared=shared,
+                    anodic=anodic,
+                )
+                yield (
+                    g.sequence(
+                        [(1, us * 42), (0, us * 0.001), (-0.01, us * 27)],
+                        us,
+                        2,
+                        shared=shared,
+                        anodic=anodic,
+                    )
+                    if us <= 100000
+                    else g.sequence([(1, 9000000)], us, 1, shared=shared, anodic=anodic)
+                )
+    for us, ms in [
+        (10000, 40000),
+        (10000, 39999),
+        (10000, 40001),
+        (1000, 4001),
+        (100, 5999),
+        (100, 6000),
+        (100, 6001),
+        (250, 7600),
+        (350, 6500),
+        (10, 600),
+        (1000, 10000000),
+    ]:
+        yield g.sequence([(1, ms)], us, 1)
+
+
+def verify_adjusted(host):
+    n = full = prefix = limited = 0
+    for p in adjusted_trials():
+        c = p.channel(dict(zero=0.007, gain=0.993))
+        try:
+            data = b"".join(
+                ((32720 + i * 23 % 101) * c.divider + i % c.divider).to_bytes(c.size, "little")
+                for i in range(min(300, p.count))
+            )
+            done = host.compare(p, data)
+            if done == p.count:
+                full += done
+            else:
+                prefix += done
+            at = min(6, done - 1)
+            stop = ((32768 + (1 if n % 2 else -1) * 4096) * c.divider).to_bytes(c.size, "little")
+            block = data[: at * c.size] + stop
+            if c.mode == 1:
+                block += data[(at + 1) * c.size :]
+                check = p.decode(block, dict(zero=0.007, gain=0.993))
+                assert len(check.violations) == 1 and check.violations[0].index == at + 1
+            assert host.compare(p, block) == (done if c.mode == 1 else at + 1)
+            limited += 1
+        except Exception:
+            print(p.sample_ms, p.steps, p.timing, p.shared, p.anodic)
+            raise
+        n += 1
+    return n, full, prefix, limited
+
+
 def verify(exe):
     host = CurrentHost(exe)
     n = full = prefix = controls = limited = 0
@@ -180,7 +284,7 @@ def verify(exe):
     p = g.istep([(0.001, 200)], 50, 1, low=-1.25, high=1.25)
     raw = b"".join(struct.pack("<I", (32768 + i * 4096) * p.timing.low) for i in (1, -1, 1, -1))
     assert host.compare(p, raw, zero=0.0, gain=1.0) == 4
-    return n, full, prefix, controls, limited
+    return n, full, prefix, controls, limited, *verify_adjusted(host)
 
 
 if __name__ == "__main__":
@@ -189,6 +293,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     print(
-        "ISTEP %d 组 %d 点，截断 %d 点，选择对照 %d 组，越限 %d 组。未连接仪器。"
+        "ISTEP %d 组 %d 点，截断 %d 点，选择对照 %d 组，越限 %d 组。另核对快速与自动调节 %d 组，完整 %d 点，截断 %d 点，越限 %d 组。未连接仪器。"
         % verify(parser.parse_args().exe)
     )
