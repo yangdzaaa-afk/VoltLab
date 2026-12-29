@@ -4,6 +4,7 @@ import numpy as np
 
 from voltlab.analysis import fourier
 from voltlab.analysis.core import number
+from voltlab.data.bench import internal
 from voltlab.data.fourier import REOPENED, Sampling, orders
 from voltlab.data.units import scale_current
 
@@ -33,6 +34,21 @@ def available(item):
         hz=grid.frequency,
         old=REOPENED in source,
     )
+
+
+def update_bench(info, item):
+    """Only the latest complete cycle. A partial one stays in raw storage."""
+    label, (_, x, y, _) = item
+    if not available(item) or label.metadata.get("溢出点数"):
+        return
+    grid = Sampling.from_metadata(label.metadata)
+    cycles, tail = divmod(len(y), grid.points)
+    info.update(ft=True, cycles=cycles, tail=tail, period=grid.points, frequency=grid.frequency)
+    if cycles:
+        end = cycles * grid.points
+        last = slice(end - grid.points, end)
+        group = fourier.periods(x[last], y[last], grid.points)
+        info.update(fundamental=float(group.peak[0, 0] * 1e6), dc=float(group.dc[0] * 1e6))
 
 
 def views(bands):
@@ -94,9 +110,12 @@ def curves(items, options):
         raise ValueError("电极面积必须为正")
     shift = number(options, "shift")
     frequency = choice == "spectrum"
+    bias = not frequency and all(internal(name) for name, _ in items)
     labels = (
         "Frequency (Hz)"
         if frequency
+        else "DC bias (mV)"
+        if bias
         else "Potential (V vs. RHE)"
         if options.get("shift")
         else "Potential (V, raw ref)",
@@ -116,7 +135,7 @@ def curves(items, options):
             raise ValueError(f"谐波曲线等待两个完整周期 · 需要 {grid.points * 2} 点")
         display = _series(name, x, y, grid, choice)
         for title, a, b, detail in display:
-            axis = a if frequency else a + shift
+            axis = a if frequency else a * 1000 if bias else a + shift
             values = b * 1000 / area if area else b
             caption = title if choice == "all" and len(items) == 1 else f"{name} · {title}"
             rows.append((caption, axis, values, None))
@@ -159,6 +178,7 @@ def curves(items, options):
             points=grid.points,
             remaining=tail,
             unit=ylabel.split("(")[-1].rstrip(")"),
-            basis="RHE" if options.get("shift") else "原始参比",
+            basis="内阻直流偏置" if bias else "RHE" if options.get("shift") else "原始参比",
+            potentialUnit="mV" if bias else "V",
         )
     return (xlabel, ylabel), display_rows, notes

@@ -361,6 +361,16 @@ class Station:
                     selection.extend(
                         ["--step-mv", str(trial.step_mv), "--direction", "up" if trial.up else "down"]
                     )
+            elif isinstance(trial, dummy.ft_resistor.Program):
+                selection.extend(
+                    [
+                        "--ft",
+                        str(trial.frequency),
+                        str(trial.native.points),
+                        str(trial.segments),
+                        str(trial.width if trial.up else -trial.width),
+                    ]
+                )
             elif isinstance(trial, dummy.sweep_step.Program):
                 selection.extend(["--ssf", str(trial.sample_ms), str(trial.increment)])
                 for pair in trial.pairs:
@@ -409,7 +419,7 @@ class Station:
                     "--points",
                     str(points),
                     "--interval",
-                    f"{interval:g}",
+                    repr(interval) if internal and trial.method == "FTACV" else f"{interval:g}",
                 ]
             )
             with subprocess.Popen(

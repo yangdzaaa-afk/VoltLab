@@ -13,6 +13,7 @@ from .checks import (
     alternating,
     amperometric,
     frequency,
+    ft_resistor,
     integrated,
     multistep,
     pulses,
@@ -246,6 +247,8 @@ def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
+    elif isinstance(plan, ft_resistor.Program):
+        yield from plan.coordinates()
     elif plan.method in alternating.WAVE_COUNTS:
         yield from alternating.coordinates(plan)
     elif plan.method in amperometric.MEASURED:
@@ -278,6 +281,13 @@ def preflight(raw, coeff, mv):
 def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
     if not isinstance(plan, Internal) or plan.method == "BE" or plan.request[:2] == b"\x1b\x00":
         raise ValueError("此计划未核对内置电阻选择，不能用于设备检查")
+    if isinstance(plan, ft_resistor.Program):
+        if (
+            load_gate is None
+            or not link.calibration
+            or ft_resistor.recheck(plan, link.trace.get("dac"), link.calibration["words"]) != plan
+        ):
+            raise ValueError("FTACV 需要本次完整标定和内阻检查")
     spec = plan.channel(coeff)
     series = link.trace["series"] = dict(
         spec=asdict(spec),
@@ -334,7 +344,10 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
             if cancel():
                 break
             if packet == alternating.WAVE_QUERY:
-                alternating.prepare(link, plan)
+                if isinstance(plan, ft_resistor.Program):
+                    ft_resistor.prepare(link, plan)
+                else:
+                    alternating.prepare(link, plan)
             elif packet == alternating.PROFILE:
                 if link.profile() != 0:
                     raise IOError("交流采集前的配置码发生变化，已取消测量")
@@ -389,7 +402,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") == "SSF":
+    if settings.get("method") == "FTACV":
+        p = ft_resistor.resolve(settings)
+    elif settings.get("method") == "SSF":
         p = sweep_step.resolve(settings)
     elif settings.get("method") == "IPAD":
         p = integrated.resolve(settings)
@@ -434,6 +449,9 @@ def acquire(
             return spectral.execute(
                 link, plan, ratio, rows, ready, received, cancel, preflight=preflight, check=CHECK
             )
+        if isinstance(plan, ft_resistor.Program):
+            plan = ft_resistor.calibrated(plan, ratio, link.calibration["words"])
+            trace["dac"] = ft_resistor.verification(plan)
         if plan.method in alternating.WAVE_COUNTS:
             plan = alternating.calibrated(plan, ratio)
             trace["dac"] = alternating.verification(plan, ratio)

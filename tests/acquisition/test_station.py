@@ -169,6 +169,7 @@ def test_failures(config, monkeypatch, where):
         "TPA",
         "STEP",
         "IPAD",
+        "FTACV",
     ],
 )
 def test_internal_station_command(config, monkeypatch, method):
@@ -192,6 +193,8 @@ def test_internal_station_command(config, monkeypatch, method):
         choice = dict(method=method, width=15, period_ms=200, up=False)
     if method in station.dummy.amperometric.MEASURED:
         choice = dict(method=method, width=10, phase_ms=100, cycles=20, up=False)
+    if method == "FTACV":
+        choice = dict(method=method, width=15, up=False, frequency=2, period_points=256, segments=2)
     if method == "IPAD":
         choice = dict(
             method="IPAD",
@@ -220,6 +223,10 @@ def test_internal_station_command(config, monkeypatch, method):
     cmd = proc.call_args.args[0]
     assert cmd[cmd.index("--internal") + 1] == method and "--ocpt" not in cmd and "--stream" in cmd
     assert sink.call_args.kwargs["internal"] == choice
+    if method == "FTACV":
+        assert cmd[cmd.index("--ft") + 1 : cmd.index("--stream")] == "2 256 2 -15".split()
+        assert float(cmd[cmd.index("--interval") + 1]) == 1 / 512
+        return
     if method == "IPAD":
         assert (
             cmd[cmd.index("--ipad") + 1 : cmd.index("--stream")]

@@ -135,10 +135,27 @@ def serve(port, interval, points, control, emit, *, internal=None):
         emit("load", connection_check=report)
         return control.wait(control.load)
 
+    batched = internal is not None and internal["method"] == "FTACV"
+    payload = bytearray()
+    times = []
+
+    def flush():
+        if times:
+            emit("block", index=index - len(times), raw=payload.hex(), elapsed=times.copy())
+            times.clear()
+            payload.clear()
+
     def received(raw, elapsed):
         nonlocal index
-        emit("point", index=index, raw=raw.hex(), elapsed=elapsed)
-        index += 1
+        if batched:
+            times.append(elapsed)
+            payload.extend(raw)
+            index += 1
+            if len(times) == dummy.ft_resistor.BATCH:
+                flush()
+        else:
+            emit("point", index=index, raw=raw.hex(), elapsed=elapsed)
+            index += 1
 
     emit("hello", version=__version__, port=port, interval=interval, points=points, internal=internal)
     error = ""
@@ -161,6 +178,10 @@ def serve(port, interval, points, control, emit, *, internal=None):
             trace.update(closed=True, series={"state": "cancelled"})
     except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
         error = str(exc) or type(exc).__name__
+    # Deliver a short final block after a stop, overload or interrupted read.
+    # A broken writer must not be retried or hold up the USB restore sequence.
+    if control.reason not in ("write", "backlog"):
+        flush()
     if control.reason not in ("", "operator") and not error:
         error = "远程控制中断，实验电脑已请求停止"
     emit(

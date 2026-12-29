@@ -11,11 +11,16 @@ import struct
 
 from ..calibration import converter_fields
 from ..spot import reading
-from . import integrated, multistep, offsets, sensitivity, sweep_step
+from . import ft_resistor, integrated, multistep, offsets, sensitivity, sweep_step
 from .analog import CURRENT
 from .common import CHECK, RANGE, SENSITIVITY
 
-PROGRAMS = {"STEP": (multistep, 82), "IPAD": (integrated, 85), "SSF": (sweep_step, 81)}
+PROGRAMS = {
+    "STEP": (multistep, 82),
+    "IPAD": (integrated, 85),
+    "SSF": (sweep_step, 81),
+    "FTACV": (ft_resistor, 21),
+}
 
 
 def supported(plan):
@@ -28,7 +33,7 @@ def supported(plan):
         or plan.range_code != RANGE
         or plan.sensitivity != SENSITIVITY
         or plan.request[:2] != slot.to_bytes(2, "little")
-        or plan != module.resolve(plan.settings())
+        or plan != (module.canonical(plan) if module is ft_resistor else module.resolve(plan.settings()))
         or sum(p == CHECK for p, _ in plan.setup) != 1
         or any(p[:2] == b"\x02\0" for p, _ in (*plan.setup, *plan.finish))
     ):

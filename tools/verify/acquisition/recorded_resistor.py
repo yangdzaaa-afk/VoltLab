@@ -10,6 +10,7 @@ from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import resistor
 from voltlab.workflow import sessions
 
+from . import fourier
 from .dummy import X, Y
 from .resistor import Integrated, Step, Sweep
 
@@ -23,7 +24,9 @@ def word(value, width):
 
 def frames(p, source, n):
     for i in range(n):
-        if p.method == "SSF":
+        if p.method == "FTACV":
+            yield word(source["原码字节 1–2 / LE"][i], 2)
+        elif p.method == "SSF":
             reads = p.positions[i].reads
             assert source["原码个数"][i] == reads
             yield b"".join(word(source[f"原码 {j + 1} / uint32 LE"][i], 4) for j in range(reads))
@@ -38,7 +41,11 @@ def check(exe, path):
     md = label.metadata
     p = dummy.resolve(md["检查设置"])
     n = len(y)
-    assert p.method == label.technique and kind == "t" and md["内置电阻"] is True
+    assert p.method == label.technique and md["内置电阻"] is True
+    assert kind == ("E" if p.method == "FTACV" else "t")
+    if "请求停止时已收点数" in md:
+        at, tail = md["请求停止时已收点数"], md["停止后收齐点数"]
+        assert min(at, tail) >= 0 and at + tail == n
     assert state in ("complete", "stopped") and (state == "stopped" or n == p.count)
     assert md["有效点数"] == n and md["退出序列"] == "已发送" and md["端口关闭"] is True
     zero, gain = md["ADC 零点 / V"], md["ADC 增益"]
@@ -47,11 +54,25 @@ def check(exe, path):
     assert proof["passed"]
     s = label.source
     data = b"".join(frames(p, s, n))
-    host = HOSTS[p.method](exe)
-    host.measurement(p, data, zero=zero, gain=gain, count=n)
+    if p.method == "FTACV":
+        ft = dummy.ft_resistor
+        real = ft.recheck(p, md["波形设置"], proof["words"])
+        ft.check_wave(real, md["交流波形核对"])
+        host = fourier.FourierHost(exe)
+        assert (
+            host.compare(
+                real.native, data, selector=1, cached=False, check_external=False, zero=zero, gain=gain
+            )
+            == n
+        )
+        ax, ay = fourier.X, fourier.Y
+    else:
+        host = HOSTS[p.method](exe)
+        host.measurement(p, data, zero=zero, gain=gain, count=n)
+        ax, ay = X, Y
     native_x = s["原厂扫描坐标 / V"] + s["段内时间 / s"] * (1 - s["扫描标志"]) if p.method == "SSF" else x
-    assert np.array_equal(host.series(X, n), native_x)
-    assert np.array_equal(host.series(Y, n), y)
+    assert np.array_equal(host.series(ax, n), native_x)
+    assert np.array_equal(host.series(ay, n), y)
     assert np.array_equal(list(islice(dummy.coordinates(p, spec), n)), x)
     marks = 0
     for m in sessions.timeline(path):

@@ -22,6 +22,7 @@ def catalog(_api, _cmd, _p):
         "STEP",
         "IPAD",
         "SSF",
+        "FTACV",
         *dummy.SWEEPS,
         *dummy.pulses.PERIODS,
         *dummy.amperometric.MEASURED,

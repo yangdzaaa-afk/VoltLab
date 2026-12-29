@@ -10,6 +10,7 @@ import numpy as np
 from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
+from voltlab.data.fourier import Sampling
 from voltlab.workflow.components import Components, MixedComponents, SpectralComponents, SweepComponents
 from voltlab.workflow.sessions import Recorder, describe_items
 from voltlab.workflow.storage import waveforms
@@ -69,7 +70,9 @@ class InstrumentStream(Stream):
         if self.check:
             interval, points = self.check.interval, self.check.count
         self.schedule = None
-        if isinstance(self.check, (dummy.integrated.Program, dummy.sweep_step.Program)):
+        if isinstance(
+            self.check, (dummy.integrated.Program, dummy.sweep_step.Program, dummy.ft_resistor.Program)
+        ):
             self.internal = self.check.settings()
         if isinstance(self.check, dummy.multistep.Program):
             # The caller's lists can change after validation. Only the frozen plan
@@ -92,6 +95,11 @@ class InstrumentStream(Stream):
         self.overflows = 0
         self.port = port
         self.interval = interval
+        self.batch_size = 1
+        if self.method == "FTACV":
+            self.batch_size = dummy.ft_resistor.BATCH
+        elif self.method in (*dummy.STEPS, "STEP", "CV", "LSV", "TAFEL") and interval <= 0.020:
+            self.batch_size = min(8, max(1, round(0.040 / interval)))
         self.driver = driver or (dummy.acquire if self.check else ocpt_run.acquire)
         self.trace = {}
         self.recorder = None
@@ -241,6 +249,19 @@ class InstrumentStream(Stream):
                         "电压说明": "相位组电压为各分量平均电压的四分之一，与原厂求和前的数值相同。辅助读数单独保留。",
                     }
                 )
+            elif self.method == "FTACV":
+                p = self.check
+                grid = Sampling(p.native.points, p.frequency, p.count, p.segments)
+                self.info.update(grid.metadata())
+                self.info.update(
+                    {
+                        "终点电位 / mV": p.width if p.up else -p.width,
+                        "正弦幅度 / mV": dummy.ft_resistor.AMPLITUDE_MV,
+                        "电流方向": "还原为正，按原厂 FTACV 读取分支",
+                        "坐标来源": "按原厂采集点号计算直流偏置。首点为 0，不含叠加交流。另存逐点到达时间。",
+                        "原码说明": "逐点保存小端 16 位读数。完整周期参与谐波计算，末尾不足一周期的点仍保留。",
+                    }
+                )
             elif self.method == "SSF":
                 p = self.check
                 self.info.pop("采样间隔 / s")
@@ -295,6 +316,8 @@ class InstrumentStream(Stream):
                         "初始方向": "正向" if self.check.up else "负向",
                     }
                 )
+        if self.batch_size > 1:
+            self.info["每批最多点数"] = self.batch_size
         src = SimpleNamespace(
             items=self._items("等待连接"),
             method=self.method,
@@ -341,7 +364,7 @@ class InstrumentStream(Stream):
             or spec.method != self.method
             or spec.length != self.total
             or spec.interval
-            != (self.check.timing.interval if self.method == "IPAD" else single(self.interval))
+            != (self.check.timing.interval if self.method in ("IPAD", "FTACV") else single(self.interval))
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")
@@ -422,11 +445,21 @@ class InstrumentStream(Stream):
             raise ValueError("采样点号或接收时间异常")
         if not i and self.check:
             evidence = self.trace.get("connection_check") or {}
+            if self.method == "FTACV" and evidence.get("kind") != "internal-1k":
+                raise ValueError("FTACV 缺少本次内阻核对原码")
             if evidence.get("kind") == "internal-1k":
                 verified = dummy.resistor.recheck(evidence, self.spec)
                 if not verified["passed"]:
                     raise ValueError("内置电阻核对未通过")
                 self.info["启动检查"] = verified
+                if self.method == "FTACV":
+                    # The remote worker supplies the calibration after ready().
+                    physical = dummy.ft_resistor.recheck(
+                        self.check, self.trace.get("dac"), verified["words"]
+                    )
+                    self.info["波形设置"] = dummy.ft_resistor.verification(physical)
+                    self.info["设备参考系数"] = physical.native.ratio
+                    self.info["直流电位字"] = self.info["波形设置"]["dc"]
         if self.spectral:
             p = self.spec.sample(raw, i + 1)
             x = next(self.axis) if self.axis is not None else elapsed
@@ -455,6 +488,16 @@ class InstrumentStream(Stream):
         self.last_time = elapsed
         with self._stop_lock:
             self.count += 1
+        # A synchronous SQLite transaction for every high-rate ADC word
+        # cannot keep up. The final save below also commits a short last block.
+        if self.count % self.batch_size and self.count != self.total and not p.overflow:
+            # Publish each completed step, even where its boundary splits a batch.
+            end_step = (self.method in dummy.STEPS and self.count % 100 == 0) or (
+                self.schedule is not None
+                and not np.array_equal(self.schedule[i, :2], self.schedule[i + 1, :2])
+            )
+            if not end_step:
+                return
         self._save("采集中")
         with self.lock:
             self.waiting = "正在完成退出检查" if self.count == self.total else ""

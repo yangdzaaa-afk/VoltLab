@@ -20,6 +20,7 @@ async function instrumentDialog() {
     CC: '计时电量',
     STEP: '多电位阶跃',
     IPAD: '积分脉冲安培检测',
+    FTACV: '傅里叶交流伏安',
     SSF: '扫描与阶跃',
     CV: '循环伏安',
     LSV: '线性扫描伏安',
@@ -106,6 +107,22 @@ async function instrumentDialog() {
   const probeStep = identify(numbers(info.internal.probeSteps, 'mV'), 'ProbeStep')
   const probeCount = identify(numbers(info.internal.probeCounts, '点'), 'ProbeCount')
   const frequency = identify(numbers(info.internal.frequencies, 'Hz'), 'Frequency')
+  const ft = info.internal.fourier
+  const ftBias = identify(select(ft.widths.flatMap((w) => [[String(w), '+' + w + ' mV'], [String(-w), '−' + w + ' mV']])), 'FtEnd')
+  const ftScan = identify(select([['2', '往返扫描'], ['1', '单向扫描']]), 'FtScan')
+  const ftHz = identify(numbers(Object.keys(ft.rates), 'Hz'), 'FtHz')
+  const ftSamples = identify(select([]), 'FtSamples')
+  const ftPlot = identify(select([
+    ['all', '1–6 次谐波'], ['h1', '基波'], ['spectrum', '频谱'], ['dc', '直流分量'],
+    ['rms', '交流有效值'], ['raw', '原始电流'],
+  ]), 'FtPlot')
+  ftHz.value = '5'
+  function ftGrid() {
+    const last = +ftSamples.value || 128
+    const options = ft.rates[ftHz.value]
+    ftSamples.replaceChildren(...options.map((k) => new Option(k + ' 点 · ' + k * +ftHz.value + ' 点/s', String(k))))
+    if (options.includes(last)) ftSamples.value = String(last)
+  }
   const channel = identify(select([]), 'Channel')
   const phaseWidth = identify(numbers(info.internal.phaseWidths, 'mV'), 'PhaseWidth')
   const phase = identify(numbers(info.internal.phaseMs, 'ms'), 'Phase')
@@ -148,6 +165,15 @@ async function instrumentDialog() {
   const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (method === 'FTACV') {
+      const frequency = +ftHz.value, period_points = +ftSamples.value
+      return {
+        internal: { method, frequency, period_points, width: Math.abs(+ftBias.value), up: +ftBias.value > 0, segments: +ftScan.value },
+        interval: 1 / (frequency * period_points),
+        points: ft.total,
+        ...(ftPlot.value === 'raw' ? { plotMode: 'raw' } : { plotMode: 'fourier', ftView: ftPlot.value }),
+      }
+    }
     if (method === 'SSF') return ssf.plan()
     if (method === 'IPAD') return ipad.plan()
     if (method === 'STEP') {
@@ -237,7 +263,7 @@ async function instrumentDialog() {
     const max = p.internal ? 600 : 3000
     const seconds = p.seconds ?? +(p.points * p.interval).toFixed(6)
     const impedance = choose.value === 'IMP' || isSpectral()
-    const valid = ['STEP', 'IPAD', 'SSF'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = ['STEP', 'IPAD', 'SSF', 'FTACV'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
@@ -248,7 +274,11 @@ async function instrumentDialog() {
       : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。')
     summary.classList.toggle('invalid', !valid)
     let path = ''
-    if (method === 'SSF') {
+    if (method === 'FTACV') {
+      const seq = '0 → ' + ftBias.value + (ftScan.value === '2' ? ' → 0' : '')
+      path = seq + ' mV，叠加 ' + ft.amplitude + ' mV 正弦波。共 ' + ft.total / +ftSamples.value + ' 个周期。'
+      ftSamples.disabled = busy || ftSamples.options.length < 2
+    } else if (method === 'SSF') {
       ssf.lock(busy)
       path = (p.internal.increment === 1 ? '每 1 mV 记录一个扫描点。' : '每个扫描点取 ' + p.internal.increment + ' 次读数的均值。') + '阶跃电量按段重新起算。'
     } else if (method === 'IPAD') {
@@ -290,7 +320,7 @@ async function instrumentDialog() {
     } else if (p.internal) {
       path = '恒电位 ' + p.internal.mv + ' mV。'
     }
-    const proof = ['STEP', 'SSF', 'IPAD'].includes(method)
+    const proof = ['STEP', 'SSF', 'IPAD', 'FTACV'].includes(method)
     description.textContent = p.internal
       ? path + (proof ? '先核对 1 kΩ 内阻响应和采集档零点。仅作自检，不换算 RHE。' : '不套用样品条件，不换算 RHE 或电流密度。')
       : '显示换算　' + reference + '。悬空读数不能作为样品电位。'
@@ -298,7 +328,7 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, ftBias, ftScan, ftPlot, ftHz, detect]) control.disabled = busy
     sampling.disabled = busy || sampling.options.length < 2
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
@@ -320,7 +350,10 @@ async function instrumentDialog() {
       reset()
       return
     }
-    if (method === 'SSF') {
+    if (method === 'FTACV') {
+      ftGrid()
+      rows.push(field('扫描方式', ftScan), field('终点电位', ftBias), field('基频', ftHz), field('每周期', ftSamples), field('实时图', ftPlot))
+    } else if (method === 'SSF') {
       rows.push(field('扫描增量', ssf.increment), field('阶跃采样', ssf.interval))
     } else if (method === 'IPAD') {
       rows.push(field('循环次数', ipad.cycles))
@@ -487,6 +520,8 @@ async function instrumentDialog() {
   sampling.onchange = plot.onchange = timePlot.onchange = reset
   probeFrequency.onchange = probeStep.onchange = probeCount.onchange = reset
   frequency.onchange = period.onchange = channel.onchange = pulseWidth.onchange = reset
+  ftHz.onchange = () => { ftGrid(); reset() }
+  ftSamples.onchange = ftScan.onchange = ftBias.onchange = ftPlot.onchange = reset
   duration.oninput = dt.onchange = reset
   isolated.onchange = validate
   choose.onchange = layout

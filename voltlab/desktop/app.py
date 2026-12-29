@@ -79,17 +79,17 @@ class Api:
             self._session.close()
 
     def _list(self, items=None):
-        return [
-            (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
-            + (
-                ("internal",)
-                if (getattr(name, "metadata", None) or {}).get("内置电阻") is True
-                else ("FTACV", details)
-                if (details := fourier.available((name, d)))
-                else ()
-            )
-            for name, d in (self._items if items is None else items)
-        ]
+        rows = []
+        for name, d in self._items if items is None else items:
+            row = (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
+            internal = (getattr(name, "metadata", None) or {}).get("内置电阻") is True
+            details = fourier.available((name, d))
+            if details:
+                row += ("internal" if internal else "FTACV", details)
+            elif internal:
+                row += ("internal",)
+            rows.append(row)
+        return rows
 
     def _add(self, items):
         n = len(self._items)

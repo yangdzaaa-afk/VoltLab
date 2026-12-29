@@ -16,6 +16,7 @@ from .alternating import WAVE_QUERY
 from .common import Internal
 
 TOTAL = 8192
+BATCH = 32
 AMPLITUDE_MV = 5
 WIDTHS = (12, 15)
 # Every plan takes 6.4 to 25.6 seconds. Each reading is a 16-bit word.

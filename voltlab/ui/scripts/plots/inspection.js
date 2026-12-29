@@ -56,17 +56,18 @@ function renderHarmonics(s, colors) {
   box.append(header)
   const table = el('table', '')
   const head = table.createTHead().insertRow()
-  for (const h of ['阶次', 'Hz', '最大值', '电位 / V']) head.append(el('th', h))
+  const bias = s.potentialUnit === 'mV'
+  for (const h of ['阶次', 'Hz', '最大值', bias ? '偏置 / mV' : '电位 / V']) head.append(el('th', h))
   s.orders.forEach((p, i) => {
     const tr = table.insertRow()
     tr.style.setProperty('--harmonic', colors[i] || '#111')
     tr.insertCell().textContent = p.order + 'f'
     tr.insertCell().textContent = String(+p.hz.toPrecision(5))
     tr.insertCell().textContent = String(+p.value.toPrecision(5))
-    tr.insertCell().textContent = p.potential == null ? '—' : p.potential.toFixed(4)
+    tr.insertCell().textContent = p.potential == null ? '—' : p.potential.toFixed(bias ? 2 : 4)
     tr.title = '最大振幅出现于第 ' + p.index + ' 个周期 · ' + p.value.toPrecision(9) + ' ' + s.unit
   })
-  box.append(table, el('small', '振幅 / ' + s.unit + '　电位相对 ' + s.basis))
+  box.append(table, el('small', '振幅 / ' + s.unit + '　' + (bias ? s.basis : '电位相对 ' + s.basis)))
   if (s.remaining) box.append(el('small', '另有 ' + s.remaining + ' 点未满一周期，已保留原始数据。'))
   $('notes').append(box)
 }
@@ -204,6 +205,11 @@ function showResistorStats(s) {
     const current = (v) => small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA'
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
+  } else if (s.ft) {
+    text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期')
+    value.textContent = s.fundamental == null ? '等待首个完整周期' :
+      '基波 ' + s.fundamental.toFixed(3) + ' µA　直流 ' + s.dc.toFixed(3) + ' µA'
+    value.title = '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。'
   } else if (s.ssf) {
     const section = s.sweep ? '扫描' : '阶跃'
     text('resistorPlan', 'SSF　最新点 · ' + section + ' ' + s.phase + ' · ' + s.stepMv + ' mV')

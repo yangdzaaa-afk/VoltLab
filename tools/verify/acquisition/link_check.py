@@ -33,6 +33,7 @@ def main(argv=None):
             "STEP",
             "IPAD",
             "SSF",
+            "FTACV",
             *dummy.pulses.PERIODS,
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
@@ -42,6 +43,13 @@ def main(argv=None):
         help="Internal resistor check only. Disconnect external leads.",
     )
     parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
+    parser.add_argument(
+        "--ft",
+        type=int,
+        nargs=4,
+        metavar=("HZ", "PERIOD_POINTS", "SEGMENTS", "END_MV"),
+        help="FTACV internal resistor stream only",
+    )
     parser.add_argument("--width", type=int)
     parser.add_argument("--hold-ms", type=int, choices=dummy.HOLD_MS)
     parser.add_argument("--period-ms", type=int)
@@ -147,7 +155,21 @@ def main(argv=None):
         parser.error("Only IPAD requires --ipad.")
     if (args.internal == "SSF") != (args.ssf is not None):
         parser.error("Only SSF requires --ssf.")
-    if args.internal == "SSF":
+    if (args.internal == "FTACV") != (args.ft is not None):
+        parser.error("Only FTACV requires --ft.")
+    if args.internal == "FTACV":
+        if not args.stream or any(x is not None for x in waveform):
+            parser.error("FTACV requires --stream --ft HZ PERIOD_POINTS SEGMENTS END_MV.")
+        hz, k, n, end = args.ft
+        internal = dict(
+            method="FTACV", width=abs(end), up=end > 0, frequency=hz, period_points=k, segments=n
+        )
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal == "SSF":
         if (
             any(x is not None for x in waveform)
             or not 7 <= len(args.ssf) <= 32
@@ -269,7 +291,9 @@ def main(argv=None):
             or args.baud != 115200
             or args.points is None
             or args.interval is None
-            or not 2 <= args.points <= (3000 if args.stream else 300)
+            or not 2
+            <= args.points
+            <= (dummy.ft_resistor.TOTAL if args.internal == "FTACV" else 3000 if args.stream else 300)
         ):
             parser.error("Series requires --isolated --baud 115200 --interval and bounded --points.")
         if args.stop_after is not None and not 1 <= args.stop_after < args.points:

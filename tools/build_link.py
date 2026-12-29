@@ -53,6 +53,24 @@ def build(root):
         result = subprocess.run([str(binary)], check=True, cwd=tmp, timeout=40, capture_output=True)
         if json.loads(result.stdout)["opened"] is not False:
             raise ValueError("无参数检查未通过")
+        # Check the frozen worker's numerical imports and argument parser.
+        # Never acknowledge the hello event, so no port can be opened.
+        args = "--port COM999 --baud 115200 --isolated --internal FTACV --ft 2 256 2 -15 --stream --points 8192 --interval 0.001953125".split()
+        stopped = subprocess.run(
+            [str(binary), *args], check=True, cwd=tmp, timeout=40, input=b"S", capture_output=True
+        )
+        hello, end = map(json.loads, stopped.stdout.splitlines())
+        if (
+            hello.get("event") != "hello"
+            or hello.get("version") != __version__
+            or hello.get("interval") != 1 / 512
+            or hello.get("internal", {}).get("up") is not False
+            or end.get("count") != 0
+            or end.get("state") != "cancelled"
+            or end.get("reason") != "operator"
+            or end.get("exit_sequence") is not None
+        ):
+            raise ValueError("FTACV 启动前取消检查未通过")
         os.replace(binary, output)
     return output
 

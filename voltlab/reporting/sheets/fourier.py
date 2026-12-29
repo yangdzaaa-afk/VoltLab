@@ -2,6 +2,7 @@
 
 from voltlab.analysis.core import number
 from voltlab.analysis.fourier import periods
+from voltlab.data.bench import internal
 from voltlab.data.fourier import Sampling, orders
 from voltlab.data.tables import literal
 
@@ -39,7 +40,7 @@ def spreadsheet(wb, items, options):
                 "周期",
                 "起始点",
                 "末点",
-                xlabel,
+                "平均直流偏置 / V（内阻）" if internal(name) else xlabel,
                 "直流 / A",
                 "交流有效值 / A",
                 *[f"{k}f · {k * grid.frequency:.7g} Hz / A" for k in orders(grid.points)],
@@ -48,4 +49,14 @@ def spreadsheet(wb, items, options):
         for j, (a, dc, rms, amps) in enumerate(
             zip(result.x, result.dc, result.rms, result.peak, strict=True)
         ):
-            sheet.append([j + 1, j * grid.points + 1, (j + 1) * grid.points, a + shift, dc, rms, *amps])
+            sheet.append(
+                [
+                    j + 1,
+                    j * grid.points + 1,
+                    (j + 1) * grid.points,
+                    a if internal(name) else a + shift,
+                    dc,
+                    rms,
+                    *amps,
+                ]
+            )

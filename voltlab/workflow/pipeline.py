@@ -76,6 +76,8 @@ def prepare(items, o, preview=False):
     report = Prepared(result, checks)
     if resistor:
         report.bench = bench.statistics(items)
+        if len(items) == 1 and report.bench.get("method") == "FTACV":
+            fourier.update_bench(report.bench, items[0])
     elif not o.get("recipe") and (
         o.get("mode", "raw") == "raw"
         or (o.get("mode") == "window" and getattr(result[1], "metrics", None))

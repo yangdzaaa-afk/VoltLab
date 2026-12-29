@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass
 
-import numpy as np
-
 PERIODS = (4, 8, 16, 32, 64, 128, 256)
 TOTALS = (8192, 16384, 32768, 65536)
 
@@ -61,6 +59,9 @@ class Sampling:
 
     def potential(self, start, end):
         """Potential assigned at acquisition. Index zero holds the initial bias."""
+        # The USB worker shares the sampling constraints without loading NumPy.
+        import numpy as np
+
         a, b = map(float, np.asarray([start, end], dtype=np.float32))
         step = float(np.float32((b - a) * self.segments / self.total))
         i = np.arange(self.total)
@@ -73,6 +74,8 @@ class Sampling:
 
 def reopen_axis(start, increment, n, segments):
     """The native BIN reader advances before the first sample and accumulates."""
+    import numpy as np
+
     inc = np.full(n + 1, increment, dtype=np.float32)
     inc[0] = start
     if segments == 2:

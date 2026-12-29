@@ -70,6 +70,10 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
+    if kind == "E" and name.technique == "FTACV":
+        # The X axis is DC bias, not the voltage across the resistor. A
+        # straight-line fit of the AC current vs bias would be misleading.
+        return result
     if kind == "t" and name.technique == "SSF":
         fields = getattr(name, "source", {}) or {}
         keys = ("程序段号", "设定电位 / mV", "阶跃段内累积电量 / C", "当前点间隔 / ms")

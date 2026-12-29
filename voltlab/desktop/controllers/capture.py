@@ -127,6 +127,12 @@ def bench_info(api, cmd, p):
             rates=dummy.RATES,
             sweeps=dummy.SWEEPS,
             steps=dummy.STEP_MV,
+            fourier=dict(
+                total=dummy.ft_resistor.TOTAL,
+                rates=dummy.ft_resistor.RATES,
+                widths=dummy.ft_resistor.WIDTHS,
+                amplitude=dummy.ft_resistor.AMPLITUDE_MV,
+            ),
             ssf=dict(
                 intervals=dummy.sweep_step.INTERVALS_MS,
                 rates=dummy.sweep_step.RATES,
@@ -299,11 +305,18 @@ def bench(api, cmd, p):
         allowed = (
             ("raw", "bode", "phase", "negative")
             if internal["method"] == "IMP"
+            else ("raw", "fourier")
+            if internal["method"] == "FTACV"
             else ("raw", *coulometry.modes(internal["method"]))
         )
         if mode not in allowed:
             raise ValueError("请核对所选方法的实时图")
         settings.update(mode=mode, paper=preferences(options.get("paper", {})), shift="")
+        if mode == "fourier":
+            view = p.get("ftView", "all")
+            if view not in fourier.views(6):
+                raise ValueError("请核对 FTACV 实时图")
+            settings["ftView"] = view
     else:
         settings = profile(dict(options, basis="raw", currentSign="record"))
         settings.update(

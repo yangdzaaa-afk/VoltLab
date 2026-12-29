@@ -90,6 +90,9 @@ function conditions() {
     }),
   ])
 }
+function fourierAvailable(row) {
+  return row?.[4] === 'FTACV' && (row[5] === 'FTACV' || row[5] === 'internal') && !!row[6]
+}
 function internalSelection(ids = checked()) {
   return view === 'curve' && ids.length > 0 && ids.every((i) => files[i]?.[5] === 'internal')
 }
@@ -122,7 +125,7 @@ function updateSelection() {
   const techniques = ids.map((i) => files[i][4]).filter(Boolean)
   const cycle = kind === 'E' && techniques.every((k) => k === 'CV')
   const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
-  if (kind === 'E' && ids.every((i) => files[i][5] === 'FTACV')) allowed.push('fourier')
+  if (kind === 'E' && ids.every((i) => fourierAvailable(files[i]))) allowed.push('fourier')
   if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
   if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA', 'STEP'].includes(m))) {
     allowed.push('chargeTime')
@@ -315,7 +318,7 @@ function mode(v, allowed = null) {
 
 function syncFourier() {
   const picked = checked().map((i) => files[i])
-  if (!picked.length || picked.some((r) => r[5] !== 'FTACV')) return
+  if (!picked.length || !picked.every(fourierAvailable)) return
   const bands = Math.min(...picked.map((r) => r[6].bands))
   const menu = $('ftView')
   const full = picked.every((r) => r[2] === r[6].total)

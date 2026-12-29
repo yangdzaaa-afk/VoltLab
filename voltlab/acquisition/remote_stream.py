@@ -123,15 +123,39 @@ def _finish(message, trace, count, points, stopped):
         raise IOError("实验电脑未完成采集或退出")
 
 
+def _block(m, index, last, points):
+    """Validate the whole batch before publishing even its first reading."""
+    raw, times = m.get("raw"), m.get("elapsed")
+    size = dummy.ft_resistor.BATCH
+    if (
+        type(m.get("index")) is not int
+        or m["index"] != index
+        or index % size
+        or type(times) is not list
+        or not 1 <= len(times) <= size
+        or index + len(times) > points
+        or type(raw) is not str
+        or not re.fullmatch("[0-9a-f]{%d}" % (4 * len(times)), raw)
+    ):
+        raise ValueError("FTACV 原码块起始点、点数或长度异常")
+    for t in times:
+        if type(t) not in (int, float) or not last <= t < 3600:
+            raise ValueError("FTACV 收到时间异常")
+        last = t
+    return bytes.fromhex(raw), times
+
+
 def receive(process, port, *, interval, points, trace, ready, received, cancel, internal=None):
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     load_check = dummy.resistor.supported(timing)
-    inbox = Queue(maxsize=points + 6)
+    ft = isinstance(timing, dummy.ft_resistor.Program)
+    packets = points // dummy.ft_resistor.BATCH if ft else points
+    inbox = Queue(maxsize=packets + 6)
     line_limit = (
         2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.IMPEDANCE_CHECKS) else 8192
     )
     reader = Thread(
-        target=_pump, args=(process.stdout, inbox, points + int(load_check), line_limit), daemon=True
+        target=_pump, args=(process.stdout, inbox, packets + int(load_check), line_limit), daemon=True
     )
     reader.start()
     index, last, heartbeat = 0, 0, 0
@@ -185,6 +209,10 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     heartbeat = monotonic() + 0.4
             elif kind == "ready" and stage == "opening":
                 spec = _spec(m, timing)
+                if ft:
+                    # The load event supplies raw words for independent reconstruction
+                    # before acknowledging any waveform or receiving its samples.
+                    reported_dac = m.get("dac")
                 if isinstance(timing, dummy.Internal) and timing.method in dummy.alternating.WAVE_COUNTS:
                     observed = m.get("dac")
                     ratio = observed.get("ratio") if isinstance(observed, dict) else None
@@ -209,11 +237,19 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 check = _startup(m, spec, timing)
                 if not check["passed"]:
                     raise ValueError("实验电脑内阻响应未通过")
+                if ft:
+                    physical = dummy.ft_resistor.recheck(timing, reported_dac, check["words"])
+                    trace["dac"] = dummy.ft_resistor.verification(physical)
                 trace["connection_check"] = check
                 if not stopped and not cancel():
                     send(b"L")
                     stage = "recording"
-            elif kind == "point" and stage == "recording" and spec:
+            elif kind == "block" and ft and stage == "recording" and spec:
+                data, times = _block(m, index, last, points)
+                for j, t in enumerate(times):
+                    received(data[2 * j : 2 * j + 2], t)
+                    index, last = index + 1, t
+            elif kind == "point" and not ft and stage == "recording" and spec:
                 raw, t = m.get("raw"), m.get("elapsed")
                 frame = (
                     spec.at(index)[0]
@@ -265,6 +301,8 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                             trace["communication"] = dummy.frequency.validate_communication(
                                 m["communication"], index, timing
                             )
+                    if ft:
+                        dummy.ft_resistor.check_wave(timing, trace.get("wave"))
                     if timing.method in dummy.alternating.WAVE_COUNTS:
                         wave = trace["wave"]
                         key = dummy.alternating.identifier(timing)
