@@ -1,0 +1,129 @@
+"""IPAD six-segment timing for the verified fixed-sensitivity bench path.
+
+The first/last 10 ms windows, scan slope and timer counter use different
+rounding rules. Keep the native 32-bit ADC sum within the proven domain.
+"""
+
+from dataclasses import dataclass
+
+from ..decoders.adc import single
+from ..ocpt import Timing, _clock
+from ..ocpt_run import _packet
+from .common import RANGE, Internal, _finish, _setup
+
+MINIMUM_MS = (50, 150, 150, 50, 50, 50)
+MAX_MV = 10
+MAX_MS = 30000
+MAX_SCAN_MS = 980
+MAX_CYCLES = MAX_MS // sum(MINIMUM_MS)
+TICK = single(0.000015259)
+EDGE = single(0.01)
+EPS = single(0.001)
+DAC = single(0.0001)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Program(Internal):
+    levels: tuple[int, ...]
+    durations: tuple[int, ...]
+    windows: tuple[int, ...]
+
+    @property
+    def pulse(self):
+        return True
+
+    def settings(self):
+        return dict(
+            method=self.method,
+            levels=list(self.levels),
+            durations_ms=list(self.durations),
+            cycles=self.count,
+        )
+
+    @property
+    def window_ms(self):
+        return self.durations[1] + self.durations[2] + 20
+
+
+def _slope(start, end, ticks):
+    # 0x70D3D0 converts a signed floating increment to an unsigned 16.16
+    # value before truncation. Negative fractions therefore round down.
+    delta = single((single(end / 1000) - single(start / 1000)) / ticks)
+    value = int(delta / DAC * 65536 + (2**32 if delta < 0 else 0))
+    return value >> 16, value & 65535
+
+
+def build(levels, durations_ms, cycles):
+    if type(cycles) is not int or not 5 <= cycles <= MAX_CYCLES:
+        raise ValueError("IPAD 内置电阻检查需 5 至 60 轮")
+    if (
+        not isinstance(levels, list)
+        or not isinstance(durations_ms, list)
+        or len(levels) != 6
+        or len(durations_ms) != 6
+    ):
+        raise ValueError("IPAD 需六段电位和时长")
+    if any(type(x) is not int or abs(x) > MAX_MV for x in levels):
+        raise ValueError("IPAD 内置电阻检查电位限 ±10 mV 范围内的整数")
+    if any(
+        type(x) is not int or not lo <= x <= 1000 for x, lo in zip(durations_ms, MINIMUM_MS, strict=True)
+    ):
+        raise ValueError("IPAD 扫描段需 150 至 1000 ms，其余各段需 50 至 1000 ms")
+    if sum(durations_ms[1:3]) > MAX_SCAN_MS:
+        raise ValueError("正反两段扫描合计最多 980 ms，避免累积计数超出已核对范围")
+    period = sum(durations_ms)
+    if period * cycles > MAX_MS:
+        raise ValueError("IPAD 内置电阻检查总时长不超过 30 秒")
+    times = tuple(single(ms / 1000) for ms in durations_ms)
+    # Preserve the 21.02 sum of six binary32 times before rounding once.
+    interval = single(sum(times))
+    scans = [single(t / TICK) for t in times[1:3]]
+    edge = int(EDGE / TICK + EPS)
+    windows = (edge, int(scans[0] + EPS), int(scans[1] + EPS), edge)
+    divider = sum(windows)
+    if not 1 <= divider <= 65535:
+        raise ValueError("IPAD 累积计数超出 16 位")
+    words = [0] * 152
+    for pos, duration in (
+        (0, single(times[0] - EDGE)),
+        (4, TICK),
+        (12, single(times[3] - EDGE)),
+        (16, times[4]),
+        (20, times[5]),
+    ):
+        reload, prescale, factor = _clock(duration)
+        # 0x74E640 leaves the previous factor untouched for the short tick.
+        words[pos : pos + 3] = [reload, prescale, factor if factor is not None else words[2]]
+    for i, n in enumerate(scans):
+        words[49 + i], words[61 + i] = _slope(levels[i], levels[i + 1], n)
+    words[72:76] = windows
+    words[84:90] = [32768 + 10 * v for v in levels]
+    words[114:117] = [37, words[84], 32768]
+    words[120:123] = [words[50], words[62], RANGE]
+    words[124:127] = words[20:23]
+    words[130:137] = [cycles, 0, 1, 1, 0, 0, divider]
+    words[139] = cycles
+    timing = Timing(interval, cycles, 4, *words[20:23], divider, 0)
+    # The common connection check precedes the IPAD initial-potential copy.
+    base = _setup(1, 32768, 0)
+    setup = (*base[:17], (_packet(3, words[84]), 2), base[10], *base[17:])
+    return Program(
+        "IPAD",
+        0,
+        period / 1000,
+        cycles,
+        timing,
+        setup,
+        _packet(85, *words),
+        _finish(),
+        period_ms=period,
+        levels=tuple(levels),
+        durations=tuple(durations_ms),
+        windows=windows,
+    )
+
+
+def resolve(settings):
+    if set(settings) != {"method", "levels", "durations_ms", "cycles"} or settings["method"] != "IPAD":
+        raise ValueError("IPAD 检查参数不完整或有多余选项")
+    return build(settings["levels"], settings["durations_ms"], settings["cycles"])

@@ -9,7 +9,7 @@ silent first token. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import alternating, amperometric, frequency, multistep, pulses, spectral
+from .checks import alternating, amperometric, frequency, integrated, multistep, pulses, spectral
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup, check_start
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -53,7 +53,10 @@ class Decoder:
             if pkt.charge is not None:
                 self.charge = pkt.charge
             components = pkt.volts + pkt.auxiliary
-            if self.spec.method in alternating.WAVE_COUNTS:
+            if self.spec.method == "IPAD":
+                # A small integrated average can hide excessive transients.
+                strongest = max(components, key=abs)
+            elif self.spec.method in alternating.WAVE_COUNTS:
                 # Do not let cancellation in the two differences conceal
                 # an out-of-bounds DC input or extrema at the converter.
                 strongest = max((*(4 * v for v in pkt.volts), *pkt.auxiliary), key=abs)
@@ -226,7 +229,7 @@ def coordinates(plan, spec):
         yield from amperometric.coordinates(plan)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
-    elif plan.method in (*STEPS, "STEP"):
+    elif plan.method in (*STEPS, "STEP", "IPAD"):
         for i in range(plan.count):
             yield single((i + 1) * spec.interval)
     elif plan.method in ("CV", "LSV"):
@@ -332,7 +335,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") == "STEP":
+    if settings.get("method") == "IPAD":
+        p = integrated.resolve(settings)
+    elif settings.get("method") == "STEP":
         p = multistep.resolve(settings)
     elif settings.get("method") == "IMP":
         p = frequency.resolve(settings)

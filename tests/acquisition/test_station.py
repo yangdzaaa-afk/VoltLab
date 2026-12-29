@@ -168,6 +168,7 @@ def test_failures(config, monkeypatch, where):
         "DDPA",
         "TPA",
         "STEP",
+        "IPAD",
     ],
 )
 def test_internal_station_command(config, monkeypatch, method):
@@ -191,6 +192,13 @@ def test_internal_station_command(config, monkeypatch, method):
         choice = dict(method=method, width=15, period_ms=200, up=False)
     if method in station.dummy.amperometric.MEASURED:
         choice = dict(method=method, width=10, phase_ms=100, cycles=20, up=False)
+    if method == "IPAD":
+        choice = dict(
+            method="IPAD",
+            levels=[0, 5, -2, 1, 10, -10],
+            durations_ms=[50, 150, 150, 50, 50, 50],
+            cycles=5,
+        )
     if method == "STEP":
         choice = dict(
             method="STEP", levels=[5, -5, 0], durations_ms=[100, 150, 50], sample_ms=50, cycles=2
@@ -212,6 +220,13 @@ def test_internal_station_command(config, monkeypatch, method):
     cmd = proc.call_args.args[0]
     assert cmd[cmd.index("--internal") + 1] == method and "--ocpt" not in cmd and "--stream" in cmd
     assert sink.call_args.kwargs["internal"] == choice
+    if method == "IPAD":
+        assert (
+            cmd[cmd.index("--ipad") + 1 : cmd.index("--stream")]
+            == "5 0 50 5 150 -2 150 1 50 10 50 -10 50".split()
+        )
+        assert "--direction" not in cmd
+        return
     if method == "STEP":
         assert cmd[cmd.index("--steps") + 1 : cmd.index("--stream")] == "50 2 5 100 -5 150 0 50".split()
         assert "--direction" not in cmd

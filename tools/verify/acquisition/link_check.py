@@ -31,6 +31,7 @@ def main(argv=None):
             *dummy.SWEEPS,
             *dummy.STEPS,
             "STEP",
+            "IPAD",
             *dummy.pulses.PERIODS,
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
@@ -54,6 +55,13 @@ def main(argv=None):
         nargs="+",
         metavar="N",
         help="STEP only: sample ms, cycles, then pairs of mV and duration ms",
+    )
+    parser.add_argument(
+        "--ipad",
+        type=int,
+        nargs=13,
+        metavar="N",
+        help="IPAD cycles followed by six pairs of mV and duration ms",
     )
     parser.add_argument("--phase-ms", type=int, choices=dummy.amperometric.HOLD_MS)
     parser.add_argument("--segments", type=int, choices=(1, 2))
@@ -120,7 +128,20 @@ def main(argv=None):
         parser.error("Only IMP requires --band LOW_HZ HIGH_HZ PER_DECADE.")
     if (args.internal == "STEP") != (args.steps is not None):
         parser.error("Only STEP requires --steps.")
-    if args.internal == "STEP":
+    if (args.internal == "IPAD") != (args.ipad is not None):
+        parser.error("Only IPAD requires --ipad.")
+    if args.internal == "IPAD":
+        if any(x is not None for x in waveform):
+            parser.error("Use --ipad CYCLES MV MS ... without other waveform settings.")
+        internal = dict(
+            method="IPAD", cycles=args.ipad[0], levels=args.ipad[1::2], durations_ms=args.ipad[2::2]
+        )
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal == "STEP":
         if len(args.steps) < 4 or len(args.steps) % 2 or any(x is not None for x in waveform):
             parser.error(
                 "Use --steps SAMPLE_MS CYCLES MV MS [MV MS ...] without other waveform settings."
