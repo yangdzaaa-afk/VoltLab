@@ -75,7 +75,7 @@ class OffsetHost(NativeTransport):
             self.waits[-1] += self.get(em.reg_read(UC_X86_REG_ESP) + 4)
         return super()._windows(em, addr, *args)
 
-    def replay(self, numbers, coeff):
+    def prepare(self, numbers, coeff):
         self.reset()
         self.put(FRAME - 0x808, OBJ)
         self.put(OBJ + 0x9C, 660)
@@ -86,6 +86,9 @@ class OffsetHost(NativeTransport):
         self.data = deque(n.to_bytes(4, "little") for n in numbers)
         self.frames = []
         self.waits = []
+
+    def replay(self, numbers, coeff):
+        self.prepare(numbers, coeff)
         self.run(0x83277A, end=0x832817)
         self.run(0x83282A, end=0x832D64)
         self.run(0x833B2F, end=0x833B8C)
