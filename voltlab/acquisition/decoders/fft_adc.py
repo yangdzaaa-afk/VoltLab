@@ -12,6 +12,7 @@ from math import atan2, cos, isfinite, pi, sin, sqrt
 import numpy as np
 
 from voltlab.acquisition.decoders.adc import _check, _integer, single
+from voltlab.acquisition.decoders.fft_twiddle import rotor
 from voltlab.acquisition.decoders.pulse_adc import Packet
 
 TWO_PI = 6.28318530717959
@@ -62,10 +63,8 @@ def twiddles(n):
         db = sin(angle)
         c = np.empty(step // 2)
         s = np.empty(step // 2)
-        a, b = 1.0, 0.0
-        for j in range(step // 2):
+        for j, (a, b) in enumerate(rotor(da, db, step // 2)):
             c[j], s[j] = a, b
-            a, b = a * da - b * db + a, b * da + a * db + b
         stages.append((step, c, s))
         step *= 2
     return rev, stages
