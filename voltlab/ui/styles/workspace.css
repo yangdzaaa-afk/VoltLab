@@ -343,8 +343,18 @@ aside .head h2 {
   background: white;
   border-color: #e1e9ec;
 }
+#middle > .bar {
+  min-width: 0;
+}
+.plotHeading {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: 0 6px 0 5px;
+}
 #middle > .bar #plotName {
-  padding-left: 5px;
+  line-height: 19px;
   font-weight: 600;
   font-size: 14px;
   white-space: nowrap;
@@ -352,10 +362,10 @@ aside .head h2 {
   text-overflow: ellipsis;
 }
 #middle > .bar #source {
-  flex: none;
   font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
   color: #587082;
-  margin-right: 6px;
 }
 #middle .bar button {
   height: 29px;
@@ -803,8 +813,8 @@ footer {
   #middle .bar button {
     padding-inline: 5px;
   }
-  #middle > .bar #source {
-    display: none;
+  .plotHeading {
+    padding-left: 1px;
   }
 }
 @media (max-width: 1110px) {

@@ -1,6 +1,11 @@
 'use strict'
 const $ = (id) => document.getElementById(id)
-const text = (id, s) => ($(id).textContent = s)
+function text(id, s) {
+  const node = $(id)
+  node.textContent = s
+  if (id === 'plotName' || id === 'source') node.title = node.textContent
+  return s
+}
 function el(tag, t) {
   const n = document.createElement(tag)
   n.textContent = t
