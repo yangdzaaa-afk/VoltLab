@@ -27,6 +27,32 @@ def ratio_value(reply):
     return value
 
 
+def _phase_reply(port, step, size, timeout):
+    """Poll for one finite, 50-byte slot 53 result, without touching the DCB.
+
+    The original host (0x7C9E40) checks the queue and yields while integrating.
+    Changing pySerial's timeout on Windows also calls SetCommState, including
+    when assigned the same value. Keep that out of the packet/response gap.
+    Neither a quiet line nor a partial record authorizes a repeat or new echo.
+    """
+    start = perf_counter()
+    data = bytearray()
+    step.update(bytes=0, chunks=0)
+    while len(data) < size and perf_counter() - start < timeout:
+        waiting = port.in_waiting
+        if not waiting:
+            sleep(0.002)
+            continue
+        if not data:
+            step["first_ms"] = round(1000 * (perf_counter() - start), 3)
+        part = port.read(min(size - len(data), waiting))
+        if not part:
+            raise IOError("队列有数据但读取为空")
+        data.extend(part)
+        step.update(bytes=len(data), chunks=step["chunks"] + 1)
+    return bytes(data)
+
+
 class Link:
     def __init__(self, port, trace):
         self.port = port
@@ -34,6 +60,28 @@ class Link:
         self.steps = trace["steps"] = []
         self.aligned = True
         self.stop_reply = b""
+
+    def _exchange(self, step):
+        # The native 0x7CA290 allows another 55/AA after waiting 200 ms.
+        # Permit a single fresh attempt for internal IMP only, only when no
+        # reply to the first 55 was seen and no command has been transmitted.
+        series = self.trace.get("series", {})
+        if not (
+            series.get("isolated")
+            and series.get("internal")
+            and series.get("spec", {}).get("method") == "IMP"
+        ):
+            return exchange(self.port)
+        frames = []
+        try:
+            exchange(self.port, frames=frames)
+        except OSError:
+            if len(frames) != 1 or frames[0]["tx"] != "55" or frames[0]["rx"]:
+                raise
+            step["first_echo"] = frames
+            sleep(0.2)
+            # exchange checks the queue before writing even the first token.
+            exchange(self.port, frames=frames)
 
     def _resume(self):
         """First handshake after ESC only. Never match against stored sample bytes.
@@ -88,7 +136,8 @@ class Link:
         self.steps.append(step)
         start = perf_counter()
         try:
-            p.timeout = TIMEOUT
+            if p.timeout != TIMEOUT:
+                p.timeout = TIMEOUT
             if self.stop_reply:
                 if packet != bytes((1, 0, 0, 0)) and not (
                     packet == bytes((11, 0, 1, 0, 0, 128))
@@ -97,7 +146,7 @@ class Link:
                     raise IOError("需先发送退出请求")
                 self._resume()
             else:
-                exchange(p)
+                self._exchange(step)
             if table is not None and (
                 slot != 23
                 or len(packet) != 10
@@ -119,9 +168,11 @@ class Link:
                     p.write_timeout = previous
                 step["table_bytes"] = len(table)
             if size:
-                p.timeout = timeout
+                phase = slot == 53 and size == 50
+                if not phase and p.timeout != timeout:
+                    p.timeout = timeout
                 began = perf_counter()
-                data = p.read(size)
+                data = _phase_reply(p, step, size, timeout) if phase else p.read(size)
                 step["bytes"] = len(data)
                 if len(data) != size or perf_counter() - began > timeout:
                     raise TimeoutError(f"读数超时，收到 {len(data)} / {size} 字节")

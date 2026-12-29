@@ -89,3 +89,98 @@ def test_units():
         reading = spec.sample(waveform(spec, i, angle=-0.3), i)[0]
         assert reading.auxiliary[13] == pytest.approx(-17.188734, abs=0.01)
         assert reading.auxiliary[14] == pytest.approx(1000, abs=0.1)
+
+
+@pytest.mark.parametrize("mode", ["fragment", "none", "short", "late", "tail", "empty"])
+def test_integration_receive_does_not_reconfigure_or_repeat(monkeypatch, mode):
+    clock = [0.0]
+    monkeypatch.setattr(chi660, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(chi660, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    tone = fr.Sweep(1, 10, 5).tones[-1]
+    request = tone.request()
+    raw = bytes(range(50))
+
+    class Phase(Replies):
+        def __setattr__(self, name, val):
+            if name == "timeout" and hasattr(self, "timeout"):
+                pytest.fail("DCB changed")
+            super().__setattr__(name, val)
+
+        @property
+        def in_waiting(self):
+            if not self.steps and self.schedule and clock[0] >= self.schedule[0][0]:
+                self.rx += self.schedule.pop(0)[1]
+            return super().in_waiting
+
+        def read(self, n):
+            if not self.steps and mode == "empty":
+                return b""
+            return super().read(n)
+
+    port = Phase([(b"\x55\xaa" + request, b"")])
+    port.schedule = [] if mode == "none" else [(1, raw[:5]), (1.002, raw[5:18])]
+    if mode not in ("short", "none"):
+        port.schedule.append(
+            (tone.timeout + 1 if mode == "late" else 1.011, raw[18:] + b"x" * (mode == "tail"))
+        )
+    trace = {}
+    link = chi660.Link(port, trace)
+    if mode == "fragment":
+        assert link.request(request, size=50, timeout=tone.timeout) == raw
+        assert trace["steps"][0]["chunks"] == 3 and link.aligned
+        assert 1000 <= trace["steps"][0]["first_ms"] <= 1003
+    else:
+        with pytest.raises(IOError):
+            link.request(request, size=50, timeout=tone.timeout)
+        assert not link.aligned
+        with pytest.raises(IOError, match="边界"):
+            link.request(request, size=50, timeout=tone.timeout)
+        assert trace["steps"][0]["bytes"] == {"short": 18, "late": 18, "tail": 50}.get(mode, 0)
+    assert port.sent == [b"\x55", b"\xaa", request]
+
+
+@pytest.mark.parametrize(
+    "fault", ["silence", "wrong", "aa", "late", "twice", "write", "payload", "other"]
+)
+def test_internal_imp_handshake_boundary(monkeypatch, fault):
+    cmd = li._packet(117, 3)
+    sent = []
+    waits = []
+
+    class Silent(Replies):
+        def write(self, data):
+            sent.append(data)
+            if fault == "write":
+                raise IOError("write")
+            if (len(sent) == 1 and fault in ("other", "silence", "late")) or fault == "twice":
+                return 1
+            if fault == "aa" and data == b"\xaa":
+                return 1
+            if data == cmd and fault == "payload":
+                return 2
+            if fault == "wrong":
+                self.rx += b"!"
+                return 1
+            return super().write(data)
+
+    peer = Silent([(b"\x55\xaa" + cmd, b"")])
+
+    def pause(seconds):
+        waits.append(seconds)
+        if fault == "late":
+            peer.rx += b"\x55"
+
+    monkeypatch.setattr(chi660, "sleep", pause)
+    method = "OCPT" if fault == "other" else "IMP"
+    link = chi660.Link(peer, {"series": {"spec": {"method": method}, "internal": True, "isolated": True}})
+    if fault == "silence":
+        link.request(cmd)
+        assert link.aligned and not peer.steps
+        assert [it["rx"] for it in link.steps[0]["first_echo"]] == ["", "55", "AA"]
+    else:
+        with pytest.raises(IOError):
+            link.request(cmd)
+        assert not link.aligned
+    assert waits == ([0.2] if fault in ("late", "twice", "silence") else [])
+    assert sent.count(b"\x55") == (2 if fault in ("twice", "silence") else 1)
+    assert sent.count(cmd) == int(fault in ("payload", "silence"))

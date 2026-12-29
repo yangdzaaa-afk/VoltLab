@@ -2,7 +2,8 @@
 
 Only for disconnected external leads and the verified high-speed 50 Hz
 profile. No external cell, held output, pretreatment, custom byte input or
-automatic retry. These readings belong to instrument checks, not samples.
+automatic command replay. Internal IMP permits one fresh handshake on a
+silent first token. These readings belong to instrument checks, not samples.
 """
 
 from dataclasses import asdict, dataclass
