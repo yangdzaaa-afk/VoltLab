@@ -126,7 +126,11 @@ function schedule(ms = 220, retain = false) {
         if (Object.keys(d.values).length) $('notes').append(table)
         else text('notes', '当前方法无固定电位设定')
         planReport(d)
-        $('readout').append(el('b', code(tech)), el('span', d.note), el('b', time(d.duration)))
+        const duration = d.duration != null ? time(d.duration)
+          : tech === 'cp' ? '时长随电位变化'
+          : tech === 'psa' ? '达到终止电位结束'
+          : '时长待定'
+        $('readout').append(el('b', code(tech)), el('span', d.note), el('b', duration))
         text('hint', '仅显示实验设定，未向仪器发送指令。')
         status('离线编排　·　' + methods[tech][0] + '　·　' + d.axis)
       } else {

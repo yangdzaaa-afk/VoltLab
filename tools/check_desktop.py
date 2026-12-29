@@ -31,6 +31,7 @@ def controls(window, *, timeout=12):
 
 def exercise(host, api, inbox):
     from tools.verify.desktop.projects import check_project
+    from tools.verify.desktop.step_table import check_steps
 
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
@@ -146,7 +147,8 @@ def exercise(host, api, inbox):
     check_stream(inbox, evaluate, until, click, loaded)
     check_instrument(evaluate, until, click, loaded)
     check_resistor(evaluate, until, click, loaded)
-    return "帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_steps(evaluate, until, click, loaded)
+    return "分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):

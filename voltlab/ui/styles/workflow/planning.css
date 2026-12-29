@@ -6,14 +6,130 @@
   display: block;
 }
 #box:has(.stepEditor) {
-  width: min(900px, 95vw);
+  width: min(680px, 95vw);
+}
+#box:has(.stepPane.mixed) {
+  width: min(920px, 95vw);
+}
+.stepPane {
+  border-block: 1px solid var(--line);
+  margin-top: 16px;
+  max-height: min(46vh, 458px);
+  overflow: auto;
+}
+.stepEditor {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
 }
 .stepEditor input {
   width: 100%;
-  min-width: 65px;
+  min-width: 72px;
+  text-align: right;
+  font-size: 14px;
+  padding: 6px 9px;
+}
+.stepEditor input[aria-invalid="true"] {
+  border-color: #ce6344;
+  background: #fff9f4;
+}
+.stepEditor th {
+  position: sticky;
+  top: 0;
+  background: #f2f6f6;
+  z-index: 1;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #435663;
+  padding: 9px 15px;
 }
 .stepEditor td {
-  padding: 5px;
+  text-align: right;
+  padding: 6px 5px;
+  border-bottom: 1px solid #edf1f2;
+}
+.stepEditor tr:focus-within {
+  background: #eef7f4;
+}
+.stepEditor :is(td,th):first-child {
+  text-align: center;
+  color: var(--dim);
+  width: 49px;
+  padding-inline: 8px;
+}
+.stepEditor :is(td,th):last-child {
+  white-space: nowrap;
+  width: 169px;
+  text-align: center;
+}
+#body .stepEditor button {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  padding: 5px 7px;
+  color: var(--key);
+}
+#body .stepEditor button:disabled {
+  opacity: .32;
+}
+#body .stepEditor button:enabled:hover {
+  background: var(--tint);
+}
+#body .stepEditor button:last-child:enabled:hover {
+  background: #ffede9;
+  color: #99270b;
+}
+.stepEstimate {
+  font-size: 13px;
+  padding: 15px 0;
+  min-height: 54px;
+  line-height: 1.7;
+}
+.stepEstimate strong {
+  color: var(--key);
+}
+.stepEstimate span {
+  display: block;
+  color: #92540a;
+}
+.stepActions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.stepActions small {
+  color: var(--dim);
+  margin-right: auto;
+}
+#body .stepActions button {
+  margin: 0;
+  padding: 8px 14px;
+}
+#body .stepActions .primary {
+  color: white;
+  background: var(--key);
+  border-color: var(--key);
+}
+#box:has(.stepPane) #feedback:empty {
+  display: none;
+}
+.planRecording {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 0 0 10px;
+  gap: 5px 12px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.planRecording dt {
+  color: var(--dim);
+}
+.planRecording dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  color: var(--ink);
 }
 .planInfo {
   padding: 12px 0;
@@ -64,6 +180,11 @@
   grid-row: 1;
   grid-column: 2;
 }
-.stepEditor th:first-child {
-  min-width: 44px;
+
+.stepNotice {
+  color: var(--key);
+  margin-bottom: 0;
+}
+.stepNotice:empty {
+  display: none;
 }
