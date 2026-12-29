@@ -9,7 +9,19 @@ def internal(name):
     return (getattr(name, "metadata", None) or {}).get("内置电阻") is True
 
 
+def we1(name):
+    return "外接模拟电解池" in (getattr(name, "metadata", None) or {})
+
+
 def guard(items, options):
+    """Keep both passive loads native. Only the internal resistor gets bench statistics."""
+    if any(we1(n) for n, _ in items):
+        if not all(we1(n) and not internal(n) for n, _ in items):
+            raise ValueError("外接 WE1 模拟电解池不能与样品或内置电阻混用")
+        options.update(basis="original", shift="", area="", r="", currentSign="record")
+        options.pop("ref", None)
+        options.pop("conditionsFrom", None)
+        return False
     marked = [internal(n) for n, _ in items]
     if not any(marked):
         return False

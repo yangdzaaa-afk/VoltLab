@@ -96,6 +96,9 @@ function fourierAvailable(row) {
 function internalSelection(ids = checked()) {
   return view === 'curve' && ids.length > 0 && ids.every((i) => files[i]?.[5] === 'internal')
 }
+function we1Selection(ids = checked()) {
+  return view === 'curve' && ids.length > 0 && ids.every((i) => files[i]?.[5] === 'we1')
+}
 function showResistor(on) {
   $('strip').classList.toggle('resistor', on)
   $('resistorStatus').hidden = !on
@@ -107,8 +110,9 @@ function updateSelection() {
   if (linked && linkedIds !== checked().join()) associate(null)
   const ids = checked(),
     kind = files[ids[0]]?.[1]
-  const resistor = internalSelection(ids)
+  const resistor = internalSelection(ids), passive = resistor || we1Selection(ids)
   showResistor(resistor)
+  if (we1Selection(ids)) $('options').elements.basis.value = 'original'
   text('selected', '已选 ' + ids.length + ' / ' + files.length + ' 条' + (kind ? '　' + types[kind] : ''))
   text('plotName', kind ? types[kind] : '数据曲线')
   $('batchFiles').disabled = !kind
@@ -136,26 +140,26 @@ function updateSelection() {
       !files[ids[0]]?.at(-1)?.pre) allowed.push('netCharge')
   if (ids.length === 1 && kind === 't' && techniques[0] === 'SSF' && (resistor || files[ids[0]][5] === 'stages')) allowed.push('ssfSweep', 'ssfHold')
   if (['E', 't'].includes(kind)) allowed.push('manual')
-  if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
+  if (!passive && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
     allowed.push('tafel', 'corrosion', 'cvmodel')
-  if (!resistor && kind === 'E' && !techniques.includes('SSF')) allowed.push('special')
-  if (!resistor && cycle) allowed.push('cap')
-  if (!resistor && kind === 'E' && quant.get()) allowed.push('report')
+  if (!passive && kind === 'E' && !techniques.includes('SSF')) allowed.push('special')
+  if (!passive && cycle) allowed.push('cap')
+  if (!passive && kind === 'E' && quant.get()) allowed.push('report')
   if (kind && kind !== 'Z') allowed.push('transform')
   if (['E', 't', 'V', 'U', 'C', 'Q', 'ZT'].includes(kind)) allowed.push('window')
   mode(allowed.includes(current) ? current : 'raw', allowed)
   const options = $('options').elements
-  options.basis.parentElement.hidden = resistor || !['E', 'V', 'ZE'].includes(kind)
+  options.basis.parentElement.hidden = passive || !['E', 'V', 'ZE'].includes(kind)
   options.basis.querySelector('[value="original"]').hidden = !['V', 'E'].includes(kind)
   if (!['V', 'E'].includes(kind) && options.basis.value === 'original') options.basis.value = 'raw'
   const automatic = $('mode').value === 'autopeak'
   $('currentPolarity').hidden =
-    resistor || kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
+    passive || kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
   graphs.sync(automatic && kind === 'E')
   $('timeOptions').hidden = !automatic || kind !== 't'
   $('handTools').hidden = $('mode').value !== 'manual'
   options.r.parentElement.parentElement.hidden =
-    resistor || kind !== 'E' ||
+    passive || kind !== 'E' ||
     automatic ||
     ['manual', 'special', 'transform', 'corrosion', 'cvmodel', 'fourier'].includes(current)
   const measuring = $('mode').value === 'window'
@@ -176,23 +180,23 @@ function updateSelection() {
     current === 'cvmodel'
   if (!cycle) options.cycle.value = ''
   options.scan.parentElement.hidden =
-    resistor || kind !== 'E' || !ids.some((i) => files[i][3]) || !['raw', 'transform'].includes($('mode').value)
+    passive || kind !== 'E' || !ids.some((i) => files[i][3]) || !['raw', 'transform'].includes($('mode').value)
   if (options.scan.parentElement.hidden) options.scan.value = ''
   $('options').hidden = !kind
   $('export').hidden = !kind
   $('resultTitle').hidden = !kind
   $('next').hidden = !!kind
   $('same').title = '在搜索结果中选择同方法、同通道的曲线'
-  $('connect').disabled = !kind || resistor
-  $('connect').hidden = resistor
+  $('connect').disabled = !kind || passive
+  $('connect').hidden = passive
   $('reuseTrial').hidden = ids.length !== 1 || !files[ids[0]]?.at(-1)?.trial
 }
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
   const before = checked()
   const scale = $('options').elements.basis
-  if (ids.some((i) => files[i][5] === 'unscaled')) scale.value = 'original'
-  else if (before.some((i) => files[i][5] === 'unscaled')) scale.value = 'raw'
+  if (ids.some((i) => ['unscaled', 'we1'].includes(files[i][5]))) scale.value = 'original'
+  else if (before.some((i) => ['unscaled', 'we1'].includes(files[i][5]))) scale.value = 'raw'
   if (ids.join() !== before.join()) {
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
@@ -211,6 +215,7 @@ function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
   const before = part ? '内置电阻　' + part.time
     : ['phases', 'trial'].includes(origin) ? technique + ' · 合成试读'
+    : origin === 'we1' ? technique + ' · 外接 WE1 模拟电解池'
     : technique === 'ECN' ? 'ECN · ' + (k === 'U' ? '电压' : '电流') : technique || types[k]
   return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
 }

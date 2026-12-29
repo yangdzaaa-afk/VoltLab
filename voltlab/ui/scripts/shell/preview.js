@@ -45,11 +45,16 @@ function payload() {
     delete o.ref
     o.shift = ''
   }
-  if (internalSelection(ids)) {
+  if (we1Selection(ids)) {
+    o.basis = 'original'
+    delete o.ref
+    o.shift = ''
+  }
+  if (internalSelection(ids) || we1Selection(ids)) {
     o.area = ''
     o.r = ''
     o.currentSign = 'record'
-    delete o.basis
+    if (!we1Selection(ids)) delete o.basis
     delete o.ref
   }
   if (k !== 'E') {
@@ -81,7 +86,7 @@ function payload() {
     if (k !== 'E') o.relationship = 'curve'
   }
   if (activeSteps().length) o.recipe = activeSteps()
-  if (linked && !internalSelection(ids)) o.conditionsFrom = linked
+  if (linked && !internalSelection(ids) && !we1Selection(ids)) o.conditionsFrom = linked
   return { ids, o }
 }
 function schedule(ms = 220, retain = false) {
@@ -93,6 +98,9 @@ function schedule(ms = 220, retain = false) {
     checked().some((i) => files[i][5] === 'unscaled')
   $('strip').classList.toggle('nativeVoltage', missing)
   $('nativeStatus').hidden = !missing
+  const passive = we1Selection()
+  $('strip').classList.toggle('we1Voltage', passive)
+  $('we1Status').hidden = !passive
   if (playing) return configureLive(ms)
   clearTimeout(timer)
   const r = ++revision
@@ -113,8 +121,8 @@ function schedule(ms = 220, retain = false) {
   $('play').disabled = view === 'wave' || !payload().ids.length
   timer = setTimeout(async () => {
     try {
-      const internal = internalSelection()
-      const needsRef = !internal && (
+      const internal = internalSelection(), passive = we1Selection()
+      const needsRef = !internal && !passive && (
         view === 'wave' ||
         (['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
           $('options').elements.basis.value === 'raw'))
@@ -122,6 +130,7 @@ function schedule(ms = 220, retain = false) {
       if (r !== revision) return
       const original = view === 'curve' && $('options').elements.basis.value === 'original'
       text('shift', internal ? '内置电阻 · 不换算 RHE'
+        : passive ? 'WE1 原始读数 · 不换算 RHE'
         : needsRef ? 'RHE = E参比 ' + signed(shift) + ' V'
         : missing ? '未记录参比 · 显示原始电位'
         : original ? '原始电位 · 不换算 RHE' : '当前数据不换算电位')

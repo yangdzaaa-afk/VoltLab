@@ -166,6 +166,7 @@
 }
 .recordLinks {
   margin-top: 14px;
+  flex-wrap: wrap;
   justify-content: space-between;
 }
 @media (max-height: 700px) {
@@ -178,4 +179,40 @@
   #recordPane .historyList {
     max-height: calc(92vh - 242px);
   }
+}
+
+#recordPane > small, .we1List small {
+  display: block;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+#recordPane > small {
+  margin-top: 10px;
+}
+.recordTotals label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#recordPane .we1List > div {
+  padding: 10px 6px;
+  gap: 14px;
+}
+.we1List > div > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.we1List > div > span {
+  width: 48px;
+  font-size: 13px;
+  color: var(--key);
+}
+.we1List [data-result=existing] > span {
+  color: var(--dim);
+}
+.we1List [data-result=review] :is(span, small) {
+  color: #91550e;
 }

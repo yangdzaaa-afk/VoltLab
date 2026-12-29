@@ -621,7 +621,7 @@ function setupInterval() {
 }
 
 function autoResults(metrics, names, colors) {
-  const potentialScale = internalSelection() ? '内置电阻设定电位' : 'RHE'
+  const potentialScale = internalSelection() ? '内置电阻设定电位' : $('options').elements.basis.value === 'original' ? '原始电位' : 'RHE'
   const partial = playing || +$('limit').value < 100
   const timed = files[checked()[0]]?.[1] === 't'
   const waves = metrics.some((m) => m['Ew / V'] != null)

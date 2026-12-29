@@ -254,7 +254,7 @@ const batches = (() => {
         scale.hidden = !['V', 'E', 'ZE'].includes(f?.[1])
         scale.querySelector('[value="original"]').hidden = f?.[1] !== 'V'
         if (b.basis == null || (b.basis === 'original' && f?.[1] !== 'V'))
-          b.basis = f?.[5] === 'unscaled' ? 'original' : 'raw'
+          b.basis = ['unscaled', 'we1'].includes(f?.[5]) ? 'original' : 'raw'
         scale.value = b.basis
         showBasis()
         sign.hidden = f?.[1] !== 'E'
@@ -272,7 +272,7 @@ const batches = (() => {
       }
       source.onchange = () => {
         b.id = source.value === '' ? null : +source.value
-        if (files[b.id]?.[5] === 'unscaled' || b.basis === 'original') delete b.basis
+        if (['unscaled', 'we1'].includes(files[b.id]?.[5]) || b.basis === 'original') delete b.basis
         b.reason = '手选'
         source.title = b.id == null ? '' : nameOf(b.id)
         refresh()

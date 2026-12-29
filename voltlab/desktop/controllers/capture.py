@@ -35,6 +35,7 @@ MUTATIONS = {
     "clear",
     "restore",
     "importRecord",
+    "importWe1Records",
     "chooseRecordFolder",
     "readRecordFolder",
     "begin",

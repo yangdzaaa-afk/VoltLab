@@ -147,6 +147,7 @@ def describe(path):
             expected=details.get("计划点数") if type(details.get("计划点数")) is int else None,
             conditions=_acquisition_label(details) if source == "instrument" else "",
             internal=details.get("内置电阻") is True,
+            **({"we1": details.get("输入文件", "")} if "外接模拟电解池" in details else {}),
             source=source,
             state=state,
             first=rows[0][0],

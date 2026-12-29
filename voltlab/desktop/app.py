@@ -2,6 +2,7 @@
 
 import threading
 
+from voltlab.data import bench
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import (
     batch,
@@ -63,6 +64,7 @@ class Api:
         self._items = []
         # Only user-selected VLT paths are registered, per window and in memory.
         self._opened_records = {}
+        self._we1_report = None
         self._record_directory = record_directory.Directory()
         self._batch = worklist.Workspace()
         self._examples = None
@@ -87,12 +89,14 @@ class Api:
         rows = []
         for name, d in self._items if items is None else items:
             row = (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
-            internal = (getattr(name, "metadata", None) or {}).get("内置电阻") is True
+            internal = bench.internal(name)
             details = fourier.available((name, d), check_turn=True)
             if details:
                 row += ("internal" if internal else "FTACV", details)
             elif internal:
                 row += ("internal",)
+            elif bench.we1(name):
+                row += ("we1",)
             elif d[0] == "V" and (getattr(name, "metadata", None) or {}).get("未记录参比") is True:
                 row += ("unscaled",)
             elif "分时说明" in (getattr(name, "metadata", None) or {}):

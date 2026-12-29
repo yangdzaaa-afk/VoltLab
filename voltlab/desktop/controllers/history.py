@@ -1,5 +1,6 @@
 """Snapshot, restore, replay controls and revision-aware incremental previews."""
 
+import json
 import sqlite3
 from copy import deepcopy
 from pathlib import Path
@@ -12,7 +13,7 @@ from voltlab.desktop import dialogs
 from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
-from voltlab.workflow import sessions
+from voltlab.workflow import sessions, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
@@ -66,6 +67,31 @@ def recordings(api, _cmd, _p):
         except Exception:
             records.append(dict(file=path.name, state="unavailable"))
     return records
+
+
+def import_we1(api, _cmd, _p):
+    selected = dialogs.open_files(("WE1 诊断记录 (*.json;*.jsonl;*.ndjson)",), multiple=True)
+    if not selected:
+        return None
+    report = we1_import.import_history(selected, sessions.home())
+    api._we1_report = report
+    return report
+
+
+def export_we1_report(api, _cmd, _p):
+    if not api._we1_report:
+        raise ValueError("本窗口还没有 WE1 导入结果")
+    path = dialogs.select_destination("WE1 导入核查.json")
+    if path is None:
+        return "已取消"
+    with staging(path) as temp:
+        temp.write_text(
+            json.dumps(api._we1_report, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8"
+        )
+        if json.loads(temp.read_text(encoding="utf-8")) != api._we1_report:
+            raise ValueError("WE1 核查报告回读不符")
+        publish(temp, path)
+    return "已保存到 " + str(path)
 
 
 def export_record(api, _cmd, p):
@@ -335,6 +361,8 @@ COMMANDS = {
     "restore": restore,
     "timeline": restore,
     "importRecord": restore,
+    "importWe1Records": import_we1,
+    "exportWe1ImportReport": export_we1_report,
     "begin": begin,
     "configureLive": revise,
     "channelLive": revise,

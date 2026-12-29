@@ -62,11 +62,14 @@
 }
 body:not(.planView) #benchStart,
 #strip.resistor > :not(#resistorStatus, .spacer, #shift),
+#strip.we1Voltage > :not(#we1Status, .spacer, #shift),
+#we1Status[hidden],
 #strip.nativeVoltage > :not(#nativeStatus, .spacer, #shift),
 #nativeStatus[hidden],
 #resistorStatus[hidden] {
   display: none;
 }
+#we1Status,
 #nativeStatus,
 #resistorStatus {
   display: flex;
@@ -74,6 +77,7 @@ body:not(.planView) #benchStart,
   gap: clamp(14px, 2vw, 36px);
   font-variant-numeric: tabular-nums;
 }
+#we1Status b,
 #nativeStatus b,
 #resistorStatus b {
   color: var(--key);

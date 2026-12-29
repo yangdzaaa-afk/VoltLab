@@ -341,7 +341,7 @@ function presentRecord(all, ids, o) {
   formSet($('options'), o)
   formSet($('styleForm'), o.paper || {})
   if (!o.currentSign && +o.r) $('options').elements.currentSign.value = 'anodic'
-  if (all[ids[0]]?.[5] !== 'internal') {
+  if (!['internal', 'we1'].includes(all[ids[0]]?.[5])) {
     if (o.ref) for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = o.ref[k] ?? ''
     $('area').value = o.area ?? ''
   }

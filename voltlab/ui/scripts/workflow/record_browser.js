@@ -7,7 +7,8 @@ const recordBrowser = (() => {
   const empty = () => ({ query: '', method: '', status: '', source: '', offset: 0 })
   let folder = null, current = 'home', pending = false
   const filters = { home: empty(), directory: empty() }
-  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : stampText(item.file)
+  let lastImport = null
+  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : item.we1 ? '' : stampText(item.file)
   const warning = item => item.source !== 'instrument' ? ''
     : item.closed === false ? '端口关闭未确认' : item.exitSent === false ? '退出未确认' : ''
 
@@ -54,6 +55,79 @@ const recordBrowser = (() => {
       pending = false
       if (original) original.removeAttribute('aria-busy')
     }
+  }
+
+  function importButton() {
+    const button = btn('导入 WE1 记录…', async () => {
+      if (pending) return
+      const pane = $('recordPane')
+      pending = true
+      pane.setAttribute('aria-busy', 'true')
+      button.disabled = true
+      try {
+        const report = await api('importWe1Records')
+        if (!report) return
+        lastImport = report
+        if (pane.isConnected && $('box').open) showImport()
+      } finally {
+        button.disabled = false
+        pane.removeAttribute('aria-busy')
+        pending = false
+      }
+    })
+    button.id = 'importWe1'
+    button.title = '选择一份或多份 JSON、JSONL、NDJSON，按原码复算后保存到本机历史'
+    return button
+  }
+
+  function showImport() {
+    const pane = el('div', '')
+    pane.id = 'recordPane'
+    const counts = { imported: 0, existing: 0, review: 0 }
+    const names = { imported: '新导入', existing: '已有', review: '需核对' }
+    const totals = el('div', '')
+    totals.className = 'recordTotals'
+    const rows = el('div', '')
+    rows.className = 'historyList we1List'
+    for (const row of lastImport) {
+      counts[row.status]++
+      const node = el('div', '')
+      node.dataset.result = row.status
+      const detail = el('div', '')
+      const file = row.file + (row.line ? ' · 第 ' + row.line + ' 行' : '')
+      const direction = row.reverse ? '反向' : '正向'
+      const method = row.method ? row.method + ' · ' + direction + (row.segments ? ' · ' + row.segments + ' 段' : '') : ''
+      const points = row.monitor_points ? '溶出 ' + row.points + ' 点，沉积 ' + row.monitor_points + ' 点' : row.points + ' 点'
+      const summary = row.record ? [method, points, row.legacy ? '旧版记录' : ''] : [method, row.reason, row.device_error]
+      detail.append(el('strong', file), el('small', summary.filter(Boolean).join('　')))
+      node.append(el('span', names[row.status]), detail)
+      if (row.record) node.append(btn('打开分析', () => restoreRecord(historyRef(row.record), row.record)))
+      rows.append(node)
+    }
+    const count = el('span', Object.keys(counts).map(key => names[key] + ' ' + counts[key]).join('　'))
+    count.id = 'we1Totals'
+    totals.append(count)
+    if (counts.review) {
+      const check = el('input', '')
+      check.type = 'checkbox'
+      check.id = 'we1Review'
+      check.onchange = () => {
+        for (const entry of rows.children) entry.hidden = check.checked && entry.dataset.result !== 'review'
+        rows.scrollTop = 0
+      }
+      const only = el('label', '')
+      only.append(check, el('span', '只看需核对'))
+      totals.append(only)
+    }
+    const foot = el('div', '')
+    foot.className = 'recordLinks'
+    const back = btn('返回本机历史', () => { filters.home = empty(); return open('home') })
+    back.id = 'we1Home'
+    const save = btn('导出核查报告…', async () => text('feedback', await api('exportWe1ImportReport')))
+    save.id = 'we1Report'
+    foot.append(back, importButton(), save)
+    pane.append(totals, rows, el('small', '核查通过的记录已存入本机历史。需核对的记录保留原文件，未写入历史。'), foot)
+    dialog('WE1 外接模拟电解池 · 导入结果', [pane])
   }
 
   function render(list) {
@@ -149,7 +223,7 @@ const recordBrowser = (() => {
         openRecord.title = title
         const device = item.source === 'instrument' && item.technique
         const method = [item.technique, methodNames[item.technique]].filter(Boolean).join('　')
-        const titleParts = device ? [item.sample, method] : [item.sample, item.plan, item.first]
+        const titleParts = device && item.we1 ? [item.first, item.we1] : device ? [item.sample, method] : [item.sample, item.plan, item.first]
         const name = [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
@@ -157,7 +231,7 @@ const recordBrowser = (() => {
         if (note || status === '异常中断' || status === '未完成') badge.className = 'recordWarning'
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
-        const origin = item.internal ? '内置电阻' : ['OCPT', 'ECN'].includes(item.technique) && device ? '空载检查' : sources[item.source] || '记录'
+        const origin = item.we1 ? '外接 WE1 模拟电解池' : item.internal ? '内置电阻' : ['OCPT', 'ECN'].includes(item.technique) && device ? '空载检查' : sources[item.source] || '记录'
         const parts = [stamp(item), device ? '' : item.technique, origin, item.conditions,
           pointCount(item), item.count > 1 ? item.count + ' 路' : '',
           item.mode && item.mode !== 'raw' ? modeName(item.mode) : '', item.subfolder]
@@ -205,7 +279,13 @@ const recordBrowser = (() => {
     update()
     const foot = el('div', '')
     foot.className = 'recordLinks'
-    foot.append(btn('按实验序列查看', batches.history), btn('打开单份 VLT…', () => restoreRecord()))
+    foot.append(btn('按实验序列查看', batches.history))
+    if (lastImport) {
+      const report = btn('上次导入结果', showImport)
+      report.id = 'lastWe1'
+      foot.append(report)
+    }
+    foot.append(importButton(), btn('打开单份 VLT…', () => restoreRecord()))
     pane.append(locations, toolbar, label, rows, note, foot)
     dialog('历史记录', [pane])
     search.focus({ preventScroll: true })

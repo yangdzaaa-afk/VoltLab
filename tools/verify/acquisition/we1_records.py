@@ -2,12 +2,10 @@
 
 import argparse
 import csv
-import hashlib
 import json
 from pathlib import Path
 
-from voltlab.acquisition.we1_record import verify
-from voltlab.workflow.we1_import import convert_bytes
+from voltlab.workflow.we1_import import audit, convert_bytes, inputs
 
 
 def preview(path):
@@ -26,25 +24,6 @@ def preview(path):
         return len(api._items)
     finally:
         api._shutdown()
-
-
-def inputs(paths):
-    for source in paths:
-        try:
-            if source.stat().st_size > 2 * 1024 * 1024:
-                raise ValueError("WE1 输入超过读取上限")
-            data = source.read_bytes()
-        except (OSError, ValueError) as exc:
-            yield source.name, b"", str(exc)
-            continue
-        if source.suffix.lower() in (".jsonl", ".ndjson"):
-            lines = data.splitlines()
-            if not lines:
-                yield source.name, b"", "整组日志为空"
-            for index, line in enumerate(lines, 1):
-                yield source.stem + f"-{index:02}.json", line, ""
-        else:
-            yield source.name, data, ""
 
 
 def main(argv=None):
@@ -72,14 +51,8 @@ def main(argv=None):
         try:
             if issue:
                 raise ValueError(issue)
-            row["sha256"] = hashlib.sha256(raw).hexdigest()
-            v = verify(json.loads(raw.decode("utf-8-sig")))
-            row.update(
-                status="verified",
-                revision=v.trace.get("driver_revision"),
-                segments=v.plan.segments if v.plan.method == "CP" else None,
-                **v.summary(),
-            )
+            v = audit(raw, row)
+            row["status"] = "verified"
             if args.audit_only:
                 report.append(row)
                 continue
@@ -168,13 +141,6 @@ def main(argv=None):
                     row["preview_channels"] = preview(target.with_suffix(".vlt"))
         except (OSError, ValueError) as exc:
             row.update(status="review", reason=str(exc))
-            if "sha256" in row:
-                try:
-                    parsed = json.loads(raw.decode("utf-8-sig"))
-                    if isinstance(parsed, dict) and parsed.get("error"):
-                        row.update(device_error=parsed["error"])
-                except (ValueError, RecursionError):
-                    pass
         report.append(row)
     if args.require_pairs:
         from voltlab.acquisition.we1_check import suite_cases

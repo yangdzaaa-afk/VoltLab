@@ -40,6 +40,7 @@ def exercise(host, api, inbox):
     from tools.verify.desktop.step_table import check_stages, check_steps
     from tools.verify.desktop.timed_trial import check_timed
     from tools.verify.desktop.trial_batch import check_trial_batch
+    from tools.verify.desktop.we1_history import check_we1_history
 
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
@@ -165,7 +166,8 @@ def exercise(host, api, inbox):
     check_pulses(evaluate, until, click, loaded)
     check_impedance(evaluate, until, click, loaded)
     check_trial_batch(evaluate, until, click, loaded)
-    return "记录目录浏览和筛选，多方法连续试读、暂停、恢复与归档，CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_we1_history(inbox, api, evaluate, until, click, loaded)
+    return "WE1 七方法正反向导入、重复核对、报告和 PSA 独立通道回放，记录目录浏览和筛选，多方法连续试读、暂停、恢复与归档，CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_record_browser(inbox, evaluate, until, click):
