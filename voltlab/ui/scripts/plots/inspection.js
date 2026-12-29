@@ -372,10 +372,14 @@ function display([img, notes, names, last, labels, geometry]) {
     last.forEach((point, i) => $('readout').append(el('span', i ? '净电量' : '原电量'), el('b', fmt(point[1]) + ' ' + unit)))
     return
   }
-  $('readout').append(el('span', '首条曲线末点'))
+  $('readout').append(el('span', last.length > 1 ? '首条曲线末点' : '末点'))
   last[0].forEach((v, i) => {
     const unit = labels[i].match(/\(([^()]*)\)$/)?.[1] || labels[i].split(' / ')[1] || ''
-    $('readout').append(el('b', fmt(v) + ' ' + unit))
+    const potential = i === 0 && ['E', 'ZE', 'Q'].includes(activeKind) && /^V\b/.test(unit)
+    const value = potential ? Number(v.toFixed(6)) : fmt(v)
+    const label = el('b', value + ' ' + unit)
+    if (potential) label.title = v + ' ' + unit
+    $('readout').append(label)
   })
 }
 function formSet(form, data) {

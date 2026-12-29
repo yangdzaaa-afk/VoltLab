@@ -34,6 +34,7 @@ def exercise(host, api, inbox):
     from tools.verify.desktop.fourier import check_fourier
     from tools.verify.desktop.phase_trial import check_phases
     from tools.verify.desktop.projects import check_project
+    from tools.verify.desktop.scan_trial import check_scans
     from tools.verify.desktop.step_table import check_stages, check_steps
     from tools.verify.desktop.timed_trial import check_timed
 
@@ -69,7 +70,7 @@ def exercise(host, api, inbox):
     evaluate("$('box').close(); true")
     click("#trySignal")
     until(
-        "$('inputSource')?.value==='method/CV' && !$('inputBegin').disabled && "
+        "$('inputSource')?.value==='sweeps' && !$('inputBegin').disabled && "
         "$('inputSource').querySelectorAll('optgroup option').length===31",
         "当前方法试读与分组列表",
     )
@@ -156,7 +157,8 @@ def exercise(host, api, inbox):
     check_stages(evaluate, until, click, loaded)
     check_phases(evaluate, until, click, loaded)
     check_timed(evaluate, until, click, loaded)
-    return "BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_scans(evaluate, until, click, loaded)
+    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -666,8 +668,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 14:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/14")
+        if not outcome or len(saved) != 17:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/17")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = [sessions.load(p)[0] for p in saved]
@@ -689,7 +691,15 @@ def main():
         for method, counts in (("CP", [30, 30]), ("PSA", [20, 100])):
             groups = [items for items in histories if items and items[0][0].technique == method]
             assert len(groups) == 1 and [len(d[1]) for _, d in groups[0]] == counts
-        for method, counts in (("BE", [51, 100]), ("i-t", [200]), ("OCPT", [100]), ("ECN", [50, 50])):
+        for method, counts in (
+            ("CV", [700]),
+            ("SCV", [132]),
+            ("SWV", [166] * 3),
+            ("BE", [51, 100]),
+            ("i-t", [200]),
+            ("OCPT", [100]),
+            ("ECN", [50, 50]),
+        ):
             groups = [
                 items
                 for items in histories

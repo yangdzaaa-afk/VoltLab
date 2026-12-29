@@ -259,3 +259,19 @@ def resolve_timed(row):
     return dict(
         **settings, sensitivity=form.num("sens"), signal=form.d["signal"], gain=int(form.d["gain"])
     )
+
+
+def resolve_trial(row, methods):
+    """Return validated reference-scale fields shared by local acquisition trials."""
+    from .methods import OPTIONS
+
+    if not isinstance(row, dict) or row.get("tech") not in methods:
+        raise ValueError("请选择与试读类型相符的实验方法")
+    plan = program(row, summary=True)
+    raw = rebase(row, "raw")
+    fields = {
+        key: raw[key] if key in OPTIONS else float(raw[key])
+        for key in METHODS[row["tech"]][1]
+        if str(raw.get(key, "")).strip()
+    }
+    return fields, plan["samples"]

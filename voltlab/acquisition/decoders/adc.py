@@ -290,6 +290,17 @@ class Receiver:
         return self.state
 
 
+def sweep_grid(step, mode):
+    step = single(step)
+    delta = int(step / 0.0001 + 0.5) * 0.0001
+    if delta <= 0:
+        raise ValueError("电位间隔小于该分支的可辨范围")
+    first = 0.0
+    if step > 0.001001:
+        first = delta if mode in (0, 1, 62) else int(step * 1000 / 2) / 1000
+    return first, delta
+
+
 def sweep(spec, start, low, high, up):
     """Raw sweep-coordinate column, from resolved acquisition fields, before any RHE or iR."""
     if spec.method not in ("CV", "LSV") or type(up) is not bool:
@@ -299,12 +310,8 @@ def sweep(spec, start, low, high, up):
     pos, lo, hi, step = map(single, (start, low, high, spec.step))
     if not lo <= pos <= hi or not lo < hi or not step <= hi - lo + 1.0e-6:
         raise ValueError("扫描起点、上下限和步长不匹配")
-    delta = int(step / 0.0001 + 0.5) * 0.0001
-    if delta <= 0:
-        raise ValueError("电位间隔小于该分支的可辨范围")
-    if step > 0.001001:
-        first = delta if spec.mode in (0, 1, 62) else int(step * 1000 / 2) / 1000
-        pos += first if up else -first
+    first, delta = sweep_grid(step, spec.mode)
+    pos += first if up else -first
     tol = single(1.0e-6)
     for _ in range(spec.length):
         yield single(pos)

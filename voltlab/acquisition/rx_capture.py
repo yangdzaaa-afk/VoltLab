@@ -16,9 +16,10 @@ __all__ = ("Capture", "bundle", "demo", "header", "impedance_demo", "pack", "pul
 class Capture:
     """One descriptor, one coordinate generator and one receiver across all input blocks."""
 
-    def __init__(self, stream, title, *, design=None):
+    def __init__(self, stream, title, *, design=None, note=""):
         self.title = title
         self.design = design
+        self.note = note
         self.spec, self.axis, self.origin = framing.descriptor(stream)
         if design is not None and self.origin != "synthetic":
             raise ValueError("试读方案仅用于合成输入")

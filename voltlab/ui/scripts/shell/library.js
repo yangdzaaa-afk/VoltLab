@@ -211,8 +211,8 @@ function channelLine([name, k, n, rate, technique, origin]) {
 function addTraceLine(item, i, selected) {
   const [name, , , , , origin] = item
   const part = origin === 'internal' && benchParts(name)
-  const phase = origin === 'phases' && item.at(-1)
-  const title = phase ? [phase.phase, phase.sample].filter(Boolean).join('　') : part?.title || name
+  const trial = ['phases', 'trial'].includes(origin) && item.at(-1)
+  const title = trial?.sample ? [trial.phase || trial.channel, trial.sample].filter(Boolean).join('　') : part?.title || name
   const k = item[1]
   const line = el('div', ''),
     c = el('input', '')
@@ -272,10 +272,14 @@ function setupLibrary() {
   bind('single', () => selectFiles(checked().slice(0, 1)))
   bind('same', () => {
     const first = files[checked()[0]]
-    const channel = (name) =>
-      first[5] === 'internal' ? benchParts(name)?.label ?? name : name.split(' · ').slice(1).join()
-    const ids = files.flatMap(([name, k, , , m], i) => {
-      const match = files[i][5] === first[5] && k === first[1] && m === first[4] && channel(name) === channel(first[0])
+    const channel = (item) => {
+      if (item[5] === 'internal') return benchParts(item[0])?.label ?? item[0]
+      if (item[5] === 'trial') return item.at(-1).channel
+      if (item[5] === 'phases') return item.at(-1).phase
+      return item[0].split(' · ').slice(1).join()
+    }
+    const ids = files.flatMap((item, i) => {
+      const match = item[5] === first[5] && item[1] === first[1] && item[4] === first[4] && channel(item) === channel(first)
       return match && !$('files').children[i].hidden ? [i] : []
     })
     if (!ids.length) throw Error('筛选结果中没有同类曲线')

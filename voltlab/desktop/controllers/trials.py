@@ -18,12 +18,18 @@ def _design(row):
     return design
 
 
-def _trial_source(row, raw, title):
+def _trial_source(row, raw, title, note=""):
     design = _design(row)
-    return Source(data=raw, title=design["name"] + " · " + title, design=design)
+    return Source(data=raw, title=design["name"] + " · " + title, design=design, note=note)
 
 
 def create(key, row):
+    if key == "sweeps":
+        from voltlab.acquisition import sweep_trial
+        from voltlab.experiments.station import resolve_trial
+
+        fields, n = resolve_trial(row, sweep_trial.METHODS)
+        return _trial_source(row, *sweep_trial.trial(row["tech"], fields, n))
     if key == "timed":
         from voltlab.experiments.station import resolve_timed
 
@@ -35,9 +41,7 @@ def create(key, row):
         from voltlab.acquisition.timed_trial import trial
 
         raw, title, note = trial(row["tech"], **options)
-        source = _trial_source(row, raw, title)
-        source.note = note
-        return source
+        return _trial_source(row, raw, title, note)
     if key == "phases":
         from voltlab.acquisition.phased.source import Source as PhaseSource
         from voltlab.experiments.station import resolve_phases

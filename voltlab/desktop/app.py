@@ -99,6 +99,11 @@ class Api:
                 if len(row) == 5:
                     row += ("trial",)
                 trial = {"trial": True}
+                if row[5] == "trial":
+                    trial.update(
+                        channel=name.metadata.get("通道", ""),
+                        sample=name.metadata["试读方案"].get("name"),
+                    )
                 if row[5:6] == ("phases",):
                     if name.technique == "BE":
                         trial["pre"] = name.metadata["电解阶段"] == "预电解"

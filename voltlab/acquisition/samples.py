@@ -186,6 +186,11 @@ class Samples:
         }
         if capture.design is not None:
             info["试读方案"] = capture.design
+            if capture.note:
+                from .sweep_trial import describe as describe_sweep
+
+                info["试读说明"] = capture.note
+                describe_sweep(spec, capture.design, source, self.count)
         if hasattr(rec, "drive"):
             source.update(rec.drive.columns(self.count))
             info.update(rec.metadata())
