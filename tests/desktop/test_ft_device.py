@@ -7,10 +7,12 @@ import numpy as np
 import pytest
 from openpyxl import load_workbook
 
+from tests.acquisition.test_ft_boundary import ending
 from tests.acquisition.test_ft_resistor import settings
 from tests.acquisition.test_sensitivity import record
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import ft_resistor as ft
+from voltlab.data import ft_alignment
 from voltlab.desktop.app import Api
 from voltlab.desktop.controllers import capture
 from voltlab.reporting.workbook import book
@@ -34,7 +36,7 @@ def bench(tmp_path, monkeypatch):
         api._shutdown()
 
 
-@pytest.mark.parametrize("end", ["stop", "loss", "full", "missing"])
+@pytest.mark.parametrize("end", ["stop", "loss", "full", "missing", "turn"])
 def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     api, go = bench
     pause = Event()
@@ -42,8 +44,12 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     data = record()
     adc = data["rows"][0]
     plan = ft.calibrated(ft.resolve(cfg), 1.0, data["words"])
-    count = plan.count if end == "full" else 413
+    count = plan.count if end in ("full", "turn") else 413
     raw = np.round(32768 + 164 * np.sin(np.arange(count) * 2 * np.pi / 128)).astype("<u2")
+    if end == "turn":
+        tail = ending(int(raw[-1]))
+        raw = np.insert(raw, 4096, raw[4095])[:-1]
+        tail["ft_turn"] = dummy.ft_boundary.inspect(plan, plan.channel(adc), "22.02", tail, raw.tolist())
     mid = 32768 * 50000
     check = dummy.resistor.assess(
         data["words"], [mid] * 7, [round(mid * 0.19), round(mid * 0.99)], mid, adc
@@ -74,6 +80,7 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
             closed=True,
             exit_sequence="sent",
             wave=dict(selected=100, verified=100, previous=0, replies=[0, 0]),
+            stop=tail if end == "turn" else None,
         )
 
     monkeypatch.setattr(dummy, "acquire", driver)
@@ -89,7 +96,7 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     )
     assert not api.call("instrumentStart", dict(req, ftView="old1"))["ok"]
     assert not api.call("instrumentStart", dict(req, ftView="spectrum", ftMethod="joint"))["ok"]
-    if end == "full":
+    if end in ("full", "turn"):
         req["ftMethod"] = "joint"
     start = call(api, "instrumentStart", req)
     assert start["files"][0][5] == "internal" and start["files"][0][6]["bands"] == 6
@@ -111,7 +118,7 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     assert not run.thread.is_alive()
     final = call(api, "end")
     assert final["points"] == count and final["library"]["ids"] == [0]
-    assert final["state"] == ("complete" if end == "full" else "stopped")
+    assert final["state"] == ("complete" if end in ("full", "turn") else "stopped")
     assert ("模拟通信中断" in final["capture"]["issue"]) == (end == "loss")
     if end == "stop":
         assert final["capture"]["stopAt"] == 390 and final["capture"]["afterStop"] == 23
@@ -136,10 +143,16 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     assert result[1].harmonics["potentialUnit"] == "mV"
     assert result[1].harmonics["remaining"] == count % 128
     assert result[1][0][1][0] == pytest.approx(1000 * np.mean(x[:128]))
-    if end == "full":
+    if end in ("full", "turn"):
         assert opts["ftMethod"] == "joint" and result.bench["fitted"]
         assert result.bench["fundamental"] == pytest.approx(result[1][0][2][-1])
         assert sessions.load(run.path, mark, cut=True)[1]["ftMethod"] == "joint"
+    if end == "turn":
+        assert final["library"]["files"][0][6]["turn"]
+        assert not result.bench["aligned"]
+        assert not ft_alignment.review(bookmark)
+        assert "停止通信" not in bookmark[0].metadata
+        verify_alignment(items, opts)
     spectrum = prepare(items, dict(opts, ftView="spectrum", ftMethod="fft"))
     assert spectrum[0][0] == "Frequency (Hz)"
     if end == "stop":
@@ -208,3 +221,42 @@ def test_fast_runs_flush_segment_boundaries_and_partial_batches(bench, monkeypat
     assert len(seen) < stop and max(np.diff([0] + seen)) <= run.batch_size
     name = sessions.load(run.path)[0][0][0]
     assert np.array_equal(name.source["原码字节 1–4 / LE"], (32768 + np.arange(stop)) * spec.divider)
+
+
+def verify_alignment(items, opts):
+    name, (_, x, y, _) = items[0]
+    original = y.copy()
+    aligned = dict(opts, ftAlignment="aligned")
+    values, t = ft_alignment.signal(items[0], aligned)
+    assert t.report["repeat_at"] == 4097 and y[4095] == y[4096]
+    assert np.array_equal(values[:4096], y[:4096])
+    assert np.array_equal(values[4096:-1], y[4097:])
+    assert values[-1] == t.current == y[127]
+    preview = prepare(items, aligned)
+    assert preview.bench["aligned"] and "换向" in preview[2][0]
+    assert np.ptp(preview[1][0][2]) < 1e-10
+    assert np.array_equal(y, original)
+    wb = load_workbook(BytesIO(book(preview, items, aligned)), read_only=True)
+    try:
+        sheet = wb["FTACV 换向核对"]
+        rows = list(sheet.iter_rows(min_row=4100, values_only=True))
+        assert rows[0][:2] == (4096, 4096) and rows[1][:2] == (4097, 4098)
+        assert rows[-1][:2] == (8192, "结束标记前")
+        assert rows[-1][4] == pytest.approx(t.current) and rows[-1][5] == t.report["tail"]
+        assert "换向对齐" in wb["FTACV 周期分量"]["D2"].value
+        assert "换向对齐" in wb["FTACV 联合拟合"]["I1"].value
+    finally:
+        wb.close()
+    with pytest.raises(ValueError, match="原始顺序"):
+        prepare(items, dict(aligned, ftView="old1", ftMethod="fft"))
+    damaged = y.copy()
+    damaged[10] += 1e-9
+    assert not ft_alignment.review((name, ("E", x, damaged, None)))
+    with pytest.raises(ValueError, match="无法核对"):
+        prepare([(name, ("E", x, damaged, None))], aligned)
+    saved = name.metadata["停止通信"].pop("ft_turn")
+    assert not ft_alignment.review(items[0])
+    name.metadata.update(接收状态="异常中断", 恢复提示="内置电阻读数后有额外字节，请核对")
+    assert ft_alignment.review(items[0]).report == saved
+    name.metadata["恢复提示"] = "串口异常"
+    assert not ft_alignment.review(items[0])

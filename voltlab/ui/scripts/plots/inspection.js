@@ -215,10 +215,12 @@ function showResistorStats(s) {
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
   } else if (s.ft) {
-    text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期')
+    const order = s.turn ? (s.aligned ? ' · 已对齐' : ' · 原序') : ''
+    text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期' + order)
     value.textContent = s.fundamental == null ? '等待首个完整周期' :
       (s.fitted ? '拟合基波 ' : '基波 ') + s.fundamental.toFixed(3) + ' µA　直流 ' + s.dc.toFixed(3) + ' µA'
-    value.title = '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。' +
+    value.title = (s.turn ? '两段基波相位差折合 ' + (s.aligned ? s.turn.aligned_lag : s.turn.native_lag).toFixed(3) + ' 个采样点。' : '') +
+      '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。' +
       (s.fitted ? '漂移 ' + +s.drift.toPrecision(4) + ' µA/周期，残差 RMS ' + +s.residual.toPrecision(4) + ' nA。' : '')
   } else if (s.ssf) {
     const section = s.sweep ? '扫描' : '阶跃'

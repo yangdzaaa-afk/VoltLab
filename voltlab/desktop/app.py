@@ -86,7 +86,7 @@ class Api:
         for name, d in self._items if items is None else items:
             row = (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
             internal = (getattr(name, "metadata", None) or {}).get("内置电阻") is True
-            details = fourier.available((name, d))
+            details = fourier.available((name, d), check_turn=True)
             if details:
                 row += ("internal" if internal else "FTACV", details)
             elif internal:

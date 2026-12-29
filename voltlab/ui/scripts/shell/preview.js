@@ -56,6 +56,7 @@ function payload() {
   if (ids.length !== 1 || !['STEP','CA','CC','SSF'].includes(files[ids[0]]?.[4]) ||
       !['raw','chargeTime','ssfSweep','ssfHold'].includes(o.mode)) delete o.stageTail
   if (o.mode !== 'fourier') delete o.ftView
+  if (!o.ftView || +o.limit < 100 || o.ftAlignment !== 'aligned') delete o.ftAlignment
   if (!o.ftView || !/^(all|h[1-6])$/.test(o.ftView)) delete o.ftMethod
   if (o.mode === 'report') o.quant = quant.get()
   if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()

@@ -8,6 +8,7 @@ import numpy as np
 
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import resistor
+from voltlab.data.ft_alignment import review
 from voltlab.workflow import sessions
 
 from . import fourier
@@ -74,6 +75,33 @@ def check(exe, path):
     assert np.array_equal(host.series(ax, n), native_x)
     assert np.array_equal(host.series(ay, n), y)
     assert np.array_equal(list(islice(dummy.coordinates(p, spec), n)), x)
+    if p.method == "FTACV":
+        turn = review(items[0])
+        if "ft_turn" in (md.get("停止通信") or {}):
+            assert turn and state == "complete"
+        if turn:
+            original = data
+            tail = bytes.fromhex(md["停止通信"]["tail_hex"])[:2]
+            # This second replay verifies voltage conversion for the derived
+            # order, not a claim that the native software reorders a trace.
+            assert data[8190:8192] == data[8192:8194]
+            aligned = data[:8192] + data[8194:] + tail
+            assert (
+                host.compare(
+                    real.native,
+                    aligned,
+                    selector=1,
+                    cached=False,
+                    check_external=False,
+                    zero=zero,
+                    gain=gain,
+                )
+                == n
+            )
+            assert np.array_equal(host.series(ax, n), x)
+            assert np.array_equal(host.series(ay, n), turn.aligned(y))
+            assert data == original and data == b"".join(frames(p, s, n))
+            print("分析副本 · " + turn.caption)
     marks = 0
     for m in sessions.timeline(path):
         if m["note"]:

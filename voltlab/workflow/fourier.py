@@ -4,6 +4,7 @@ import numpy as np
 
 from voltlab.analysis import fourier
 from voltlab.analysis.core import number
+from voltlab.data import ft_alignment
 from voltlab.data.bench import internal
 from voltlab.data.fourier import REOPENED, Sampling, orders
 from voltlab.data.units import scale_current
@@ -18,7 +19,7 @@ class FourierRows(list):
         self.linear_frequency = view == "spectrum"
 
 
-def available(item):
+def available(item, *, check_turn=False):
     name, (kind, *_) = item
     if kind != "E" or getattr(name, "technique", None) != "FTACV":
         return None
@@ -33,14 +34,20 @@ def available(item):
         points=grid.points,
         hz=grid.frequency,
         old=REOPENED in source,
+        **({"turn": True} if check_turn and ft_alignment.review(item) else {}),
     )
 
 
-def update_bench(info, item, *, fitted=False):
+def update_bench(info, item, *, fitted=False, aligned=False):
     """Only the latest complete cycle. A partial one stays in raw storage."""
     label, (_, x, y, _) = item
     if not available(item) or label.metadata.get("溢出点数"):
         return
+    turn = ft_alignment.review(item)
+    if turn:
+        info.update(turn=turn.report, aligned=aligned)
+        if aligned:
+            y = turn.aligned(y)
     grid = Sampling.from_metadata(label.metadata)
     cycles, tail = divmod(len(y), grid.points)
     info.update(ft=True, cycles=cycles, tail=tail, period=grid.points, frequency=grid.frequency)
@@ -151,6 +158,9 @@ def curves(items, options):
                 raise ValueError(f"频谱等待一个完整周期 · 需要 {grid.points} 点")
             raise ValueError(f"谐波曲线等待两个完整周期 · 需要 {grid.points * 2} 点")
         method = estimator(options.get("ftMethod", "fft"), choice, grid.points)
+        y, turn = ft_alignment.signal(item, options)
+        if turn:
+            notes.append(f"{name} · {turn.caption}")
         fit = fourier.joint(x, y, grid.points) if method == "joint" else None
         display = _series(name, x, y, grid, choice, fit)
         for title, a, b, detail in display:
@@ -175,6 +185,7 @@ def curves(items, options):
         )
     display_rows = FourierRows(rows, choice)
     display_rows.fitted = fit is not None
+    display_rows.aligned = options.get("ftAlignment") == "aligned"
     if len(items) == 1 and (choice == "all" or choice.startswith("h")):
         name, (_, x, _, _) = items[0]
         grid = Sampling.from_metadata(name.metadata)

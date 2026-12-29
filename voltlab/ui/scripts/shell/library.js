@@ -354,6 +354,10 @@ function syncFourier() {
   const picker = $('ftPicker')
   picker.replaceChildren()
   const legacy = active.startsWith('old')
+  const alignment = $('ftAlignment')
+  const canAlign = full && picked.every((r) => r[6].turn) && !legacy && active !== 'reopened'
+  $('ftAlignmentLine').hidden = alignment.disabled = !canAlign
+  if (!canAlign) alignment.value = 'record'
   const hz = picked[0][6].hz
   const sameHz = picked.every((r) => r[6].hz === hz)
   for (let k = 1; k <= bands; k++) {
@@ -375,6 +379,7 @@ function syncFourier() {
     active === 'reopened' ? '沿用原厂重开坐标，不改变原始电流' :
     active === 'spectrum' ? '直流至奈奎斯特频率' :
     active === 'rms' ? '每周期扣除直流均值' : '每周期一个电位点'
-  text('ftHint', (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue)
-  menu.oninput = estimator.oninput = syncFourier
+  const hint = canAlign ? (alignment.value === 'aligned' ? '。对齐仅用于完整记录，原始电流保持不变。' : '。换向有重复读数，可切换对齐方式。') : ''
+  text('ftHint', (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue + hint)
+  menu.oninput = estimator.oninput = alignment.oninput = syncFourier
 }

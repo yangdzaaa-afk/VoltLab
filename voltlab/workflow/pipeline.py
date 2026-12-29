@@ -80,7 +80,17 @@ def prepare(items, o, preview=False):
     if resistor:
         report.bench = bench.statistics(items)
         if len(items) == 1 and report.bench.get("method") == "FTACV":
-            fourier.update_bench(report.bench, items[0], fitted=getattr(result[1], "fitted", False))
+            fourier.update_bench(
+                report.bench,
+                items[0],
+                fitted=getattr(result[1], "fitted", False),
+                aligned=getattr(result[1], "aligned", False),
+            )
+            if report.bench.get("turn") and not report.bench.get("aligned"):
+                report.checks.append(
+                    "第 4,097 点与换向前一读数重复。当前保留原始顺序，可在傅里叶分析中切换到换向对齐。"
+                )
+                report[2].append(report.checks[-1])
     elif not o.get("recipe") and (
         o.get("mode", "raw") == "raw"
         or (o.get("mode") == "window" and getattr(result[1], "metrics", None))
