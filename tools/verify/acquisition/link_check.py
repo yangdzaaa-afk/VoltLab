@@ -68,6 +68,11 @@ def main(argv=None):
         "--stop-after", type=int, help="Exercise early stop after this many input readings."
     )
     group.add_argument(
+        "--offsets",
+        action="store_true",
+        help="Zero-offset diagnostic only. Detached leads. No gain test or calibration.",
+    )
+    group.add_argument(
         "--imp-check",
         action="store_true",
         help="Internal 0 mV IMP startup check and exit only. No frequency sweep. Disconnect external leads.",
@@ -91,6 +96,8 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
+    if args.offsets and (not args.isolated or args.baud != 115200):
+        parser.error("--offsets requires --isolated --baud 115200.")
     if args.imp_check and (not args.isolated or args.baud != 115200):
         parser.error("--imp-check requires --isolated --baud 115200.")
     if args.stream and (not (args.ocpt or args.internal) or args.stop_after is not None):
@@ -250,6 +257,10 @@ def main(argv=None):
                 cancel=lambda: len(points) == args.stop_after,
                 **extra,
             )
+        elif args.offsets:
+            from voltlab.acquisition.checks import offsets
+
+            offsets.check(args.port, confirmed=args.isolated, trace=trace)
         elif args.imp_check:
             trace["internal_check_only"] = True
             with dummy.isolated(args.port, confirmed=args.isolated, trace=trace) as link:
