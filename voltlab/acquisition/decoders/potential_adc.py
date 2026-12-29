@@ -7,7 +7,7 @@ the native accumulation prior to the system current-direction setting.
 
 from dataclasses import dataclass
 
-from voltlab.acquisition.decoders.adc import _check, _integer, range_base, single, word
+from voltlab.acquisition.decoders.adc import _check, _integer, offset_voltage, range_base, single, word
 from voltlab.acquisition.decoders.pulse_adc import Packet
 
 MODES = {
@@ -153,7 +153,7 @@ class Potential:
         div = self.divider if self.method == "ISTEP" else single(self.divider)
 
         def calibrate(count, span, zero, gain):
-            dv = single((count / div - 32768.0) * span / 32768.0 - single(zero))
+            dv = offset_voltage(count, div, span, single(zero))
             return single(dv / single(gain))
 
         body = raw[-max(2, self.mode) * len(self.channel) :]

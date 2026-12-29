@@ -1,0 +1,99 @@
+"""Chronopotentiometric current steps never select the bench output route."""
+
+from struct import pack, unpack
+
+import pytest
+
+from voltlab.acquisition import dummy
+from voltlab.acquisition.checks import galvanostatic as g
+
+COEFF = dict(zero=0.0, gain=1.0)
+
+
+def test_shared_and_switched_ranges():
+    rows = [(0.005, 150), (-0.5, 100), (0.0, 50)]
+    shared = g.istep(rows, 50, 2)
+    separate = g.istep(rows, 50, 2, shared=False)
+    rows[0] = (0.05, 200)
+    assert shared.count == separate.count == 12
+    header, length, *w = unpack("<154H", shared.request)
+    assert (header, length) == (88, 152)
+    assert w[48:51] == [3, 3, 3] and w[84:87] == [32718, 37768, 32768]
+    assert w[72:75] == [3, 2, 1] and w[96:99] == [1, 1, 1]
+    assert w[122] == 3 and w[124:127] == [601, 2, 77] and w[130] == 12 and w[139] == 2
+    assert [(s.code, s.output) for s in separate.steps] == [(5, 27768), (3, 37768), (9, 32768)]
+    assert [r for r, _ in shared.finish][:3] == [
+        bytes.fromhex(s) for s in ("01000000", "29000000", "01000000")
+    ]
+    assert not isinstance(shared, dummy.Internal)
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(method="ISTEP", rows=rows, cycles=2, sample_ms=50))
+
+
+def test_skipped_step_can_affect_range_and_threshold():
+    for v in (20.0, -20.0, 20.01, -20.01):
+        p = g.istep([(0.001, 10), (v, 0), (0.002, 10)], 10, 1)
+        assert p.steps[1].count == 0 and p.steps[0].code == p.steps[2].code == 2
+        assert int.from_bytes(p.setup[6][0][4:], "little") == int(abs(v) > 20.0)
+        assert [step.number for _, step in p.schedule()] == [1, 3]
+
+
+def test_polarity_and_zero():
+    p = g.istep([(0.1, 100), (-0.1, 100)], 50, 2, anodic=False)
+    assert [s.output for s in p.steps] == [42768, 22768]
+    assert g.istep([(0.0, 100)], 50, 2, shared=False).steps[0].output == 32768
+    with pytest.raises(ValueError, match="零除"):
+        g.istep([(0.0, 100)], 50, 2)
+    with pytest.raises(ValueError, match="输出字"):
+        g.istep([(324.9, 100)], 50, 1)
+    assert g.range_setting(0.1) == (1, pytest.approx(1.01))
+
+
+@pytest.mark.parametrize("where", [0, 1, 3, 7])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_limits_keep_diagnostic_separate(side, where):
+    p = g.istep([(0.005, 100), (-0.005, 100)], 50, 2, low=-1.25, high=1.25)
+
+    def raw(n):
+        return pack("<I", (32768 + n) * 24800)
+
+    normal = raw(4096 * side)
+    stop = raw(4097 * side)
+    r = p.decode(normal * where + stop, COEFF)
+    assert r.state == "limit" and len(r.points) == where and r.trigger.index == where + 1
+    assert r.trigger.stop == ("high" if side < 0 else "low")
+    assert (r.trigger.cycle, r.trigger.segment) == (where // 4 + 1, where % 4 // 2 + 1)
+    assert r.trigger.raw == int.from_bytes(stop, "little")
+    assert r.trigger.time == pytest.approx((where + 1) * 0.05)
+    assert p.decode(normal * where, COEFF).state == "partial"
+    assert p.decode(normal * 8, COEFF).state == "complete"
+    with pytest.raises(ValueError):
+        p.decode(stop + normal, COEFF)
+
+
+def test_corrupted_data():
+    p = g.istep([(0.005, 100)], 50, 1)
+    for data in (b"\x01", b"\x00" * 12, b"\xff" * 4):
+        with pytest.raises(ValueError):
+            p.decode(data, COEFF)
+
+
+@pytest.mark.parametrize(
+    "rows,ms,cycles",
+    [
+        ([], 50, 1),
+        ([(1, 0)], 50, 1),
+        ([(1, 100)] * 13, 50, 1),
+        ([(1, 90)], 50, 1),
+        ([(1, 500)], 1, 1),
+        ([(1, 1)], 10, 0),
+        ([(float("nan"), 50)], 50, 2),
+        ([(1, 100)], 50, True),
+        ([(500.0, 100)], 100, 1),
+        ([(1, 100000)], 10, 1),
+        ([(1, -1)], 50, 1),
+    ],
+)
+def test_reject_settings(rows, ms, cycles):
+    with pytest.raises(ValueError):
+        g.istep(rows, ms, cycles)
