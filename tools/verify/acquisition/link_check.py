@@ -89,6 +89,11 @@ def main(argv=None):
         help="Zero-offset diagnostic only. Detached leads. No gain test or calibration.",
     )
     group.add_argument(
+        "--sensitivity",
+        action="store_true",
+        help="Detached hardware self-test first pair only. Check offsets first. No retries.",
+    )
+    group.add_argument(
         "--imp-check",
         action="store_true",
         help="Internal 0 mV IMP startup check and exit only. No frequency sweep. Disconnect external leads.",
@@ -112,6 +117,8 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
+    if args.sensitivity and (not args.isolated or args.baud != 115200):
+        parser.error("--sensitivity requires --isolated --baud 115200.")
     if args.offsets and (not args.isolated or args.baud != 115200):
         parser.error("--offsets requires --isolated --baud 115200.")
     if args.imp_check and (not args.isolated or args.baud != 115200):
@@ -308,10 +315,11 @@ def main(argv=None):
                 cancel=lambda: len(points) == args.stop_after,
                 **extra,
             )
-        elif args.offsets:
+        elif args.offsets or args.sensitivity:
             from voltlab.acquisition.checks import offsets
 
-            offsets.check(args.port, confirmed=args.isolated, trace=trace)
+            extra = dict(low_pair=True) if args.sensitivity else {}
+            offsets.check(args.port, confirmed=args.isolated, trace=trace, **extra)
         elif args.imp_check:
             trace["internal_check_only"] = True
             with dummy.isolated(args.port, confirmed=args.isolated, trace=trace) as link:

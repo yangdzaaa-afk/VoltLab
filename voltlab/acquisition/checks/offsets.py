@@ -1,7 +1,8 @@
 """Zero-offset portion of the CHI660E hardware test, not a calibration.
 
-Only the 22.02 profile-0 path on a detached bench. No gain stimuli, cell-on
-command, scan, settable DAC values, write to calibration memory or retries.
+Only the 22.02 profile-0 path on a detached bench. The optional first
+sensitivity pair requires a separate explicit request. Never run a scan,
+user-settable DAC values, write to calibration memory or retries.
 """
 
 from ..chi660 import isolated
@@ -9,6 +10,7 @@ from ..decoders.adc import single
 from ..link660 import VERSION_QUERY, firmware_fields
 from ..ocpt_run import _packet
 from ..spot import reading
+from . import sensitivity
 
 RANGES = (1, 2, 3, 4, 5, 6)
 ZERO = 32768
@@ -87,7 +89,7 @@ def summarize(numbers, coeff):
     )
 
 
-def execute(link, coeff):
+def execute(link, coeff, *, low_pair=False):
     """Caller has already verified the firmware, profile and calibration."""
 
     def send(steps):
@@ -101,6 +103,10 @@ def execute(link, coeff):
         partial.append(entry)
         return entry
 
+    if type(low_pair) is not bool:
+        raise ValueError("灵敏度检查选项无效")
+    if low_pair:
+        sensitivity.plan(link.calibration, coeff)
     partial = link.trace["offset_prefix"] = []
     link.trace["exit_sequence"] = "pending"
     switched = False
@@ -127,21 +133,23 @@ def execute(link, coeff):
         switched = False
         measure(POTENTIAL, None)
         link.request(_packet(10, 0))
+        result = summarize([entry["raw"] for entry in partial], coeff)
+        if low_pair:
+            sensitivity.measure(link, result)
     finally:
         if link.aligned:
             if switched:
                 send(SWITCH_OUT)
             send(RESTORE)
             link.trace["exit_sequence"] = "sent"
-    result = summarize([entry["raw"] for entry in partial], coeff)
     link.trace.pop("offset_prefix")
     link.trace["offsets"] = result
     return result
 
 
-def check(port, *, confirmed, trace):
+def check(port, *, confirmed, trace, low_pair=False):
     with isolated(port, confirmed=confirmed, trace=trace) as link:
         if link.profile() != 0:
             raise ValueError("零偏检查仅核对过 CHI660E 配置 0")
         _, rows = link.read_calibration()
-        return execute(link, rows[0])
+        return execute(link, rows[0], low_pair=low_pair)
