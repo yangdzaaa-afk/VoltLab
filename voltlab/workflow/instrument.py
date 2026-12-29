@@ -68,6 +68,8 @@ class InstrumentStream(Stream):
         if self.check:
             interval, points = self.check.interval, self.check.count
         self.schedule = None
+        if isinstance(self.check, dummy.integrated.Program):
+            self.internal = self.check.settings()
         if isinstance(self.check, dummy.multistep.Program):
             # The caller's lists can change after validation. Only the frozen plan
             # may define hardware arguments, display metadata or segment labels.
@@ -231,6 +233,21 @@ class InstrumentStream(Stream):
                         "电压说明": "相位组电压为各分量平均电压的四分之一，与原厂求和前的数值相同。辅助读数单独保留。",
                     }
                 )
+            elif self.method == "IPAD":
+                p = self.check
+                self.info.update(
+                    {
+                        "起始电位 / mV": p.levels[0],
+                        "连接检查设定 / mV": p.mv,
+                        "电位序列 / mV": list(p.levels),
+                        "各段时长 / ms": list(p.durations),
+                        "周期 / ms": p.period_ms,
+                        "积分窗 / ms": p.window_ms,
+                        "积分计数": list(p.windows),
+                        "电压说明": "每轮保存两项过载检查读数和一项电流累积原码。平均电压做标定换算，最高和最低电压为转换器读数。",
+                        "电量说明": "整周期折算电量按原厂每轮平均电流乘以整轮时间累加。电流只在起始末尾 10 ms、正反扫描及保持起始 10 ms 积分，不能推算清洗电量。",
+                    }
+                )
             elif self.compound:
                 self.info.update(
                     {
@@ -302,7 +319,8 @@ class InstrumentStream(Stream):
             self.spec is not None
             or spec.method != self.method
             or spec.length != self.total
-            or spec.interval != single(self.interval)
+            or spec.interval
+            != (self.check.timing.interval if self.method == "IPAD" else single(self.interval))
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")

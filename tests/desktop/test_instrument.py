@@ -693,3 +693,65 @@ def test_zero_diagnostic_is_not_a_sample(bench, monkeypatch, tmp_path, fail):
     (file,) = (tmp_path / "诊断").glob("*.offsets.json")
     assert out.pop("path") == str(file)
     assert json.loads(file.read_text(encoding="utf8")) == out
+
+
+@pytest.mark.parametrize("count", [1, 3, 6])
+def test_ipad_recording(bench, monkeypatch, count):
+    from struct import pack
+
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.pipeline import prepare
+
+    api, _ = bench
+    req = dict(
+        method="IPAD", levels=[5, -10, 0, 5, 10, -10], durations_ms=[54, 150, 184, 137, 68, 99], cycles=6
+    )
+    p = dummy.resolve(req)
+    spec = p.channel(dict(zero=0.0, gain=1.0))
+    assert spec.interval != single(p.interval)
+    raw = [pack("<HHI", 32910 + i, 32710 - i, (32780 + i) * spec.divider + i) for i in range(count)]
+
+    def driver(port, *, confirmed, internal, interval, points, trace, received, ready, cancel):
+        assert confirmed and port == "COM8" and dummy.resolve(internal, interval, points) == p
+        trace.update(firmware=dict(version="22.02"), connection_check=dict(passed=True, potential_V=0.0))
+        ready(spec)
+        for i, packet in enumerate(raw):
+            received(packet, (i + 1) * p.interval)
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            series=dict(state="cancelled" if count < p.count else "complete"),
+        )
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    start = call(api, "instrumentStart", dict(PAYLOAD, interval=p.interval, points=p.count, internal=req))
+    req["levels"][0] = 0
+    run = api._session
+    run.thread.join(3)
+    result = call(api, "poll")
+    assert result["points"] == count and result["state"] == (
+        "complete" if count == p.count else "stopped"
+    )
+    if count == 1:
+        single_point = call(api, "restore", start["record"])
+        assert dict(single_point["single"])["电流 / A"] > 0
+        return
+    items, opts, state = sessions.load(run.path)
+    name, (kind, x, y, _) = items[0]
+    assert name.technique == "IPAD" and kind == "t" and name.metadata["内置电阻"]
+    assert name.metadata["检查设置"] == p.settings() and name.metadata["起始电位 / mV"] == 5
+    assert name.metadata["积分窗 / ms"] == 354 and name.metadata["周期 / ms"] == 692
+    assert "扫描范围 / mV" not in name.metadata
+    assert np.array_equal(x, list(dummy.coordinates(p, spec))[:count])
+    decode = dummy.Decoder(spec)
+    decoded = [decode(b, i) for i, b in enumerate(raw)]
+    np.testing.assert_array_equal(y, [r.value for r in decoded])
+    for field, j in [("积分平均电压 / V", 0), ("过载检测最高电压 / V", 1), ("过载检测最低电压 / V", 2)]:
+        np.testing.assert_array_equal(name.source[field], [r.components[j] for r in decoded])
+    np.testing.assert_array_equal(name.source["整周期折算电量 / C"], [r.charge for r in decoded])
+    for a, b in ((0, 2), (2, 4), (4, 8)):
+        np.testing.assert_array_equal(
+            name.source[f"原码字节 {a + 1}–{b} / LE"], [int.from_bytes(row[a:b], "little") for row in raw]
+        )
+    assert not any("RHE" in label for label in prepare(items, opts)[0])
+    assert call(api, "restore", start["record"])[2] == state

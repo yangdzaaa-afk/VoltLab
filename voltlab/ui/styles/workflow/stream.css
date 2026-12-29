@@ -216,13 +216,13 @@ header #ports.isReading em {
   min-width: 66px;
 }
 
-#box:has(#benchSteps) #benchPane {
-  gap: 9px;
+#box:has(:is(#benchSteps, #benchIpad)) #benchPane {
+  gap: 7px;
 }
-#box:has(#benchSteps) {
+#box:has(:is(#benchSteps, #benchIpad)) {
   width: min(810px, 96vw);
 }
-.benchSettings:has(#benchSteps) {
+.benchSettings:has(:is(#benchSteps, #benchIpad)) {
   grid-template-columns: minmax(265px, 0.88fr) minmax(356px, 1fr);
   gap: 24px;
 }
@@ -234,7 +234,7 @@ header #ports.isReading em {
 .programForm p {
   font-size: 13px;
 }
-#benchSteps {
+:is(#benchSteps, #benchIpad) {
   min-width: 0;
   padding-left: 18px;
   border-left: 1px solid var(--line);
@@ -316,11 +316,11 @@ header #ports.isReading em {
   fill: var(--dim);
 }
 @media (max-width: 760px) {
-  .benchSettings:has(#benchSteps) {
+  .benchSettings:has(:is(#benchSteps, #benchIpad)) {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
-  #benchSteps {
+  :is(#benchSteps, #benchIpad) {
     border-left: 0;
     padding-left: 0;
   }
@@ -398,4 +398,31 @@ header #ports.isReading em {
   #benchPane:has(#benchZeroReport:not(:empty)) .benchVerify {
     font-size: 12.5px;
   }
+}
+
+#benchIpad .programRow {
+  grid-template-columns: 50px minmax(70px, 1fr) minmax(76px, 1fr) 76px;
+  gap: 8px;
+}
+#benchIpad .programRow strong {
+  font-weight: 500;
+}
+#benchIpad .programRow:nth-child(n+2):nth-child(-n+5) > span:last-child {
+  color: var(--key);
+  background: #daefea;
+  padding: 4px 0;
+  border-radius: 3px;
+}
+.integrationWindow {
+  color: var(--key);
+  text-align: center;
+  font-size: 13px;
+}
+.integrationWindow:not(:empty)::before {
+  content: '';
+  display: inline-block;
+  width: 15px;
+  height: 10px;
+  background: #daefea;
+  margin-right: 7px;
 }

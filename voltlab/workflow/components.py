@@ -36,6 +36,13 @@ class Components:
             + [f"原码字节 {a + 1}–{b} / LE" for a, b in self.parts]
             + [f"换算电压 {j + 1} / V" for j in range(len(self.parts))]
         )
+        if self.method == "IPAD":
+            self.names[-3:] = [
+                "积分平均电压 / V",
+                "过载检测最高电压 / V",
+                "过载检测最低电压 / V",
+                "整周期折算电量 / C",
+            ]
         if self.method in ("ACV", "SHACV"):
             self.names[-6:] = [f"相位组 {i + 1} 电压 / V" for i in range(4)] + [
                 "辅助电压 1 / V",
@@ -57,6 +64,7 @@ class Components:
             int(bool(point.overflow)),
             *(int.from_bytes(raw[a:b], "little") for a, b in self.parts),
             *point.components,
+            *((point.charge,) if self.method == "IPAD" else ()),
         )
 
     def items(self, title, count, meta):

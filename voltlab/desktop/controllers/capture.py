@@ -107,6 +107,13 @@ def bench_info(api, cmd, p):
             rates=dummy.RATES,
             sweeps=dummy.SWEEPS,
             steps=dummy.STEP_MV,
+            ipad=dict(
+                minMs=dummy.integrated.MINIMUM_MS,
+                maxMv=dummy.integrated.MAX_MV,
+                maxCycles=dummy.integrated.MAX_CYCLES,
+                maxScanMs=dummy.integrated.MAX_SCAN_MS,
+                maxMs=dummy.integrated.MAX_MS,
+            ),
             stepProgram=dict(
                 intervals=dummy.multistep.INTERVALS_MS,
                 maxSteps=dummy.multistep.MAX_STEPS,

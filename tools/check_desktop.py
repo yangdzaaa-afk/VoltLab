@@ -345,6 +345,22 @@ def check_resistor(evaluate, until, click, loaded):
     until("$('benchStepMs3')?.value==='500' && $('benchPlan').textContent.includes('140 点')", "添加阶跃")
     click("#benchSteps .programRow:last-child button:last-child")
     until("!$('benchStepMs3') && $('benchPlan').textContent.includes('120 点')", "删除阶跃")
+    evaluate("$('benchMethod').value='IPAD'; $('benchMethod').onchange(); true")
+    until(
+        "$('benchIpadMv5')?.value==='-10' && $('benchPlan').textContent.includes('10 点')"
+        " && document.querySelector('.integrationWindow').textContent.includes('320 ms')"
+        " && document.querySelector('.programPreview path').getAttribute('d').split(' L').length===3",
+        "IPAD 六段和两个扫描斜率",
+    )
+    click("#benchIsolated")
+    evaluate("$('benchIpadMs1').value='831';$('benchIpadMs1').oninput();true")
+    until(
+        "$('benchPlan').textContent.includes('980 ms') && $('benchBegin').disabled"
+        " && !$('benchIsolated').checked && !document.querySelector('.programPreview svg')",
+        "积分窗上限",
+    )
+    evaluate("$('benchIpadMs1').value='151';$('benchIpadMs1').oninput();true")
+    until("document.querySelector('.integrationWindow').textContent.includes('321 ms')", "积分窗复原")
     click("#benchIsolated")
     evaluate("""
         $('benchMethod').value='SCV'

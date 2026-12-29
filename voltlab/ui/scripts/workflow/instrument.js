@@ -17,6 +17,7 @@ async function instrumentDialog() {
     CA: '计时电流 · 阶跃',
     CC: '计时电量',
     STEP: '多电位阶跃',
+    IPAD: '积分脉冲安培检测',
     CV: '循环伏安',
     LSV: '线性扫描伏安',
     SCV: '阶梯伏安',
@@ -107,6 +108,7 @@ async function instrumentDialog() {
   cycles.value = '10'
   phase.value = '100'
   const program = stepProgramEditor(info.internal.stepProgram, reset)
+  const ipad = integratedProgramEditor(info.internal.ipad, reset)
   const settings = el('div', '')
   settings.className = 'benchSettings'
   const summary = identify(el('output', ''), 'Plan')
@@ -138,6 +140,7 @@ async function instrumentDialog() {
   const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (method === 'IPAD') return ipad.plan()
     if (method === 'STEP') {
       const { problem, ...data } = program.plan()
       return { ...data, plotMode: timePlot.value, ...(problem ? { problem } : {}) }
@@ -219,7 +222,7 @@ async function instrumentDialog() {
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
     const impedance = choose.value === 'IMP' || isSpectral()
-    const valid = choose.value === 'STEP' ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = ['STEP', 'IPAD'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
@@ -230,7 +233,10 @@ async function instrumentDialog() {
       : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。')
     summary.classList.toggle('invalid', !valid)
     let path = ''
-    if (method === 'STEP') {
+    if (method === 'IPAD') {
+      path = '每轮记录一个平均电流，另存过载检测读数。'
+      ipad.lock(busy)
+    } else if (method === 'STEP') {
       path = '初始 0 mV。每轮 ' + p.internal.levels.length + ' 段，按原始点计算分段均值和累积电量。'
       program.lock(busy)
     } else if (isStep()) {
@@ -294,7 +300,9 @@ async function instrumentDialog() {
       reset()
       return
     }
-    if (method === 'STEP') {
+    if (method === 'IPAD') {
+      rows.push(field('循环次数', ipad.cycles))
+    } else if (method === 'STEP') {
       rows.push(field('采样间隔', program.interval), field('循环次数', program.cycles))
     } else if (isStep()) {
       const last = +amplitude.value
@@ -343,7 +351,12 @@ async function instrumentDialog() {
       channel.replaceChildren(...labels.map((s, i) => new Option(s, i)))
       rows.push(field('显示通道', channel))
     }
-    if (method === 'STEP') {
+    if (method === 'IPAD') {
+      const form = el('div', '')
+      form.className = 'programForm'
+      form.append(...rows, ipad.preview, ipad.caption)
+      settings.replaceChildren(form, ipad.panel)
+    } else if (method === 'STEP') {
       const form = el('div', '')
       form.className = 'programForm'
       form.append(...rows, el('p', '每段可设 −' + info.internal.stepProgram.maxMv + ' 到 ' + info.internal.stepProgram.maxMv + ' mV 的整数电位。时长按采样间隔的倍数填写。'))

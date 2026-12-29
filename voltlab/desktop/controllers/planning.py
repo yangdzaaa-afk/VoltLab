@@ -20,6 +20,7 @@ def catalog(_api, _cmd, _p):
         "i-t",
         *dummy.STEPS,
         "STEP",
+        "IPAD",
         *dummy.SWEEPS,
         *dummy.pulses.PERIODS,
         *dummy.amperometric.MEASURED,
