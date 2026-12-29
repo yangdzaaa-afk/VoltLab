@@ -6,13 +6,19 @@ from voltlab.analysis.convention import positive
 from voltlab.data.units import impedance_axis
 
 
-def charge_text(q):
+def small_value(q, symbol):
+    if q == 0:
+        return "0 " + symbol
     scale, unit = next(
         (f, u)
-        for f, u in [(1, "C"), (1e3, "mC"), (1e6, "µC"), (1e9, "nC"), (1e12, "pC")]
+        for f, u in [(1, ""), (1e3, "m"), (1e6, "µ"), (1e9, "n"), (1e12, "p")]
         if abs(q) * f >= 1 or f == 1e12
     )
-    return f"{q * scale:.5g} {unit}"
+    return f"{q * scale:.5g} {unit}{symbol}"
+
+
+def charge_text(q):
+    return small_value(q, "C")
 
 
 def split_cycles(x):
@@ -202,8 +208,12 @@ def process(items, o):
             ):
                 printed = (getattr(name, "source", None) or {}).get("原表电量 / C")
                 if printed is not None and len(printed) >= len(x) and not o.get("recipe"):
-                    msg += f" · 原表电量 {printed[len(x) - 1]:.6g} C"
-                msg += f" · 积分 {np.trapezoid(y, x):.5g} " + ("mC/cm²" if area else "C")
+                    msg += f" · 原表电量 {charge_text(printed[len(x) - 1])}"
+                paired = printed is not None or "接收累积电量 / C" in source
+                label = "首末点间梯形积分" if paired and not o.get("recipe") else "积分"
+                integral = np.trapezoid(y, x)
+                result = f"{integral:.5g} mC/cm²" if area else charge_text(integral)
+                msg += f" · {label} {result}"
             if (getattr(name, "metadata", None) or {}).get("时间轴"):
                 msg += " · " + name.metadata["时间轴"]
             if (

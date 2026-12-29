@@ -398,6 +398,10 @@
           </div>
           <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录" /></label
           ><input type="hidden" name="mode" id="mode" value="raw" />
+          <label id="ratioReview" hidden>标记首次低于 / %
+            <input name="reviewRatio" inputmode="decimal" placeholder="选填，0 至 100" />
+            <small>按首点电流的绝对值归一。标记不会停止采集。</small>
+          </label>
           <section id="transformOptions" hidden>
             <label
               >运算<select name="transform" id="transform">

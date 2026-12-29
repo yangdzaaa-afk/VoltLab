@@ -19,7 +19,7 @@ from voltlab.data.reference import reference
 from voltlab.experiments.methods import CODES
 from voltlab.experiments.station import validate
 from voltlab.experiments.thresholds import check_limit, differences
-from voltlab.workflow import sessions
+from voltlab.workflow import coulometry, sessions
 
 
 def code(row):
@@ -54,7 +54,7 @@ def primary(name):
 def allowed(item):
     n, (k, *_) = item
     m = getattr(n, "technique", None)
-    modes = ["raw"]
+    modes = ["raw", *coulometry.modes(m, k)]
     if (k == "E" and m != "SSF") or k == "t":
         modes.append("autopeak")
     if k == "E" and m in ("TAFEL", "CV", "LSV"):

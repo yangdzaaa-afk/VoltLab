@@ -96,6 +96,8 @@ function display([img, notes, names, last, labels, geometry]) {
   text('currentRule', geometry.currentRule || '')
   clearMetrics()
   const measuring = $('mode').value === 'window'
+  if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
+  if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
   if ($('mode').value === 'transform') {
     text('plotName', $('transform').selectedOptions[0].textContent)
   }
@@ -158,7 +160,7 @@ function display([img, notes, names, last, labels, geometry]) {
       const pair = val
         .trim()
         .match(
-          /^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|积分|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
+          /^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|接收累积电量|首末点间梯形积分|积分|初始电流|末点|对应时间|首个读数|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
         )
       if (!pair) {
         article.append(el('span', val))

@@ -13,6 +13,7 @@ from voltlab.data import bench
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
+from voltlab.workflow import coulometry
 from voltlab.workflow.prefix import quality_notes, visible_name
 
 
@@ -77,6 +78,9 @@ def prepare(items, o, preview=False):
 
 
 def analyze(items, o, preview):
+    if o.get("mode") in ("chargeTime", "currentRatio"):
+        o.pop("currentRule", None)
+        return scale_current(coulometry.curves(items, o), o.setdefault("paper", {}))
     if o.get("recipe"):
         items = derive(items, o)
     if items[0][1][0] == "E" and (

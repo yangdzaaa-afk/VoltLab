@@ -123,6 +123,8 @@ def exercise(api, port, stop, with_spot, internal=None):
             $('benchInterval').onchange()
             true
         """)
+    if internal == "i-t":
+        evaluate("$('benchTimePlot').value='chargeTime'; $('benchTimePlot').onchange(); true")
     count = (
         (11 if stop else 60)
         if internal == "IMP"
@@ -193,8 +195,21 @@ def exercise(api, port, stop, with_spot, internal=None):
         )
         if not stop:
             until("playing && livePointCount >= 33 && !$('snapshot').disabled", "跨段标记")
+    if internal in ("i-t", "CA"):
+        start_label = "Charge" if internal == "i-t" else "Current"
+        until(
+            f"playing && axes.labels?.[1].startsWith('{start_label} (') && !livePending", "时间曲线首图"
+        )
+        target = "currentRatio" if internal == "i-t" else "chargeTime"
+        click(f"#modes [data-mode={target}]")
+        label = "|I" if internal == "i-t" else "Charge"
+        until(
+            loaded
+            + f" && playing && $('mode').value==='{target}' && !livePending && axes.labels?.[1].startsWith('{label}') && !$('snapshot').disabled",
+            "切换时间曲线",
+        )
     click("#snapshot")
-    edits = 2 if switched or internal == "IMP" else 1
+    edits = 2 if switched or internal in ("IMP", "i-t", "CA") else 1
     until(f"!paused && !$('box').open && $('live').textContent.includes('{edits} 次')", "实时标记")
     if stop:
         click("#finish")
@@ -235,6 +250,12 @@ def exercise(api, port, stop, with_spot, internal=None):
     (mark,) = [item for item in sessions.timeline(run.path) if item["note"]]
     saved, opts, _ = sessions.load(run.path, mark["seq"], cut=True)
     history = saved[0][1][1]
+    if internal in ("i-t", "CA"):
+        if settings["mode"] != target or opts["mode"] != target:
+            raise ValueError("未恢复采集中选择的时间曲线")
+        column = "接收累积电量 / C"
+        if list(saved[0][0].source[column]) != list(name.source[column][: len(history)]):
+            raise ValueError("电量标记点数或电量读数不匹配")
     if internal == "IMP" and (
         settings["mode"] != "phase"
         or opts["mode"] != "phase"

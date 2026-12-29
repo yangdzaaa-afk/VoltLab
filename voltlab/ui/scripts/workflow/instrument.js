@@ -91,6 +91,9 @@ async function instrumentDialog() {
   const plot = identify(select([
     ['raw', 'Nyquist · 复平面'], ['bode', 'Bode · 幅值'], ['phase', 'Bode · 相位'], ['negative', 'Bode · 负相位'],
   ]), 'Plot')
+  const timePlot = identify(select([
+    ['raw', '电流'], ['chargeTime', '累积电量'], ['currentRatio', '电流比'],
+  ]), 'TimePlot')
   const probeFrequency = identify(select(info.internal.probeFrequencies.map((v) => [String(v), (v / 1000) + ' kHz'])), 'ProbeFrequency')
   const probeStep = identify(numbers(info.internal.probeSteps, 'mV'), 'ProbeStep')
   const probeCount = identify(numbers(info.internal.probeCounts, '点'), 'ProbeCount')
@@ -172,6 +175,7 @@ async function instrumentDialog() {
         internal: { method, width: +amplitude.value, hold_ms: +hold.value, segments: +segments.value, up: polarity.value === 'up' },
         points: 100 * +segments.value,
         interval: +hold.value / 100000,
+        plotMode: method === 'CA' ? timePlot.value : 'raw',
       }
     }
     if (isScan()) {
@@ -187,7 +191,7 @@ async function instrumentDialog() {
     }
     const points = Math.round(+duration.value / +dt.value)
     const internal = method === 'i-t' ? { method, mv: +level.value } : null
-    return { points, interval: +dt.value, internal }
+    return { points, interval: +dt.value, internal, plotMode: internal ? timePlot.value : 'raw' }
   }
   function validate() {
     const p = plan()
@@ -245,7 +249,7 @@ async function instrumentDialog() {
     one.disabled = busy || !isolated.checked || !port.value || !!p.internal
     start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
+    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, detect]) control.disabled = busy
     sampling.disabled = busy || sampling.options.length < 2
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
@@ -296,6 +300,11 @@ async function instrumentDialog() {
       duration.max = it ? '30' : '300'
       if (it) rows.push(field('测试电位', level))
       rows.push(field('采样间隔', dt), field('时长 / s', duration))
+    }
+    if (method === 'i-t' || method === 'CA') {
+      timePlot.options[2].disabled = timePlot.options[2].hidden = method === 'CA'
+      if (method === 'CA' && timePlot.value === 'currentRatio') timePlot.value = 'raw'
+      rows.push(field('实时图', timePlot))
     }
     const labels = info.internal.channels[method]
     if (labels) {
@@ -352,7 +361,7 @@ async function instrumentDialog() {
     selectBand()
     reset()
   }
-  sampling.onchange = plot.onchange = reset
+  sampling.onchange = plot.onchange = timePlot.onchange = reset
   probeFrequency.onchange = probeStep.onchange = probeCount.onchange = reset
   frequency.onchange = period.onchange = channel.onchange = pulseWidth.onchange = reset
   duration.oninput = dt.onchange = reset

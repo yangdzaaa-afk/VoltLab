@@ -138,6 +138,8 @@ const batches = (() => {
       ['autopeak', '自动寻峰'],
       ['eis', '快速 RC 拟合'],
       ['bode', 'Bode 幅值'],
+      ['chargeTime', '累积电量'],
+      ['currentRatio', '电流比'],
       ['corrosion', '腐蚀分析'],
       ['rp', '极化电阻'],
       ['wave', '半对数图'],

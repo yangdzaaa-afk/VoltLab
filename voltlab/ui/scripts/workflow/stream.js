@@ -71,6 +71,8 @@ const signalInput = (() => {
     const mode = select([
       ['raw', '曲线与极值'],
       ['autopeak', '自动寻峰'],
+      ['chargeTime', '累积电量'],
+      ['currentRatio', '电流比'],
     ])
     const note = el('p', '')
     const reference = el('p', '')
@@ -90,8 +92,11 @@ const signalInput = (() => {
       if (!input) return
       const row = input.channels[+channel.value]
       mode.options[1].disabled = !row.peaks
-      mode.value = row.peaks ? 'autopeak' : 'raw'
-      mode.disabled = !row.peaks
+      const timed = row.kind === 't' && ['i-t', 'CA', 'BE'].includes(input.method)
+      mode.options[2].hidden = mode.options[2].disabled = !timed
+      mode.options[3].hidden = mode.options[3].disabled = !timed || input.method === 'CA'
+      mode.value = timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
+      mode.disabled = !row.peaks && !timed
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
       reference.hidden = !['E', 'V', 'ZE'].includes(row.kind)

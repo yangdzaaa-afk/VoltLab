@@ -12,6 +12,7 @@ from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.reporting.appearance import preferences
+from voltlab.workflow import coulometry
 from voltlab.workflow.incoming import can_find_peaks, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
@@ -158,7 +159,8 @@ def start(api, _cmd, p):
     options = p["options"]
     item = source.items[channel]
     mode = p.get("mode", "raw")
-    if mode not in ("raw", "autopeak") or (mode == "autopeak" and not can_find_peaks(item)):
+    supported = coulometry.modes(source.method, item[1][0])
+    if mode not in ("raw", "autopeak", *supported) or (mode == "autopeak" and not can_find_peaks(item)):
         raise ValueError("此通道不支持所选的分析方式")
     # A new stream has its own original electrode scale and current convention.
     # Never inherit a previous sample's correction, interval, fitted curve or labels.
@@ -231,7 +233,11 @@ def bench(api, cmd, p):
         settings = profile(dict(options, area="", basis="raw", currentSign="record"), has_potential=False)
         settings.pop("ref", None)
         mode = p.get("plotMode", "raw")
-        allowed = ("raw", "bode", "phase", "negative") if internal["method"] == "IMP" else ("raw",)
+        allowed = (
+            ("raw", "bode", "phase", "negative")
+            if internal["method"] == "IMP"
+            else ("raw", *coulometry.modes(internal["method"]))
+        )
         if mode not in allowed:
             raise ValueError("请核对所选方法的实时图")
         settings.update(mode=mode, paper=preferences(options.get("paper", {})), shift="")

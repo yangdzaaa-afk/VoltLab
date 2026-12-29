@@ -123,6 +123,10 @@ function updateSelection() {
   const cycle = kind === 'E' && techniques.every((k) => k === 'CV')
   const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
   if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
+  if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA'].includes(m))) {
+    allowed.push('chargeTime')
+    if (!techniques.includes('CA')) allowed.push('currentRatio')
+  }
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
     allowed.push('tafel', 'corrosion', 'cvmodel')
@@ -257,6 +261,7 @@ function setupLibrary() {
 function mode(v, allowed = null) {
   $('mode').value = v
   $('cvModelTools').hidden = v !== 'cvmodel'
+  $('ratioReview').hidden = v !== 'currentRatio'
   circuits.show(v === 'circuit')
   $('toQuant').hidden =
     !['autopeak', 'window', 'manual', 'report'].includes(v) || !['E', 't'].includes(activeKind)
@@ -267,6 +272,8 @@ function mode(v, allowed = null) {
   $('modes').replaceChildren()
   for (const [k, t] of Object.entries({
     raw: activeKind === 'Z' ? 'Nyquist' : '曲线 / 极值',
+    chargeTime: '累积电量',
+    currentRatio: '电流比',
     autopeak: '自动寻峰',
     manual: '手动画线',
     window: files[checked()[0]]?.[1] === 'E' ? '两点基线' : '区间统计',

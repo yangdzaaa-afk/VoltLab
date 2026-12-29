@@ -451,6 +451,23 @@ def chart(
             if name == "ΔI/2":
                 xx = np.array([min(x), max(x)])
                 ax.plot(xx, np.polyval(np.polyfit(x, y, 1), xx), color=color)
+        if hasattr(rows, "ratio_threshold"):
+            cutoff = rows.ratio_threshold
+            ax.axhline(cutoff, color="#647982", linewidth=1.35, linestyle=(0, (5, 4)), zorder=1)
+            for i, _, xhit, yhit in rows.ratio_hits:
+                ax.plot(
+                    [xhit],
+                    [yhit],
+                    marker="o",
+                    linestyle="none",
+                    markersize=10,
+                    markeredgewidth=2.4,
+                    markeredgecolor=colors[i],
+                    markerfacecolor="white",
+                    zorder=5,
+                )
+            if geometry is not None:
+                geometry.update(ratioThreshold=cutoff, ratioHits=rows.ratio_hits)
         if hasattr(rows, "hand"):
             layers.manual(ax, rows, colors)
         ax.set_xlabel(appearance.plain(cfg.get("xLabel", "")) or labels[0], parse_math=False)

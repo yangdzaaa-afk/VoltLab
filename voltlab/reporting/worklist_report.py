@@ -28,6 +28,8 @@ METHOD = {
     "raw": "曲线与极值",
     "autopeak": "自动寻峰",
     "corrosion": "腐蚀分析",
+    "chargeTime": "累积电量",
+    "currentRatio": "电流比",
     "bode": "Bode 幅值",
     "phase": "Bode 相位",
     "negative": "Bode 负相位",
