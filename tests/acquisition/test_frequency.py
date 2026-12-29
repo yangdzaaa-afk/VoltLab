@@ -191,10 +191,30 @@ def test_remote_crossing(band):
             count=p.count,
             closed=True,
             connection_check=check,
+            wave=dict(selected=212, previous=212, replies=[]) if p.low < 100 else None,
         ),
     ]
     t, pts, specs, _ = receive(rows, **args)
     assert t["closed"] and len(pts) == p.count and specs == [spec]
+    if p.low < 100:
+        for bad in (
+            None,
+            {},
+            dict(previous=3, selected=212, replies=[87], verified=212),
+            dict(previous=950, selected=212, verified=950, replies=[87, 87]),
+        ):
+            rows[-1]["wave"] = bad
+            with pytest.raises(ValueError, match="正弦表"):
+                receive(rows, **args)
+        rows[-1]["wave"] = dict(previous=950, selected=212, verified=212, replies=[87, 87])
+        slots = [i for i, tone in enumerate(p.tones, 1) if tone.integrated]
+        timing = dict(echoes=[[38, 117, 120, 2, 2.3]], phase=[[60 + k, 990.0, 1, 1010.0] for k in slots])
+        rows[-1]["communication"] = timing
+        assert receive(rows, **args)[0]["communication"] == timing
+        timing["phase"].pop()
+        with pytest.raises(ValueError, match="计时"):
+            receive(rows, **args)
+        del rows[-1]["communication"]
     if "prescale" in rows[1]["dac"]:
         j = next(i for i, tone in enumerate(p.tones) if tone.prescale == 10)
         rows[1]["dac"]["prescale"][j] = 1
@@ -242,3 +262,44 @@ def test_reject_extra_parameters(monkeypatch):
     ]:
         with pytest.raises(SystemExit):
             main(["--internal", "IMP", "--port", PORT, "--baud", "115200", "--isolated", *extra])
+
+
+@pytest.mark.parametrize("invalid", [None, -10, float("nan"), float("inf"), True, "1000", 90001, 1250.0])
+def test_first_byte_time_is_bounded(invalid):
+    plan = fr.Sweep(1, 10, 10)
+    timing = fr.communication(
+        [
+            dict(slot=53, first_ms=invalid, chunks=2, ms=1175.5, complete=True),
+            dict(slot=53, complete=False),
+        ]
+    )
+    with pytest.raises(ValueError, match="计时"):
+        fr.validate_communication(timing, 1, plan)
+
+
+@pytest.mark.parametrize("band", [(1, 10, 10), (0.1, 80000, 10), (12000, 80000, 10)])
+def test_first_switch_settling(monkeypatch, band):
+    plan = fr.Sweep(*band)
+    calls, zero_waits = [], []
+    request = chi660.Link.request
+
+    def capture(link, packet, **kw):
+        if packet[:2] == b"\x78\0":
+            calls.append(kw["wait_ms"])
+        if packet == sp.ZERO:
+            zero_waits.append(kw["wait_ms"])
+        return request(link, packet, **kw)
+
+    monkeypatch.setattr(chi660.Link, "request", capture)
+    trace = {}
+    simulate(monkeypatch, plan, trace, [])
+    expected = [5] * (plan.count + 1)
+    for i, tone in enumerate(plan.tones):
+        if not tone.high:
+            expected[i + 1] = 15
+            break
+    assert calls == expected
+    assert zero_waits[0] == 42 and all(ms == 2 for ms in zero_waits[1:])
+    assert len(
+        fr.validate_communication(fr.communication(trace["steps"]), plan.count, plan)["phase"]
+    ) == sum(t.integrated for t in plan.tones)

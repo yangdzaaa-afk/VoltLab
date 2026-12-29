@@ -1,6 +1,6 @@
 """Two 24-bit FFT windows on the internal resistor, fixed 5 mV excitation.
 
-No automatic range, external output, custom frames, unbounded sweep or retries.
+No automatic range, external output, custom frames or acquisition replay.
 One small pilot and one full two-channel capture form a complete saved point.
 """
 
@@ -312,6 +312,10 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 if not observed["passed"]:
                     raise IOError("启动前电位核对未通过")
             else:
+                # Do not rely on Windows driver reconfiguration time to
+                # settle the initial zero bias before the connection check.
+                if plan.method == "IMP" and packet == ZERO and "connection_check" not in link.trace:
+                    delay += 40
                 link.request(packet, wait_ms=delay)
         series["state"] = "receiving"
         start = perf_counter()
@@ -337,6 +341,15 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     received(raw, elapsed)
                     series["received"] = i + 1
                 elif packet[:2] not in (b"\x63\x00", b"\x64\x00"):
+                    # The first 120 setting of 4, whether from 3 (startup)
+                    # or 67 (high band), can outlast the nominal 5 ms on the
+                    # CP210x. Let this transition settle before the next echo.
+                    if (
+                        plan.method == "IMP"
+                        and packet == _packet(120, 4)
+                        and (i == 0 or plan.tones[i - 1].high)
+                    ):
+                        delay += 10
                     link.request(packet, wait_ms=delay)
                 elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)

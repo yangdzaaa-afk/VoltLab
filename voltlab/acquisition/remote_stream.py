@@ -221,6 +221,13 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     if not checked["passed"] or checked != check:
                         raise ValueError("实验电脑启动检查结果不一致")
                     trace["connection_check"] = checked
+                    if isinstance(timing, dummy.frequency.Sweep):
+                        if timing.low < 100:
+                            dummy.frequency.validate_wave(trace["wave"])
+                        if m.get("communication") is not None:
+                            trace["communication"] = dummy.frequency.validate_communication(
+                                m["communication"], index, timing
+                            )
                     if timing.method in dummy.alternating.WAVE_COUNTS:
                         wave = trace["wave"]
                         key = dummy.alternating.identifier(timing)

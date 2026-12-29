@@ -158,6 +158,9 @@ def serve(port, interval, points, control, emit, *, internal=None):
         exit_sequence=trace.get("exit_sequence"),
         stop=trace.get("stop"),
         wave=trace.get("wave"),
+        communication=dummy.frequency.communication(trace.get("steps", ()))
+        if internal and internal["method"] == "IMP"
+        else None,
         connection_check=trace.get("connection_check"),
         reason=control.reason,
         error=error,

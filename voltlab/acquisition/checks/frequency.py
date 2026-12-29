@@ -415,3 +415,60 @@ class Input(spectral.WindowInput):
             g2,
             (tone.setting(),),
         )
+
+
+def communication(steps):
+    """Compact timings only. Preserve individual samples separately."""
+    echoes, phase = [], []
+    for index, step in enumerate(steps, 1):
+        first = step.get("first_echo")
+        if first and len(first) == 3 and step["complete"]:
+            echoes.append([index, step["slot"], *(r["ms"] for r in first)])
+        if step["slot"] == 53 and step["complete"] and "first_ms" in step:
+            phase.append([index, step["first_ms"], step["chunks"], step["ms"]])
+    return {"echoes": echoes, "phase": phase}
+
+
+def validate_communication(data, count, plan):
+    if not isinstance(data, dict) or data.keys() != {"echoes", "phase"}:
+        raise ValueError("扫频通信记录字段不符")
+    for key, size in (("echoes", 5), ("phase", 4)):
+        rows = data[key]
+        prev = 0
+        if not isinstance(rows, list) or len(rows) > 1024:
+            raise ValueError("扫频通信记录长度异常")
+        for r in rows:
+            if not (
+                isinstance(r, list)
+                and len(r) == size
+                and all(type(v) in (int, float) and 0 <= v <= 60000 for v in r)
+                and type(r[0]) is int
+                and prev < r[0] <= 1024
+                and (
+                    type(r[1]) is int and r[1] <= 145
+                    if key == "echoes"
+                    else type(r[2]) is int and 1 <= r[2] <= 50 and r[1] <= r[3]
+                )
+            ):
+                raise ValueError("扫频通信计时异常")
+            prev = r[0]
+    if len(data["phase"]) != sum(t.integrated for t in plan.tones[:count]):
+        raise ValueError("扫频通信计时与已收点数不符")
+    return data
+
+
+def validate_wave(wave):
+    """Both 212 tables must be present before the first sweep point."""
+    if isinstance(wave, dict) and wave.get("selected") == lockin.WAVE_ID:
+        previous, replies = wave.get("previous"), wave.get("replies")
+        if type(previous) is int and 0 <= previous <= 65535 and isinstance(replies, list):
+            if previous == lockin.WAVE_ID and not replies:
+                return
+            if (
+                previous != lockin.WAVE_ID
+                and wave.get("verified") == lockin.WAVE_ID
+                and len(replies) == 2
+                and all(type(x) is int and 0 <= x < 256 for x in replies)
+            ):
+                return
+    raise ValueError("实验电脑的低频正弦表未确认")
