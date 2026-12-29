@@ -94,6 +94,22 @@ def spreadsheet(wb, report):
 def phases(wb, report):
     sheet = wb.create_sheet("分时响应")
     sheet.freeze_panes = "D5"
+    extra = []
+    if be := report.get("electrolysis"):
+        extra = ["接收累积电量 / µC", be["q"]]
+        if "net" in be:
+            extra.extend(
+                [
+                    "预电解残余电流 / µA",
+                    be["residual"],
+                    "取点数",
+                    be["points"],
+                    "扣除电量 / µC",
+                    be["removed"],
+                    "净电量 / µC",
+                    be["net"],
+                ]
+            )
     for k in "ABCDEFGHIJKLMN":
         sheet.column_dimensions[k].width = 21
     sheet.append(
@@ -118,7 +134,7 @@ def phases(wb, report):
             *(
                 ["原厂监测电量 / µC", report["native"], "按此前一条时间和当前全部电流均值计算。"]
                 if "native" in report
-                else []
+                else extra
             ),
         ]
     )

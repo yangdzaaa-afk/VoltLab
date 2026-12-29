@@ -452,6 +452,10 @@
           </div>
           <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录" /></label
           ><input type="hidden" name="mode" id="mode" value="raw" />
+          <label id="beReview" hidden>背景电流 / µA
+            <input name="beResidual" inputmode="decimal" placeholder="试读可留空，按预电解末段计算" />
+            <small>按原记录的正负号填写。净电量为原电量减去背景电流乘正式电解时间。已扣背景的数据请勿重复扣除。</small>
+          </label>
           <label id="ratioReview" hidden>标记首次低于 / %
             <input name="reviewRatio" inputmode="decimal" placeholder="选填，0 至 100" />
             <small>按首点电流的绝对值归一。标记不会停止采集。</small>

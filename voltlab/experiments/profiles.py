@@ -70,7 +70,7 @@ class Profile:
         if "el" in self.opts and self.volts("el") >= self.volts("eh"):
             raise ValueError("低电位必须小于高电位")
         if "charge" in self.opts and str(self.d.get("charge", "")).strip():
-            self.notes.append(f"电量限值 {self.num('charge'):g} C，达到时应提前结束")
+            self.notes.append(f"电量限值 {self.num('charge'):g} C，仅标记首次达限位置")
         if self.is_on("auto"):
             self.notes.append("自动量程，手动灵敏度仅作记录")
         if self.is_on("aux"):
@@ -615,6 +615,15 @@ class Profile:
             ratio = self.num("ratio", 0, 100)
             self.level(pre, duration, u)
             self.phase("电解", None, f"终止电流比 {ratio:g}%")
+            from voltlab.acquisition.checks.be_history import clock
+
+            timing = clock(dt)
+            if abs(timing.spacing - dt) > dt * 1e-7:
+                self.notes.append(
+                    f"记录间隔设置为 {dt:g} s。按 21.02 的合并规则，试读每 {timing.spacing:.7g} s 存一次，共 {timing.group} 个读数。"
+                )
+            if 0 < pre <= 0.0001:
+                self.notes.append("原厂 21.02 及试读在此时长跳过预电解。")
             self.notes.append(f"图中预览 {duration:g} s 电解，结束取决于实测电流")
             self.duration = None
             self.samples = None

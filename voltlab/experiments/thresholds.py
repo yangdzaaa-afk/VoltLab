@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from voltlab.data import be
+
 
 def crosses(values, threshold, mode):
     if mode not in ("charge", "above", "below") or not np.isfinite(threshold) or threshold < 0:
@@ -33,7 +35,7 @@ def charge_series(name, d):
     return np.cumsum(y) * dt[0], "由原始电流估算"
 
 
-def current_ratios(current):
+def current_ratios(current, *, name=None):
     """BE at one reading per storage interval, as in 21.02 at 0x75AD10.
 
     Divide the original unprocessed values before converting to display
@@ -42,6 +44,8 @@ def current_ratios(current):
     data = np.asarray(current, dtype=np.float32)
     if data.ndim != 1 or not len(data) or not np.isfinite(data).all():
         return None
+    if be.trial(name):
+        return be.ratios(name, data.astype(float))
     if data[0] == 0:
         return None
     with np.errstate(over="ignore"):
@@ -49,7 +53,7 @@ def current_ratios(current):
     return ratios if np.isfinite(ratios).all() else None
 
 
-def ratio_limit(x, current, threshold):
+def ratio_limit(x, current, threshold, *, name=None):
     """Review an imported main BE block. This never sends an instrument stop."""
     if not np.isfinite(threshold) or not 0 <= threshold <= 100:
         raise ValueError("终止电流比应在 0 至 100% 之间")
@@ -59,7 +63,7 @@ def ratio_limit(x, current, threshold):
         return dict(**common, text="终止电流比为 0%，不按电流比结束")
     if len(x) != len(current):
         raise ValueError("时间和电流点数不一致")
-    ratios = current_ratios(current)
+    ratios = current_ratios(current, name=name)
     if ratios is None:
         reason = "初始电流为零" if len(current) and current[0] == 0 else "电流数据无效"
         return dict(**common, text=reason + "，无法计算电流比")
@@ -76,9 +80,36 @@ def ratio_limit(x, current, threshold):
     )
 
 
-def check_limit(name, d, plan):
-    if not plan:
+def potential_limit(trace, plan):
+    """OCPT high and low limits warn. They do not discard later samples."""
+    from voltlab.experiments.station import rebase
+
+    if not all(k in plan.get("fields", {}) for k in ("el", "eh")):
         return None
+    raw = rebase(plan, "raw")
+    low, high = float(raw["el"]), float(raw["eh"])
+    _, x, y, _ = trace
+    off = np.flatnonzero((y <= low) | (y >= high))
+    relation = f"参比电位 ≤ {low:.6g} V 或 ≥ {high:.6g} V"
+    common = dict(test=relation, source="原始开路电位", unit="V")
+    if not len(off):
+        return dict(**common, text=relation + " · 当前记录未达限")
+    i = int(off[0])
+    edge = "低限" if y[i] <= low else "高限"
+    return dict(
+        **common,
+        point=i + 1,
+        time=float(x[i]),
+        value=float(y[i]),
+        text=f"开路电位首次触及{edge} {x[i]:.7g} s（第 {i + 1} 点） · 原始参比 {y[i]:.7g} V · 仅提醒，保留后续读数",
+    )
+
+
+def check_limit(name, d, plan):
+    if not plan or be.before(name):
+        return None
+    if plan.get("tech") == "ocp" and getattr(name, "technique", None) == "OCPT" and d[0] == "V":
+        return potential_limit(d, plan)
     limit = (plan.get("macro") or {}).get("limit")
     value = plan.get("fields", {}).get("charge")
     if str(value or "").strip():
@@ -92,7 +123,7 @@ def check_limit(name, d, plan):
                 k, x, y, _ = d
                 current = y if k == "t" else (getattr(name, "source", None) or {}).get("原表电流 / A")
                 if current is not None and len(current) >= len(x):
-                    return ratio_limit(x, current[: len(x)], float(ratio))
+                    return ratio_limit(x, current[: len(x)], float(ratio), name=name)
         return None
     mode, threshold = limit["mode"], float(limit["value"])
     if mode not in ("charge", "above", "below"):

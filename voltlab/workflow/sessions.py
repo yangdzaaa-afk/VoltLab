@@ -78,7 +78,10 @@ def load(path, revision=None, cut=False, *, single_input=False):
             split=split,
         )
         if split:
+            from voltlab.workflow.phase_report import verify_background
+
             phases.validate(result)
+            verify_background(result)
             result = phases.available(result, settings)
     return result, settings, ("bookmark" if counts is not None else state)
 

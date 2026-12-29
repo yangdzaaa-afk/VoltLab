@@ -264,6 +264,7 @@ function display([img, notes, names, last, labels, geometry]) {
     text('plotName', (geometry.ftMethod === 'joint' ? '联合拟合 · ' : 'FTACV · ') + (shown?.textContent || '谐波与频谱'))
   }
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
+  if ($('mode').value === 'netCharge') text('plotName', '原电量与净电量')
   if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
   if ($('mode').value === 'transform') {
     text('plotName', $('transform').selectedOptions[0].textContent)
@@ -331,7 +332,7 @@ function display([img, notes, names, last, labels, geometry]) {
       const pair = val
         .trim()
         .match(
-          /^(峰电位|净峰高|基线|净电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|接收累积电量|首末点间梯形积分|积分|初始电流|末点|对应时间|首个读数|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
+          /^(峰电位|净峰高|基线|净电量|记录电量|背景电流|背景来源|扣除电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|接收累积电量|首末点间梯形积分|积分|初始电流|末点|对应时间|首个读数|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
         )
       if (!pair) {
         article.append(el('span', val))
@@ -363,6 +364,12 @@ function display([img, notes, names, last, labels, geometry]) {
             ? '按采集顺序分段　·　拖动可重新选择两端'
             : '时间加权均值　·　拖动可重新选择区间',
     )
+    return
+  }
+  if ($('mode').value === 'netCharge' && last.length === 2) {
+    const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || 'C'
+    $('readout').append(el('span', '末点'), el('b', fmt(last[0][0]) + ' s'))
+    last.forEach((point, i) => $('readout').append(el('span', i ? '净电量' : '原电量'), el('b', fmt(point[1]) + ' ' + unit)))
     return
   }
   $('readout').append(el('span', '首条曲线末点'))

@@ -1,11 +1,26 @@
-"""Single-channel stage statistics for a non-simultaneous CP or PSA trial."""
+"""Stage statistics for a single channel with an independent clock."""
 
 import numpy as np
 
-from voltlab.data import phases
+from voltlab.data import be, phases
 from voltlab.data.reference import reference
 
 from .stages import PAGE_SIZE, StageReport
+
+
+def verify_background(rows):
+    """Reconstruct the retained pre-electrolysis background before a VLT is reopened."""
+    if len(rows) != 2 or not be.before(rows[0][0]) or not len(rows[1][1][1]):
+        return
+    from voltlab.acquisition.checks.be_history import PRE, Storage
+
+    monitor = Storage(PRE)
+    for current in rows[0][1][2]:
+        monitor.feed(float(current))
+    value, count = monitor.residual()
+    source = rows[1][0].source
+    if source["残余电流 / A"][0] != value or source["背景取点数"][0] != count:
+        raise ValueError("正式电解的背景值与预电解记录不一致")
 
 
 def _potential(kind, options):
@@ -51,7 +66,7 @@ def statistics(items, options, *, preview=False):
     received = len(starts)
     if received > groups or np.any(stops - starts > planned):
         raise ValueError("读数超过计划阶段或点数")
-    dt = meta["电位采样间隔 / s"]
+    dt = meta["记录间隔 / s"] if method == "BE" else meta["电位采样间隔 / s"]
 
     def row(i):
         a, b = int(starts[i]), int(stops[i])
@@ -60,6 +75,9 @@ def statistics(items, options, *, preview=False):
         step = int(segment[a]) if cp else 1
         if cp:
             setpoint = float(levels[a])
+        elif method == "BE":
+            setpoint = meta["设定电位 / V"]
+            step = 2 if meta["预电解点数"] and not be.before(name) else 1
         else:
             setpoint = meta["溶出电流幅值 / mA"] if v else meta["沉积电位 / V"]
         if not v:
@@ -81,7 +99,7 @@ def statistics(items, options, *, preview=False):
             planned=int(planned[i]),
             complete=bool(total == planned[i]),
             level=float(setpoint),
-            dt=float(dt if cp or v or total < 2 else (x[b - 1] - x[a]) / (total - 1)),
+            dt=float(dt if cp or v or method == "BE" or total < 2 else (x[b - 1] - x[a]) / (total - 1)),
             mean=float(np.mean(values)),
             end=float(values[-1]),
             charge=charge,
@@ -99,7 +117,9 @@ def statistics(items, options, *, preview=False):
             "从溶出开始计时，累计时间含沉积和静置。" if v else "按沉积读数实际时刻计算，不外推到零时刻。"
         )
     )
-    if not v:
+    if method == "BE":
+        msg = f"每 {dt:.7g} s 记录 {meta['每组读数']} 个读数的均值。ΔQ 为首末点间的梯形积分。累积电量含首间隔，逐个读数计算。"
+    elif not v:
         msg += "每段电量只积分首末读数之间的区间，单点留空。"
     report = StageReport(
         method=method,
@@ -119,7 +139,16 @@ def statistics(items, options, *, preview=False):
     )
     if paged:
         report.page = page
-    if not v and not cp:
+    if method == "BE":
+        report["electrolysis"] = dict(q=float(src["接收累积电量 / C"][-1] * 1e6))
+        if "净电量 / C" in src:
+            report["electrolysis"].update(
+                residual=float(src["残余电流 / A"][-1] * 1e6),
+                points=int(src["背景取点数"][-1]),
+                removed=float(src["扣除电量 / C"][-1] * 1e6),
+                net=float(src["净电量 / C"][-1] * 1e6),
+            )
+    elif not v and not cp:
         report.update(native=float(src["原厂监测电量 / C"][-1] * 1e6))
     if "单独读数" in meta:
         single = meta["单独读数"]

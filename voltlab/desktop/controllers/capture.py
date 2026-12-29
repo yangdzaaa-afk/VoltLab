@@ -4,13 +4,13 @@ from uuid import uuid4
 
 from voltlab.acquisition import dummy, station
 from voltlab.acquisition.decoders.pulse_adc import GROUPS
-from voltlab.acquisition.examples import demonstration
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
 from voltlab.acquisition.source import Source
 from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers import trials
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier
 from voltlab.workflow.incoming import can_find_peaks, profile
@@ -65,23 +65,6 @@ class Workspace:
         return dict(files=api._list(), ids=self.ids[channel : channel + 1], options=options)
 
 
-def _design(row):
-    from copy import deepcopy
-
-    from voltlab.experiments.station import validate
-
-    design = deepcopy(row)
-    name = str(row.get("name") or "").strip() or row["tech"].upper()
-    design.update(name=name, version=2)
-    validate([design])
-    return design
-
-
-def _trial_source(row, raw, title):
-    design = _design(row)
-    return Source(data=raw, title=design["name"] + " · " + title, design=design)
-
-
 def inspect(api, _cmd, p):
     work = api._capture
     if p["source"] == "file":
@@ -89,34 +72,8 @@ def inspect(api, _cmd, p):
         if not path:
             return None
         source = Source(path)
-    elif p["source"] == "phases":
-        from voltlab.acquisition.phased.source import Source as PhaseSource
-        from voltlab.experiments.station import resolve_phases
-
-        plan, n = resolve_phases(p.get("row"))
-        source = PhaseSource(plan, n, _design(p["row"]))
-    elif p["source"] == "stages":
-        from voltlab.acquisition.potential_stream import trial
-        from voltlab.experiments.station import resolve_stages
-
-        raw, title = trial(*resolve_stages(p.get("row")))
-        source = _trial_source(p["row"], raw, title)
-    elif p["source"] == "modulation":
-        from voltlab.acquisition.examples import modulation_trial
-        from voltlab.experiments.station import resolve_modulation
-
-        raw, title = modulation_trial(resolve_modulation(p.get("row")))
-        source = _trial_source(p["row"], raw, title)
-    elif p["source"] in ("drive", "driveLimit"):
-        from voltlab.acquisition.examples import current_trial
-        from voltlab.experiments.station import resolve_drive
-
-        plan = resolve_drive(p.get("row"))
-        raw, title = current_trial(plan, trip=p["source"] == "driveLimit")
-        source = _trial_source(p["row"], raw, title)
     else:
-        raw, title = demonstration(p["source"])
-        source = Source(data=raw, title=title)
+        source = trials.create(p["source"], p.get("row"))
     work.source, work.token = source, uuid4().hex
     info = source.items[0][0].metadata
     stage_note = ""
@@ -128,6 +85,11 @@ def inspect(api, _cmd, p):
             stage_note += "只模拟主通道。"
     return dict(
         **({"stageNote": stage_note} if stage_note else {}),
+        **(
+            {"trialNote": source.note}
+            if getattr(source, "note", None) and not getattr(source, "phased", False)
+            else {}
+        ),
         **(
             {"phaseNote": source.note, "lengths": source.lengths}
             if getattr(source, "phased", False)
@@ -144,6 +106,7 @@ def inspect(api, _cmd, p):
                 label=name.metadata.get("通道", ""),
                 kind=data[0],
                 peaks=can_find_peaks((name, data)),
+                **({"net": True} if "净电量 / C" in (name.source or {}) else {}),
                 **({"fourier": details} if (details := fourier.available((name, data))) else {}),
             )
             for name, data in source.items
@@ -254,6 +217,8 @@ def start(api, _cmd, p):
     item = source.items[channel]
     mode = p.get("mode", "raw")
     supported = coulometry.modes(source.method, item[1][0])
+    if "净电量 / C" in (item[0].source or {}):
+        supported = (*supported, "netCharge")
     details = fourier.available(item)
     if details:
         supported = (*supported, "fourier")
@@ -271,6 +236,8 @@ def start(api, _cmd, p):
     settings = profile(dict(options, basis="raw", currentSign="record"), has_potential=has_potential)
     if source.design:
         settings["conditionsFrom"] = source.design
+        if source.method == "BE" and item[0].metadata.get("电解阶段") == "正式电解":
+            settings["reviewRatio"] = str(source.design["fields"]["ratio"])
     settings.update(mode=mode, paper=preferences(options.get("paper", {})))
     if "分段时序" in (item[0].metadata or {}):
         fraction = str(options.get("stageTail", "20"))

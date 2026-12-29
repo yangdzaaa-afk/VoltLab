@@ -8,10 +8,29 @@ from .capture import Capture
 from .signals import monitor_count
 
 
-class Source:
+class TimedSource:
     origin = "synthetic"
     path = None
     phased = True
+
+    def prepare(self):
+        capture = self.capture_type(self)
+        self.sample_bytes = capture.spec.size
+        self.items = capture.traces(TraceName)
+        self.lengths = tuple(c.planned for c in capture.channels)
+        assert sum(self.lengths) == self.planned
+
+    @contextmanager
+    def open(self):
+        yield None, self.capture_type(self), None
+
+    @staticmethod
+    def verify(_fp, previous):
+        return previous
+
+
+class Source(TimedSource):
+    capture_type = Capture
 
     def __init__(self, plan, voltage_count, design):
         self.plan = plan
@@ -40,16 +59,4 @@ class Source:
                 f"沉积按独立模拟时钟记录 {count:,} 个电流点。"
                 f"静置不记点，溶出从零重新计时，按预览时段生成 {voltage_count:,} 个电位点。"
             )
-        capture = Capture(self)
-        self.sample_bytes = capture.spec.size
-        self.items = capture.traces(TraceName)
-        self.lengths = tuple(c.planned for c in capture.channels)
-        assert sum(self.lengths) == self.planned
-
-    @contextmanager
-    def open(self):
-        yield None, Capture(self), None
-
-    @staticmethod
-    def verify(_fp, previous):
-        return previous
+        self.prepare()

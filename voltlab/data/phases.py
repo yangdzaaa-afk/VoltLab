@@ -1,9 +1,10 @@
-"""Non-simultaneous voltage and current channels of timed CP/PSA trials."""
+"""Channels with separate recording clocks in a single trial."""
 
 from copy import copy
 
 import numpy as np
 
+from . import be
 from .reference import reference
 
 FORMAT = "VoltLab 分时试读/1"
@@ -12,7 +13,9 @@ FORMAT = "VoltLab 分时试读/1"
 def phased(name):
     meta = getattr(name, "metadata", None) or {}
     return (
-        meta.get("格式") == FORMAT and meta.get("来源") == "合成自检" and name.technique in ("CP", "PSA")
+        meta.get("格式") == FORMAT
+        and meta.get("来源") == "合成自检"
+        and name.technique in ("CP", "PSA", "BE")
     )
 
 
@@ -41,6 +44,8 @@ def _check_columns(name, kind, x, y):
     stamp = columns["累计时间 / s"]
     if np.any(stamp <= 0) or np.any(np.diff(stamp) <= 0):
         return False
+    if name.technique == "BE":
+        return be.valid(name, kind, x, y)
     if name.technique == "PSA" and kind == "t":
         times = columns["沉积读数时刻 / ms"]
         if not (
@@ -93,7 +98,23 @@ def validate(items):
         raise ValueError("分时记录的通道描述有误")
     method = items[0][0].technique
     kinds = [d[0] for _, d in items]
-    if kinds not in (["V"], ["V", "t"] if method == "CP" else ["t", "V"]):
+    if method == "BE":
+        before = items[0][0]
+        after = items[-1][0]
+        if (
+            kinds not in (["t"], ["t", "t"])
+            or be.before(after)
+            or (
+                len(items) == 2
+                and (
+                    not be.before(before)
+                    or before.metadata.get("预电解点数") != after.metadata.get("预电解点数")
+                )
+            )
+            or (len(items) == 1 and before.metadata.get("预电解点数") != 0)
+        ):
+            raise ValueError("电解阶段记录不完整")
+    elif kinds not in (["V"], ["V", "t"] if method == "CP" else ["t", "V"]):
         raise ValueError("分时记录的信号类型有误")
     total = sum(len(d[1]) for _, d in items)
     seen = np.zeros(total, dtype=bool)

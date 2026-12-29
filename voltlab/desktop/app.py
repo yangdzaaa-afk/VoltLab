@@ -96,8 +96,12 @@ class Api:
             elif "分段时序" in (getattr(name, "metadata", None) or {}):
                 row += ("stages",)
             if "试读方案" in (getattr(name, "metadata", None) or {}):
+                if len(row) == 5:
+                    row += ("trial",)
                 trial = {"trial": True}
                 if row[5:6] == ("phases",):
+                    if name.technique == "BE":
+                        trial["pre"] = name.metadata["电解阶段"] == "预电解"
                     trial.update(
                         phase=name.metadata.get("通道"), sample=name.metadata["试读方案"].get("name")
                     )

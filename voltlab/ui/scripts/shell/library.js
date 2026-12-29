@@ -131,6 +131,8 @@ function updateSelection() {
     allowed.push('chargeTime')
     if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
+  if (ids.length === 1 && ['t', 'C'].includes(kind) && techniques[0] === 'BE' &&
+      !files[ids[0]]?.at(-1)?.pre) allowed.push('netCharge')
   if (ids.length === 1 && kind === 't' && techniques[0] === 'SSF' && (resistor || files[ids[0]][5] === 'stages')) allowed.push('ssfSweep', 'ssfHold')
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
@@ -185,7 +187,10 @@ function updateSelection() {
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
   const before = checked()
-  if (ids.join() !== before.join()) graphs.resetSpeeds()
+  if (ids.join() !== before.join()) {
+    graphs.resetSpeeds()
+    $('options').elements.beResidual.value = ''
+  }
   for (const c of $('files').querySelectorAll('input')) c.checked = ids.includes(+c.value)
   $('limit').value = 100
   text('pct', '100%')
@@ -199,7 +204,7 @@ function benchParts(name) {
 function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
   const before = part ? '内置电阻　' + part.time
-    : origin === 'phases' ? technique + ' · 合成试读'
+    : ['phases', 'trial'].includes(origin) ? technique + ' · 合成试读'
     : technique === 'ECN' ? 'ECN · ' + (k === 'U' ? '电压' : '电流') : technique || types[k]
   return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
 }
@@ -223,6 +228,7 @@ function addTraceLine(item, i, selected) {
   c.title = '叠加 ' + name
   c.onchange = () => {
     graphs.resetSpeeds()
+    $('options').elements.beResidual.value = ''
     selectFiles(checked().filter((j) => files[j][1] === k && files[j][5] === files[i][5]))
   }
   line.append(c, body)
@@ -231,6 +237,7 @@ function addTraceLine(item, i, selected) {
 function drawFiles(list, ids, errors, restore = false) {
   if (!restore) {
     graphs.resetSpeeds()
+    $('options').elements.beResidual.value = ''
     if (list[ids[0]]?.[1] !== activeKind) clearIntervalFields()
   }
   $('filter').value = ''
@@ -283,6 +290,7 @@ function mode(v, allowed = null) {
   $('mode').value = v
   $('cvModelTools').hidden = v !== 'cvmodel'
   $('ratioReview').hidden = v !== 'currentRatio'
+  $('beReview').hidden = v !== 'netCharge'
   $('ftTools').hidden = v !== 'fourier'
   if (v === 'fourier') syncFourier()
   circuits.show(v === 'circuit')
@@ -298,6 +306,7 @@ function mode(v, allowed = null) {
     ssfSweep: '扫描分段',
     ssfHold: '阶跃分段',
     chargeTime: '累积电量',
+    netCharge: '扣背景电量',
     currentRatio: '电流比',
     fourier: '谐波与频谱',
     autopeak: '自动寻峰',

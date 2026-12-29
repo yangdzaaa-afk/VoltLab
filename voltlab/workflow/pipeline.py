@@ -9,7 +9,7 @@ from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
-from voltlab.data import bench, current_program, noise, phases
+from voltlab.data import be, bench, current_program, noise, phases
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -63,13 +63,24 @@ def prepare(items, o, preview=False):
     plan = o.get("conditionsFrom")
     events = [(name, check_limit(name, d, plan), differences(name, plan)) for name, d in items]
     checks = []
-    for (name, _), (_, event, diff) in zip(items, events, strict=True):
+    for (name, data), (_, event, diff) in zip(items, events, strict=True):
         info = getattr(name, "metadata", None) or {}
         checks.extend(quality_notes(name))
         if info.get("核验范围"):
             checks.append(str(name) + " · " + info["核验范围"])
         if diff:
             checks.append(str(name) + "  ·  条件差异 · " + " · ".join(diff))
+        if (
+            event
+            and plan
+            and plan.get("tech") == "be"
+            and event.get("unit") != "%"
+            and not be.before(name)
+            and str(plan.get("fields", {}).get("ratio", "")).strip()
+        ):
+            extra = check_limit(name, data, {"tech": "be", "fields": {"ratio": plan["fields"]["ratio"]}})
+            if extra:
+                checks.append("离线试算 · " + str(name) + "  ·  " + extra["text"])
         if event:
             checks.append("离线试算 · " + str(name) + "  ·  " + event["text"])
     result = analyze(items, o, preview)
@@ -118,6 +129,9 @@ def analyze(items, o, preview):
     if o.get("mode") in ("ssfSweep", "ssfHold"):
         o.pop("currentRule", None)
         return scale_current(bench.segment_curves(items, o), o.setdefault("paper", {}))
+    if o.get("mode") == "netCharge":
+        o.pop("currentRule", None)
+        return scale_current(coulometry.background_curve(items, o), o.setdefault("paper", {}))
     if o.get("mode") in ("chargeTime", "currentRatio"):
         o.pop("currentRule", None)
         return scale_current(coulometry.curves(items, o), o.setdefault("paper", {}))

@@ -95,12 +95,19 @@ const stagePanel = (() => {
       const current = !full && iScale === 1000 ? 'mA' : 'µA'
       const charge = !full && qScale === 1000 ? 'mC' : 'µC'
       note(s.voltage ? '设定电流 / mA　电位 / ' + s.responseUnit : '设定 / ' + s.unit + '　I / ' + current + '　ΔQ / ' + charge)
-      if (s.native != null) {
+      if (s.native != null || s.electrolysis) {
         const showCharge = (v) => {
           const [value, unit] = scale(v, 'C')
           return fmt(value, 5) + ' ' + unit
         }
-        note('原厂监测 ' + showCharge(s.native) + ' · 首末点积分 ' + showCharge(last.charge))
+        const be = s.electrolysis
+        if (be) {
+          note('累积电量 ' + showCharge(be.q) + (be.net == null ? '' : '　净电量 ' + showCharge(be.net)))
+          if (be.net != null) {
+            note('预电解末段 ' + be.points + ' 点　背景 ' + fmt(be.residual, 5) + ' µA')
+            note('按背景电流扣除 ' + showCharge(be.removed))
+          }
+        } else note('原厂监测 ' + showCharge(s.native) + ' · 首末点积分 ' + showCharge(last.charge))
       }
       note(s.description)
       if (s.single) note(s.single.label + ' 仅有 1 点，保留在采集条件中。')

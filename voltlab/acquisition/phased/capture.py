@@ -10,6 +10,25 @@ from ..decoders.adc import range_base
 from .signals import blocks, calibration, epochs
 
 
+def trial_meta(capture):
+    status = "正在接收"
+    if capture.closed:
+        status = "异常截断" if capture.issue else "收齐预期字节"
+        if capture.issue == "已手动结束离线接收":
+            status = "手动停止"
+    return {
+        "格式": FORMAT,
+        "来源": "合成自检",
+        "方法": capture.source.method,
+        "接收状态": status,
+        "试读方案": capture.source.design,
+        "设备结束": "没有设备确认",
+        "分时总点数": capture.count,
+        "输入块数": capture.blocks,
+        "分时说明": capture.source.note,
+    }
+
+
 class ColumnBuffer:
     """The receiver writes complete rows, with every original ADC field attached."""
 
@@ -179,26 +198,10 @@ class Capture:
     def traces(self, name_type):
         plan = self.plan
         meta = {
-            "格式": FORMAT,
-            "来源": "合成自检",
-            "方法": plan.method,
-            "接收状态": (
-                "手动停止"
-                if self.issue == "已手动结束离线接收"
-                else "异常截断"
-                if self.issue
-                else "收齐预期字节"
-            )
-            if self.closed
-            else "正在接收",
-            "试读方案": self.source.design,
-            "设备结束": "没有设备确认",
-            "分时总点数": self.count,
-            "输入块数": self.blocks,
+            **trial_meta(self),
             "电压满标度 / V": plan.span,
             "电压放大倍数": plan.amp,
             "电位采样间隔 / s": plan.timing.interval,
-            "分时说明": self.source.note,
             "电流方向": "氧化为正" if plan.positive == "anodic" else "还原为正",
         }
         if self.issue:

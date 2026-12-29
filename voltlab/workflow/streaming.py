@@ -101,6 +101,12 @@ class Stream(Recording):
             settings.get("mode", "raw") != "raw" or settings.get("recipe")
         ):
             raise ValueError("两路的量纲不同，请先切回原始曲线并取消处理步骤，再切换通道")
+        if (
+            settings.get("mode") == "netCharge"
+            and self.source.method == "BE"
+            and self.items[channel][0].metadata.get("电解阶段") == "预电解"
+        ):
+            raise ValueError("请先切回电流或累积电量，再查看预电解")
         context = dict(self.context, channel=channel)
         if self.phased:
             context["followPhase"] = auto

@@ -70,6 +70,38 @@ def _drive(wb, drive):
         sheet.append([t["index"], t["time"], t["side"], t["value"], t["raw"]])
 
 
+# Reserve two header rows on every sheet, including continuation pages.
+POINTS_PER_SHEET = 1_048_574
+
+
+def _pages(wb, title, first, headers, arrays):
+    n = len(arrays[0])
+    if not all(len(column) == n for column in arrays):
+        raise ValueError("导出的各列点数不一致")
+    for start in range(0, max(1, n), POINTS_PER_SHEET):
+        part = start // POINTS_PER_SHEET + 1
+        sheet = wb.create_sheet(title + (f"-{part}" if part > 1 else ""))
+        sheet.freeze_panes = "B3"
+        sheet.append(first)
+        sheet.append([literal(key) for key in headers])
+        stop = min(n, start + POINTS_PER_SHEET)
+        for row in zip(*(column[start:stop] for column in arrays), strict=True):
+            sheet.append(list(row))
+
+
+def _background(wb, items, o):
+    from voltlab.workflow.coulometry import background_data
+
+    x, raw, origin, source, residual, removed, net = background_data(items, o)
+    _pages(
+        wb,
+        "电量核对",
+        ["背景来源", source, "背景电流 / A", residual, "电量来源", origin],
+        ["正式电解时间 / s", "原电量 / C", "扣除电量 / C", "净电量 / C"],
+        [x, raw, removed, net],
+    )
+
+
 def book(result, items, o):
     labels, rows, notes = result
     wb = Workbook(write_only=True)
@@ -144,6 +176,8 @@ def book(result, items, o):
             detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
             detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
             detail.append(list(rows.native_line))
+    if o.get("mode") == "netCharge":
+        _background(wb, items, o)
     if hasattr(result, "stages"):
         stages.spreadsheet(wb, result.stages)
     if hasattr(result, "drive"):
@@ -175,17 +209,13 @@ def book(result, items, o):
             sheet.append(list(rows.fit))
     for group, data in [("结果", rows), ("原始", [(name, x, y, f) for name, (k, x, y, f) in items])]:
         for i, (name, x, y, f) in enumerate(data, 1):
-            ws = wb.create_sheet(group + str(i))
-            ws.append(
-                ["文件", "'" + name]
-                + (["文件扫速 / mV/s", name.scan] if getattr(name, "scan", None) else [])
+            first = ["文件", "'" + name] + (
+                ["文件扫速 / mV/s", name.scan] if getattr(name, "scan", None) else []
             )
             headers, arrays = columns(
                 name, x, y, f, kind=items[i - 1][1][0] if group == "原始" else None, labels=labels
             )
-            ws.append([literal(key) for key in headers])
-            for row in zip(*arrays):
-                ws.append(list(row))
+            _pages(wb, group + str(i), first, headers, arrays)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

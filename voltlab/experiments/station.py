@@ -223,3 +223,39 @@ def resolve_phases(row):
         raise ValueError("无法按当前条件试读。" + "。".join(form.warnings))
     n = plan.voltage_count if form.tech == "cp" else intervals(form.num("duration"), plan.sample_us / 1e6)
     return plan, n
+
+
+def resolve_timed(row):
+    """Resolve timed acquisition inputs once in reference potential, volts and seconds."""
+    from .profiles import Profile
+
+    if (
+        not isinstance(row, dict)
+        or row.get("tech") not in ("it", "be", "ocp", "ecn")
+        or row.get("basis") not in ("raw", "rhe")
+        or not isinstance(row.get("fields"), dict)
+        or not isinstance(row.get("ref"), dict)
+    ):
+        raise ValueError("请先填写恒电位、电解、开路或电化学噪声方案")
+    form = Profile(row, reference(row["ref"]), True)
+    form.render()
+    # Use the very same potential text as the raw-scale editor. Otherwise
+    # sub-nanovolt rounding on a scale switch changes synthetic ADC low bits.
+    raw = rebase(row, "raw")
+    settings = dict(interval=form.num("dt"), duration=form.num("duration"))
+    if form.tech == "be":
+        return dict(
+            **settings,
+            level=float(raw["ei"]),
+            pre_level=float(raw["pre"]),
+            pre_time=form.num("preTime", 0),
+            ratio=form.num("ratio", 0, 100),
+        )
+    settings.update(points=form.samples, quiet=form.quiet)
+    if form.tech == "ocp":
+        return dict(**settings, low=float(raw["el"]), high=float(raw["eh"]))
+    if form.tech == "it":
+        return dict(**settings, level=float(raw["ei"]), sensitivity=form.num("sens"))
+    return dict(
+        **settings, sensitivity=form.num("sens"), signal=form.d["signal"], gain=int(form.d["gain"])
+    )
