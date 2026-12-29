@@ -88,6 +88,41 @@ class Record:
     source: dict | None = None
 
 
+def chrono_steps(key, p, a, n):
+    """Only attach boundaries when all independent fields describe the same trace."""
+    width = float(a[197])
+    points = int(a.view("<u4")[114])
+    initial, final, high, low = map(float, p[:4])
+    direction, count, dt = map(float, p[6:9])
+    if (
+        not 1 <= count <= 320
+        or not count.is_integer()
+        or not 1 <= points <= n
+        or points * int(count) != n
+        or not np.isfinite(width)
+        or width <= 0
+        or dt <= 0
+        or not np.isclose(width, points * dt, rtol=2e-6, atol=0)
+    ):
+        return {}
+    if key == "CA":
+        if direction not in (0, 1) or not low <= initial <= high or low == high:
+            return {}
+        pair = (high, low) if direction else (low, high)
+    else:
+        pair = (final, initial)
+    if pair[0] == initial:
+        return {}
+    return {
+        "初始电位 / V": initial,
+        "阶跃段数": int(count),
+        "每段点数": points,
+        "脉宽 / s": float(f"{width:.7g}"),
+        "阶跃序列 / V vs. Ref.": [pair[i % 2] for i in range(int(count))],
+        "设定值说明": "BIN 保存的阶跃程序，按段末采样点计数，非端子电位实测。",
+    }
+
+
 def details(key, fields, u, a, p, raw, n, tail, explicit):
     try:
         when = datetime(*map(int, u[99:105]))
@@ -107,6 +142,8 @@ def details(key, fields, u, a, p, raw, n, tail, explicit):
     }
     if tail:
         info["未参与计算的尾部 / 字节"] = tail
+    if key in ("CA", "CC") and not explicit:
+        info.update(chrono_steps(key, p, a, n))
     if key in TRIAL or explicit:
         info["核验范围"] = "结构推断 · 缺少同布局原厂实文件对照"
     if key in {"CV", "LSV", "SCV", "TAFEL", "DPV", "NPV", "DNPV", "SWV", "ACV", "SHACV", "HMV", "FTACV"}:

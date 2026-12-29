@@ -145,3 +145,26 @@ def test_tpa_time_and_explicit_coordinate():
     np.testing.assert_allclose(d[1], [0.2, 0.4, 0.6, 0.8, 1])
     ((_, d),) = channels(raw_record("LSV", 25, p, explicit=True))
     np.testing.assert_allclose(d[1], np.arange(25) * 0.01)
+
+
+@pytest.mark.parametrize(
+    ("method", "direction", "expected"),
+    [
+        ("CA", 0, [-0.1, 0.6, -0.1]),
+        ("CA", 1, [0.6, -0.1, 0.6]),
+        ("CC", 1, [0.25, 0.15, 0.25]),
+    ],
+)
+def test_step_metadata_requires_consistent_pulse_width_count_and_interval(method, direction, expected):
+    raw = bytearray(raw_record(method, n=750, p=[0.15, 0.25, 0.6, -0.1, 0.1, 0.004, direction, 3, 0.001]))
+    start = prefix(raw)[2]
+    struct.pack_into("<I", raw, start + 4 * 114, 250)
+    struct.pack_into("<f", raw, start + 4 * 197, 0.25)
+    rec = unpack(raw)
+    assert rec.metadata["阶跃序列 / V vs. Ref."] == expected
+    assert rec.metadata["每段点数"] == 250 and rec.metadata["脉宽 / s"] == 0.25
+    assert rec.metadata["阶跃段数"] == 3
+    for field, value in ((114, 249), (197, 0), (192, 0), (197, 0x7FC00000)):
+        partial = unpack(mutate(raw, field, value))
+        assert "每段点数" not in partial.metadata
+        np.testing.assert_array_equal(partial.data, rec.data)
