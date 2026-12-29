@@ -5,7 +5,9 @@ import struct
 from pathlib import Path
 
 from voltlab.acquisition.checks import noise as m
+from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.noise_input import DURATIONS, INTERVALS, CurrentInput
 
 from .dummy import DEFAULT_CHECK, ECHO, FRAME, OBJ, InternalHost, X, Y
 
@@ -17,6 +19,7 @@ class NoiseHost(InternalHost):
 
     def settings_boundary(self):
         self.selector(self.internal)
+        self.put(OBJ + 0xF98, int(self.connection))
         c = self.plan.spec
         self.put(OBJ + 0xF68, 0)
         self.put(OBJ + 0x12FC, 3)
@@ -45,17 +48,20 @@ class NoiseHost(InternalHost):
         self.payload = True
         self.rx += self.raw
 
-    def compare(self, p, ratio, *, selector=1, prefix=0):
+    def compare(self, p, ratio, *, selector=1, prefix=0, connection=True, raw=None):
+        self.connection = connection
         spec = p.spec
         n = prefix or spec.length
         self.partial, self.payload = bool(prefix), False
         self.internal, self.check, self.plan = selector, DEFAULT_CHECK, p
         self.baselines = iter(p.reference)
         self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
-        raw = b"".join(
-            ((32755 + i % 26) * spec.divider + i).to_bytes(5, "little")
-            for i in range(n * len(spec.channel))
-        )
+        if raw is None:
+            raw = b"".join(
+                ((32755 + i % 26) * spec.divider + i).to_bytes(5, "little")
+                for i in range(n * len(spec.channel))
+            )
+        assert len(raw) == n * spec.size
         self.init(
             spec.interval,
             spec.interval * spec.length,
@@ -65,7 +71,17 @@ class NoiseHost(InternalHost):
             gain=spec.adc_gain,
         )
         assert self.get(OBJ + 0x1340) == n and self.cursor == len(self.rx)
-        expected = [*p.setup, (p.request, 0)]
+        setup = p.setup
+        if not connection:
+            plan = CurrentInput(
+                spec.interval if spec.interval in INTERVALS else round(spec.interval, 3), spec.length
+            )
+            setup, request, finish = plan.sequence(
+                dict(channel=1, span=10.0, zero=spec.adc_zero, gain=spec.adc_gain)
+            )
+            assert setup == tuple((tx, ms) for tx, ms in p.setup if tx != CHECK)
+            assert p.request == request and p.finish == finish
+        expected = [*setup, (p.request, 0)]
         if prefix:
             assert self.halted == "end of recorded prefix"
         else:
@@ -78,7 +94,7 @@ class NoiseHost(InternalHost):
             tx += sent
             if wait:
                 waits.append((i, wait))
-            if not prefix and i == len(p.setup) + 1:
+            if not prefix and i == len(setup) + 1:
                 tx += bytes((27, 27))
                 waits.extend([(i, 100)] * 2)
         assert tx == self.tx and waits == self.waits, (waits, self.waits)
@@ -144,6 +160,25 @@ def trials():
                 )
 
 
+def verify_detached(exe):
+    host = NoiseHost(exe)
+    count = points = stopped = 0
+    for dt in INTERVALS:
+        for d in DURATIONS:
+            p = m.build(
+                "I",
+                dt,
+                round(d / dt),
+                first=dict(channel=1, span=10.0, zero=single(0.001), gain=single(0.996)),
+            )
+            for switch in (0, 1):
+                count += 1
+                points += host.compare(p, 1.0, connection=False, selector=switch)
+                assert not any(k in (2, 7, 12, 50, 51) for k, _ in host.frames)
+                stopped += host.compare(p, 1.0, connection=False, selector=switch, prefix=5)
+    return count, points, stopped
+
+
 def verify(exe):
     h = NoiseHost(exe)
     count = points = stopped = 0
@@ -160,7 +195,6 @@ if __name__ == "__main__":
         raise SystemExit("核对依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print(
-        "ECN 三种通道对照 %d 组，完整 %d 点，提前停止 %d 点。未连接仪器。"
-        % verify(parser.parse_args().exe)
-    )
+    parser_args = parser.parse_args()
+    print("ECN 断夹电流输入 %d 组，完整 %d 点，提前停止 %d 点。" % verify_detached(parser_args.exe))
+    print("ECN 三种通道对照 %d 组，完整 %d 点，提前停止 %d 点。未连接仪器。" % verify(parser_args.exe))

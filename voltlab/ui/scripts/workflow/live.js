@@ -197,6 +197,10 @@ function startPlayback(name) {
   if (signalInput.active) {
     status(signalInput.device ? 'USB 采集 · 电极夹保持断开' : '离线分块接收 · 完整采样点自动保存')
     text('hint', signalInput.device ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。' : '接收时可调整分析和标记时刻。暂停只影响文件读取。')
+    if (signalInput.noise) {
+      status('ECN 电流输入检查 · 电极夹保持断开')
+      text('hint', '显示断夹输入的电流统计。逐点保存原码和到达时间，不代表真实样品。')
+    }
     if (signalInput.internal) {
       status('内置电阻检查 · 电极夹保持断开')
       text('hint', '测试按设定电位显示，原码与到达时间逐点保存。')
@@ -247,7 +251,7 @@ async function finishReplay() {
 function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
-      const mark = await api('pin', { note: signalInput.internal ? '内置电阻检查标记' : '空载采集标记' })
+      const mark = await api('pin', { note: signalInput.internal ? '内置电阻检查标记' : signalInput.noise ? '断夹电流标记' : '空载采集标记' })
       status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
     })
   }

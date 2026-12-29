@@ -9,7 +9,7 @@ from time import monotonic
 
 from voltlab import __version__
 
-from . import dummy, trailer
+from . import dummy, noise_input, trailer
 from .decoders.adc import Channel, single
 from .decoders.charge_adc import Charge
 from .decoders.pulse_adc import Pulse
@@ -30,11 +30,20 @@ def _spec(message, timing):
             codec = dummy.frequency.Input
         elif isinstance(timing, dummy.spectral.Check):
             codec = dummy.spectral.Input
-        c = codec(**message["spec"])
+        if isinstance(timing, noise_input.CurrentInput):
+            payload = message["spec"]
+            if not isinstance(payload, dict) or payload.get("codes") not in ([], ()):
+                raise ValueError("ECN 固定量程与计划不符")
+            c = noise_input.Potential(**dict(payload, codes=()))
+        else:
+            c = codec(**message["spec"])
     except (KeyError, TypeError):
         raise ValueError("未收到完整的通道设置") from None
     if not abs(c.adc_zero) < single(0.12) or not single(0.95) < c.adc_gain < single(1.05):
         raise ValueError("实验电脑的 ADC 标定异常")
+    if isinstance(timing, noise_input.CurrentInput):
+        timing.verify(c)
+        return c
     if isinstance(timing, dummy.IMPEDANCE_CHECKS):
         if c != timing.channel(*c.coefficients()):
             raise ValueError("实验电脑的双路采样窗与本机计划不符")
@@ -86,6 +95,8 @@ def _event(row):
 
 def _startup(message, spec, timing):
     check = message.get("connection_check")
+    if isinstance(timing, noise_input.CurrentInput):
+        return noise_input.recheck(check, spec)
     if dummy.resistor.supported(timing):
         return dummy.resistor.recheck(check, spec)
     code = check.get("raw") if isinstance(check, dict) else None
@@ -150,9 +161,14 @@ def _block(m, index, last, points):
     return bytes.fromhex(raw), times
 
 
-def receive(process, port, *, interval, points, trace, ready, received, cancel, internal=None):
-    timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
-    load_check = dummy.resistor.supported(timing)
+def receive(
+    process, port, *, interval, points, trace, ready, received, cancel, internal=None, noise_current=False
+):
+    noise = noise_input.resolve(noise_current, internal, interval, points)
+    timing = noise or (
+        plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
+    )
+    load_check = bool(noise) or dummy.resistor.supported(timing)
     ft = isinstance(timing, dummy.ft_resistor.Program)
     hmv = isinstance(timing, dummy.hmv_resistor.Program)
     ft_codes = [] if ft else None
@@ -210,7 +226,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     points,
                 ):
                     raise ValueError("实验电脑采集程序、端口或计划不一致")
-                if m.get("internal") != internal:
+                if m.get("internal") != internal or m.get("noise_current", False) is not noise_current:
                     raise ValueError("实验电脑测试条件与本机不符")
                 stage = "opening"
                 if not stopped:
@@ -245,7 +261,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
             elif kind == "load" and stage == "load" and spec and load_check:
                 check = _startup(m, spec, timing)
                 if not check["passed"]:
-                    raise ValueError("实验电脑内阻响应未通过")
+                    raise ValueError("实验电脑 ECN 零偏超限" if noise else "实验电脑内阻响应未通过")
                 if ft:
                     physical = dummy.ft_resistor.recheck(timing, reported_dac, check["words"])
                     trace["dac"] = dummy.ft_resistor.verification(physical)
@@ -288,6 +304,8 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     spec.validate(data, index + 1)
                 else:
                     validate_counts(data, frame)
+                if noise:
+                    noise_input.decode(spec, data, index + 1, 0.0)
                 received(data, t)
                 index, last = index + 1, t
             elif kind == "done" and stage != "hello":
@@ -297,13 +315,13 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 except IOError:
                     # A failed preflight can be the only reading. Check the
                     # raw value locally without losing the termination error.
-                    if internal is not None and spec is not None and m.get("connection_check"):
+                    if (noise or internal is not None) and spec is not None and m.get("connection_check"):
                         try:
                             trace["connection_check"] = _startup(m, spec, timing)
                         except ValueError:
                             pass
                     raise
-                if internal is not None and index:
+                if (noise or internal is not None) and index:
                     checked = _startup(m, spec, timing)
                     if not checked["passed"] or (load_check and trace.get("connection_check") != checked):
                         raise ValueError("实验电脑启动检查结果不一致")

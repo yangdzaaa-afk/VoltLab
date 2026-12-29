@@ -321,6 +321,18 @@ def check_instrument(evaluate, until, click, loaded):
         " && $('benchZeroReport').textContent.includes('1 项超限') && $('benchZeroReport').textContent.includes('诊断已保存')",
         "零偏分档核对与诊断",
     )
+    evaluate("$('benchMethod').value='ECN'; $('benchMethod').onchange(); true")
+    until(
+        "$('benchSpot').hidden && $('benchBegin').disabled && $('benchPlan').textContent.includes('40 点') && $('benchDetail').textContent.includes('不施加激励')",
+        "ECN 断夹电流入口",
+    )
+    click("#benchIsolated")
+    until("!$('benchBegin').disabled", "ECN 独立确认")
+    evaluate("$('benchNoiseInterval').value='0.125'; $('benchNoiseInterval').onchange();true")
+    until(
+        "$('benchBegin').disabled && !$('benchIsolated').checked && $('benchPlan').textContent.includes('80 点')",
+        "ECN 参数变化后重置确认",
+    )
     evaluate("$('benchMethod').value='OCPT'; $('benchMethod').onchange(); true")
     until(
         "!$('benchZeroReport').textContent && !$('benchSpot').hidden && !$('benchIsolated').checked",

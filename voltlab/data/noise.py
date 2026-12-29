@@ -68,6 +68,8 @@ def statistics(items, window=None):
     result = dict(
         n=len(t), paired=len(signals) == 2, series={}, ratio=None, detrendedRatio=None, issue=""
     )
+    if meta.get("断夹电流输入") is True:
+        result["detached"] = True
     if (
         not np.all(np.isfinite(t))
         or not np.all(np.diff(t) > 0)

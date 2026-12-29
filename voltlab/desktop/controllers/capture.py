@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from voltlab.acquisition import dummy, station
+from voltlab.acquisition import dummy, noise_input, station
 from voltlab.acquisition.decoders.pulse_adc import GROUPS
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
@@ -129,6 +129,7 @@ def bench_info(api, cmd, p):
     return dict(
         ports=candidates(),
         intervals=sorted(FILTER),
+        noiseCurrent=dict(intervals=noise_input.INTERVALS, durations=noise_input.DURATIONS),
         target="本机 USB",
         internal=dict(
             levels=dummy.LEVELS,
@@ -324,6 +325,14 @@ def bench(api, cmd, p):
             p["port"], confirmed=p["confirmed"], remote=remote, low_pair=cmd == "instrumentSensitivity"
         )
     internal = p.get("internal")
+    noise = noise_input.resolve(
+        p.get("noiseCurrent", False), internal, p.get("interval"), p.get("points")
+    )
+    if noise and (
+        cmd != "instrumentStart"
+        or set(p) - {"target", "port", "confirmed", "options", "interval", "points", "noiseCurrent"}
+    ):
+        raise ValueError("ECN 电流检查只接受采样间隔和点数")
     if internal is not None:
         if cmd == "instrumentSpot":
             raise ValueError("单次读数只用于开路输入")
@@ -338,7 +347,15 @@ def bench(api, cmd, p):
                 raise ValueError(f"{exc}。退出未确认，请保持断开并现场核实仪器状态") from exc
             raise
     options = p["options"]
-    if internal is not None:
+    if noise:
+        settings = dict(
+            mode="raw",
+            area="",
+            currentSign="record",
+            limit=100,
+            paper=preferences(options.get("paper", {})),
+        )
+    elif internal is not None:
         settings = profile(dict(options, area="", basis="raw", currentSign="record"), has_potential=False)
         settings.pop("ref", None)
         mode = p.get("plotMode", "raw")
@@ -375,6 +392,7 @@ def bench(api, cmd, p):
             interval=p.get("interval"),
             points=p.get("points"),
             internal=internal,
+            noise_current=bool(noise),
             channel=p.get("channel", 0),
             settings=settings,
             driver=remote.acquire if remote else None,

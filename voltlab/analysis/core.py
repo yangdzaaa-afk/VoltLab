@@ -212,7 +212,13 @@ def process(items, o):
                         msg += f" · 溢出 {len(spikes)} 点，首次在第 {spikes[0] + 1} 点"
                 q = source.get("接收累积电量 / C")
                 if q is not None and len(q) >= len(x) and not o.get("cycle") and not o.get("recipe"):
-                    msg += f" · 接收累积电量 {charge_text(q[len(x) - 1])}"
+                    total = q[len(x) - 1]
+                    if meta.get("断夹电流输入") is True:
+                        msg += (
+                            f" · 氧化为正电量 {charge_text(-total)} · 方向设置前电量 {charge_text(total)}"
+                        )
+                    else:
+                        msg += f" · 接收累积电量 {charge_text(total)}"
             if (
                 k == "t"
                 and np.all(np.diff(x) > 0)

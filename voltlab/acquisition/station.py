@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from voltlab import __version__
 
-from . import dummy, remote_stream
+from . import dummy, noise_input, remote_stream
 from .calibration import checked_record
 from .checks import converters, offsets, sensitivity
 from .ocpt_run import plan
@@ -345,9 +345,22 @@ class Station:
             return checked
 
     def acquire(
-        self, port, *, confirmed, interval, points, trace, ready, received, cancel, internal=None
+        self,
+        port,
+        *,
+        confirmed,
+        interval,
+        points,
+        trace,
+        ready,
+        received,
+        cancel,
+        internal=None,
+        noise_current=False,
     ):
-        if internal is None:
+        if noise_input.resolve(noise_current, internal, interval, points):
+            selection = ["--ecn-current"]
+        elif internal is None:
             plan(interval, points)
             selection = ["--ocpt"]
         else:
@@ -441,4 +454,5 @@ class Station:
                     received=received,
                     cancel=cancel,
                     internal=internal,
+                    **(dict(noise_current=True) if noise_current else {}),
                 )

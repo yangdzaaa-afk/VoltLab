@@ -531,3 +531,36 @@ def test_probe_reports_only_an_actionable_reason(config, monkeypatch, stdout, st
     child.assert_called_once()
     body = child.call_args.args[0][-1]
     assert "VoltLab-*" in body and "SerialPort" not in body and "Remove-Item" not in body
+
+
+def test_remote_current_only_requires_an_exclusive_request(config, monkeypatch):
+    remote = station.Station(**config)
+    run = Mock(return_value=ok())
+    monkeypatch.setattr(station.subprocess, "run", run)
+    from unittest.mock import MagicMock
+
+    proc = MagicMock()
+    monkeypatch.setattr(station.subprocess, "Popen", proc)
+    sink = Mock()
+    monkeypatch.setattr(station.remote_stream, "receive", sink)
+    opts = dict(
+        confirmed=True,
+        trace={},
+        points=40,
+        interval=0.25,
+        ready=Mock(),
+        received=Mock(),
+        cancel=lambda: False,
+        noise_current=True,
+    )
+    for override in (dict(internal=dict(method="i-t", mv=5)), dict(points=41), dict(noise_current=1)):
+        with pytest.raises(ValueError):
+            remote.acquire("COM8", **(opts | override))
+    run.assert_not_called()
+    proc.assert_not_called()
+    remote.acquire("COM8", **opts)
+    cmd = proc.call_args.args[0]
+    assert {"--ecn-current", "--stream", "--isolated"} <= set(cmd)
+    assert not {"--internal", "--ocpt", "--millivolts"}.intersection(cmd)
+    assert cmd[cmd.index("--interval") + 1] == "0.25" and cmd[cmd.index("--points") + 1] == "40"
+    assert sink.call_args.kwargs["noise_current"] is True

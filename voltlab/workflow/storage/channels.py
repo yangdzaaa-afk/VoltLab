@@ -168,6 +168,11 @@ def read_channels(
             and (
                 (k == "V" and name.technique == "OCPT")
                 or (
+                    k == "t"
+                    and name.technique == "ECN"
+                    and (name.metadata or {}).get("断夹电流输入") is True
+                )
+                or (
                     k in ("E", "t", "C", "ZE", "ZT", "Z")
                     and (name.metadata or {}).get("内置电阻") is True
                 )

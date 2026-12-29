@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from voltlab import __version__
-from voltlab.acquisition import dummy
+from voltlab.acquisition import dummy, noise_input
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.ocpt_run import acquire
 from voltlab.acquisition.spot import isolated_spot
@@ -21,6 +21,11 @@ def main(argv=None):
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--ecn-current",
+        action="store_true",
+        help="ECN input only. Disconnected leads, no waveform. Requires --stream.",
+    )
     group.add_argument(
         "--ocpt", action="store_true", help="Isolated OCPT input series. Changes measurement paths."
     )
@@ -137,8 +142,17 @@ def main(argv=None):
         parser.error("--offsets requires --isolated --baud 115200.")
     if args.imp_check and (not args.isolated or args.baud != 115200):
         parser.error("--imp-check requires --isolated --baud 115200.")
-    if args.stream and (not (args.ocpt or args.internal) or args.stop_after is not None):
-        parser.error("--stream requires --ocpt or --internal without --stop-after.")
+    if args.ecn_current:
+        if not args.stream:
+            parser.error("--ecn-current requires --stream with a live controller.")
+        try:
+            noise_input.CurrentInput(args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.stream and (
+        not (args.ocpt or args.internal or args.ecn_current) or args.stop_after is not None
+    ):
+        parser.error("--stream requires --ocpt, --ecn-current or --internal without --stop-after.")
     internal = None
     waveform = (args.width, args.rate, args.direction, args.segments, args.hold_ms)
     if (args.internal == "i-t") != (args.millivolts is not None):
@@ -308,7 +322,7 @@ def main(argv=None):
         parser.error("Waveform settings require a sweep or step check.")
     elif args.internal:
         internal = dict(method="i-t", mv=args.millivolts)
-    if args.ocpt or args.internal:
+    if args.ocpt or args.internal or args.ecn_current:
         if (
             not args.isolated
             or args.baud != 115200
@@ -335,7 +349,13 @@ def main(argv=None):
     if args.stream:
         from voltlab.acquisition.bench_stream import stream
 
-        return stream(args.port, args.interval, args.points, internal=internal)
+        return stream(
+            args.port,
+            args.interval,
+            args.points,
+            internal=internal,
+            **(dict(noise_current=True) if args.ecn_current else {}),
+        )
     trace = dict(
         version=__version__,
         utc=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

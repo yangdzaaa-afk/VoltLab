@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition import dummy, ocpt_run
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition import dummy, noise_input, ocpt_run
+from voltlab.acquisition.decoders.adc import single, timed
 from voltlab.data import TraceName
 from voltlab.data.fourier import Sampling
 from voltlab.workflow.components import Components, MixedComponents, SpectralComponents, SweepComponents
@@ -57,6 +57,7 @@ class InstrumentStream(Stream):
         driver=None,
         remote=False,
         internal=None,
+        noise_current=False,
         channel=0,
     ):
         if (
@@ -65,6 +66,7 @@ class InstrumentStream(Stream):
             or not (port.startswith("COM") and port[3:].isascii() and port[3:].isdigit())
         ):
             raise ValueError("请核实仪器空闲、端口正确且电极夹已断开")
+        self.noise = noise_input.resolve(noise_current, internal, interval, points)
         self.internal = None if internal is None else dict(internal)
         self.check = dummy.resolve(self.internal, interval, points) if self.internal is not None else None
         if self.check:
@@ -92,10 +94,12 @@ class InstrumentStream(Stream):
             if self.spectral
             else self.check.timing
             if self.check
-            else ocpt_run.plan(interval, points)
+            else self.noise or ocpt_run.plan(interval, points)
         )
-        self.method = self.check.method if self.check else "OCPT"
-        self.kind = {"OCPT": "V", "CA": "t", "i-t": "t", "STEP": "t", "CC": "C"}.get(self.method, "E")
+        self.method = self.check.method if self.check else "ECN" if self.noise else "OCPT"
+        self.kind = {"OCPT": "V", "ECN": "t", "CA": "t", "i-t": "t", "STEP": "t", "CC": "C"}.get(
+            self.method, "E"
+        )
         self.axis = None
         self.decode = None
         self.overflows = 0
@@ -106,7 +110,10 @@ class InstrumentStream(Stream):
             self.batch_size = dummy.ft_resistor.BATCH
         elif self.method in (*dummy.STEPS, "STEP", "CV", "LSV", "TAFEL") and interval <= 0.020:
             self.batch_size = min(8, max(1, round(0.040 / interval)))
-        self.driver = driver or (dummy.acquire if self.check else ocpt_run.acquire)
+        self.driver = driver or (
+            dummy.acquire if self.check else noise_input.acquire if self.noise else ocpt_run.acquire
+        )
+        self.remote_noise = self.noise is not None and driver is not None
         self.trace = {}
         self.recorder = None
         self.spec = None
@@ -149,6 +156,20 @@ class InstrumentStream(Stream):
             "坐标来源": "按原厂结束时的点号 × 间隔。另存主机收到时间。",
             "电位说明": "空载输入，非样品电位。RHE 换算仅供显示检查。",
         }
+        if self.noise:
+            self.info.pop("电位说明")
+            self.info.update(
+                {
+                    "方法": "ECN",
+                    "断夹电流输入": True,
+                    "通道": "电流",
+                    "电流方向": "氧化为正",
+                    "灵敏度 / (A/V)": noise_input.noise.SENSITIVITY,
+                    "电量说明": "按方向设置前电流逐点累积，与氧化为正的显示电流异号。",
+                    "坐标来源": "单精度逐点累加间隔。另存主机收到时间。",
+                    "测量说明": "电极夹断开，零电阻电流计输入。未连接样品，不用于评估电化学噪声水平。",
+                }
+            )
         if self.check:
             self.info.update(
                 {
@@ -365,6 +386,9 @@ class InstrumentStream(Stream):
         a = self.matrix[: self.count].T.view()
         a.flags.writeable = False
         name.source = {self.raw_key: a[2], ARRIVAL: a[3], "ADC 校正电压 / V": a[4]}
+        if self.noise:
+            name.metadata["溢出点数"] = self.overflows
+            name.source.update({"溢出标志": a[6], "方向设置前电流 / A": a[8], "接收累积电量 / C": a[5]})
         if self.check:
             name.metadata["溢出点数"] = self.overflows
             name.source["溢出标志"] = a[6]
@@ -389,7 +413,10 @@ class InstrumentStream(Stream):
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")
-        if self.spectral:
+        if self.noise:
+            self.noise.verify(spec)
+            self.axis = timed(spec)
+        elif self.spectral:
             codec = dummy.frequency.Input if self.method == "IMP" else dummy.spectral.Input
             if not isinstance(spec, codec) or spec != self.check.channel(*spec.coefficients()):
                 raise ValueError("双通道设置与阻抗测试条件不符")
@@ -416,7 +443,7 @@ class InstrumentStream(Stream):
                     )
                 if "prescale" in self.trace["dac"]:
                     self.info["合成器分频"] = self.trace["dac"]["prescale"]
-        if not self.spectral:
+        if not self.spectral and not self.noise:
             self.decode = dummy.Decoder(spec)
         self.info.update(
             {
@@ -486,14 +513,35 @@ class InstrumentStream(Stream):
                     self.info["波形设置"] = dummy.ft_resistor.verification(physical)
                     self.info["设备参考系数"] = physical.native.ratio
                     self.info["直流电位字"] = self.info["波形设置"]["dc"]
-        if self.spectral:
+        if self.noise:
+            if not i:
+                verified = noise_input.recheck(self.trace.get("connection_check"), self.spec)
+                if not verified["passed"]:
+                    raise ValueError("ECN 零偏核查未通过")
+                self.info["启动检查"] = verified
+            previous = float(self.matrix[i - 1, 5]) if i else 0.0
+            p = noise_input.decode(self.spec, raw, i + 1, previous)
+            x = next(self.axis)
+        elif self.spectral:
             p = self.spec.sample(raw, i + 1)
             x = next(self.axis) if self.axis is not None else elapsed
         else:
             p = self.decode(raw, i)
             self.overflows += bool(p.overflow)
             x = next(self.axis) if self.axis is not None else single((i + 1) * self.spec.interval)
-        if self.compound:
+        if self.noise:
+            self.matrix[i] = (
+                x,
+                p.values[0],
+                int.from_bytes(raw, "little"),
+                elapsed,
+                p.volts[0],
+                p.charge,
+                int(p.overflow),
+                0.0,
+                p.auxiliary[0],
+            )
+        elif self.compound:
             self.compound.append(i, x, p, raw, elapsed)
         else:
             self.matrix[i] = (
@@ -587,6 +635,9 @@ class InstrumentStream(Stream):
                 "ok": "内阻核对后未收到首点",
             }[check["reason"]]
             details["启动检查"] = check
+        elif check and self.noise:
+            details["失败环节"] = "ECN 零偏超限" if not check["passed"] else "等待 ECN 首点"
+            details["启动检查"] = check
         elif check:
             details["启动检查"] = {
                 k: check[k] for k in ("raw", "zero", "gain", "potential_V", "passed") if k in check
@@ -616,6 +667,7 @@ class InstrumentStream(Stream):
                     received=self._sample,
                     cancel=self.stop.is_set,
                     **(dict(internal=self.internal) if self.check else {}),
+                    **(dict(noise_current=True) if self.remote_noise else {}),
                 )
             except Exception as exc:
                 problem = str(exc) or type(exc).__name__
@@ -649,7 +701,7 @@ class InstrumentStream(Stream):
                     self.info["重新握手（步骤、指令、首发及两次回显耗时 ms）"] = timing["echoes"]
                 if timing["phase"]:
                     self.info["积分通信（步骤、首字节 ms、分段数、全程 ms）"] = timing["phase"]
-            if self.check and self.trace.get("connection_check"):
+            if (self.noise or self.check) and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
             if problem:
                 self.info["恢复提示"] = problem

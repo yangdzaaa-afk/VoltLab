@@ -12,6 +12,7 @@ async function instrumentDialog() {
   if (!pane.isConnected || !$('box').open) return
   const types = {
     OCPT: '开路电位',
+    ECN: '断夹检查 · 电流噪声',
     ZERO: '硬件自检 · 零偏',
     SENSE: '硬件自检 · 首档灵敏度',
     CAL: '查看标定记录 · 只读',
@@ -58,7 +59,7 @@ async function instrumentDialog() {
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
   const diagnostics = ['CAL', 'ZERO', 'SENSE']
-  const methods = ['OCPT', ...diagnostics, ...resistorChecks]
+  const methods = ['OCPT', 'ECN', ...diagnostics, ...resistorChecks]
   const choose = identify(select(methods.map((m) => [m, diagnostics.includes(m) ? types[m] : m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
@@ -68,6 +69,9 @@ async function instrumentDialog() {
   duration.step = 'any'
   duration.value = tech === 'ocp' ? fields().duration : '5'
   const numbers = (values, unit) => select(values.map((v) => [String(v), v + ' ' + unit]))
+  const noiseSeconds = identify(numbers(info.noiseCurrent.durations, 's'), 'NoiseDuration')
+  const noiseDT = identify(select(info.noiseCurrent.intervals.map((v) => [v, v * 1000 + ' ms'])), 'NoiseInterval')
+  noiseDT.value = '0.25'
   const level = identify(numbers(info.internal.levels, 'mV'), 'Level')
   level.value = '0'
   const amplitude = identify(select([]), 'Amplitude')
@@ -167,6 +171,9 @@ async function instrumentDialog() {
   const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (method === 'ECN') {
+      return { noiseCurrent: true, points: Math.round(+noiseSeconds.value / +noiseDT.value), interval: +noiseDT.value }
+    }
     if (method === 'FTACV') {
       const frequency = +ftHz.value, period_points = +ftSamples.value
       return {
@@ -268,10 +275,11 @@ async function instrumentDialog() {
     const max = p.internal ? 600 : 3000
     const seconds = p.seconds ?? +(p.points * p.interval).toFixed(6)
     const impedance = choose.value === 'IMP' || isSpectral()
-    const valid = ['STEP', 'IPAD', 'SSF', 'FTACV'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = p.noiseCurrent ? info.noiseCurrent.intervals.includes(p.interval) && info.noiseCurrent.durations.includes(seconds)
+      : ['STEP', 'IPAD', 'SSF', 'FTACV'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
-    const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
+    const load = p.noiseCurrent ? '断夹电流 · 100 µA/V' : p.internal ? '内置 1 kΩ 电阻' : '开路输入'
     summary.textContent = p.problem || (impedance
       ? load + '　·　' + p.points + ' 点　·　' + (method === 'IMP' ? '采集约 ' + sweep().estimate + ' 秒' : '约 2 秒 / 点')
       : valid
@@ -326,14 +334,16 @@ async function instrumentDialog() {
       path = '恒电位 ' + p.internal.mv + ' mV。'
     }
     const proof = info.internal.loadTests.includes(method)
-    description.textContent = p.internal
+    description.textContent = p.noiseCurrent
+      ? '先检查七个零偏读数，再记录电流和噪声统计。电极夹保持断开，不施加激励波形。此处读数不能用于评价样品。'
+      : p.internal
       ? path + (proof ? '先核对 1 kΩ 内阻响应和采集档零点。仅作自检，不换算 RHE。' : '不套用样品条件，不换算 RHE 或电流密度。')
       : '显示换算　' + reference + '。悬空读数不能作为样品电位。'
-    one.hidden = !!p.internal
-    one.disabled = busy || !isolated.checked || !port.value || !!p.internal
-    start.textContent = p.internal ? '开始内置电阻检查' : '开始连续采集'
+    one.hidden = !!p.internal || !!p.noiseCurrent
+    one.disabled = busy || !isolated.checked || !port.value || one.hidden
+    start.textContent = p.noiseCurrent ? '开始电流检查' : p.internal ? '开始内置电阻检查' : '开始连续采集'
     start.disabled = busy || !isolated.checked || !port.value || !valid
-    for (const control of [choose, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, ftBias, ftScan, ftPlot, ftHz, detect]) control.disabled = busy
+    for (const control of [choose, noiseDT, noiseSeconds, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, ftBias, ftScan, ftPlot, ftHz, detect]) control.disabled = busy
     sampling.disabled = busy || sampling.options.length < 2
     target.disabled = busy || !info.remote
     if (method === 'SCV') rate.disabled = true
@@ -391,6 +401,8 @@ async function instrumentDialog() {
       period.replaceChildren(...options.map((v) => new Option(square ? 1000 / v + ' Hz' : v + ' ms', String(v))))
       period.value = options.includes(previous) ? String(previous) : '200'
       rows.push(field('电位范围', pulseWidth), field(square ? '频率' : '周期', period), field('扫描方向', direction))
+    } else if (method === 'ECN') {
+      rows.push(field('采样间隔', noiseDT), field('时长', noiseSeconds))
     } else {
       const current = dt.value || (tech === 'ocp' ? fields().dt : '')
       const it = method === 'i-t'
@@ -529,7 +541,7 @@ async function instrumentDialog() {
   frequency.onchange = period.onchange = channel.onchange = pulseWidth.onchange = reset
   ftHz.onchange = () => { ftGrid(); reset() }
   ftSamples.onchange = ftScan.onchange = ftBias.onchange = ftPlot.onchange = reset
-  duration.oninput = dt.onchange = reset
+  duration.oninput = dt.onchange = noiseDT.onchange = noiseSeconds.onchange = reset
   isolated.onchange = validate
   choose.onchange = layout
   const link = el('div', '')

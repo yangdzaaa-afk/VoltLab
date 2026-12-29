@@ -13,7 +13,7 @@ from time import monotonic
 
 from voltlab import __version__
 
-from . import dummy, ocpt_run
+from . import dummy, noise_input, ocpt_run
 
 
 class Control:
@@ -114,9 +114,12 @@ class Pipe:
             self.control.stop("write")
 
 
-def serve(port, interval, points, control, emit, *, internal=None):
+def serve(port, interval, points, control, emit, *, internal=None, noise_current=False):
+    noise = noise_input.resolve(noise_current, internal, interval, points)
     load_check = False
-    if internal is None:
+    if noise:
+        load_check = True
+    elif internal is None:
         ocpt_run.plan(interval, points)
     else:
         load_check = dummy.resistor.supported(dummy.resolve(internal, interval, points))
@@ -157,11 +160,25 @@ def serve(port, interval, points, control, emit, *, internal=None):
             emit("point", index=index, raw=raw.hex(), elapsed=elapsed)
             index += 1
 
-    emit("hello", version=__version__, port=port, interval=interval, points=points, internal=internal)
+    emit(
+        "hello",
+        version=__version__,
+        port=port,
+        interval=interval,
+        points=points,
+        internal=internal,
+        **({"noise_current": True} if noise else {}),
+    )
     error = ""
     try:
         if control.wait(control.begin):
-            driver = dummy.acquire if internal is not None else ocpt_run.acquire
+            driver = (
+                noise_input.acquire
+                if noise
+                else dummy.acquire
+                if internal is not None
+                else ocpt_run.acquire
+            )
             driver(
                 port,
                 confirmed=True,
@@ -202,7 +219,7 @@ def serve(port, interval, points, control, emit, *, internal=None):
     return 1 if error else 0
 
 
-def stream(port, interval, points, *, internal=None):
+def stream(port, interval, points, *, internal=None, noise_current=False):
     control = Control()
     reader, writer = sys.stdin.fileno(), sys.stdout.fileno()
     if sys.platform == "win32":
@@ -213,6 +230,8 @@ def stream(port, interval, points, *, internal=None):
     pipe = Pipe(control, writer)
     try:
         Thread(target=control.listen, args=(reader,), daemon=True).start()
-        return serve(port, interval, points, control, pipe.emit, internal=internal)
+        return serve(
+            port, interval, points, control, pipe.emit, internal=internal, noise_current=noise_current
+        )
     finally:
         pipe.close()

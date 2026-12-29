@@ -138,6 +138,7 @@ function renderNoise(s) {
     box.append(el('p', s.issue))
     return
   }
+  if (s.detached) box.append(el('p', '电极夹断开，仅用于检查电流输入。'))
   const keys = ['i', 'u'].filter((key) => s.series[key])
   const labels = { i: '电流', u: '电压' }
   const names = { mean: '均值', span: '峰峰值', sigma: '标准差', detrended: '去趋势后' }
@@ -152,7 +153,8 @@ function renderNoise(s) {
   header.append(el('th', '原始值'))
   for (const k of keys) header.append(el('th', labels[k]))
   const raw = [['有效点数', s.n], ['指标', ...keys.map((key) => labels[key] + (key === 'i' ? ' / A' : ' / V'))]]
-  if (s.window) raw.splice(1, 0, ['开始 / s', s.window[0]], ['结束 / s', s.window[1]])
+  if (s.detached) raw.unshift(['来源', '断夹电流检查，未接样品'])
+  if (s.window) raw.splice(s.detached ? 2 : 1, 0, ['开始 / s', s.window[0]], ['结束 / s', s.window[1]])
   const body = table.createTBody()
   for (const [field, label] of Object.entries(names)) {
     const row = body.insertRow()
@@ -342,7 +344,7 @@ function display([img, notes, names, last, labels, geometry]) {
       const pair = val
         .trim()
         .match(
-          /^(峰电位|净峰高|基线|净电量|记录电量|背景电流|背景来源|扣除电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|接收累积电量|首末点间梯形积分|积分|初始电流|末点|对应时间|首个读数|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
+          /^(峰电位|净峰高|基线|净电量|记录电量|背景电流|背景来源|扣除电量|区间电量|时间均值|变化量|斜率|截距|最小|对应电位|电量|原表电量|接收累积电量|氧化为正电量|方向设置前电量|首末点间梯形积分|积分|初始电流|末点|对应时间|首个读数|Rs|Rct|C|RMSE|R²|Cdl|ECSA) (.*)$/,
         )
       if (!pair) {
         article.append(el('span', val))

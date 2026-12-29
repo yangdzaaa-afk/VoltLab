@@ -344,7 +344,9 @@ const signalInput = (() => {
   }
 
   async function present(reply, last, device = false) {
-    active = { last, offset: reply.offset, device, record: reply.record, internal: reply.options.capture?.origin === 'internal' }
+    active = { last, offset: reply.offset, device, record: reply.record,
+      noise: device && reply.options.capture?.method === 'ECN',
+      internal: reply.options.capture?.origin === 'internal' }
     $('box').close()
     try {
       presentRecord(reply.files, reply.ids, reply.options)
@@ -372,7 +374,7 @@ const signalInput = (() => {
     const s = info.capture
     const count = info.points.toLocaleString()
     const action = active.device
-      ? s.waiting || (active.internal ? '内置电阻' : 'USB 空载采集')
+      ? s.waiting || (active.internal ? '内置电阻' : active.noise ? '断夹电流' : 'USB 空载采集')
       : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
     const waiting = s.phased && !s.followPhase && s.channel !== s.requested
     text('source', action + ' · ' + s.method + ' · ' + (waiting ? '等候' + s.labels[s.requested] : count + ' 点'))
@@ -400,7 +402,7 @@ const signalInput = (() => {
 
   function finish(info) {
     if (!active) return
-    const { last, offset, device, internal } = active
+    const { last, offset, device, internal, noise } = active
     active = null
     $('liveChannel').hidden = true
     $('liveChannel').replaceChildren()
@@ -435,7 +437,7 @@ const signalInput = (() => {
       : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
     if ((data || single) && !info.error) appendRecordCopy(info.record)
-    const label = internal ? '内置电阻检查' : '空载检查'
+    const label = internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
     const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
@@ -458,6 +460,9 @@ const signalInput = (() => {
         if (Number.isFinite(c.zero_current_uA)) details.push('采集档零点 ' + c.zero_current_uA.toFixed(3) + ' µA')
         checks.push(el('p', details.join('　·　')))
       }
+      if (c?.kind === 'ecn-current' && Number.isFinite(c.largest_mV)) {
+        checks.push(el('p', '七项零偏中的最大绝对值 ' + c.largest_mV.toFixed(3) + ' mV'))
+      }
       dialog('工作站检查中断', [result, headline, ...checks, controls, file])
     }
   }
@@ -465,6 +470,9 @@ const signalInput = (() => {
   return {
     open,
     present,
+    get noise() {
+      return !!active?.noise
+    },
     get internal() {
       return !!active?.internal
     },
