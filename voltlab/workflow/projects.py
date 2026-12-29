@@ -29,7 +29,13 @@ def _draft(draft):
         or not {"kind", "ph", "temp", "offset"} <= draft["ref"].keys()
         or draft["ref"]["kind"] not in ("ags", "ag3", "sce", "total", "she")
         or not _form(draft.get("fields"))
-        or set(draft["fields"]) != set(METHODS[draft["tech"]][1])
+        or (
+            set(draft["fields"]) != set(METHODS[draft["tech"]][1])
+            and not (
+                draft["tech"] in {"cp", "istep"}
+                and set(draft["fields"]) == set(METHODS[draft["tech"]][1]) - {"controlRange"}
+            )
+        )
     ):
         raise ValueError("实验草稿缺少方法参数或参比标度")
 

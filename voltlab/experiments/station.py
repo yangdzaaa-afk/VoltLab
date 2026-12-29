@@ -83,6 +83,8 @@ def upgrade_plan(row):
     old = row["fields"]
     keys = METHODS[k][1]
     if row.get("version", 0) >= 2:
+        if k in ("cp", "istep") and "controlRange" not in old:
+            return dict(row, fields=dict(old, controlRange=FIELDS["controlRange"][1]))
         if k == "hmv" and "cycles" not in old:
             return dict(row, fields=dict(old, cycles="1"), legacyFields=old)
         return row

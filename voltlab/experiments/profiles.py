@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 
+from voltlab.experiments.current_design import assessed_clock
 from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 
 
@@ -47,7 +48,10 @@ class Profile:
         self.samples = None
         self.duration = None
         self.note = ""
-        self.d = row["fields"]
+        self.recording = []
+        self.d = dict(row["fields"])
+        if k in ("cp", "istep"):
+            self.d.setdefault("controlRange", FIELDS["controlRange"][1])
         self.opts = METHODS[k][1]
         for key in self.opts:
             field = self.d.get(key)
@@ -464,8 +468,17 @@ class Profile:
         dt = self.num("dt", 1e-5 if current else 1e-4, 1)
         rows = steps(self.d["currents" if current else "steps"], 2, 12)
         t = 0.0
+        plan = None
         if current:
             self.axis = "Current (mA)"
+            for i, (ma, duration) in enumerate(rows, 1):
+                if abs(ma) > 400:
+                    raise ValueError(f"第 {i} 步超过设定的 ±400 mA 范围")
+                if not 0 <= duration <= 10000:
+                    raise ValueError(f"第 {i} 步时长应在 0 到 10000 s 之间")
+            plan, dt = assessed_clock(self, dt, rows)
+            if plan:
+                rows = [(s.ma, s.count * dt) for s in plan.steps]
         else:
             t = self.init(self.volts("ei"))
             if not self.is_on("electrode"):
@@ -476,10 +489,11 @@ class Profile:
                 raise ValueError(f"第 {i} 步时长应在 0 到 10000 s 之间")
             if not duration:
                 continue
-            if duration < dt:
+            if duration < dt or (current and not plan and duration < 0.0009999):
+                if current:
+                    self.warnings.append(f"第 {i} 步短于 1 ms 或一个采样周期，已跳过")
+                    continue
                 raise ValueError(f"第 {i} 步短于采样间隔")
-            if current and abs(u) > 400:
-                raise ValueError(f"第 {i} 步超过设定的 ±400 mA 范围")
             v = u if current else self.voltage(u)
             seq.append((v, duration))
             self.phase(f"阶跃 {i}", duration, f"{v:.5g} " + ("mA" if current else "V"), n)
@@ -489,7 +503,7 @@ class Profile:
             for v, duration in seq:
                 t = self.level(t, duration, v)
         self.duration = self.quiet + n * sum(dur for _, dur in seq)
-        self.samples = n * sum(intervals(dur, dt) for _, dur in seq)
+        self.samples = plan.count if plan else n * sum(intervals(dur, dt) for _, dur in seq)
         self.note = f"{len(seq)} 步 × {n} 次"
         if current:
             self.notes.append("到达任一电位限值可能提前终止")
@@ -679,6 +693,7 @@ class Profile:
             u = self.volts("ei")
             if u == self.volts("ef"):
                 raise ValueError("沉积与终止电位应不同")
+            assessed_clock(self, dt)
             self.phase("沉积", deposit, f"{u:g} V")
             if self.quiet:
                 self.phase("静置", self.quiet)
@@ -698,7 +713,13 @@ class Profile:
             self.duration = abs(b - a) / rate
             if self.duration < dt:
                 raise ValueError("采样周期超过扫描时长")
-            self.samples = intervals(self.duration, dt)
+            plan, dt = assessed_clock(self, dt)
+            self.samples = plan.count if plan else intervals(self.duration, dt)
+            if plan:
+                elapsed = self.samples * dt
+                if abs(self.duration - elapsed) > dt * 0.001:
+                    self.warnings.append(f"扫描时长按采样周期取整，预计 {elapsed:.8g} s")
+                self.duration = elapsed
             self.add(0, a)
             self.add(self.duration, b)
             self.note = f"{rate:g} mA/s · 电流斜坡"
@@ -715,6 +736,10 @@ class Profile:
             raise ValueError("记录间隔超过恒流段时长")
         if n > 1 and a * b >= 0:
             self.warnings.append("两段设定没有换向，请核对电流极性")
+        plan, dt = assessed_clock(self, dt)
+        if plan:
+            times = tuple(num * dt for num in plan.counts[:2])
+            holds = tuple(num * dt for num in plan.counts[2:])
         counts = [n // 2, n // 2]
         counts[first] += n % 2
         t = 0.0
@@ -735,9 +760,15 @@ class Profile:
         self.note = f"{n} 段 · " + ("电位优先" if self.d["switch"] == "potential" else "时间优先")
         if self.d["switch"] == "time" and not any(holds):
             self.duration = sum(c * t for c, t in zip(counts, times))
-            self.samples = sum(c * intervals(t, dt) for c, t in zip(counts, times))
+            self.samples = (
+                plan.voltage_count if plan else sum(c * intervals(t, dt) for c, t in zip(counts, times))
+            )
+            self.notes.append("提前触及电位限值时可提前换向，时长和点数按完整恒流段估算")
         else:
-            self.notes.append("按设定时长示意，实际切换取决于电位。保持阶段电流未知，以空白表示")
+            self.notes.append(
+                "按设定时长示意，实际切换取决于电位。"
+                + ("空白处表示限位保持，电流由测量决定" if any(holds) else "")
+            )
 
     def render(self):
         k = self.tech
@@ -795,4 +826,5 @@ class Profile:
             page=PAGES[k],
             notes=self.notes,
             warnings=self.warnings,
+            recording=self.recording,
         )

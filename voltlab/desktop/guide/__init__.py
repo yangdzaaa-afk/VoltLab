@@ -49,4 +49,4 @@ def catalog():
 def setting(row):
     """Only include a summary for the design currently open. Avoid copying filenames or curves."""
     d = program(row, summary=True)
-    return {key: d[key] for key in ("note", "duration", "samples", "warnings", "notes")}
+    return {key: d[key] for key in ("note", "duration", "samples", "warnings", "notes", "recording")}
