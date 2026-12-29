@@ -78,7 +78,15 @@ def coordinates(spec, axis):
         from .modulated_stream import coordinates as modulated_coordinates
 
         return modulated_coordinates(spec, axis)
+    if "increment" in axis and (spec.method == "SCV" or isinstance(spec, Pulse)):
+        from .decoders.scan_axis import staircase
+
+        return staircase(spec, axis)
     if spec.method in ("CV", "LSV"):
+        if set(axis) == {"start", "low", "high", "up", "grid"} and axis["grid"] == "ideal":
+            from .decoders.scan_axis import continuous
+
+            return continuous(spec, axis["start"], axis["low"], axis["high"], axis["up"])
         if set(axis) != {"start", "low", "high", "up"}:
             raise ValueError("请指定扫描起点、上下限和方向")
         return sweep(spec, **axis)

@@ -60,7 +60,7 @@ def test_cv_and_custom_last_segment():
 
 def test_ladder_sampling_windows_and_reversal():
     s = plan("scv", ei=0, ef=0.02, si=10, segments=2, qt=0)
-    np.testing.assert_allclose(s["y"][1::2], [0.01, 0.02, 0.01, 0])
+    np.testing.assert_allclose(s["y"][1::2], [0, 0.01, 0.02, 0.01])
     assert s["samples"] == 4 and s["duration"] == 2
     np.testing.assert_allclose(s["windows"][0], [0.495, 0.5])
     for k, vs in [

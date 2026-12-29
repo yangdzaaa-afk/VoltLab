@@ -6,6 +6,7 @@ import numpy as np
 
 from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
+from voltlab.acquisition.decoders.scan_axis import intervals as step_count
 from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
@@ -205,7 +206,11 @@ class Profile:
                 t += hold
                 self.add(t, u)
             a = u
-        self.samples = intervals(length, step)
+        if k == "tafel":
+            self.samples = intervals(full, step) * n
+            self.notes.append("各段从起点记录，停留不计点。试读按设定步长限于本段，不延伸到扫描范围外")
+        else:
+            self.samples = intervals(length, step)
         self.duration = self.quiet + length / rate + hold
         self.phase("线性扫描", length / rate, f"{rate * 1000:g} mV/s，{n} 段")
         if hold:
@@ -221,9 +226,20 @@ class Profile:
         k = self.tech
         a, b = self.sweep()
         step = self.num("si", 1, 50) / 1000
-        n = self.grid(a, b, step)
+        # The host counts raw reference potentials. Changes of display scale
+        # must use the same rounded setpoints as the editor's scale switch.
+        x, y = (
+            self.potentials[key][1] if self.raw else round(self.potentials[key][1], 9)
+            for key in ("ei", "ef")
+        )
+        n = step_count(k.upper(), x, y, step)
+        if not n:
+            raise ValueError("当前步长与电位精度不足以得到一个完整台阶")
         segments = self.num("segments", 1, 1000, True) if k == "scv" else 1
         sign = 1 if b > a else -1
+        turn = a + sign * n * step
+        if abs(turn - b) > 1e-8:
+            self.warnings.append(f"每段按 {n} 步计，步进边界为 {turn:.7g} V vs. RHE。没有额外补点")
         amp = self.num("amp", -500 if k == "dpv" else 1, 500) / 1000 if "amp" in self.opts else 0
         if k == "dpv" and abs(amp) < 0.001:
             raise ValueError("DPV 脉冲振幅绝对值应为 1 至 500 mV")
@@ -259,7 +275,7 @@ class Profile:
             raise ValueError("采样窗不能超过阶梯周期的一半")
         if amp:
             first = a + sign * min(abs(b - a), step)
-            for base in (first, b):
+            for base in (first, min(turn, b) if sign > 0 else max(turn, b)):
                 for delta in (amp, -amp) if k == "swv" or sine else (amp * sign,):
                     if abs(base + delta - self.shift) > 10 + 1e-9:
                         raise ValueError("叠加激励后超出 ±10 V 参比电位范围")
@@ -268,8 +284,10 @@ class Profile:
         nsteps = segments * n
         for i in range(self.count(nsteps, resolution)):
             seg, j = divmod(i, n)
-            start, stop = (a, b) if seg % 2 == 0 else (b, a)
-            u = stop if j == n - 1 else start + math.copysign((j + 1) * step, stop - start)
+            if k == "scv":
+                u = a + sign * (n - j if seg % 2 else j) * step
+            else:
+                u = a + sign * min((j + 1) * step, abs(b - a))
             if k == "scv":
                 t = self.level(t, period, u, sw)
             elif k == "swv":
@@ -307,7 +325,7 @@ class Profile:
                 "npv": "每次回到初始基底，在脉冲末采样",
                 "dnpv": "每对脉冲末端各采一次，以第一脉冲电位为横轴",
                 "swv": "每个半周期末采样，保存正向、反向及差值",
-                "scv": "每步末端采样，反向段按设定段数折返",
+                "scv": "首个平台为初始电位，每步末端采样。折返点计入下一段首点",
                 "acv": "交流叠加在阶梯电位上，分析基频响应",
                 "shacv": "施加基频交流激励，分析二次谐波响应",
             }[k]
