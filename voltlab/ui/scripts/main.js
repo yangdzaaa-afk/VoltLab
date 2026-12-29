@@ -1,7 +1,7 @@
 'use strict'
 
 async function init() {
-  ;[groups, methods, defs, codes, choices, labelsByMethod, resistorChecks] = await api('catalog')
+  ;[groups, methods, defs, codes, choices, labelsByMethod, resistorChecks, benchLimits] = await api('catalog')
   $('limit').oninput = () => {
     text('pct', $('limit').value + '%')
     schedule(90)

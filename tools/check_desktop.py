@@ -288,7 +288,18 @@ def check_instrument(evaluate, until, click, loaded):
     from voltlab.workflow import sessions
 
     click("#wave")
-    evaluate("method('ocp'); true")
+    evaluate("pick('cp'); true")
+    until(loaded + " && $('benchStart').textContent.includes('CP')", "计时电位设计")
+    click("#benchStart")
+    until(
+        "$('benchMethod')?.value==='CP' && $('benchLimit').innerText.includes('外接假电池')"
+        " && !$('benchBegin') && !$('benchPort') && $('benchTry').innerText.includes('本次设定')"
+        " && $('benchMethod').querySelectorAll('option').length===34",
+        "CP 不切换到开路输入",
+    )
+    click("#benchTry")
+    until("$('inputSource')?.value==='phases' && !$('inputBegin').disabled", "使用本次 CP 设定")
+    evaluate("$('box').close();pick('ocp'); true")
     click("#benchStart")
     until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
     evaluate("$('benchMethod').value='CAL'; $('benchMethod').onchange(); true")
@@ -333,9 +344,18 @@ def check_instrument(evaluate, until, click, loaded):
         "$('benchBegin').disabled && !$('benchIsolated').checked && $('benchPlan').textContent.includes('80 点')",
         "ECN 参数变化后重置确认",
     )
+    click("#benchIsolated")
+    for key in ["CPCR", "BE", "PSA", "HMV", "ISTEP", "CP"]:
+        evaluate(f"$('benchMethod').value='{key}'; $('benchMethod').onchange(); true")
+        until(
+            f"$('benchMethod')?.value==='{key}' && $('benchLimit')?.innerText.length>10"
+            " && !$('benchPort') && !$('benchBegin') && !$('benchIsolated')"
+            " && $('benchTry').innerText.includes('示例')",
+            key + " 不复用上一方法的接线确认",
+        )
     evaluate("$('benchMethod').value='OCPT'; $('benchMethod').onchange(); true")
     until(
-        "!$('benchZeroReport').textContent && !$('benchSpot').hidden && !$('benchIsolated').checked",
+        "$('benchZeroReport') && !$('benchZeroReport').textContent && !$('benchSpot').hidden && !$('benchIsolated').checked",
         "恢复开路输入",
     )
     click("#benchIsolated")

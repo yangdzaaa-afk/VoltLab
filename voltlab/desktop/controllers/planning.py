@@ -3,11 +3,11 @@
 import json
 from pathlib import Path
 
-from voltlab.acquisition import dummy
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.usb_info import port_report
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers import bench_methods
 from voltlab.experiments.macro_import import parse_macro
 from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS
 from voltlab.experiments.station import rebase, upgrade_plan, validate
@@ -16,21 +16,7 @@ from voltlab.reporting.preview import waveform
 
 
 def catalog(_api, _cmd, _p):
-    checks = (
-        "i-t",
-        *dummy.STEPS,
-        "STEP",
-        "IPAD",
-        "SSF",
-        "FTACV",
-        *dummy.SWEEPS,
-        *dummy.pulses.PERIODS,
-        *dummy.amperometric.MEASURED,
-        *dummy.alternating.WAVE_COUNTS,
-        *dummy.spectral.METHODS,
-        "IMP",
-    )
-    return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS, checks]
+    return [GROUPS, METHODS, FIELDS, CODES, OPTIONS, LABELS, bench_methods.RESISTOR, bench_methods.LIMITS]
 
 
 def change_basis(_api, _cmd, p):

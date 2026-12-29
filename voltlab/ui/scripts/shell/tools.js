@@ -14,7 +14,7 @@ async function ports() {
   profile.hidden = true
   const nodes = [
     el('p', report),
-    btn('开路输入与内置电阻检查…', instrumentDialog),
+    btn('工作站检查与方法进度…', instrumentDialog),
     el('p', '下方诊断使用本机 USB 串口。实测前请保持电极夹脱离电解池。'),
     btn('对照原厂 CFG…', async () => {
       const data = await api('preferences')

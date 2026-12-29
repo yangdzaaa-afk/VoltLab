@@ -7,6 +7,7 @@ let groups,
   choices,
   labelsByMethod,
   resistorChecks,
+  benchLimits,
   tech = 'cv',
   queue = [],
   edit = -1,
@@ -39,8 +40,8 @@ function method(k, values = {}) {
   tech = k
   $('benchStart').hidden = false
   const resistor = resistorChecks.includes(code(k))
-  text('benchStart', k === 'ocp' ? '开路输入检查…' : k === 'ecn' ? 'ECN · 断夹电流检查…' : resistor ? code(k) + ' · 内置电阻检查…' : '工作站检查…')
-  $('benchStart').title = '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
+  text('benchStart', k === 'ocp' ? '开路输入检查…' : k === 'ecn' ? 'ECN · 断夹电流检查…' : resistor ? code(k) + ' · 内置电阻检查…' : code(k) + ' · 验证进度…')
+  $('benchStart').title = benchLimits[code(k)]?.title || '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]
   text('caption', code(k) + '　' + title)
   $('inputs').replaceChildren()

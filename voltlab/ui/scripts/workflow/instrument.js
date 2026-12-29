@@ -1,15 +1,31 @@
 'use strict'
 
-// Only the approved, finite station checks are listed here. The experiment
-// editor's sample potentials never become physical output in this dialog.
-async function instrumentDialog() {
+// Pending methods have no device fields. They can enter an offline trial
+// without enumerating a port or launching the station helper.
+function showMethodLimit(pane, choose, row, detail) {
+  pane.className = 'benchPending'
+  const key = choose.value
+  const status = el('section', '')
+  status.id = 'benchLimit'
+  status.append(el('strong', detail.title), el('p', detail.why))
+  const scope = el('div', '')
+  scope.append(el('b', '离线试读'), el('p', detail.trial))
+  const footer = el('div', '')
+  footer.className = 'benchActions'
+  const trial = btn(key === code(tech) ? '按本次设定试读 ' + key : '试读 ' + key + ' 示例', () => signalInput.open(key))
+  trial.className = 'primary'
+  trial.id = 'benchTry'
+  const note = el('span', '合成数据，不连接仪器')
+  footer.append(note, trial)
+  choose.onchange = () => guard(() => instrumentDialog(choose.value))
+  pane.replaceChildren(row, status, scope, footer)
+}
+
+async function instrumentDialog(initial = code(tech)) {
   if (playing || watching) throw Error('请先结束当前记录或目录监测')
   const pane = el('div', '')
   pane.id = 'benchPane'
   dialog('工作站检查', [pane])
-  pane.append(el('p', '正在读取可用端口…'))
-  const info = await api('instrumentInfo')
-  if (!pane.isConnected || !$('box').open) return
   const types = {
     OCPT: '开路电位',
     ECN: '断夹检查 · 电流噪声',
@@ -49,6 +65,30 @@ async function instrumentDialog() {
     r.firstChild.htmlFor = node.id
     return r
   }
+  const diagnostics = ['CAL', 'ZERO', 'SENSE']
+  const choose = identify(select([]), 'Method')
+  const addGroup = (label, entries) => {
+    const section = document.createElement('optgroup')
+    section.label = label
+    for (const name of entries) {
+      const title = types[name] || methods[Object.keys(methods).find(k => code(k) === name)]?.[0]
+      section.append(new Option(diagnostics.includes(name) ? title : name + '　' + title, name))
+    }
+    choose.append(section)
+  }
+  addGroup('断夹输入', ['OCPT', 'ECN'])
+  addGroup('内置 1 kΩ 电阻', resistorChecks)
+  addGroup('仪器自检', diagnostics)
+  addGroup('待验证 · 可离线试读', Object.keys(benchLimits))
+  choose.value = initial
+  if (!choose.value) throw Error('请核对当前方法，未读取端口')
+  if (Object.hasOwn(benchLimits, initial)) {
+    showMethodLimit(pane, choose, field('检查方法', choose), benchLimits[initial])
+    return
+  }
+  pane.append(el('p', '正在读取可用端口…'))
+  const info = await api('instrumentInfo')
+  if (!pane.isConnected || !$('box').open) return
   const head = el('div', '')
   head.className = 'benchHead'
   const detect = identify(btn('重新检测', redetect), 'Detect')
@@ -58,10 +98,6 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const diagnostics = ['CAL', 'ZERO', 'SENSE']
-  const methods = ['OCPT', 'ECN', ...diagnostics, ...resistorChecks]
-  const choose = identify(select(methods.map((m) => [m, diagnostics.includes(m) ? types[m] : m + '　' + types[m]])), 'Method')
-  choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
   const duration = identify(el('input', ''), 'Duration')
   duration.type = 'number'
@@ -359,6 +395,12 @@ async function instrumentDialog() {
   }
   function layout() {
     const method = choose.value
+    if (Object.hasOwn(benchLimits, method)) {
+      isolated.checked = false
+      start.disabled = one.disabled = true
+      showMethodLimit(pane, choose, field('检查方法', choose), benchLimits[method])
+      return
+    }
     const rows = [field('检查方法', choose)]
     if (diagnostics.includes(method)) {
       settings.replaceChildren(...rows)
@@ -482,6 +524,7 @@ async function instrumentDialog() {
     reset()
   }
   async function begin(series) {
+    if (!pane.isConnected || !$('box').open || pane.classList.contains('benchPending') || !choose.value || Object.hasOwn(benchLimits, choose.value)) return
     validate()
     if (series ? start.disabled : one.disabled) return
     text('feedback', '')

@@ -10,7 +10,7 @@ from voltlab.acquisition.source import Source
 from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
-from voltlab.desktop.controllers import trials
+from voltlab.desktop.controllers import bench_methods, trials
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, profile
@@ -336,6 +336,7 @@ def bench(api, cmd, p):
     if internal is not None:
         if cmd == "instrumentSpot":
             raise ValueError("单次读数只用于开路输入")
+        bench_methods.require_resistor(internal)
         dummy.resolve(internal, p.get("interval"), p.get("points"))
     if cmd == "instrumentSpot":
         trace = {}

@@ -605,3 +605,25 @@ header #ports.isReading em {
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+
+
+#benchPane.benchPending {
+  gap: 20px;
+}
+#benchLimit {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+#benchLimit strong {
+  font-size: 16px;
+}
+#benchPane.benchPending p {
+  margin-top: 5px;
+  line-height: 1.8;
+}
+#benchPane.benchPending .benchActions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  color: var(--dim);
+}
