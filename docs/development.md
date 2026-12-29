@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [使用指南](guide.md) · [数值核查](verification/README.md)
 
-[按操作找源码](../voltlab/) · [按现象找测试](../tests/)
+[按操作找源码](../voltlab/) · [按现象找测试](../tests/) · [开发执行规范](../AGENTS.md) · [WE1 开发复盘](development/开发复盘与调整.md)
 
 ## 从哪个文件改起
 
@@ -89,6 +89,7 @@ python -X utf8 -m voltlab
 |---|---|
 | Python 格式和导入、脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
 | Windows 隐藏窗口，模拟 CV 寻峰、标注、多窗口项目、历史、目录监测和文本回读 | `python -X utf8 -m tools.check_desktop` |
+| WE1 受影响回归，含采集、桌面记录、原始电位标度和分层检查 | `python -X utf8 -m tools.check --focus we1` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
 | 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |
@@ -152,3 +153,18 @@ python -X utf8 -m tools.build_windows D:\Builds\VoltLab
 若需要单独复核内置电阻的零电位启动检查，可在工作站空闲、外部电极夹全部断开的条件下执行 `python -m tools.verify.acquisition.link_check --isolated --port <已核对端口> --baud 115200 --imp-check`。该选项切换仪器至检查路径，核对固件、配置、标定和一次 0 mV 启动读数，随即退出。不会装入波形或扫频。若读数超限，保留原始诊断，核对退出和关闭状态，先检查仪器与接线。
 
 可另选 `--internal` 加 CV、i-t、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMP、IMPE 或 IMPT 做内置电阻实机验收，不能与 `--spot` 合用。程序检查运行中标记、停止后端口状态、从记录重开到标记位置、数据来源和界面统计。默认不访问工作站的原厂比对可运行 `python -X utf8 -m tools.verify.acquisition.dummy <21.02主程序>`。交流方法另运行 `python -X utf8 -m tools.verify.acquisition.alternating <21.02主程序>`，覆盖波形表、主机计时、三路结果和退出。定频阻抗用 `python -X utf8 -m tools.verify.acquisition.spectral <21.02主程序>` 核对两路 ADC、频率选择、正反向设定、通信次序和复阻抗结果。扫频阻抗用 `python -X utf8 -m tools.verify.acquisition.frequency <21.02主程序>` 对照 29 组频段和密度组合、截断和外接选择，同时核对两张低频正弦表。`--internal IMP` 默认跑 80 kHz 至 0.1 Hz 的 60 点，`--stop` 在 1 Hz 至 0.1 Hz 的低频段验证中断与重开。详见[实测条件与异常记录](verification/接收核查.md#定频阻抗)。
+
+
+## WE1 固定诊断与离线复算
+
+[外接核查范围](verification/WE1外接负载核查.md)与[执行规范](../AGENTS.md)分别记录已验证设置和开发方式。工具默认不接触硬件，复算命令只读本地 JSON。
+
+~~~powershell
+python -X utf8 -m tools.verify.acquisition.we1_records <JSON文件...> --output <新目录> --vlt --preview --require-pairs
+~~~
+
+每份记录先从原码和标定独立重算，再导出并回读 CSV/VLT，最后用桌面控制器逐通道预览。--audit-only 仅输出审计清单，适合检查历史成功和失败。配对检查要求七种方法的标准正反向，CP 段数边界不能替代标准配对。预览不创建窗口、不访问串口或 SSH。
+
+需要硬件检查时使用独立构建入口 tools.build_we1_check。无参数或缺接线确认不打开串口。--suite 是新增的固定整组入口，已做离线失败中止测试，尚未真机整组验收。目前按用户要求暂停全部真机验证。
+
+整组诊断输出的 .jsonl 日志可直接作为 we1_records 的输入，逐行复算和归档，失败行保留原因。无需手工拆分或创建临时 JSON 副本。

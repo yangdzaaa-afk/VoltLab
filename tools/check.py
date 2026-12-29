@@ -1,9 +1,11 @@
 """One offline verification command for contributors. Does not talk to an instrument."""
 
+import argparse
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from time import perf_counter
 
 from voltlab.desktop.assets import validate_resources
 
@@ -11,10 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(module, *args):
+    start = perf_counter()
     subprocess.run([sys.executable, "-X", "utf8", "-m", module, *args], cwd=ROOT, check=True)
+    print(f"{module} 通过，耗时 {perf_counter() - start:.2f} 秒", flush=True)
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--focus",
+        choices=("we1",),
+        help="Only affected tests. No USB, SSH, packaging or hardware access.",
+    )
+    args = parser.parse_args(argv)
     packages = ("voltlab", "tools", "tests")
     check("ruff", "check", "--no-cache", *packages)
     check("ruff", "format", "--check", "--no-cache", *packages)
@@ -26,7 +37,18 @@ def main():
     for script in scripts:
         subprocess.run([node, "--check", str(script)], cwd=ROOT, check=True)
     print(f"已检查 {len(files)} 个界面文件，其中包含 {len(scripts)} 个 JavaScript 脚本", flush=True)
-    check("pytest", "-q", "--tb=short")
+    tests = (
+        (
+            "tests/acquisition",
+            "tests/desktop/test_instrument.py",
+            "tests/desktop/test_legacy_potential.py",
+            "tests/desktop/test_package.py",
+            "tests/desktop/test_bench_methods.py",
+        )
+        if args.focus == "we1"
+        else ()
+    )
+    check("pytest", "-q", "--tb=short", *tests)
     check("voltlab", "--check-renderers")
     print("代码格式、界面、测试与渲染检查通过")
 
