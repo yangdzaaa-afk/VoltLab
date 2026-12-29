@@ -37,6 +37,8 @@ MUTATIONS = {
     "importRecord",
     "begin",
     "batchNext",
+    "trialNext",
+    "trialReview",
     "batchResume",
     "watch",
     "tick",
@@ -212,6 +214,11 @@ def start(api, _cmd, p):
     source = work.source
     if not source or work.token != p.get("token"):
         raise ValueError("来源已变化，请重新选择离线接收文件")
+    return _start_record(api, stream(source, p))
+
+
+def stream(source, p, *, tags=None):
+    """Build a recording from a checked input without starting its writer."""
     channel = p["channel"]
     if type(channel) is not int or not 0 <= channel < len(source.items):
         raise ValueError("请选择有效的显示通道")
@@ -258,7 +265,9 @@ def start(api, _cmd, p):
         settings["ftMethod"] = fourier.estimator(p.get("ftMethod", "fft"), view, details["points"])
     if has_potential and not phased:
         settings["shift"] = str(reference(settings["ref"]))
-    run = Stream(
+    if tags:
+        settings.update(tags)
+    return Stream(
         source,
         settings,
         channel=channel,
@@ -267,7 +276,6 @@ def start(api, _cmd, p):
         idle=p.get("idle", 0),
         follow_phase=auto,
     )
-    return _start_record(api, run)
 
 
 def _start_record(api, run):

@@ -261,6 +261,10 @@ function display([img, notes, names, last, labels, geometry]) {
   text('currentRule', geometry.currentRule || '')
   clearMetrics(!!geometry.stages)
   const measuring = $('mode').value === 'window'
+  if (activeKind === 'Z') {
+    const title = { raw: 'Nyquist', bode: 'Bode 幅值', phase: 'Bode 相位', negative: 'Bode 负相位' }[$('mode').value]
+    if (title) text('plotName', title)
+  }
   if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
   if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
   if (geometry.ftView) {

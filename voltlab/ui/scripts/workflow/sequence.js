@@ -49,6 +49,7 @@ function table(rows, info) {
   })
   text('total', rows.length + ' 项')
   $('save').disabled = !rows.length
+  $('trialQueue').disabled = !rows.length
 }
 async function replace(rows) {
   const data = rows.length ? await api('queue', rows) : []

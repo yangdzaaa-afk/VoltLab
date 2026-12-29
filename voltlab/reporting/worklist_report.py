@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 from voltlab.data.tables import literal
 from voltlab.experiments.thresholds import check_limit
 from voltlab.reporting.paper import chart
-from voltlab.workflow.worklist import prior
+from voltlab.workflow.worklist import analyze_saved, prior
 
 STATE = {
     "complete": "完成",
@@ -32,6 +32,10 @@ METHOD = {
     "ssfSweep": "扫描分段",
     "ssfHold": "阶跃分段",
     "currentRatio": "电流比",
+    "netCharge": "扣背景电量",
+    "pulseCharge": "积分窗核对",
+    "pulsePairs": "两组差值",
+    "fourier": "谐波与频谱",
     "bode": "Bode 幅值",
     "phase": "Bode 相位",
     "negative": "Bode 负相位",
@@ -53,6 +57,9 @@ def usable(group, step, prepare):
     items, options, state = prior(group, step)
     if state != "complete":
         raise ValueError("记录状态已经改变，请刷新序列")
+    if group.get("trial"):
+        items = [items[options["capture"]["channel"]]]
+        return items, *analyze_saved(group, step, items, options, prepare)
     return items, options, prepare(items, deepcopy(options))
 
 
@@ -68,6 +75,9 @@ def pdf(group, prepare):
             caption = (
                 f"{i:02}   " + (sample if len(sample) <= 38 else sample[:37] + "…") + "   " + step["type"]
             )
+            if group.get("trial"):
+                label = items[0][0].metadata.get("通道") or str(o["capture"]["channel"] + 1)
+                caption = "模拟试读  " + caption + " · " + label
             chart(result, "pdf", o.get("paper", {}), pages=doc, caption=caption)
     return buf.getvalue()
 
@@ -159,23 +169,49 @@ def workbook(group, prepare):
         [9, 25, 31, 10, 14, 14, 16, 20, 17, 16, 62, 64, 70],
     )
     desc = sheet(wb, "结果与复核", ["序号", "样品", "项目", "说明"], [9, 25, 16, 104])
+    if group.get("trial"):
+        channels = sheet(
+            wb,
+            "试读通道",
+            ["序号", "样品", "性质", "方法", "通道号", "通道", "点数", "用于分析", "记录文件"],
+            [8, 24, 17, 13, 9, 32, 13, 12, 38],
+        )
     metrics = []
     for i, step in enumerate(group["steps"], 1):
         base = [i, step["sample"]]
         state = step["state"]
         plan = step.get("plan") or {}
         meta = [*base, step["type"], STATE.get(state, state), plan.get("name", ""), step["source"]]
+        info = usable(group, step, prepare)
         warnings = "\n".join([*step.get("warnings", []), step.get("error", "")]).strip()
         files = [warnings, step.get("file", ""), group["title"], group["created"], step["digest"]]
-        info = usable(group, step, prepare)
         if not info:
             append(ws, [*meta, *([None] * 12), *files])
             continue
         items, o, result = info
         n, d = items[0]
+        if group.get("trial"):
+            visible = [j for j, length in enumerate(step["lengths"]) if length >= 2]
+            selected = visible[o["capture"]["channel"]]
+            for j, length in enumerate(step["lengths"]):
+                append(
+                    channels,
+                    [
+                        *base,
+                        "模拟信号",
+                        step["type"],
+                        j + 1,
+                        step["labels"][j],
+                        length,
+                        "是" if j == selected else "单点" if length == 1 else "",
+                        step["file"],
+                    ],
+                )
         labels, rows, notes = result
         key = o["graphKind"] if o["mode"] == "special" else o["mode"]
         mode = METHOD.get(key, key)
+        if key == "raw" and d[0] == "Z":
+            mode = "Nyquist"
         evt = check_limit(n, d, plan) or {}
         y = rows[0][2]
         append(

@@ -1,0 +1,178 @@
+"""Run the editable methods in order using generated inputs only.
+
+Only a fresh, validated design can create a source. The durable sequence stores the
+plan, channel layout and selected analysis, never paths to executable inputs.
+"""
+
+from copy import deepcopy
+
+from voltlab.desktop.controllers import capture, trials
+from voltlab.experiments.station import validate
+from voltlab.workflow import coulometry, fourier, pulse_review, worklist
+from voltlab.workflow.incoming import can_find_peaks
+from voltlab.workflow.streaming import Stream
+
+FAMILIES = {
+    "sweeps": "cv lsv scv tafel dpv npv dnpv swv acv shacv",
+    "pulses": "dpa ddpa tpa ipad",
+    "impedance": "eis impt impe",
+    "timed": "it be ocp ecn",
+    "phases": "cp psa",
+    "stages": "ca cc step ssf",
+    "drive": "istep cpcr",
+    "modulation": "ftacv hmv",
+}
+SOURCES = {tech: key for key, names in FAMILIES.items() for tech in names.split()}
+
+
+def _source(row):
+    tech = row.get("tech")
+    if tech not in SOURCES:
+        raise ValueError("本项没有可用的参数试读")
+    return trials.create(SOURCES[tech], row)
+
+
+def _modes(source):
+    name, data = source.items[0]
+    tech = source.design["tech"]
+    choices = ["raw"]
+    if pulse := pulse_review.available(name, data[0]):
+        choices.insert(0, pulse)
+    elif fourier.available((name, data)):
+        choices.insert(0, "fourier")
+    elif data[0] == "Z":
+        choices.extend(("bode", "phase", "negative"))
+    elif getattr(source, "phased", False):
+        return choices  # Phase changes may also change the units.
+    elif SOURCES[tech] == "sweeps" and can_find_peaks(source.items[0]) and source.planned >= 16:
+        choices.insert(1 if tech in ("tafel", "npv") else 0, "autopeak")
+    elif source.method in ("i-t", "CA", "STEP"):
+        choices.extend(coulometry.modes(source.method, data[0]))
+    return choices
+
+
+def _step(group, index, total, row, options):
+    source = _source(row)
+    choices = _modes(source)
+    tags = dict(
+        sample=source.design["name"],
+        batch=dict(key=group["key"], title=group["title"], trial=True, step=index + 1, total=total),
+    )
+    request = dict(
+        channel=0,
+        seconds=0,
+        mode=choices[0],
+        ftView="all",
+        followPhase=getattr(source, "phased", False),
+        options=options,
+    )
+    run = capture.stream(source, request, tags=tags)
+    return dict(
+        sample=tags["sample"],
+        plan=source.design,
+        source="模拟信号 · " + source.method,
+        type=source.method,
+        kind=source.items[0][1][0],
+        count=source.planned,
+        channels=len(source.items),
+        lengths=list(source.lengths) if run.phased else [source.planned] * len(source.items),
+        labels=[name.metadata.get("通道") or f"通道 {j + 1}" for j, (name, _) in enumerate(source.items)],
+        choices=choices,
+        digest="",
+        settings=run.settings,
+        warnings=[],
+        state="pending",
+        file="",
+        check=None,
+    )
+
+
+def review(api, p):
+    capture._idle(api)
+    batch = api._batch
+    batch.ensure_idle()
+    previous = worklist.load(p["parent"]) if p.get("parent") else None
+    if previous:
+        if not previous.get("trial"):
+            raise ValueError("请从配对回放继续已导入的数据")
+        rows = [s["plan"] for s in previous["steps"]]
+        title = previous["title"]
+    else:
+        rows = p.get("rows")
+        title = p.get("title")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+        raise ValueError("请先编排 1 至 500 项实验")
+    group = worklist.new_group(title)
+    group["trial"] = True
+    if previous:
+        group["parent"] = previous["key"]
+    errors = []
+    for i, row in enumerate(rows):
+        try:
+            old = previous["steps"][i] if previous else None
+            if old and old["state"] == "complete":
+                worklist.prior(previous, old)
+                old.setdefault("origin", previous["key"])
+                group["steps"].append(old)
+                continue
+            validate([row])
+            options = old["settings"] if old else p.get("options", {})
+            step = _step(group, i, len(rows), row, options)
+            if old:
+                old_mode = old["settings"]["mode"]
+                if old_mode in step["choices"]:
+                    step["settings"]["mode"] = old_mode
+            group["steps"].append(step)
+        except (ValueError, ArithmeticError, KeyError, TypeError, IndexError, OSError) as exc:
+            errors.append(dict(index=i, message=str(exc)))
+    if errors:
+        return dict(errors=errors)
+    if all(s["state"] == "complete" for s in group["steps"]):
+        raise ValueError("此序列已完成，全部记录可以直接打开")
+    return batch.accept(group)
+
+
+def confirm(batch, p):
+    group = batch.expect(p["key"])
+    modes = p.get("modes")
+    if (
+        not group.get("trial")
+        or group["state"] != "ready"
+        or not isinstance(modes, list)
+        or len(modes) != len(group["steps"])
+    ):
+        raise ValueError("请重新核对试读序列")
+    title = str(p.get("title", group["title"])).strip()
+    if not title or len(title) > 160:
+        raise ValueError("请输入不超过 160 个字的组名")
+    for s, mode in zip(group["steps"], modes, strict=True):
+        if s["state"] == "pending" and mode not in s["choices"]:
+            raise ValueError(s["sample"] + " 不支持所选分析")
+    group["title"] = title
+    for s, mode in zip(group["steps"], modes, strict=True):
+        if s["state"] == "pending":
+            s["settings"]["batch"]["title"] = title
+            s["settings"]["mode"] = mode
+    batch.start(p)
+
+
+def begin(api, p):
+    capture._idle(api)
+    batch = api._batch
+    group = batch.expect(p["key"])
+    if not group.get("trial") or group["state"] != "running" or batch.current is not None:
+        raise ValueError("当前不能开始下一项试读")
+    step = group["steps"][batch.position]
+    source = _source(step["plan"])
+    settings = deepcopy(step["settings"])
+    if (
+        source.planned != step["count"]
+        or len(source.items) != step["channels"]
+        or settings["mode"] not in _modes(source)
+    ):
+        raise ValueError("试读条件已变化，请重新核对序列")
+    run = Stream(source, settings, seconds=p["seconds"], follow_phase=getattr(source, "phased", False))
+    step.update(file=run.path.name, state="recording")
+    batch.current, batch.run = step, run
+    worklist.save(group)
+    return dict(index=batch.position, **capture._start_record(api, run))

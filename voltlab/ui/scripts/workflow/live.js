@@ -92,7 +92,10 @@ async function poll(token) {
       const id = revision
       const info = await api('poll', liveShown)
       if (!playing || token !== serial) return
-      if (info.capture && info.state !== 'running') return signalInput.finish(info)
+      if (info.capture && info.state !== 'running') {
+        if (trialQueue.active) return await trialQueue.finish(info)
+        return signalInput.finish(info)
+      }
       if (info.error) throw Error(info.error)
       if (info.capture) signalInput.syncChannel(info)
       if (
@@ -155,7 +158,8 @@ async function poll(token) {
       }
       const stopped = await api('end', null).catch(() => null)
       if (signalInput.active) {
-        signalInput.finish(stopped)
+        if (trialQueue.active) await trialQueue.finish(stopped, true)
+        else signalInput.finish(stopped)
         issue(e)
         return
       }
@@ -216,13 +220,15 @@ async function finishReplay() {
   ++serial
   clearTimeout(timer)
   if (signalInput.active) {
-    if (signalInput.device) {
+    if (signalInput.device || trialQueue.active) {
       text('finish', '正在停止…')
       $('finish').disabled = true
     }
     try {
       const target = signalInput.device ? { record: signalInput.record } : null
-      return signalInput.finish(await api('end', target))
+      const stopped = await api('end', target)
+      if (trialQueue.active) return await trialQueue.finish(stopped, true)
+      return signalInput.finish(stopped)
     } finally {
       $('finish').disabled = false
     }

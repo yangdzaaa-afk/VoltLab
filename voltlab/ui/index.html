@@ -228,7 +228,8 @@
         <div class="bar">
           <strong>实验序列</strong><small id="total"></small><span class="spacer"></span
           ><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button
-          ><button id="save">保存方案</button><button id="matchQueue">配对回放</button>
+          ><button id="save">保存方案</button><button id="matchQueue">配对回放</button
+          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析">连续试读</button>
         </div>
         <div class="scroll"><table id="queue"></table></div>
       </div>
@@ -1121,6 +1122,7 @@
   <script src="scripts/analysis/corrosion.js"></script>
   <script src="scripts/analysis/cv_sim.js"></script>
   <script src="scripts/workflow/worklist.js"></script>
+  <script src="scripts/workflow/trial_batch.js"></script>
   <script src="scripts/shell/workspace.js"></script>
   <script src="scripts/plots/appearance.js"></script>
   <script src="scripts/plots/annotations.js"></script>

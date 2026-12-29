@@ -1,6 +1,7 @@
 """Sequence review, replay and export from the desktop."""
 
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers import trial_batch
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.worklist_report import export
 from voltlab.workflow.pipeline import prepare
@@ -9,6 +10,10 @@ from voltlab.workflow.worklist import allowed, details, index, load, propose, re
 
 def dispatch(api, cmd, p):
     batch = api._batch
+    if cmd == "trialReview":
+        return trial_batch.review(api, p)
+    if cmd == "trialNext":
+        return trial_batch.begin(api, p)
     if cmd == "batchSuggest":
         if not p.get("rows"):
             return dict(choices=[], modes=[allowed(item) for item in api._items])
@@ -16,6 +21,8 @@ def dispatch(api, cmd, p):
     if cmd == "batchReview":
         return batch.review(p, api._items, prepare)
     if cmd == "batchConfirm":
+        if batch.expect(p["key"]).get("trial"):
+            return trial_batch.confirm(batch, p)
         return batch.start(p)
     if cmd == "batchNext":
         if api._session and api._session.thread.is_alive():
@@ -25,6 +32,8 @@ def dispatch(api, cmd, p):
         )
         return reply
     if cmd in ("batchFinish", "batchStop"):
+        if api._capture.pending and batch.run is api._session:
+            raise ValueError("请先结束本项试读并接收最后一批数据")
         return batch.finish(p["key"], prepare, cmd == "batchStop")
     if cmd == "batchHistory":
         return index()
@@ -41,6 +50,8 @@ def dispatch(api, cmd, p):
 
 COMMANDS = dict.fromkeys(
     (
+        "trialReview",
+        "trialNext",
         "batchSuggest",
         "batchReview",
         "batchConfirm",

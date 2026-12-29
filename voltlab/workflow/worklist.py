@@ -239,6 +239,20 @@ def normalize(row, binding, items, group, index, total, defaults, prepare):
     )
 
 
+def new_group(title):
+    title = str(title or "").strip()
+    if not title or len(title) > 160:
+        raise ValueError("请输入不超过 160 个字的组名")
+    return dict(
+        format=1,
+        title=title,
+        key=uuid.uuid4().hex,
+        created=datetime.now().isoformat(timespec="seconds"),
+        state="ready",
+        steps=[],
+    )
+
+
 def review(p, items, prepare):
     rows = p.get("rows") or []
     bindings = p.get("bindings")
@@ -248,17 +262,7 @@ def review(p, items, prepare):
         validate(rows)
         if len(rows) != len(bindings):
             raise ValueError("方案与数据条数不一致")
-    title = str(p.get("title", "")).strip()
-    if not title or len(title) > 160:
-        raise ValueError("请输入不超过 160 个字的组名")
-    group = dict(
-        format=1,
-        title=title,
-        key=uuid.uuid4().hex,
-        created=datetime.now().isoformat(timespec="seconds"),
-        state="ready",
-        steps=[],
-    )
+    group = new_group(p.get("title"))
     seen = set()
     errors = []
     for j, binding in enumerate(bindings):
@@ -290,6 +294,8 @@ def review(p, items, prepare):
         raise ValueError("\n".join(errors[:10]) + (" …" if len(errors) > 10 else ""))
     if p.get("parent"):
         previous = load(p["parent"])
+        if previous.get("trial"):
+            raise ValueError("请从连续试读继续模拟记录")
         if sum(v["state"] != "complete" for v in previous["steps"]) != len(bindings):
             raise ValueError("续做条数已经变化，请回到序列记录重新打开")
         previous_key = previous["key"]
@@ -356,7 +362,8 @@ def load(key):
             try:
                 status = sessions.describe(record_path(step))
                 step["state"] = status["state"]
-                step["mode"] = status["mode"]
+                if not group.get("trial") or "mode" not in step:
+                    step["mode"] = status["mode"]
             except (OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
                 step["state"] = "missing"
     if all(s["state"] == "complete" for s in group["steps"]):
@@ -379,6 +386,7 @@ def index():
                     created=group["created"],
                     state=group["state"],
                     count=len(group["steps"]),
+                    **({"trial": True} if group.get("trial") else {}),
                     done=sum(s["state"] == "complete" for s in group["steps"]),
                 )
             )
@@ -398,6 +406,11 @@ def details(group):
         steps.append(
             dict(
                 sample=step["sample"],
+                **(
+                    {k: step[k] for k in ("choices", "channels", "lengths", "labels")}
+                    if group.get("trial")
+                    else {}
+                ),
                 plan=(step.get("plan") or {}).get("name", ""),
                 source=step["source"],
                 kind=step["kind"],
@@ -434,6 +447,7 @@ def details(group):
         key=group["key"],
         title=group["title"],
         created=group["created"],
+        **({"trial": True} if group.get("trial") else {}),
         steps=steps,
         state=group["state"],
     )
@@ -441,6 +455,8 @@ def details(group):
 
 def reopen(key, items):
     group = load(key)
+    if group.get("trial"):
+        raise ValueError("请从连续试读继续模拟记录")
     candidates = {}
     for j, item in enumerate(items):
         candidates.setdefault(fingerprint(item), j)
@@ -483,9 +499,60 @@ def prior(group, step):
         or batch.get("step") != step["settings"]["batch"]["step"]
     ):
         raise ValueError("保存记录与序列编号不符")
+    if group.get("trial"):
+        capture = o.get("capture", {})
+        index = capture.get("channel")
+        if (
+            batch.get("trial") is not True
+            or not capture
+            or type(index) is not int
+            or not 0 <= index < len(items)
+            or capture.get("method") != step["type"]
+            or any((name.metadata or {}).get("试读方案") != step["plan"] for name, _ in items)
+        ):
+            raise ValueError("试读方案、方法或通道与记录不符")
+        if state == "complete":
+            lengths = step["lengths"]
+            single = items[0][0].metadata.get("单独读数")
+            if (
+                len(lengths) != step["channels"]
+                or len(step["labels"]) != len(lengths)
+                or [len(data[1]) for _, data in items] != [length for length in lengths if length >= 2]
+                or (
+                    1 in lengths
+                    and (not single or single.get("通道") != step["labels"][lengths.index(1)])
+                )
+            ):
+                raise ValueError("试读通道或采样点数量不完整")
+            # An interrupted window may have committed the VLT but not the
+            # last index update. Bind all channels on the first verified read.
+            digest = hashlib.sha256(
+                "".join(fingerprint(item) for item in items).encode("ascii")
+            ).hexdigest()
+            if step["digest"] and step["digest"] != digest:
+                raise ValueError("保存记录与原始试读数据不一致")
+            step["digest"] = digest
+        return items, o, state
     if state == "complete" and (len(items) != 1 or fingerprint(items[0]) != step["digest"]):
         raise ValueError("保存记录与原始文件不一致")
     return items, o, state
+
+
+def analyze_saved(group, step, items, options, prepare, *, preview=False):
+    try:
+        return options, prepare(items, deepcopy(options), preview=preview)
+    except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as exc:
+        if not group.get("trial"):
+            raise
+        from voltlab.workflow.pipeline import raw_view
+
+        fallback = raw_view(options)
+        result = prepare(items, deepcopy(fallback), preview=preview)
+        step["mode"] = "raw"
+        notice = f"已保留原始曲线，所选分析未完成。{exc}"
+        if notice not in step["warnings"]:
+            step["warnings"].append(notice)
+        return fallback, result
 
 
 class Workspace:
@@ -500,10 +567,15 @@ class Workspace:
             raise ValueError("当前序列已变化，请重新核对")
         return self.group
 
-    def review(self, p, items, prepare):
+    def ensure_idle(self):
         if self.group is not None and self.group["state"] == "running":
             raise ValueError("先结束当前序列")
-        group = review(p, items, prepare)
+
+    def review(self, p, items, prepare):
+        self.ensure_idle()
+        return self.accept(review(p, items, prepare))
+
+    def accept(self, group):
         self.group = group
         self.current = self.run = None
         self.position = next(i for i, s in enumerate(group["steps"]) if s["state"] == "pending")
@@ -526,7 +598,7 @@ class Workspace:
 
     def begin(self, key, sources, seconds, prepare, bounds):
         group = self.expect(key)
-        if group["state"] != "running" or self.current is not None:
+        if group.get("trial") or group["state"] != "running" or self.current is not None:
             raise ValueError("当前不能开始下一项")
         step = group["steps"][self.position]
         idx = step["id"]
@@ -563,16 +635,23 @@ class Workspace:
                 raise ValueError("当前记录仍在写入")
             if run.thread.ident is not None:
                 run.thread.join()
-            if run.error or not run.path.exists():
+            if group.get("trial") and not run.error and not run.path.exists() and stop:
+                step.update(state="stopped", file="", note="未收到两个完整点，本项未生成记录")
+            elif run.error or not run.path.exists():
                 step["state"] = "error"
                 step["error"] = run.error or "记录未能落盘"
             else:
                 try:
                     items, o, state = prior(group, step)
+                    if group.get("trial"):
+                        channel = o["capture"]["channel"]
+                        items = [items[channel]]
+                        label = items[0][0].metadata.get("通道") or "通道 " + str(channel + 1)
+                        step["source"] = f"模拟信号 · {step['type']} · {label}"
                     step.update(state=state, mode=o["mode"], points=len(items[0][1][1]))
                     n, d = items[0]
                     step["check"] = check_limit(n, d, step["plan"]) if step["plan"] else None
-                    result = prepare(items, deepcopy(o), preview=state != "complete")
+                    result = analyze_saved(group, step, items, o, prepare, preview=state != "complete")[1]
                     step["note"] = " · ".join(
                         str(v) for v in result[2] if v not in getattr(result, "checks", [])
                     )[:1200]

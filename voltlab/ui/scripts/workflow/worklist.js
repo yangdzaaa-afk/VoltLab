@@ -52,6 +52,8 @@ const batches = (() => {
     })[m] || modeName(m)
   function methodDescription(s) {
     const g = s.graph
+    if (s.channels) return trialQueue.modeLabel(s, s.mode)
+    if (s.kind === 'Z' && s.mode === 'raw') return 'Nyquist'
     if (s.mode !== 'special' || !g) return modeTitle(s.mode)
     const summary = modeTitle(g.graphKind) + ' · 第 ' + g.graphSegment + ' 段'
     if (g.graphKind === 'rp')
@@ -77,6 +79,7 @@ const batches = (() => {
       : ''
   function attach() {
     bind('matchQueue', () => open(true))
+    bind('trialQueue', () => trialQueue.open())
     bind('batchFiles', () => open(false))
     bind('batchHistory', history)
   }
@@ -501,7 +504,11 @@ const batches = (() => {
       rows.append(row)
     }
     const foot = node('batchFoot', btn('全部序列', history))
-    if (canContinue)
+    if (canContinue && group.trial) {
+      const resume = btn('继续试读未完成项', () => trialQueue.open(group))
+      resume.id = 'resumeTrial'
+      foot.append(resume)
+    } else if (canContinue)
       foot.append(
         btn('接着处理未完成项', async () => {
           const rem = await api('batchResume', { key })
@@ -525,7 +532,7 @@ const batches = (() => {
       )
     }
     show(
-      '序列记录',
+      group.trial ? '连续试读记录 · 模拟信号' : '序列记录',
       info(
         group.title,
         '已完成 ' +
@@ -549,7 +556,7 @@ const batches = (() => {
       b.className = 'record'
       b.disabled = group.state === 'unavailable'
       b.append(
-        el('strong', group.title),
+        el('strong', (group.trial ? '试读　' : '') + group.title),
         el(
           'small',
           group.created.replace('T', ' ') +
@@ -565,7 +572,7 @@ const batches = (() => {
       body.append(b)
     }
     if (!list.length)
-      body.append(el('p', '序列回放和批量处理完成后，可在此重新打开记录、查看差异和汇总结果。'))
+      body.append(el('p', '连续试读、配对回放和批量分析的记录与汇总都会保存在这里。'))
     show(
       '序列历史',
       body,
@@ -579,6 +586,7 @@ const batches = (() => {
   return {
     attach,
     history,
+    details,
     finish,
     open,
     get active() {

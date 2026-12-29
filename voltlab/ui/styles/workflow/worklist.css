@@ -198,3 +198,66 @@
   max-height: 13vh;
   overflow: auto;
 }
+
+#lower {
+  container-type: inline-size;
+}
+#lower #trialQueue {
+  color: white;
+  font-weight: 600;
+  background: #08665c;
+  border: 1px solid #08665c;
+}
+#lower #trialQueue:not(:disabled):hover {
+  background: #07564e;
+}
+#lower #trialQueue:disabled {
+  background: #eef3f4;
+  border-color: #dee6e8;
+  color: #74858e;
+  opacity: 1;
+}
+@container (max-width: 645px) {
+  #lower .bar button svg {
+    display: none;
+  }
+  #lower .bar button {
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 480px) {
+  #lower .bar strong, #lower .bar #total {
+    display: none;
+  }
+  #lower .bar button {
+    padding-inline: 4px;
+  }
+}
+#box:has(.trialPanel) {
+  width: min(840px, 95vw);
+}
+.trialItem,
+.trialInvalid {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(130px, 1fr) 80px 88px 65px minmax(152px, .8fr);
+  column-gap: 14px;
+  padding: 9px 16px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.trialInvalid {
+  grid-template-columns: 1fr 2fr max-content;
+}
+.trialDone {
+  color: #516d6b;
+  background: #edf6f3;
+}
+.trialPanel .trialItem strong {
+  font-weight: 600;
+}
+.trialPanel .batchFoot > span {
+  white-space: normal;
+  line-height: 1.6;
+}
