@@ -226,6 +226,7 @@ def start(api, _cmd, p):
         if view not in fourier.views(details["bands"]):
             raise ValueError("本次采样不能分辨所选谐波")
         settings["ftView"] = view
+        settings["ftMethod"] = fourier.estimator(p.get("ftMethod", "fft"), view, details["points"])
     if has_potential:
         settings["shift"] = str(reference(settings["ref"]))
     run = Stream(
@@ -317,6 +318,9 @@ def bench(api, cmd, p):
             if view not in fourier.views(6):
                 raise ValueError("请核对 FTACV 实时图")
             settings["ftView"] = view
+            settings["ftMethod"] = fourier.estimator(
+                p.get("ftMethod", "fft"), view, internal["period_points"]
+            )
     else:
         settings = profile(dict(options, basis="raw", currentSign="record"))
         settings.update(

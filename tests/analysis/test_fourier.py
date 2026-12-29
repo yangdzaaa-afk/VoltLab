@@ -80,3 +80,56 @@ def test_invalid_currents_and_cycle_lengths(x, y, p):
         spectrum(y, p, 3.0)
     with pytest.raises(ValueError):
         legacy(x, y, p, 1)
+
+
+@pytest.mark.parametrize("points", PERIODS)
+def test_local_ramp_and_six_harmonics_solved_together(points):
+    from voltlab.analysis.fourier import joint
+
+    rng = np.random.default_rng(points)
+    coord = np.arange(points) / points
+    angle = 2 * np.pi * coord[:, None] * np.arange(1, 7)
+    dc, slope = rng.normal(size=(2, 4)) * 1e-5
+    sine, cosine = rng.normal(size=(2, 4, 6)) * 1e-6
+    signal = dc[:, None] + slope[:, None] * (coord - coord.mean())
+    signal += sine @ np.sin(angle).T + cosine @ np.cos(angle).T
+    x = np.arange(4 * points + 3) * 1e-3
+    original = np.append(signal.ravel(), [0.7, 0.8, 0.9])
+    if points < 16:
+        with pytest.raises(ValueError, match="16 点"):
+            joint(x, original, points)
+        return
+    prev = original.copy()
+    fit = joint(x, original, points)
+    np.testing.assert_array_equal(original, prev)
+    assert fit.remaining == 3 and np.max(fit.residual) < 2e-19
+    np.testing.assert_allclose(fit.x, x[:-3].reshape(4, -1).mean(axis=1))
+    np.testing.assert_allclose(fit.dc, dc, atol=1e-19)
+    np.testing.assert_allclose(fit.slope, slope, atol=1e-19)
+    np.testing.assert_allclose(fit.sine, sine, atol=1e-19)
+    np.testing.assert_allclose(fit.cosine, cosine, atol=1e-19)
+    np.testing.assert_allclose(fit.peak, np.hypot(sine, cosine), atol=1e-19)
+
+
+def test_ramp_changes_sign_and_fit_residual_is_visible_for_unmodeled_signal():
+    from voltlab.analysis.fourier import joint
+    from voltlab.data.fourier import Sampling
+
+    points = 128
+    grid = Sampling(points, 5, 8192, 2)
+    angle = np.arange(grid.total) * 2 * np.pi / points
+    x = grid.potential(0, 0.012)
+    y = x / 1000 + 5e-6 * np.sin(angle) + 3e-7 * np.sin(2 * angle)
+    plain = periods(x, y, points)
+    assert plain.peak[0, 0] < 4.9e-6 and plain.peak[-1, 0] > 5.1e-6
+    fit = joint(x, y, points)
+    np.testing.assert_allclose(fit.peak[:, 0], 5e-6, atol=5e-13)
+    np.testing.assert_allclose(fit.peak[:, 1], 3e-7, atol=5e-13)
+    np.testing.assert_allclose(fit.slope[[0, -1]], [3.75e-7, -3.75e-7], atol=5e-13)
+    assert np.max(fit.residual) < 1e-12
+    noisy = y + 2e-7 * np.cos(11 * angle)
+    assert min(joint(x, noisy, points).residual) > 1e-7
+    for a, b in ((x[1:], y), (x, [np.nan] * len(y))):
+        with pytest.raises(ValueError):
+            joint(a, b, points)
+    assert joint(x[:37], y[:37], points).peak.shape == (0, 6)

@@ -78,3 +78,53 @@ def test_preview_does_not_export_unfinished_or_unresolvable_measurements():
         with pytest.raises(ValueError):
             prepare(items, dict(o, ftView=mode))
     assert len(prepare(items, dict(o, ftView="old1"))[1][0][1]) == 2048
+
+
+def test_joint_mode_compares_unmodified_fft_and_fitted_currents_in_workbook():
+    items, o = sample(128)
+    name, (kind, x, _, _) = items[0]
+    n = 128 * 4 + 37
+    t = np.arange(n) / 128
+    v = 7e-6 + 0.8e-6 * t - 2e-6 * np.sin(2 * np.pi * t) + 0.7e-6 * np.cos(6 * np.pi * t)
+    v[-37:] = 0.77
+    items = [(name, (kind, x[:n], v, None))]
+    o.update(ftMethod="joint", area=".5")
+    result = prepare(items, o, True)
+    labels, rows, _ = result
+    assert "density" in labels[1] and rows.fitted
+    assert rows.harmonics["fit"]["lastDrift"] == pytest.approx(0.8)
+    assert rows.harmonics["fit"]["residual"] < 1e-7
+    assert rows.harmonics["remaining"] == 37
+    np.testing.assert_allclose(rows[0][2], 4)
+    np.testing.assert_allclose(rows[2][2], 1.4)
+    assert frame(result, o)[-1]["ftMethod"] == "joint"
+    standard = prepare(items, dict(o, ftMethod="fft"))
+    assert not standard[1].fitted
+    wb = load_workbook(BytesIO(book(result, items, o)), read_only=True)
+    try:
+        fit = list(wb["FTACV 联合拟合"].values)
+        assert len(fit) == 7 and fit[0][5] == 37 and fit[0][7] == 114
+        assert fit[3][3] == pytest.approx(rows[0][1][0])
+        assert fit[3][5] == pytest.approx(0.8e-6)
+        assert fit[3][7] == pytest.approx(2e-6)
+        assert fit[3][13] == pytest.approx(-2e-6)
+        assert fit[3][21] == pytest.approx(0.7e-6)
+        assert wb["FTACV 周期分量"]["G4"].value == pytest.approx(standard[1][0][2][0] * 0.5e-6)
+        assert len(list(wb["原始1"].values)) == n + 2
+    finally:
+        wb.close()
+
+
+def test_fit_settings_cannot_change_frequency_or_native_comparison():
+    items, o = sample(8)
+    with pytest.raises(ValueError, match="16 点"):
+        prepare(items, dict(o, ftMethod="joint"))
+    items, o = sample(16)
+    for choice in ("old1", "spectrum", "dc", "rms"):
+        with pytest.raises(ValueError, match="谐波峰值"):
+            prepare(items, dict(o, ftMethod="joint", ftView=choice))
+    with pytest.raises(ValueError, match="计算方式"):
+        prepare(items, dict(o, ftMethod="other"))
+    single = prepare(items, dict(o, ftMethod="joint", ftView="h3"))
+    assert single[1].harmonics["fit"]["dof"] == 2
+    assert len(single[1]) == 1

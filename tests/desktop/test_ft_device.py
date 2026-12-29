@@ -88,6 +88,9 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
         ftView="all",
     )
     assert not api.call("instrumentStart", dict(req, ftView="old1"))["ok"]
+    assert not api.call("instrumentStart", dict(req, ftView="spectrum", ftMethod="joint"))["ok"]
+    if end == "full":
+        req["ftMethod"] = "joint"
     start = call(api, "instrumentStart", req)
     assert start["files"][0][5] == "internal" and start["files"][0][6]["bands"] == 6
     run = api._session
@@ -133,7 +136,11 @@ def test_ftacv_saved_frames_and_bookmarks(bench, monkeypatch, end):
     assert result[1].harmonics["potentialUnit"] == "mV"
     assert result[1].harmonics["remaining"] == count % 128
     assert result[1][0][1][0] == pytest.approx(1000 * np.mean(x[:128]))
-    spectrum = prepare(items, dict(opts, ftView="spectrum"))
+    if end == "full":
+        assert opts["ftMethod"] == "joint" and result.bench["fitted"]
+        assert result.bench["fundamental"] == pytest.approx(result[1][0][2][-1])
+        assert sessions.load(run.path, mark, cut=True)[1]["ftMethod"] == "joint"
+    spectrum = prepare(items, dict(opts, ftView="spectrum", ftMethod="fft"))
     assert spectrum[0][0] == "Frequency (Hz)"
     if end == "stop":
         wb = load_workbook(BytesIO(book(result, items, opts)), read_only=True)

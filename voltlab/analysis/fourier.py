@@ -5,6 +5,7 @@ The finite-record calculation below is solely for comparison to legacy exports.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -55,6 +56,58 @@ def periods(x, y, points):
     rms = np.sqrt(np.mean(ac * ac, axis=1))
     peak = np.abs(np.fft.rfft(ac, axis=1)[:, 1:stop]) * (2.0 / points)
     return Periods(potential, dc, rms, peak, left)
+
+
+@dataclass(frozen=True)
+class Joint:
+    """Each cycle has its own linear trend and sine/cosine coefficients in A."""
+
+    x: np.ndarray
+    dc: np.ndarray
+    slope: np.ndarray
+    sine: np.ndarray
+    cosine: np.ndarray
+    peak: np.ndarray
+    residual: np.ndarray
+    remaining: int
+
+
+@lru_cache(maxsize=5)
+def _basis(points):
+    # A unit slope is the change across exactly one period, not n - 1 samples.
+    pos = np.arange(points) / points
+    phi = 2 * np.pi * pos[:, None] * np.arange(1, 7)
+    matrix = np.column_stack((np.ones(points), pos - pos.mean(), np.sin(phi), np.cos(phi)))
+    inverse = np.linalg.pinv(matrix)
+    matrix.flags.writeable = inverse.flags.writeable = False
+    return matrix, inverse
+
+
+def joint(x, y, points):
+    """Fit a constant, a local ramp and harmonics 1..6 simultaneously.
+
+    Subtracting an ordinary least-squares line first would also remove part of
+    each sine. Use a shared full-rank design per sampling rate. With fewer than
+    16 points we cannot resolve this model and retain residual degrees of freedom.
+    The origin for the sine/cosine pair is the first sample of each period.
+    """
+    orders(points)
+    if points < 16:
+        raise ValueError("联合拟合每周期至少需要 16 点")
+    x, y = _vectors(x, y)
+    cycles, tail = divmod(len(y), points)
+    n = cycles * points
+    potential = x[:n].reshape(cycles, points).mean(axis=1)
+    current = y[:n].reshape(cycles, points)
+    mean = current.mean(axis=1)
+    # Subtract a constant for numerical accuracy in the presence of a large DC.
+    centered = current - mean[:, None]
+    matrix, inverse = _basis(points)
+    coef = np.einsum("ij,kj->ik", centered, inverse)
+    errors = centered - np.einsum("ik,jk->ij", coef, matrix)
+    residual = np.sqrt(np.mean(errors * errors, axis=1))
+    s, c = coef[:, 2:8], coef[:, 8:14]
+    return Joint(potential, mean + coef[:, 0], coef[:, 1], s, c, np.hypot(s, c), residual, tail)
 
 
 def spectrum(y, points, frequency):

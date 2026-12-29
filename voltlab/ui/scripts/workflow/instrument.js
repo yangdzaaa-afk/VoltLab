@@ -113,7 +113,7 @@ async function instrumentDialog() {
   const ftHz = identify(numbers(Object.keys(ft.rates), 'Hz'), 'FtHz')
   const ftSamples = identify(select([]), 'FtSamples')
   const ftPlot = identify(select([
-    ['all', '1–6 次谐波'], ['h1', '基波'], ['spectrum', '频谱'], ['dc', '直流分量'],
+    ['all', '1–6 次谐波'], ['joint', '1–6 次 · 联合拟合'], ['h1', '基波'], ['spectrum', '频谱'], ['dc', '直流分量'],
     ['rms', '交流有效值'], ['raw', '原始电流'],
   ]), 'FtPlot')
   ftHz.value = '5'
@@ -171,7 +171,9 @@ async function instrumentDialog() {
         internal: { method, frequency, period_points, width: Math.abs(+ftBias.value), up: +ftBias.value > 0, segments: +ftScan.value },
         interval: 1 / (frequency * period_points),
         points: ft.total,
-        ...(ftPlot.value === 'raw' ? { plotMode: 'raw' } : { plotMode: 'fourier', ftView: ftPlot.value }),
+        ...(ftPlot.value === 'raw' ? { plotMode: 'raw' }
+          : ftPlot.value === 'joint' ? { plotMode: 'fourier', ftView: 'all', ftMethod: 'joint' }
+          : { plotMode: 'fourier', ftView: ftPlot.value }),
       }
     }
     if (method === 'SSF') return ssf.plan()

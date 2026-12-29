@@ -54,6 +54,7 @@ function payload() {
     o.scan = ''
   }
   if (o.mode !== 'fourier') delete o.ftView
+  if (!o.ftView || !/^(all|h[1-6])$/.test(o.ftView)) delete o.ftMethod
   if (o.mode === 'report') o.quant = quant.get()
   if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()
   if (o.mode === 'circuit') o.circuit = circuits.get()

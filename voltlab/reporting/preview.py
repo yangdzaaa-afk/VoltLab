@@ -31,6 +31,8 @@ def frame(result, o, bounds=None):
         geom["noise"] = result.noise
     if hasattr(result[1], "ft_view"):
         geom["ftView"] = result[1].ft_view
+        if getattr(result[1], "fitted", False):
+            geom["ftMethod"] = "joint"
         if hasattr(result[1], "harmonics"):
             geom["harmonics"] = result[1].harmonics
     if hasattr(result, "drive"):

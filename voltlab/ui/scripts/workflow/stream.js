@@ -111,6 +111,7 @@ const signalInput = (() => {
       while (mode.options.length > 4) mode.remove(4)
       if (row.fourier) {
         mode.add(new Option('全部谐波峰值', 'ft/all'))
+        if (row.fourier.points >= 16) mode.add(new Option('漂移与谐波联合拟合', 'ft/joint'))
         for (let k = 1; k <= row.fourier.bands; k++) {
           const hz = +(row.fourier.hz * k).toPrecision(6)
           mode.add(new Option(k + 'f · ' + hz + ' Hz 峰值', 'ft/h' + k))
@@ -184,7 +185,9 @@ const signalInput = (() => {
         const reply = await api('captureStart', {
           token: input.token,
           channel: +channel.value,
-          ...(mode.value.startsWith('ft/') ? { mode: 'fourier', ftView: mode.value.slice(3) } : { mode: mode.value }),
+          ...(mode.value === 'ft/joint' ? { mode: 'fourier', ftView: 'all', ftMethod: 'joint' }
+            : mode.value.startsWith('ft/') ? { mode: 'fourier', ftView: mode.value.slice(3) }
+            : { mode: mode.value }),
           follow,
           idle: follow ? +idle.value : 0,
           seconds: follow ? 0 : +speed.value,

@@ -52,7 +52,7 @@ function renderHarmonics(s, colors) {
   const box = el('section', '')
   box.className = 'driveResults harmonics'
   const header = el('div', '')
-  header.append(el('b', '周期内峰值振幅'), el('span', s.cycles.toLocaleString() + ' 个周期'))
+  header.append(el('b', s.fit ? '联合拟合 · 峰值振幅' : '周期内峰值振幅'), el('span', s.cycles.toLocaleString() + ' 个周期'))
   box.append(header)
   const table = el('table', '')
   const head = table.createTHead().insertRow()
@@ -68,6 +68,14 @@ function renderHarmonics(s, colors) {
     tr.title = '最大振幅出现于第 ' + p.index + ' 个周期 · ' + p.value.toPrecision(9) + ' ' + s.unit
   })
   box.append(table, el('small', '振幅 / ' + s.unit + '　' + (bias ? s.basis : '电位相对 ' + s.basis)))
+  if (s.fit) {
+    const f = s.fit
+    const note = el('small', '末周期漂移 ' + +f.lastDrift.toPrecision(4) + ' µA/周期。残差 RMS 最大 ' +
+      +f.residual.toPrecision(4) + ' nA（第 ' + f.index + ' 周期）。')
+    note.title = '每个周期单独拟合，残差自由度 ' + f.dof + '。漂移和残差按电流原值计算。残差小也不能排除模型偏差。'
+    box.append(note)
+    if (f.dof < 4) box.append(el('small', '每周期只有 ' + f.dof + ' 个残差自由度，请与 FFT 对照。'))
+  }
   if (s.remaining) box.append(el('small', '另有 ' + s.remaining + ' 点未满一周期，已保留原始数据。'))
   $('notes').append(box)
 }
@@ -208,8 +216,9 @@ function showResistorStats(s) {
   } else if (s.ft) {
     text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期')
     value.textContent = s.fundamental == null ? '等待首个完整周期' :
-      '基波 ' + s.fundamental.toFixed(3) + ' µA　直流 ' + s.dc.toFixed(3) + ' µA'
-    value.title = '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。'
+      (s.fitted ? '拟合基波 ' : '基波 ') + s.fundamental.toFixed(3) + ' µA　直流 ' + s.dc.toFixed(3) + ' µA'
+    value.title = '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。' +
+      (s.fitted ? '漂移 ' + +s.drift.toPrecision(4) + ' µA/周期，残差 RMS ' + +s.residual.toPrecision(4) + ' nA。' : '')
   } else if (s.ssf) {
     const section = s.sweep ? '扫描' : '阶跃'
     text('resistorPlan', 'SSF　最新点 · ' + section + ' ' + s.phase + ' · ' + s.stepMv + ' mV')
@@ -249,7 +258,7 @@ function display([img, notes, names, last, labels, geometry]) {
   if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
   if (geometry.ftView) {
     const shown = Array.from($('ftView').options).find((v) => v.value === geometry.ftView)
-    text('plotName', 'FTACV · ' + (shown?.textContent || '谐波与频谱'))
+    text('plotName', (geometry.ftMethod === 'joint' ? '联合拟合 · ' : 'FTACV · ') + (shown?.textContent || '谐波与频谱'))
   }
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
   if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')

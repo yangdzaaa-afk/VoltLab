@@ -332,6 +332,13 @@ function syncFourier() {
   menu.querySelector('optgroup').hidden = !full && !original
   if (!menu.value || menu.selectedOptions[0]?.disabled) menu.value = 'h1'
   const active = menu.value
+  const estimator = $('ftMethod')
+  const harmonic = /^(all|h[1-6])$/.test(active)
+  const enough = picked.every((r) => r[6].points >= 16)
+  $('ftMethodLine').hidden = !harmonic
+  estimator.disabled = !harmonic || !enough
+  if (!enough) estimator.value = 'fft'
+  const fitting = harmonic && estimator.value === 'joint'
   const picker = $('ftPicker')
   picker.replaceChildren()
   const legacy = active.startsWith('old')
@@ -350,10 +357,12 @@ function syncFourier() {
   picker.hidden = bands < 2
   const order = /^(?:h|old)(\d)$/.exec(active)
   const frequency = (order ? hz * +order[1] : hz)
-  const cue = legacy ? (active === 'oldDC' ? '整段周期均值' : '按原厂分组取平均绝对偏差') :
+  const cue = fitting ? '每周期同时估计直线背景和 1–6 阶谐波' :
+    harmonic && !enough ? '联合拟合至少需要 16 点/周期' :
+    legacy ? (active === 'oldDC' ? '整段周期均值' : '按原厂分组取平均绝对偏差') :
     active === 'reopened' ? '沿用原厂重开坐标，不改变原始电流' :
     active === 'spectrum' ? '直流至奈奎斯特频率' :
     active === 'rms' ? '每周期扣除直流均值' : '每周期一个电位点'
   text('ftHint', (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue)
-  menu.oninput = syncFourier
+  menu.oninput = estimator.oninput = syncFourier
 }

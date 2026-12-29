@@ -36,7 +36,7 @@ def available(item):
     )
 
 
-def update_bench(info, item):
+def update_bench(info, item, *, fitted=False):
     """Only the latest complete cycle. A partial one stays in raw storage."""
     label, (_, x, y, _) = item
     if not available(item) or label.metadata.get("溢出点数"):
@@ -47,15 +47,30 @@ def update_bench(info, item):
     if cycles:
         end = cycles * grid.points
         last = slice(end - grid.points, end)
-        group = fourier.periods(x[last], y[last], grid.points)
+        group = (fourier.joint if fitted else fourier.periods)(x[last], y[last], grid.points)
         info.update(fundamental=float(group.peak[0, 0] * 1e6), dc=float(group.dc[0] * 1e6))
+        if fitted:
+            info.update(
+                fitted=True, drift=float(group.slope[0] * 1e6), residual=float(group.residual[0] * 1e9)
+            )
 
 
 def views(bands):
     return ("dc", "rms", "spectrum", "all", *(f"h{k}" for k in range(1, bands + 1)))
 
 
-def _series(name, x, y, grid, choice):
+def estimator(method, choice, points):
+    if method not in ("fft", "joint"):
+        raise ValueError("请核对谐波计算方式")
+    if method == "joint":
+        if points < 16:
+            raise ValueError("联合拟合每周期至少需要 16 点")
+        if choice not in ("all", *(f"h{k}" for k in orders(points))):
+            raise ValueError("联合拟合仅用于可分辨的周期谐波峰值")
+    return method
+
+
+def _series(name, x, y, grid, choice, fit):
     source = getattr(name, "source", None) or {}
     bands = len(orders(grid.points))
     if choice == "reopened":
@@ -89,7 +104,9 @@ def _series(name, x, y, grid, choice):
         s = fourier.spectrum(y, grid.points, grid.frequency)
         yield "单边频谱", s.x, s.y, info + f" · 频率间隔 {grid.frequency / cycles:.5g} Hz"
         return
-    result = fourier.periods(x, y, grid.points)
+    result = fit if fit is not None else fourier.periods(x, y, grid.points)
+    if fit is not None:
+        info += f" · 线性漂移与六阶谐波联合拟合 · 最大残差有效值 {max(fit.residual) * 1e9:.5g} nA"
     if choice == "dc":
         yield "直流", result.x, result.dc, info + " · 周期均值"
     elif choice == "rms":
@@ -133,7 +150,9 @@ def curves(items, options):
             if frequency:
                 raise ValueError(f"频谱等待一个完整周期 · 需要 {grid.points} 点")
             raise ValueError(f"谐波曲线等待两个完整周期 · 需要 {grid.points * 2} 点")
-        display = _series(name, x, y, grid, choice)
+        method = estimator(options.get("ftMethod", "fft"), choice, grid.points)
+        fit = fourier.joint(x, y, grid.points) if method == "joint" else None
+        display = _series(name, x, y, grid, choice, fit)
         for title, a, b, detail in display:
             axis = a if frequency else a * 1000 if bias else a + shift
             values = b * 1000 / area if area else b
@@ -155,6 +174,7 @@ def curves(items, options):
             else "Current MAD",
         )
     display_rows = FourierRows(rows, choice)
+    display_rows.fitted = fit is not None
     if len(items) == 1 and (choice == "all" or choice.startswith("h")):
         name, (_, x, _, _) = items[0]
         grid = Sampling.from_metadata(name.metadata)
@@ -181,4 +201,12 @@ def curves(items, options):
             basis="内阻直流偏置" if bias else "RHE" if options.get("shift") else "原始参比",
             potentialUnit="mV" if bias else "V",
         )
+        if fit is not None:
+            i = int(np.argmax(fit.residual))
+            display_rows.harmonics["fit"] = dict(
+                residual=float(fit.residual[i] * 1e9),
+                index=i + 1,
+                lastDrift=float(fit.slope[-1] * 1e6),
+                dof=grid.points - 14,
+            )
     return (xlabel, ylabel), display_rows, notes
