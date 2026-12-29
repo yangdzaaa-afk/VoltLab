@@ -16,6 +16,7 @@ from voltlab.desktop.controllers import (
     plotting,
     projects,
     quantitation,
+    record_directory,
     simulation,
 )
 from voltlab.workflow import fourier, worklist
@@ -62,6 +63,7 @@ class Api:
         self._items = []
         # Only user-selected VLT paths are registered, per window and in memory.
         self._opened_records = {}
+        self._record_directory = record_directory.Directory()
         self._batch = worklist.Workspace()
         self._examples = None
         self._session = None

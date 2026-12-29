@@ -130,38 +130,19 @@
   max-width: 138px;
 }
 
-#box:has(#recordPane, #eventPane) {
+#box:has(#eventPane) {
   width: min(700px, 90vw);
 }
-.historyList,
 .recordEvents {
   max-height: 56vh;
   overflow: auto;
   margin-top: 12px;
   padding-right: 8px;
 }
-.historyList > div,
 .recordEvents > div {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-#historyQuery {
-  width: 100%;
-}
-#body .historyList .record {
-  min-width: 0;
-  flex: 1;
-  background: #f8fafb;
-}
-#body .historyList .record:hover {
-  border-color: var(--key);
-  background: #f1f8f7;
-}
-#body .eventLink {
-  min-width: 130px;
-}
-.recordEvents > div {
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -182,10 +163,6 @@
   padding: 6px 5px;
 }
 
-#body .historyList .openedRecord .record {
-  border-left: 3px solid var(--key);
-  background: #eff8f6;
-}
 #live .recordShortcut {
   min-height: 20px;
   height: 20px;
@@ -205,13 +182,4 @@
 .recordLocation {
   overflow-wrap: anywhere;
   user-select: text;
-}
-#body .historyList .recordCopy {
-  flex: none;
-  color: var(--key);
-  padding-inline: 9px;
-}
-#body .historyList .record :is(strong, small) {
-  overflow-wrap: anywhere;
-  white-space: normal;
 }

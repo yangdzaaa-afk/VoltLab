@@ -142,8 +142,9 @@ def exercise(host, api, inbox):
     click("#clear")
     until("files.length === 0", "清空当前工作区")
     click("#archive")
-    until("$('box').open && $('body').querySelector('button')", "读取历史记录")
-    click("#body button")
+    until("$('box').open && $('recordPane')?.querySelector('.record')", "读取历史记录")
+    check_record_browser(inbox, evaluate, until, click)
+    click("#recordPane .record")
     until(six_peaks + " && files.length === 3 && !$('box').open", "重开记录")
     until(
         "axes?.markBoxes?.length === 1 && paper().annotations.items[0].text === 'CV test'", "恢复图中标注"
@@ -164,7 +165,54 @@ def exercise(host, api, inbox):
     check_pulses(evaluate, until, click, loaded)
     check_impedance(evaluate, until, click, loaded)
     check_trial_batch(evaluate, until, click, loaded)
-    return "多方法连续试读、暂停、恢复与归档，CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    return "记录目录浏览和筛选，多方法连续试读、暂停、恢复与归档，CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+
+
+def check_record_browser(inbox, evaluate, until, click):
+    from tests.fixtures.projects import sample
+    from voltlab.workflow import sessions
+
+    with tempfile.TemporaryDirectory(dir=inbox) as stage:
+        source = Path(stage) / "目录样品.vlt"
+        sessions.Session(
+            sample(18)[:1],
+            dict(mode="raw", shift="", paper={}),
+            1,
+            folder=source.parent,
+            destination=source,
+        ).save_analysis()
+        click("#pickRecordsFolder")
+        until(
+            "$('recordsChildren') && !$('recordsChildren').checked && !$('recordPane').querySelector('.record')",
+            "仅读取所选目录",
+        )
+        click("#recordsChildren")
+        until("$('recordsChildren').checked && $('recordPane').querySelector('.record')", "一级子目录")
+        evaluate(
+            "$('historyQuery').value='未命中'; $('historyQuery').dispatchEvent(new Event('input'));true"
+        )
+        until("$('recordCount').innerText.includes('0 / 1')", "筛除不匹配的记录")
+        evaluate(
+            "$('historyQuery').value='目录样品'; $('historyQuery').dispatchEvent(new Event('input'));true"
+        )
+        until(
+            "$('recordPane').querySelector('.record').offsetWidth>0 && $('recordSource').options.length===2",
+            "文件名搜索",
+        )
+        click("#recordsHome")
+        until(
+            "!$('recordsChildren') && $('historyQuery').value==='' && $('recordPane').querySelector('.record')",
+            "返回本机历史",
+        )
+        click("#recordsFolder")
+        until(
+            "$('recordsChildren')?.checked && $('historyQuery').value==='目录样品'",
+            "恢复目录范围和搜索词",
+        )
+        click("#recordsHome")
+        until("!$('recordsChildren') && $('recordPane').querySelector('.record')", "恢复历史记录选择")
+    if evaluate("files.length!==0"):
+        raise RuntimeError("浏览记录不应导入或覆盖曲线")
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):

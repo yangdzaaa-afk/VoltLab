@@ -10,6 +10,7 @@ import numpy as np
 from voltlab.data import TraceName
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers.plotting import display
+from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
 from voltlab.workflow import sessions
 from voltlab.workflow.components import group_labels
@@ -19,28 +20,30 @@ from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
 
 
-def _identity(path):
-    stat = path.stat()
-    # An open WAL can hold new samples while the primary database stays unchanged.
-    wal = None
-    try:
-        side = path.with_name(path.name + "-wal").stat()
-        if side.st_size:
-            wal = (side.st_ino, side.st_size, side.st_mtime_ns)
-    except FileNotFoundError:
-        pass
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, wal
+def record_directory_list(api, cmd, p):
+    if type(p) is not dict or set(p) != {"children"} or type(p["children"]) is not bool:
+        raise ValueError("请选择记录目录和浏览范围")
+    folder = None
+    if cmd == "chooseRecordFolder":
+        folder = dialogs.folder()
+        if folder is None:
+            return None
+    return api._record_directory.scan(api._opened_records, folder=folder, children=p["children"])
 
 
 def _registered(api, options):
     key = options.get("opened")
     if key is None:
         return sessions.home() / Path(options["file"]).name
-    entry = api._opened_records.get(key) if isinstance(key, str) else None
+    entry = (
+        (api._opened_records.get(key) or api._record_directory.lookup(key))
+        if isinstance(key, str)
+        else None
+    )
     if not entry or entry[0].name != options.get("file"):
         raise ValueError("请从本窗口重新打开这份记录")
     path, identity = entry
-    if not path.is_file() or _identity(path) != identity:
+    if not path.is_file() or path.resolve(strict=True) != path or _identity(path) != identity:
         raise ValueError("原记录已移动或更新，请重新打开文件")
     return path
 
@@ -115,6 +118,9 @@ def open_record(api, path):
         summary = sessions.describe(path)
         key = (
             next((t for t, old in api._opened_records.items() if old == (path, identity)), None)
+            or next(
+                (t for t, old in api._record_directory.entries.items() if old == (path, identity)), None
+            )
             or uuid4().hex
         )
         data = _read(api, path, dict(opened=key))
@@ -137,7 +143,16 @@ def restore(api, cmd, p):
         raise ValueError("找不到实验记录")
     if cmd == "timeline":
         return sessions.timeline(path)
-    return _read(api, path, options)
+    data = _read(api, path, options)
+    key = options.get("opened")
+    if key in api._record_directory.entries:
+        # Keep timelines accessible after browsing another folder.
+        entry = api._record_directory.entries[key]
+        for previous, (old, _) in list(api._opened_records.items()):
+            if old == path and previous != key:
+                del api._opened_records[previous]
+        api._opened_records[key] = entry
+    return data
 
 
 def _read(api, path, options):
@@ -312,6 +327,8 @@ def playback(api, cmd, p):
 
 COMMANDS = {
     "recordings": recordings,
+    "chooseRecordFolder": record_directory_list,
+    "readRecordFolder": record_directory_list,
     "exportRecord": export_record,
     "copyRecord": save_record_copy,
     "snapshot": snapshot,

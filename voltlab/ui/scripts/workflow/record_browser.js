@@ -1,0 +1,220 @@
+'use strict'
+
+// Browsing holds only the current window's opaque record tokens. Opening the
+// timeline or returning from a saved view keeps the last query and position.
+const recordBrowser = (() => {
+  const sources = { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: '工作站' }
+  const empty = () => ({ query: '', method: '', status: '', source: '', offset: 0 })
+  let folder = null, current = 'home', pending = false
+  const filters = { home: empty(), directory: empty() }
+  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : stampText(item.file)
+  const warning = item => item.source !== 'instrument' ? ''
+    : item.closed === false ? '端口关闭未确认' : item.exitSent === false ? '退出未确认' : ''
+
+  function pointCount(item) {
+    if (!Number.isSafeInteger(item.points)) return ''
+    const n = item.points.toLocaleString()
+    return item.expected && item.expected !== item.points ? n + ' / ' + item.expected.toLocaleString() + ' 点' : n + ' 点'
+  }
+
+  function statusOf(item) {
+    if (item.state === 'unavailable') return '无法读取'
+    if (warning(item) && item.state === 'complete') return '待核对'
+    if (item.state === 'complete' && item.source === 'analysis') return '已保存'
+    return recordState(item)
+  }
+
+  async function open(action = current, children = folder?.children || false) {
+    if (pending) return
+    pending = true
+    const currentPane = $('recordPane')
+    const original = currentPane?.isConnected && $('box').open ? currentPane : null
+    if (original) original.setAttribute('aria-busy', 'true')
+    try {
+      let list
+      if (action === 'home') list = await api('recordings')
+      else {
+        const selected = await api(action === 'choose' ? 'chooseRecordFolder' : 'readRecordFolder', { children })
+        if (!selected) return
+        if (action === 'choose') filters.directory = empty()
+        folder = { directory: selected.directory, children: selected.children }
+        list = selected.records
+      }
+      if (original && (!original.isConnected || !$('box').open)) return
+      current = action === 'home' ? 'home' : 'directory'
+      render(list)
+    } catch (error) {
+      // If the directory was removed, home and the native picker stay available.
+      if (!original && action === 'directory') {
+        current = 'home'
+        render(await api('recordings'))
+      }
+      throw error
+    } finally {
+      pending = false
+      if (original) original.removeAttribute('aria-busy')
+    }
+  }
+
+  function render(list) {
+    const state = filters[current]
+    const external = current === 'directory'
+    const pane = el('div', '')
+    pane.id = 'recordPane'
+    const locations = el('div', '')
+    locations.className = 'historyLocations'
+    for (const [key, title] of [['home', '本机历史'], ...(folder ? [['directory', folder.directory]] : [])]) {
+      const node = btn(title, () => open(key))
+      node.id = key === 'home' ? 'recordsHome' : 'recordsFolder'
+      node.title = title
+      node.setAttribute('aria-pressed', String(current === key))
+      locations.append(node)
+    }
+    const tools = el('div', '')
+    tools.className = 'recordBrowseTools'
+    if (external) {
+      const check = el('input', '')
+      check.type = 'checkbox'
+      check.id = 'recordsChildren'
+      check.checked = folder.children
+      check.onchange = () => guard(async () => {
+        const next = check.checked
+        check.checked = folder.children
+        await open('directory', next)
+      })
+      const label = el('label', '')
+      label.append(check, el('span', '包含一级子目录'))
+      tools.append(label)
+    }
+    const choose = btn('选择记录目录…', () => open('choose', false))
+    choose.id = 'pickRecordsFolder'
+    const refresh = btn('刷新', () => open())
+    refresh.id = 'refreshRecords'
+    tools.append(choose, refresh)
+    locations.append(tools)
+    const search = el('input', '')
+    search.type = 'search'
+    search.id = 'historyQuery'
+    search.placeholder = '搜索名称、日期、目录或文件名'
+    search.setAttribute('aria-label', '搜索记录')
+    search.value = state.query
+
+    const methodNames = Object.fromEntries(Object.entries(methods).map(([key, data]) => [code(key), data[0]]))
+    const byMethod = [...new Set(list.map(i => i.technique).filter(Boolean))].sort()
+    const bySource = [...new Set(list.map(i => i.source).filter(Boolean))]
+    const statuses = list.map(statusOf)
+    const byStatus = [...new Set(statuses)]
+    if (list.some(warning)) byStatus.push('退出待核对')
+    const toolbar = el('div', '')
+    toolbar.className = 'recordQuery'
+    toolbar.append(search)
+    function filter(id, key, all, pairs) {
+      const control = select([['', all], ...pairs])
+      control.id = id
+      control.setAttribute('aria-label', all)
+      if (!pairs.some(([value]) => value === state[key])) state[key] = ''
+      control.value = state[key]
+      control.onchange = () => { state[key] = control.value; update(true) }
+      toolbar.append(control)
+    }
+    function countText(name, values, key) {
+      const n = values.filter(value => value === key).length
+      return name + ' (' + n + ')'
+    }
+    filter('recordMethod', 'method', '全部方法', byMethod.map(key => [key, key + (methodNames[key] ? '　' + methodNames[key] : '')]))
+    filter('recordSource', 'source', '全部来源', bySource.map(key => [key, sources[key] || key]))
+    filter('recordStatus', 'status', '全部状态', byStatus.map(key => [key, key === '退出待核对'
+      ? key + ' (' + list.filter(warning).length + ')' : countText(key, statuses, key)]))
+    const label = el('div', '')
+    label.className = 'recordTotals'
+    const info = el('span', '')
+    info.id = 'recordCount'
+    info.setAttribute('aria-live', 'polite')
+    const reset = btn('清空筛选', () => { filters[current] = empty(); render(list) })
+    label.append(info, reset)
+    const rows = el('div', '')
+    rows.className = 'historyList'
+    rows.onscroll = () => { state.offset = rows.scrollTop }
+    const entries = list.map(item => {
+      const node = el('div', '')
+      const title = [item.subfolder, item.file].filter(Boolean).join(' / ')
+      const status = statusOf(item)
+      const note = warning(item)
+      if (item.state === 'unavailable') {
+        node.className = 'recordBroken'
+        node.append(el('strong', title), el('span', status))
+      } else {
+        const openRecord = btn('', () => restoreRecord(historyRef(item), item))
+        openRecord.className = 'record'
+        openRecord.title = title
+        const device = item.source === 'instrument' && item.technique
+        const method = [item.technique, methodNames[item.technique]].filter(Boolean).join('　')
+        const titleParts = device ? [item.sample, method] : [item.sample, item.plan, item.first]
+        const name = [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
+        const lead = el('div', '')
+        lead.className = 'recordLine'
+        const badge = el('span', [status === '待核对' ? '已收齐' : status, note].filter(Boolean).join(' · '))
+        if (note || status === '异常中断' || status === '未完成') badge.className = 'recordWarning'
+        lead.append(el('strong', name), badge)
+        if (item.opened && !item.inFolder) node.classList.add('openedRecord')
+        const origin = item.internal ? '内置电阻' : ['OCPT', 'ECN'].includes(item.technique) && device ? '空载检查' : sources[item.source] || '记录'
+        const parts = [stamp(item), device ? '' : item.technique, origin, item.conditions,
+          pointCount(item), item.count > 1 ? item.count + ' 路' : '',
+          item.mode && item.mode !== 'raw' ? modeName(item.mode) : '', item.subfolder]
+        openRecord.append(lead, el('small', parts.filter(Boolean).join('　')))
+        node.append(openRecord)
+        if (item.changes) {
+          const changes = item.changes - item.marks
+          const text = [item.marks ? '标记 ' + item.marks : '', changes ? '变更 ' + changes : ''].filter(Boolean).join(' · ')
+          const events = btn(text, () => timelineView(item))
+          events.className = 'eventLink'
+          node.append(events)
+        }
+        node.append(saveWholeRecord(item))
+      }
+      rows.append(node)
+      const contents = [node.textContent, title, item.first, item.plan, methodNames[item.technique], item.technique, item.source, sources[item.source]].join(' ').toLowerCase()
+      return { node, item, status, contents }
+    })
+    const note = el('p', '')
+    note.className = 'recordEmpty'
+    function update(clearPosition = false) {
+      const terms = state.query.toLowerCase().trim().split(/\s+/)
+      const methods = new Set()
+      let n = 0, marks = 0
+      for (const { node, item, status, contents } of entries) {
+        node.hidden = !!((state.method && item.technique !== state.method) || (state.source && item.source !== state.source) ||
+          (state.status === '退出待核对' ? !warning(item) : state.status && status !== state.status) || !terms.every(t => contents.includes(t)))
+        if (!node.hidden) {
+          n++
+          marks += item.marks || 0
+          if (item.technique) methods.add(item.technique)
+        }
+      }
+      reset.hidden = !(state.method || state.source || state.status || state.query)
+      info.textContent = [n + (n < list.length ? ' / ' + list.length : '') + ' 份记录', methods.size ? methods.size + ' 种方法' : '',
+        marks ? marks + ' 处标记' : ''].filter(Boolean).join('　')
+      note.textContent = !list.length
+        ? external ? '当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。' : '这里会保留保存的分析、试读和工作站记录。'
+        : '没有符合条件的记录，请调整筛选或搜索内容。'
+      note.hidden = n > 0
+      rows.hidden = !n
+      if (clearPosition) rows.scrollTop = state.offset = 0
+    }
+    search.oninput = () => { state.query = search.value; update(true) }
+    update()
+    const foot = el('div', '')
+    foot.className = 'recordLinks'
+    foot.append(btn('按实验序列查看', batches.history), btn('打开单份 VLT…', () => restoreRecord()))
+    pane.append(locations, toolbar, label, rows, note, foot)
+    dialog('历史记录', [pane])
+    search.focus({ preventScroll: true })
+    search.setSelectionRange(search.value.length, search.value.length)
+    rows.scrollTop = state.offset
+  }
+  return { open, warning, stamp }
+})()
+
+function historyList() {
+  return recordBrowser.open()
+}

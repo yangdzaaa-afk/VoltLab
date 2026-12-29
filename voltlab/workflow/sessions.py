@@ -104,6 +104,30 @@ def load(path, revision=None, cut=False, *, single_input=False):
     return result, settings, ("bookmark" if counts is not None else state)
 
 
+def _acquisition_label(details):
+    config = details.get("检查设置")
+    if isinstance(config, dict):
+        low, high = config.get("low"), config.get("high")
+        if config.get("method") == "IMP" and all(
+            type(v) in (int, float) and 0 < v <= 1e8 for v in (low, high)
+        ):
+            return f"{high:g} → {low:g} Hz"
+        for key, unit in (
+            ("rate", "mV/s"),
+            ("frequency", "Hz"),
+            ("period_ms", "ms 周期"),
+            ("hold_ms", "ms 保持"),
+            ("phase_ms", "ms 阶段"),
+        ):
+            v = config.get(key)
+            if type(v) in (int, float) and 0 < v <= 1e8:
+                return f"{v:g} {unit}"
+    interval = details.get("采样间隔 / s")
+    if type(interval) in (int, float) and 0 < interval <= 1e6:
+        return f"每 {interval * 1000:g} ms" if interval < 1 else f"每 {interval:g} s"
+    return ""
+
+
 def describe(path):
     with closing(reader(path)) as db:
         source, state, settings, meta = db.execute("select * from run").fetchone()
@@ -116,7 +140,13 @@ def describe(path):
         return dict(
             file=path.name,
             finish=details.get("接收状态"),
+            started=details.get("开始时间") if isinstance(details.get("开始时间"), str) else "",
+            exitSent=details.get("退出序列") == "已发送" if source == "instrument" else None,
+            closed=details.get("端口关闭") is True if source == "instrument" else None,
             points=details.get("分时总点数", details.get("有效点数")),
+            expected=details.get("计划点数") if type(details.get("计划点数")) is int else None,
+            conditions=_acquisition_label(details) if source == "instrument" else "",
+            internal=details.get("内置电阻") is True,
             source=source,
             state=state,
             first=rows[0][0],

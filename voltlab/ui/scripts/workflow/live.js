@@ -391,7 +391,8 @@ function showVlt(data, item) {
   const summary = state === 'bookmark' ? '已恢复至标记点 ·'
     : state === 'complete' ? '已恢复记录'
     : item ? recordState(item) + ' · 已恢复' : '记录未完成 · 仅加载已保存点'
-  text('live', summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''))
+  const warning = item && recordBrowser.warning(item)
+  text('live', (warning ? warning + ' · ' : '') + summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''))
   if (item?.changes) {
     const marks = btn(item.marks ? '查看 ' + item.marks + ' 个标记' : '查看分析变更', () => timelineView(item))
     marks.className = 'recordShortcut'
@@ -412,7 +413,7 @@ function saveWholeRecord(item) {
     try {
       const saved = await api('copyRecord', historyRef(item))
       if (!saved) return
-      const desc = [recordState(saved), saved.count + ' 条曲线', saved.marks + ' 个标记',
+      const desc = [recordBrowser.warning(saved), recordState(saved), saved.count + ' 条曲线', saved.marks + ' 个标记',
         saved.changes > saved.marks ? saved.changes - saved.marks + ' 次变更' : ''].filter(Boolean)
       const message = el('p', saved.path)
       message.className = 'recordLocation'
@@ -457,80 +458,8 @@ async function timelineView(item) {
   }
   const box = el('div', '')
   box.id = 'eventPane'
-  box.append(el('p', item.first + '　' + stampText(item.file)), table,
+  box.append(el('p', [item.first, recordBrowser.stamp(item), recordBrowser.warning(item)].filter(Boolean).join('　')), table,
     btn('查看整份记录', () => restoreRecord(historyRef(item), item)), saveWholeRecord(item),
     btn('返回历史记录', historyList))
   dialog('标记和分析变更', [box])
-}
-async function historyList() {
-  const list = await api('recordings')
-  const outer = el('div', ''),
-    search = el('input', ''),
-    records = el('div', '')
-  outer.id = 'recordPane'
-  records.className = 'historyList'
-  search.type = 'search'
-  search.placeholder = '按日期、文件、方案或方法查找'
-  search.id = 'historyQuery'
-  for (const item of list) {
-    const name = item.file
-    if (item.state === 'unavailable') {
-      records.append(el('p', name + ' · 无法读取记录'))
-      continue
-    }
-    const stamp = stampText(name)
-    const label = [item.sample, item.plan, item.first, item.count > 1 ? item.count + ' 条' : '']
-      .filter(Boolean)
-      .join(' · ')
-    const row = el('div', '')
-    const button = btn('', () => restoreRecord(historyRef(item), item))
-    button.title = name
-    if (item.opened) row.classList.add('openedRecord')
-    const state = item.state === 'complete' ? '' : ' · ' + recordState(item)
-    const source =
-      { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: '工作站检查' }[item.source] ||
-      '记录'
-    const desc = [item.opened ? '本窗口打开' : '', stamp, source + state,
-      item.points ? item.points.toLocaleString() + ' 点' : '', item.technique, modeName(item.mode)].filter(Boolean).join('　')
-    button.className = 'record'
-    button.append(el('strong', label), el('small', desc))
-    row.append(button)
-    if (item.changes) {
-      const more = btn(
-        item.marks
-          ? '标记 ' + item.marks + ' · 变更 ' + (item.changes - item.marks)
-          : '查看 ' + item.changes + ' 次变更',
-        () => timelineView(item),
-      )
-      more.className = 'eventLink'
-      row.append(more)
-    }
-    row.append(saveWholeRecord(item))
-    records.append(row)
-  }
-  const note = el('p', '')
-  const update = () => {
-    let visible = 0
-    for (const row of records.children) {
-      const filename = row.querySelector('.record')?.title || ''
-      row.hidden = !(row.textContent + ' ' + filename).toLowerCase().includes(search.value.trim().toLowerCase())
-      if (!row.hidden) visible++
-    }
-    note.textContent = !list.length
-      ? '还没有记录。保存分析或回放文件后可在此查看。'
-      : visible
-        ? ''
-        : '找不到符合条件的记录'
-    note.hidden = !note.textContent
-  }
-  search.oninput = update
-  update()
-  outer.append(
-    search,
-    records,
-    note,
-    btn('按实验序列查看', batches.history),
-    btn('打开其他位置的 VLT 记录', () => restoreRecord()),
-  )
-  dialog('历史记录', [outer])
 }
