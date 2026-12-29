@@ -885,3 +885,56 @@ def test_calibration_inspection_does_not_create_sample(bench, monkeypatch, tmp_p
         (file,) = (tmp_path / "诊断").glob("*.calibration.json")
         assert data.pop("path") == str(file)
         assert json.loads(file.read_text(encoding="utf8")) == data
+
+
+@pytest.mark.parametrize("case", [None, "clip", "offset", "deviation", "transport", "save"])
+def test_inspect_first_range_is_separate_from_sample_data(bench, monkeypatch, tmp_path, case):
+    import json
+
+    from tools.check_desktop import simulated_sensitivity
+    from voltlab.acquisition.checks import offsets
+
+    api, _ = bench
+    calls = []
+
+    def run(port, *, confirmed, trace, low_pair):
+        assert low_pair is True
+        calls.append(port)
+        if case == "transport":
+            trace["exit_sequence"] = "pending"
+            raise IOError("短读")
+        return simulated_sensitivity(port, confirmed=confirmed, trace=trace, case=case)
+
+    monkeypatch.setattr(offsets, "check", run)
+    args = dict(port="COM8", confirmed=True)
+    for extra in (
+        dict(low_pair=False),
+        dict(internal={}),
+        dict(port="COM2"),
+        dict(confirmed=1),
+        dict(steps=[3]),
+        dict(level=-0.4),
+    ):
+        assert not api.call("instrumentSensitivity", dict(args, **extra))["ok"]
+    assert not calls
+    if case == "save":
+        (tmp_path / "诊断").write_text("file")
+    reply = api.call("instrumentSensitivity", args)
+    assert (
+        calls == ["COM8"]
+        and not api._capture.pending
+        and not api._items
+        and not list(tmp_path.glob("*.vlt"))
+    )
+    if case == "transport":
+        assert not reply["ok"] and "退出未确认" in reply["error"]
+        return
+    info = reply["value"]
+    assert info["sensitivity"]["passed"] == (case in (None, "save"))
+    assert info["offsets"]["passed"] == (case != "offset")
+    if case == "save":
+        assert info["path"] == ""
+    else:
+        (file,) = (tmp_path / "诊断").glob("*.sensitivity.json")
+        assert info.pop("path") == str(file)
+        assert json.loads(file.read_text(encoding="utf8")) == info

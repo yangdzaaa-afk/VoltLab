@@ -406,3 +406,88 @@ def test_two_read_inspection_validates_fields_and_releases_helper(config, monkey
     if bad not in ("firmware", "echo"):
         assert proc.call_args_list[4].args[0][-1] == "--adc"
     assert "Remove-Item -LiteralPath" in proc.call_args_list[-1].args[0][-1]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "offset",
+        "clip",
+        "deviation",
+        "raw",
+        "status",
+        "valid",
+        "factor",
+        "extra",
+        "missing",
+        "truncated",
+        "word",
+        "size",
+        "early",
+        "baud",
+        "state",
+        "level",
+        "exit",
+        "bool",
+    ],
+)
+def test_station_recomputes_sensitivity_and_checks_cleanup(config, monkeypatch, change):
+    from tools.check_desktop import simulated_sensitivity
+
+    report = dict(version=__version__, port="COM8", baud=115200, ok=True)
+    simulated_sensitivity("COM8", confirmed=True, trace=report, case=change)
+    result = report["sensitivity"]
+    if change == "raw":
+        result["samples"][0]["raw"] += 1000
+    if change == "status":
+        result["passed"] = False
+    if change == "valid":
+        report["converters"]["dac"][1]["valid"] = False
+    if change == "factor":
+        result["result"]["factor"] += 0.001
+    if change == "extra":
+        report["steps"].insert(-5, dict(slot=2, complete=True))
+    if change == "missing":
+        report["steps"].pop(-6)
+    if change == "truncated":
+        report["steps"][-1]["complete"] = False
+    if change == "word":
+        result["samples"][1]["code"] += 1
+    if change == "size":
+        report["steps"][-8]["bytes"] = 3
+    if change == "early":
+        result["samples"].pop()
+    if change == "baud":
+        report["baud"] = 19200
+    if change == "state":
+        result["state"] = "clipped"
+    if change == "level":
+        result["samples"][1]["target_mV"] = -10
+    if change == "exit":
+        report["exit_sequence"] = "pending"
+    if change == "bool":
+        result["passed"] = 1
+    proc = Mock(
+        side_effect=[
+            ok(),
+            ok(),
+            ok(),
+            subprocess.CompletedProcess([], 0, json.dumps(report).encode()),
+            ok(),
+        ]
+    )
+    monkeypatch.setattr(station.subprocess, "run", proc)
+    profile = station.Station(**config)
+    trace = {}
+    if change in (None, "offset", "clip", "deviation"):
+        assert (
+            profile.check_offsets("COM8", confirmed=True, trace=trace, low_pair=True) == report["offsets"]
+        )
+        assert trace["sensitivity"] == result and result["passed"] == (change is None)
+    else:
+        with pytest.raises(ValueError):
+            profile.check_offsets("COM8", confirmed=True, trace=trace, low_pair=True)
+        assert "sensitivity" not in trace
+    assert proc.call_args_list[3].args[0][-1] == "--sensitivity"
+    assert "Remove-Item -LiteralPath" in proc.call_args_list[4].args[0][-1]

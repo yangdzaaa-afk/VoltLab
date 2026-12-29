@@ -5,19 +5,22 @@ from datetime import datetime
 from uuid import uuid4
 
 from voltlab import __version__
-from voltlab.acquisition.checks import converters, offsets
+from voltlab.acquisition.checks import converters, offsets, sensitivity
 
 from . import sessions
 
 
-def zero_report(port, *, confirmed, remote=None):
+def zero_report(port, *, confirmed, remote=None, low_pair=False):
+    if type(low_pair) is not bool:
+        raise ValueError("灵敏度检查选项无效")
     if confirmed is not True:
         raise ValueError("请确认电极夹已脱离电解池")
     start = datetime.now().astimezone()
     trace = {}
     driver = remote.check_offsets if remote else offsets.check
     try:
-        data = driver(port, confirmed=confirmed, trace=trace)
+        extra = dict(low_pair=True) if low_pair else {}
+        data = driver(port, confirmed=confirmed, trace=trace, **extra)
         if trace.get("exit_sequence") != "sent" or trace.get("closed") is not True:
             raise IOError("未确认工作站退出和串口关闭")
     except (ValueError, RuntimeError, OSError) as exc:
@@ -29,13 +32,18 @@ def zero_report(port, *, confirmed, remote=None):
         time=start.isoformat(timespec="milliseconds"),
         port=port,
         location="实验电脑 USB" if remote else "本机 USB",
-        test="零偏检查",
+        test="首档灵敏度检查" if low_pair else "零偏检查",
         firmware=trace["firmware"]["version"],
         revision=trace["firmware"]["revision"],
         exit_sequence=trace["exit_sequence"],
         closed=True,
         offsets=data,
     )
+    if low_pair:
+        pair = trace["sensitivity"]
+        sensitivity.verify_steps(trace["steps"], len(pair["samples"]))
+        info.update(sensitivity=pair, converters=trace["converters"], steps=trace["steps"])
+        return _save(info, start, "sensitivity")
     return _save(info, start, "offsets")
 
 

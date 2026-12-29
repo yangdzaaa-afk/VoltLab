@@ -288,6 +288,16 @@ def check_instrument(evaluate, until, click, loaded):
         " && $('benchZeroReport').textContent.includes('诊断已保存')",
         "核对高速 CC 在标定和重载时的算法差异",
     )
+    evaluate("$('benchMethod').value='SENSE'; $('benchMethod').onchange(); true")
+    until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "灵敏度入口")
+    click("#benchIsolated")
+    click("#benchBegin")
+    until(
+        "$('benchZeroReport').querySelectorAll('tbody tr').length===7 && $('benchBegin').disabled"
+        " && $('benchDetail').textContent.includes('首档灵敏度通过')"
+        " && $('benchZeroReport').textContent.includes('诊断已保存')",
+        "首档灵敏度与七项零偏",
+    )
     evaluate("$('benchMethod').value='ZERO'; $('benchMethod').onchange(); true")
     until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "零偏检查独立入口")
     click("#benchIsolated")
@@ -491,6 +501,46 @@ def simulated_resistor(port, *, confirmed, interval, points, trace, ready, recei
     )
 
 
+def simulated_sensitivity(port, *, confirmed, trace, case=None):
+    import struct
+
+    from voltlab.acquisition.calibration import converter_fields
+    from voltlab.acquisition.checks import offsets, sensitivity
+
+    assert port == "COM8" and confirmed is True
+    mid = 32768 * 50000
+    words = [mid] * 4 + [round(mid * f) for f in (1.9, 1.96, 1.9, 1.96)] + [40960, 24576]
+    for delta in (1.3, 1.984, 9.92, 1.984):
+        words.extend(round(mid * (1 + d / 20)) for d in (-delta, delta))
+    packed = struct.pack("<18I", *words)
+    record = converter_fields(packed[:4], packed)
+    data = offsets.summarize(
+        [mid] * 6 + [mid + (2_000_000 if case == "offset" else 0)], record["rows"][0]
+    )
+    samples = {"offset": [], "clip": [9.5], "deviation": [-7, -0.1]}.get(case, [-8.1, -0.1])
+    numbers = [round(mid * (1 + x / 10)) for x in samples]
+    slots = [63, 112, 112, 112, 74, 3, 4, 5, 11, 57, 63, 6, 126, 3, 4, 0, 8, 121, 122, 1, 62, 93, 92]
+    slots.extend([0, 9, 7] * 6 + [93, 92, 9, 7, 10])
+    if samples:
+        slots.extend([6, 0, 74] + [3, 9, 7] * len(samples) + [3, 74])
+    slots.extend([3, 4, 0, 8, 10])
+    fw = dict(version="22.02", revision="2022-10-11")
+    trace.update(
+        firmware=fw,
+        offset_firmware=fw,
+        exit_sequence="sent",
+        closed=True,
+        offsets=data,
+        converters=record,
+        sensitivity=sensitivity.summarize(numbers, record, data),
+        steps=[
+            dict(slot=s, complete=True, bytes={63: 1, 62: 26, 7: 4, 112: 72 if k == 3 else 4}.get(s, 0))
+            for k, s in enumerate(slots)
+        ],
+    )
+    return data
+
+
 def simulated_usb(port, *, confirmed, interval, points, trace, ready, received, cancel):
     from voltlab.acquisition.decoders.adc import Channel, single
 
@@ -537,7 +587,9 @@ def main():
         trace["frames"] *= 2
         trace["adc"] = converter_fields(raw[:4], raw)
 
-    def dummy_offsets(port, *, confirmed, trace):
+    def dummy_offsets(port, *, confirmed, trace, low_pair=False):
+        if low_pair:
+            return simulated_sensitivity(port, confirmed=confirmed, trace=trace)
         assert port == "COM8" and confirmed is True
         trace.update(
             closed=True, exit_sequence="sent", firmware=dict(version="22.02", revision="2022-10-11")

@@ -25,6 +25,7 @@ MUTATIONS = {
     "instrumentStart",
     "instrumentSpot",
     "instrumentOffsets",
+    "instrumentSensitivity",
     "instrumentCalibration",
     "probe",
     "examples",
@@ -270,10 +271,12 @@ def bench(api, cmd, p):
         if set(p) - {"target", "port", "confirmed"}:
             raise ValueError("读取标定不接受写入、波形或采集参数")
         return diagnostics.calibration_report(p["port"], confirmed=p["confirmed"], remote=remote)
-    if cmd == "instrumentOffsets":
+    if cmd in ("instrumentOffsets", "instrumentSensitivity"):
         if set(p) - {"target", "port", "confirmed"}:
-            raise ValueError("零偏检查不接受实验波形或采集参数")
-        return diagnostics.zero_report(p["port"], confirmed=p["confirmed"], remote=remote)
+            raise ValueError("自检不接受实验波形或采集参数")
+        return diagnostics.zero_report(
+            p["port"], confirmed=p["confirmed"], remote=remote, low_pair=cmd == "instrumentSensitivity"
+        )
     internal = p.get("internal")
     if internal is not None:
         if cmd == "instrumentSpot":
@@ -328,6 +331,7 @@ COMMANDS = {
     "instrumentInfo": bench_info,
     "instrumentSpot": bench,
     "instrumentOffsets": bench,
+    "instrumentSensitivity": bench,
     "instrumentCalibration": bench,
     "instrumentStart": bench,
 }

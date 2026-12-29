@@ -8,6 +8,7 @@ from ..calibration import checked_record
 from ..ocpt_run import _packet
 from ..spot import reading
 from . import gain
+from .analog import CURRENT, INPUT
 
 SETUP = ((_packet(6, 2, 0, 2), 0), (_packet(0, 6), 18), (_packet(74, 3), 5))
 RESTORE = ((_packet(3, 32768), 2), (_packet(74, 1), 5))
@@ -57,8 +58,6 @@ def summarize(numbers, record, offsets):
 
 def measure(link, offsets):
     """Called inside the native offset sequence, immediately after #10(0)."""
-    from .offsets import CURRENT, INPUT
-
     record = checked_record(link.calibration)
     coeff = offsets["coefficient"]
     codes = plan(record, coeff)
@@ -84,3 +83,27 @@ def measure(link, offsets):
     link.trace.update(sensitivity=result, converters=record)
     link.trace.pop("sensitivity_prefix")
     return result
+
+
+def verify_steps(steps, count):
+    """Require a complete transcript, including all restore requests."""
+    prefix = (
+        [63, 112, 112, 112, 74, 3, 4, 5, 11, 57, 63, 6, 126, 3, 4, 0, 8, 121, 122, 1, 62, 93, 92]
+        + [0, 9, 7] * 6
+        + [93, 92, 9, 7, 10]
+    )
+    tail = ([6, 0, 74] + [3, 9, 7] * count + [3, 74] if count else []) + [3, 4, 0, 8, 10]
+    expected = prefix + tail
+    if type(steps) is not list or count not in (0, 1, 2) or len(expected) != len(steps):
+        raise ValueError("灵敏度检查记录长度异常")
+    for i, (row, slot) in enumerate(zip(steps, expected)):
+        size = {63: 1, 62: 26, 7: 4, 112: 72 if i == 3 else 4}.get(slot, 0)
+        if (
+            type(row) is not dict
+            or row.get("complete") is not True
+            or type(row.get("slot")) is not int
+            or row["slot"] != slot
+            or type(row.get("bytes", 0)) is not int
+            or row.get("bytes", 0) != size
+        ):
+            raise ValueError("灵敏度检查有未确认的操作")

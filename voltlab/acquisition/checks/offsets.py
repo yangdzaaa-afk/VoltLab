@@ -11,6 +11,7 @@ from ..link660 import VERSION_QUERY, firmware_fields
 from ..ocpt_run import _packet
 from ..spot import reading
 from . import sensitivity
+from .analog import CURRENT, INPUT, POTENTIAL
 
 RANGES = (1, 2, 3, 4, 5, 6)
 ZERO = 32768
@@ -43,9 +44,6 @@ RESTORE = (
     (_packet(8, 0, 0, 0), 5),
     (_packet(10, 0), 0),
 )
-INPUT = _packet(9, 1, 1)
-CURRENT = _packet(7, 0, 50000)
-POTENTIAL = _packet(7, 9, 50000)
 
 
 def decode(raw, coeff, code):

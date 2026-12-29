@@ -13,6 +13,7 @@ async function instrumentDialog() {
   const types = {
     OCPT: '开路电位',
     ZERO: '硬件自检 · 零偏',
+    SENSE: '硬件自检 · 首档灵敏度',
     CAL: '查看标定记录 · 只读',
     'i-t': '计时电流',
     CA: '计时电流 · 阶跃',
@@ -54,7 +55,7 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const diagnostics = ['CAL', 'ZERO']
+  const diagnostics = ['CAL', 'ZERO', 'SENSE']
   const methods = ['OCPT', ...diagnostics, ...resistorChecks]
   const choose = identify(select(methods.map((m) => [m, diagnostics.includes(m) ? types[m] : m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
@@ -213,12 +214,16 @@ async function instrumentDialog() {
   function validate() {
     if (diagnostics.includes(choose.value)) {
       const cal = choose.value === 'CAL'
+      const sense = choose.value === 'SENSE'
       summary.textContent = cal ? '4 档输入　·　4 档交流输出　·　高速计时电量' : '0 mV　·　6 档电流通道和 1 个电位通道'
       summary.classList.remove('invalid')
-      if (cal) explainCalibration(description, inspection)
+      if (sense) {
+        summary.textContent = '1 µA/V 档　·　−8.1 和 −0.1 mV'
+        explainSensitivity(description, inspection)
+      } else if (cal) explainCalibration(description, inspection)
       else description.textContent = '检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。'
       one.hidden = one.disabled = true
-      start.textContent = busy ? '正在检查…' : cal ? '读取标定' : '开始零偏检查'
+      start.textContent = busy ? '正在检查…' : cal ? '读取标定' : sense ? '检查灵敏度' : '开始零偏检查'
       start.disabled = busy || !isolated.checked || !port.value
       choose.disabled = detect.disabled = busy
       target.disabled = busy || !info.remote
@@ -408,6 +413,10 @@ async function instrumentDialog() {
           feedback.textContent = '正在核对固件和读取标定…'
           inspection = await api('instrumentCalibration', common)
           showCalibration(report, inspection)
+        } else if (choose.value === 'SENSE') {
+          feedback.textContent = '正在检查零偏和首档灵敏度…'
+          inspection = await api('instrumentSensitivity', common)
+          showOffsets(report, inspection)
         } else {
           feedback.textContent = '正在核对固件、读取标定和测量零偏…'
           showOffsets(report, await api('instrumentOffsets', common))
@@ -481,7 +490,40 @@ function showOffsets(box, result) {
     line.title = '累积原码 ' + row.raw + '，未四舍五入的零偏 ' + value.toPrecision(9) + ' mV'
     data.push([fields[0], value.toPrecision(10), fields[2]].join('\t'))
   }
+  if (result.sensitivity) {
+    const detail = result.sensitivity
+    data.push([], ['目标 / mV', 'DAC 码', '放大后读数 / V', '累积原码'].join('\t'))
+    for (const s of detail.samples) data.push([s.target_mV, s.code, s.volts, s.raw].join('\t'))
+    data.push(['首档检查', sensitivityStatus(detail)].join('\t'))
+    if (detail.result) data.push(['系数', detail.result.factor, '偏差 / %', detail.result.error_pct].join('\t'))
+  }
   finishInspection(box, result, title, table, data)
+}
+
+function sensitivityStatus(d) {
+  return { ok: '首档灵敏度通过', offset: '零偏超限，未施加测试信号',
+    deviation: '灵敏度偏差超限', clipped: '输入过载，检查已停止' }[d.state]
+}
+
+function explainSensitivity(box, report) {
+  box.replaceChildren()
+  if (!report) {
+    box.textContent = '先检查 7 项零偏，全部通过后施加两个固定的小信号。只核对 1 µA/V 档，要求偏差在 ±10% 内。发现过载立即停止，不自动换点。'
+    return
+  }
+  const d = report.sensitivity
+  const status = el('strong', sensitivityStatus(d))
+  status.className = d.passed ? 'senseGood' : 'senseReview'
+  box.append(status)
+  if (d.result && d.state !== 'clipped') {
+    const v = d.result.error_pct
+    box.append(el('br', ''), '偏差 ' + (v > 0 ? '+' : '') + v.toFixed(4) +
+      '%　·　限值 ±10%　·　系数 ' + d.result.factor.toFixed(6))
+  }
+  if (d.samples.length) {
+    box.append(el('br', ''), '放大后读数　' + d.samples.map((s) => s.volts.toFixed(5)).join(' / ') + ' V')
+  }
+  box.append(el('br', ''), d.passed ? '已发送归零和退出指令。结果仅适用于此档。' : '已发送归零和退出指令。请先核对仪器状态。')
 }
 
 function finishInspection(box, result, title, table, data) {

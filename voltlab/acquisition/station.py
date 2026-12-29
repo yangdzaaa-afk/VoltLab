@@ -18,7 +18,8 @@ from uuid import uuid4
 from voltlab import __version__
 
 from . import dummy, remote_stream
-from .checks import converters, offsets
+from .calibration import checked_record
+from .checks import converters, offsets, sensitivity
 from .ocpt_run import plan
 from .spot import reading
 
@@ -220,11 +221,13 @@ class Station:
 
             return converters.inspect(port, confirmed=confirmed, read=read)
 
-    def check_offsets(self, port, *, confirmed, trace):
+    def check_offsets(self, port, *, confirmed, trace, low_pair=False):
         """Recompute each calibrated voltage and limit decision locally."""
+        if type(low_pair) is not bool:
+            raise ValueError("灵敏度检查选项无效")
         with self._worker(port, confirmed) as command:
             trace["exit_sequence"] = "pending"
-            result = _run(command + ["--offsets"])
+            result = _run(command + ["--sensitivity" if low_pair else "--offsets"])
             try:
                 reply = json.loads(result.stdout)
                 if type(reply) is not dict or reply["port"] != port or reply["version"] != __version__:
@@ -257,10 +260,25 @@ class Station:
                     )
                 ):
                     raise ValueError
+                if low_pair:
+                    if reply.get("baud") != 115200:
+                        raise ValueError
+                    record = checked_record(reply["converters"])
+                    first = reply["sensitivity"]
+                    numbers = [s["raw"] for s in first["samples"]]
+                    verified = sensitivity.summarize(numbers, record, local)
+                    if json.dumps(first, sort_keys=True) != json.dumps(verified, sort_keys=True):
+                        raise ValueError
+                    steps = reply["steps"]
+                    sensitivity.verify_steps(steps, len(numbers))
+                    trace.update(sensitivity=verified, converters=record, steps=steps)
+                elif "sensitivity" in reply:
+                    raise ValueError
                 trace.update(firmware=reply["offset_firmware"], offsets=local)
                 return local
             except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
-                raise ValueError("实验电脑零偏记录校验失败") from None
+                name = "灵敏度" if low_pair else "零偏"
+                raise ValueError(f"实验电脑{name}记录校验失败") from None
 
     def spot(self, port, *, confirmed, trace):
         with self._worker(port, confirmed) as command:

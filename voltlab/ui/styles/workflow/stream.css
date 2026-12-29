@@ -362,6 +362,10 @@ header #ports.isReading em {
 #benchZeroReport :is(td, th):first-child {
   text-align: left;
 }
+#benchDetail .senseGood {
+  color: var(--key);
+}
+#benchDetail .senseReview,
 #benchZeroReport .outOfRange {
   color: #a13523;
   font-weight: 600;
