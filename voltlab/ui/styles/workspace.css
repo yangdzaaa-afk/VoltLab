@@ -868,3 +868,53 @@ footer {
     font-size: 13px;
   }
 }
+
+#ftTools:not([hidden]) {
+  display: grid;
+  gap: 7px;
+  padding: 3px 0 11px;
+  border-bottom: 1px solid #dce5ec;
+}
+#ftTools label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  white-space: nowrap;
+}
+#ftTools select {
+  min-width: 0;
+  flex: 1;
+}
+#ftPicker:not([hidden]) {
+  display: flex;
+  gap: 4px;
+}
+#ftPicker button {
+  flex: 1;
+  padding: 2px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+#ftPicker button[aria-pressed='true'] {
+  color: white;
+  background: #006c69;
+  border-color: #006c69;
+}
+#ftHint {
+  font-size: 12px;
+  color: #466479;
+  line-height: 1.45;
+}
+
+#notes .harmonics td:first-child {
+  box-shadow: inset 3px 0 var(--harmonic);
+  text-align: center;
+}
+#notes .harmonics table {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#notes .harmonics th:first-child { width: 17%; }
+#notes .harmonics th:nth-child(2) { width: 22%; }
+#notes .harmonics th:nth-child(3) { width: 30%; }

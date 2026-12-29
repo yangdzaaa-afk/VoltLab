@@ -48,6 +48,28 @@ function renderChecks(checks = []) {
   box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
+function renderHarmonics(s, colors) {
+  const box = el('section', '')
+  box.className = 'driveResults harmonics'
+  const header = el('div', '')
+  header.append(el('b', '周期内峰值振幅'), el('span', s.cycles.toLocaleString() + ' 个周期'))
+  box.append(header)
+  const table = el('table', '')
+  const head = table.createTHead().insertRow()
+  for (const h of ['阶次', 'Hz', '最大值', '电位 / V']) head.append(el('th', h))
+  s.orders.forEach((p, i) => {
+    const tr = table.insertRow()
+    tr.style.setProperty('--harmonic', colors[i] || '#111')
+    tr.insertCell().textContent = p.order + 'f'
+    tr.insertCell().textContent = String(+p.hz.toPrecision(5))
+    tr.insertCell().textContent = String(+p.value.toPrecision(5))
+    tr.insertCell().textContent = p.potential == null ? '—' : p.potential.toFixed(4)
+    tr.title = '最大振幅出现于第 ' + p.index + ' 个周期 · ' + p.value.toPrecision(9) + ' ' + s.unit
+  })
+  box.append(table, el('small', '振幅 / ' + s.unit + '　电位相对 ' + s.basis))
+  if (s.remaining) box.append(el('small', '另有 ' + s.remaining + ' 点未满一周期，已保留原始数据。'))
+  $('notes').append(box)
+}
 function renderDrive(s) {
   const box = el('section', '')
   box.className = 'driveResults'
@@ -219,6 +241,10 @@ function display([img, notes, names, last, labels, geometry]) {
   const measuring = $('mode').value === 'window'
   if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
   if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
+  if (geometry.ftView) {
+    const shown = Array.from($('ftView').options).find((v) => v.value === geometry.ftView)
+    text('plotName', 'FTACV · ' + (shown?.textContent || '谐波与频谱'))
+  }
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
   if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
   if ($('mode').value === 'transform') {
@@ -263,6 +289,7 @@ function display([img, notes, names, last, labels, geometry]) {
   })
   image(img)
   text('notes', '')
+  if (geometry.harmonics) renderHarmonics(geometry.harmonics, colors)
   if (geometry.drive) renderDrive(geometry.drive)
   if (geometry.noise) renderNoise(geometry.noise)
   if (geometry.special) return graphs.render(geometry.special, geometry.metrics, notes)
@@ -272,7 +299,7 @@ function display([img, notes, names, last, labels, geometry]) {
   if (geometry.report) return quant.render(geometry.report)
   if (geometry.circuits?.length) return circuits.render(geometry)
   if ($('mode').value === 'autopeak') return autoResults(geometry.metrics, names, colors)
-  for (const msg of notes) {
+  for (const msg of geometry.harmonics ? [] : notes) {
     const [title, ...detail] = msg.split(/ +·  +|\n/)
     const article = el('article', '')
     const part = internalSelection() && benchParts(title.trim().replace(/^\d+\s+/, ''))

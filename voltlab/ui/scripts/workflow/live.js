@@ -308,6 +308,7 @@ const modeName = (m) =>
     ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     currentRatio: '电流比',
+    fourier: '谐波与频谱',
     bode: 'Bode 幅值',
     phase: 'Bode 相位',
   })[m] || m

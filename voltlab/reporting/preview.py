@@ -29,6 +29,10 @@ def frame(result, o, bounds=None):
         geom["bench"] = result.bench
     if hasattr(result, "noise"):
         geom["noise"] = result.noise
+    if hasattr(result[1], "ft_view"):
+        geom["ftView"] = result[1].ft_view
+        if hasattr(result[1], "harmonics"):
+            geom["harmonics"] = result[1].harmonics
     if hasattr(result, "drive"):
         geom["drive"] = dict(result.drive, steps=result.drive["steps"][-6:])
     if hasattr(result[1], "cv"):

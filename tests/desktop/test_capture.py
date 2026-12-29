@@ -252,3 +252,39 @@ def test_current_design_through_stream_and_history(desk, tech, origin):
     assert "设定电流 / mA" in copy.source
     for key, values in name.source.items():
         np.testing.assert_array_equal(values, copy.source[key])
+
+
+@pytest.mark.parametrize("method,mode", [("ftacv", "fourier"), ("hmv", "raw")])
+def test_modulation_stream_and_persisted_raw(desk, method, mode):
+    from tests.experiments.test_station import setup_row
+
+    row = setup_row(method)
+    descriptor = call(desk, "captureInspect", dict(source="modulation", row=row))
+    signal = descriptor["channels"][0].get("fourier")
+    if method == "ftacv":
+        assert signal["bands"] == 6 and signal["points"] == 32
+    else:
+        assert not signal
+    settings = dict(
+        token=descriptor["token"],
+        seconds=0,
+        channel=0,
+        options=dict(ref=row["ref"], area=""),
+        mode=mode,
+        ftView="all",
+    )
+    call(desk, "captureStart", settings)
+    info = wait(desk, lambda s: s["state"] != "running")
+    assert info["state"] == "complete" and info["points"] == descriptor["planned"]
+    if method == "ftacv":
+        assert len(info["frame"][-1]["harmonics"]["orders"]) == 6
+        assert info["library"]["options"]["ftView"] == "all"
+    (record,) = call(desk, "recordings")
+    (_, ids), o, _ = call(desk, "restore", record["file"])
+    first, (_, x, y, _) = desk._items[0]
+    second, (_, xx, yy, _) = desk._items[ids[0]]
+    np.testing.assert_array_equal(x, xx)
+    np.testing.assert_array_equal(y, yy)
+    assert first.metadata == second.metadata and o["mode"] == mode
+    if method == "ftacv":
+        assert o["ftView"] == "all" and second.metadata["每周期点数"] == 32

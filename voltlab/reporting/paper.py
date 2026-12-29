@@ -90,7 +90,7 @@ def get_bounds(result, cfg=None):
             ends = rows[0][1] * m + b
             lo = min(lo, min(ends))
             hi = max(hi, max(ends))
-        if labels[idx - 1] == "Frequency (Hz)":
+        if labels[idx - 1] == "Frequency (Hz)" and not getattr(rows, "linear_frequency", False):
             if not (0 < lo <= hi and math.isfinite(hi)):
                 raise ValueError("对数频率轴需要有限正数")
             # BIN frequencies are float32 and can miss a power of ten by a few ulps.
@@ -230,7 +230,7 @@ def chart(
                 or high - low < 1.0e-12 * max(abs(low), abs(high))
             ):
                 raise ValueError(key.upper() + " 轴上下限无效")
-            if labels[idx] == "Frequency (Hz)":
+            if labels[idx] == "Frequency (Hz)" and not getattr(rows, "linear_frequency", False):
                 if low <= 0:
                     raise ValueError("对数频率轴需要正数")
                 getattr(ax, "set_" + key + "scale")("log")

@@ -12,7 +12,7 @@ from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.reporting.appearance import preferences
-from voltlab.workflow import coulometry, diagnostics
+from voltlab.workflow import coulometry, diagnostics, fourier
 from voltlab.workflow.incoming import can_find_peaks, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
@@ -70,6 +70,12 @@ def inspect(api, _cmd, p):
         if not path:
             return None
         source = Source(path)
+    elif p["source"] == "modulation":
+        from voltlab.acquisition.examples import modulation_trial
+        from voltlab.experiments.station import resolve_modulation
+
+        raw, title = modulation_trial(resolve_modulation(p.get("row")))
+        source = Source(data=raw, title=title)
     elif p["source"] in ("drive", "driveLimit"):
         from voltlab.acquisition.examples import current_trial
         from voltlab.experiments.station import resolve_drive
@@ -89,7 +95,12 @@ def inspect(api, _cmd, p):
         method=source.method,
         planned=source.planned,
         channels=[
-            dict(label=name.metadata.get("通道", ""), kind=data[0], peaks=can_find_peaks((name, data)))
+            dict(
+                label=name.metadata.get("通道", ""),
+                kind=data[0],
+                peaks=can_find_peaks((name, data)),
+                **({"fourier": details} if (details := fourier.available((name, data))) else {}),
+            )
             for name, data in source.items
         ],
     )
@@ -192,6 +203,9 @@ def start(api, _cmd, p):
     item = source.items[channel]
     mode = p.get("mode", "raw")
     supported = coulometry.modes(source.method, item[1][0])
+    details = fourier.available(item)
+    if details:
+        supported = (*supported, "fourier")
     if mode not in ("raw", "autopeak", *supported) or (mode == "autopeak" and not can_find_peaks(item)):
         raise ValueError("此通道不支持所选的分析方式")
     # A new stream has its own original electrode scale and current convention.
@@ -199,6 +213,11 @@ def start(api, _cmd, p):
     has_potential = item[1][0] in ("E", "V", "ZE")
     settings = profile(dict(options, basis="raw", currentSign="record"), has_potential=has_potential)
     settings.update(mode=mode, paper=preferences(options.get("paper", {})))
+    if mode == "fourier":
+        view = p.get("ftView", "h1")
+        if view not in fourier.views(details["bands"]):
+            raise ValueError("本次采样不能分辨所选谐波")
+        settings["ftView"] = view
     if has_potential:
         settings["shift"] = str(reference(settings["ref"]))
     run = Stream(

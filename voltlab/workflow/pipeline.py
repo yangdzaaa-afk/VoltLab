@@ -13,7 +13,7 @@ from voltlab.data import bench, current_program, noise
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
-from voltlab.workflow import coulometry
+from voltlab.workflow import coulometry, fourier
 from voltlab.workflow.prefix import quality_notes, visible_name
 
 
@@ -91,6 +91,9 @@ def prepare(items, o, preview=False):
 
 
 def analyze(items, o, preview):
+    if o.get("mode") == "fourier":
+        o.pop("currentRule", None)
+        return fourier.curves(items, o)
     if o.get("mode") in ("ssfSweep", "ssfHold"):
         o.pop("currentRule", None)
         return scale_current(bench.segment_curves(items, o), o.setdefault("paper", {}))

@@ -53,11 +53,12 @@ function payload() {
     o.cycle = ''
     o.scan = ''
   }
+  if (o.mode !== 'fourier') delete o.ftView
   if (o.mode === 'report') o.quant = quant.get()
   if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()
   if (o.mode === 'circuit') o.circuit = circuits.get()
   if (o.mode !== 'manual') delete o.manualData
-  if (['autopeak', 'manual', 'special', 'corrosion', 'cvmodel'].includes(o.mode)) {
+  if (['autopeak', 'manual', 'special', 'corrosion', 'cvmodel', 'fourier'].includes(o.mode)) {
     o.cycle = ''
     o.scan = ''
     o.r = ''

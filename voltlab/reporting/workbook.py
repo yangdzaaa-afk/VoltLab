@@ -7,7 +7,7 @@ from openpyxl import Workbook
 
 from voltlab.analysis.processing import NAMES, integer
 from voltlab.data.tables import columns, literal
-from voltlab.reporting.sheets import corrosion, impedance, quantitation, simulation
+from voltlab.reporting.sheets import corrosion, fourier, impedance, quantitation, simulation
 
 
 def _noise(wb, s):
@@ -102,6 +102,8 @@ def book(result, items, o):
         for i, p in enumerate(o["recipe"], 1):
             steps.append([i, NAMES[p["op"]], json.dumps(p, ensure_ascii=False)])
 
+    if hasattr(rows, "ft_view"):
+        fourier.spreadsheet(wb, items, o)
     if hasattr(rows, "cv"):
         simulation.spreadsheet(wb, rows)
     changes = [(i, p) for i, p in enumerate(o.get("recipe") or [], 1) if p["op"] == "replace"]

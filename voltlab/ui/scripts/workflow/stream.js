@@ -12,6 +12,9 @@ const signalInput = (() => {
       source.add(new Option(name + '　完整接收', 'drive'))
       source.add(new Option(name + '　模拟越限', 'driveLimit'))
     }
+    if (['ftacv', 'hmv'].includes(tech)) {
+      source.add(new Option(code(tech) + ' · 本次设定　' + (tech === 'hmv' ? '转速调制' : '已知谐波'), 'modulation'))
+    }
     for (const [group, rows] of Object.entries(groups)) {
       const section = document.createElement('optgroup')
       section.label = group
@@ -25,6 +28,7 @@ const signalInput = (() => {
     return source
   }
   const descriptions = {
+    modulation: '按本次设定生成模拟电流，核对采样顺序与分析结果。不会启动工作站或旋转电极。',
     drive: '使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。',
     driveLimit: '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
     SWV: '可分别查看正向、反向电流或差值。所有通道会同步保存。',
@@ -104,7 +108,18 @@ const signalInput = (() => {
       mode.options[3].hidden = mode.options[3].disabled = !timed || !['i-t', 'BE'].includes(input.method)
       mode.value = input.method === 'ECN' ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
       mode.options[0].textContent = input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
-      mode.disabled = !row.peaks && !timed
+      while (mode.options.length > 4) mode.remove(4)
+      if (row.fourier) {
+        mode.add(new Option('全部谐波峰值', 'ft/all'))
+        for (let k = 1; k <= row.fourier.bands; k++) {
+          const hz = +(row.fourier.hz * k).toPrecision(6)
+          mode.add(new Option(k + 'f · ' + hz + ' Hz 峰值', 'ft/h' + k))
+        }
+        for (const [id, label] of [['dc', '直流均值'], ['rms', '交流有效值'], ['spectrum', '单边频谱']])
+          mode.add(new Option(label, 'ft/' + id))
+        mode.value = row.fourier.bands > 1 ? 'ft/all' : 'ft/h1'
+      }
+      mode.disabled = !row.peaks && !timed && !row.fourier
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
       reference.hidden = !['E', 'V', 'ZE'].includes(row.kind)
@@ -121,7 +136,7 @@ const signalInput = (() => {
       busy(true)
       text('feedback', '')
       try {
-        const custom = key === 'drive' || key === 'driveLimit'
+        const custom = ['drive', 'driveLimit', 'modulation'].includes(key)
         const descriptor = await api('captureInspect', { source: key, ...(custom ? { row: row() } : {}) })
         if (!descriptor) return
         input = descriptor
@@ -169,7 +184,7 @@ const signalInput = (() => {
         const reply = await api('captureStart', {
           token: input.token,
           channel: +channel.value,
-          mode: mode.value,
+          ...(mode.value.startsWith('ft/') ? { mode: 'fourier', ftView: mode.value.slice(3) } : { mode: mode.value }),
           follow,
           idle: follow ? +idle.value : 0,
           seconds: follow ? 0 : +speed.value,
@@ -199,7 +214,8 @@ const signalInput = (() => {
     )
     dialog('离线分块接收', [pane])
     const key = typeof method === 'string' && method ? method : code(tech)
-    return inspect(['istep', 'cpcr'].includes(tech) && key === code(tech) ? 'drive' : 'method/' + key)
+    const trial = { istep: 'drive', cpcr: 'drive', ftacv: 'modulation', hmv: 'modulation' }[tech]
+    return inspect(trial && key === code(tech) ? trial : 'method/' + key)
   }
 
   function liveChannels(reply) {

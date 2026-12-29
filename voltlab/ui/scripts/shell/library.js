@@ -122,6 +122,7 @@ function updateSelection() {
   const techniques = ids.map((i) => files[i][4]).filter(Boolean)
   const cycle = kind === 'E' && techniques.every((k) => k === 'CV')
   const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
+  if (kind === 'E' && ids.every((i) => files[i][5] === 'FTACV')) allowed.push('fourier')
   if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
   if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA', 'STEP'].includes(m))) {
     allowed.push('chargeTime')
@@ -148,7 +149,7 @@ function updateSelection() {
   options.r.parentElement.parentElement.hidden =
     resistor || kind !== 'E' ||
     automatic ||
-    ['manual', 'special', 'transform', 'corrosion', 'cvmodel'].includes(current)
+    ['manual', 'special', 'transform', 'corrosion', 'cvmodel', 'fourier'].includes(current)
   const measuring = $('mode').value === 'window'
   $('peakOptions').hidden = !measuring || kind !== 'E'
   $('windowBar').hidden = !measuring
@@ -264,6 +265,8 @@ function mode(v, allowed = null) {
   $('mode').value = v
   $('cvModelTools').hidden = v !== 'cvmodel'
   $('ratioReview').hidden = v !== 'currentRatio'
+  $('ftTools').hidden = v !== 'fourier'
+  if (v === 'fourier') syncFourier()
   circuits.show(v === 'circuit')
   $('toQuant').hidden =
     !['autopeak', 'window', 'manual', 'report'].includes(v) || !['E', 't'].includes(activeKind)
@@ -278,6 +281,7 @@ function mode(v, allowed = null) {
     ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     currentRatio: '电流比',
+    fourier: '谐波与频谱',
     autopeak: '自动寻峰',
     manual: '手动画线',
     window: files[checked()[0]]?.[1] === 'E' ? '两点基线' : '区间统计',
@@ -307,4 +311,46 @@ function mode(v, allowed = null) {
     b.classList.toggle('selected', k === v)
     $('modes').append(b)
   }
+}
+
+function syncFourier() {
+  const picked = checked().map((i) => files[i])
+  if (!picked.length || picked.some((r) => r[5] !== 'FTACV')) return
+  const bands = Math.min(...picked.map((r) => r[6].bands))
+  const menu = $('ftView')
+  const full = picked.every((r) => r[2] === r[6].total)
+  const original = picked.every((r) => r[6].old)
+  for (const opt of menu.options) {
+    const order = /^(?:h|old)(\d)$/.exec(opt.value)
+    const valid = opt.value === 'reopened' ? original :
+      (!opt.value.startsWith('old') || full) && (!order || +order[1] <= bands)
+    opt.hidden = opt.disabled = !valid
+  }
+  menu.querySelector('optgroup').hidden = !full && !original
+  if (!menu.value || menu.selectedOptions[0]?.disabled) menu.value = 'h1'
+  const active = menu.value
+  const picker = $('ftPicker')
+  picker.replaceChildren()
+  const legacy = active.startsWith('old')
+  const hz = picked[0][6].hz
+  const sameHz = picked.every((r) => r[6].hz === hz)
+  for (let k = 1; k <= bands; k++) {
+    const key = (legacy ? 'old' : 'h') + k
+    const b = btn(k + 'f', () => {
+      menu.value = key
+      menu.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    b.setAttribute('aria-pressed', String(active === key))
+    b.title = '第 ' + k + ' 次谐波' + (sameHz ? ' · ' + +(hz * k).toPrecision(6) + ' Hz' : '')
+    picker.append(b)
+  }
+  picker.hidden = bands < 2
+  const order = /^(?:h|old)(\d)$/.exec(active)
+  const frequency = (order ? hz * +order[1] : hz)
+  const cue = legacy ? (active === 'oldDC' ? '整段周期均值' : '按原厂分组取平均绝对偏差') :
+    active === 'reopened' ? '沿用原厂重开坐标，不改变原始电流' :
+    active === 'spectrum' ? '直流至奈奎斯特频率' :
+    active === 'rms' ? '每周期扣除直流均值' : '每周期一个电位点'
+  text('ftHint', (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue)
+  menu.oninput = syncFourier
 }

@@ -30,6 +30,7 @@ const desk = (() => {
     ssfHold: 'M3 3v17h18M6 6v6h6V8h7M6 15h9v-3h4',
     chargeTime: 'M3 4v16h18M6 16c3-7 7-9 14-11M10 12v5m5-8v8m5-10v10',
     currentRatio: 'M3 3v17h18M6 5c1 8 5 10 14 10M13 10l6-6m-6 1h.3m5.4 4h.3',
+    fourier: 'M3 20h18M6 17V5m4 12V9m4 8V3m4 14v-5',
     autopeak: 'M2 19h4c4 0 3-15 7-15s1 13 9 13M13 10v2m0 4v2',
     manual: 'M3 17L21 6M3 17h5m-5 0v-5m18-6h-5m5 0v5M9 17c3-11 5 0 8-6',
     window: 'M3 16l18-3M4 15c4 0 6-10 9-10s3 7 7 8M4 18v2m16-4v2',

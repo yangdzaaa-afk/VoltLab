@@ -380,6 +380,35 @@
         <form id="options">
           <div id="modes"></div>
           <button type="button" hidden id="toQuant">用于标定与定量…</button>
+          <section id="ftTools" hidden>
+            <label>显示分量
+              <select name="ftView" id="ftView">
+                <option value="h1">基频峰值 · 1f</option>
+                <option value="h2">第 2 次谐波峰值</option>
+                <option value="h3">第 3 次谐波峰值</option>
+                <option value="h4">第 4 次谐波峰值</option>
+                <option value="h5">第 5 次谐波峰值</option>
+                <option value="h6">第 6 次谐波峰值</option>
+                <option value="all">全部谐波峰值</option>
+                <option value="dc">直流均值</option>
+                <option value="rms">交流有效值</option>
+                <option value="spectrum">单边频谱</option>
+                <optgroup label="原厂导出对照">
+                  <option value="oldAC">原厂 · 绝对交流</option>
+                  <option value="oldDC">原厂 · 直流</option>
+                  <option value="old1">原厂 · 第 1 次谐波</option>
+                  <option value="old2">原厂 · 第 2 次谐波</option>
+                  <option value="old3">原厂 · 第 3 次谐波</option>
+                  <option value="old4">原厂 · 第 4 次谐波</option>
+                  <option value="old5">原厂 · 第 5 次谐波</option>
+                  <option value="old6">原厂 · 第 6 次谐波</option>
+                  <option value="reopened">原厂重开电位 · 原始电流</option>
+                </optgroup>
+              </select>
+            </label>
+            <div id="ftPicker" role="group" aria-label="快速切换谐波"></div>
+            <small id="ftHint"></small>
+          </section>
           <section id="cvModelTools" hidden>
             <button type="button" id="cvReopen">编辑机理与拟合…</button
             ><label>查看<select name="cvViewMain" id="cvViewMain"></select></label>
