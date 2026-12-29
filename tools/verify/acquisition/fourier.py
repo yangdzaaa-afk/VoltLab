@@ -11,6 +11,7 @@ from voltlab.acquisition.checks.fourier import PERIODS, TOTALS, ftacv
 from voltlab.acquisition.decoders.adc import single
 from voltlab.formats.chi_archive import NUMBER
 
+from .connection import FLAG
 from .dummy import ECHO, FRAME, OBJ, Host, InternalHost
 
 # Independent memory areas for up to 65,536 points per channel.
@@ -64,6 +65,7 @@ class FourierHost(InternalHost):
     def settings_boundary(self):
         p = self.plan
         self.selector(self.internal)
+        self.put(OBJ + FLAG, int(self.check_external))
         index, sensitivity = self.range_pair(p.sensitivity)
         assert index + 1 == p.decade and sensitivity == p.sensitivity
         self.floats(
@@ -98,8 +100,20 @@ class FourierHost(InternalHost):
             self.payload = True
             self.rx += self.raw
 
-    def compare(self, p, raw, *, selector=1, cached=False, direction=0):
-        c = dict(zero=single(0.007), gain=single(0.993), span=10.0, channel=1)
+    def compare(
+        self,
+        p,
+        raw,
+        *,
+        selector=1,
+        cached=False,
+        direction=0,
+        check_external=True,
+        zero=0.007,
+        gain=0.993,
+    ):
+        self.check_external = check_external
+        c = dict(zero=single(zero), gain=single(gain), span=10.0, channel=1)
         values = p.decode(raw, c)
         self.partial = len(values) < p.count
         self.payload = False
@@ -107,7 +121,9 @@ class FourierHost(InternalHost):
         self.cache = p.key if cached else 0
         self.plan = p
         self.direction = direction
-        self.check = int(50000 * 32768 * (1 - p.start / 10)).to_bytes(4, "little")
+        # A synthetic connected electrode follows this trial's ADC calibration.
+        raw_start = c["zero"] - p.start * c["gain"]
+        self.check = int(50000 * 32768 * (1 + raw_start / 10)).to_bytes(4, "little")
         self.em.mem_write(0xD915E8, struct.pack("<f", p.ratio))
         self.em.mem_write(0xD915F0, struct.pack("<4f", *([p.calibration] * 4)))
         self.init(method=NUMBER[p.method], raw=raw, zero=c["zero"], gain=c["gain"])
@@ -121,6 +137,8 @@ class FourierHost(InternalHost):
             expected.insert(21, (struct.pack("<HH", 2, 0), 17))
         if not cached:
             expected[19:19] = [(packet, 0) for packet, _ in p.tables]
+        if not check_external:
+            expected = [(packet, delay) for packet, delay in expected if packet[0] != 12]
         if not self.partial:
             expected.extend(p.finish)
         waits = []
@@ -130,12 +148,15 @@ class FourierHost(InternalHost):
             body.extend(tx)
             slot = packet[0]
             if slot == 23:
-                body.extend(p.tables[n - 20][1])
+                body.extend(p.tables[n - 20 + int(not check_external)][1])
             if slot == 117:
                 waits.extend((n, j) for j in (100, 5, 10))
             elif delay:
                 waits.append((n, delay))
-            if not selector and n in (21 + 2 * int(not cached), 22 + 2 * int(not cached)):
+            if not selector and n + int(not check_external) in (
+                21 + 2 * int(not cached),
+                22 + 2 * int(not cached),
+            ):
                 waits.append((n, 1))
             if slot == 21 and not self.partial:
                 waits.extend([(n, 100)] * 2)
