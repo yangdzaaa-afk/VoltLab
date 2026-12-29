@@ -10,7 +10,7 @@ from time import perf_counter, sleep
 import serial
 from serial.tools import list_ports
 
-from .calibration import adc_fields, check_prefix
+from .calibration import check_prefix, converter_fields
 from .decoders.adc import single
 from .link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, TIMEOUT, _firmware, exchange
 
@@ -59,6 +59,7 @@ class Link:
         self.trace = trace
         self.steps = trace["steps"] = []
         self.aligned = True
+        self.calibration = None
         self.stop_reply = b""
 
     def _exchange(self, step):
@@ -194,11 +195,13 @@ class Link:
             step["ms"] = round(1000 * (perf_counter() - start), 3)
 
     def read_calibration(self):
+        self.calibration = None
         ratio = ratio_value(self.request(RATIO_QUERY, size=4))
         prefix = self.request(ADC_PREFIX_QUERY, size=4)
         check_prefix(prefix)
         data = self.request(ADC_RECORD_QUERY, size=72)
-        return ratio, adc_fields(prefix, data)
+        self.calibration = converter_fields(prefix, data)
+        return ratio, self.calibration["rows"]
 
     def profile(self):
         code = self.request(PROFILE_QUERY, size=1)[0]

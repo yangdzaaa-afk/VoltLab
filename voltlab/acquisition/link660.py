@@ -6,7 +6,7 @@ from time import perf_counter, sleep
 import serial
 from serial.tools import list_ports
 
-from .calibration import adc_fields, check_prefix
+from .calibration import check_prefix, converter_fields
 
 
 def candidates():
@@ -82,7 +82,7 @@ def _adc_read(port, *, frames):
             check_prefix(data)
             prefix = data
             exchange(port, frames=frames)
-    return dict(ms=timing, rows=adc_fields(prefix, data))
+    return dict(ms=timing, **converter_fields(prefix, data))
 
 
 def exchange(port, *, frames=None):
@@ -137,7 +137,7 @@ def probe(p, *, trace=None):
                 adc = _adc_read(port, frames=frames)
                 if trace is not None:
                     trace["adc"] = adc
-                result = "已读取 ADC 系数，未执行校准或写回。"
+                result = "已读取 ADC、交流输出和高速电量系数，未执行校准或写回。"
     finally:
         if trace is not None:
             trace.update(frames=frames, closed=not port.is_open)

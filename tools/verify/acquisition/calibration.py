@@ -1,4 +1,4 @@
-"""Exercise two fixed calibration reads and compare the first eight numeric values.
+"""Exercise two fixed calibration reads and compare the full converter record.
 Only synthetic input is used by the CLI. No serial port access or adjustment.
 """
 
@@ -7,9 +7,11 @@ import struct
 from pathlib import Path
 from random import Random
 
+from unicorn import UC_HOOK_CODE
+
 from tools.verify.acquisition.firmware import Info
 from tools.verify.acquisition.transport import OBJ, STACK
-from voltlab.acquisition.calibration import adc_fields
+from voltlab.acquisition.calibration import charge_comparison, converter_fields
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY
 
@@ -20,15 +22,17 @@ class Scale(Info):
         self.map_pages(0xD91000, 0xD92000)
         for start, end in (
             (0x709300, 0x7094A3),
-            (0xBF9654, 0xBF9658),
+            (0xBF9640, 0xBF9658),
             (0xC2BAE4, 0xC2BAE8),
             (0xC72928, 0xC72930),
+            (0x830AD0, 0x830AFD),
+            (0x830B46, 0x830BC3),
             (0x8319B4, 0x831A1F),
             (0x831A6A, 0x832296),
             (0x832390, 0x832439),
             (0x41D500, 0x41D53F),
             (0xBA378F, 0xBA3849),
-            (0x82D0FE, 0x82D12B),
+            (0x82D0D1, 0x82D12B),
             (0xC72DD0, 0xC72DD4),
             (0xC88C0C, 0xC88C14),
             (0xC04DE8, 0xC04DF0),
@@ -40,6 +44,10 @@ class Scale(Info):
             self.load(start, end)
         # CRT floating-point control. The finite-input absolute value runs in x86.
         self.stub(0xBB4A2E, 0)
+        self.em.hook_add(UC_HOOK_CODE, self._charge, begin=0x832264, end=0x832264)
+
+    def _charge(self, *args):
+        self.observed = self.floats(0xD91660, 1)[0]
 
     def floats(self, base, n):
         return struct.unpack("<%df" % n, self.em.mem_read(base, n * 4))
@@ -50,10 +58,25 @@ class Scale(Info):
         self.put(OBJ + 0x9C, 660)
         bp = STACK - 0x2000
         self.put(bp - 0x14, OBJ)
-        self.run(0x82D0FE, end=0x82D12B)
+        self.run(0x82D0D1, end=0x82D12B)
         self.put(bp - 0xC, OBJ)
+        self.observed = None
         self.run(0x8319B4, end=0x832292)
         return self.floats(0xE177A4, 4), self.floats(0xD91614, 4)
+
+    def creation(self, data):
+        """Replay only CC capacitor arithmetic, on both sides of the second read."""
+        bp = STACK - 0x2000
+        a, b = struct.unpack_from("<2I", data, 32)
+        count = len(self.tx)
+        self.put(bp - 0x18, OBJ)
+        self.put(bp - 0x10, 0)
+        self.em.mem_write(bp - 0x14, struct.pack("<f", a))
+        self.run(0x830AD0, end=0x830AFD)
+        self.em.mem_write(bp - 0xC, struct.pack("<f", b))
+        self.run(0x830B46, end=0x830BC3)
+        assert len(self.tx) == count
+        return self.floats(bp - 0x14, 1)[0], self.get(bp - 0x10)
 
     def compare(self, data):
         ref = self.reference(data)
@@ -61,7 +84,17 @@ class Scale(Info):
             self.cursor == 80
             and self.tx == b"\x55\xaa" + ADC_PREFIX_QUERY + b"\x55\xaa" + ADC_RECORD_QUERY
         )
-        values = adc_fields(data[:4], data)
+        report = converter_fields(data[:4], data)
+        values = report["rows"]
+        assert [row["factor"] for row in report["dac"]] == list(self.floats(0xD915F0, 4))
+        assert report["charge"]["factor"] == self.observed
+        effective = self.observed if 0.85 <= self.observed <= 1.15 else 1.0
+        assert self.floats(0xD91660, 1) == (effective,)
+        comparison = charge_comparison(report)
+        factor, accepted = self.creation(data)
+        assert comparison["creation"] == factor
+        assert comparison["loaded"] == effective
+        assert accepted == int(0.85 < factor < 1.15)
         for i, row in enumerate(values):
             assert (row["zero"], row["gain"]) == (ref[0][i], ref[1][i])
         for first in (0, 1):
@@ -93,9 +126,16 @@ def verify(exe):
         readings = offsets + [
             z + (1 if i % 2 else -1) * t * g for z, t, g in zip(offsets, (9, 2.4, 9, 2.4), factors)
         ]
-        data = struct.pack(
-            "<8I", *[round(32768 * 50000 * (1 + v / s)) for v, s in zip(readings, [10, 2.5] * 4)]
-        ) + struct.pack("<10I", *([32768 * 50000] * 10))
+        words = [round(32768 * 50000 * (1 + v / s)) for v, s in zip(readings, [10, 2.5] * 4)]
+        cc = 5 * rng.uniform(0.75, 1.25) * (-1 if i % 7 == 0 else 1)
+        center = rng.uniform(-5, 5)
+        words.extend(round(32768 * (1 + (center + d) / 10)) for d in (cc / 2, -cc / 2))
+        for nominal in (1.3, 1.984, 9.92, 1.984):
+            center = rng.uniform(-1.5, 1.5)
+            delta = nominal * rng.uniform(0.82, 1.18) * rng.choice((-1, 1))
+            for d in (-delta / 2, delta / 2):
+                words.append(round(32768 * 50000 * (1 + (center + d) / 10)))
+        data = struct.pack("<18I", *words)
         native.compare(data)
     return 256
 
