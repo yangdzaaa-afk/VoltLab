@@ -111,6 +111,10 @@ def test_weak_signal_compares_only_the_visible_adc_range():
         ((100, 5000, 5), 5, 4),
         ((100, 5000, 5), 9, 6),
         ((100, 80000, 10), 30, 21),
+        ((1, 100, 5), 11, 6),
+        ((0.1, 1, 5), 6, 3),
+        ((0.1, 80000, 10), 32, 29),
+        ((0.1, 80000, 10), 60, 51),
     ],
 )
 def test_variable_sweep(tmp_path, band, count, at):
@@ -160,9 +164,20 @@ def test_variable_sweep(tmp_path, band, count, at):
     assert np.array_equal(name.source["合成器频率 / Hz"], [t.synthesized for t in p.tones[:count]])
     assert np.array_equal(name.source["累积除数"], [t.divider for t in p.tones[:count]])
     assert name.frames == raw and np.all((re > 990) & (negim < 0))
-    assert any("采集方式" in msg for msg in quality_notes(name)) == (len(set(map(len, raw))) > 1)
+    assert any("采集方式" in msg for msg in quality_notes(name)) == (
+        len({t.n for t in p.tones[:count]}) > 1
+    )
+    if band[0] < 100:
+        assert name.metadata["采样模式"].endswith("phase48")
+        assert name.metadata["波形表编号"] == 212
+        assert np.array_equal(
+            name.source["累加周期数"], [t.cycles if t.integrated else 1 for t in p.tones[:count]]
+        )
     if band[1] > 1000:
-        assert name.metadata[waveforms.FIELD] == [t.n * 6 for t in p.tones]
+        assert name.metadata[waveforms.FIELD] == [t.size for t in p.tones]
+        assert "累积除数" not in name.metadata
+    elif band[0] < 100:
+        assert name.metadata[waveforms.FIELD] == 50
         assert "累积除数" not in name.metadata
     else:
         assert name.metadata[waveforms.FIELD] == 6144 and name.metadata["累积除数"] == 5
@@ -173,7 +188,7 @@ def test_variable_sweep(tmp_path, band, count, at):
         project.write(proj, src, {})
         saved, _ = project.read(proj)
         assert saved[0][0].frames == src[0][0].frames
-    if len(set(map(len, raw))) == 2:
+    if len(set(map(len, raw))) >= 2:
         # Valid digest and matching blob, but assigned to the wrong frame length.
         with sqlite3.connect(run.path) as db:
             db.execute(

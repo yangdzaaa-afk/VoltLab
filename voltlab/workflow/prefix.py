@@ -65,14 +65,17 @@ def quality_notes(name):
                     f"{name} · 第 {i + 2} 点起两路满标度由 {spans[i]:g} V 切至 {spans[i + 1]:g} V。"
                     "注意量程切换处可能出现的相位差。"
                 )
-            peaks = source.get("最大电压通道电压 / V")
+            peaks = source.get("最大电压通道电压 / V", source.get("电压通道特征电压 / V"))
+            slots = np.asarray(source.get("接收指令", np.zeros(len(spans))))
             gains = source.get("电压放大倍数")
             if peaks is not None and gains is not None:
                 # Compare only like-for-like ADC spans and gains in the visible data.
                 # This display hint does not alter the record or reject points.
                 peaks, gains, spans = map(np.asarray, (peaks, gains, spans))
                 for i, peak in enumerate(peaks):
-                    maximum = np.max(peaks[(spans == spans[i]) & (gains == gains[i])])
+                    if slots[i] == 53:
+                        continue
+                    maximum = np.max(peaks[(spans == spans[i]) & (gains == gains[i]) & (slots != 53)])
                     if 0 <= peak < maximum * 0.2:
                         yield (
                             f"{name} · 第 {i + 1} 点电压通道峰值 {peak * 1000:.2f} mV，"

@@ -116,15 +116,19 @@ class SweepComponents:
 
     def __init__(self, plan, arrival):
         self.tones = plan.tones
-        self.sizes = [t.n * 6 for t in plan.tones]
+        self.sizes = [t.size for t in plan.tones]
         self.size = max(self.sizes)
         self.names = [
             arrival,
             "两路 ADC 满标度 / V",
             "每路采样数",
             "合成器频率 / Hz",
+            "接收指令",
+            "累加周期数",
             *SPECTRAL_FIELDS[1:],
         ]
+        if plan.low < 100:
+            self.names[-2:] = ["电流通道特征电压 / V", "电压通道特征电压 / V"]
         self.values = np.empty((plan.count, 3 + len(self.names)), dtype=float)
         self.frames = []
 
@@ -143,6 +147,8 @@ class SweepComponents:
             2.5 if tone.high else 10.0,
             tone.n,
             tone.synthesized,
+            53 if tone.integrated else 100 if tone.interleaved else 99,
+            tone.cycles if tone.integrated else 1,
             *rest,
         )
         self.frames.append(bytes(raw))

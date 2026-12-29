@@ -59,7 +59,8 @@ function showResistorStats(s) {
     value.textContent = s.channels.join(' · ')
     value.title = '来自同一次检查，按相同的点号对齐。'
   } else if (s.real != null && s.impedance != null) {
-    text('resistorPlan', 'IMP　' + +(s.frequency / 1000).toFixed(3) + ' kHz')
+    const freq = s.frequency >= 1000 ? +(s.frequency / 1000).toFixed(3) + ' kHz' : +s.frequency.toPrecision(5) + ' Hz'
+    text('resistorPlan', 'IMP　' + freq)
     value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'
     value.title = '最新点实部 ' + s.real.toFixed(3) + ' Ω，虚部 ' + s.imaginary.toFixed(3) + ' Ω。'
   } else if (s.impedance != null) {

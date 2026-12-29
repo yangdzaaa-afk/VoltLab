@@ -123,6 +123,9 @@ def bench_info(api, cmd, p):
                     points=s.count,
                     first=s.tones[0].frequency,
                     last=s.tones[-1].frequency,
+                    estimate=round(
+                        sum(t.cycles / t.synthesized + 0.33 if t.integrated else 2 for t in s.tones)
+                    ),
                 )
                 for s in (dummy.frequency.Sweep(*band) for band in dummy.frequency.BANDS)
             ],

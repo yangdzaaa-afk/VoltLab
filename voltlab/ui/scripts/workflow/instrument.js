@@ -199,7 +199,7 @@ async function instrumentDialog() {
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
     summary.textContent = impedance
-      ? load + '　·　' + p.points + ' 点　·　约 2 秒 / 点'
+      ? load + '　·　' + p.points + ' 点　·　' + (method === 'IMP' ? '采集约 ' + sweep().estimate + ' 秒' : '约 2 秒 / 点')
       : valid
         ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + ' 点'
       : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。'
@@ -215,7 +215,10 @@ async function instrumentDialog() {
         (method === 'SCV' ? '4' : '1') + ' mV / 点。'
     } else if (method === 'IMP') {
       const { first, last } = sweep()
-      path = '图中频率 ' + hz(first) + ' → ' + hz(last) + '。直流 0 mV，正弦 5 mV。保存两路原码和合成器频率。'
+      path = '图中频率 ' + hz(first) + ' → ' + hz(last) + '。直流 0 mV，正弦 5 mV。'
+      path += p.internal.low < 100
+        ? '首次载入波形约 12 秒。低频段保留两路相位累加值。'
+        : '保存两路原码和合成器频率。'
     } else if (isSpectral()) {
       const dc = method === 'IMPT' ? '0 mV' : p.internal.up ? '−10 → 10 mV' : '10 → −10 mV'
       path = dc + '，叠加 5 mV 正弦波。同步保存阻抗、相位、实收时间和原始波形。'

@@ -23,7 +23,7 @@ METHODS = ("CV", "i-t", "CA", "CC", *PULSES, *TIMED, *ALTERNATING, *SPECTRAL, "I
 
 def exercise(api, port, stop, with_spot, internal=None):
     evaluate, until, click = controls(
-        api._window, timeout=90 if internal == "IMP" else 35 if internal in SPECTRAL else 15
+        api._window, timeout=180 if internal == "IMP" else 35 if internal in SPECTRAL else 15
     )
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
@@ -52,8 +52,9 @@ def exercise(api, port, stop, with_spot, internal=None):
             "!$('benchIsolated').checked && $('benchSpot').hidden && $('benchBegin').disabled", "重新确认"
         )
     if internal == "IMP":
-        evaluate("""
-            $('benchBand').value='80000-100'
+        upper = 1 if stop else 80000
+        evaluate(f"""
+            $('benchBand').value='{upper}-0.1'
             $('benchBand').onchange()
             $('benchDensity').value='10'
             $('benchPlot').value='bode'
@@ -123,7 +124,7 @@ def exercise(api, port, stop, with_spot, internal=None):
             true
         """)
     count = (
-        30
+        (11 if stop else 60)
         if internal == "IMP"
         else 11
         if internal == "IMPE"
@@ -185,7 +186,7 @@ def exercise(api, port, stop, with_spot, internal=None):
             "边测边切到相位",
         )
         if not stop:
-            until("playing && livePointCount >= 22 && !$('snapshot').disabled", "跨段标记")
+            until("playing && livePointCount >= 33 && !$('snapshot').disabled", "跨段标记")
     click("#snapshot")
     edits = 2 if switched or internal == "IMP" else 1
     until(f"!paused && !$('box').open && $('live').textContent.includes('{edits} 次')", "实时标记")
@@ -231,8 +232,9 @@ def exercise(api, port, stop, with_spot, internal=None):
     if internal == "IMP" and (
         settings["mode"] != "phase"
         or opts["mode"] != "phase"
-        or (not stop and set(map(len, name.frames)) != {12288, 6144})
+        or set(map(len, name.frames)) != ({50} if stop else {12288, 6144, 50})
         or not name.source
+        or not 0 < float(name.source["合成器频率 / Hz"][-1]) <= 1.01
         or len(name.source["幅值 / Ω"]) != len(times)
     ):
         raise ValueError("未恢复扫频图或频点")

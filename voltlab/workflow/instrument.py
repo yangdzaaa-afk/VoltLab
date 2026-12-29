@@ -151,6 +151,8 @@ class InstrumentStream(Stream):
                 if p.method == "IMP":
                     sizes = self.compound.sizes
                     variable = len(set(sizes)) > 1
+                    windows = [t.n for t in p.tones]
+                    reads = [10 if t.integrated else t.n * 2 for t in p.tones]
                     self.info.update(
                         {
                             "频率下限 / Hz": p.low,
@@ -158,9 +160,9 @@ class InstrumentStream(Stream):
                             "每十倍频程点数": p.density,
                             "正负号": "存储 Z′ 和 −Z″，相位按 Z′ + jZ″ 计算。",
                             waveforms.FIELD: sizes if variable else sizes[0],
-                            "每路窗长": [v // 6 for v in sizes] if variable else sizes[0] // 6,
-                            "每点读取次数": [v // 3 for v in sizes] if variable else sizes[0] // 3,
-                            "坐标来源": "频率沿用原厂坐标。交织采样段取 FFT 目标频点，分路段按合成器字换算。另列合成器频率和实收时间。",
+                            "每路窗长": windows if len(set(windows)) > 1 else windows[0],
+                            "每点读取次数": reads if variable else reads[0],
+                            "坐标来源": "列出原厂频率、按硬件设置字推算的频率及实收时间。原厂坐标在分路段用合成器频率、交织段用 FFT 目标、相位累加段用设定频率。",
                         }
                     )
                 else:
@@ -294,6 +296,15 @@ class InstrumentStream(Stream):
             self.info["直流电位字"] = self.trace["dac"]["dc"]
             if "clocks" in self.trace["dac"]:
                 self.info["合成器字与采样时钟"] = self.trace["dac"]["clocks"]
+                if "integrations" in self.trace["dac"]:
+                    self.info.update(
+                        {
+                            "相位累加设置": self.trace["dac"]["integrations"],
+                            "波形表编号": self.trace["dac"]["wave_id"],
+                            "相位累加说明": "53 号返回两路各 4 个 48 位累加值及两个单字节电流界限。窗长是每周期步数，频点编号 0 表示未使用 FFT。原厂分量未除周期数。",
+                            "通道特征电压": "傅里叶段为采样绝对峰值，53 号为各相平均校正电压中绝对值最大的一相。",
+                        }
+                    )
                 if "prescale" in self.trace["dac"]:
                     self.info["合成器分频"] = self.trace["dac"]["prescale"]
         if not self.spectral:
@@ -308,7 +319,11 @@ class InstrumentStream(Stream):
             }
         )
         self.info.update(_adc_metadata(spec))
-        if getattr(spec, "divisors", ()) or (self.method == "IMP" and len(set(self.compound.sizes)) > 1):
+        if self.method == "IMP" and self.check.low < 100:
+            self.info["采样模式"] = "fft24+phase48" if self.check.high > 100 else "phase48"
+        if getattr(spec, "divisors", ()) or (
+            self.method == "IMP" and len({t.divider for t in self.check.tones}) > 1
+        ):
             self.info.pop("累积除数")
         if self.method == "IMP" and len(set(self.compound.sizes)) > 1:
             self.info["每点字节数"] = self.compound.sizes
@@ -319,7 +334,11 @@ class InstrumentStream(Stream):
             "instrument",
         )
         with self.lock:
-            self.waiting = "初始化通道，等待首点"
+            self.waiting = (
+                "正在准备低频波形，首次载入约 12 秒"
+                if self.method == "IMP" and self.check.low < 100
+                else "初始化通道，等待首点"
+            )
 
     def _sample(self, raw, elapsed):
         i = self.count
@@ -351,6 +370,9 @@ class InstrumentStream(Stream):
         self._save("采集中")
         with self.lock:
             self.waiting = "正在完成退出检查" if self.count == self.total else ""
+            if self.method == "IMP" and self.count < self.total:
+                f = self.check.tones[self.count].frequency
+                self.waiting = f"内置电阻 · 采集 {f:.5g} Hz"
 
     def _save(self, description, state=None):
         items = self._items(description)
@@ -395,6 +417,14 @@ class InstrumentStream(Stream):
                 self.info["停止通信"] = self.trace["stop"]
             if self.check and self.trace.get("wave"):
                 self.info["交流波形核对"] = self.trace["wave"]
+            if self.method == "IMP":
+                timing = self.trace.get("communication") or dummy.frequency.communication(
+                    self.trace.get("steps", ())
+                )
+                if timing["echoes"]:
+                    self.info["重新握手（步骤、指令、首发及两次回显耗时 ms）"] = timing["echoes"]
+                if timing["phase"]:
+                    self.info["积分通信（步骤、首字节 ms、分段数、全程 ms）"] = timing["phase"]
             if self.check and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
             if problem:
