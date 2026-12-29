@@ -74,6 +74,10 @@ def coordinates(spec, axis):
         if column == "time" and any(v < u for u, v in zip(values, values[1:])):
             raise ValueError("阻抗时间坐标不能倒退")
         return iter(values)
+    if spec.method in ("FTACV", "HMV") and set(axis) != {"segments"}:
+        from .modulated_stream import coordinates as modulated_coordinates
+
+        return modulated_coordinates(spec, axis)
     if spec.method in ("CV", "LSV"):
         if set(axis) != {"start", "low", "high", "up"}:
             raise ValueError("请指定扫描起点、上下限和方向")

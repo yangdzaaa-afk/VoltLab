@@ -154,3 +154,20 @@ def resolve_drive(row):
     # The limits in the offline word model are binary32. Keep full entry
     # precision for the independent receiver and for reversible RHE conversion.
     return replace(form.current_plan, low=form.potentials["el"][1], high=form.potentials["eh"][1])
+
+
+def resolve_modulation(row):
+    """Use the same validated sweep and reference as the preview."""
+    from .profiles import Profile
+
+    if (
+        not isinstance(row, dict)
+        or row.get("tech") not in ("ftacv", "hmv")
+        or row.get("basis") not in ("rhe", "raw")
+        or not isinstance(row.get("fields"), dict)
+        or not isinstance(row.get("ref"), dict)
+    ):
+        raise ValueError("请先填写 FTACV 或 HMV 方案")
+    form = Profile(row, reference(row["ref"]), True)
+    form.render()
+    return form.signal_plan

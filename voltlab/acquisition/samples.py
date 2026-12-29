@@ -203,6 +203,10 @@ class Samples:
         )
         if spec.positive:
             info["电流方向"] = "氧化为正" if spec.positive == "anodic" else "还原为正"
+        if spec.method in ("FTACV", "HMV") and "frequency" in axis:
+            from .modulated_stream import describe
+
+            info.update(describe(spec, axis))
         if self.has_overflow:
             info["溢出点数"] = rec.overflows
             info["溢出阈值 / V"] = spec.overflow_at

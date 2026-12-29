@@ -47,9 +47,21 @@ function method(k, values = {}) {
   for (const key of keys) {
     const label = fieldName(k, key),
       initial = defs[key][1]
-    const node = choices[key] ? select(choices[key]) : el('input', '')
+    const presets = k === 'ftacv' ? {
+      total: [8192, 16384, 32768, 65536],
+      points: [4, 8, 16, 32, 64, 128, 256],
+      segments: [1, 2],
+    } : {}
+    if (['ftacv', 'hmv'].includes(k)) presets.sens = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
+    const value = values[key] ?? initial
+    const options = presets[key]?.map((n) => [String(n), String(n)]) || choices[key]
+    const node = options ? select(options) : el('input', '')
     node.name = key
-    node.value = values[key] ?? initial
+    if (presets[key] && !options.some(([v]) => v === String(value))) {
+      const matching = options.find(([v]) => Number(v) === Number(value))
+      node.add(new Option(matching ? String(value) : value + ' · 待核对', value))
+    }
+    node.value = value
     node.id = 'field_' + key
     const wrap = line(label, node)
     wrap.firstChild.htmlFor = node.id

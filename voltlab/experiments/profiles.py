@@ -4,6 +4,9 @@ import math
 
 import numpy as np
 
+from voltlab.acquisition.checks.fourier import ftacv
+from voltlab.acquisition.checks.hydrodynamic import hmv
+from voltlab.data.fourier import orders
 from voltlab.experiments.current_design import assessed_clock
 from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 
@@ -312,6 +315,13 @@ class Profile:
             }[k]
         )
 
+    def signal_decade(self):
+        value = self.num("sens", 1e-12, 0.1)
+        decade = round(-math.log10(value))
+        if not math.isclose(value, 10.0**-decade, rel_tol=1e-7):
+            raise ValueError("本方法请选择 1e-1 至 1e-12 A/V 的十进制灵敏度档位")
+        return decade
+
     def fourier(self):
         a, b = self.sweep()
         f = self.num("freq", 0.1, 50)
@@ -319,13 +329,34 @@ class Profile:
         n = self.num("total", 8192, 65536, True)
         pts = self.num("points", 4, 256, True)
         count = self.num("segments", 1, 2, True)
-        if max(abs(a - self.shift), abs(b - self.shift)) + amp > 10 + 1e-9:
-            raise ValueError("叠加交流激励后超出参比电位范围")
+        signal = self.signal_plan = ftacv(
+            self.potentials["ei"][1],
+            self.potentials["ef"][1],
+            amp,
+            f,
+            pts,
+            n,
+            count,
+            decade=self.signal_decade(),
+        )
         dt = 1 / (pts * f)
         duration = n * dt
+        last = signal.potential(n - 1) + self.shift
+        bands = len(orders(pts))
+        self.recording = [
+            ("采样", f"{pts * f:g} Hz · {dt * 1000:.5g} ms / 点"),
+            ("交流周期", f"{n // pts:,} 个 · 每段 {n // pts // count:,} 个"),
+            (
+                "可分辨谐波",
+                f"基频至第 {bands} 次 · {bands * f:g} Hz" if bands > 1 else f"仅基频 · {f:g} Hz",
+            ),
+            ("末点直流电位", f"{last:.6f} V vs. RHE"),
+        ]
+        if bands < 6:
+            self.notes.append("需要第 6 次谐波时，请选择每周期至少 16 点")
         self.init(a)
         limit = min(n, 3 * pts if self.detail == "zoom" else 65536)
-        idx = np.arange(limit + 1)
+        idx = np.arange(min(limit, 2) + 1 if self.summary else limit + 1)
         if limit < n:
             self.notes.append("局部显示前三个交流周期")
         dc = np.interp(idx, [0, n], [a, b]) if count == 1 else np.interp(idx, [0, n / 2, n], [a, b, a])
@@ -657,29 +688,46 @@ class Profile:
     def modulation(self):
         a, b = self.sweep()
         step = self.num("si", 1, 20) / 1000
-        n = self.grid(a, b, step)
         f = self.num("modfreq", 1, 5)
         rpm = self.num("rpm", 0, 10000)
         amp = self.num("modulation", 0, 3600)
         periods = self.num("cycles", 1, 10, True)
+        signal = self.signal_plan = hmv(
+            self.potentials["ei"][1],
+            self.potentials["ef"][1],
+            step,
+            rpm,
+            amp,
+            f,
+            periods,
+            decade=self.signal_decade(),
+        )
+        n = signal.count
+        last = signal.coordinate(n) + self.shift
+        self.recording = [
+            ("目标转速", f"{min(signal.speeds):.5g} – {max(signal.speeds):.5g} rpm"),
+            ("每步时长", f"{periods / f:.5g} s · {periods} 个周期"),
+            ("首个记录点", f"{signal.coordinate(1) + self.shift:.5f} V vs. RHE"),
+            ("末个记录点", f"{last:.5f} V vs. RHE"),
+        ]
+        if abs(last - b) > 2e-6:
+            self.warnings.append(f"距终点还差 {abs(last - b) * 1000:.4g} mV，不足一个完整步长，未补点")
         if self.detail == "zoom":
             self.axis = "Rotation rate (rpm)"
-            self.x = np.linspace(0, periods / f, 100 * periods + 1)
-            self.y = (math.sqrt(rpm) + math.sqrt(amp) * np.sin(2 * math.pi * f * self.x)) ** 2
-            self.notes.append(f"局部图为单个电位处 {periods} 个周期的理想转速")
+            self.x = np.arange(200 * periods + 1) / (200 * f)
+            self.y = np.r_[rpm, np.tile(signal.speeds, periods)]
+            self.notes.append("每周期显示转速表中的 200 个设定值，实际转速需由旋转电极确认")
         else:
             self.unit = "Step"
-            self.x = np.arange(n + 1)
-            self.y = a + np.sign(b - a) * np.minimum(step * self.x, abs(b - a))
-        if (math.sqrt(rpm) + math.sqrt(amp)) ** 2 > 10000 or amp > rpm:
-            self.warnings.append("调制可能超出旋转电极的有效范围，需核对外设")
+            self.x = np.arange((min(n, 1) if self.summary else n) + 1)
+            self.y = [a] + [signal.coordinate(j) + self.shift for j in range(1, len(self.x))]
         self.samples = n
         self.note = f"{n} 步 · 转速调制 {f:g} Hz"
         self.duration = self.quiet + n * periods / f
         self.phase(
             "转速调制", periods / f, f"中心 {rpm:g} rpm · 调制参数 {amp:g} rpm · 每步 {periods} 周期", n
         )
-        self.notes.append("调制施加在转速平方根上。时长按理想周期估算，不计旋转电极响应延迟")
+        self.notes.append("调制施加在转速平方根上。时长不计外设响应延迟")
 
     def controlled_current(self):
         self.axis = "Current (mA)"

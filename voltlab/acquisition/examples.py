@@ -238,3 +238,44 @@ def current_trial(plan, *, trip=False):
         pack(raw[i : i + stride]) for i in range(0, len(raw), stride)
     )
     return data, plan.method + (" · 模拟越限" if trip else " · 当前时序")
+
+
+def modulation_trial(plan):
+    """Test known harmonics or a signed HMV difference at the selected sampling rate."""
+    from voltlab.data.fourier import orders
+
+    from .modulated_stream import description
+
+    n = plan.count
+    if n < 2:
+        raise ValueError("调制扫描试读至少需要两个记录点")
+    u = np.arange(n) / n
+    if plan.method == "FTACV":
+        spec = plan.channel(dict(span=10.0, channel=1, zero=0.0, gain=1.0))
+        # Known non-stationary amplitudes on a constant DC level per period.
+        # The signal is independent of the chemical sample and applied bias.
+        pos = np.arange(n) // plan.points * plan.points / n
+        phase = 2 * np.pi * (np.arange(n) % plan.points) / plan.points
+        signal = 0.3 * (pos - 0.5)
+        for k in orders(plan.points):
+            envelope = 0.08 + 1.2 * np.exp(-(((pos - 0.18 - 0.09 * k) / 0.12) ** 2))
+            signal += envelope * np.sin(k * phase + 0.18 * k) / k
+        raw = np.rint(32768 * (1 - signal / spec.full_scale)).astype("<u2").tobytes()
+        title = "已知谐波"
+    else:
+        spec = plan.channel()
+        value = 1.4 * np.exp(-(((u - 0.41) / 0.14) ** 2)) - 0.65 * np.exp(-(((u - 0.76) / 0.11) ** 2))
+
+        def encode(a):
+            v = np.rint(32768 * spec.divider * (1 + a / spec.full_scale)).astype("<u8")
+            return v.view(np.uint8).reshape(-1, 8)[:, :5]
+
+        raw = np.column_stack(
+            [encode(value + 0.5), encode(0.5 - value), np.zeros(n, dtype=np.uint8)]
+        ).tobytes()
+        title = "有符号差值"
+    stride = max(3, len(raw) // 100) | 1
+    data = header(spec, description(plan), "synthetic") + b"".join(
+        pack(raw[i : i + stride]) for i in range(0, len(raw), stride)
+    )
+    return data, plan.method + " · " + title
