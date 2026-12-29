@@ -87,7 +87,7 @@ def summarize(numbers, coeff):
     )
 
 
-def execute(link, coeff, *, low_pair=False):
+def execute(link, coeff, *, low_pair=False, cancel=None):
     """Caller has already verified the firmware, profile and calibration."""
 
     def send(steps):
@@ -123,6 +123,8 @@ def execute(link, coeff, *, low_pair=False):
         switched = True
         send(SWITCH_IN)
         for code in RANGES:
+            if cancel is not None and cancel():
+                raise InterruptedError("零偏检查已取消")
             link.request(_packet(0, code), wait_ms=68 if code < 4 else 168)
             row = measure(CURRENT, code)
             if abs(row["offset_V"]) > 0.1:
@@ -133,7 +135,7 @@ def execute(link, coeff, *, low_pair=False):
         link.request(_packet(10, 0))
         result = summarize([entry["raw"] for entry in partial], coeff)
         if low_pair:
-            sensitivity.measure(link, result)
+            sensitivity.measure(link, result, cancel=cancel)
     finally:
         if link.aligned:
             if switched:

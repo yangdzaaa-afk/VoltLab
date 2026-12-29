@@ -159,7 +159,8 @@ def test_remote_across_segments(monkeypatch):
     p = dummy.resolve(settings())
     rows = internal_rows(monkeypatch, settings(), p.interval, p.count, b"1234")
     raw = raw_data(p)
-    for row, data in zip(rows[2:-1], raw, strict=True):
+    records = [r for r in rows if r["event"] == "point"]
+    for row, data in zip(records, raw, strict=True):
         row["raw"] = data.hex()
 
     def take():
@@ -167,10 +168,10 @@ def test_remote_across_segments(monkeypatch):
 
     trace, points, specs, _ = take()
     assert trace["closed"] and [b for b, t in points] == raw and specs[0].length == 16
-    rows[7]["raw"] = raw[4].hex()
+    records[5]["raw"] = raw[4].hex()
     with pytest.raises(ValueError):
         take()
-    rows[7]["raw"] = raw[5].hex()
+    records[5]["raw"] = raw[5].hex()
     rows[1]["spec"]["parts"] = ((1, 5, 4, 25001, 200), *rows[1]["spec"]["parts"][1:])
     with pytest.raises(ValueError):
         take()

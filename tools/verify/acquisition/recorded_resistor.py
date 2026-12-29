@@ -1,0 +1,77 @@
+"""Rebuild recorded resistor frames and replay the complete measured prefix offline."""
+
+import argparse
+from itertools import islice
+from pathlib import Path
+
+import numpy as np
+
+from voltlab.acquisition import dummy
+from voltlab.acquisition.checks import resistor
+from voltlab.workflow import sessions
+
+from .dummy import X, Y
+from .resistor import Integrated, Step, Sweep
+
+HOSTS = {"STEP": Step, "IPAD": Integrated, "SSF": Sweep}
+
+
+def word(value, width):
+    assert np.isfinite(value) and value == int(value) and 0 <= value < 1 << (8 * width)
+    return int(value).to_bytes(width, "little")
+
+
+def frames(p, source, n):
+    for i in range(n):
+        if p.method == "SSF":
+            reads = p.positions[i].reads
+            assert source["原码个数"][i] == reads
+            yield b"".join(word(source[f"原码 {j + 1} / uint32 LE"][i], 4) for j in range(reads))
+        else:
+            parts = ((1, 2), (3, 4), (5, 8)) if p.method == "IPAD" else ((1, 4),)
+            yield b"".join(word(source[f"原码字节 {a}–{b} / LE"][i], b - a + 1) for a, b in parts)
+
+
+def check(exe, path):
+    items, _, state = sessions.load(path, single_input=True)
+    ((label, (kind, x, y, _)),) = items
+    md = label.metadata
+    p = dummy.resolve(md["检查设置"])
+    n = len(y)
+    assert p.method == label.technique and kind == "t" and md["内置电阻"] is True
+    assert state in ("complete", "stopped") and (state == "stopped" or n == p.count)
+    assert md["有效点数"] == n and md["退出序列"] == "已发送" and md["端口关闭"] is True
+    zero, gain = md["ADC 零点 / V"], md["ADC 增益"]
+    spec = p.channel(dict(zero=zero, gain=gain))
+    proof = resistor.recheck(md["启动检查"], spec)
+    assert proof["passed"]
+    s = label.source
+    data = b"".join(frames(p, s, n))
+    host = HOSTS[p.method](exe)
+    host.measurement(p, data, zero=zero, gain=gain, count=n)
+    native_x = s["原厂扫描坐标 / V"] + s["段内时间 / s"] * (1 - s["扫描标志"]) if p.method == "SSF" else x
+    assert np.array_equal(host.series(X, n), native_x)
+    assert np.array_equal(host.series(Y, n), y)
+    assert np.array_equal(list(islice(dummy.coordinates(p, spec), n)), x)
+    marks = 0
+    for m in sessions.timeline(path):
+        if m["note"]:
+            prefix = sessions.load(path, m["seq"], cut=True)[0][0][1]
+            assert np.array_equal(prefix[1], x[: m["points"]])
+            assert np.array_equal(prefix[2], y[: m["points"]])
+            marks += 1
+    print(
+        f"{p.method} {state} · {n}/{p.count} 点 · {len(data)} 字节 · {marks} 个标记 · "
+        f"{proof['resistance_ohm']:.2f} Ω · {proof['zero_current_uA']:+.4f} µA"
+    )
+    return n
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("核对依赖断言，请勿使用 -O")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("record", nargs="+", type=Path)
+    a = parser.parse_args()
+    print(f"共 {sum(check(a.exe, path) for path in a.record)} 点与原程序的坐标和电流相同。未连接设备。")

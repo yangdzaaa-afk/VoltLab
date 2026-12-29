@@ -938,3 +938,48 @@ def test_inspect_first_range_is_separate_from_sample_data(bench, monkeypatch, tm
         (file,) = (tmp_path / "诊断").glob("*.sensitivity.json")
         assert info.pop("path") == str(file)
         assert json.loads(file.read_text(encoding="utf8")) == info
+
+
+@pytest.mark.parametrize("case", [None, "sign", "zero", "offset", "resistance"])
+def test_signed_resistor_start_proof_saved_without_mixing_points(bench, monkeypatch, tmp_path, case):
+    from tests.acquisition.test_resistor import _prepare, step
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.prefix import quality_notes, visible_name
+
+    settings = step()
+    plan = dummy.resolve(settings)
+    _, _, peer, _, _, frames = _prepare(monkeypatch, settings, case)
+    api, _ = bench
+    call(
+        api,
+        "instrumentStart",
+        dict(PAYLOAD, interval=plan.interval, points=plan.count, internal=settings),
+    )
+    run = api._session
+    run.thread.join(4)
+    info = call(api, "poll")
+    assert not peer.steps
+    if case:
+        assert info["points"] == 0 and not list(tmp_path.glob("*.vlt"))
+        record = info["capture"]["diagnostic"]
+        assert (
+            record["失败环节"]
+            == {
+                "offset": "自检零偏超限",
+                "sign": "内阻响应方向异常",
+                "resistance": "内阻估算超限",
+                "zero": "采集档零点超限",
+            }[case]
+        )
+        check = record["启动检查"]
+        assert not check["passed"] and len(check["offsets"]) == 7
+        assert record["端口关闭"] == "已确认" and record["退出指令"] == "已发送"
+        return
+    assert info["state"] == "complete" and info["points"] == len(frames)
+    items, _, _ = sessions.load(run.path)
+    label = items[0][0]
+    assert label.metadata["启动检查"]["passed"] and label.metadata["有效点数"] == len(frames)
+    partial = visible_name(label, 3, bookmark=True)
+    assert partial.metadata["启动检查"] == label.metadata["启动检查"]
+    assert "退出序列" not in partial.metadata
+    assert any("1000.0 Ω" in note for note in quality_notes(partial))

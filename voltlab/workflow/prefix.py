@@ -28,7 +28,9 @@ def visible_name(name, count, *, bookmark=False):
         if info.get("格式") == "VoltLab USB":
             info.pop("退出序列", None)
             info.pop("端口关闭", None)
-            info.pop("启动检查", None)
+            initial = info.get("启动检查")
+            if not isinstance(initial, dict) or initial.get("kind") != "internal-1k":
+                info.pop("启动检查", None)
         if "溢出标志" in title.source:
             info["溢出点数"] = int(np.count_nonzero(title.source["溢出标志"]))
         info.update(接收状态="标记时刻" if bookmark else "已读片段", 有效点数=count)
@@ -41,6 +43,18 @@ def quality_notes(name):
     info = getattr(name, "metadata", None) or {}
     if info.get("格式") == "VoltLab USB":
         yield f"{name} · {info.get('电位说明', '空载输入，不是样品电位。')}"
+        initial = info.get("启动检查")
+        if (
+            isinstance(initial, dict)
+            and initial.get("kind") == "internal-1k"
+            and initial.get("passed") is True
+            and type(initial.get("resistance_ohm")) in (float, int)
+            and type(initial.get("zero_current_uA")) in (float, int)
+        ):
+            yield (
+                f"{name} · 采集前内阻估算 {initial['resistance_ohm']:.1f} Ω，"
+                f"采集档零点 {initial['zero_current_uA']:+.3f} µA。"
+            )
     if info.get("格式") not in ("VoltLab 接收记录 VLRX/1", "VoltLab USB"):
         return
     flags = (getattr(name, "source", None) or {}).get("溢出标志")

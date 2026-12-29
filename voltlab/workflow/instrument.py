@@ -399,6 +399,8 @@ class InstrumentStream(Stream):
             self.waiting = (
                 "正在准备低频波形，首次载入约 12 秒"
                 if self.method == "IMP" and self.check.low < 100
+                else "正在核对内阻响应和采集档零点"
+                if dummy.resistor.supported(self.check)
                 else "初始化通道，等待首点"
             )
 
@@ -406,6 +408,13 @@ class InstrumentStream(Stream):
         i = self.count
         if self.spec is None or i >= self.total or not 0 <= elapsed < 3600 or elapsed < self.last_time:
             raise ValueError("采样点号或接收时间异常")
+        if not i and self.check:
+            evidence = self.trace.get("connection_check") or {}
+            if evidence.get("kind") == "internal-1k":
+                verified = dummy.resistor.recheck(evidence, self.spec)
+                if not verified["passed"]:
+                    raise ValueError("内置电阻核对未通过")
+                self.info["启动检查"] = verified
         if self.spectral:
             p = self.spec.sample(raw, i + 1)
             x = next(self.axis) if self.axis is not None else elapsed
@@ -477,7 +486,20 @@ class InstrumentStream(Stream):
         }
         if self.check:
             details["内置电阻设置"] = self.internal
-        if check:
+        if check and check.get("kind") == "internal-1k":
+            details["失败环节"] = {
+                "offset": "自检零偏超限",
+                "clipped": "灵敏度检查过载",
+                "deviation": "首档灵敏度超限",
+                "polarity": "内阻响应方向异常",
+                "levels": "内阻两点电平异常",
+                "response": "内阻估算超限",
+                "zero": "采集档零点未确认",
+                "baseline": "采集档零点超限",
+                "ok": "内阻核对后未收到首点",
+            }[check["reason"]]
+            details["启动检查"] = check
+        elif check:
             details["启动检查"] = {
                 k: check[k] for k in ("raw", "zero", "gain", "potential_V", "passed") if k in check
             }

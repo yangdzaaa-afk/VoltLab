@@ -86,6 +86,8 @@ def _event(row):
 
 def _startup(message, spec, timing):
     check = message.get("connection_check")
+    if dummy.resistor.supported(timing):
+        return dummy.resistor.recheck(check, spec)
     code = check.get("raw") if isinstance(check, dict) else None
     if type(code) is not int or not 0 <= code <= 0xFFFFFFFF:
         raise ValueError("实验电脑未提供完整的启动检查原码")
@@ -123,11 +125,14 @@ def _finish(message, trace, count, points, stopped):
 
 def receive(process, port, *, interval, points, trace, ready, received, cancel, internal=None):
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
-    inbox = Queue(maxsize=points + 5)
+    load_check = dummy.resistor.supported(timing)
+    inbox = Queue(maxsize=points + 6)
     line_limit = (
         2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.IMPEDANCE_CHECKS) else 8192
     )
-    reader = Thread(target=_pump, args=(process.stdout, inbox, points, line_limit), daemon=True)
+    reader = Thread(
+        target=_pump, args=(process.stdout, inbox, points + int(load_check), line_limit), daemon=True
+    )
     reader.start()
     index, last, heartbeat = 0, 0, 0
     stage, spec, stopped, done = "hello", None, False, False
@@ -194,12 +199,20 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                         raise ValueError("阻抗电位或时钟设置与实读系数、采集计划不一致")
                     trace["dac"] = observed
                 trace["firmware"] = m["firmware"]
-                stage = "recording"
+                stage = "load" if load_check else "recording"
                 if not stopped:
                     ready(spec)
                     if not cancel():
                         trace["exit_sequence"] = "pending"
                         send(b"A")
+            elif kind == "load" and stage == "load" and spec and load_check:
+                check = _startup(m, spec, timing)
+                if not check["passed"]:
+                    raise ValueError("实验电脑内阻响应未通过")
+                trace["connection_check"] = check
+                if not stopped and not cancel():
+                    send(b"L")
+                    stage = "recording"
             elif kind == "point" and stage == "recording" and spec:
                 raw, t = m.get("raw"), m.get("elapsed")
                 frame = (
@@ -242,7 +255,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     raise
                 if internal is not None and index:
                     checked = _startup(m, spec, timing)
-                    if not checked["passed"]:
+                    if not checked["passed"] or (load_check and trace.get("connection_check") != checked):
                         raise ValueError("实验电脑启动检查结果不一致")
                     trace["connection_check"] = checked
                     if isinstance(timing, dummy.frequency.Sweep):

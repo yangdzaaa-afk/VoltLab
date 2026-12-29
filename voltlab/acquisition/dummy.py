@@ -16,6 +16,7 @@ from .checks import (
     integrated,
     multistep,
     pulses,
+    resistor,
     spectral,
     sweep_step,
 )
@@ -274,7 +275,7 @@ def preflight(raw, coeff, mv):
     return observed
 
 
-def execute(link, plan, coeff, ready, received, cancel):
+def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
     if not isinstance(plan, Internal) or plan.method == "BE" or plan.request[:2] == b"\x1b\x00":
         raise ValueError("此计划未核对内置电阻选择，不能用于设备检查")
     spec = plan.channel(coeff)
@@ -307,7 +308,26 @@ def execute(link, plan, coeff, ready, received, cancel):
             series["received"] += 1
             raise IOError("电流超出内部测试预期，已中止并保留异常点")
 
+    response = None
+    if load_gate is not None:
+        if not callable(load_gate) or not resistor.supported(plan):
+            raise ValueError("计划不支持内阻响应核对")
+        series["state"] = "checking"
+        try:
+            response = resistor.inspect(link, coeff, cancel)
+        except InterruptedError:
+            if not cancel() or link.trace.get("exit_sequence") != "sent":
+                raise
+            series["state"] = "cancelled"
+            return
+        except BaseException:
+            series["state"] = "interrupted"
+            raise
+        if cancel():
+            series["state"] = "cancelled"
+            return
     launched = completed = False
+    approved = False
     link.trace["exit_sequence"] = "pending"
     try:
         for packet, delay in plan.setup:
@@ -319,11 +339,21 @@ def execute(link, plan, coeff, ready, received, cancel):
                 if link.profile() != 0:
                     raise IOError("交流采集前的配置码发生变化，已取消测量")
             elif packet == CHECK:
-                check_start(link, coeff, plan.mv, preflight)
+                if response is None:
+                    check_start(link, coeff, plan.mv, preflight)
+                else:
+                    report = resistor.verify_zero(link, response, coeff)
+                    if cancel() or load_gate(report) is not True:
+                        if not cancel():
+                            raise IOError("内置电阻检查未收到确认，未启动采集")
+                        break
+                approved = True
             else:
                 link.request(packet, wait_ms=delay)
         else:
             if not cancel():
+                if not approved:
+                    raise IOError("未完成启动核对，未启动采集")
                 link.request(plan.request, stream=True)
                 launched = True
                 series["state"] = "receiving"
@@ -391,7 +421,9 @@ def resolve(settings, interval=None, points=None):
     return p
 
 
-def acquire(port, *, confirmed, interval, points, internal, trace, ready, received, cancel):
+def acquire(
+    port, *, confirmed, interval, points, internal, trace, ready, received, cancel, load_gate=None
+):
     plan = resolve(internal, interval, points)
     with isolated(port, confirmed=confirmed, trace=trace) as link:
         ratio, rows = link.read_calibration()
@@ -405,4 +437,7 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
         if plan.method in alternating.WAVE_COUNTS:
             plan = alternating.calibrated(plan, ratio)
             trace["dac"] = alternating.verification(plan, ratio)
+        if resistor.supported(plan):
+            gate = load_gate if load_gate is not None else lambda report: report["passed"]
+            return execute(link, plan, rows[0], ready, received, cancel, load_gate=gate)
         execute(link, plan, rows[0], ready, received, cancel)

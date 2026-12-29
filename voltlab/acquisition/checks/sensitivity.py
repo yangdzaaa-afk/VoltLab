@@ -56,7 +56,7 @@ def summarize(numbers, record, offsets):
     return dict(result, state=state, result=detail, passed=detail["passed"])
 
 
-def measure(link, offsets):
+def measure(link, offsets, *, cancel=None):
     """Called inside the native offset sequence, immediately after #10(0)."""
     record = checked_record(link.calibration)
     coeff = offsets["coefficient"]
@@ -67,6 +67,8 @@ def measure(link, offsets):
             for packet, ms in SETUP:
                 link.request(packet, wait_ms=ms)
             for code in codes:
+                if cancel is not None and cancel():
+                    raise InterruptedError("灵敏度检查已取消")
                 link.request(_packet(3, code), wait_ms=202)
                 link.request(INPUT, wait_ms=10)
                 raw = link.request(CURRENT, size=4, timeout=0.55)
@@ -87,8 +89,13 @@ def measure(link, offsets):
 
 def verify_steps(steps, count):
     """Require a complete transcript, including all restore requests."""
+    verify_measurement(steps, count, with_header=True)
+
+
+def verify_measurement(steps, count, *, with_header=False):
     prefix = (
-        [63, 112, 112, 112, 74, 3, 4, 5, 11, 57, 63, 6, 126, 3, 4, 0, 8, 121, 122, 1, 62, 93, 92]
+        ([63, 112, 112, 112] if with_header else [])
+        + [74, 3, 4, 5, 11, 57, 63, 6, 126, 3, 4, 0, 8, 121, 122, 1, 62, 93, 92]
         + [0, 9, 7] * 6
         + [93, 92, 9, 7, 10]
     )

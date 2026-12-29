@@ -20,6 +20,7 @@ class Control:
     def __init__(self):
         self.begin = Event()
         self.arm = Event()
+        self.load = Event()
         self.stopped = Event()
         self.stage = "hello"
         self.reason = ""
@@ -42,6 +43,9 @@ class Control:
         elif key == b"A" and self.stage == "ready":
             self.stage = "recording"
             self.arm.set()
+        elif key == b"L" and self.stage == "load":
+            self.stage = "recording"
+            self.load.set()
         elif key != b"H":
             self.stop("invalid" if key else "eof")
 
@@ -111,10 +115,11 @@ class Pipe:
 
 
 def serve(port, interval, points, control, emit, *, internal=None):
+    load_check = False
     if internal is None:
         ocpt_run.plan(interval, points)
     else:
-        dummy.resolve(internal, interval, points)
+        load_check = dummy.resistor.supported(dummy.resolve(internal, interval, points))
     trace = {}
     index = 0
 
@@ -122,6 +127,13 @@ def serve(port, interval, points, control, emit, *, internal=None):
         control.stage = "ready"
         emit("ready", firmware=trace["firmware"], spec=trace["series"]["spec"], dac=trace.get("dac"))
         control.wait(control.arm)
+
+    def load_gate(report):
+        if control.cancel():
+            return False
+        control.stage = "load"
+        emit("load", connection_check=report)
+        return control.wait(control.load)
 
     def received(raw, elapsed):
         nonlocal index
@@ -143,6 +155,7 @@ def serve(port, interval, points, control, emit, *, internal=None):
                 received=received,
                 cancel=control.cancel,
                 **(dict(internal=internal) if internal is not None else {}),
+                **(dict(load_gate=load_gate) if load_check else {}),
             )
         else:
             trace.update(closed=True, series={"state": "cancelled"})

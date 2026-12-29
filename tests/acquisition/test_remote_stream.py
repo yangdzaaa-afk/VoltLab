@@ -196,26 +196,44 @@ def internal_rows(monkeypatch, request=INTERNAL, dt=RATE, count=N, raw=GOOD):
 
     control, rows = worker.Control(), []
 
-    def acquire(port, *, interval, points, internal, trace, ready, received, confirmed, cancel):
+    def acquire(
+        port, *, interval, points, internal, trace, ready, received, confirmed, cancel, load_gate=None
+    ):
         assert port == PORT and confirmed is True and internal == request
         check = dummy.resolve(internal, interval, points)
-        spec = check.channel(COEFF)
+        if dummy.resistor.supported(check):
+            from .test_sensitivity import record
+
+            mid = 32768 * 50000
+            info = record()
+            coeff = info["rows"][0]
+            proof = dummy.resistor.assess(
+                info["words"], [mid] * 7, [round(mid * 0.19), round(mid * 0.99)], mid, coeff
+            )
+            assert load_gate is not None and proof["passed"]
+        else:
+            assert load_gate is None
+            coeff = COEFF
+            proof = dummy.preflight(
+                (32768 * 50000).to_bytes(4, "little"), dict(channel=1, span=10.0, **COEFF), check.mv
+            )
+        spec = check.channel(coeff)
         trace.update(
             firmware=dict(version="22.02", revision="2022-10-11"), series=dict(spec=asdict(spec))
         )
         ready(spec)
         assert not cancel()
+        trace["connection_check"] = proof
+        if load_gate is not None:
+            assert load_gate(proof) is True
         for i in range(points):
             received(raw, i * interval)
-        trace["connection_check"] = dummy.preflight(
-            (32768 * 50000).to_bytes(4, "little"), dict(channel=1, span=10.0, **COEFF), check.mv
-        )
         trace["series"]["state"] = "complete"
         trace.update(closed=True, exit_sequence="sent")
 
     def emit(kind, **fields):
         rows.append(dict(event=kind, **fields))
-        control.consume({"hello": b"B", "ready": b"A"}.get(kind, b"H"))
+        control.consume({"hello": b"B", "ready": b"A", "load": b"L"}.get(kind, b"H"))
 
     monkeypatch.setattr(dummy, "acquire", acquire)
     assert worker.serve(PORT, dt, count, control, emit, internal=request) == 0

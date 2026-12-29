@@ -368,7 +368,15 @@ const signalInput = (() => {
       const file = el('small', d.诊断文件 ? '诊断文件　' + d.诊断文件 : '诊断文件未写入，请保留本窗口信息。')
       file.style.overflowWrap = 'anywhere'
       file.style.userSelect = 'text'
-      dialog('工作站检查中断', [result, headline, controls, file])
+      const checks = []
+      const c = d.启动检查
+      if (c?.kind === 'internal-1k') {
+        const details = [d.失败环节]
+        if (Number.isFinite(c.resistance_ohm)) details.push('内阻估算 ' + c.resistance_ohm.toFixed(1) + ' Ω')
+        if (Number.isFinite(c.zero_current_uA)) details.push('采集档零点 ' + c.zero_current_uA.toFixed(3) + ' µA')
+        checks.push(el('p', details.join('　·　')))
+      }
+      dialog('工作站检查中断', [result, headline, ...checks, controls, file])
     }
   }
 
