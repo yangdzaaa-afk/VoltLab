@@ -12,6 +12,7 @@ from voltlab.workflow import sessions
 
 CHOICES = {
     "layout": ("single", "double"),
+    "voltageUnit": ("auto", "V", "mV", "µV", "nV"),
     "chargeUnit": ("auto", "C", "mC", "µC", "nC", "pC"),
     "unit": ("auto", "A", "mA", "µA", "nA", "pA"),
     "legend": ("auto", "off", "on"),

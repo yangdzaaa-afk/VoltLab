@@ -10,6 +10,33 @@ from voltlab.data.tables import columns, literal
 from voltlab.reporting.sheets import corrosion, impedance, quantitation, simulation
 
 
+def _noise(wb, s):
+    sheet = wb.create_sheet("ECN 噪声统计")
+    sheet.freeze_panes = "B2"
+    for col, width in zip("ABC", [34, 26, 26], strict=True):
+        sheet.column_dimensions[col].width = width
+    sheet.append(["原始数据", "电流 / A", "电压 / V"])
+    sheet.append(["片段内实收点数", s["n"]])
+    if s.get("window"):
+        sheet.append(["区间起点 / s", s["window"][0]])
+        sheet.append(["区间终点 / s", s["window"][1]])
+    if s["issue"]:
+        sheet.append(["未计算", s["issue"]])
+        return
+    for key, label in (
+        ("mean", "均值"),
+        ("span", "峰峰值"),
+        ("sigma", "样本标准差"),
+        ("detrended", "线性去趋势后样本标准差"),
+    ):
+        sheet.append([label, *[s["series"].get(k, {}).get(key) for k in ("i", "u")]])
+    if s["paired"]:
+        sheet.append(["噪声电阻 Rₙ / Ω", s["ratio"]])
+        sheet.append(["线性去趋势后 Rₙ / Ω", s["detrendedRatio"]])
+        sheet.append(["计算约定", "σU / σI，未按面积归一化"])
+    sheet.append(["统计口径", "仅用实收点，不插值。样本标准差分母为 n−1。"])
+
+
 def book(result, items, o):
     labels, rows, notes = result
     wb = Workbook(write_only=True)
@@ -80,6 +107,8 @@ def book(result, items, o):
             detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
             detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
             detail.append(list(rows.native_line))
+    if hasattr(result, "noise"):
+        _noise(wb, result.noise)
     if getattr(rows, "metrics", None):
         sheet = wb.create_sheet(
             "特征图"

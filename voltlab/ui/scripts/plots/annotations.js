@@ -23,7 +23,7 @@ const chartNotes = (() => {
     if (view !== 'curve' || !checked().length) return ''
     const { ids, o } = payload()
     const { paper, limit, conditionsFrom, ...analysis } = o
-    return JSON.stringify([ids, analysis, paper.unit, paper.chargeUnit])
+    return JSON.stringify([ids, analysis, paper.unit, paper.chargeUnit, paper.voltageUnit])
   }
   function sync() {
     $('annotate').hidden = $('noteManager').hidden = view !== 'curve'

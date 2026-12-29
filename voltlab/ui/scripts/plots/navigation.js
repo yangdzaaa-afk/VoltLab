@@ -25,6 +25,7 @@ const plotNav = (() => {
       $('area').value.trim(),
       val('unit').value,
       val('chargeUnit').value,
+      val('voltageUnit').value,
       activeSteps(),
     ])
   }

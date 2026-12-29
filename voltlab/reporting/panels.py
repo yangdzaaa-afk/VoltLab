@@ -11,7 +11,7 @@ import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
-from voltlab.data.units import charge_unit
+from voltlab.data.units import charge_unit, voltage_unit
 from voltlab.reporting import appearance
 from voltlab.reporting.paper import (
     PRESET,
@@ -74,6 +74,12 @@ def panel_data(config, items, prepare):
             default=0.0,
         )
         base["chargeUnit"] = charge_unit(peak)
+    if base.get("voltageUnit", "auto") == "auto" and shared in ("y", "both"):
+        peak = max(
+            (float(np.max(np.abs(items[v["id"]][1][2]))) for v in panels if items[v["id"]][1][0] == "U"),
+            default=0.0,
+        )
+        base["voltageUnit"] = voltage_unit(peak)
     output = []
     grouped = defaultdict(list)
     palette = curve_colors(len(panels))

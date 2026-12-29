@@ -100,7 +100,7 @@ def measure(items, o, preview=False):
     rows = MeasuredRows(lines)
     rows.segments = min(counts)
     unit = labels[1].split("(")[-1].rstrip(")")
-    if kind in ("V", "U"):
+    if kind == "V":
         unit = "V"
     notes = []
     try:

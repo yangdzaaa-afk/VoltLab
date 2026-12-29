@@ -17,8 +17,41 @@ def charge_unit(peak):
     )
 
 
+VOLTAGE_GAIN = {"V": 1.0, "mV": 1e3, "µV": 1e6, "nV": 1e9}
+
+
+def voltage_unit(peak):
+    if not peak or peak >= 0.1:
+        return "V"
+    if peak >= 1.0e-4:
+        return "mV"
+    return "µV" if peak >= 1.0e-7 else "nV"
+
+
 def scale_current(result, settings):
     labels, rows, notes = result
+    if labels[1] == "Voltage (V)":
+        # Voltage noise is a difference signal. Never change V vs. RHE or
+        # the original reference scale with a voltage-noise unit choice.
+        legacy = any(settings.get(k) for k in ("ymin", "ymax", "ystep")) and not settings.get("rangeY")
+        unit = settings.get("voltageUnit", "V" if legacy else "auto")
+        if unit == "auto":
+            unit = voltage_unit(max(float(np.max(np.abs(row[2]))) for row in rows))
+            settings["voltageUnit"] = unit
+        if type(unit) is not str or unit not in VOLTAGE_GAIN:
+            raise ValueError("未知的电压单位")
+        factor = VOLTAGE_GAIN[unit]
+        adjusted = list(notes)
+        for j, (_, _, y, _) in enumerate(rows[: len(notes)]):
+            adjusted[j] = notes[j].replace(
+                f"最小 {y.min():.5g} / 最大 {y.max():.5g} V",
+                f"最小 {y.min() * factor:.5g} / 最大 {y.max() * factor:.5g} {unit}",
+            )
+        return (
+            (labels[0], f"Voltage ({unit})"),
+            [(n, x, y * factor, f) for n, x, y, f in rows],
+            adjusted,
+        )
     if labels[1] == "Charge (C)":
         legacy = any(settings.get(k) for k in ("ymin", "ymax", "ystep")) and not settings.get("rangeY")
         unit = settings.get("chargeUnit", "C" if legacy else "auto")
@@ -63,6 +96,8 @@ def scale_current(result, settings):
 
 
 def display_gain(kind, cfg):
+    if kind == "U":
+        return VOLTAGE_GAIN.get(cfg.get("voltageUnit"), 1.0)
     return {
         "auto": 1.0,
         "A": 1.0,

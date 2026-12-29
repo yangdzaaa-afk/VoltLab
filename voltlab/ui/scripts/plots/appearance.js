@@ -23,7 +23,8 @@ const appearanceUI = (() => {
   const key = (r) => JSON.stringify([r.name, r.which || 0])
   function show(g, labels) {
     $('chargeUnits').hidden = !labels[1].startsWith('Charge (')
-    $('currentUnits').hidden = !$('chargeUnits').hidden || $('mode').value === 'currentRatio'
+    $('voltageUnits').hidden = !labels[1].startsWith('Voltage (')
+    $('currentUnits').hidden = !$('chargeUnits').hidden || !$('voltageUnits').hidden || $('mode').value === 'currentRatio'
     field('xLabel').placeholder = labels[0]
     field('yLabel').placeholder = labels[1]
     $('curveAppearance').disabled = !!g.managed || !g.traces?.length
