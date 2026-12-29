@@ -5,14 +5,11 @@ host stops it. No potential ramp or second electrode is requested.
 """
 
 from ..decoders.adc import single
+from ..decoders.pulse_clock import MEASURED
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
 from .common import Internal, _finish, _setup
 
-# Indices of the measured phases, zero based. The other phases settle for
-# the full programmed duration. The 50 Hz profile integrates for one third of
-# each measured phase in this branch.
-MEASURED = {"DPA": (1, 2), "DDPA": (1, 2, 4, 5), "TPA": (2,)}
 SLOTS = {"DPA": 69, "DDPA": 70, "TPA": 71}
 WIDTHS = (5, 10)
 HOLD_MS = (50, 100, 200)

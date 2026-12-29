@@ -123,6 +123,12 @@ def prepare(items, o, preview=False):
 
 
 def analyze(items, o, preview):
+    if o.get("mode") in ("pulseCharge", "pulsePairs"):
+        from voltlab.workflow.pulse_review import review
+
+        o.pop("currentRule", None)
+        result, _ = review(items, o)
+        return scale_current(result, o.setdefault("paper", {}))
     if o.get("mode") == "fourier":
         o.pop("currentRule", None)
         return fourier.curves(items, o)

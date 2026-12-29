@@ -82,6 +82,14 @@ def _pages(wb, title, first, headers, arrays):
         part = start // POINTS_PER_SHEET + 1
         sheet = wb.create_sheet(title + (f"-{part}" if part > 1 else ""))
         sheet.freeze_panes = "B3"
+        from openpyxl.utils import get_column_letter
+
+        for i, key in enumerate(headers, 1):
+            text = str(key)
+            width = sum(1 if ord(c) < 128 else 2 for c in text)
+            if i <= len(first):
+                width = max(width, min(46, len(str(first[i - 1])) * 2))
+            sheet.column_dimensions[get_column_letter(i)].width = min(54, max(21, width + 3))
         sheet.append(first)
         sheet.append([literal(key) for key in headers])
         stop = min(n, start + POINTS_PER_SHEET)
@@ -106,6 +114,8 @@ def book(result, items, o):
     labels, rows, notes = result
     wb = Workbook(write_only=True)
     summary = wb.create_sheet("分析记录")
+    summary.column_dimensions["A"].width = 22
+    summary.column_dimensions["B"].width = 95
     from openpyxl.cell import WriteOnlyCell
 
     params = json.dumps(o, ensure_ascii=False)
@@ -176,6 +186,12 @@ def book(result, items, o):
             detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
             detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
             detail.append(list(rows.native_line))
+    if o.get("mode") in ("pulseCharge", "pulsePairs"):
+        from voltlab.workflow.pulse_review import review
+
+        _, table = review(items, o)
+        _pages(wb, *table)
+        wb.active = wb[table[0]]
     if o.get("mode") == "netCharge":
         _background(wb, items, o)
     if hasattr(result, "stages"):

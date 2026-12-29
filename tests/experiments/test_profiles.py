@@ -79,9 +79,10 @@ def test_pulse_time_and_integral():
     a = plan("ddpa", repeat=10, cleanT=0.2, cleanT2=0.3, open1="on")
     assert a["samples"] == 10 and a["duration"] == pytest.approx(11)
     assert len(a["gaps"]) == 10 and len(a["windows"]) == 40
-    np.testing.assert_allclose(a["windows"][0], [2.25, 2.3])
+    np.testing.assert_allclose(a["windows"][0], [2.3 - 0.1 / 3, 2.3])
     t = plan("tpa", t1=0, t2=0, ef=0.2, e3=0.1, incr=10)
-    assert t["samples"] == 11 and t["duration"] == pytest.approx(3.1)
+    assert t["samples"] == 10 and t["duration"] == pytest.approx(3.0)
+    assert t["y"][2] == pytest.approx(0.11)
     assert t["y"][-1] == pytest.approx(0.2)
     p = plan("ipad", repeat=10)
     assert p["duration"] == pytest.approx(10)

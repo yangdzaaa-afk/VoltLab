@@ -9,12 +9,14 @@ const signalInput = (() => {
 
   const phased = ['cp', 'psa']
   const timedMethods = { it: '恒电位试读', be: '电解与电量', ocp: '开路电位', ecn: '噪声与统计' }
+  const pulseMethods = { dpa: '两路与差值', ddpa: '双差分四路', tpa: '第三脉冲', ipad: '积分窗与电量' }
   const scanMethods = {
     cv: '循环与寻峰', lsv: '扫描与寻峰', scv: '阶梯与寻峰', tafel: '去程与回程',
     dpv: '脉冲差值', npv: '末端采样', dnpv: '双脉冲差值', swv: '正向、反向与差值',
     acv: '基频与分量', shacv: '二次谐波与分量',
   }
   const trialKey = () => {
+    if (tech in pulseMethods) return 'pulses'
     if (tech in scanMethods) return 'sweeps'
     if (tech in timedMethods) return 'timed'
     if (phased.includes(tech)) return 'phases'
@@ -24,6 +26,7 @@ const signalInput = (() => {
 
   function sourceMenu() {
     const source = select([['file', '打开 VLRX 文件…']])
+    if (tech in pulseMethods) source.add(new Option(code(tech) + ' · 本次设定　' + pulseMethods[tech], 'pulses'))
     if (tech in scanMethods) source.add(new Option(code(tech) + ' · 本次设定　' + scanMethods[tech], 'sweeps'))
     if (tech in timedMethods) source.add(new Option(code(tech) + ' · 本次设定　' + timedMethods[tech], 'timed'))
     if (staged.includes(tech)) {
@@ -138,6 +141,10 @@ const signalInput = (() => {
       mode.options[0].textContent = input.phaseNote ? '曲线与阶段统计' : input.stageNote ? '曲线与分段响应' : input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
       while (mode.options.length > 4) mode.remove(4)
       if (row.net) mode.add(new Option('原电量与净电量', 'netCharge'))
+      if (row.pulseMode) {
+        mode.add(new Option(row.pulseMode === 'pulsePairs' ? '两组差值' : '采样窗与整周期电量', row.pulseMode))
+        if (previous === 'pulses') mode.value = row.pulseMode
+      }
       if (row.fourier) {
         mode.add(new Option('全部谐波峰值', 'ft/all'))
         if (row.fourier.points >= 16) mode.add(new Option('漂移与谐波联合拟合', 'ft/joint'))
@@ -149,7 +156,7 @@ const signalInput = (() => {
           mode.add(new Option(label, 'ft/' + id))
         mode.value = row.fourier.bands > 1 ? 'ft/all' : 'ft/h1'
       }
-      mode.disabled = auto || (!row.peaks && !timed && !row.fourier)
+      mode.disabled = auto || (!row.peaks && !timed && !row.fourier && !row.pulseMode)
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
       reference.hidden = !input.phaseNote && !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)

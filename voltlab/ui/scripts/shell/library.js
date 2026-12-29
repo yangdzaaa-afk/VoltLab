@@ -131,6 +131,7 @@ function updateSelection() {
     allowed.push('chargeTime')
     if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
+  if (ids.length === 1 && files[ids[0]]?.at(-1)?.pulseMode) allowed.push(files[ids[0]].at(-1).pulseMode)
   if (ids.length === 1 && ['t', 'C'].includes(kind) && techniques[0] === 'BE' &&
       !files[ids[0]]?.at(-1)?.pre) allowed.push('netCharge')
   if (ids.length === 1 && kind === 't' && techniques[0] === 'SSF' && (resistor || files[ids[0]][5] === 'stages')) allowed.push('ssfSweep', 'ssfHold')
@@ -311,6 +312,8 @@ function mode(v, allowed = null) {
     ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     netCharge: '扣背景电量',
+    pulseCharge: '积分窗核对',
+    pulsePairs: '两组差值',
     currentRatio: '电流比',
     fourier: '谐波与频谱',
     autopeak: '自动寻峰',

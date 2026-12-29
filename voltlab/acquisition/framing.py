@@ -78,6 +78,10 @@ def coordinates(spec, axis):
         from .modulated_stream import coordinates as modulated_coordinates
 
         return modulated_coordinates(spec, axis)
+    if spec.method in ("DPA", "DDPA", "TPA") and axis:
+        from .decoders.pulse_clock import coordinates as pulse_coordinates
+
+        return pulse_coordinates(spec, axis)
     if "increment" in axis and (spec.method == "SCV" or isinstance(spec, Pulse)):
         from .decoders.scan_axis import staircase
 

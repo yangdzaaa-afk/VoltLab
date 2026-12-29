@@ -34,6 +34,7 @@ def exercise(host, api, inbox):
     from tools.verify.desktop.fourier import check_fourier
     from tools.verify.desktop.phase_trial import check_phases
     from tools.verify.desktop.projects import check_project
+    from tools.verify.desktop.pulse_trial import check_pulses
     from tools.verify.desktop.scan_trial import check_scans
     from tools.verify.desktop.step_table import check_stages, check_steps
     from tools.verify.desktop.timed_trial import check_timed
@@ -158,7 +159,8 @@ def exercise(host, api, inbox):
     check_phases(evaluate, until, click, loaded)
     check_timed(evaluate, until, click, loaded)
     check_scans(evaluate, until, click, loaded)
-    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_pulses(evaluate, until, click, loaded)
+    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -668,8 +670,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 17:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/17")
+        if not outcome or len(saved) != 21:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/21")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = [sessions.load(p)[0] for p in saved]
@@ -699,6 +701,10 @@ def main():
             ("i-t", [200]),
             ("OCPT", [100]),
             ("ECN", [50, 50]),
+            ("DPA", [20] * 3),
+            ("DDPA", [20] * 4),
+            ("IPAD", [10]),
+            ("TPA", [6]),
         ):
             groups = [
                 items

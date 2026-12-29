@@ -173,6 +173,10 @@ def binary_bundle(filename, raw):
         if key in ("CV", "LSV", "TAFEL") and p[4] > 0:
             name.scan = float(p[4]) * 1000
         out.append((name, d))
+    if len(out) == 4:
+        from voltlab.data.pulse_pairs import pair
+
+        pair(out)
     return pair_noise(out)
 
 

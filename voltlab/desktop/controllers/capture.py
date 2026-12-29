@@ -12,7 +12,7 @@ from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import trials
 from voltlab.reporting.appearance import preferences
-from voltlab.workflow import coulometry, diagnostics, fourier
+from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
@@ -106,6 +106,7 @@ def inspect(api, _cmd, p):
                 label=name.metadata.get("通道", ""),
                 kind=data[0],
                 peaks=can_find_peaks((name, data)),
+                **({"pulseMode": mode} if (mode := pulse_review.available(name, data[0])) else {}),
                 **({"net": True} if "净电量 / C" in (name.source or {}) else {}),
                 **({"fourier": details} if (details := fourier.available((name, data))) else {}),
             )
@@ -217,6 +218,8 @@ def start(api, _cmd, p):
     item = source.items[channel]
     mode = p.get("mode", "raw")
     supported = coulometry.modes(source.method, item[1][0])
+    if pulse_mode := pulse_review.available(item[0], item[1][0]):
+        supported = (*supported, pulse_mode)
     if "净电量 / C" in (item[0].source or {}):
         supported = (*supported, "netCharge")
     details = fourier.available(item)
@@ -333,6 +336,8 @@ def bench(api, cmd, p):
             if internal["method"] == "IMP"
             else ("raw", "fourier")
             if internal["method"] == "FTACV"
+            else ("raw", pulse_review.MODES[internal["method"]])
+            if internal["method"] in pulse_review.MODES
             else ("raw", *coulometry.modes(internal["method"]))
         )
         if mode not in allowed:

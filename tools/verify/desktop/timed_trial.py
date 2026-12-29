@@ -11,6 +11,8 @@ def start_trial(ev, until, click, loaded, tech, fields, key="timed", mode="raw")
     click("#trySignal")
     until(f"$('inputSource')?.value==='{key}' && !$('inputBegin').disabled", tech + " 本次条件")
     assert ev(f"$('inputMode').value==='{mode}'")
+    if mode in ("pulsePairs", "pulseCharge"):
+        assert ev("!$('inputMode').disabled")
     ev("$('inputSpeed').value='0';true")
     click("#inputBegin")
     until(

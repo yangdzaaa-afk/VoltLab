@@ -265,6 +265,8 @@ function display([img, notes, names, last, labels, geometry]) {
   }
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
   if ($('mode').value === 'netCharge') text('plotName', '原电量与净电量')
+  if ($('mode').value === 'pulseCharge') text('plotName', '采样窗积分与整周期折算')
+  if ($('mode').value === 'pulsePairs') text('plotName', '双差分脉冲电流')
   if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
   if ($('mode').value === 'transform') {
     text('plotName', $('transform').selectedOptions[0].textContent)
@@ -366,10 +368,11 @@ function display([img, notes, names, last, labels, geometry]) {
     )
     return
   }
-  if ($('mode').value === 'netCharge' && last.length === 2) {
-    const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || 'C'
+  const pairNames = { netCharge: ['原电量', '净电量'], pulsePairs: ['1−2', '3−4'], pulseCharge: ['积分窗', '整周期'] }[$('mode').value]
+  if (pairNames && last.length === 2) {
+    const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || ''
     $('readout').append(el('span', '末点'), el('b', fmt(last[0][0]) + ' s'))
-    last.forEach((point, i) => $('readout').append(el('span', i ? '净电量' : '原电量'), el('b', fmt(point[1]) + ' ' + unit)))
+    last.forEach((point, i) => $('readout').append(el('span', pairNames[i]), el('b', fmt(point[1]) + ' ' + unit)))
     return
   }
   $('readout').append(el('span', last.length > 1 ? '首条曲线末点' : '末点'))

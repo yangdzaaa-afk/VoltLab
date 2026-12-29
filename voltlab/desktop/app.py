@@ -111,6 +111,14 @@ class Api:
                         phase=name.metadata.get("通道"), sample=name.metadata["试读方案"].get("name")
                     )
                 row += (trial,)
+            if row[4] in ("IPAD", "DDPA"):
+                from voltlab.workflow.pulse_review import available
+
+                if mode := available(name, d[0]):
+                    if isinstance(row[-1], dict):
+                        row[-1]["pulseMode"] = mode
+                    else:
+                        row += ((None,) if len(row) == 5 else ()) + ({"pulseMode": mode},)
             rows.append(row)
         return rows
 

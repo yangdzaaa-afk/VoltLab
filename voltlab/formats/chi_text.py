@@ -75,7 +75,7 @@ def norm(s):
         .replace("−", "-"),
     )
     s = re.sub(
-        r"^(time|t|potential|e|current|i|voltage|charge|q|frequency|freq|zre|zim|-?z\'\'|-?z\")(?:\(|\[)([a-z]+)(?:\)|\])$",
+        r"^(time|t|potential|e|current|i[1-4]?|voltage|charge|q|frequency|freq|zre|zim|-?z\'\'|-?z\")(?:\(|\[)([a-z]+)(?:\)|\])$",
         r"\1/\2",
         s,
     )
@@ -334,8 +334,15 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block, sec
                 raise ValueError("原表有重名列 " + key)
             source[key] = a[j]
     multi = len(currents) + len(others) > 1
-    if len(currents) == 4 and kind == "t":
-        method = method or "DDPA"
+    if kind == "t" and (method == "DDPA" or (method is None and len(currents) == 4)):
+        # A generic four-electrode export is not necessarily a DDPA run.
+        # Treat explicit pulse numbers as identities, never as their file positions.
+        keys = [h[j].partition("/")[0] for j, _ in currents]
+        if len(keys) > 1 and any(k in ("i1", "i2", "i3", "i4") for k in keys):
+            if sorted(keys) != ["i1", "i2", "i3", "i4"]:
+                raise ValueError("四路脉冲表头应分别为 i1、i2、i3、i4，请检查缺号或重复编号")
+            currents = [row for _, row in sorted(zip(keys, currents, strict=True))]
+            method = "DDPA"
     if kind == "t" and currents and any(k == "U" for _, k, _ in others):
         method = method or "ECN"
     if kind == "t" and currents and any(k == "C" for _, k, _ in others):
@@ -354,6 +361,10 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block, sec
         add(title, k, values, extras=extra)
     if not out:
         raise ValueError("未找到可识别的信号列和单位")
+    if len(out) == 4:
+        from voltlab.data.pulse_pairs import pair
+
+        pair(out)
     return pair_noise(out)
 
 

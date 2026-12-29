@@ -267,6 +267,12 @@ class Samples:
             k = spec.kind
         else:
             k = "V" if spec.method == "OCPT" else "t" if spec.method in ("CA", "i-t") else "E"
+        if spec.method == "TPA" and "third" in axis:
+            k = "E"
+        if spec.method in ("DPA", "DDPA", "TPA", "IPAD") and capture.design is not None and capture.note:
+            from .pulse_trial import describe as describe_pulse
+
+            describe_pulse(spec, axis, capture.design, source, info, a)
         labels = self.labels
         if capture.program is not None:
             from .potential_stream import describe as describe_program

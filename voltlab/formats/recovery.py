@@ -219,4 +219,8 @@ def bundle(path, name_type, noise=None):
         if label:
             n.metadata["通道"] = label
         out.append((n, d))
+    if len(out) == 4:
+        from voltlab.data.pulse_pairs import pair
+
+        pair(out)
     return pair_noise(out)

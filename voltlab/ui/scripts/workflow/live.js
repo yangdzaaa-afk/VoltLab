@@ -310,6 +310,8 @@ const modeName = (m) =>
     ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     netCharge: '扣背景电量',
+    pulseCharge: '积分窗核对',
+    pulsePairs: '两组差值',
     currentRatio: '电流比',
     fourier: '谐波与频谱',
     bode: 'Bode 幅值',

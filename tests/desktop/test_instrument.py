@@ -531,6 +531,8 @@ def test_amperometric_switch_mark_and_interruption(bench, monkeypatch, method, e
     plan = dummy.resolve(request)
     spec = plan.channel(dict(zero=0.0, gain=1.0))
     payload = dict(PAYLOAD, internal=request, points=10, interval=plan.interval)
+    if method == "DDPA":
+        payload["plotMode"] = "pulsePairs"
     total = 1 if end == "single" else 4
     raw = [
         b"".join((d * (32750 + 3 * i + q) + 1).to_bytes(5, "little") for q, d in enumerate(spec.divisors))
@@ -589,6 +591,14 @@ def test_amperometric_switch_mark_and_interruption(bench, monkeypatch, method, e
     assert ("模拟传输中断" in reply["capture"]["issue"]) == (end == "disconnect")
     items, options, _ = sessions.load(run.path, mark, True)
     assert options["capture"]["channel"] == channel and len(items) == len(spec.labels)
+    if method == "DDPA":
+        from voltlab.workflow.pulse_review import review
+
+        assert options["mode"] == "pulsePairs"
+        for item in items:
+            _, table = review([item], options)
+            for v, (_, (_, _, expected, _)) in zip(table[-1][1:5], items, strict=True):
+                np.testing.assert_array_equal(v, expected)
     for j, (name, (k, x, y, _)) in enumerate(items):
         assert k == "t" and np.array_equal(x, list(dummy.coordinates(plan, spec))[:total])
         assert np.array_equal(y, [spec.sample(buf, i + 1, 0).values[j] for i, buf in enumerate(raw)])
@@ -743,7 +753,11 @@ def test_ipad_recording(bench, monkeypatch, count):
         )
 
     monkeypatch.setattr(dummy, "acquire", driver)
-    start = call(api, "instrumentStart", dict(PAYLOAD, interval=p.interval, points=p.count, internal=req))
+    start = call(
+        api,
+        "instrumentStart",
+        dict(PAYLOAD, interval=p.interval, points=p.count, internal=req, plotMode="pulseCharge"),
+    )
     req["levels"][0] = 0
     run = api._session
     run.thread.join(3)
@@ -768,6 +782,12 @@ def test_ipad_recording(bench, monkeypatch, count):
     for field, j in [("积分平均电压 / V", 0), ("过载检测最高电压 / V", 1), ("过载检测最低电压 / V", 2)]:
         np.testing.assert_array_equal(name.source[field], [r.components[j] for r in decoded])
     np.testing.assert_array_equal(name.source["整周期折算电量 / C"], [r.charge for r in decoded])
+    from voltlab.workflow.pulse_review import review
+
+    assert opts["mode"] == "pulseCharge"
+    _, table = review(items, opts)
+    np.testing.assert_allclose(table[-1][-2], np.cumsum(0.354 * y))
+    np.testing.assert_array_equal(table[-1][-1], [r.charge for r in decoded])
     for a, b in ((0, 2), (2, 4), (4, 8)):
         np.testing.assert_array_equal(
             name.source[f"原码字节 {a + 1}–{b} / LE"], [int.from_bytes(row[a:b], "little") for row in raw]

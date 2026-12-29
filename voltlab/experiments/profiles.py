@@ -6,6 +6,7 @@ import numpy as np
 
 from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
+from voltlab.acquisition.decoders.pulse_clock import third_count
 from voltlab.acquisition.decoders.scan_axis import intervals as step_count
 from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
@@ -442,9 +443,13 @@ class Profile:
             inc = self.num("incr", 0, 20) / 1000
             if inc:
                 start, end = self.sweep("e3", "ef")
-                n = 1 + self.grid(start, end, inc)
-                self.notes.append("第三脉冲逐次改变，以终止电位决定循环数，含起点")
-            self.notes.append("只在第三脉冲后半程采样")
+                n = third_count(start - self.shift, end - self.shift, inc)
+                self.notes.append("第三脉冲以步进后电位作横轴，从第一步开始记点，重复次数由电位跨度决定")
+                if abs(n * inc - abs(end - start)) > 1e-9:
+                    self.warnings.append(
+                        f"止于 {start + math.copysign(n * inc, end - start):.7g} V vs. RHE，不补越过终点的脉冲"
+                    )
+            self.notes.append("只在第三脉冲采样")
         else:
             for group in range(1 + (k == "ddpa")):
                 suffix = "2" if group else ""
@@ -462,17 +467,18 @@ class Profile:
                 for i in (2 * group + 1, 2 * group + 2):
                     level = self.volts("e" + str(i))
                     phases.append((f"脉冲 {i}", level, self.num("t" + str(i), 0.01, 32), True, False))
-            self.notes.append("清洗时不采样。每对脉冲在后半程采样，分别保留分量和差值")
+            self.notes.append("清洗期间不采样。每对脉冲分别保留分量和差值")
+        self.notes.append(
+            "按 21.02 的 50 Hz 配置，累积计数相当于脉宽的三分之一。图示与试读取末三分之一，实际采样位置未测"
+        )
         period = sum(dt for _, _, dt, _, _ in phases)
         for name, u, dt, sample, opened in phases:
-            self.phase(
-                name, dt, "开路" if opened else f"{u:g} V" + (" · 后半程采样" if sample else ""), n
-            )
+            self.phase(name, dt, "开路" if opened else f"{u:g} V" + (" · 末段采样" if sample else ""), n)
         for j in range(self.count(n, 2 * len(phases))):
             for name, u, dt, sample, opened in phases:
                 if k == "tpa" and inc and sample:
-                    u = start + math.copysign(min(j * inc, abs(end - start)), end - start)
-                t = self.level(t, dt, u, dt / 2 if sample else 0, opened)
+                    u = start + math.copysign(min((j + 1) * inc, abs(end - start)), end - start)
+                t = self.level(t, dt, u, dt / 3 if sample else 0, opened)
         self.duration = self.quiet + n * period
         self.samples = n
         self.note = f"{n} 周期 · 每周期 {period:.5g} s"

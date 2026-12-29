@@ -100,6 +100,8 @@ async function instrumentDialog() {
   const plot = identify(select([
     ['raw', 'Nyquist · 复平面'], ['bode', 'Bode · 幅值'], ['phase', 'Bode · 相位'], ['negative', 'Bode · 负相位'],
   ]), 'Plot')
+  const ddpaPlot = identify(select([['raw', '单路电流'], ['pulsePairs', '两组差值']]), 'PairPlot')
+  const ipadPlot = identify(select([['raw', '积分平均电流'], ['pulseCharge', '采样窗与整周期电量']]), 'IpadPlot')
   const timePlot = identify(select([
     ['raw', '电流'], ['chargeTime', '累积电量'], ['currentRatio', '电流比'],
   ]), 'TimePlot')
@@ -177,7 +179,7 @@ async function instrumentDialog() {
       }
     }
     if (method === 'SSF') return ssf.plan()
-    if (method === 'IPAD') return ipad.plan()
+    if (method === 'IPAD') return { ...ipad.plan(), plotMode: ipadPlot.value }
     if (method === 'STEP') {
       const { problem, ...data } = program.plan()
       return { ...data, plotMode: timePlot.value, ...(problem ? { problem } : {}) }
@@ -208,6 +210,7 @@ async function instrumentDialog() {
         points: +cycles.value,
         interval: parts * +phase.value / 1000,
         channel: method === 'TPA' ? 0 : +channel.value,
+        plotMode: method === 'DDPA' ? ddpaPlot.value : 'raw',
       }
     }
     if (isPulse()) {
@@ -398,6 +401,8 @@ async function instrumentDialog() {
       if (it) rows.push(field('测试电位', level))
       rows.push(field('采样间隔', dt), field('时长 / s', duration))
     }
+    if (method === 'DDPA') rows.push(field('实时图', ddpaPlot))
+    if (method === 'IPAD') rows.push(field('实时图', ipadPlot))
     if (['i-t', 'CA', 'STEP'].includes(method)) {
       timePlot.options[2].disabled = timePlot.options[2].hidden = method !== 'i-t'
       if (method !== 'i-t' && timePlot.value === 'currentRatio') timePlot.value = 'raw'
