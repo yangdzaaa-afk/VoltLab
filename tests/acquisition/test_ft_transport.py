@@ -15,6 +15,7 @@ from voltlab.acquisition.link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, firm
 
 from .test_calibration import full_record
 from .test_dummy import Peer
+from .test_ft_boundary import boundary, sweep
 from .test_ft_resistor import settings, words
 from .test_offsets import FW, word
 from .test_remote_stream import PORT, receive
@@ -36,7 +37,12 @@ class Wire(Peer):
         self.blob = b"".join((32768 + (i % 255) - 127).to_bytes(2, "little") for i in range(n))
         if fail == "over":
             self.blob = self.blob[:-2] + b"\x00\x00"
-        super().__init__(p, self.blob)
+        extra = b""
+        if fail in ("turn", "bad_turn"):
+            raw = sweep(p.native.points)
+            self.blob = b"".join(w.to_bytes(2, "little") for w in raw[:-1])
+            extra = (raw[-1] if fail == "turn" else 0).to_bytes(2, "little") + boundary.MARKER
+        super().__init__(p, self.blob + extra)
         prefix = [
             (ECHO + chi660.RATIO_QUERY, (1 << 31).to_bytes(4, "little")),
             (ECHO + ADC_PREFIX_QUERY, d[:4]),
@@ -107,7 +113,7 @@ def capture(monkeypatch, n=ft.TOTAL, fail=None):
         control.consume({"hello": b"B", "ready": b"A", "load": b"L"}.get(kind, b"H"))
 
     result = bench_stream.serve(PORT, p.interval, p.count, control, emit, internal=p.settings())
-    assert result == int(bool(fail)), rows[-1].get("error")
+    assert result == int(bool(fail and fail != "turn")), rows[-1].get("error")
     assert (
         not port.steps and not port.tables and rows[-1]["closed"] and rows[-1]["exit_sequence"] == "sent"
     )
@@ -189,3 +195,29 @@ def test_cli_only_accepts_canonical_streams(monkeypatch):
     stream.assert_not_called()
     assert main(start + ["--stream", *flags]) == 0
     stream.assert_called_once_with("COM8", 1 / 640, 8192, internal=settings())
+
+
+def test_both_ends_recognise_the_same_turn_without_changing_any_adc_row(monkeypatch):
+    p, rows, port = capture(monkeypatch, fail="turn")
+    trace, data, *_ = take(p, rows)
+    assert b"".join(raw for raw, _ in data) == port.blob
+    assert trace["series"]["state"] == "complete"
+    stop = trace["stop"]
+    assert stop["ft_turn"]["repeat_at"] == 4097 and stop["excess_bytes"] == 2
+    assert stop["trailing_bytes"] == 13 and stop["marker_bytes"] == 11
+    wrong = deepcopy(rows)
+    wrong[-1]["stop"]["ft_turn"]["repeated"] += 1
+    with pytest.raises(ValueError, match="两端"):
+        take(p, wrong)
+    missing = deepcopy(rows)
+    del missing[-1]["stop"]["ft_turn"]
+    with pytest.raises(ValueError, match="两端"):
+        take(p, missing)
+
+
+def test_extra_overloaded_word_is_not_a_turn(monkeypatch):
+    p, rows, port = capture(monkeypatch, fail="bad_turn")
+    assert rows[-1]["state"] == "review" and "FTACV 末端原码" in rows[-1]["error"]
+    assert "ft_turn" not in rows[-1]["stop"]
+    assert rows[-1]["stop"]["excess_bytes"] == 2
+    assert port.stops == 2 and rows[-1]["closed"] and rows[-1]["exit_sequence"] == "sent"

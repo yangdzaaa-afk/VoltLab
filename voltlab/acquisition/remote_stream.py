@@ -149,6 +149,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     load_check = dummy.resistor.supported(timing)
     ft = isinstance(timing, dummy.ft_resistor.Program)
+    ft_codes = [] if ft else None
     packets = points // dummy.ft_resistor.BATCH if ft else points
     inbox = Queue(maxsize=packets + 6)
     line_limit = (
@@ -247,7 +248,9 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
             elif kind == "block" and ft and stage == "recording" and spec:
                 data, times = _block(m, index, last, points)
                 for j, t in enumerate(times):
-                    received(data[2 * j : 2 * j + 2], t)
+                    raw = data[2 * j : 2 * j + 2]
+                    ft_codes.append(int.from_bytes(raw, "little"))
+                    received(raw, t)
                     index, last = index + 1, t
             elif kind == "point" and not ft and stage == "recording" and spec:
                 raw, t = m.get("raw"), m.get("elapsed")
@@ -303,6 +306,10 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                             )
                     if ft:
                         dummy.ft_resistor.check_wave(timing, trace.get("wave"))
+                        if trace["series"]["state"] == "complete":
+                            dummy.ft_boundary.recheck(
+                                timing, spec, trace["firmware"]["version"], trace.get("stop"), ft_codes
+                            )
                     if timing.method in dummy.alternating.WAVE_COUNTS:
                         wave = trace["wave"]
                         key = dummy.alternating.identifier(timing)

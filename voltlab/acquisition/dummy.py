@@ -13,6 +13,7 @@ from .checks import (
     alternating,
     amperometric,
     frequency,
+    ft_boundary,
     ft_resistor,
     integrated,
     multistep,
@@ -310,9 +311,12 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
         return
 
     decode = Decoder(spec)
+    turn = [] if isinstance(plan, ft_resistor.Program) and plan.segments == 2 else None
 
     def checked_sample(raw, elapsed):
         p = decode(raw, series["received"])
+        if turn is not None:
+            turn.append(int.from_bytes(raw, "little"))
         received(raw, elapsed)
         if p.overflow or abs(p.current) >= CURRENT_LIMIT:
             series["received"] += 1
@@ -393,7 +397,17 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
                 raise
     if completed and link.trace.get("stop", {}).get("excess_bytes"):
         series["state"] = "review"
-        raise IOError("内置电阻读数后有额外字节，请核对")
+        if turn is None:
+            raise IOError("内置电阻读数后有额外字节，请核对")
+        # This never changes an ADC row, the raw trailer or its byte count.
+        # Perform diagnostics only after the ordinary exit sequence succeeded.
+        stop = link.trace["stop"]
+        try:
+            stop["ft_turn"] = ft_boundary.inspect(
+                plan, spec, link.trace["firmware"]["version"], stop, turn
+            )
+        except ValueError as exc:
+            raise IOError(f"内置电阻读数后有额外字节，{exc}") from exc
     series["state"] = "complete" if completed else "cancelled"
 
 
