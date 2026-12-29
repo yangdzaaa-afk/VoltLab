@@ -150,3 +150,13 @@ def check_start(link, coeff, mv, preflight):
             f"启动前电位核对未通过。实测 {1000 * result['potential_V']:.2f} mV，"
             f"设定 {mv:g} mV，允许偏差 ±100 mV。未发出采集请求。"
         )
+
+
+def input_setup(code, base):
+    """Apply a decade sensitivity on profile 0 without changing filter settings."""
+    setup = list(base)
+    setup[2] = (_packet(0, min(code, 9)), 18)
+    setup[3] = (_packet(8, int(code >= 12), int(code >= 11), int(code >= 10)), 5)
+    setup[5] = (_packet(43, int(code >= 9)), 0)
+    setup[6] = (_packet(145, int(code <= 2)), 0)
+    return setup

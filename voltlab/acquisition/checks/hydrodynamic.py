@@ -13,7 +13,7 @@ from ..decoders.pulse_adc import Pulse
 from ..ocpt import _clock
 from ..ocpt_run import _packet
 from . import dac
-from .common import _finish, _setup
+from .common import _finish, _setup, input_setup
 
 
 def _check(v, low, high):
@@ -31,16 +31,6 @@ def rotation(rpm, modulation):
     for j in range(1, 201):
         root = single(center + amplitude * math.sin(j / 200 * cycle))
         yield single(root * root)
-
-
-def input_setup(code, base):
-    """Apply a decade sensitivity on profile 0 without changing filter settings."""
-    setup = list(base)
-    setup[2] = (_packet(0, min(code, 9)), 18)
-    setup[3] = (_packet(8, int(code >= 12), int(code >= 11), int(code >= 10)), 5)
-    setup[5] = (_packet(43, int(code >= 9)), 0)
-    setup[6] = (_packet(145, int(code <= 2)), 0)
-    return setup
 
 
 @dataclass(frozen=True)
