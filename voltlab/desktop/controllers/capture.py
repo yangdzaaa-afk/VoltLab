@@ -25,6 +25,7 @@ MUTATIONS = {
     "instrumentStart",
     "instrumentSpot",
     "instrumentOffsets",
+    "instrumentCalibration",
     "probe",
     "examples",
     "open",
@@ -265,6 +266,10 @@ def bench(api, cmd, p):
     ports = [remote.port] if remote else candidates()
     if p.get("confirmed") is not True or p.get("port") not in ports:
         raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
+    if cmd == "instrumentCalibration":
+        if set(p) - {"target", "port", "confirmed"}:
+            raise ValueError("读取标定不接受写入、波形或采集参数")
+        return diagnostics.calibration_report(p["port"], confirmed=p["confirmed"], remote=remote)
     if cmd == "instrumentOffsets":
         if set(p) - {"target", "port", "confirmed"}:
             raise ValueError("零偏检查不接受实验波形或采集参数")
@@ -323,5 +328,6 @@ COMMANDS = {
     "instrumentInfo": bench_info,
     "instrumentSpot": bench,
     "instrumentOffsets": bench,
+    "instrumentCalibration": bench,
     "instrumentStart": bench,
 }

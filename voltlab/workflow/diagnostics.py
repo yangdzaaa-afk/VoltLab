@@ -5,7 +5,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from voltlab import __version__
-from voltlab.acquisition.checks import offsets
+from voltlab.acquisition.checks import converters, offsets
 
 from . import sessions
 
@@ -36,7 +36,28 @@ def zero_report(port, *, confirmed, remote=None):
         closed=True,
         offsets=data,
     )
-    path = sessions.home() / "诊断" / f"{start:%Y%m%d-%H%M%S}-{uuid4().hex[:10]}.offsets.json"
+    return _save(info, start, "offsets")
+
+
+def calibration_report(port, *, confirmed, remote=None):
+    if confirmed is not True:
+        raise ValueError("请确认端口及工作站状态")
+    start = datetime.now().astimezone()
+    driver = remote.inspect_calibration if remote else converters.inspect
+    result = driver(port, confirmed=confirmed)
+    info = dict(
+        version=__version__,
+        time=start.isoformat(timespec="milliseconds"),
+        port=port,
+        location="实验电脑 USB" if remote else "本机 USB",
+        test="标定记录只读核对",
+        **result,
+    )
+    return _save(info, start, "calibration")
+
+
+def _save(info, start, kind):
+    path = sessions.home() / "诊断" / f"{start:%Y%m%d-%H%M%S}-{uuid4().hex[:10]}.{kind}.json"
     try:
         path.parent.mkdir(exist_ok=True, parents=True)
         with path.open("x", encoding="utf-8") as fp:

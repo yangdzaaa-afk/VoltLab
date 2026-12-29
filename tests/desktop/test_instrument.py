@@ -827,3 +827,61 @@ def test_ssf_recording(bench, monkeypatch, count):
         with pytest.raises(ValueError, match="还没有"):
             prepare(items, dict(opts, mode="ssfHold"))
     assert call(api, "restore", start["record"])[2] == state
+
+
+@pytest.mark.parametrize("bad", [None, "closed", "firmware", "save"])
+def test_calibration_inspection_does_not_create_sample(bench, monkeypatch, tmp_path, bad):
+    import json
+    from struct import pack
+
+    from voltlab.acquisition.calibration import converter_fields
+    from voltlab.acquisition.checks import converters
+
+    api, _ = bench
+    calls = []
+
+    def fake(p, *, trace):
+        assert p["port"] == "COM8" and p["confirmed"] is True and p["baud"] == 115200
+        phase = "firmware" if p.get("firmware") else "adc"
+        calls.append(phase)
+        trace.update(closed=bad != "closed", frames=[dict(tx=s, rx=s) for s in ("55", "AA")])
+        if phase == "firmware":
+            trace["firmware"] = dict(
+                version="22.02", revision="2022-10-11", received=25 if bad == "firmware" else 26
+            )
+        else:
+            assert p["adc"] is True
+            trace["frames"] *= 2
+            center = 32768 * 50000
+            raw = pack(
+                "<18I",
+                *(
+                    [center] * 4
+                    + [round(center * r) for r in (1.9, 1.96, 1.9, 1.96)]
+                    + [32768, 48768]
+                    + [center] * 8
+                ),
+            )
+            trace["adc"] = converter_fields(raw[:4], raw)
+
+    monkeypatch.setattr(converters, "probe", fake)
+    args = dict(port="COM8", confirmed=True)
+    for extra in (dict(calibration=1), dict(internal={}), dict(port="COM2"), dict(confirmed=1)):
+        assert not api.call("instrumentCalibration", dict(args, **extra))["ok"]
+    assert not calls
+    if bad == "save":
+        (tmp_path / "诊断").write_text("file")
+    reply = api.call("instrumentCalibration", args)
+    assert not api._capture.pending and not api._items and not list(tmp_path.glob("*.vlt"))
+    if bad in ("closed", "firmware"):
+        assert not reply["ok"] and calls == ["firmware"]
+        return
+    assert calls == ["firmware", "adc"] and reply["ok"]
+    data = reply["value"]
+    assert data["comparison"]["relative_pct"] == pytest.approx(2.4)
+    if bad == "save":
+        assert data["path"] == ""
+    else:
+        (file,) = (tmp_path / "诊断").glob("*.calibration.json")
+        assert data.pop("path") == str(file)
+        assert json.loads(file.read_text(encoding="utf8")) == data

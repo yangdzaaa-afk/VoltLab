@@ -18,7 +18,7 @@ from uuid import uuid4
 from voltlab import __version__
 
 from . import dummy, remote_stream
-from .checks import offsets
+from .checks import converters, offsets
 from .ocpt_run import plan
 from .spot import reading
 
@@ -203,6 +203,22 @@ class Station:
                 raise IOError(
                     failed + "未确认清理实验电脑临时文件，请检查 %TEMP%\\" + remote.split("/")[-1]
                 ) from exc
+
+    def inspect_calibration(self, port, *, confirmed):
+        """Bound the two reads to one verified helper, closing USB after each."""
+        with self._worker(port, confirmed) as command:
+
+            def read(phase):
+                flag = {"firmware": "--firmware", "adc": "--adc"}[phase]
+                result = _run(command + [flag])
+                if result.returncode:
+                    raise IOError("实验电脑读取标定失败，请检查端口和仪器状态")
+                try:
+                    return json.loads(result.stdout)
+                except (ValueError, TypeError, RecursionError):
+                    raise ValueError("实验电脑的标定记录不完整") from None
+
+            return converters.inspect(port, confirmed=confirmed, read=read)
 
     def check_offsets(self, port, *, confirmed, trace):
         """Recompute each calibrated voltage and limit decision locally."""

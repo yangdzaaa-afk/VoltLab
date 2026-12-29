@@ -13,6 +13,7 @@ async function instrumentDialog() {
   const types = {
     OCPT: '开路电位',
     ZERO: '硬件自检 · 零偏',
+    CAL: '查看标定记录 · 只读',
     'i-t': '计时电流',
     CA: '计时电流 · 阶跃',
     CC: '计时电量',
@@ -53,8 +54,9 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const methods = ['OCPT', 'ZERO', ...resistorChecks]
-  const choose = identify(select(methods.map((m) => [m, m === 'ZERO' ? types[m] : m + '　' + types[m]])), 'Method')
+  const diagnostics = ['CAL', 'ZERO']
+  const methods = ['OCPT', ...diagnostics, ...resistorChecks]
+  const choose = identify(select(methods.map((m) => [m, diagnostics.includes(m) ? types[m] : m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
   const duration = identify(el('input', ''), 'Duration')
@@ -134,6 +136,7 @@ async function instrumentDialog() {
     ? 'RHE 总偏移 ' + $('offset').value + ' V'
     : [$('kind').selectedOptions[0]?.textContent, 'pH ' + $('ph').value, $('temp').value + ' °C'].join(' · ')
   let busy = false
+  let inspection = null
   const isStep = () => Object.hasOwn(info.internal.steps, choose.value)
   const isScan = () => info.internal.sweeps.includes(choose.value)
   const isPulse = () => Object.hasOwn(info.internal.pulses, choose.value)
@@ -208,12 +211,14 @@ async function instrumentDialog() {
     return { points, interval: +dt.value, internal, plotMode: internal ? timePlot.value : 'raw' }
   }
   function validate() {
-    if (choose.value === 'ZERO') {
-      summary.textContent = '0 mV　·　6 档电流通道和 1 个电位通道'
+    if (diagnostics.includes(choose.value)) {
+      const cal = choose.value === 'CAL'
+      summary.textContent = cal ? '4 档输入　·　4 档交流输出　·　高速计时电量' : '0 mV　·　6 档电流通道和 1 个电位通道'
       summary.classList.remove('invalid')
-      description.textContent = '检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。'
+      if (cal) explainCalibration(description, inspection)
+      else description.textContent = '检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。'
       one.hidden = one.disabled = true
-      start.textContent = busy ? '正在检查…' : '开始零偏检查'
+      start.textContent = busy ? '正在检查…' : cal ? '读取标定' : '开始零偏检查'
       start.disabled = busy || !isolated.checked || !port.value
       choose.disabled = detect.disabled = busy
       target.disabled = busy || !info.remote
@@ -293,6 +298,7 @@ async function instrumentDialog() {
     isolated.disabled = busy || !port.value
   }
   function reset() {
+    inspection = null
     report.replaceChildren()
     isolated.checked = false
     feedback.textContent = ''
@@ -301,7 +307,7 @@ async function instrumentDialog() {
   function layout() {
     const method = choose.value
     const rows = [field('检查方法', choose)]
-    if (method === 'ZERO') {
+    if (diagnostics.includes(method)) {
       settings.replaceChildren(...rows)
       reset()
       return
@@ -395,11 +401,17 @@ async function instrumentDialog() {
     validate()
     try {
       const common = { target: target.value, port: port.value, confirmed: isolated.checked }
-      if (choose.value === 'ZERO') {
+      if (diagnostics.includes(choose.value)) {
         report.replaceChildren()
-        feedback.textContent = '正在核对固件、读取标定和测量零偏…'
-        const r = await api('instrumentOffsets', common)
-        showOffsets(report, r)
+        inspection = null
+        if (choose.value === 'CAL') {
+          feedback.textContent = '正在核对固件和读取标定…'
+          inspection = await api('instrumentCalibration', common)
+          showCalibration(report, inspection)
+        } else {
+          feedback.textContent = '正在核对固件、读取标定和测量零偏…'
+          showOffsets(report, await api('instrumentOffsets', common))
+        }
         feedback.textContent = ''
         return
       }
@@ -449,7 +461,6 @@ async function instrumentDialog() {
 
 function showOffsets(box, result) {
   const { readings, passed } = result.offsets
-  const top = el('div', '')
   const bad = readings.filter((row) => !row.passed).length
   const title = el('strong', passed ? '7 项零偏均在限内' : bad + ' 项超限，请现场检查')
   if (bad) title.className = 'outOfRange'
@@ -470,6 +481,11 @@ function showOffsets(box, result) {
     line.title = '累积原码 ' + row.raw + '，未四舍五入的零偏 ' + value.toPrecision(9) + ' mV'
     data.push([fields[0], value.toPrecision(10), fields[2]].join('\t'))
   }
+  finishInspection(box, result, title, table, data)
+}
+
+function finishInspection(box, result, title, table, data) {
+  const top = el('div', '')
   const copy = btn('复制表格', async () => {
     await navigator.clipboard.writeText(data.join('\r\n'))
     copy.textContent = '已复制'
@@ -483,4 +499,55 @@ function showOffsets(box, result) {
     where.append(el('summary', '查看文件路径'), el('p', result.path))
     box.append(where)
   }
+}
+
+
+function explainCalibration(description, result) {
+  description.replaceChildren()
+  if (!result) {
+    description.textContent = '核对工作站内保存的系数。不会施加电位或写入仪器。检查结果单独保存在诊断目录。'
+    return
+  }
+  const { comparison: c } = result
+  if (c.status === 'polarity') {
+    description.append(el('strong', '高速 CC 的两种算法有差异'), el('br', ''),
+      '标定时按绝对值计算为 ' + c.creation.toFixed(6) + '，重新加载时原厂改用 1。用标定值作除数，电量绝对值' +
+      (c.relative_pct > 0 ? '增大 ' : c.relative_pct < 0 ? '减小 ' : '变化 ') +
+      Math.abs(c.relative_pct).toFixed(2) + '%。这是算法差异，实际精度需另测。', el('br', ''),
+      '普通积分档不受影响。未自动修正实验数据。')
+  } else if (c.status === 'outside') {
+    description.textContent = '高速 CC 标定值异常，未套用默认值。请先用已知信号复核。普通积分档不使用这项系数。'
+  } else {
+    description.textContent = '原厂高速 CC 的标定和重载系数一致。本页仅核对存储数值，测量精度需用已知信号另行验证。'
+  }
+}
+
+function showCalibration(box, result) {
+  const { rows, dac, charge } = result.converters
+  const c = result.comparison
+  const issues = dac.filter((r) => !r.valid).length + Number(c.status !== 'consistent')
+  const title = el('strong', issues ? issues + ' 项需要复核' : '9 项系数均在限内')
+  if (issues) title.className = 'outOfRange'
+  const table = el('table', '')
+  const header = table.createTHead().insertRow()
+  const columns = ['通道与档位', '零点 / mV', '系数', '核对']
+  const data = [columns.join('\t')]
+  for (const name of columns) header.append(el('th', name))
+  const body = table.createTBody()
+  function row(name, zero, factor, status) {
+    const line = body.insertRow()
+    if (status) line.className = 'outOfRange'
+    line.title = name + '　系数 ' + factor.toPrecision(10)
+    for (const v of [name, zero == null ? '—' : zero.toFixed(3), factor.toFixed(6), status || '限内']) {
+      line.insertCell().textContent = v
+    }
+    data.push([name, zero ?? '', factor, status || '限内'].join('\t'))
+  }
+  for (const r of rows) row('输入 ' + r.channel + ' · ' + r.span + ' V', r.zero * 1000, r.gain)
+  for (const r of dac) row('交流 ' + (r.span * 1000).toFixed(2).replace(/\.00$/, '') + ' mV', null, r.factor, r.valid ? '' : '异常')
+  row('高速 CC', null, charge.factor, { polarity: '异号', outside: '异常' }[c.status])
+  data.push(['高速 CC 标定计算', '', c.creation, '标定时'].join('\t'))
+  data.push(['高速 CC 重新加载', '', c.loaded, '原厂采用'].join('\t'))
+  if (c.relative_pct != null) data.push(['直接相除的电量差 / %', '', c.relative_pct, '非仪器误差'].join('\t'))
+  finishInspection(box, result, title, table, data)
 }

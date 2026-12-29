@@ -331,3 +331,78 @@ def test_verify_remote_offset_data(config, monkeypatch, change):
         assert "offsets" not in trace
     assert proc.call_args_list[3].args[0][-1] == "--offsets"
     assert "Remove-Item -LiteralPath" in proc.call_args_list[4].args[0][-1]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "firmware",
+        "echo",
+        "checksum",
+        "baud",
+        "valid",
+        "closed",
+        "port",
+        "factor",
+        "json",
+        "missing",
+        "timeout",
+    ],
+)
+def test_two_read_inspection_validates_fields_and_releases_helper(config, monkeypatch, bad):
+    from struct import pack
+
+    from voltlab.acquisition.calibration import converter_fields
+
+    profile = station.Station(**config)
+    common = dict(version=__version__, port=profile.port, baud=115200, closed=True, ok=True)
+    echo = [dict(tx=s, rx=s) for s in ("55", "AA")]
+    first = dict(common, frames=echo, firmware=dict(version="22.02", revision="2022-10-11", received=26))
+    center = 32768 * 50000
+    raw = pack(
+        "<18I",
+        *(
+            [center] * 4
+            + [round(center * r) for r in (1.9, 1.96, 1.9, 1.96)]
+            + [32768, 48768]
+            + [center] * 8
+        ),
+    )
+    record = converter_fields(raw[:4], raw)
+    second = dict(common, frames=echo * 2, adc=record)
+    if bad == "firmware":
+        first["firmware"]["version"] = "22.03"
+    if bad == "echo":
+        first["frames"][1]["rx"] = "55"
+    if bad == "checksum":
+        second["version"] = "previous"
+    if bad == "baud":
+        second["baud"] = 19200
+    if bad == "valid":
+        record["dac"][0]["valid"] = True
+    if bad == "closed":
+        second["closed"] = False
+    if bad == "port":
+        second["port"] = "COM6"
+    if bad == "factor":
+        record["charge"]["factor"] *= -1
+    if bad == "missing":
+        record["words"].pop()
+    results = [ok(), ok(), ok(), subprocess.CompletedProcess([], 0, json.dumps(first).encode())]
+    if bad not in ("firmware", "echo"):
+        payload = json.dumps(second).encode() if bad != "json" else b"?"
+        results.append(subprocess.CompletedProcess([], int(bad == "timeout"), payload))
+    proc = Mock(side_effect=[*results, ok()])
+    monkeypatch.setattr(station.subprocess, "run", proc)
+    if bad:
+        with pytest.raises((ValueError, IOError)):
+            profile.inspect_calibration("COM8", confirmed=True)
+    else:
+        info = profile.inspect_calibration("COM8", confirmed=True)
+        assert info["comparison"]["status"] == "polarity" and info["converters"] == record
+        assert info["closed"] and info["firmware"] == "22.02"
+    assert proc.call_args_list[3].args[0][-1] == "--firmware"
+    if bad not in ("firmware", "echo"):
+        assert proc.call_args_list[4].args[0][-1] == "--adc"
+    assert "Remove-Item -LiteralPath" in proc.call_args_list[-1].args[0][-1]

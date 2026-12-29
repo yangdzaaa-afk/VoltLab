@@ -277,6 +277,17 @@ def check_instrument(evaluate, until, click, loaded):
     evaluate("method('ocp'); true")
     click("#benchStart")
     until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
+    evaluate("$('benchMethod').value='CAL'; $('benchMethod').onchange(); true")
+    until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "标定只读入口")
+    click("#benchIsolated")
+    click("#benchBegin")
+    until(
+        "$('benchZeroReport').querySelectorAll('tbody tr').length===9 && $('benchBegin').disabled"
+        " && $('benchDetail').textContent.includes('2.40%')"
+        " && $('benchZeroReport').textContent.includes('异号')"
+        " && $('benchZeroReport').textContent.includes('诊断已保存')",
+        "核对高速 CC 在标定和重载时的算法差异",
+    )
     evaluate("$('benchMethod').value='ZERO'; $('benchMethod').onchange(); true")
     until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "零偏检查独立入口")
     click("#benchIsolated")
@@ -507,6 +518,25 @@ def main():
     from voltlab.desktop.windows import Windows
     from voltlab.workflow import sessions
 
+    def dummy_converters(params, *, trace):
+        import struct
+
+        from voltlab.acquisition.calibration import converter_fields
+
+        assert params["port"] == "COM8" and params["confirmed"] is True
+        trace.update(closed=True, frames=[dict(tx=s, rx=s) for s in ("55", "AA")])
+        if params.get("firmware"):
+            trace["firmware"] = dict(version="22.02", revision="2022-10-11", received=26)
+            return
+        assert params.get("adc")
+        center = 32768 * 50000
+        words = [center] * 4 + [round(center * r) for r in (1.9, 1.96, 1.9, 1.96)] + [32768, 48768]
+        for delta in (1.3, 1.984, 9.92, 1.984):
+            words.extend([center, round(center * (1 + delta / 10))])
+        raw = struct.pack("<18I", *words)
+        trace["frames"] *= 2
+        trace["adc"] = converter_fields(raw[:4], raw)
+
     def dummy_offsets(port, *, confirmed, trace):
         assert port == "COM8" and confirmed is True
         trace.update(
@@ -536,6 +566,7 @@ def main():
             capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}
         ),
         patch.object(capture.diagnostics.offsets, "check", side_effect=dummy_offsets),
+        patch.object(capture.diagnostics.converters, "probe", side_effect=dummy_converters),
         patch.object(ocpt_run, "acquire", side_effect=simulated_usb),
         patch.object(dummy, "acquire", side_effect=simulated_resistor),
         patch.object(planning, "candidates", return_value=["COM8"]),
