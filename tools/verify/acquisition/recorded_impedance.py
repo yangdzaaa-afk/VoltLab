@@ -16,12 +16,18 @@ def calibration(md, channel):
 
 
 def check(host, sweep, items, md, state):
+    assert md["端口关闭"] is True and md["退出序列"] == "已发送"
+    return compare_windows(host, sweep, items, md, state)
+
+
+def compare_windows(host, sweep, items, md, state):
+    """Check received windows only. This makes no statement about instrument exit."""
     plan = dummy.resolve(md["检查设置"])
     name, (kind, x, y, f) = items[0]
     n = len(x)
     assert state in ("complete", "stopped") and (state == "stopped" or n == plan.count)
     assert md["方法"] == name.technique == plan.method
-    assert md["内置电阻"] is True and md["端口关闭"] is True and md["退出序列"] == "已发送"
+    assert md["内置电阻"] is True
     assert md["有效点数"] == n == len(name.frames)
     raw = md["启动检查"]["raw"].to_bytes(4, "little")
     args = dict(frames=name.frames, check=raw, ratio=md["设备参考系数"])
