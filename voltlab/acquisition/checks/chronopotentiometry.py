@@ -1,0 +1,302 @@
+"""Potential and hold-current records in CHI 660E CP. No device transport.
+
+The storage arrays each have their own clock. Keep every incoming record in
+wire order as well, including the partial average that is missing from the
+native plot at the end of some long runs.
+"""
+
+from dataclasses import dataclass
+
+from ..decoders.adc import single
+from ..decoders.potential_adc import Potential
+from ..ocpt import Timing, _clock
+from ..ocpt_run import _packet
+from . import current_ramp as cr
+from . import galvanostatic as g
+
+
+@dataclass(frozen=True)
+class TaggedPoint:
+    index: int
+    elapsed: float
+    tag: int
+    time: float
+    value: float
+    raw: int
+    extra: bytes = b""
+
+    @property
+    def channel(self):
+        return "E" if self.tag < 2 else "I"
+
+
+@dataclass(frozen=True)
+class Stored:
+    points: tuple[tuple[float, float], ...]
+    factor: int
+    pending: int
+
+
+@dataclass(frozen=True)
+class Record:
+    points: tuple[TaggedPoint, ...]
+    voltage: Stored
+    current: Stored
+    complete: bool
+
+
+def stored(points, channel, capacity):
+    """21.02 doubles the interval as soon as the last slot is filled."""
+    if type(capacity) is not int or capacity < 2 or capacity % 2:
+        raise ValueError("存储容量必须为正偶数")
+    data = []
+    k = 1
+    pending = 0
+    acc = 0.0
+    for pt in points:
+        if pt.channel != channel:
+            continue
+        acc = single(acc + pt.value)
+        pending += 1
+        if pending < k:
+            continue
+        data.append((pt.time, single(acc / k)))
+        acc = 0.0
+        pending = 0
+        if len(data) == capacity:
+            data = [
+                (data[i][0], single((data[i - 1][1] + data[i][1]) / 2)) for i in range(1, len(data), 2)
+            ]
+            k *= 2
+    return Stored(tuple(data), k, pending)
+
+
+def split_tagged(raw, voltage, current=None, *, capacity=4000):
+    if not isinstance(raw, bytes) or type(capacity) is not int or capacity < 4 or capacity % 4:
+        raise ValueError("需要字节串与可分成四份的存储容量")
+    out = []
+    counts = [0, 0]
+    size = voltage.size
+    complete = False
+    for start in range(0, len(raw), size):
+        tag = raw[start]
+        if tag == 0x63:
+            if start + 1 != len(raw):
+                raise ValueError("终止字节后还有数据")
+            complete = True
+            break
+        if tag > 3 or (tag >= 2 and current is None):
+            raise ValueError("状态字节与当前计划不符")
+        spec = voltage if tag < 2 else current
+        data = raw[start : start + size]
+        if len(data) != size:
+            raise ValueError("读数不完整")
+        idx = int(tag >= 2)
+        counts[idx] += 1
+        raw_value = int.from_bytes(data[-max(2, spec.mode) :], "little")
+        if raw_value > 65535 * spec.divider:
+            raise ValueError("读数超过累积上限")
+        value = spec.sample(data, counts[idx], 0.0).values[0]
+        i = len(out) + 1
+        out.append(
+            TaggedPoint(
+                i,
+                single(i * spec.interval),
+                tag,
+                single(counts[idx] * spec.interval),
+                value,
+                raw_value,
+                data[1:2] if spec.mode == 1 else b"",
+            )
+        )
+    cap = capacity // 2 if current else capacity
+    return Record(tuple(out), stored(out, "E", cap), stored(out, "I", cap), complete)
+
+
+def _schedule(times, segments, first, sample_us):
+    if type(sample_us) is not int or not 100 <= sample_us <= 500000000:
+        raise ValueError("记录间隔须为 100 µs 至 500 s 的整微秒数")
+    if type(segments) is not int or not 1 <= segments <= 65535 or first not in ("c", "a"):
+        raise ValueError("需指定初始极性，段数不能超过 16 位字段")
+    if any(not g._finite(v) or not (0 if i >= 2 else 0.005) <= v <= 1e5 for i, v in enumerate(times)):
+        raise ValueError("请核对恒流段时长和保持时长")
+    dt = single(sample_us / 1e6)
+    while True:
+        counts = tuple(max(int(i < 2), int(single(v) / dt + single(0.001))) for i, v in enumerate(times))
+        if max(counts) <= 65535:
+            break
+        dt *= 2
+    if dt > 500:
+        raise ValueError("自动调整后的记录间隔超过 500 s")
+    n = [segments // 2] * 2
+    n[int(first == "a")] += segments % 2
+    volt = sum(x * y for x, y in zip(counts[:2], n, strict=True))
+    amp = sum(x * y for x, y in zip(counts[2:], n, strict=True))
+    if max(volt, amp) > 0x7FFFFFFF:
+        raise ValueError("预计点数溢出有符号计数器")
+    if dt < single(single(0.00199999) / 6):
+        us = round(dt * 1e6)
+        mode = 1
+        high = 5 + int(us >= 130) + int(us >= 258)
+        low = 1 << high
+    else:
+        mode, low = cr.sample_mode(dt)
+        high = 0
+    return Timing(dt, volt + amp, mode, *_clock(dt), low, high), counts, volt, amp
+
+
+def _drives(cathodic, anodic, shared):
+    if any(not g._finite(x) or abs(x) > 400 for x in (cathodic, anodic)):
+        raise ValueError("电流超出规划范围")
+    a, b = single(cathodic / 1000), single(anodic / 1000)
+    ra, va = g.range_setting(a)
+    rb, vb = g.range_setting(b)
+    initial = rb
+    if shared:
+        if abs(a) >= abs(b):
+            vb = single(single(10.0 ** (ra - rb)) * vb)
+            rb = ra
+        else:
+            va = single(single(10.0 ** (rb - ra)) * va)
+            ra = rb
+    return (ra, rb), (g.dac(va), g.dac(vb)), initial, max(abs(a), abs(b))
+
+
+@dataclass(frozen=True)
+class Chronopotentiometry:
+    cathodic: float
+    anodic: float
+    times: tuple
+    segments: int
+    first: str
+    sample_us: int
+    timed: bool
+    shared: bool
+    positive: str
+    low: float
+    high: float
+    timing: Timing
+    counts: tuple
+    voltage_count: int
+    current_count: int
+    span: float
+    amp: int
+    codes: tuple
+    outputs: tuple
+    initial: int
+    setup: tuple
+    finish: tuple
+    method = "CP"
+
+    def channel(self, coeff, current=False):
+        if coeff.get("channel") != 1 or coeff.get("span") != self.span:
+            raise ValueError("标定与电位量程不符")
+        if current and not self.current_count:
+            raise ValueError("当前设置没有电位保持段")
+        t = self.timing
+        return Potential(
+            "CP",
+            t.mode,
+            min(5000000, t.count),
+            self.span,
+            coeff["zero"],
+            coeff["gain"],
+            t.interval,
+            channel="I" if current else "E",
+            divider=t.low if t.mode > 2 else 1,
+            amplification=self.amp,
+            positive=self.positive if current else None,
+            codes=self.codes[::-1] if current else (),
+        )
+
+    def request(self, coeff):
+        spec = self.channel(coeff)
+        t = self.timing
+        w = [0] * 37
+        w[:2] = [32768, 32768]
+        if self.current_count:
+            gain = coeff.get("hold_gain")
+            if not g._finite(gain) or not 0 < gain <= 2:
+                raise ValueError("请提供独立的保持电位标定")
+            for i, limit in enumerate((self.high, self.low)):
+                word = int(limit * 32767 / 10 / single(gain) + 32768 + single(0.1))
+                if not 0 <= word <= 65535:
+                    raise ValueError("保持电位命令溢出")
+                w[i] = word
+        w[5:8] = [*self.outputs, self.initial]
+        w[9:12] = [t.reload, t.prescale, t.factor or 0]
+        w[13:23] = [*self.counts[2:], 1, 0, *self.counts[:2], t.mode, int(self.timed), t.low, t.high]
+        w[24:26] = [self.segments, int(self.first == "a")]
+        w[29:31] = self.codes
+        w[32:36] = cr.thresholds(spec, self.low, self.high)
+        return _packet(28, *w)
+
+    def decode(self, raw, coeff, *, capacity=4000):
+        return split_tagged(
+            raw,
+            self.channel(coeff),
+            self.channel(coeff, True) if self.current_count else None,
+            capacity=capacity,
+        )
+
+
+def cp(
+    cathodic,
+    anodic,
+    cathodic_time,
+    anodic_time,
+    segments,
+    sample_us,
+    *,
+    first="c",
+    low=-1.0,
+    high=1.0,
+    low_hold=0.0,
+    high_hold=0.0,
+    timed=True,
+    shared=True,
+    positive="anodic",
+):
+    """Signed mA as in the planner. The native second field has the opposite sign."""
+    if type(timed) is not bool or type(shared) is not bool or positive not in ("anodic", "cathodic"):
+        raise ValueError("请核对切换优先级、量程与显示方向")
+    times = (cathodic_time, anodic_time, low_hold, high_hold)
+    t, counts, vcount, icount = _schedule(times, segments, first, sample_us)
+    codes, outputs, initial, peak = _drives(cathodic, anodic, shared or t.mode <= 2)
+    span, amp = cr.input_range(low, high)
+    if icount:
+        span, amp = 10.0, 1
+    base = g.prepare_us(sample_us, peak)
+    setup = (
+        *base,
+        (_packet(48), 0),
+        *base[9:11],
+        (_packet(8, 0, int(amp == 100), int(amp >= 10)), 5),
+        (_packet(9, int(span == 10), 1), 5),
+        base[0],
+        (_packet(40, initial), 0),
+    )
+    return Chronopotentiometry(
+        cathodic,
+        anodic,
+        times,
+        segments,
+        first,
+        sample_us,
+        timed,
+        shared,
+        positive,
+        single(low),
+        single(high),
+        t,
+        counts,
+        vcount,
+        icount,
+        span,
+        amp,
+        codes,
+        outputs,
+        initial,
+        setup,
+        g.finish(),
+    )

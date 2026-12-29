@@ -43,8 +43,8 @@ def _finite(value):
 def prepare_us(sample_us, peak):
     # Profile 0, thresholds measured in integer microseconds. At zero
     # bandwidth slot 6 skips code 4, whereas slot 126 still uses it.
-    pole = 1 + sum(sample_us >= n for n in (300, 3000, 29994, 299932, 2999311, 29993103))
-    filt = 3 if pole == 4 else pole
+    pole = 1 + sum(sample_us >= n for n in (300, 3000, 29994, 299932, 2999311, 29993103, 299931016))
+    filt = 3 if pole == 4 else min(pole, 7)
     base = _setup(filt, 32768, 0, second_filter=pole)
     return (
         *base[:2],
