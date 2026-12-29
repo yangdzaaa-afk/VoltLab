@@ -49,7 +49,8 @@ async function instrumentDialog() {
   }
   const head = el('div', '')
   head.className = 'benchHead'
-  const detect = btn('重新检测', instrumentDialog)
+  const detect = identify(btn('重新检测', redetect), 'Detect')
+  detect.title = '只更新连接状态，保留本次填写的程序'
   head.append(el('strong', 'CHI660E'), el('span', '固件 22.02　·　115200 baud　·　50 Hz'), detect)
   const target = identify(select(info.remote
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
@@ -119,6 +120,7 @@ async function instrumentDialog() {
   const summary = identify(el('output', ''), 'Plan')
   const description = identify(el('p', ''), 'Detail')
   const issueRow = identify(el('p', ''), 'Issue')
+  issueRow.setAttribute('role', 'status')
   const confirm = el('label', '')
   const isolated = identify(el('input', ''), 'Isolated')
   isolated.type = 'checkbox'
@@ -388,6 +390,34 @@ async function instrumentDialog() {
       settings.replaceChildren(form, program.panel)
     } else settings.replaceChildren(...rows)
     reset()
+  }
+  async function redetect() {
+    if (busy) return
+    busy = true
+    const current = target.value
+    const previous = port.value
+    port.replaceChildren(new Option('检测中…', ''))
+    issueRow.textContent = current === 'remote' ? '正在连接实验电脑并检查 USB 端口…' : '正在读取可用端口…'
+    reset()
+    try {
+      const fresh = await api('instrumentInfo')
+      if (!pane.isConnected || !$('box').open) return
+      info.ports = fresh.ports
+      // Never silently change the destination, even if its profile vanished.
+      info.remote = fresh.remote || (info.remote ? { available: false, issue: '实验电脑配置不可用，请核对专用入口。' } : null)
+      if (info.remote && target.options.length === 1) target.add(new Option('实验电脑 USB', 'remote'), 0)
+      target.value = current
+      target.onchange()
+      if (previous && Array.from(port.options).some(o => o.value === previous)) port.value = previous
+    } catch (e) {
+      info.ports = []
+      if (info.remote) info.remote = { available: false, issue: '检测失败，请重新检测。' }
+      port.replaceChildren(new Option('未连接', ''))
+      issueRow.textContent = e.message || '检测失败，请重新检测。'
+    } finally {
+      busy = false
+      reset()
+    }
   }
   target.onchange = () => {
     const remote = target.value === 'remote'

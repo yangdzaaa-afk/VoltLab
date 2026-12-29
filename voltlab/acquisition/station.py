@@ -55,6 +55,28 @@ def configured():
         raise ValueError("实验电脑配置不完整，请检查专用启动入口和采集程序的版本") from None
 
 
+def _ssh_issue(result):
+    """Classify the transport failure without exposing stderr, host, user or key paths."""
+    if result.returncode == 255:
+        err = (result.stderr or b"").lower()
+        for marker, why in (
+            (b"host key verification failed", "实验电脑身份核验失败。请先核实目标电脑和主机密钥"),
+            (b"remote host identification has changed", "实验电脑身份已变化。请先核实目标电脑和主机密钥"),
+            (b"permission denied", "实验电脑拒绝了 SSH 身份验证，请核对专用入口和登录授权"),
+            (
+                b"connection timed out",
+                "实验电脑 SSH 连接超时。请检查实验电脑是否在线、校园网连接和 SSH 服务",
+            ),
+            (b"connection refused", "实验电脑拒绝连接。请检查 SSH 服务和端口设置"),
+            (b"bind ", "本机无法使用已配置的网络地址，请核对当前有线网卡"),
+            (b"network is unreachable", "当前网络无法访问实验电脑，请检查校园网连接"),
+            (b"no route to host", "当前网络无法访问实验电脑，请检查校园网连接"),
+        ):
+            if marker in err:
+                return why
+    return "实验电脑连接或校验未通过，请检查网络、SSH 服务及采集程序"
+
+
 def _run(command, *, data=b"", cwd=None, timeout=20):
     try:
         return subprocess.run(
@@ -67,7 +89,7 @@ def _run(command, *, data=b"", cwd=None, timeout=20):
             creationflags=HIDDEN,
         )
     except subprocess.TimeoutExpired:
-        raise TimeoutError("实验电脑连接超时，请检查网络和 SSH 窗口") from None
+        raise TimeoutError("等待实验电脑响应超时，请检查网络和 SSH 服务") from None
     except OSError:
         raise IOError("无法启动 Windows OpenSSH 客户端") from None
 
@@ -142,7 +164,9 @@ class Station:
                 raise IOError("实验电脑正在运行辰华软件，请先结束该程序")
             if result == b"PORT":
                 raise IOError("实验电脑未找到可用的 CP210x 端口，请检查 USB 连接")
-            raise IOError("实验电脑连接或校验未通过，请检查网络、SSH 窗口及采集程序")
+            if result == b"CAPTURE":
+                raise IOError("实验电脑已有 VoltLab 采集进程，请等它退出后重新检测")
+            raise IOError(_ssh_issue(r))
 
     @property
     def _temp(self):
@@ -151,6 +175,7 @@ class Station:
     def _probe(self):
         return (
             "if(Get-Process -Name 'chi660*' -ErrorAction SilentlyContinue){'BUSY';exit 1}; "
+            "if(Get-Process -Name 'VoltLab-*' -ErrorAction SilentlyContinue){'CAPTURE';exit 1}; "
             "$d=@(Get-CimInstance Win32_PnPEntity -Filter 'PNPClass=''Ports'' AND Present=TRUE' | "
             f"Where-Object {{$_.Name -like '*({self.port})*'}});"
             "if($d.Count -ne 1 -or $d[0].Name -notmatch 'CP210' -or "

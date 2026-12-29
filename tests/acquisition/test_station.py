@@ -491,3 +491,36 @@ def test_station_recomputes_sensitivity_and_checks_cleanup(config, monkeypatch, 
         assert "sensitivity" not in trace
     assert proc.call_args_list[3].args[0][-1] == "--sensitivity"
     assert "Remove-Item -LiteralPath" in proc.call_args_list[4].args[0][-1]
+
+
+@pytest.mark.parametrize(
+    "stdout,stderr,reason",
+    [
+        (b"", b"ssh: connect to host 192.0.2.4 port 22: Connection timed out", "连接超时"),
+        (b"", b"Connection refused", "拒绝连接"),
+        (b"", b"bind 192.0.2.3: Can't assign requested address", "有线网卡"),
+        (b"", b"Permission denied (publickey)", "身份验证"),
+        (b"", b"Host key verification failed.", "身份核验失败"),
+        (b"", b"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", "身份已变化"),
+        (b"", b"No route to host", "校园网"),
+        (b"", b"network is unreachable", "校园网"),
+        (b"", b"untrusted server text", "连接或校验未通过"),
+        (b"CAPTURE", b"", "已有 VoltLab 采集进程"),
+        (b"BUSY", b"", "辰华软件"),
+        (b"PORT", b"", "CP210x"),
+    ],
+)
+def test_probe_reports_only_an_actionable_reason(config, monkeypatch, stdout, stderr, reason):
+    remote = station.Station(**config)
+    child = Mock(
+        return_value=subprocess.CompletedProcess(
+            [], 1 if stdout else 255, stdout, stderr + b" secret user@192.0.2.4"
+        )
+    )
+    monkeypatch.setattr(station.subprocess, "run", child)
+    with pytest.raises(OSError, match=reason) as error:
+        remote.check()
+    assert "192.0." not in str(error.value) and "secret" not in str(error.value)
+    child.assert_called_once()
+    body = child.call_args.args[0][-1]
+    assert "VoltLab-*" in body and "SerialPort" not in body and "Remove-Item" not in body

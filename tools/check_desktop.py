@@ -374,6 +374,15 @@ def check_resistor(evaluate, until, click, loaded):
     evaluate("$('benchStepMs0').value='1000';$('benchStepMs0').oninput();true")
     click("#benchStepAdd")
     until("$('benchStepMs3')?.value==='500' && $('benchPlan').textContent.includes('140 点')", "添加阶跃")
+    click("#benchIsolated")
+    click("#benchDetect")
+    until(
+        "!$('benchDetect').disabled && $('benchPort').value==='COM8'"
+        " && $('benchMethod').value==='STEP' && $('benchStepMs3')?.value==='500'"
+        " && $('benchPlan').textContent.includes('140 点') && !$('benchIsolated').checked"
+        " && $('benchBegin').disabled && $('benchSteps').querySelector('svg')",
+        "重新检测保留手工程序及预览，清除原端口确认",
+    )
     click("#benchSteps .programRow:last-child button:last-child")
     until("!$('benchStepMs3') && $('benchPlan').textContent.includes('120 点')", "删除阶跃")
     evaluate("$('benchMethod').value='IPAD'; $('benchMethod').onchange(); true")
