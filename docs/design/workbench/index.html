@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>VoltLab · 实验工作台样稿</title>
+  <link rel="stylesheet" href="workbench.css">
+</head>
+<body>
+  <div class="sample-ribbon"><span>交互样稿 · 合成数据</span><span>不连接仪器，也不读取实验文件</span></div>
+  <header class="topbar">
+    <a class="brand" href="../../../README.md" aria-label="VoltLab"><span class="brand-mark">V</span><span>voltlab <small>实验工作台</small></span></a>
+    <div class="project-context"><span class="eyebrow">项目 / 样品</span><strong>镍基催化剂筛选 <span>›</span> Ni–Fe / NF-07</strong></div>
+    <div class="condition-strip"><span id="referenceStatus" class="condition"><i></i><b>RHE</b><small>已确认</small></span><span class="condition"><b>pH 13.0</b><small>实验记录</small></span><span class="condition"><b>25 °C</b><small>实验记录</small></span><span class="condition"><b>0.196 cm²</b><small>几何面积</small></span><button class="quiet-button" id="editConditions">核对条件</button></div>
+    <button class="primary-button" id="saveWork">保存工作</button>
+  </header>
+  <nav class="workspace-nav" aria-label="工作区">
+    <span>工作区</span><span class="nav-link active">实验与分析</span><button id="historyNav" class="nav-link">实验历史</button><button id="plansNav" class="nav-link">方案库</button>
+    <span class="nav-spacer"></span><span class="connection"><i></i>离线样稿</span>
+  </nav>
+  <main>
+    <section class="work-title">
+      <div><div class="eyebrow">正在查看 · Ni–Fe / NF-07</div><h1 id="recordTitle">线性扫描 · 重复 2</h1><p id="recordSub">2026-12-28 14:32 · 通道 WE1 · 共 241 点 <span class="mini-tag">示例记录</span></p></div>
+      <div class="title-actions"><button class="quiet-button" id="replayButton">回放 i–t 测量</button><button class="quiet-button" id="compareButton">对照记录</button><button class="quiet-button" id="rawButton">查看原始标度</button><button class="quiet-button" id="versionButton">已命名版本 <b id="versionCount">0</b></button></div>
+    </section>
+    <div class="layout">
+      <aside class="record-panel">
+        <div class="panel-heading"><h2>样品记录</h2><button class="icon-button" id="importButton" title="导入记录" aria-label="导入记录">＋</button></div>
+        <div class="search-wrap"><span>⌕</span><input id="recordSearch" type="search" placeholder="搜索样品、方法或时间" aria-label="搜索记录"></div>
+        <div class="group-label">NI–FE / NF-07 <span>3 条</span></div>
+        <div class="record-list" id="recordList">
+          <button class="record-row selected" data-record="lsv"><span class="method-icon">E</span><span class="record-copy"><strong>线性扫描 · 重复 2</strong><small>WE1 · 241 点 · 已分析</small></span><span class="state-dot done"></span></button>
+          <button class="record-row" data-record="eis"><span class="method-icon impedance">Z</span><span class="record-copy"><strong>阻抗 · OCP</strong><small>WE1 · 48 频点 · 待核对</small></span><span class="state-dot review"></span></button>
+          <button class="record-row" data-record="it"><span class="method-icon time">t</span><span class="record-copy"><strong>恒电位 · 30 min</strong><small>WE1 · 121 点 · 已分析</small></span><span class="state-dot done"></span></button>
+        </div>
+        <div class="group-label secondary-group">项目</div>
+        <button class="file-row" id="sampleInfo"><span>▱</span>样品信息与电解液</button><button class="file-row" id="latestPlan"><span>▱</span>本记录的分析版本</button>
+        <div class="sidebar-bottom"><span class="legend-dot done"></span> 已分析 <span class="legend-dot review"></span> 待核对 <button id="showAll">查看全部记录 →</button></div>
+      </aside>
+      <section class="plot-panel">
+        <div class="plot-toolbar"><div class="segmented"><button class="selected" data-view="clean">曲线</button><button data-view="table">数据表</button></div><span id="plotBadge" class="plot-badge">LSV · WE1</span><span id="replayProgress" role="status" hidden></span></div>
+        <div class="chart-wrap" id="chartWrap"><img id="chart" src="figures/NF-07-LSV.png" alt="合成 LSV 数据图，电位对 RHE，几何面积电流密度"><svg id="analysisLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g id="replayChart" hidden><rect id="paper" fill="white" stroke="#111" stroke-width="3"/><path id="replayTrace" fill="none" stroke="#111" stroke-width="6" stroke-linejoin="round"/></g>
+            <g id="marks" stroke="#197455" fill="none" stroke-width="4">
+              <rect id="interval" fill="#309977" fill-opacity="0.10" stroke="none"/>
+              <path id="guide" stroke-dasharray="14 9"/>
+              <path id="highlight" stroke-width="8"/>
+              <circle id="locator" fill="white" r="13" stroke-width="6"/>
+            </g>
+          </svg></div>
+        <div class="table-view" id="tableView" hidden><table><thead><tr></tr></thead><tbody id="tableBody"></tbody></table><div class="table-note">合成数据 · 源行顺序</div></div>
+        <div class="chart-footer"><span>来源 <b id="sourceFile">合成 LSV 示例</b></span><span>范围 <b id="rangeText">0.00 – 1.20 V vs. RHE</b></span><span class="chart-footer-spacer"></span><button id="plotSettings" aria-pressed="true">隐藏分析标记</button></div>
+        <div id="reading" class="reading"></div><div class="provenance-note"><span>ⓘ</span><span id="plotNote">横轴已按已确认的参比、pH 和温度换算到 RHE。原始电位仍可单独查看；演示记录不代表实测结果。</span></div>
+      </section>
+      <aside class="analysis-panel">
+        <div class="analysis-tabs"><button class="active" data-pane="analyzePane">分析</button><button data-pane="resultPane">结果 <span class="tab-count">1</span></button><button data-pane="historyPane">版本</button></div>
+        <div id="analyzePane" class="analysis-content">
+          <div class="step-caption"><span>分析工具</span><span id="methodLabel">LSV · 常用</span></div>
+          <div class="tool-list" id="toolList">
+          </div>
+          <button class="all-tools" id="allTools">⌄　查看本方法全部工具</button>
+          <div class="control-block" id="controlBlock"><label for="targetValue" id="targetLabel">目标电流密度</label><div class="input-with-unit"><input id="targetValue" required type="number" min="0.1" max="8" step="0.1" value="1.0"><span id="targetUnit">mA cm⁻²</span></div><small id="rangeHelp">数值位于图上已显示的范围内，可定位对应点。</small></div>
+          <div class="analysis-rule"></div>
+          <div class="step-caption"><span>查看与比较</span><span class="tiny-info">ⓘ</span></div>
+          <div class="range-card"><span class="range-icon">▧</span><div><strong>选择曲线区段</strong><small id="rangeSummary">全范围 · 241 点</small></div><button id="rangeSelect">选择</button></div>
+          <button class="quiet-button full-button" id="reviewResult">核对结果 →</button>
+        </div>
+        <div id="resultPane" class="analysis-content" hidden>
+          <div class="result-heading"><span class="result-check" id="resultIcon">✓</span><div><strong id="resultTitle">分析已更新</strong><small>示例结果 · 可编辑后重新计算</small></div></div>
+          <div class="result-main"><small id="resultMetric">1.00 mA cm⁻² 时的电位</small><strong id="resultValue">0.90 <em>V vs. RHE</em></strong><span id="resultDetails">在合成曲线上插值定位 · 全范围</span></div>
+          <button class="quiet-button full-button" id="backToCurve">定位到参与计算的数据 ↗</button>
+          <div class="analysis-rule"></div><div class="step-caption"><span>结果依据</span><span class="tiny-info">分析详情</span></div>
+          <ul class="audit-list"><li><span>记录与通道</span><b id="auditRecord">线性扫描 · WE1</b></li><li><span>显示参比</span><b id="auditReference">RHE · pH 13.0 · 25 °C</b></li><li><span>分析区段</span><b id="auditRange">全范围 · 241 点</b></li><li><span>结果状态</span><b class="state-ok" id="resultState">演示值 · 合成数据</b></li></ul>
+          <div class="notice-card"><b>结果解读</b><p id="resultNote">这是从曲线中直接定位到的示例读数。没有执行峰拟合、背景扣除或 iR 校正。</p></div>
+        </div>
+        <div id="historyPane" class="analysis-content" hidden><div class="step-caption"><span>本条记录的分析版本</span><span id="versionCountAlt">1 份</span></div><div id="versionRows" class="version-list"><button class="version-row active"><span class="version-indicator"></span><span><b>起始分析</b><small>指定电流取电位 · 全范围</small></span><time>现在</time></button></div><button class="save-version lower-save" id="saveVersionAlt">＋　保存为新版本</button><div class="notice-card"><b>可以分开尝试</b><p>保存新版本会保留当前条件、分析方法和参数，不覆盖已有结果。</p></div></div>
+        <div class="analysis-bottom"><button class="save-version" id="saveVersion">保存为分析版本</button><button class="export-button" id="exportButton">保存与导出　<span>⌄</span></button></div>
+      </aside>
+    </div>
+    <footer class="footer"><span>VoltLab 工作台设计 · 离线展示</span><span>快捷键　<kbd>Ctrl</kbd> <kbd>S</kbd> 保存工作　·　<kbd>Esc</kbd> 关闭面板</span><a href="../工作流与界面方案.md">阅读完整设计说明 ↗</a></footer>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="modal" aria-labelledby="modalTitle"><form method="dialog"><div class="dialog-head"><div><div class="eyebrow">当前记录的条件</div><h2 id="modalTitle">核对样品与参比</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div><p class="modal-intro">这是固定条件的样例，可确认换算，也可暂留原始标度。正式版支持选参比、填写偏移和修改条件。</p><div class="form-grid"><label>参比电极<input value="Ag/AgCl (3 M KCl)" readonly></label><label>pH<input value="13.0" readonly></label><label>温度 (°C)<input value="25" readonly></label><label>电极面积 (cm²)<input value="0.196" readonly></label></div><div class="reference-preview">示例电位换算 E(RHE) = E(Ag/AgCl) + 0.97908 V。仅适用于本页合成数据的设定。</div><div class="dialog-actions"><button class="quiet-button" value="raw">暂留原始值</button><button class="primary-button" value="apply">确认条件</button></div></form></dialog>
+  <dialog id="exportMenu" aria-labelledby="exportTitle"><form method="dialog"><div class="dialog-head"><div><div class="eyebrow">当前记录与图表</div><h2 id="exportTitle">保存与导出</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div><div class="export-options"><button value="project"><span>▣</span><span><b>保存工作</b><small>记录、条件、分析草稿和当前视图</small></span></button><button value="version"><span>◷</span><span><b>保存分析版本</b><small>单独保留这次方法、区段和结果</small></span></button><button value="figure"><span>⌑</span><span><b>导出绘图工程与预览图片</b><small>OPJU 和同名 PNG，带回个人电脑继续编辑</small></span></button></div></form></dialog>
+  <dialog id="figureDialog" aria-labelledby="figureTitle"><form method="dialog"><div class="dialog-head"><div><div class="eyebrow">完整曲线样例</div><h2 id="figureTitle">绘图工程与预览图片</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div><p class="modal-intro">实验电脑直接查看 PNG，个人电脑用 Origin 打开 OPJU 继续编辑。这个样稿提供已生成的全曲线文件对，当前分析标记、区段和参数不会写进样稿文件。</p><div class="export-spec"><b id="opjuName"></b><span id="opjuStatus" class="export-status"></span><b id="previewName"></b><span>同一张图的 PNG，可直接查看</span></div><div class="dialog-actions"><a class="quiet-button" id="opjuDownload" download>下载 OPJU 样例</a><a class="primary-button" id="pngDownload" download>下载 PNG 预览</a></div></form></dialog>
+  <dialog id="rangeDialog" aria-labelledby="rangeTitle"><form method="dialog"><div class="dialog-head"><div><div class="eyebrow">分析输入</div><h2 id="rangeTitle">选择曲线区段</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div><p class="modal-intro">变更分析范围只会影响结果，图上仍保留完整数据方便核对。</p><div class="form-grid"><label>分析范围<select id="rangeOptions"></select></label></div><div class="dialog-actions"><button class="primary-button" value="apply">应用区段</button></div></form></dialog>
+  <dialog id="versionDialog" aria-labelledby="versionTitle"><form method="dialog"><div class="dialog-head"><div><div class="eyebrow">保留本次结果</div><h2 id="versionTitle">保存分析版本</h2></div><button class="icon-button" value="cancel" formnovalidate aria-label="关闭">×</button></div><p class="modal-intro">保存当前条件、分析方法、范围和参数。已有版本保持原样。</p><div class="form-grid"><label>版本名称<input id="versionName" required maxlength="48" placeholder="例如：稳定区间 600–1,800 s"></label></div><div class="dialog-actions"><button class="primary-button" value="apply">保存新版本</button></div></form></dialog>
+  <dialog id="infoDialog" aria-labelledby="infoTitle"><form method="dialog"><div class="dialog-head"><h2 id="infoTitle"></h2><button class="icon-button" aria-label="关闭">×</button></div><p id="infoText" class="modal-intro"></p><div class="dialog-actions"><button class="primary-button">返回</button></div></form></dialog>
+  <script src="example-data.js"></script>
+  <script src="workbench.js"></script>
+</body>
+</html>

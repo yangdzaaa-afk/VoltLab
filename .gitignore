@@ -47,3 +47,4 @@ __pycache__/
 .coverage
 htmlcov/
 !docs/assets/*.png
+!docs/design/workbench/figures/*.png
