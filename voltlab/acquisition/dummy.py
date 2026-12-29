@@ -9,7 +9,16 @@ silent first token. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import alternating, amperometric, frequency, integrated, multistep, pulses, spectral
+from .checks import (
+    alternating,
+    amperometric,
+    frequency,
+    integrated,
+    multistep,
+    pulses,
+    spectral,
+    sweep_step,
+)
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup, check_start
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -48,6 +57,19 @@ class Decoder:
         self.cc = spec.converter() if isinstance(spec, Charge) else None
 
     def __call__(self, raw, index):
+        if isinstance(self.spec, sweep_step.Input):
+            pkt, levels, limit = self.spec.sample(raw, index, self.charge)
+            self.charge = pkt.charge or 0.0
+            strongest = max(levels, key=abs)
+            return Reading(
+                pkt.values[0],
+                pkt.volts[0],
+                pkt.overflow or abs(strongest) > limit,
+                pkt.charge,
+                single(strongest * pkt.sensitivity),
+                pkt.values,
+                levels,
+            )
         if isinstance(self.spec, Pulse):
             pkt = self.spec.sample(raw, index + 1, self.charge)
             if pkt.charge is not None:
@@ -229,6 +251,8 @@ def coordinates(plan, spec):
         yield from amperometric.coordinates(plan)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
+    elif plan.method == "SSF":
+        yield from (p.elapsed_ms / 1000 for p in plan.positions)
     elif plan.method in (*STEPS, "STEP", "IPAD"):
         for i in range(plan.count):
             yield single((i + 1) * spec.interval)
@@ -315,7 +339,7 @@ def execute(link, plan, coeff, ready, received, cancel):
                     # Wait for the final conversion to settle before the echo.
                     ocpt_run._stop(
                         link,
-                        abort=plan.method not in ("SCV", *STEPS, "STEP", "DPV", "NPV", "SWV")
+                        abort=plan.method not in ("SCV", *STEPS, "STEP", "SSF", "DPV", "NPV", "SWV")
                         or not completed,
                     )
                 for packet, delay in plan.finish:
@@ -335,7 +359,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") == "IPAD":
+    if settings.get("method") == "SSF":
+        p = sweep_step.resolve(settings)
+    elif settings.get("method") == "IPAD":
         p = integrated.resolve(settings)
     elif settings.get("method") == "STEP":
         p = multistep.resolve(settings)

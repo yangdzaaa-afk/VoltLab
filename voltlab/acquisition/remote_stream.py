@@ -24,7 +24,9 @@ def _spec(message, timing):
         codec = Charge if isinstance(timing, dummy.Internal) and timing.method == "CC" else Channel
         if isinstance(timing, dummy.Internal) and timing.pulse:
             codec = Pulse
-        if isinstance(timing, dummy.frequency.Sweep):
+        if isinstance(timing, dummy.sweep_step.Program):
+            codec = dummy.sweep_step.Input
+        elif isinstance(timing, dummy.frequency.Sweep):
             codec = dummy.frequency.Input
         elif isinstance(timing, dummy.spectral.Check):
             codec = dummy.spectral.Input
@@ -200,7 +202,12 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                         send(b"A")
             elif kind == "point" and stage == "recording" and spec:
                 raw, t = m.get("raw"), m.get("elapsed")
-                size = spec.size
+                frame = (
+                    spec.at(index)[0]
+                    if index < points and isinstance(spec, dummy.sweep_step.Input)
+                    else spec
+                )
+                size = frame.size
                 if index < points and isinstance(spec, dummy.spectral.WindowInput):
                     size = spec.frame_size(index + 1)
                 if (
@@ -217,7 +224,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 if isinstance(spec, dummy.spectral.WindowInput):
                     spec.validate(data, index + 1)
                 else:
-                    validate_counts(data, spec)
+                    validate_counts(data, frame)
                 received(data, t)
                 index, last = index + 1, t
             elif kind == "done" and stage != "hello":

@@ -7,7 +7,7 @@ Do not substitute an assumed voltage range, averaging count or calibration.
 
 import struct
 from dataclasses import dataclass
-from math import isfinite
+from math import frexp, isfinite, ldexp
 
 # Number of bytes fetched per physical conversion. Mode 14 is a range
 # indicator and one 16-bit reading. Method numbers are a separate namespace.
@@ -119,6 +119,38 @@ def range_base(code, special=False):
 def range_value(code, special=False):
     value = range_base(code, special)
     return single(value / 10) if special else value
+
+
+def offset_voltage(count, divisor, span, zero):
+    """Use the 64-bit x87 significand until subtracting the offset.
+
+    For a count close to the ADC midpoint, rounding the quotient to binary64
+    first can change the final single-precision result by one ULP. Counts,
+    divisors and offsets here are already the values stored by the host.
+    """
+    a, b = count.as_integer_ratio()
+    c, d = divisor.as_integer_ratio()
+    bits = 64 - frexp(count / divisor)[1]
+    denominator = b * c
+    rounded, remainder = divmod((a * d) << bits, denominator)
+    if 2 * remainder > denominator or (2 * remainder == denominator and rounded % 2):
+        rounded += 1
+    num, den = span.as_integer_ratio()
+    centered = (rounded - (32768 << bits)) * num
+    shift = den << (bits + 15)
+    z, q = zero.as_integer_ratio()
+    # A binary64 detour can round an almost-tie to an exact tie.
+    # Reduce the exact power-of-two fraction to binary32 directly.
+    value = centered * q - z * shift
+    scale = (shift * q).bit_length() - 1
+    drop = max(0, abs(value).bit_length() - 24, scale - 149)
+    if drop:
+        significand, tail = divmod(value, 1 << drop)
+        half = 1 << (drop - 1)
+        if tail > half or (tail == half and significand % 2):
+            significand += 1
+        return ldexp(significand, drop - scale)
+    return ldexp(value, -scale)
 
 
 def word(raw):

@@ -302,6 +302,10 @@ class Station:
                     selection.extend(
                         ["--step-mv", str(trial.step_mv), "--direction", "up" if trial.up else "down"]
                     )
+            elif isinstance(trial, dummy.sweep_step.Program):
+                selection.extend(["--ssf", str(trial.sample_ms), str(trial.increment)])
+                for pair in trial.pairs:
+                    selection.extend(map(str, pair))
             elif isinstance(trial, dummy.integrated.Program):
                 selection.extend(["--ipad", str(trial.count)])
                 for mv, ms in zip(trial.levels, trial.durations, strict=True):

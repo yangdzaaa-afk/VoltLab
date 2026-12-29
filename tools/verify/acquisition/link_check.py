@@ -32,6 +32,7 @@ def main(argv=None):
             *dummy.STEPS,
             "STEP",
             "IPAD",
+            "SSF",
             *dummy.pulses.PERIODS,
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
@@ -67,6 +68,13 @@ def main(argv=None):
     parser.add_argument("--segments", type=int, choices=(1, 2))
     parser.add_argument("--rate", type=int, choices=dummy.RATES)
     parser.add_argument("--direction", choices=("up", "down"))
+    parser.add_argument(
+        "--ssf",
+        type=int,
+        nargs="+",
+        metavar="N",
+        help="Hold sample ms, sweep increment mV, then groups of start mV, end mV, mV/s, hold mV, hold ms",
+    )
     parser.add_argument("--interval", type=float)
     parser.add_argument("--points", type=int)
     parser.add_argument(
@@ -130,7 +138,29 @@ def main(argv=None):
         parser.error("Only STEP requires --steps.")
     if (args.internal == "IPAD") != (args.ipad is not None):
         parser.error("Only IPAD requires --ipad.")
-    if args.internal == "IPAD":
+    if (args.internal == "SSF") != (args.ssf is not None):
+        parser.error("Only SSF requires --ssf.")
+    if args.internal == "SSF":
+        if (
+            any(x is not None for x in waveform)
+            or not 7 <= len(args.ssf) <= 32
+            or (len(args.ssf) - 2) % 5
+        ):
+            parser.error(
+                "Use --ssf MS INCREMENT START END RATE HOLD DURATION ... without other waveform settings."
+            )
+        internal = dict(
+            method="SSF",
+            sample_ms=args.ssf[0],
+            increment=args.ssf[1],
+            pairs=[args.ssf[i : i + 5] for i in range(2, len(args.ssf), 5)],
+        )
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal == "IPAD":
         if any(x is not None for x in waveform):
             parser.error("Use --ipad CYCLES MV MS ... without other waveform settings.")
         internal = dict(

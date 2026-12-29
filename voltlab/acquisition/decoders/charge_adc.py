@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from voltlab.acquisition.decoders.adc import _check, _integer, single, word
+from voltlab.acquisition.decoders.adc import _check, _integer, offset_voltage, single, word
 from voltlab.acquisition.decoders.pulse_adc import Packet
 
 CC_WIDTH = {0: 2, 1: 2, 2: 2, 3: 3, 4: 4, 5: 5, 10: 2, 11: 2, 12: 2}
@@ -24,7 +24,7 @@ def common(s):
 
 
 def volts(n, div, span, zero, gain):
-    return single(single((n / div - 32768) * span / 32768 - single(zero)) / single(gain))
+    return single(offset_voltage(n, div, span, single(zero)) / single(gain))
 
 
 @dataclass(frozen=True)

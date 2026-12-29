@@ -196,23 +196,24 @@ def _collect(link, spec, received, cancel):
     start = perf_counter()
     ack_at = start + spec.interval
     for index in range(spec.length):
+        frame = spec.at(index)[0] if spec.method == "SSF" else spec
         partial = bytearray()
         # One bounded waiting period per point, including short reads.
         # The first word includes a startup conversion. Real arrival was
         # 188 ms at 100 ms/point and 989 ms at 500 ms/point.
-        limit = perf_counter() + (2 if not index else 1) * spec.interval + 0.55
-        while len(partial) < spec.size:
+        limit = perf_counter() + (2 if not index else 1) * frame.interval + 0.55
+        while len(partial) < frame.size:
             if cancel():
                 series["partial_bytes"] = len(partial)
                 return False
-            partial.extend(port.read(spec.size - len(partial)))
+            partial.extend(port.read(frame.size - len(partial)))
             if perf_counter() > limit:
                 series["partial_bytes"] = len(partial)
-                raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{spec.size} 字节")
+                raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{frame.size} 字节")
         raw = bytes(partial)
         elapsed = perf_counter() - start
         try:
-            validate_counts(raw, spec)
+            validate_counts(raw, frame)
         except ValueError as exc:
             raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)

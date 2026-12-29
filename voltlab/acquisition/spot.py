@@ -4,28 +4,12 @@ The host measures with the first 10 V range and a fixed 50000-conversion
 window. Raw words and the coefficient pair are retained without a device ID.
 """
 
-from math import frexp
-
 from .chi660 import isolated
-from .decoders.adc import single
+from .decoders.adc import offset_voltage, single
 
 
 def _corrected_voltage(code, zero):
-    """21.02 50,000-count path at the precision used in the x87 reference.
-
-    Subtracting the ADC offset can nearly cancel the first division. A
-    binary64 intermediate loses significant digits there. Quantize the
-    quotient to its 64-bit significand, then subtract before reducing to
-    single precision. This path is for isolated readings, not rapid streams.
-    """
-    count = int(single(code))
-    bits = 64 - frexp(count / 50000)[1]
-    rounded, remainder = divmod(count << bits, 50000)
-    if remainder > 25000 or (remainder == 25000 and rounded % 2):
-        rounded += 1
-    centered = (rounded - (32768 << bits)) * 10
-    numerator, denominator = zero.as_integer_ratio()
-    return single((centered * denominator - (numerator << (bits + 15))) / (denominator << (bits + 15)))
+    return offset_voltage(single(code), 50000, 10, zero)
 
 
 def reading(data, coeff):
