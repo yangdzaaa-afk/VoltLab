@@ -130,6 +130,7 @@ def bench_info(api, cmd, p):
         target="本机 USB",
         internal=dict(
             levels=dummy.LEVELS,
+            loadTests=list(dummy.resistor.PROGRAMS),
             widths=dummy.SPANS,
             rates=dummy.RATES,
             sweeps=dummy.SWEEPS,

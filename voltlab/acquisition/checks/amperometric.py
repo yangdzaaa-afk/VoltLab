@@ -4,6 +4,8 @@ Each ADC integral occupies five bytes. The device produces cycles until the
 host stops it. No potential ramp or second electrode is requested.
 """
 
+from dataclasses import dataclass
+
 from ..decoders.adc import single
 from ..decoders.pulse_clock import MEASURED
 from ..ocpt import Timing, _clock
@@ -14,6 +16,20 @@ SLOTS = {"DPA": 69, "DDPA": 70, "TPA": 71}
 WIDTHS = (5, 10)
 HOLD_MS = (50, 100, 200)
 REPEATS = (5, 10, 20)
+
+
+@dataclass(frozen=True)
+class Program(Internal):
+    def settings(self):
+        return dict(
+            method=self.method, width=self.width, phase_ms=self.hold_ms, cycles=self.count, up=self.up
+        )
+
+
+def resolve(settings):
+    if set(settings) != {"method", "width", "phase_ms", "cycles", "up"}:
+        raise ValueError("计时脉冲内阻检查参数不完整或有多余选项")
+    return cycle_check(**settings)
 
 
 def levels(method, width, up):
@@ -48,7 +64,7 @@ def cycle_check(method, width, phase_ms, cycles, up):
         args[pos : pos + 3] = measured if capture else plain
         args[33 + 2 * j] = divider if capture else 1
     setup = _setup(5, 32768, 6)
-    return Internal(
+    return Program(
         method,
         0,
         period / 1000,

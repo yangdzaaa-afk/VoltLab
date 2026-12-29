@@ -325,7 +325,7 @@ async function instrumentDialog() {
     } else if (p.internal) {
       path = '恒电位 ' + p.internal.mv + ' mV。'
     }
-    const proof = ['STEP', 'SSF', 'IPAD', 'FTACV'].includes(method)
+    const proof = info.internal.loadTests.includes(method)
     description.textContent = p.internal
       ? path + (proof ? '先核对 1 kΩ 内阻响应和采集档零点。仅作自检，不换算 RHE。' : '不套用样品条件，不换算 RHE 或电流密度。')
       : '显示换算　' + reference + '。悬空读数不能作为样品电位。'

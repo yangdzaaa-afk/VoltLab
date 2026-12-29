@@ -266,7 +266,9 @@ def test_independent_pulse_words_survive_serialization(monkeypatch, method):
     if method in dummy.amperometric.MEASURED:
         request = dict(method=method, width=10, phase_ms=100, cycles=10, up=False)
     plan = dummy.resolve(request)
-    spec = plan.channel(COEFF)
+    gated = method in dummy.amperometric.MEASURED
+    assert dummy.resistor.supported(plan) is gated
+    spec = plan.channel(dict(zero=0.0, gain=1.0) if gated else COEFF)
     raw = b"".join(
         (32768 * (spec.divisors[j] if spec.divisors else spec.divider) + 1 + j).to_bytes(width, "little")
         for j, width in enumerate(spec.widths)
@@ -276,10 +278,13 @@ def test_independent_pulse_words_survive_serialization(monkeypatch, method):
     trace, samples, specs, _ = receive(rows, **opts)
     assert specs == [spec] and len(samples) == plan.count
     assert all(buf == raw for buf, _ in samples) and trace["closed"]
-    rows[2]["raw"] = raw.hex()[:-2]
+    if gated:
+        assert rows[2]["event"] == "load" and trace["connection_check"]["kind"] == "internal-1k"
+    first = rows[3 if gated else 2]
+    first["raw"] = raw.hex()[:-2]
     with pytest.raises(ValueError, match="原码长度"):
         receive(rows, **opts)
-    rows[2]["raw"] = raw[:-4].hex() + "ffffffff"
+    first["raw"] = raw[:-4].hex() + "ffffffff"
     with pytest.raises(ValueError, match="累加范围"):
         receive(rows, **opts)
 

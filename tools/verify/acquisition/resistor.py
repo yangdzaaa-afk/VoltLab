@@ -1,4 +1,4 @@
-"""Compare three bounded resistor programs to both native load choices, offline.
+"""Compare bounded resistor programs to both native load choices, offline.
 
 Use the external selection only as a negative control. This tool does not open
 a port or expose a command generator. Primary-program bytes and numbers are
@@ -6,6 +6,7 @@ compared separately from the added pre-run physical checks in VoltLab.
 """
 
 import argparse
+from itertools import product
 from pathlib import Path
 
 from voltlab.acquisition import dummy
@@ -41,8 +42,10 @@ class Selection:
             expected.extend(p.finish)
         assert self.records == [(ECHO + packet, ECHO) for packet, d in expected]
         assert all(slot not in (2, 12) for slot, _ in self.frames)
+        pulse = p.method in dummy.amperometric.MEASURED
+        escape = not partial and (p.method == "IPAD" or pulse)
         assert self.tx == b"".join(
-            r[0] + (b"\x1b\x1b" if not partial and pkt == p.request and p.method == "IPAD" else b"")
+            r[0] + (b"\x1b\x1b" if escape and pkt == p.request else b"")
             for r, (pkt, _) in zip(self.records, expected, strict=True)
         )
         spec = p.channel(dict(zero=self.f(0x1820), gain=self.f(0x1828)))
@@ -52,8 +55,17 @@ class Selection:
         for index, (x, y) in enumerate(zip(self.series(X, count), self.series(Y, count), strict=True)):
             width = spec.at(index)[0].size if axis is None else spec.size
             target = p.positions[index].native_x if axis is None else next(axis)
-            value = decoder(self.raw[cursor : cursor + width], index).value
-            assert (x, y) == (target, value), (index, x, y, target, value)
+            sample = decoder(self.raw[cursor : cursor + width], index)
+            assert x == target, (index, x, target)
+            if pulse:
+                parts = len(spec.widths)
+                for part, value in enumerate(sample.values[-parts:]):
+                    offset = self.get(OBJ + 0x1348) * part // parts if partial else count * part
+                    assert self.series(Y + 4 * (offset + index), 1)[0] == value
+                if p.method == "DPA":
+                    assert self.difference[index] == sample.value
+            else:
+                assert y == sample.value, (index, y, sample.value)
             cursor += width
         assert cursor == len(self.raw)
         return self.raw
@@ -61,7 +73,16 @@ class Selection:
     def compare_choices(self, p, raw=None):
         data = self.measurement(p, raw)
         ref = self.records.copy()
-        scalar = self.series(X, p.count), self.series(Y, p.count)
+
+        def outputs():
+            channels = len(p.divisors) or 1
+            return (
+                self.series(X, p.count),
+                self.series(Y, p.count * channels),
+                self.difference[:] if p.method == "DPA" else None,
+            )
+
+        scalar = outputs()
         delays = self.waits.copy()
         for internal, enabled in [(True, True), (False, False), (False, True)]:
             self.check_external = enabled
@@ -72,13 +93,23 @@ class Selection:
             if enabled and not internal:
                 assert slots.index(12) < slots.index(2)
             assert [r for r, s in zip(self.records, slots, strict=True) if s not in (2, 12)] == ref
-            assert scalar == (self.series(X, p.count), self.series(Y, p.count))
+            assert scalar == outputs()
             if internal:
                 assert delays == [(i - int(i > slots.index(12) + 1), d) for i, d in self.waits]
 
 
 class Step(Selection, InternalHost):
     pass
+
+
+class Timed(Selection, InternalHost):
+    pass
+
+
+def pulses():
+    amp = dummy.amperometric
+    for values in product(amp.MEASURED, amp.WIDTHS, amp.HOLD_MS, amp.REPEATS, (True, False)):
+        yield amp.cycle_check(*values)
 
 
 class Integrated(Selection, integrated.Host):
@@ -92,6 +123,7 @@ class Sweep(Selection, sweep_step.Host):
 def verify(exe):
     count = points = 0
     for cls, gen in (
+        (Timed, pulses),
         (Step, multistep.trials),
         (Integrated, integrated.trials),
         (Sweep, sweep_step.trials),
@@ -100,6 +132,9 @@ def verify(exe):
         for p in gen():
             raw = b"".join(sweep_step.sample(p)) if cls is Sweep else None
             host.compare_choices(p, raw)
+            if cls is Timed:
+                n = p.count - 2
+                host.measurement(p, host.raw[: 5 * len(p.divisors) * n], count=n)
             count += 1
             points += p.count
     return count, points
@@ -111,6 +146,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     print(
-        "STEP、IPAD、SSF 对照 %d 组，每组四种组合，共 %d 个内阻点。未连接设备。"
+        "DPA、DDPA、TPA、STEP、IPAD、SSF 对照 %d 组，每组四种组合，共 %d 个内阻点。未连接设备。"
         % verify(parser.parse_args().exe)
     )

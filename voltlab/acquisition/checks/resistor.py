@@ -11,11 +11,12 @@ import struct
 
 from ..calibration import converter_fields
 from ..spot import reading
-from . import ft_resistor, integrated, multistep, offsets, sensitivity, sweep_step
+from . import amperometric, ft_resistor, integrated, multistep, offsets, sensitivity, sweep_step
 from .analog import CURRENT
 from .common import CHECK, RANGE, SENSITIVITY
 
 PROGRAMS = {
+    **{k: (amperometric, slot) for k, slot in amperometric.SLOTS.items()},
     "STEP": (multistep, 82),
     "IPAD": (integrated, 85),
     "SSF": (sweep_step, 81),

@@ -22,10 +22,21 @@ from .test_sweep_step import settings as ssf
 ECHO = b"\x55\xaa"
 
 
+def pulsed(method):
+    return dict(method=method, width=10, phase_ms=50, cycles=5, up=True)
+
+
+LAUNCH = (69, 70, 71, 81, 82, 85)
+
+
 def _prepare(monkeypatch, settings, case=None):
     p = dummy.resolve(settings)
     spec = p.channel(dict(zero=0.0, gain=1.0))
-    if p.method == "STEP":
+    if p.method in dummy.amperometric.MEASURED:
+        frames = [
+            b"".join((d * (32768 + j)).to_bytes(5, "little") for j, d in enumerate(spec.divisors))
+        ] * p.count
+    elif p.method == "STEP":
         frames = [(32768 * p.timing.low).to_bytes(4, "little")] * p.count
     elif p.method == "SSF":
         frames = [(32768 * z.divider).to_bytes(4, "little") * z.reads for z in p.positions]
@@ -77,7 +88,7 @@ def _prepare(monkeypatch, settings, case=None):
     actual = []
 
     def gate(result):
-        assert not any(s["slot"] in (2, 12, 81, 82, 85) for s in trace["steps"])
+        assert not any(s["slot"] in (2, 12, *LAUNCH) for s in trace["steps"])
         accepted.append(resistor.recheck(result, spec))
         return case not in ("stop", "decline")
 
@@ -98,7 +109,11 @@ def _prepare(monkeypatch, settings, case=None):
     return run, trace, port, accepted, actual, frames
 
 
-@pytest.mark.parametrize("settings", [step, ipad, ssf])
+@pytest.mark.parametrize(
+    "settings",
+    [step, ipad, ssf, lambda: pulsed("DDPA"), lambda: pulsed("DPA"), lambda: pulsed("TPA")],
+    ids=["STEP", "IPAD", "SSF", "DDPA", "DPA", "TPA"],
+)
 @pytest.mark.parametrize(
     "case",
     [
@@ -128,7 +143,7 @@ def test_real_driver_on_synthetic_link(monkeypatch, settings, case):
     assert bool(accepted) == (case in (None, "decline", "stop"))
     slots = [s["slot"] for s in trace["steps"]]
     assert not {2, 12}.intersection(slots)
-    assert sum(slot in (81, 82, 85) for slot in slots) == int(case is None)
+    assert sum(slot in LAUNCH for slot in slots) == int(case is None)
     if case is None:
         assert trace["connection_check"] == accepted[0] and accepted[0]["passed"]
         assert accepted[0]["resistance_ohm"] == pytest.approx(1000, abs=0.001)
