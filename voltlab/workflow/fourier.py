@@ -4,10 +4,10 @@ import numpy as np
 
 from voltlab.analysis import fourier
 from voltlab.analysis.core import number
-from voltlab.data import ft_alignment
 from voltlab.data.bench import internal
 from voltlab.data.fourier import REOPENED, Sampling, orders
 from voltlab.data.units import scale_current
+from voltlab.workflow import ft_alignment
 
 
 class FourierRows(list):

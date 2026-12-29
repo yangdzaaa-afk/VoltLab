@@ -12,11 +12,10 @@ from tests.acquisition.test_ft_resistor import settings
 from tests.acquisition.test_sensitivity import record
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import ft_resistor as ft
-from voltlab.data import ft_alignment
 from voltlab.desktop.app import Api
 from voltlab.desktop.controllers import capture
 from voltlab.reporting.workbook import book
-from voltlab.workflow import sessions
+from voltlab.workflow import ft_alignment, sessions
 from voltlab.workflow.pipeline import prepare
 
 from .test_instrument import call

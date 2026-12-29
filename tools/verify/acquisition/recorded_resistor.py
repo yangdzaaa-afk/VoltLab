@@ -8,8 +8,8 @@ import numpy as np
 
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import resistor
-from voltlab.data.ft_alignment import review
 from voltlab.workflow import sessions
+from voltlab.workflow.ft_alignment import review
 
 from . import fourier
 from .dummy import X, Y

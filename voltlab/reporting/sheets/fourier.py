@@ -2,10 +2,10 @@
 
 from voltlab.analysis.core import number
 from voltlab.analysis.fourier import joint, periods
-from voltlab.data import ft_alignment
 from voltlab.data.bench import internal
 from voltlab.data.fourier import Sampling, orders
 from voltlab.data.tables import literal
+from voltlab.workflow import ft_alignment
 
 
 def spreadsheet(wb, items, options):

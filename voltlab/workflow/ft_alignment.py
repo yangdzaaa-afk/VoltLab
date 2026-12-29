@@ -9,8 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from voltlab.acquisition.checks import ft_boundary, ft_resistor, resistor
-
-from .bench import internal
+from voltlab.data.bench import internal
 
 
 @dataclass(frozen=True)
