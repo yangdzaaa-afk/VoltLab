@@ -1,5 +1,8 @@
 """Potential step statistics, restricted to samples actually present in the trace."""
 
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
+
 import numpy as np
 
 from voltlab.data.bench import internal
@@ -10,9 +13,7 @@ from voltlab.experiments.thresholds import charge_series
 
 def _program(method, meta, bench):
     """Keep adjacent, equal-voltage steps separate and respect skipped SSF slots."""
-    if not bench and "分段时序" in meta:
-        yield from parse(method, meta["分段时序"]).spans()
-    elif method == "SSF" and bench:
+    if method == "SSF" and bench:
         request = meta.get("检查设置") or {}
         pairs = request.get("pairs")
         if not pairs or len(pairs) > 6:
@@ -42,9 +43,8 @@ def _program(method, meta, bench):
             or len(counts) * cycles > 600
         ):
             return
-        for c in range(1, cycles + 1):
-            for i, (n, v) in enumerate(zip(counts, levels, strict=True), 1):
-                yield Span(c, i, n, meta["采样间隔 / s"], v)
+        for i, (n, v) in enumerate(zip(counts, levels, strict=True), 1):
+            yield Span(1, i, n, meta["采样间隔 / s"], v)
     elif method in ("CA", "CC"):
         key = "阶跃序列 / mV" if bench else "阶跃序列 / V vs. Ref."
         levels = meta.get(key)
@@ -54,7 +54,7 @@ def _program(method, meta, bench):
             yield Span(1, i, meta["每段点数"], meta["采样间隔 / s"], float(v) * (1 if bench else 1000))
 
 
-def _matches(method, spans, x, source):
+def _matches(method, spans, x, source, rtol):
     """Reject incoherent metadata but never take away the original trace."""
     if not spans or not len(x) or len(x) > sum(s.points for s in spans):
         return False
@@ -72,7 +72,7 @@ def _matches(method, spans, x, source):
         stop = min(begin + span.points, len(x))
         idx = slice(begin, stop)
         order = np.arange(1, stop - begin + 1)
-        if not np.allclose(x[idx], elapsed + span.dt * order, rtol=2e-6, atol=1e-10):
+        if not np.allclose(x[idx], elapsed + span.dt * order, rtol=rtol, atol=1e-10):
             return False
         if method == "SSF":
             level = span.levels(order)
@@ -98,14 +98,73 @@ def _matches(method, spans, x, source):
     return True
 
 
+class _Segments:
+    """Index one repetition, so a 10,000-cycle run does not allocate 120,000 spans."""
+
+    def __init__(self, rows, cycles, length):
+        self.rows = rows
+        self.cycles = cycles
+        self.ends = list(accumulate(s.points for s in rows))
+        self.size = self.ends[-1]
+        complete, last = divmod(length, self.size)
+        self.total = cycles * len(rows)
+        self.complete = complete * len(rows) + bisect_right(self.ends, last)
+        # End positions are exclusive. A prefix ending on a boundary must not
+        # open a new segment with zero samples.
+        self.received = complete * len(rows) + (bisect_left(self.ends, last) + 1 if last else 0)
+
+    def parts(self, begin, end):
+        for i in range(begin, min(end, self.received)):
+            c, j = divmod(i, len(self.rows))
+            span = self.rows[j]
+            start = c * self.size + (self.ends[j - 1] if j else 0)
+            yield c + 1, span, start
+
+    def same_repetitions(self, x, source, rtol):
+        if len(x) <= self.size:
+            return True
+        # Only STEP can repeat. Compare the remaining readings, including
+        # an unfinished last cycle, to the validated first cycle in bounded chunks.
+        period = sum(s.seconds for s in self.rows)
+        keys = ("阶跃号", "名义阶跃电位 / V", "循环号")
+        if any(len(source[k]) < len(x) for k in keys):
+            return False
+        for begin in range(self.size, len(x), 65536):
+            end = min(len(x), begin + 65536)
+            cycle, pos = np.divmod(np.arange(begin, end), self.size)
+            if not np.allclose(x[begin:end], x[pos] + cycle * period, rtol=rtol, atol=1e-10):
+                return False
+            if not np.array_equal(source["循环号"][begin:end], cycle + 1):
+                return False
+            for k in keys[:2]:
+                if not np.array_equal(source[k][begin:end], source[k][pos]):
+                    return False
+        return True
+
+
 def _schedule(method, meta, x, source, bench):
     try:
-        spans = list(_program(method, meta, bench))
-        if _matches(method, spans, x, source):
-            return spans
+        if not bench and "分段时序" in meta:
+            plan = parse(method, meta["分段时序"])
+            rows, cycles = plan.rows, plan.cycles
+        else:
+            rows = list(_program(method, meta, bench))
+            cycles = meta["循环次数"] if method == "STEP" and bench else 1
+        if not rows or any(type(s.points) is not int or s.points <= 0 for s in rows):
+            return None
+        segments = _Segments(rows, cycles, len(x))
+        # Only the synthetic timeline is generated entirely in double precision.
+        # A binary32 instrument time needs its original tolerance.
+        rtol = 5e-15 if not bench and "分段时序" in meta else 2e-6
+        if (
+            len(x) <= cycles * segments.size
+            and _matches(method, rows, x[: segments.size], source, rtol)
+            and segments.same_repetitions(x, source, rtol)
+        ):
+            return segments
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError):
         pass
-    return []
+    return None
 
 
 def _potential_scale(bench, options):
@@ -129,7 +188,16 @@ def _average(y, q, start, stop, dt):
     return float(change * 1e6 / ((stop - start) * dt))
 
 
-def statistics(items, options):
+PAGE_SIZE = 100
+
+
+class StageReport(dict):
+    """A preview can retain an immutable prefix for the detail sheet without sending every row."""
+
+    page = None
+
+
+def statistics(items, options, *, preview=False):
     if (
         len(items) != 1
         or options.get("recipe")
@@ -165,63 +233,69 @@ def statistics(items, options):
     if flags is not None and len(flags) < len(x):
         return None
     unit, shift = _potential_scale(bench, options)
-    data = []
-    start = 0
-    for span in spans:
-        if start >= len(x):
-            break
-        stop = min(start + span.points, len(x))
-        count = stop - start
-        complete = count == span.points
-        wanted = (span.points * fraction + 99) // 100
-        overflow = int(np.count_nonzero(flags[start:stop])) if flags is not None else None
-        invalid = bool(overflow or (flags is None and meta.get("溢出点数")))
-        charge = mean = tail = sigma = None
-        if not invalid:
-            mean = _average(current, q, start, stop, span.dt)
-            if not span.sweep:
-                base = q[start - 1] if start and method != "SSF" else 0.0
-                charge = float((q[stop - 1] - base) * 1e6)
-                if complete:
-                    tail = _average(current, q, stop - wanted, stop, span.dt)
-                    if wanted > 1 and current is not None:
-                        sigma = float(np.std(current[stop - wanted : stop], ddof=1) * 1e6)
-        data.append(
-            dict(
-                cycle=span.cycle,
-                step=span.step,
-                sweep=span.sweep,
-                first=start + 1,
-                last=stop,
-                t0=float(x[start]),
-                t1=float(x[stop - 1]),
-                dt=float(span.dt),
-                n=count,
-                planned=span.points,
-                complete=complete,
-                level=float(span.mv if bench else span.mv / 1000 + (shift or 0.0)),
-                to=span.to_mv if bench or not span.sweep else span.to_mv / 1000 + (shift or 0.0),
-                rawV=float(span.mv / 1000),
-                rawToV=span.to_mv / 1000 if span.sweep else None,
-                mean=mean,
-                charge=charge,
-                tail=tail,
-                sigma=sigma,
-                tailCount=wanted if tail is not None else None,
-                overflows=overflow,
-                invalid=invalid,
+
+    def page(begin, end):
+        data = []
+        for cycle, span, start in spans.parts(begin, end):
+            stop = min(start + span.points, len(x))
+            count = stop - start
+            complete = count == span.points
+            wanted = (span.points * fraction + 99) // 100
+            overflow = int(np.count_nonzero(flags[start:stop])) if flags is not None else None
+            invalid = bool(overflow or (flags is None and meta.get("溢出点数")))
+            charge = mean = tail = sigma = None
+            if not invalid:
+                mean = _average(current, q, start, stop, span.dt)
+                if not span.sweep:
+                    base = q[start - 1] if start and method != "SSF" else 0.0
+                    charge = float((q[stop - 1] - base) * 1e6)
+                    if complete:
+                        tail = _average(current, q, stop - wanted, stop, span.dt)
+                        if wanted > 1 and current is not None:
+                            sigma = float(np.std(current[stop - wanted : stop], ddof=1) * 1e6)
+            data.append(
+                dict(
+                    cycle=cycle,
+                    step=span.step,
+                    sweep=span.sweep,
+                    first=start + 1,
+                    last=stop,
+                    t0=float(x[start]),
+                    t1=float(x[stop - 1]),
+                    dt=float(span.dt),
+                    n=count,
+                    planned=span.points,
+                    complete=complete,
+                    level=float(span.mv if bench else span.mv / 1000 + (shift or 0.0)),
+                    to=span.to_mv if bench or not span.sweep else span.to_mv / 1000 + (shift or 0.0),
+                    rawV=float(span.mv / 1000),
+                    rawToV=span.to_mv / 1000 if span.sweep else None,
+                    mean=mean,
+                    charge=charge,
+                    tail=tail,
+                    sigma=sigma,
+                    tailCount=wanted if tail is not None else None,
+                    overflows=overflow,
+                    invalid=invalid,
+                )
             )
-        )
-        start = stop
-    return dict(
+        return data
+
+    paged = preview and spans.received > PAGE_SIZE
+    result = StageReport(
         method=method,
         unit=unit,
         shift=shift,
         estimated=current is None,
         chargeBasis=basis,
-        groups=len(spans),
-        cycles=spans[-1].cycle,
-        complete=sum(row["complete"] for row in data),
+        groups=spans.total,
+        cycles=spans.cycles,
+        complete=spans.complete,
+        received=spans.received,
+        paged=paged,
         tailPercent=fraction,
-        rows=data,
+        rows=page(spans.received - 6 if paged else 0, spans.received),
     )
+    if paged:
+        result.page = page
+    return result

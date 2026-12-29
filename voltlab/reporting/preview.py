@@ -23,6 +23,21 @@ def waveform(row):
     return d
 
 
+def stage_limits(rows, y):
+    """Use displayed units for the segment zoom, independent of the table's µA and µC."""
+    if y is None:
+        return rows
+    detail = []
+    for row in rows:
+        part = y[row["first"] - 1 : row["last"]]
+        lo, hi = float(np.min(part)), float(np.max(part))
+        pad = max((hi - lo) * 0.05, abs(lo) * 1e-8)
+        if hi == lo:
+            pad = max(abs(lo) * 0.05, 0.05)
+        detail.append(dict(row, zoomY=limits(lo - pad, hi + pad)[:2]))
+    return detail
+
+
 def frame(result, o, bounds=None):
     geom = dict(currentRule=o.get("currentRule", ""), checks=getattr(result, "checks", []))
     if hasattr(result, "bench"):
@@ -37,18 +52,12 @@ def frame(result, o, bounds=None):
             geom["harmonics"] = result[1].harmonics
     if hasattr(result, "stages"):
         stages = result.stages
-        if o.get("mode", "raw") in ("raw", "chargeTime") and len(result[1]) == 1:
-            y = result[1][0][2]
-            detail = []
-            for row in stages["rows"]:
-                part = y[row["first"] - 1 : row["last"]]
-                lo, hi = float(np.min(part)), float(np.max(part))
-                pad = max((hi - lo) * 0.05, abs(lo) * 1e-8)
-                if hi == lo:
-                    pad = max(abs(lo) * 0.05, 0.05)
-                detail.append(dict(row, zoomY=limits(lo - pad, hi + pad)[:2]))
-            stages = dict(stages, rows=detail)
-        geom["stages"] = stages
+        y = (
+            result[1][0][2]
+            if o.get("mode", "raw") in ("raw", "chargeTime") and len(result[1]) == 1
+            else None
+        )
+        geom["stages"] = dict(stages, rows=stage_limits(stages["rows"], y))
     if hasattr(result, "drive"):
         geom["drive"] = dict(result.drive, steps=result.drive["steps"][-6:])
     if hasattr(result[1], "cv"):

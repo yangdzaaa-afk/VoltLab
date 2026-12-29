@@ -1,5 +1,7 @@
 """Figure interactions, raw and derived tables and exports."""
 
+from uuid import uuid4
+
 import numpy as np
 
 from voltlab.analysis.processing import derive
@@ -9,9 +11,10 @@ from voltlab.data.tables import choose, delimited, page, table_of
 from voltlab.desktop import dialogs
 from voltlab.reporting import appearance, panels
 from voltlab.reporting.paper import chart
-from voltlab.reporting.preview import frame
+from voltlab.reporting.preview import frame, stage_limits
 from voltlab.reporting.workbook import book
 from voltlab.workflow.pipeline import portion, prepare
+from voltlab.workflow.stages import PAGE_SIZE
 
 
 def panel_layout(api, _cmd, p):
@@ -106,6 +109,41 @@ def point_selection(api, cmd, p):
     return view.select(p)
 
 
+def display(api, result, options, bounds=None):
+    out = frame(result, options, bounds)
+    api._chart = (result[1], out[-1])
+    stages = getattr(result, "stages", None)
+    api._current_stages = stages if stages and stages.page else None
+    return out
+
+
+def stage_page(api, cmd, p):
+    """Keep a fixed, read-only prefix for a dialog while acquisition carries on."""
+    active = api._stage_sheet
+    if cmd == "stageClose":
+        if active and active[0] == p.get("token"):
+            api._stage_sheet = None
+        return
+    page = p.get("page")
+    if type(page) is not int or page < 0:
+        raise ValueError("请填写有效页码")
+    if "token" not in p:
+        summary = api._current_stages
+        if not api._chart or not summary or p.get("method") != summary["method"]:
+            raise ValueError("曲线已更新，请重新打开分段响应")
+        y = api._chart[0][0][2] if "zoomY" in api._chart[1]["stages"]["rows"][0] else None
+        active = (uuid4().hex, summary, y)
+    elif not active or active[0] != p["token"]:
+        raise ValueError("分段表已关闭，请重新打开")
+    token, summary, y = active
+    start = page * PAGE_SIZE
+    if start >= summary["received"]:
+        raise ValueError("页码超过已收到的分段数")
+    rows = stage_limits(summary.page(start, start + PAGE_SIZE), y)
+    api._stage_sheet = active
+    return dict(token=token, start=start, size=PAGE_SIZE, summary=dict(summary, rows=rows))
+
+
 def render(api, cmd, p):
     items = [api._items[i] for i in p["ids"]]
     limit = int(p["o"].get("limit") or 100)
@@ -117,9 +155,7 @@ def render(api, cmd, p):
         items = portion(items, limit)
     result = prepare(items, p["o"], preview=cmd == "preview")
     if cmd == "preview":
-        out = frame(result, p["o"])
-        api._chart = (result[1], out[-1])
-        return out
+        return display(api, result, p["o"])
     return dialogs.save_as(
         "VoltLab." + cmd,
         book(result, items, p["o"]) if cmd == "xlsx" else chart(result, cmd, p["o"].get("paper")),
@@ -132,6 +168,8 @@ COMMANDS = {
     "readPlotStyle": plot_style,
     "savePlotStyle": plot_style,
     "point": nearest_point,
+    "stagePage": stage_page,
+    "stageClose": stage_page,
     "dataTable": data_table,
     "csv": data_table,
     "tsv": data_table,

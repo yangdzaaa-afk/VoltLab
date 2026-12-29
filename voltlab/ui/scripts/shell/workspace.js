@@ -124,11 +124,12 @@ const desk = (() => {
     $('analysisTab').classList.toggle('selected', !ok && $('styleForm').hidden)
     $('analyze').scrollTop = 0
   }
-  function values() {
+  async function values() {
+    const paged = axes?.stages?.paged && $('notes').querySelector('.stageStats')
     const items = Array.from($('notes').children)
     const list = el('div', '')
     list.id = 'resultSheet'
-    for (const item of items) {
+    for (const item of paged ? [] : items) {
       const copy = item.classList.contains('stageStats') && axes?.stages
         ? stagePanel.full(axes.stages)
         : item.cloneNode(true)
@@ -136,7 +137,7 @@ const desk = (() => {
       list.append(copy)
     }
     if (!items.length) list.append(el('p', $('notes').innerText || '当前还没有可显示的结果'))
-    const copy = btn('复制结果', async () => {
+    const copy = btn(paged ? '复制本页' : '复制结果', async () => {
       const data = list.innerText.trim()
       try {
         await navigator.clipboard.writeText(data)
@@ -151,6 +152,11 @@ const desk = (() => {
       }
       text('feedback', '已复制')
     })
+    if (paged) {
+      const page = stagePanel.pages(axes.stages, list, copy)
+      dialog('分段响应', [page.nav, list, copy])
+      return page.load()
+    }
     dialog($('resultTitle').textContent || '分析结果', [list, copy])
   }
   function catalog() {

@@ -94,3 +94,23 @@
   position: sticky;
   top: 0;
 }
+
+.stagePages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.stagePages span:first-child {
+  margin-right: auto;
+  font-weight: 600;
+}
+.stagePages input {
+  width: 68px;
+  text-align: right;
+}
+#resultSheet .stageTable tr[tabindex]:is(:hover,:focus-visible) {
+  background: #e0f4f1;
+  color: #005b54;
+}

@@ -9,8 +9,8 @@ import numpy as np
 
 from voltlab.data import TraceName
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers.plotting import display
 from voltlab.reporting.paper import get_bounds
-from voltlab.reporting.preview import frame
 from voltlab.workflow import sessions
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
@@ -298,16 +298,14 @@ def playback(api, cmd, p):
         o = deepcopy(options if streaming else run.settings)
         try:
             result = prepare(items, o, preview=True)
-            info["frame"] = frame(result, o, api._bounds)
-            api._chart = (result[1], info["frame"][-1])
+            info["frame"] = display(api, result, o, api._bounds)
         except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as e:
             info["waiting"] = str(e)
             base = raw_view(o)
             if "library" in info:
                 info["library"]["options"] = base
             fallback = prepare(items, base)
-            info["raw"] = frame(fallback, base)
-            api._chart = (fallback[1], info["raw"][-1])
+            info["raw"] = display(api, fallback, base)
     return info
 
 

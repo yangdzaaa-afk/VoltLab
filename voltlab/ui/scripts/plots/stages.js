@@ -9,7 +9,7 @@ const stagePanel = (() => {
   function change() {
     if (view === 'curve') schedule(0, true)
   }
-  function line(s, r, table, full) {
+  function line(s, r, table, full, origin) {
     const tr = table.insertRow()
     tr.classList.toggle('unfinished', !r.complete)
     tr.classList.toggle('invalid', r.invalid)
@@ -20,13 +20,14 @@ const stagePanel = (() => {
         fmt(r.tail, 7), fmt(r.sigma, 5), r.tailCount ?? '—', statusText(r)]
       : [tag, level(r), fmt(r.mean, 3), fmt(r.tail, 3), fmt(r.charge, 3)]
     for (const value of fields) tr.insertCell().textContent = value
-    const canZoom = !full && !!r.zoomY
+    const canZoom = !!r.zoomY && (!full || (!playing && axes?.stages === origin))
     tr.title = '第 ' + r.cycle + ' 轮 · 第 ' + r.step + ' 段，' + statusText(r) +
       '，第 ' + r.first + '–' + r.last + ' 点。均值 ' + fmt(r.mean, 7) + ' µA，末段 ' +
       fmt(r.tail, 7) + ' µA，电量 ' + fmt(r.charge, 7) + ' µC' + (canZoom ? '。点击放大本段' : '')
     if (canZoom) {
       const zoom = () => {
-        if (axes?.stages !== s) return
+        if (axes?.stages !== origin) return
+        if (full) $('box').close()
         plotNav.timeRange(r.t0, r.t1, r.dt, r.zoomY)
       }
       tr.tabIndex = 0
@@ -39,7 +40,7 @@ const stagePanel = (() => {
       }
     }
   }
-  function table(s, full) {
+  function table(s, full, origin) {
     const result = el('table', '')
     result.className = 'stageTable'
     const head = result.createTHead().insertRow()
@@ -51,36 +52,95 @@ const stagePanel = (() => {
     for (const c of cols) head.append(el('th', c))
     const body = result.createTBody()
     const rows = full ? s.rows : s.rows.slice(-6)
-    for (const r of rows) line(s, r, body, full)
+    for (const r of rows) line(s, r, body, full, origin)
     return result
   }
-  function block(s, full) {
+  function block(s, full, origin = s) {
     const part = el('section', '')
     part.className = 'stageStats'
     const note = (t) => part.append(el('small', t))
     const last = s.rows.at(-1)
     const info = !last.complete ? '第 ' + last.step + ' 段 · ' + statusText(last)
-      : s.rows.length > 6 && !full ? '仅列最近 6 段' : s.unit
+      : s.received > 6 && !full ? '仅列最近 6 段' : s.unit
     if (!full) {
       const row = el('div', '')
       row.append(el('b', '已收齐 ' + s.complete + ' / ' + s.groups + ' 段'), el('span', info))
       part.append(row)
     }
-    part.append(table(s, full))
+    part.append(table(s, full, origin))
     if (!full) {
       note('电流 / µA　电量 / µC' + (info !== s.unit ? '　' + s.unit : ''))
       if (s.chargeBasis === '由原始电流估算') note('段电量按电流逐点累加，含首个采样间隔。')
-      if (s.rows.length > 6) note('点“查看全部”列出每段明细。')
+      if (s.received > 6) note('点“查看全部”列出每段明细。')
     }
     if (s.estimated) note('平均电流由记录的电量变化除以时长得到。')
     if (s.rows.some((r) => r.invalid)) note('含溢出的段保留原始点，不作定量。')
     if (full) {
+      if (s.paged) note('明细按打开时的进度显示，完整记录可在采集结束后导出 Excel。')
       note('电量来源 · ' + s.chargeBasis + '。电流和电量均未按面积归一化。')
       note('每段按实收点计算。完整阶跃取末尾 ' + s.tailPercent +
         '%（向上取整）。SD 为样本标准差，单点或仅有电量时留空。')
       if (s.shift != null) note('按所选参比条件将设定电位加 ' + fmt(s.shift, 7) + ' V 换算至 RHE。')
     }
     return part
+  }
+  function pages(s, list, copy) {
+    const nav = el('div', '')
+    nav.className = 'stagePages'
+    const status = el('span', '')
+    const field = el('input', '')
+    field.type = 'number'
+    field.min = 1
+    field.setAttribute('aria-label', '分段表页码')
+    const max = el('span', '')
+    const prev = btn('上一页', () => go(pos - 1))
+    const next = btn('下一页', () => go(pos + 1))
+    const last = btn('到末页', () => go(total - 1))
+    nav.append(status, prev, field, max, next, last)
+    let token, pending = false, total = 1, pos = 0
+    function update() {
+      field.value = pos + 1
+      field.max = total
+      max.textContent = '/ ' + total + ' 页'
+      copy.disabled = field.disabled = pending || !token
+      prev.disabled = pending || pos === 0
+      last.disabled = next.disabled = pending || pos === total - 1
+    }
+    const close = (key) => api('stageClose', {token: key}).catch(issue)
+    const active = () => $('box').open && nav.isConnected
+    async function go(page) {
+      if (pending) return
+      if (!Number.isInteger(page) || page < 0 || page >= total) {
+        update()
+        throw Error('请输入 1 至 ' + total + ' 之间的页码')
+      }
+      pending = true
+      update()
+      try {
+        const data = await api('stagePage', { method: s.method, page, ...(token ? { token } : {}) })
+        if (!active()) return void close(data.token)
+        token = data.token
+        const view = data.summary
+        total = Math.ceil(view.received / data.size)
+        pos = page
+        const range = (data.start + 1) + '–' + (data.start + view.rows.length)
+        status.textContent = '第 ' + range + ' 段，共 ' + view.received + ' 段'
+        list.replaceChildren(block(view, true, s))
+        text('feedback', '')
+      } finally {
+        pending = false
+        update()
+      }
+    }
+    field.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        guard(() => go(+field.value - 1))
+      }
+    })
+    field.onchange = () => guard(() => go(+field.value - 1))
+    $('box').addEventListener('close', () => { if (token) close(token) }, { once: true })
+    return { nav, load: () => go(0) }
   }
   function show(s) {
     $('stageTools').hidden = !s
@@ -90,5 +150,5 @@ const stagePanel = (() => {
     $('notes').append(block(s, false))
   }
   $('stageTail').onchange = change
-  return { show, full: (s) => block(s, true) }
+  return { show, pages, full: (s) => block(s, true) }
 })()

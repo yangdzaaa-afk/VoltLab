@@ -74,7 +74,7 @@ def prepare(items, o, preview=False):
         labels, rows = bench.presentation(labels, rows, o)
         result = labels, rows, notes
     report = Prepared(result, checks)
-    intervals = stages.statistics(items, o)
+    intervals = stages.statistics(items, o, preview=preview)
     if intervals:
         report.stages = intervals
     if resistor:

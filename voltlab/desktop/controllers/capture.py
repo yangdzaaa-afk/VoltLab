@@ -284,6 +284,7 @@ def _start_record(api, run):
     run.start()
     api._session = run
     api._chart = api._editor = api._bounds = None
+    api._stage_sheet = api._current_stages = None
     work.pending, work.source, work.token = True, None, None
     work.ids = []
     work.instrument = isinstance(run, InstrumentStream)

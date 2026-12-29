@@ -70,6 +70,7 @@ class Api:
         self._eis = impedance.Workspace()
         self._cv = simulation.Workspace()
         self._chart = None
+        self._stage_sheet = self._current_stages = None
         self._editor = None
         self._watch = None
         self._conversion = None
