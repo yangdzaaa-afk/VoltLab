@@ -65,7 +65,7 @@ class Workspace:
         return dict(files=api._list(), ids=self.ids[channel : channel + 1], options=options)
 
 
-def _trial_source(row, raw, title):
+def _design(row):
     from copy import deepcopy
 
     from voltlab.experiments.station import validate
@@ -74,7 +74,12 @@ def _trial_source(row, raw, title):
     name = str(row.get("name") or "").strip() or row["tech"].upper()
     design.update(name=name, version=2)
     validate([design])
-    return Source(data=raw, title=name + " · " + title, design=design)
+    return design
+
+
+def _trial_source(row, raw, title):
+    design = _design(row)
+    return Source(data=raw, title=design["name"] + " · " + title, design=design)
 
 
 def inspect(api, _cmd, p):
@@ -84,6 +89,12 @@ def inspect(api, _cmd, p):
         if not path:
             return None
         source = Source(path)
+    elif p["source"] == "phases":
+        from voltlab.acquisition.phased.source import Source as PhaseSource
+        from voltlab.experiments.station import resolve_phases
+
+        plan, n = resolve_phases(p.get("row"))
+        source = PhaseSource(plan, n, _design(p["row"]))
     elif p["source"] == "stages":
         from voltlab.acquisition.potential_stream import trial
         from voltlab.experiments.station import resolve_stages
@@ -117,6 +128,11 @@ def inspect(api, _cmd, p):
             stage_note += "只模拟主通道。"
     return dict(
         **({"stageNote": stage_note} if stage_note else {}),
+        **(
+            {"phaseNote": source.note, "lengths": source.lengths}
+            if getattr(source, "phased", False)
+            else {}
+        ),
         token=work.token,
         file=source.path is not None,
         title=source.title,
@@ -245,7 +261,11 @@ def start(api, _cmd, p):
         raise ValueError("此通道不支持所选的分析方式")
     # A new stream has its own original electrode scale and current convention.
     # Never inherit a previous sample's correction, interval, fitted curve or labels.
-    has_potential = item[1][0] in ("E", "V", "ZE")
+    phased = getattr(source, "phased", False)
+    auto = p.get("followPhase", False)
+    if type(auto) is not bool or (auto and (not phased or mode != "raw")):
+        raise ValueError("只有分时试读的原始曲线可跟随阶段")
+    has_potential = phased or item[1][0] in ("E", "V", "ZE")
     if source.design:
         options = dict(options, ref=source.design["ref"], area=source.design.get("area", ""))
     settings = profile(dict(options, basis="raw", currentSign="record"), has_potential=has_potential)
@@ -263,7 +283,7 @@ def start(api, _cmd, p):
             raise ValueError("本次采样不能分辨所选谐波")
         settings["ftView"] = view
         settings["ftMethod"] = fourier.estimator(p.get("ftMethod", "fft"), view, details["points"])
-    if has_potential:
+    if has_potential and not phased:
         settings["shift"] = str(reference(settings["ref"]))
     run = Stream(
         source,
@@ -272,6 +292,7 @@ def start(api, _cmd, p):
         seconds=p["seconds"],
         follow=p.get("follow", False),
         idle=p.get("idle", 0),
+        follow_phase=auto,
     )
     return _start_record(api, run)
 

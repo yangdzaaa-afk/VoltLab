@@ -2,6 +2,8 @@
 
 
 def spreadsheet(wb, report):
+    if report.get("phased"):
+        return phases(wb, report)
     sheet = wb.create_sheet("分段响应")
     sheet.freeze_panes = "E5"
     for k in "ABCDEFGHIJKLMNOPQRSTU":
@@ -86,4 +88,75 @@ def spreadsheet(wb, report):
                 r["overflows"],
                 r["rawToV"],
             ]
+        )
+
+
+def phases(wb, report):
+    sheet = wb.create_sheet("分时响应")
+    sheet.freeze_panes = "D5"
+    for k in "ABCDEFGHIJKLMN":
+        sheet.column_dimensions[k].width = 21
+    sheet.append(
+        [
+            "方法",
+            report["method"],
+            "读数",
+            report["phase"],
+            "已收齐",
+            report["complete"],
+            "计划段数",
+            report["groups"],
+            "RHE 偏移 / V",
+            report["offset"],
+        ]
+    )
+    sheet.append(["时间与积分", report["description"]])
+    sheet.append(
+        [
+            "单位",
+            "平均值为实收点算术均值，电流和电量未按面积归一化。",
+            *(
+                ["原厂监测电量 / µC", report["native"], "按此前一条时间和当前全部电流均值计算。"]
+                if "native" in report
+                else []
+            ),
+        ]
+    )
+    sheet.append(
+        [
+            "程序段",
+            "设定 / " + report["unit"],
+            "段首点号",
+            "段末点号",
+            "首点 / s",
+            "末点 / s",
+            "累计历时 / s",
+            "实收",
+            "计划",
+            "均值 / " + report["responseUnit"],
+            "末值 / " + report["responseUnit"],
+            "段内梯形积分 / µC",
+            "状态",
+        ]
+    )
+    for r in report["rows"]:
+        sheet.append(
+            [
+                r[k]
+                for k in (
+                    "step",
+                    "level",
+                    "first",
+                    "last",
+                    "t0",
+                    "t1",
+                    "totalTime",
+                    "n",
+                    "planned",
+                    "mean",
+                    "end",
+                    "charge",
+                )
+            ]
+            + ["完整" if r["complete"] else "片段"]
         )

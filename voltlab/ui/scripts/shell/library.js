@@ -199,19 +199,22 @@ function benchParts(name) {
 function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
   const before = part ? '内置电阻　' + part.time
+    : origin === 'phases' ? technique + ' · 合成试读'
     : technique === 'ECN' ? 'ECN · ' + (k === 'U' ? '电压' : '电流') : technique || types[k]
   return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
 }
 function addTraceLine(item, i, selected) {
   const [name, , , , , origin] = item
   const part = origin === 'internal' && benchParts(name)
+  const phase = origin === 'phases' && item.at(-1)
+  const title = phase ? [phase.phase, phase.sample].filter(Boolean).join('　') : part?.title || name
   const k = item[1]
   const line = el('div', ''),
     c = el('input', '')
   const body = btn('', () => selectFiles([i]))
   body.title = '单独查看 ' + name
   body.append(
-    el('strong', part?.title || name),
+    el('strong', title),
     el('small', channelLine(item)),
   )
   c.type = 'checkbox'

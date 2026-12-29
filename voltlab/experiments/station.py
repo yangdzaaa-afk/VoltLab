@@ -202,3 +202,24 @@ def resolve_stages(row):
     if plan.count != form.samples:
         raise ValueError("分段点数和波形预览不一致，请核对采样周期")
     return plan, description, form.num("sens")
+
+
+def resolve_phases(row):
+    """Use the same current schedule and unshifted electrode limits as the editor."""
+    from .profiles import Profile, intervals
+
+    if (
+        not isinstance(row, dict)
+        or row.get("tech") not in ("cp", "psa")
+        or row.get("basis") not in ("rhe", "raw")
+        or not isinstance(row.get("fields"), dict)
+        or not isinstance(row.get("ref"), dict)
+    ):
+        raise ValueError("请先填写计时电位或电位溶出参数")
+    form = Profile(row, reference(row["ref"]), True)
+    form.render()
+    plan = form.current_plan
+    if not plan:
+        raise ValueError("无法按当前条件试读。" + "。".join(form.warnings))
+    n = plan.voltage_count if form.tech == "cp" else intervals(form.num("duration"), plan.sample_us / 1e6)
+    return plan, n

@@ -3,6 +3,7 @@ from scipy.optimize import least_squares
 from scipy.stats import linregress
 
 from voltlab.analysis.convention import positive
+from voltlab.data import phases
 from voltlab.data.units import impedance_axis
 
 
@@ -213,9 +214,17 @@ def process(items, o):
                     printed is not None or "接收累积电量 / C" in source or "阶跃序列 / V vs. Ref." in meta
                 )
                 label = "首末点间梯形积分" if paired and not o.get("recipe") else "积分"
-                integral = np.trapezoid(y, x)
-                result = f"{integral:.5g} mC/cm²" if area else charge_text(integral)
-                msg += f" · {label} {result}"
+                integral = phases.integrate(name, x, y)
+                if phases.phased(name) and not o.get("recipe"):
+                    label = "各保持段内积分之和" if name.technique == "CP" else "首末点间梯形积分"
+                    native = source.get("原厂监测电量 / C")
+                    if native is not None:
+                        msg += f" · 原厂监测电量 {charge_text(native[len(x) - 1])}"
+                if integral is not None:
+                    result = f"{integral:.5g} mC/cm²" if area else charge_text(integral)
+                    msg += f" · {label} {result}"
+                else:
+                    msg += " · 各段仅一个读数，未积分"
             if (getattr(name, "metadata", None) or {}).get("时间轴"):
                 msg += " · " + name.metadata["时间轴"]
             if (

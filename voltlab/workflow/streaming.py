@@ -4,14 +4,25 @@ import time
 from copy import deepcopy
 from math import ceil
 
-from voltlab.data import TraceName
+from voltlab.data import TraceName, phases
 from voltlab.workflow.sessions import Recorder, Recording, describe_items
 
 
 class Stream(Recording):
     """Record every channel on a worker thread. Preview only the chosen channel."""
 
-    def __init__(self, source, settings, *, channel=0, seconds=0, follow=False, idle=0, folder=None):
+    def __init__(
+        self,
+        source,
+        settings,
+        *,
+        channel=0,
+        seconds=0,
+        follow=False,
+        idle=0,
+        folder=None,
+        follow_phase=False,
+    ):
         if type(channel) is not int or not 0 <= channel < len(source.items):
             raise ValueError("请选择有效的显示通道")
         if type(seconds) not in (float, int) or not 0 <= seconds <= 600:
@@ -29,7 +40,16 @@ class Stream(Recording):
         self.context = dict(channel=channel, method=source.method, origin=source.origin, idle=idle)
         self.message = ""
         self.waiting = ""
-        meta = describe_items(source.items, planned=source.planned)
+        self.phased = getattr(source, "phased", False)
+        if (
+            type(follow_phase) is not bool
+            or follow_phase
+            and (not self.phased or settings.get("mode", "raw") != "raw" or settings.get("recipe"))
+        ):
+            raise ValueError("跟随阶段只适用于未处理的分时试读曲线")
+        if self.phased:
+            self.context.update(phased=True, followPhase=follow_phase and len(source.items) > 1)
+        meta = describe_items(source.items, planned=source.lengths if self.phased else source.planned)
         super().__init__(source.items, dict(settings, capture=self.context), meta, folder)
         self.total = source.planned
 
@@ -37,19 +57,42 @@ class Stream(Recording):
     def channel(self):
         # The preview, title, and selected row must always belong to the
         # same committed revision, including a switch just before stopping.
+        if self.phased:
+            return phases.selected(self.items, self.published["capture"])
         return self.published["capture"]["channel"]
+
+    def _received(self):
+        return max(self.counts) if self.phased else super()._received()
 
     def can_switch(self, current, channel):
         if type(channel) is not int or not 0 <= channel < len(self.items):
             return False
-        return self.items[current][1][0] == self.items[channel][1][0] or (
-            self.source.method == "ECN"
-            and len(self.items) == 2
-            and {self.items[current][1][0], self.items[channel][1][0]} == {"t", "U"}
+        return (
+            self.phased
+            or self.items[current][1][0] == self.items[channel][1][0]
+            or (
+                self.source.method == "ECN"
+                and len(self.items) == 2
+                and {self.items[current][1][0], self.items[channel][1][0]} == {"t", "U"}
+            )
         )
 
     def change(self, settings, note="", *, channel=None):
-        current = self.settings["capture"]["channel"]
+        current = self.channel if self.phased else self.settings["capture"]["channel"]
+        if self.phased:
+            if note and channel is None and settings is self.settings:
+                return super().change(settings, note)
+            auto = self.settings["capture"]["followPhase"] if channel is None else channel == -1
+            if auto and (settings.get("mode", "raw") != "raw" or settings.get("recipe")):
+                if channel == -1:
+                    raise ValueError("请先切回原始曲线并关闭处理步骤，再跟随阶段")
+                auto = False
+            if channel == -1:
+                channel = current
+            if channel is not None and (
+                not self.can_switch(current, channel) or self.counts[channel] < 2
+            ):
+                raise ValueError("该通道尚未收到两个完整点")
         if channel is None:
             channel = current
         if not self.can_switch(current, channel):
@@ -57,8 +100,10 @@ class Stream(Recording):
         if self.items[current][1][0] != self.items[channel][1][0] and (
             settings.get("mode", "raw") != "raw" or settings.get("recipe")
         ):
-            raise ValueError("两路的量纲不同，请先切回原始曲线并取消处理步骤，再切换 ECN 通道")
+            raise ValueError("两路的量纲不同，请先切回原始曲线并取消处理步骤，再切换通道")
         context = dict(self.context, channel=channel)
+        if self.phased:
+            context["followPhase"] = auto
         return super().change(dict(settings, capture=context), note)
 
     def snapshot(self):
@@ -91,12 +136,28 @@ class Stream(Recording):
                     sampleBytes=self.source.sample_bytes,
                 ),
             )
-            return items[self.channel : self.channel + 1], info, items, deepcopy(self.published)
+            options = deepcopy(self.published)
+            if self.phased:
+                info["points"] = sum(self.counts)
+                info["capture"].update(
+                    phased=True,
+                    counts=self.counts.copy(),
+                    followPhase=options["capture"]["followPhase"],
+                    requested=options["capture"]["channel"],
+                    labels=[name.metadata["通道"] for name, _ in self.items],
+                )
+                if not items:
+                    return [], info, [], options
+                rows = phases.available(self.items, options)
+                info["capture"]["shift"] = options.get("shift")
+                index = options["capture"]["channel"]
+                return [rows[index]], info, rows, options
+            return items[self.channel : self.channel + 1], info, items, options
 
     def _write(self, rec, capture, state):
         items = capture.traces(TraceName)
-        meta = describe_items(items, planned=self.source.planned)
-        counts = [capture.count] * len(items)
+        meta = describe_items(items, planned=self.source.lengths if self.phased else self.source.planned)
+        counts = capture.counts if self.phased else [capture.count] * len(items)
         self._commit(rec, counts, state, items=items, meta=meta)
 
     def _work(self):
@@ -128,7 +189,10 @@ class Stream(Recording):
                         except (OSError, ValueError) as exc:
                             capture.finish(str(exc))
                         received = capture.receiver.offset + len(capture.receiver.pending)
-                        target = self.seconds * min(1.0, received / (capture.spec.size * self.total))
+                        if self.phased:
+                            target = self.seconds * capture.count / self.total
+                        else:
+                            target = self.seconds * min(1.0, received / (capture.spec.size * self.total))
                     if self.idle and not capture.closed:
                         # A stream of lone bytes must not keep a stalled point alive.
                         if capture.count > before:
@@ -149,8 +213,8 @@ class Stream(Recording):
                         self.message = capture.issue
                         revisions = bool(self.pending)
                     done = capture.closed
-                    ready = capture.count >= 2
-                    changed = capture.count > self.counts[0]
+                    ready = (max(capture.counts) if self.phased else capture.count) >= 2
+                    changed = capture.count > (sum(self.counts) if self.phased else self.counts[0])
                     due = changed and (rec is None or now - last_commit >= 0.075)
                     if ready and (done or due or revisions):
                         if rec is None:

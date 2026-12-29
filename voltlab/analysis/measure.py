@@ -5,6 +5,7 @@ from scipy.stats import linregress
 
 from voltlab.analysis.convention import scan_direction
 from voltlab.analysis.core import charge_text, number, process
+from voltlab.data import phases
 from voltlab.data.units import scale_current
 
 
@@ -109,6 +110,9 @@ def measure(items, o, preview=False):
             raise ValueError("在曲线上横向拖选，或填写两端数值")
         lo, hi = window
         for i, ((name, x, y, _), (_, (_, raw, _, _))) in enumerate(zip(lines, chosen)):
+            gaps = phases.breaks(name, x)
+            if len(gaps) and np.any((lo < x[gaps] - 1e-12) & (hi > x[gaps - 1] + 1e-12)):
+                raise ValueError("选区跨过未采样时段，请在同一连续段内选取")
             v, w, u = clip(x, y, raw, lo, hi)
             desc = f"{i + 1:02}  {name}  ·  "
             if potential:
@@ -241,8 +245,14 @@ def time_automatic(items, o):
     gain = unit_factor(unit, number(o, "area"))
     for index, ((name, (_, x, y, _)), (_, shown, ordinate, _)) in enumerate(zip(items, lines), 1):
         found = []
-        for p in detect_time(x, y, lo, hi, cut, polarity):
-            left, right, j = p.left, p.right, p.apex
+        hits = (
+            (part.start, p)
+            for part in phases.sections(name, x)
+            if part.stop - part.start >= 2
+            for p in detect_time(x[part], y[part], lo, hi, cut, polarity)
+        )
+        for offset, p in hits:
+            left, right, j = offset + p.left, offset + p.right, offset + p.apex
             vx = shown[left : right + 1]
             base = np.interp(vx, x[[left, right]], y[[left, right]]) / gain
             found.append((vx, ordinate[left : right + 1], base, j - left, 1 if p.current > 0 else -1))
@@ -258,8 +268,8 @@ def time_automatic(items, o):
                 "峰点序号": j + 1,
                 "终点序号": right + 1,
                 "tp / s": x[j],
-                "半高时间 / s": x[p.half],
-                "半高宽 / s": x[p.trailing] - x[p.half],
+                "半高时间 / s": x[offset + p.half],
+                "半高宽 / s": x[offset + p.trailing] - x[offset + p.half],
                 "原始峰点电流 / A": y[j],
                 "基线电流 / A": y[j] - p.current,
                 "ip / A": p.current,

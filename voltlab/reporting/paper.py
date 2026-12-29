@@ -16,6 +16,7 @@ from matplotlib.ticker import (
     NullFormatter,
 )
 
+from voltlab.data import phases
 from voltlab.reporting import annotations, appearance, layers
 
 preset_dir = Path.home() / ".codex/chart-presets"
@@ -442,6 +443,18 @@ def chart(
                     ax.axvspan(left, right, color="#a8b2b6", alpha=0.12, zorder=0)
                 breaks = np.flatnonzero(missing) + 1
                 x, y = np.insert(x, breaks, np.nan), np.insert(y, breaks, np.nan)
+            cuts = phases.breaks(name, x)
+            if len(cuts):
+                # Use NaNs only in the renderer. Data tables, cursor indices
+                # and exports retain the actual points and acquisition order.
+                edges = np.r_[0, cuts, len(x)]
+                singletons = edges[:-1][np.diff(edges) == 1]
+                if len(singletons) and not marker and not traces[i]["marker"]:
+                    ax.scatter(x[singletons], y[singletons], s=13, color=color, zorder=3)
+                x, y = (
+                    np.insert(np.asarray(x, float), cuts, np.nan),
+                    np.insert(np.asarray(y, float), cuts, np.nan),
+                )
             appearance.draw_line(ax, x, y, traces[i], marker, name == "ΔI/2")
             if getattr(rows, "focus", None):
                 ax.lines[-1].set_alpha(0.30)

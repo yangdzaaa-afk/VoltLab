@@ -91,10 +91,17 @@ class Api:
                 row += ("internal" if internal else "FTACV", details)
             elif internal:
                 row += ("internal",)
+            elif "分时说明" in (getattr(name, "metadata", None) or {}):
+                row += ("phases",)
             elif "分段时序" in (getattr(name, "metadata", None) or {}):
                 row += ("stages",)
             if "试读方案" in (getattr(name, "metadata", None) or {}):
-                row += ({"trial": True},)
+                trial = {"trial": True}
+                if row[5:6] == ("phases",):
+                    trial.update(
+                        phase=name.metadata.get("通道"), sample=name.metadata["试读方案"].get("name")
+                    )
+                row += (trial,)
             rows.append(row)
         return rows
 

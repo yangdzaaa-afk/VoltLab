@@ -6,7 +6,7 @@ from voltlab.analysis import baselines, signals
 from voltlab.analysis.core import number, process
 from voltlab.analysis.measure import branches
 from voltlab.analysis.points import keep_slice
-from voltlab.data import TraceName
+from voltlab.data import TraceName, phases
 from voltlab.data.units import scale_current
 
 NAMES = {
@@ -68,7 +68,7 @@ def axis_step(x):
 
 def slices(name, k, x):
     if k != "E":
-        return [slice(0, len(x))]
+        return phases.sections(name, x)
     pieces = branches(x)
     # The vertex belongs to the next segment in CHI uniform scan records.
     return [slice(s.start, s.stop - int(i < len(pieces) - 1)) for i, s in enumerate(pieces)]
@@ -95,6 +95,8 @@ def combine(items, step):
         raise ValueError("扫速不同，不能直接扣背景或平均")
     n0, (k, x, y, f) = items[0]
     for n, (kind, xx, yy, ff) in items[1:]:
+        if not np.array_equal(phases.breaks(n0, x), phases.breaks(n, xx)):
+            raise ValueError("两条曲线的采样中断位置不同，不能直接扣背景或平均")
         coord1, coord2 = (f, ff) if k == "Z" else (x, xx)
         if len(coord1) != len(coord2) or not np.allclose(coord1, coord2, rtol=1e-8, atol=1e-10):
             raise ValueError("横轴网格或扫描分段不一致，未进行扣除或平均")
@@ -103,6 +105,7 @@ def combine(items, step):
         v = TraceName(title)
         v.technique = getattr(n0, "technique", None)
         v.scan = getattr(n0, "scan", None)
+        v.gap_times = phases.gap_times(n0)
         return v
 
     if step["op"] == "mean":
@@ -319,6 +322,10 @@ def transform(items, o):
             labels2 = list(labels)
             a = [x, y]
             a[axis], labels2[axis] = math_operation(a[axis], o, labels[axis])
+            cuts = phases.breaks(name, x)
+            if len(cuts) and axis == 0:
+                name = TraceName(str(name))
+                name.gap_indices = cuts
             out.append((name, a[0], a[1], None))
             notes.append(f"{index:02}  {name}  ·  对 {dim.upper()} 列运算 · {len(a[0])} 点")
             continue

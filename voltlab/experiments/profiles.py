@@ -747,7 +747,7 @@ class Profile:
             u = self.volts("ei")
             if u == self.volts("ef"):
                 raise ValueError("沉积与终止电位应不同")
-            assessed_clock(self, dt)
+            self.current_plan, _ = assessed_clock(self, dt)
             self.phase("沉积", deposit, f"{u:g} V")
             if self.quiet:
                 self.phase("静置", self.quiet)
@@ -792,6 +792,7 @@ class Profile:
         if n > 1 and a * b >= 0:
             self.warnings.append("两段设定没有换向，请核对电流极性")
         plan, dt = assessed_clock(self, dt)
+        self.current_plan = plan
         if plan:
             times = tuple(num * dt for num in plan.counts[:2])
             holds = tuple(num * dt for num in plan.counts[2:])

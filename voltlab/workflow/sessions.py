@@ -10,6 +10,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+from voltlab.data import phases
 from voltlab.workflow.prefix import visible_name
 from voltlab.workflow.storage.channels import (
     create_chunks,
@@ -59,6 +60,13 @@ def load(path, revision=None, cut=False, *, single_input=False):
             or (counts is not None and len(counts) != len(rows))
         ):
             raise ValueError("记录清单不完整")
+        context = settings.get("capture")
+        split = (
+            source == "capture"
+            and current
+            and isinstance(context, dict)
+            and context.get("phased") is True
+        )
         result = read_channels(
             db,
             rows,
@@ -67,7 +75,11 @@ def load(path, revision=None, cut=False, *, single_input=False):
             counts=counts,
             recording=True,
             single_input=single_input and current and source == "instrument",
+            split=split,
         )
+        if split:
+            phases.validate(result)
+            result = phases.available(result, settings)
     return result, settings, ("bookmark" if counts is not None else state)
 
 
@@ -83,7 +95,7 @@ def describe(path):
         return dict(
             file=path.name,
             finish=details.get("接收状态"),
-            points=details.get("有效点数"),
+            points=details.get("分时总点数", details.get("有效点数")),
             source=source,
             state=state,
             first=rows[0][0],
@@ -117,9 +129,9 @@ def timeline(path):
                 dict(
                     seq=seq,
                     stamp=stamp,
-                    points=n[0] if cfg.get("capture") else sum(n),
-                    available=min(n) >= 2,
-                    channel=label,
+                    points=sum(n) if capture.get("phased") or not capture else n[0],
+                    available=(max(n) if capture.get("phased") else min(n)) >= 2,
+                    channel="跟随阶段" if capture.get("followPhase") else label,
                     note=note,
                     mode=cfg.get("mode", "raw"),
                     steps=len(cfg.get("recipe", [])),
@@ -261,6 +273,9 @@ class Recording:
         if self.thread.ident is not None:
             self.thread.join()
 
+    def _received(self):
+        return min(self.counts)
+
     def change(self, settings, note=""):
         data = encode(settings)
         if len(data) > 1000000 or len(note) > 240:
@@ -270,7 +285,7 @@ class Recording:
                 raise ValueError("本次记录已结束，可将修改另存为分析记录")
             if not note and data == self.serialized:
                 return self.revision
-            if note and min(self.counts) < 2:
+            if note and self._received() < 2:
                 raise ValueError("请在收到两个点后再添加标记")
             self.settings = json.loads(data)
             self.serialized = data

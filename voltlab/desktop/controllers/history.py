@@ -288,7 +288,8 @@ def playback(api, cmd, p):
     if streaming:
         items, info, all_items, options = run.view()
         if info["state"] != "running":
-            info["library"] = api._capture.publish(api, all_items, run.channel, options)
+            channel = options["capture"]["channel"] if run.phased else run.channel
+            info["library"] = api._capture.publish(api, all_items, channel, options)
     else:
         items, info = run.snapshot()
     info["record"] = run.path.name

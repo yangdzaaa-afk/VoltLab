@@ -9,11 +9,11 @@ from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
-from voltlab.data import bench, current_program, noise
+from voltlab.data import bench, current_program, noise, phases
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
-from voltlab.workflow import coulometry, fourier, stages
+from voltlab.workflow import coulometry, fourier, phase_report, stages
 from voltlab.workflow.prefix import quality_notes, visible_name
 
 
@@ -56,6 +56,10 @@ def prepare(items, o, preview=False):
     resistor = bench.guard(items, o)
     if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
         o["shift"] = str(reference(o["ref"])) if o["basis"] == "raw" else "0"
+    elif items[0][1][0] == "t" and phases.phased(items[0][0]):
+        # One saved set of conditions is reused across both channels. Only
+        # voltage levels in the stage table use the reference on a current trace.
+        o.pop("shift", None)
     plan = o.get("conditionsFrom")
     events = [(name, check_limit(name, d, plan), differences(name, plan)) for name, d in items]
     checks = []
@@ -74,7 +78,9 @@ def prepare(items, o, preview=False):
         labels, rows = bench.presentation(labels, rows, o)
         result = labels, rows, notes
     report = Prepared(result, checks)
-    intervals = stages.statistics(items, o, preview=preview)
+    intervals = stages.statistics(items, o, preview=preview) or phase_report.statistics(
+        items, o, preview=preview
+    )
     if intervals:
         report.stages = intervals
     if resistor:

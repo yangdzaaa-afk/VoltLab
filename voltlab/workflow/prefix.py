@@ -2,13 +2,13 @@
 
 import numpy as np
 
-from voltlab.data import TraceName
+from voltlab.data import TraceName, phases
 
 
 def visible_name(name, count, *, bookmark=False):
     source = getattr(name, "source", None) or {}
     info = getattr(name, "metadata", None) or {}
-    vlrx = info.get("格式") in ("VoltLab 接收记录 VLRX/1", "VoltLab USB")
+    vlrx = info.get("格式") in ("VoltLab 接收记录 VLRX/1", "VoltLab USB", phases.FORMAT)
     partial = vlrx and (bookmark or info.get("有效点数") != count)
     if not partial and (not source or all(len(v) == count for v in source.values())):
         return name
@@ -25,6 +25,9 @@ def visible_name(name, count, *, bookmark=False):
         info = dict(info)
         for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数", "越限读数"):
             info.pop(key, None)
+        if info.get("格式") == phases.FORMAT:
+            info.pop("分时总点数", None)
+            info.pop("单独读数", None)
         if info.get("格式") == "VoltLab USB":
             for key in (
                 "退出序列",
@@ -71,7 +74,7 @@ def quality_notes(name):
                 f"{name} · 采集前内阻估算 {initial['resistance_ohm']:.1f} Ω，"
                 f"采集档零点 {initial['zero_current_uA']:+.3f} µA。"
             )
-    if info.get("格式") not in ("VoltLab 接收记录 VLRX/1", "VoltLab USB"):
+    if info.get("格式") not in ("VoltLab 接收记录 VLRX/1", "VoltLab USB", phases.FORMAT):
         return
     flags = (getattr(name, "source", None) or {}).get("溢出标志")
     if flags is not None:

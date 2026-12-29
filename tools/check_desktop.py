@@ -31,6 +31,7 @@ def controls(window, *, timeout=12):
 
 def exercise(host, api, inbox):
     from tools.verify.desktop.fourier import check_fourier
+    from tools.verify.desktop.phase_trial import check_phases
     from tools.verify.desktop.projects import check_project
     from tools.verify.desktop.step_table import check_stages, check_steps
 
@@ -151,7 +152,8 @@ def exercise(host, api, inbox):
     check_steps(evaluate, until, click, loaded)
     check_fourier(evaluate, until, click, loaded)
     check_stages(evaluate, until, click, loaded)
-    return "SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_phases(evaluate, until, click, loaded)
+    return "CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -661,8 +663,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 8:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/8")
+        if not outcome or len(saved) != 10:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/10")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = [sessions.load(p)[0] for p in saved]
@@ -681,6 +683,9 @@ def main():
         assert len(times) == 224 and abs(times[-1] - 4.2) < 1e-8
         assert name.metadata["试读方案"]["fields"]["si"] == "2"
         assert list(name.source["程序段号"]) == [1] * 100 + [2] * 10 + [3] * 100 + [4] * 14
+        for method, counts in (("CP", [30, 30]), ("PSA", [20, 100])):
+            groups = [items for items in histories if items and items[0][0].technique == method]
+            assert len(groups) == 1 and [len(d[1]) for _, d in groups[0]] == counts
         print(outcome[0])
 
 

@@ -6,7 +6,7 @@ import zlib
 
 import numpy as np
 
-from voltlab.data import TraceName
+from voltlab.data import TraceName, phases
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.prefix import visible_name
 
@@ -27,11 +27,17 @@ def reader(path):
 
 def describe_items(items, *, planned=None):
     meta = []
-    for n, (k, x, y, f) in items:
+    for index, (n, (k, x, y, f)) in enumerate(items):
+        separate = type(planned) is tuple and phases.phased(n)
+        length = planned[index] if separate else planned
         extra = getattr(n, "source", None) or {}
         cols = (2 if f is None else 3) + len(extra)
         if (
-            (len(x) < 2 if planned is None else type(planned) is not int or planned < max(2, len(x)))
+            (
+                len(x) < 2
+                if length is None
+                else type(length) is not int or length < max(1 if separate else 2, len(x))
+            )
             or len(x) != len(y)
             or (k == "Z") != (f is not None)
             or (f is not None and len(f) != len(x))
@@ -45,7 +51,7 @@ def describe_items(items, *, planned=None):
                 str(n),
                 getattr(n, "scan", None),
                 k,
-                len(x) if planned is None else planned,
+                len(x) if length is None else length,
                 cols,
                 getattr(n, "technique", None),
                 getattr(n, "metadata", None),
@@ -95,7 +101,15 @@ def restore_usb_volts(name):
 
 
 def read_channels(
-    db, rows, *, complete=True, current=True, counts=None, recording=False, single_input=False
+    db,
+    rows,
+    *,
+    complete=True,
+    current=True,
+    counts=None,
+    recording=False,
+    single_input=False,
+    split=False,
 ):
     """Decode exactly the requested prefixes after validating all recorded chunks."""
     result = []
@@ -127,6 +141,7 @@ def read_channels(
             name.scan = speed
         labels = extra[2] if len(extra) > 2 else []
         primary = 3 if k == "Z" else 2
+        separate = split and recording and phases.phased(name)
         if (
             not isinstance(labels, list)
             or len(labels) > 128
@@ -134,7 +149,7 @@ def read_channels(
             or len(labels) != len(set(labels))
             or cols != primary + len(labels)
             or not isinstance(n, int)
-            or n < 2
+            or n < (1 if separate else 2)
         ):
             raise ValueError("记录通道或长度异常")
         buf = bytearray()
@@ -159,7 +174,7 @@ def read_channels(
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )
-        if len(buf) < (8 if one else 16) * cols:
+        if not separate and len(buf) < (8 if one else 16) * cols:
             raise ValueError("记录尚不足两个点")
         arr = np.frombuffer(buf, dtype="<f8").reshape(-1, cols)
         if not np.isfinite(arr).all():
@@ -170,7 +185,7 @@ def read_channels(
         if size is not None:
             name.frames = waveforms.read(db, i, len(arr), size)
         if counts is not None:
-            if not isinstance(counts[i], int) or not 2 <= counts[i] <= len(arr):
+            if type(counts[i]) is not int or not (0 if separate else 2) <= counts[i] <= len(arr):
                 raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
             arr = arr[: counts[i]]
             if size is not None:
