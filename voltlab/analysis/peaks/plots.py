@@ -6,7 +6,7 @@ import numpy as np
 
 from voltlab.analysis.convention import scan_direction
 from voltlab.analysis.core import number
-from voltlab.analysis.measure import MeasuredRows, branches
+from voltlab.analysis.measure import MeasuredRows, peak_sections
 from voltlab.analysis.peaks.autopeak import detect
 from voltlab.analysis.peaks.transforms import (
     crossing,
@@ -37,14 +37,13 @@ def segment(name, data, i):
     k, x, y, _ = data
     if k != "E" or len(x) != len(y) or len(x) < 3 or not np.isfinite([x, y]).all():
         raise ValueError("请选择电位扫描数据")
-    spans = branches(x)
+    spans = peak_sections(name, x)
     if not 1 <= i <= len(spans):
         raise ValueError(f"{name} 只有 {len(spans)} 段")
     sl = spans[i - 1]
-    end = sl.stop - int(sl.stop < len(x) and getattr(name, "technique", None) in ("CV", "TAFEL", "SCV"))
-    if end - sl.start < 3:
+    if sl.stop - sl.start < 3:
         raise ValueError(f"{name} 所选段尚无足够数据")
-    return x[sl.start : end], y[sl.start : end], len(spans)
+    return x[sl], y[sl], len(spans)
 
 
 def window(o, shift, x):
@@ -126,7 +125,7 @@ def calculate(items, o):
     rows = MeasuredRows([])
     notes = []
     rows.points = []
-    rows.segments = min(len(branches(d[1])) for _, d in items)
+    rows.segments = min(len(peak_sections(name, d[1])) for name, d in items)
     label = KINDS[kind]
     dx = dy = 0.0
     gain = 1.0

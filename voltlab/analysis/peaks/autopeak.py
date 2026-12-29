@@ -139,6 +139,32 @@ def candidate(x, y, d, left, right, sign, step, shape):
     return Peak(left + top, left + half, trailing, left, right, float(ip), area, float(last))
 
 
+def regular(x, step):
+    """Only allow monotone sample intervals, including single-precision storage noise."""
+    if not np.isfinite(step) or step <= 0 or x[0] == x[-1]:
+        return False
+    diff = np.diff(x) * np.sign(x[-1] - x[0])
+    if np.any(diff <= 0):
+        return False
+    error = np.abs(diff - step)
+    base = step * 2e-5 + 1e-10
+    if np.all(error <= base):
+        return True
+    # A subtraction of two rounded coordinates can lose up to half
+    # a spacing from each endpoint. Never stretch a nonuniform ASCII grid.
+    if np.max(error) > step * 0.01 or np.max(np.abs(x)) > 100:
+        return False
+    stored = np.asarray(x, dtype=np.float32)
+    if not np.array_equal(stored, x):
+        return False
+    radius = np.spacing(np.abs(stored)).astype(float) * 0.5
+    bound = base + (radius[0] + radius[-1]) / (len(x) - 1) + radius[:-1] + radius[1:]
+    # The last pulse coordinate may be snapped to the requested end.
+    # This compares one rounded endpoint with many rounded increments.
+    bound[-1] += radius[0] + len(x) * float(np.spacing(np.float32(step))) * 0.5
+    return bool(np.all(error <= bound))
+
+
 def detect(x, y, span=0.5, shape="diffusion", polarity="scan", step=None):
     """Return individual peaks in V, A and V·A. No ordinate scaling or iR here."""
     if shape not in ("diffusion", "gaussian", "sigmoid") or polarity not in ("scan", "up", "down"):
@@ -149,11 +175,7 @@ def detect(x, y, span=0.5, shape="diffusion", polarity="scan", step=None):
         raise ValueError("搜索宽度必须大于零")
     if step is None:
         step = abs(float(x[-1] - x[0])) / (len(x) - 1)
-    if (
-        not np.isfinite(step)
-        or step <= 0
-        or not np.allclose(np.diff(x), np.sign(x[-1] - x[0]) * step, rtol=2e-5, atol=1e-10)
-    ):
+    if not regular(x, step):
         raise ValueError("自动寻峰需要单向等间隔的原始扫描段")
     step = float(np.float32(step))
     span = float(np.float32(span))

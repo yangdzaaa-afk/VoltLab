@@ -32,6 +32,40 @@ def branches(x):
     return [slice(int(a), int(b) + 1) for a, b in zip(edges, edges[1:])]
 
 
+def peak_sections(name, x):
+    """Assign each CHI reversal to one leg without discarding either midpoint."""
+    method = getattr(name, "technique", None)
+    if method not in ("CV", "SCV", "TAFEL"):
+        return branches(x)
+    source = getattr(name, "source", None) or {}
+    if "扫描段" in source and (getattr(name, "metadata", None) or {}).get("试读方案"):
+        tags = np.asarray(source["扫描段"])
+        if (
+            tags.shape == np.shape(x)
+            and len(tags)
+            and tags[0] == 1
+            and np.isin(np.diff(tags), [0, 1]).all()
+        ):
+            cuts = np.flatnonzero(np.diff(tags)) + 1
+            edges = [0, *map(int, cuts), len(x)]
+            return [slice(a, b) for a, b in zip(edges, edges[1:])]
+    # At a shared vertex the next scan owns the reading. For interval
+    # midpoints the short interval straddles the vertex instead.
+    cuts = [s.start for s in branches(x)[1:]]
+    if method == "CV" and cuts:
+        delta = np.abs(np.diff(x))
+        step = float(np.median(delta))
+        for i, t in enumerate(cuts):
+            if (
+                t + 1 < len(delta)
+                and delta[t] < 0.999 * step
+                and min(delta[t - 1], delta[t + 1]) >= 0.999 * step
+            ):
+                cuts[i] += 1
+    edges = [0, *cuts, len(x)]
+    return [slice(a, b) for a, b in zip(edges, edges[1:])]
+
+
 def clip(x, y, raw, lo, hi):
     # Work on one monotone branch. Interpolate endpoints only, never sort a loop.
     if x[0] > x[-1]:
@@ -324,11 +358,8 @@ def automatic(items, o):
         label = "扩散峰" if diffusive else "高斯峰"
         rate = getattr(name, "scan", None) if technique in ("CV", "LSV", "TAFEL") else None
         found = []
-        for segment, sl in enumerate(branches(x), 1):
-            # In equal-length CHI BIN scans the vertex starts the next segment.
-            stop = sl.stop - int(sl.stop < len(x) and technique in ("CV", "TAFEL", "SCV"))
-            section = slice(sl.start, stop)
-            sx, sy = x[section], y[section]
+        for segment, sl in enumerate(peak_sections(name, x), 1):
+            sx, sy = x[sl], y[sl]
             if len(sx) < 6:
                 continue
             direction = "降电位" if sx[0] > sx[-1] else "升电位"
