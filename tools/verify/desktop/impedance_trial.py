@@ -25,7 +25,12 @@ def check_impedance(ev, until, click, loaded):
     run("eis", high=100000, low=0.1, ppd=10)
     assert ev("activeKind==='Z' && files.at(-1)[2]===61")
     for mode, unit in [("bode", "Hz"), ("phase", "°"), ("negative", "°"), ("raw", "Ω")]:
+        title = {"bode": "Bode 幅值", "phase": "Bode 相位", "negative": "Bode 负相位", "raw": "Nyquist"}[
+            mode
+        ]
         click(f'#modes [data-mode="{mode}"]')
         until(
-            loaded + f" && $('mode').value==='{mode}' && $('readout').innerText.includes('{unit}')", mode
+            loaded
+            + f" && $('mode').value==='{mode}' && $('readout').innerText.includes('{unit}') && $('plotName').textContent==='{title}'",
+            mode,
         )

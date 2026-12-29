@@ -39,6 +39,7 @@ def exercise(host, api, inbox):
     from tools.verify.desktop.scan_trial import check_scans
     from tools.verify.desktop.step_table import check_stages, check_steps
     from tools.verify.desktop.timed_trial import check_timed
+    from tools.verify.desktop.trial_batch import check_trial_batch
 
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
@@ -162,7 +163,8 @@ def exercise(host, api, inbox):
     check_scans(evaluate, until, click, loaded)
     check_pulses(evaluate, until, click, loaded)
     check_impedance(evaluate, until, click, loaded)
-    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_trial_batch(evaluate, until, click, loaded)
+    return "多方法连续试读、暂停、恢复与归档，CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -672,11 +674,26 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 24:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/24")
+        if not outcome or len(saved) != 28:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/28")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
-        histories = [sessions.load(p)[0] for p in saved]
+        histories = []
+        series = []
+        for file in saved:
+            items, settings, state = sessions.load(file)
+            batch = settings.get("batch") or {}
+            if batch.get("trial"):
+                series.append((batch["step"], items[0][0].technique, state, len(items), settings["mode"]))
+            else:
+                histories.append(items)
+        assert len(histories) == 24
+        assert sorted(series) == [
+            (1, "CV", "complete", 1, "autopeak"),
+            (1, "CV", "stopped", 1, "autopeak"),
+            (2, "DDPA", "complete", 4, "pulsePairs"),
+            (3, "IMP", "complete", 1, "phase"),
+        ]
         trials = [
             items[0]
             for items in histories
