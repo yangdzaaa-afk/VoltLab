@@ -105,6 +105,7 @@ class Samples:
         self.potential = potential
         self.labels = labels
         self.fft = fft
+        self.frames = [] if fft else None
         self.multi = multi
         self.has_current = has_current
         self.has_overflow = has_overflow
@@ -151,6 +152,11 @@ class Samples:
 
         if not np.isfinite(rows).all():
             raise ValueError("接收信号中有非有限值")
+        if self.fft:
+            needed = len(points) * spec.size
+            if len(data) < needed:
+                raise ValueError("双通道原始采样窗未收齐")
+            self.frames.extend(bytes(data[i : i + spec.size]) for i in range(0, needed, spec.size))
         self.count += len(points)
 
     def traces(self, capture, name_type):
@@ -190,16 +196,33 @@ class Samples:
                 from .sweep_trial import describe as describe_sweep
 
                 info["试读说明"] = capture.note
-                describe_sweep(spec, capture.design, source, self.count)
+                if not self.fft:
+                    describe_sweep(spec, capture.design, source, self.count)
         if hasattr(rec, "drive"):
             source.update(rec.drive.columns(self.count))
             info.update(rec.metadata())
-        if not self.groups:
+        if not self.groups and not self.fft:
             info["原始字节"] = "每点超过 80 字节，原始内容请保留 VLRX 文件"
         if capture.issue:
             info["恢复提示"] = capture.issue
         if self.fft:
-            return fft_traces(a, spec, info, source, title, name_type)
+            info["原始采样窗 / B"] = spec.size
+            periods = (
+                np.full(self.count, spec.settings[0][1], dtype=float)
+                if len(spec.settings) == 1
+                else np.fromiter((row[1] for row in spec.settings[: self.count]), dtype=float)
+            )
+            periods.flags.writeable = False
+            source["窗内采样周期 / s"] = periods
+            if capture.design is not None and capture.note:
+                from .impedance_trial import describe
+
+                describe(spec, capture.design, a, source)
+            items = fft_traces(a, spec, info, source, title, name_type)
+            frames = tuple(self.frames)
+            for name, _ in items:
+                name.frames = frames
+            return items
         scan = spec.rate * 1000 if not self.multi and spec.rate else None
         info.update(
             {

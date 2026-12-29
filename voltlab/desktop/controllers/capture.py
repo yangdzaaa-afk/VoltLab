@@ -219,6 +219,8 @@ def start(api, _cmd, p):
     item = source.items[channel]
     mode = p.get("mode", "raw")
     supported = coulometry.modes(source.method, item[1][0])
+    if item[1][0] == "Z":
+        supported = (*supported, "bode", "phase", "negative")
     if pulse_mode := pulse_review.available(item[0], item[1][0]):
         supported = (*supported, pulse_mode)
     if "净电量 / C" in (item[0].source or {}):

@@ -9,6 +9,7 @@ const signalInput = (() => {
 
   const phased = ['cp', 'psa']
   const timedMethods = { it: '恒电位试读', be: '电解与电量', ocp: '开路电位', ecn: '噪声与统计' }
+  const impedanceMethods = { eis: '扫频与相位', impe: '偏置与阻抗', impt: '时间与阻抗' }
   const pulseMethods = { dpa: '两路与差值', ddpa: '双差分四路', tpa: '第三脉冲', ipad: '积分窗与电量' }
   const scanMethods = {
     cv: '循环与寻峰', lsv: '扫描与寻峰', scv: '阶梯与寻峰', tafel: '去程与回程',
@@ -16,6 +17,7 @@ const signalInput = (() => {
     acv: '基频与分量', shacv: '二次谐波与分量',
   }
   const trialKey = () => {
+    if (tech in impedanceMethods) return 'impedance'
     if (tech in pulseMethods) return 'pulses'
     if (tech in scanMethods) return 'sweeps'
     if (tech in timedMethods) return 'timed'
@@ -26,6 +28,7 @@ const signalInput = (() => {
 
   function sourceMenu() {
     const source = select([['file', '打开 VLRX 文件…']])
+    if (tech in impedanceMethods) source.add(new Option(code(tech) + ' · 本次设定　' + impedanceMethods[tech], 'impedance'))
     if (tech in pulseMethods) source.add(new Option(code(tech) + ' · 本次设定　' + pulseMethods[tech], 'pulses'))
     if (tech in scanMethods) source.add(new Option(code(tech) + ' · 本次设定　' + scanMethods[tech], 'sweeps'))
     if (tech in timedMethods) source.add(new Option(code(tech) + ' · 本次设定　' + timedMethods[tech], 'timed'))
@@ -56,6 +59,7 @@ const signalInput = (() => {
     return source
   }
   const descriptions = {
+    impedance: '用已知电路生成电流和电压采样窗，逐点检查阻抗、相位与保存结果。试读不连接仪器。',
     modulation: '按本次设定生成模拟电流，核对采样顺序与分析结果。不会启动工作站或旋转电极。',
     drive: '使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。',
     driveLimit: '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
@@ -140,6 +144,12 @@ const signalInput = (() => {
       mode.value = rawTrial ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
       mode.options[0].textContent = input.phaseNote ? '曲线与阶段统计' : input.stageNote ? '曲线与分段响应' : input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
       while (mode.options.length > 4) mode.remove(4)
+      if (row.kind === 'Z') {
+        mode.options[0].textContent = 'Nyquist · 复平面'
+        mode.add(new Option('Bode · 幅值', 'bode'))
+        mode.add(new Option('Bode · 相位', 'phase'))
+        mode.add(new Option('Bode · 负相位', 'negative'))
+      }
       if (row.net) mode.add(new Option('原电量与净电量', 'netCharge'))
       if (row.pulseMode) {
         mode.add(new Option(row.pulseMode === 'pulsePairs' ? '两组差值' : '采样窗与整周期电量', row.pulseMode))
@@ -156,7 +166,7 @@ const signalInput = (() => {
           mode.add(new Option(label, 'ft/' + id))
         mode.value = row.fourier.bands > 1 ? 'ft/all' : 'ft/h1'
       }
-      mode.disabled = auto || (!row.peaks && !timed && !row.fourier && !row.pulseMode)
+      mode.disabled = auto || (!row.peaks && !timed && !row.fourier && !row.pulseMode && row.kind !== 'Z')
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
       reference.hidden = !input.phaseNote && !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)

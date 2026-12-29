@@ -145,6 +145,10 @@ def book(result, items, o):
                     value = json.dumps(value, ensure_ascii=False, allow_nan=False)
                 meta.append([literal(str(n)), literal(title), literal(value)])
     termination.receipt(wb, items)
+    from .sheets.impedance_trial import comparisons
+
+    for table in comparisons(items):
+        _pages(wb, *table)
     if o.get("recipe"):
         steps = wb.create_sheet("处理步骤")
         steps.column_dimensions["B"].width = 24

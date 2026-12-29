@@ -24,11 +24,11 @@ def _trial_source(row, raw, title, note=""):
 
 
 def create(key, row):
-    if key in ("sweeps", "pulses"):
-        from voltlab.acquisition import pulse_trial, sweep_trial
+    if key in ("sweeps", "pulses", "impedance"):
+        from voltlab.acquisition import impedance_trial, pulse_trial, sweep_trial
         from voltlab.experiments.station import resolve_trial
 
-        module = sweep_trial if key == "sweeps" else pulse_trial
+        module = {"sweeps": sweep_trial, "pulses": pulse_trial, "impedance": impedance_trial}[key]
         fields, n = resolve_trial(row, module.METHODS)
         return _trial_source(row, *module.trial(row["tech"], fields, n))
     if key == "timed":

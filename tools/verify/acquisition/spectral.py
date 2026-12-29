@@ -192,6 +192,34 @@ class SpectralHost(InternalHost):
         return n
 
 
+class _GridTrial(sp.Check):
+    """Only the emulator accepts arbitrary spacings. Keep the instrument cases fixed."""
+
+    def channel(self, current, voltage):
+        # Same independent decoder for each window, up to our 11-window test bound.
+        assert self.method == "IMPE" and 2 <= self.count <= 11
+        return sp.Check(self.method, self.frequency, 11, 2, self.up).channel(current, voltage)
+
+
+def verify_steps(exe):
+    from voltlab.data.impedance_program import biases, legacy_biases
+
+    host = SpectralHost(exe)
+    points = cases = 0
+    for inc in (2, 3, 4, 5, 6, 7, 8, 9, 11, 17, 20, 3.34, 4.01, 6.69, 10.04):
+        for up in (True, False):
+            a = -0.01 if up else 0.01
+            expected = legacy_biases(a, -a, inc / 1000)
+            ideal = biases(a, -a, inc / 1000)
+            assert len(ideal) == 1 + int(20 / inc)
+            plan = _GridTrial("IMPE", 2000, len(expected), inc, up)
+            n = host.verify(plan)
+            assert tuple(expected) == host.series(X, n)
+            points += n
+            cases += 1
+    return cases, points
+
+
 def verify(exe):
     host = SpectralHost(exe)
     n = cases = 0
@@ -217,4 +245,6 @@ if __name__ == "__main__":
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print("定频阻抗核查 %d 组、%d 点，未连接仪器。" % verify(parser.parse_args().exe))
+    path = parser.parse_args().exe
+    print("定频阻抗核查 %d 组、%d 点，未连接仪器。" % verify(path))
+    print("定步长和端点容差核查 %d 组、%d 点。" % verify_steps(path))

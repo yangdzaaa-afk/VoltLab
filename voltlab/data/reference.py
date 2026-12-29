@@ -34,6 +34,14 @@ def value(d, key, lo=-math.inf, hi=math.inf):
     return v
 
 
+def shifted(potential, shift):
+    """Reformat an editable setpoint once, with a resolution of one nanovolt."""
+    v = float(potential) + shift
+    if not math.isfinite(v):
+        raise ValueError("请先核对电位输入")
+    return format(v, ".9f").rstrip("0").rstrip(".") if abs(v) >= 5e-10 else "0"
+
+
 def reference(ref):
     kind = ref["kind"]
     if kind == "total":

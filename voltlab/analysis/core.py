@@ -22,6 +22,15 @@ def charge_text(q):
     return small_value(q, "C")
 
 
+def extrema_text(low, high, digits=5):
+    """Add only enough digits to separate a narrow pair in the results panel."""
+    for precision in range(digits, 18):
+        left, right = (format(float(v), f".{precision}g") for v in (low, high))
+        if left != right or low == high:
+            return left, right
+    return repr(float(low)), repr(float(high))
+
+
 def split_cycles(x):
     turns = np.flatnonzero(np.diff(np.sign(np.diff(x)))) + 1
     turns = [j for j in turns if x[j] != x[j - 1]]
@@ -144,7 +153,8 @@ def process(items, o):
             if mode == "negative":
                 y = -y
                 labels = ("Frequency (Hz)", "−Phase angle (°)")
-            notes.append(prefix + f"{len(x)} 点 · {y.min():.4g} 至 {y.max():.4g}")
+            low, high = extrema_text(y.min(), y.max(), 4)
+            notes.append(prefix + f"{len(x)} 点 · {low} 至 {high} {'Ω' if mode == 'bode' else '°'}")
             f = None
         elif mode == "eis":
             if k != "Z" or len(x) < 6 or min(f) <= 0 or np.ptp(x) <= 0:
@@ -189,7 +199,8 @@ def process(items, o):
                     "ZT": "Ω",
                 }[k]
             )
-            msg = f"{len(x):,} 点 · 最小 {y.min():.5g} / 最大 {y.max():.5g} {unit}"
+            low, high = extrema_text(y.min(), y.max())
+            msg = f"{len(x):,} 点 · 最小 {low} / 最大 {high} {unit}"
             source = getattr(name, "source", None) or {}
             meta = getattr(name, "metadata", None) or {}
             if "接收状态" in meta:

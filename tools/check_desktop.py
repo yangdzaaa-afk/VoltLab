@@ -32,6 +32,7 @@ def controls(window, *, timeout=12):
 
 def exercise(host, api, inbox):
     from tools.verify.desktop.fourier import check_fourier
+    from tools.verify.desktop.impedance_trial import check_impedance
     from tools.verify.desktop.phase_trial import check_phases
     from tools.verify.desktop.projects import check_project
     from tools.verify.desktop.pulse_trial import check_pulses
@@ -160,7 +161,8 @@ def exercise(host, api, inbox):
     check_timed(evaluate, until, click, loaded)
     check_scans(evaluate, until, click, loaded)
     check_pulses(evaluate, until, click, loaded)
-    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_impedance(evaluate, until, click, loaded)
+    return "CV 与 SCV 换向寻峰、SWV 三通道名与复用、DPA 与 DDPA 分量、IPAD 两种电量、TPA 终点、IMP 四种视图与 IMPE 和 IMPT 双窗归档、BE 两阶段电量、i-t、OCPT、ECN、CP 与 PSA 分时试读、SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -670,8 +672,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 21:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/21")
+        if not outcome or len(saved) != 24:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/24")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = [sessions.load(p)[0] for p in saved]
@@ -705,6 +707,9 @@ def main():
             ("DDPA", [20] * 4),
             ("IPAD", [10]),
             ("TPA", [6]),
+            ("IMPE", [7] * 3),
+            ("IMPT", [6] * 3),
+            ("IMP", [61]),
         ):
             groups = [
                 items
@@ -714,6 +719,10 @@ def main():
                 and "试读方案" in (items[0][0].metadata or {})
             ]
             assert len(groups) == 1 and [len(d[1]) for _, d in groups[0]] == counts
+            if method in ("IMP", "IMPT", "IMPE"):
+                for label, data in groups[0]:
+                    assert len(label.frames) == len(data[1])
+                    assert all(len(b) == 6144 for b in label.frames)
         print(outcome[0])
 
 

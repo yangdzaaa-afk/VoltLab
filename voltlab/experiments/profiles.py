@@ -8,6 +8,7 @@ from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
 from voltlab.acquisition.decoders.pulse_clock import third_count
 from voltlab.acquisition.decoders.scan_axis import intervals as step_count
+from voltlab.data import impedance_program as impedance
 from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
@@ -659,8 +660,16 @@ class Profile:
             nc = self.num("zcycles", 1, 100, True)
             if abs(u - self.shift) + amp > 10 + 1e-9:
                 raise ValueError("叠加交流激励后超出 ±10 V 参比电位范围")
-            if f < 10 and dt < nc / f:
-                self.warnings.append("采样间隔不足以完成指定低频周期，真实记录间隔可能延长")
+            period = impedance.spacing(dt, f, nc)
+            if period > dt:
+                self.warnings.append(
+                    f"设置间隔 {dt:g} s，完成测量周期至少需 {period:.7g} s。按此下限试读，实际记录还可能更慢。"
+                )
+                dt = period
+                self.samples = intervals(duration, dt)
+                self.note = f"每点至少 {dt:.7g} s"
+                if not self.samples:
+                    self.warnings.append("设定时长内没有完整采样窗，请延长实验时间或提高频率")
             self.notes.append(f"偏置上叠加 {amp * 1000:g} mV、{f:g} Hz 交流，图示为理想激励")
             z = np.linspace(0, min(duration, (3 if self.detail == "zoom" else 100) / f), 2401)
             self.x.extend(t + z)
@@ -683,11 +692,19 @@ class Profile:
             f = self.num("freq", 0.0001, 1e5)
             self.num("zcycles", 1, 100, True)
             step = self.num("si", 1, 250) / 1000
-            n = self.grid(a, b, step)
-            indices = np.arange(n + 1)
+            raw = (float(a - self.shift), float(b - self.shift), step)
+            self.y = impedance.biases(*raw) + self.shift
+            n = len(self.y) - 1
             self.unit = "Point"
-            self.x = indices + 1
-            self.y = a + np.sign(b - a) * np.minimum(step * indices, abs(b - a))
+            self.x = np.arange(1, n + 2)
+            if abs(b - self.y[-1]) > 1.1e-9:
+                self.warnings.append(
+                    f"距终点还差 {abs(b - self.y[-1]) * 1000:.5g} mV，不足一个步长。最后一个偏置为 {self.y[-1]:.7g} V vs. RHE，未补点。"
+                )
+            if not self.summary and len(legacy := impedance.legacy_biases(*raw)) != n + 1:
+                self.notes.append(
+                    f"原厂 21.02 累加单精度步长并允许越过终点 0.1 mV，预计 {len(legacy)} 点。这里按完整步长取 {n + 1} 点。"
+                )
             self.note = f"{n + 1} 个偏置点 · {f:g} Hz"
             self.samples = n + 1
             self.phase("逐点测量", None, f"{f:g} Hz，{amp * 1000:g} mV", n + 1)
@@ -698,11 +715,10 @@ class Profile:
             ppd = self.num("ppd", 1, 100, True)
             if low >= high:
                 raise ValueError("起始高频应大于低频")
-            n = math.ceil(round(math.log10(high / low) * ppd, 10)) + 1
+            self.y = impedance.frequencies(high, low, ppd)
+            n = len(self.y)
             self.unit, self.axis = "Point", "Frequency (Hz)"
             self.x = np.arange(1, n + 1)
-            self.y = high * 10 ** (-np.arange(n) / ppd)
-            self.y[-1] = low
             self.samples = n
             self.note = f"{n} 个频点 · {amp * 1000:g} mV"
             self.num("avgHigh", 0.1, 4)
@@ -713,7 +729,7 @@ class Profile:
             seconds = 0.0
             for freq in self.y:
                 if freq < 1.0:
-                    index = min(4, max(0, math.ceil(round(-math.log10(freq), 10)) - 1))
+                    index = impedance.band(freq) - 1
                     seconds += cycles[index] / freq
             self.phase("变频扫描", None, f"{high:g} → {low:g} Hz")
             self.notes.append("图示频率计划，不预测阻抗或实际耗时")

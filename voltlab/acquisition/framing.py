@@ -34,9 +34,19 @@ def pack(data):
 
 def header(spec, axis, origin):
     context = {"channel": asdict(spec), "axis": axis, "origin": origin}
-    return MAGIC + pack(
-        json.dumps(context, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    )
+
+    def encode():
+        return json.dumps(context, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+    payload = encode()
+    if isinstance(spec, Window) and len(payload) > 65536:
+        # Preserve full precision when long swept grids repeat fixed conditions.
+        columns = [col[0] if len(set(col)) == 1 else col for col in zip(*spec.settings, strict=True)]
+        context["channel"]["settings"] = {"columns": columns}
+        payload = encode()
+    if len(payload) > 65536:
+        raise ValueError("接收记录描述过长，请减少逐窗条件或点数")
+    return MAGIC + pack(payload)
 
 
 def frame(stream, max_size):
@@ -64,6 +74,21 @@ def coordinates(spec, axis):
             if axis:
                 raise ValueError("IMP 从每一对采样窗读取设定频率")
             return (spec.settings[j if len(spec.settings) > 1 else 0][0] for j in range(spec.length))
+        if spec.method == "IMPT" and set(axis) == {"time_step"}:
+            dt = axis["time_step"]
+            if type(dt) not in (int, float) or not 0 < dt <= 1e10 / spec.length:
+                raise ValueError("请核对阻抗试读时间间隔")
+            return (i * dt for i in range(1, spec.length + 1))
+        if spec.method == "IMPE" and set(axis) == {"bias"}:
+            from voltlab.data.impedance_program import biases
+
+            row = axis["bias"]
+            if type(row) is not list or len(row) != 3:
+                raise ValueError("请核对偏置扫描的起点、终点与步长")
+            x = biases(*row)
+            if len(x) != spec.length:
+                raise ValueError("偏置扫描步数和阻抗窗数不一致")
+            return iter(x)
         column = "time" if spec.method == "IMPT" else "potential"
         values = axis.get(column)
         if set(axis) != {column} or type(values) is not list or len(values) != spec.length:
@@ -156,6 +181,25 @@ def descriptor(stream):
             cls = Charge if key == "CC" else SweepStep
         if key in EIS_METHODS:
             cls = Window
+            settings = channel.get("settings")
+            if type(settings) is dict:
+                n = channel.get("length")
+                columns = settings.get("columns")
+                if (
+                    type(n) is not int
+                    or not 1 <= n <= 10000
+                    or set(settings) != {"columns"}
+                    or type(columns) is not list
+                    or len(columns) != 5
+                    or any(
+                        type(c) not in (int, float) and (type(c) is not list or len(c) != n)
+                        for c in columns
+                    )
+                ):
+                    raise ValueError("逐窗条件的列数或长度不正确")
+                channel["settings"] = tuple(
+                    zip(*(c if type(c) is list else [c] * n for c in columns), strict=True)
+                )
         spec = cls(**channel)
         return spec, d["axis"], d["origin"]
     except (

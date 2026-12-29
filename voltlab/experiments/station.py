@@ -1,8 +1,6 @@
 """Offline potential programs. No serial I/O. SI except where units are explicit."""
 
-import math
-
-from voltlab.data.reference import reference, value
+from voltlab.data.reference import reference, shifted, value
 from voltlab.experiments.methods import METHODS
 
 
@@ -50,10 +48,7 @@ def rebase(row, target):
     shift = reference(row["ref"]) * (-1 if target == "raw" else 1)
 
     def converted(a):
-        v = float(a) + shift
-        if not math.isfinite(v):
-            raise ValueError("请先核对电位输入")
-        return format(v, ".9f").rstrip("0").rstrip(".") if abs(v) >= 5e-10 else "0"
+        return shifted(a, shift)
 
     for key in METHODS[row["tech"]][1]:
         if key in VOLTAGES and str(data.get(key, "")).strip():

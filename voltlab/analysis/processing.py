@@ -3,7 +3,7 @@
 import numpy as np
 
 from voltlab.analysis import baselines, signals
-from voltlab.analysis.core import number, process
+from voltlab.analysis.core import extrema_text, number, process
 from voltlab.analysis.measure import branches
 from voltlab.analysis.points import keep_slice
 from voltlab.data import TraceName, phases
@@ -396,8 +396,9 @@ def transform(items, o):
             if not np.isfinite(b).all():
                 raise ValueError("信号范围过大，请更换单位或参数")
             out.append((title, a, b, None))
+            low, high = extrema_text(min(b), max(b), 6)
             notes.append(
-                f"{index:02}  {title}  ·  {len(a)} 点 · 最小 {min(b):.6g} / 最大 {max(b):.6g} {_units(labels2[1])}"
+                f"{index:02}  {title}  ·  {len(a)} 点 · 最小 {low} / 最大 {high} {_units(labels2[1])}"
                 + (f" · 末值 {b[-1]:.6g}" if mode in ("integral", "semiintegral") else "")
             )
     return tuple(labels2), out, notes
