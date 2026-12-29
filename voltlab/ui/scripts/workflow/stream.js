@@ -352,12 +352,17 @@ const signalInput = (() => {
       : single ? '已保存单个读数' : '未生成记录'
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
+    const receipt = info?.capture
+    const stopped = device && Number.isInteger(receipt?.stopAt) && Number.isInteger(receipt?.afterStop)
+    const detail = stopped && info.points
+      ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点'
+      : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
     const label = internal ? '内置电阻检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
     const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
-    status(problem || (data ? saved : empty), !!problem)
+    status(problem || detail || (data ? saved : empty), !!problem)
     if (device && problem && !info?.points && info?.capture?.diagnostic) {
       const d = info.capture.diagnostic
       const headline = el('p', problem)

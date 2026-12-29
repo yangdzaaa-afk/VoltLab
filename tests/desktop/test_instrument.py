@@ -106,7 +106,14 @@ def test_record_restore(bench, cancel):
     assert np.array_equal(name.source["ADC 校正电压 / V"], -y)
     assert len(y) == expected
     mark = sessions.load(run.path, snap, cut=True)[0][0][0]
+    if cancel:
+        assert name.metadata["请求停止时已收点数"] == 4
+        assert name.metadata["停止后收齐点数"] == 0
+        assert final["capture"]["stopAt"] == 4 and final["capture"]["afterStop"] == 0
+    else:
+        assert "请求停止时已收点数" not in name.metadata and "stopAt" not in final["capture"]
     assert mark.metadata["有效点数"] == 4 and "端口关闭" not in mark.metadata
+    assert "请求停止时已收点数" not in mark.metadata
     assert len(mark.source[ARRIVAL]) == 4
 
 
@@ -983,3 +990,60 @@ def test_signed_resistor_start_proof_saved_without_mixing_points(bench, monkeypa
     assert partial.metadata["启动检查"] == label.metadata["启动检查"]
     assert "退出序列" not in partial.metadata
     assert any("1000.0 Ω" in note for note in quality_notes(partial))
+
+
+@pytest.mark.parametrize(
+    "before,tail,complete", [(0, 0, False), (0, 1, False), (3, 2, False), (3, 9, True)]
+)
+def test_stop_request_and_late_frames_are_distinct(bench, monkeypatch, before, tail, complete):
+    from voltlab.workflow.prefix import quality_notes
+
+    api, args = bench
+    first = threading.Event()
+
+    def driver(port, *, trace, ready, received, cancel, **kw):
+        trace.update(firmware=dict(version="22.02"), exit_sequence="pending")
+        ready(SPEC)
+        for i in range(before):
+            received(((32768 + i) * 40000).to_bytes(4, "little"), i * 0.1)
+        args["ready"].set()
+        assert args["release"].wait(3) and cancel()
+        for i in range(before, before + tail):
+            received(((32768 + i) * 40000).to_bytes(4, "little"), i * 0.1)
+            first.set()
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            stop=dict(marker_bytes=11),
+            series=dict(state="complete" if complete else "cancelled"),
+        )
+
+    monkeypatch.setattr(ocpt_run, "acquire", driver)
+    call(api, "instrumentStart", PAYLOAD)
+    run = api._session
+    assert args["ready"].wait(2)
+    if before:
+        mark = call(api, "pin", dict(note="before stop"))
+    run.request_stop()
+    args["release"].set()
+    if tail:
+        assert first.wait(2)
+    result = call(api, "end", dict(record=run.path.name))
+    assert result["capture"]["stopAt"] == before
+    assert result["capture"]["afterStop"] == tail
+    assert result["points"] == before + tail
+    assert result["state"] == ("complete" if complete else "stopped")
+    if not (before + tail):
+        assert not run.path.exists()
+        return
+    name = sessions.load(run.path, single_input=True)[0][0][0]
+    assert name.metadata["请求停止时已收点数"] == before
+    assert name.metadata["停止后收齐点数"] == tail
+    assert name.metadata["停止通信"]["marker_bytes"] == 11
+    assert any(f"收尾补收 {tail} 点" in s for s in quality_notes(name))
+    if before:
+        point = sessions.load(run.path, mark, cut=True)[0][0][0]
+        assert not {"请求停止时已收点数", "停止后收齐点数", "停止通信", "退出序列"}.intersection(
+            point.metadata
+        )
+        assert not any("收尾补收" in s for s in quality_notes(point))

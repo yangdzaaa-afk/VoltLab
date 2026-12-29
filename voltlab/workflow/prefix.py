@@ -26,8 +26,16 @@ def visible_name(name, count, *, bookmark=False):
         for key in ("恢复提示", "完整输入块 SHA-256", "输入块数", "换算字节数", "越限读数"):
             info.pop(key, None)
         if info.get("格式") == "VoltLab USB":
-            info.pop("退出序列", None)
-            info.pop("端口关闭", None)
+            for key in (
+                "退出序列",
+                "端口关闭",
+                "停止通信",
+                "请求停止时已收点数",
+                "停止后收齐点数",
+                "重新握手（步骤、指令、首发及两次回显耗时 ms）",
+                "积分通信（步骤、首字节 ms、分段数、全程 ms）",
+            ):
+                info.pop(key, None)
             initial = info.get("启动检查")
             if not isinstance(initial, dict) or initial.get("kind") != "internal-1k":
                 info.pop("启动检查", None)
@@ -43,6 +51,14 @@ def quality_notes(name):
     info = getattr(name, "metadata", None) or {}
     if info.get("格式") == "VoltLab USB":
         yield f"{name} · {info.get('电位说明', '空载输入，不是样品电位。')}"
+        at, extra = info.get("请求停止时已收点数"), info.get("停止后收齐点数")
+        if (
+            type(at) is int
+            and type(extra) is int
+            and min(at, extra) >= 0
+            and at + extra == info.get("有效点数")
+        ):
+            yield f"{name} · 请求停止时已收 {at} 点，收尾补收 {extra} 点，共 {at + extra} 点。"
         initial = info.get("启动检查")
         if (
             isinstance(initial, dict)

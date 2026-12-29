@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from threading import Lock
 from types import SimpleNamespace
 
 import numpy as np
@@ -115,6 +116,11 @@ class InstrumentStream(Stream):
         self.last_time = 0.0
         self.diagnostic = None
         self.count = 0
+        # This lock is independent of rendering, history and disk writes. Count
+        # only frames already decoded when the *first* stop request arrives.
+        self._stop_lock = Lock()
+        self._stop_at = None
+        self._receiving = True
         self.raw_key = f"原码字节 1–{timing.mode} / LE"
         self.info = {
             "格式": "VoltLab USB",
@@ -404,6 +410,12 @@ class InstrumentStream(Stream):
                 else "初始化通道，等待首点"
             )
 
+    def request_stop(self):
+        with self._stop_lock:
+            if self._receiving and not self.stop.is_set():
+                self._stop_at = self.count
+            self.stop.set()
+
     def _sample(self, raw, elapsed):
         i = self.count
         if self.spec is None or i >= self.total or not 0 <= elapsed < 3600 or elapsed < self.last_time:
@@ -441,7 +453,8 @@ class InstrumentStream(Stream):
                 p.current or 0.0,
             )
         self.last_time = elapsed
-        self.count += 1
+        with self._stop_lock:
+            self.count += 1
         self._save("采集中")
         with self.lock:
             self.waiting = "正在完成退出检查" if self.count == self.total else ""
@@ -461,6 +474,8 @@ class InstrumentStream(Stream):
 
     def view(self):
         selected, info, items, opts = super().view()
+        if info["state"] in ("stopped", "complete") and self._stop_at is not None:
+            info["capture"].update(stopAt=self._stop_at, afterStop=info["points"] - self._stop_at)
         if self.diagnostic:
             info["capture"]["diagnostic"] = dict(self.diagnostic)
         return selected, info, items, opts
@@ -531,6 +546,12 @@ class InstrumentStream(Stream):
                 )
             except Exception as exc:
                 problem = str(exc) or type(exc).__name__
+            with self._stop_lock:
+                self._receiving = False
+                if self._stop_at is not None:
+                    self.info.update(
+                        请求停止时已收点数=self._stop_at, 停止后收齐点数=self.count - self._stop_at
+                    )
             closed = self.trace.get("closed") is True
             sent = self.trace.get("exit_sequence") == "sent"
             state = self.trace.get("series", {}).get("state")

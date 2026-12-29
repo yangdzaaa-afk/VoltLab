@@ -216,8 +216,11 @@ class Recording:
     def start(self):
         self.thread.start()
 
-    def close(self):
+    def request_stop(self):
         self.stop.set()
+
+    def close(self):
+        self.request_stop()
         if self.thread.ident is not None:
             self.thread.join()
 

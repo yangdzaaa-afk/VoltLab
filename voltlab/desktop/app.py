@@ -104,7 +104,7 @@ class Api:
             run = self._session
             if not isinstance(run, capture.InstrumentStream) or run.path.name != requested:
                 return dict(ok=False, error="记录已变更，停止请求已取消")
-            run.stop.set()
+            run.request_stop()
         with lock, dialogs.owner(self._window):
             if requested is not None and self._session is not run:
                 return dict(ok=False, error="记录已变更，未影响新记录")
