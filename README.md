@@ -4,7 +4,7 @@
 
 Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
 
-> **独立 USB 检查已有 25 种方法的采集记录。** 已在 CHI660E 固件 22.02 验证单次读数、连续 OCPT、[ECN 断夹电流](docs/verification/接收核查.md#ecn-断夹电流输入)、内置电阻上的 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMP、IMPE、IMPT、STEP、IPAD、SSF 低幅检查、提前停止和串口退出。另有 [FTACV 独立采集与换向核对](docs/verification/接收核查.md#ftacv-往返时的额外原码)，原始数据与对齐后的分析结果分开保留。可通过[实验电脑](docs/guide.md#实验电脑连接)收点，在主电脑显示、分析和落盘。请保持真实电解池断开。外接负载上的准确度、端子断电和故障联锁还需现场验收。31 种方法均可离线预览。
+> **独立 USB 检查已有 25 种方法的采集记录。** 已在 CHI660E 固件 22.02 验证单次读数、连续 OCPT、[ECN 断夹电流](docs/verification/接收核查.md#ecn-断夹电流输入)、内置电阻上的 i-t、CV、LSV、SCV、TAFEL、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMP、IMPE、IMPT、STEP、IPAD、SSF 低幅检查、提前停止和串口退出。另有 [FTACV 独立采集与换向核对](docs/verification/接收核查.md#ftacv-往返时的额外原码)，原始数据与对齐后的分析结果分开保留。可通过[实验电脑](docs/guide.md#实验电脑连接)收点，在主电脑显示、分析和落盘。请保持真实电解池断开。外接负载上的准确度、端子断电和故障联锁还需现场验收。31 种方法均可离线预览。另完成 [WE1 外接模拟电解池的七种固定诊断](docs/verification/WE1外接负载核查.md)，包含 i-t、CP、CPCR、ISTEP、BE、PSA 和零转速 HMV 的正反向采集、原码复算与 VLT 回放。这些外接诊断尚未接入桌面实时入口。
 
 ![同一项目的三条模拟 CV 与一组阻抗，按 RHE 标度显示峰位、基线和电流密度](docs/assets/autopeak.png)
 
@@ -44,7 +44,7 @@ python -X utf8 -m voltlab
 |---|---|
 | 数据何时能看到 | [原厂运行与保存路径](docs/verification/CHI660E.md)分别处理采样、传输和文件保存。目录监测可读取已保存的 BIN，无法看到原厂窗口中尚未落盘的点。 |
 | 自动寻峰依据是什么 | 从 21.02 的计算入口追踪高斯峰、扩散峰、S 形波和计时峰，按相同输入完成 792 组数值对照。[算法证据与误差](docs/verification/analysis/自动寻峰核查.md) · [实现](voltlab/analysis/peaks/autopeak.py) |
-| 31 种方法都验证过了吗 | 按参数离线试读 31 种。USB 实测限 23 种内置电阻程序、断夹 OCPT 和 ECN 电流输入。CP、CPCR、ISTEP、PSA、BE、HMV 仍待真机采集。33 份随附 BIN 覆盖 22 种方法，其余 9 种暂用构造记录。[逐项核查](docs/verification/方法覆盖.md) |
+| 31 种方法都验证过了吗 | 按参数离线试读 31 种。此前 USB 实测覆盖 23 种内置电阻程序、断夹 OCPT 和 ECN 电流输入。另有 CP、CPCR、ISTEP、PSA、BE、HMV 的固定 WE1 外接诊断已实测，完整参数与桌面实时外接入口仍未覆盖。33 份随附 BIN 覆盖 22 种方法，其余 9 种暂用构造记录。[逐项核查](docs/verification/方法覆盖.md) |
 | 能直接控制仪器吗 | 点实验设计页右下角的检查按钮。实测支持开路输入和[内置电阻检查](docs/guide.md#检查内置电阻)。不会自动下发实验序列或连接样品。[接收证据与限制](docs/verification/接收核查.md) |
 
 ## 项目目录

@@ -67,3 +67,21 @@ python -X utf8 -m tools.verify.acquisition.replay .\work\checks\replay.csv
 | [formats](verify/formats/) | macro | 包含 chi660e 子目录和原厂宏的上级目录 | 已存在的输出目录 |
 
 数值核查针对已确认的 CHI660E 21.02 文件，使用本地输入做限定范围的计算对照。运行程序无需导入这些工具。设备的时序、校准与停机能力仍需实机验证。
+
+
+## WE1 证据复算与批量准备
+
+[固定外接诊断范围](../docs/verification/WE1外接负载核查.md) · [开发复盘](../docs/development/开发复盘与调整.md)
+
+~~~powershell
+python -X utf8 -m tools.check --focus we1
+python -X utf8 -m tools.verify.acquisition.we1_records <JSON文件...> --output <新目录> --vlt --preview --require-pairs
+python -X utf8 -m tools.verify.acquisition.we1_records <JSON文件...> --output <新目录> --audit-only
+python -X utf8 -m tools.build_we1_check <输出根目录>
+~~~
+
+前三条均离线运行。导出会逐值回读 CSV、VLT，并重开桌面程序的每个通道。PSA 的沉积监测单独导出，不与溶出电位共用时钟。历史失败输出 review 及原因，返回非零退出码。--require-pairs 要求七种标准程序的正反向当前证据，缺项写 missing。输出目录必须不存在。
+
+最后一条仅在本机打包，不会运行实验。构建名含驱动修订。固定诊断 EXE 无参数不打开串口，显式 --suite --we1-connected 才执行六种方法的正反向。另加 --rde-disconnected 才包含 HMV，要求背面两个 RDE 孔确实空置。每个方法独立结束、关闭并输出完整 JSON 行，首个失败终止整组。该批量入口仅离线测试，尚未真机整组验收。当前用户要求暂停真机验证。
+
+整组诊断输出的 .jsonl 日志可直接作为 we1_records 的输入，逐行复算和归档，失败行保留原因。无需手工拆分或创建临时 JSON 副本。

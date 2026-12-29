@@ -136,6 +136,15 @@ class Link:
             from .requests import RDE_ZERO_HEADER as UPLOAD
             from .requests import RDE_ZERO_WORDS as IDLE
 
+            series = self.trace.get("series", {})
+            if series.get("external") is True and (
+                series.get("internal") is not False
+                or series.get("rde_disconnected") is not True
+                or not isinstance(series.get("startup_check"), dict)
+                or series.get("startup_check") != self.trace.get("connection_check")
+                or abs(series["startup_check"].get("potential_V", 1)) > 0.05
+            ):
+                raise ValueError("外接 HMV 需要确认 RDE 空置和 WE1 启动电位")
             if (
                 packet != UPLOAD
                 or type(table) is not bytes
@@ -145,7 +154,7 @@ class Link:
                 or self.trace.get("series", {}).get("spec", {}).get("method") != "HMV"
                 or self.trace.get("connection_check", {}).get("passed") is not True
             ):
-                raise ValueError("HMV 只允许内阻核对后的零转速表")
+                raise ValueError("HMV 只允许连接检查后的零转速表")
         self.aligned = False
         step = {"slot": slot, "complete": False}
         self.steps.append(step)

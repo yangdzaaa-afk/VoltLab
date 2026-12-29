@@ -146,8 +146,8 @@ function updateSelection() {
   mode(allowed.includes(current) ? current : 'raw', allowed)
   const options = $('options').elements
   options.basis.parentElement.hidden = resistor || !['E', 'V', 'ZE'].includes(kind)
-  options.basis.querySelector('[value="original"]').hidden = kind !== 'V'
-  if (kind !== 'V' && options.basis.value === 'original') options.basis.value = 'raw'
+  options.basis.querySelector('[value="original"]').hidden = !['V', 'E'].includes(kind)
+  if (!['V', 'E'].includes(kind) && options.basis.value === 'original') options.basis.value = 'raw'
   const automatic = $('mode').value === 'autopeak'
   $('currentPolarity').hidden =
     resistor || kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)

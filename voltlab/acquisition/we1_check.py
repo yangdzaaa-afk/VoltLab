@@ -1,0 +1,452 @@
+"""Finite external-load diagnostics for the photographed Corrtest WE1 network.
+
+Only canonical low-amplitude programs are accepted. This is not a cell driver
+or an accuracy certificate. The photographed component values are nominal.
+Raw input, partial words and shutdown evidence survive a failed acquisition.
+"""
+
+from dataclasses import asdict
+from datetime import datetime
+from time import perf_counter, sleep
+
+from . import dummy, ocpt_run
+from .checks import chronopotentiometry as cp
+from .checks import current_ramp as cr
+from .checks import dac, electrolysis, galvanostatic, hmv_resistor, stripping
+from .checks.common import CHECK
+from .chi660 import isolated
+
+METHODS = ("i-t", "CPCR", "ISTEP", "CP", "BE", "PSA", "HMV")
+LOAD = {"series_ohm": 100, "parallel_ohm": 1000, "parallel_F": 100e-6, "counter_ohm": 1000}
+LIMIT_V = 0.05
+LIMIT_A = 100e-6
+TRACE_SCHEMA = "voltlab.we1/1"
+DRIVER_REVISION = 5
+
+
+def cp_tags(plan):
+    """Expected wire order for the finite, timed CP program without holds."""
+    first = int(plan.first == "a")
+    return [
+        tag
+        for segment in range(plan.segments)
+        for tag in [first ^ (segment % 2)] * plan.counts[first ^ (segment % 2)]
+    ]
+
+
+def program(method, *, reverse=False, ratio=1.0, cp_segments=2):
+    """Fixed values only. Do not accept a user-supplied plan or wire command."""
+    if method not in METHODS or type(reverse) is not bool:
+        raise ValueError("请选择已核对的 WE1 低幅检查")
+    if type(cp_segments) is not int or cp_segments not in (1, 2, 3, 4):
+        raise ValueError("CP 固定边界探针仅支持 1 至 4 段")
+    if method != "CP" and cp_segments != 2:
+        raise ValueError("段数探针仅用于 CP")
+    sign = -1 if reverse else 1
+    if method == "i-t":
+        return dummy.amperometry(sign * 5, 0.02, 100)
+    if method == "CPCR":
+        # Unlike ISTEP, the factory CPCR field drives the opposite terminal
+        # polarity for the same signed current. Translate the requested
+        # anodic-positive diagnostic current at this external-driver boundary.
+        return cr.ramp(0, sign * 0.01, 0.005, 20000, low=-LIMIT_V, high=LIMIT_V, anodic=False)
+    if method == "ISTEP":
+        return galvanostatic.istep(
+            [(sign * 0.01, 500), (-sign * 0.01, 500), (0, 500)],
+            20,
+            1,
+            low=-LIMIT_V,
+            high=LIMIT_V,
+        )
+    if method == "CP":
+        return cp.cp(
+            0.01,
+            -0.01,
+            0.5,
+            0.5,
+            cp_segments,
+            20000,
+            first="a" if reverse else "c",
+            low=-LIMIT_V,
+            high=LIMIT_V,
+        )
+    if method == "BE":
+        return electrolysis.build(sign * 5, 0.1, 20, ratio=ratio)
+    if method == "HMV":
+        return hmv_resistor.resolve(dict(method="HMV", up=not reverse, rde_disconnected=True), ratio)
+    return stripping.psa(sign * 0.01, -sign * 0.01, 0.01, 0.5, 0, 20000)
+
+
+def check_zero_table(info):
+    # The 22.02 unit returned 0x80 twice with this exact 400-byte table,
+    # before switching to the external load. It is not motor feedback.
+    if info != dict(bytes=400, level=32768, reply=0x80):
+        raise ValueError("HMV 零转速表回执和 WE1 台架记录不符")
+
+
+def _read(port, size, deadline, record):
+    part = bytearray()
+    while len(part) < size:
+        if perf_counter() >= deadline:
+            record.update(partial_hex=part.hex(), expected_bytes=size)
+            raise TimeoutError("外接 WE1 检查收数超时，已请求停止")
+        part.extend(port.read(size - len(part)))
+        record["partial_hex"] = part.hex()
+    record["partial_hex"] = ""
+    return bytes(part)
+
+
+def _guard(spec, raw, index):
+    # A Potential has tagged CP/PSA words, whose first byte must not be
+    # treated as part of the unsigned accumulator.
+    if spec.method == "HMV":
+        if len(raw) != 11 or any(
+            int.from_bytes(raw[j : j + 5], "little") > 65535 * spec.divider for j in (0, 5)
+        ):
+            raise ValueError("HMV 分量长度或累加值异常")
+        point = spec.sample(raw, index, 0.0)
+        if point.overflow or any(abs(v * point.sensitivity) > LIMIT_A for v in point.volts):
+            raise IOError("HMV 状态异常或单路电流超出检查窗口")
+        return point.values[0]
+    width = max(2, spec.mode)
+    if spec.method == "PSA" and raw[0] not in (0, 1):
+        raise ValueError("PSA 状态与电位通道不一致")
+    if int.from_bytes(raw[-width:], "little") > 65535 * spec.divider:
+        raise ValueError("外接检查的 ADC 原码超出累加范围")
+    point = spec.sample(raw, index, 0.0)
+    limit = LIMIT_A if spec.method in ("i-t", "BE") else LIMIT_V
+    value = point.value if spec.method == "i-t" else point.values[0]
+    if point.overflow or abs(value) > limit:
+        raise IOError("WE1 读数超出低幅检查窗口，已保留异常原码")
+    return value
+
+
+def execute(link, plan, coeff, *, cancel=lambda: False, rde_disconnected=False, on_point=None):
+    """Called only after the load-specific factory and live calibration."""
+    method = plan.method
+    spec = plan.channel(coeff)
+    report = link.trace["series"] = dict(
+        spec=asdict(spec),
+        external=True,
+        internal=False,
+        load=LOAD.copy(),
+        received=0,
+        state="initializing",
+        readings=[],
+        monitor=[],
+        partial_hex="",
+        expected_points=spec.length if method != "PSA" else None,
+    )
+    setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
+    request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
+    if method == "HMV":
+        if (
+            rde_disconnected is not True
+            or not isinstance(plan, hmv_resistor.Program)
+            or plan != hmv_resistor.canonical(plan)
+        ):
+            raise ValueError("HMV 要求背面两个 RDE 孔空置且使用固定零转速程序")
+        report.update(rde_disconnected=True, rde=hmv_resistor.verification(plan))
+        setup = (*setup[:18], (ocpt_run._packet(2), 17), *setup[18:])
+    if method == "CP":
+        # The supplied 21.02 host hardcodes payload word 15 to one.
+        # On the verified 22.02 bench that executes only the first segment,
+        # even if word 24 is three. Word 15 equal to two returns both phases.
+        # Keep the original request as evidence, and scope the correction to
+        # this finite timed/no-hold diagnostic on the pinned firmware.
+        report["factory_request_hex"] = request.hex()
+        request = request[:34] + plan.segments.to_bytes(2, "little") + request[36:]
+        report["cp_segment_field"] = 15
+    report["request_hex"] = request.hex()
+    # 21.02's external i-t branch inserts slot 2 after slot 34, before
+    # the final filter pair. Current control and BE use their own routes.
+    if method == "i-t":
+        if int.from_bytes(setup[16][0][:2], "little") != 34:
+            raise ValueError("外接选择的原厂插入位置发生变化")
+        setup = (*setup[:17], (ocpt_run._packet(2), 17), *setup[17:])
+    elif method == "PSA":
+        if int.from_bytes(setup[15][0][:2], "little") != 34:
+            raise ValueError("沉积外接选择的原厂插入位置发生变化")
+        setup = (*setup[:16], (ocpt_run._packet(2), 17), *setup[16:])
+    launched = complete = False
+    link.trace["exit_sequence"] = "pending"
+    prepared = perf_counter()
+    try:
+        # 21.02's ordinary OCPT path explicitly establishes these five
+        # switches. CP/BE's method body does not reset all of them, so it
+        # cannot establish a deterministic starting state by itself.
+        baseline = (
+            ocpt_run._packet(1),
+            ocpt_run._packet(93, 0),
+            ocpt_run._packet(94, 0),
+            ocpt_run._packet(95, 0),
+            ocpt_run._packet(92, 1),
+            ocpt_run._packet(91, 1),
+        )
+        report["baseline_slots"] = []
+        for packet in baseline:
+            if cancel():
+                raise InterruptedError("外接检查在公共状态初始化前已停止")
+            link.request(packet, wait_ms=17 if packet[:2] == b"\x01\x00" else 3)
+            report["baseline_slots"].append(int.from_bytes(packet[:2], "little"))
+        for packet, delay in setup:
+            if cancel() or perf_counter() - prepared > 8:
+                raise InterruptedError("外接检查在启动前已停止")
+            if packet == CHECK:
+                if method == "BE":
+                    report["preflight_settle_ms"] = 500
+                    sleep(0.5)
+                raw = link.request(packet, size=4, timeout=0.55)
+                report["startup_raw_hex"] = raw.hex()
+                check = dummy.preflight(raw, coeff, getattr(plan, "mv", 0))
+                report["startup_check"] = check
+                if not check["passed"]:
+                    raise IOError("外接检查启动前读数异常")
+                if method == "HMV":
+                    if abs(check["potential_V"]) > LIMIT_V:
+                        raise IOError("HMV 启动电位超出 WE1 窗口")
+                    link.trace["connection_check"] = check
+            elif method == "HMV" and packet == hmv_resistor.UPLOAD:
+                reply = link.request(packet, table=hmv_resistor.IDLE, size=1, timeout=1.0)
+                link.trace["wave"] = dict(bytes=len(hmv_resistor.IDLE), level=32768, reply=reply[0])
+                check_zero_table(link.trace["wave"])
+                sleep(0.001)
+            elif method == "PSA" and int.from_bytes(packet[:2], "little") == 7:
+                start = perf_counter()
+                monitor = stripping.DepositionMonitor(plan, coeff)
+                while (elapsed := perf_counter() - start) < plan.duration:
+                    if cancel():
+                        raise InterruptedError("沉积阶段已停止")
+                    ms = max(1, int(elapsed * 1000))
+                    if ms <= monitor.prior:
+                        sleep(0.001)
+                        continue
+                    raw = link.request(packet, size=4, timeout=0.55)
+                    row = dict(raw_hex=raw.hex(), elapsed_ms=ms)
+                    report["monitor"].append(row)
+                    point = monitor.append(ms, raw)
+                    row.update(current_A=point.current, native_charge_C=point.native_charge)
+                    if abs(point.current) > LIMIT_A:
+                        raise IOError("沉积电流超出 WE1 检查窗口")
+            else:
+                # The external 22.02 bench missed the first echo immediately
+                # after slot 40. Keep packet bytes unchanged and let the
+                # current-range switch settle before issuing a new handshake.
+                if int.from_bytes(packet[:2], "little") == 40:
+                    delay = max(delay, 200)
+                    report["range_settle_ms"] = delay
+                link.request(packet, wait_ms=delay)
+                if method == "HMV" and packet == ocpt_run._packet(2):
+                    sleep(0.001)
+        if cancel():
+            raise InterruptedError("外接检查在采集前已停止")
+        report["state"] = "receiving"
+        link.request(request, stream=True)
+        launched = True
+        link.port.timeout = 0.05
+        started = perf_counter()
+        deadline = started + (8 if method == "HMV" else 4)
+        tagged = method in ("CP", "PSA")
+        count = 300 if tagged else spec.length
+        for i in range(count):
+            if cancel():
+                raise InterruptedError("外接检查已停止")
+            if tagged:
+                first = _read(link.port, 1, deadline, report)
+                if first == b"\x63":
+                    report["terminal_hex"] = "63"
+                    complete = True
+                    break
+                # Preserve the tag even when the remaining word is short.
+                report["pending_tag_hex"] = first.hex()
+                raw = first + _read(link.port, spec.size - 1, deadline, report)
+                report["pending_tag_hex"] = ""
+            else:
+                raw = _read(link.port, spec.size, deadline, report)
+            row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
+            if tagged:
+                row["tag"] = raw[0]
+            report["readings"].append(row)
+            report["received"] = i + 1
+            row["value"] = _guard(spec, raw, i + 1)
+            if on_point is not None:
+                on_point(row.copy())
+        else:
+            complete = not tagged
+        if not complete:
+            raise IOError("WE1 检查未收到完整结束条件")
+    except BaseException:
+        report["state"] = "interrupted"
+        raise
+    finally:
+        if link.aligned:
+            if launched:
+                ocpt_run._stop(link, abort=not complete or method in ("i-t", "CPCR", "BE"))
+            for packet, delay in plan.finish:
+                link.request(packet, wait_ms=delay)
+            link.trace["exit_sequence"] = "sent"
+    if link.trace.get("stop", {}).get("excess_bytes"):
+        report["state"] = "review"
+        raise IOError("WE1 结束后有额外字节，需复核")
+    if method == "CP" and report["received"] != spec.length:
+        report["state"] = "review"
+        raise IOError("CP 已结束，但实收点数与计划段数不一致，不能作为通过记录")
+    if method == "CP" and [r["tag"] for r in report["readings"]] != cp_tags(plan):
+        report["state"] = "review"
+        raise IOError("CP 点数完整，但各段状态字节与计划极性不一致")
+    report["state"] = "complete"
+
+
+def acquire(
+    port,
+    method,
+    *,
+    we1_connected,
+    trace,
+    reverse=False,
+    cp_segments=2,
+    rde_disconnected=False,
+    cancel=lambda: False,
+    on_point=None,
+):
+    """The real electrochemical cell must be disconnected, WE1 dummy attached."""
+    program(method, reverse=reverse, cp_segments=cp_segments)
+    if we1_connected is not True:
+        raise ValueError("需确认只接照片中的 WE1 模拟电解池，黑色感测夹悬空")
+    if rde_disconnected is not (method == "HMV"):
+        raise ValueError("仅 HMV 需要额外确认背面两个 RDE 孔均空置")
+    trace.update(
+        schema=TRACE_SCHEMA,
+        driver_revision=DRIVER_REVISION,
+        started_at=datetime.now().astimezone().isoformat(timespec="milliseconds"),
+        configuration=dict(method=method, reverse=reverse, cp_segments=cp_segments),
+    )
+    with isolated(port, confirmed=True, trace=trace) as link:
+        trace["opened"] = True
+        ratio, rows = link.read_calibration()
+        trace["ratio"] = ratio
+        if link.profile() != 0:
+            raise ValueError("硬件配置与本次 WE1 检查不符")
+        plan = program(method, reverse=reverse, ratio=ratio, cp_segments=cp_segments)
+        coeff = dict(
+            next(r for r in rows if r["channel"] == 1 and r["span"] == getattr(plan, "span", 10)),
+            hold_gain=dac.scale(ratio),
+        )
+        trace.update(calibration=link.calibration, method=method, reverse=reverse)
+        execute(link, plan, coeff, rde_disconnected=rde_disconnected, cancel=cancel, on_point=on_point)
+
+
+def recover(port, *, trace):
+    """Verify firmware and apply the native idle sequence, without starting acquisition."""
+    with isolated(port, confirmed=True, trace=trace) as link:
+        trace["opened"] = True
+        trace["exit_sequence"] = "pending"
+        for packet, delay in galvanostatic.finish():
+            link.request(packet, wait_ms=delay)
+        trace["exit_sequence"] = "sent"
+
+
+def suite_cases(*, include_hmv=False):
+    return [
+        dict(method=m, reverse=r, cp_segments=2)
+        for m in METHODS
+        if m != "HMV" or include_hmv
+        for r in (False, True)
+    ]
+
+
+def run_suite(port, *, we1_connected, rde_disconnected=False, emit):
+    # One upload/process, one independently closed trace per fixed program.
+    # Stop the batch on its first failure. Never replay a failed output.
+    if we1_connected is not True or type(rde_disconnected) is not bool:
+        raise ValueError("整组检查需确认 WE1 模拟电解池接线")
+    for config in suite_cases(include_hmv=rde_disconnected):
+        trace = {"opened": False}
+        try:
+            acquire(
+                port,
+                we1_connected=True,
+                trace=trace,
+                rde_disconnected=config["method"] == "HMV",
+                **config,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            trace["error"] = str(exc)
+        emit(trace)
+        if (
+            trace.get("error")
+            or trace.get("closed") is not True
+            or trace.get("exit_sequence") != "sent"
+            or trace.get("series", {}).get("state") != "complete"
+        ):
+            return 1
+    return 0
+
+
+def main(argv=None):
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", action="store_true")
+    parser.add_argument("--port", default="COM3")
+    parser.add_argument("--method", choices=METHODS)
+    parser.add_argument("--we1-connected", action="store_true")
+    parser.add_argument("--rde-disconnected", action="store_true")
+    parser.add_argument("--reverse", action="store_true")
+    parser.add_argument("--recover", action="store_true")
+    parser.add_argument("--cp-segments", type=int, choices=(1, 2, 3, 4), default=2)
+    args = parser.parse_args(argv)
+    trace = {"opened": False}
+    if args.suite:
+        if (
+            not args.we1_connected
+            or args.method is not None
+            or args.recover
+            or args.reverse
+            or args.cp_segments != 2
+        ):
+            print(json.dumps(dict(opened=False, error="整组检查不接受单方法参数")))
+            return 1
+        try:
+            return run_suite(
+                args.port,
+                we1_connected=args.we1_connected,
+                rde_disconnected=args.rde_disconnected,
+                emit=lambda trace: print(
+                    json.dumps(trace, ensure_ascii=True, allow_nan=False), flush=True
+                ),
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(json.dumps(dict(opened=False, error=str(exc)), ensure_ascii=True))
+            return 1
+    if args.method is None and not args.recover:
+        print(json.dumps(trace))
+        return 0
+    code = 0
+    try:
+        if args.recover:
+            if (
+                args.rde_disconnected
+                or not args.we1_connected
+                or args.method is not None
+                or args.reverse
+                or args.cp_segments != 2
+            ):
+                raise ValueError("恢复只用于已确认的 WE1 模拟电解池，不接受实验参数")
+            recover(args.port, trace=trace)
+        else:
+            acquire(
+                args.port,
+                args.method,
+                we1_connected=args.we1_connected,
+                trace=trace,
+                reverse=args.reverse,
+                rde_disconnected=args.rde_disconnected,
+                cp_segments=args.cp_segments,
+            )
+    except (OSError, ValueError, RuntimeError) as exc:
+        trace["error"] = str(exc)
+        code = 1
+    print(json.dumps(trace, ensure_ascii=True, allow_nan=False))
+    return code
