@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="styles/workflow/monitor.css" />
   <link rel="stylesheet" href="styles/workflow/stream.css" />
   <link rel="stylesheet" href="styles/workflow/points.css" />
+  <link rel="stylesheet" href="styles/plots/stages.css" />
   <link rel="stylesheet" href="styles/projects.css" />
   <header>
     <b id="brand"
@@ -743,6 +744,14 @@
           <h2 id="resultTitle">电位对照</h2>
           <button id="showValues" title="放大查看、复制分析结果">查看全部</button>
         </div>
+        <label id="stageTools" hidden>阶跃末尾取样
+          <select id="stageTail" name="stageTail" form="options">
+            <option value="10">末 10%</option>
+            <option value="20" selected>末 20%</option>
+            <option value="50">末 50%</option>
+            <option value="100">整段</option>
+          </select>
+        </label>
         <div id="notes"></div>
       </div>
       <div id="export">
@@ -1108,5 +1117,6 @@
   <script src="scripts/plots/panels.js"></script>
   <script src="scripts/analysis/hand.js"></script>
   <script src="scripts/analysis/graphs.js"></script>
+  <script src="scripts/plots/stages.js"></script>
   <script src="scripts/plots/inspection.js"></script>
 </html>

@@ -279,6 +279,13 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
         assert name.metadata["检查设置"] == req
         assert name.metadata["各段时长 / ms"] == [100, 150, 50]
         assert name.metadata["各段点数"] == [2, 3, 1]
+        report = prepare(items, dict(o, mode="chargeTime"))
+        assert report.stages["unit"] == "mV"
+        assert (
+            len(report.stages["rows"]) == report.stages["complete"] == req["cycles"] * len(req["levels"])
+        )
+        assert sum(r["charge"] for r in report.stages["rows"]) == pytest.approx(readings[-1].charge * 1e6)
+        assert report.stages["rows"][3]["cycle"] == 2
         for i, (cycle, phase, mv) in enumerate(plan.schedule()):
             assert name.source["循环号"][i] == cycle
             assert name.source["阶跃号"][i] == phase
@@ -304,6 +311,11 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
         saved = prepare(items, dict(o)).bench
         cut = prepare(portion(items, 50), dict(o)).bench
         assert cut["phase"] == 1 and saved["phase"] == 2
+        stages = prepare(items, dict(o)).stages
+        assert not stages["estimated"] and stages["groups"] == stages["complete"] == 2
+        assert stages["rows"][1]["level"] == (0 if method == "CC" else 15)
+        assert sum(r["charge"] for r in stages["rows"]) == pytest.approx(saved["charge"])
+        assert stages["rows"][0]["tailCount"] == 20
         assert cut["charge"] == pytest.approx(readings[99].charge * 1e6)
         assert saved["segmentMean"] == pytest.approx(np.mean([q.current for q in readings[100:]]) * 1e6)
     opts = dict(o, area="2", shift="0.6", r="10", currentSign="cathodic")
@@ -823,6 +835,15 @@ def test_ssf_recording(bench, monkeypatch, count):
     report = prepare(items, opts)
     assert report.bench["phase"] == p.positions[count - 1].segment
     assert report.bench["segmentCount"] == p.positions[count - 1].step
+    rows = report.stages["rows"]
+    assert report.stages["groups"] == 4
+    assert rows[-1]["step"] == report.bench["phase"]
+    assert rows[-1]["n"] == report.bench["segmentCount"]
+    assert rows[0]["sweep"] and rows[0]["charge"] is None and rows[0]["tail"] is None
+    for row in rows:
+        if not row["sweep"]:
+            assert row["charge"] == pytest.approx(points[row["last"] - 1].charge * 1e6)
+            assert (row["tail"] is not None) == row["complete"]
     sweep = prepare(items, dict(opts, mode="ssfSweep"))
     assert sweep[0][0] == "Applied potential (mV)"
     np.testing.assert_array_equal(sweep[1][0][1], [-6, -2, 2, 6, 10][:count])

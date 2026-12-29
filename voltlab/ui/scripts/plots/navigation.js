@@ -261,6 +261,21 @@ const plotNav = (() => {
     shown,
     tool,
     hasRange,
+    timeRange(first, last, dt, [ymin, ymax]) {
+      if (!(dt > 0 && last >= first) || ![dt, first, last].every(Number.isFinite)) return
+      tool('')
+      remember()
+      // Stop at the actual samples. Otherwise the line to the preceding step
+      // would look like part of the selected segment.
+      const margin = first === last ? dt * 0.35 : 0
+      const rounded = (v) => +v.toPrecision(12)
+      const seconds = (v) => {
+        const simple = +v.toPrecision(7)
+        return Math.abs(simple - v) <= dt * 0.0001 ? simple : rounded(v)
+      }
+      apply({ xmin: seconds(first - margin), xmax: seconds(last + margin),
+        ymin: rounded(ymin), ymax: rounded(ymax) })
+    },
     dragging: () => !!drag || chartNotes.dragging(),
     busy: () => !!drag || !!action,
   }

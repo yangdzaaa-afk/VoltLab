@@ -53,6 +53,8 @@ function payload() {
     o.cycle = ''
     o.scan = ''
   }
+  if (ids.length !== 1 || !['STEP','CA','CC','SSF'].includes(files[ids[0]]?.[4]) ||
+      !['raw','chargeTime','ssfSweep','ssfHold'].includes(o.mode)) delete o.stageTail
   if (o.mode !== 'fourier') delete o.ftView
   if (!o.ftView || !/^(all|h[1-6])$/.test(o.ftView)) delete o.ftMethod
   if (o.mode === 'report') o.quant = quant.get()

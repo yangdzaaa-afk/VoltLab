@@ -3,7 +3,8 @@ let playing = false,
   paused = false,
   serial = 0
 let axes = null
-function clearMetrics() {
+function clearMetrics(keepStages = false) {
+  if (!keepStages) $('stageTools').hidden = true
   for (const n of $('files').querySelectorAll('.quickValues')) n.remove()
 }
 function quickValues(row, m) {
@@ -247,12 +248,12 @@ function showResistorStats(s) {
   }
 }
 function display([img, notes, names, last, labels, geometry]) {
-  text('resultTitle', geometry.drive ? '恒流程序 · 电位响应' : geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
+  text('resultTitle', geometry.stages ? '分段响应' : geometry.drive ? '恒流程序 · 电位响应' : geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
   showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
   plotNav.shown(geometry, labels)
   text('currentRule', geometry.currentRule || '')
-  clearMetrics()
+  clearMetrics(!!geometry.stages)
   const measuring = $('mode').value === 'window'
   if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
   if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
@@ -304,6 +305,7 @@ function display([img, notes, names, last, labels, geometry]) {
   })
   image(img)
   text('notes', '')
+  stagePanel.show(geometry.stages)
   if (geometry.harmonics) renderHarmonics(geometry.harmonics, colors)
   if (geometry.drive) renderDrive(geometry.drive)
   if (geometry.noise) renderNoise(geometry.noise)

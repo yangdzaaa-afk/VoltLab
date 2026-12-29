@@ -1,0 +1,96 @@
+#stageTools:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 5px 0 8px;
+  color: #405b70;
+  font-size: 12px;
+}
+#stageTail {
+  width: 104px;
+  height: 28px;
+  font-size: 12px;
+  padding-block: 0;
+}
+#notes .stageStats {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  margin-bottom: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+.stageStats > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+}
+.stageStats > div span,
+.stageStats small {
+  color: #567084;
+}
+.stageStats > small {
+  display: block;
+  margin-top: 5px;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.stageTable {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+#notes .stageTable {
+  font: 12px Arial, "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  table-layout: auto;
+}
+#notes .stageTable :is(td,th),
+#resultSheet .stageTable :is(td,th) {
+  text-align: right;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 6px 2px;
+  border-bottom: 1px solid #e2eaef;
+  line-height: 1.35;
+}
+#notes .stageTable :is(td, th):first-child,
+#resultSheet .stageTable :is(td, th):first-child {
+  text-align: left;
+}
+#notes .stageTable th,
+#resultSheet .stageTable th {
+  color: #496478;
+  background: #f1f5f7;
+  font-weight: 500;
+}
+.stageTable tr[tabindex] {
+  cursor: zoom-in;
+}
+.stageTable tr.unfinished {
+  background: #fff6e1;
+}
+.stageTable tr.invalid {
+  color: #a92b21;
+}
+#notes .stageTable tr[tabindex]:is(:hover,:focus-visible) {
+  background: #dff2ee;
+  color: #005b54;
+}
+#resultSheet:has(.stageStats) {
+  grid-template-columns: minmax(0,1fr);
+}
+#resultSheet .stageStats {
+  overflow: auto;
+  max-height: 44vh;
+}
+#resultSheet .stageTable :is(td,th) {
+  font-size: 12px;
+  padding: 6px 5px;
+  white-space: nowrap;
+}
+#resultSheet .stageTable th {
+  position: sticky;
+  top: 0;
+}

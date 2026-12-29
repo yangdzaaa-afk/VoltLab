@@ -7,7 +7,7 @@ from openpyxl import Workbook
 
 from voltlab.analysis.processing import NAMES, integer
 from voltlab.data.tables import columns, literal
-from voltlab.reporting.sheets import corrosion, fourier, impedance, quantitation, simulation
+from voltlab.reporting.sheets import corrosion, fourier, impedance, quantitation, simulation, stages
 
 
 def _noise(wb, s):
@@ -144,6 +144,8 @@ def book(result, items, o):
             detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
             detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
             detail.append(list(rows.native_line))
+    if hasattr(result, "stages"):
+        stages.spreadsheet(wb, result.stages)
     if hasattr(result, "drive"):
         _drive(wb, result.drive)
     if hasattr(result, "noise"):

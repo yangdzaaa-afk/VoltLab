@@ -5,7 +5,7 @@ import base64
 import numpy as np
 
 from voltlab.experiments.station import program
-from voltlab.reporting.paper import chart
+from voltlab.reporting.paper import chart, limits
 
 
 def waveform(row):
@@ -35,6 +35,20 @@ def frame(result, o, bounds=None):
             geom["ftMethod"] = "joint"
         if hasattr(result[1], "harmonics"):
             geom["harmonics"] = result[1].harmonics
+    if hasattr(result, "stages"):
+        stages = result.stages
+        if o.get("mode", "raw") in ("raw", "chargeTime") and len(result[1]) == 1:
+            y = result[1][0][2]
+            detail = []
+            for row in stages["rows"]:
+                part = y[row["first"] - 1 : row["last"]]
+                lo, hi = float(np.min(part)), float(np.max(part))
+                pad = max((hi - lo) * 0.05, abs(lo) * 1e-8)
+                if hi == lo:
+                    pad = max(abs(lo) * 0.05, 0.05)
+                detail.append(dict(row, zoomY=limits(lo - pad, hi + pad)[:2]))
+            stages = dict(stages, rows=detail)
+        geom["stages"] = stages
     if hasattr(result, "drive"):
         geom["drive"] = dict(result.drive, steps=result.drive["steps"][-6:])
     if hasattr(result[1], "cv"):

@@ -13,7 +13,7 @@ from voltlab.data import bench, current_program, noise
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
-from voltlab.workflow import coulometry, fourier
+from voltlab.workflow import coulometry, fourier, stages
 from voltlab.workflow.prefix import quality_notes, visible_name
 
 
@@ -74,6 +74,9 @@ def prepare(items, o, preview=False):
         labels, rows = bench.presentation(labels, rows, o)
         result = labels, rows, notes
     report = Prepared(result, checks)
+    intervals = stages.statistics(items, o)
+    if intervals:
+        report.stages = intervals
     if resistor:
         report.bench = bench.statistics(items)
         if len(items) == 1 and report.bench.get("method") == "FTACV":

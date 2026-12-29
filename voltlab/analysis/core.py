@@ -209,7 +209,9 @@ def process(items, o):
                 printed = (getattr(name, "source", None) or {}).get("原表电量 / C")
                 if printed is not None and len(printed) >= len(x) and not o.get("recipe"):
                     msg += f" · 原表电量 {charge_text(printed[len(x) - 1])}"
-                paired = printed is not None or "接收累积电量 / C" in source
+                paired = (
+                    printed is not None or "接收累积电量 / C" in source or "阶跃序列 / V vs. Ref." in meta
+                )
                 label = "首末点间梯形积分" if paired and not o.get("recipe") else "积分"
                 integral = np.trapezoid(y, x)
                 result = f"{integral:.5g} mC/cm²" if area else charge_text(integral)

@@ -128,7 +128,9 @@ const desk = (() => {
     const list = el('div', '')
     list.id = 'resultSheet'
     for (const item of items) {
-      const copy = item.cloneNode(true)
+      const copy = item.classList.contains('stageStats') && axes?.stages
+        ? stagePanel.full(axes.stages)
+        : item.cloneNode(true)
       for (const n of copy.querySelectorAll('button')) n.remove()
       list.append(copy)
     }
