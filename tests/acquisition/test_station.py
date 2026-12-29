@@ -152,7 +152,23 @@ def test_failures(config, monkeypatch, where):
 
 @pytest.mark.parametrize(
     "method",
-    ["i-t", "CV", "LSV", "TAFEL", "SCV", "CA", "CC", "DPV", "NPV", "DNPV", "SWV", "DPA", "DDPA", "TPA"],
+    [
+        "i-t",
+        "CV",
+        "LSV",
+        "TAFEL",
+        "SCV",
+        "CA",
+        "CC",
+        "DPV",
+        "NPV",
+        "DNPV",
+        "SWV",
+        "DPA",
+        "DDPA",
+        "TPA",
+        "STEP",
+    ],
 )
 def test_internal_station_command(config, monkeypatch, method):
     from unittest.mock import MagicMock
@@ -175,6 +191,10 @@ def test_internal_station_command(config, monkeypatch, method):
         choice = dict(method=method, width=15, period_ms=200, up=False)
     if method in station.dummy.amperometric.MEASURED:
         choice = dict(method=method, width=10, phase_ms=100, cycles=20, up=False)
+    if method == "STEP":
+        choice = dict(
+            method="STEP", levels=[5, -5, 0], durations_ms=[100, 150, 50], sample_ms=50, cycles=2
+        )
     plan = station.dummy.resolve(choice, *((0.05, 30) if method == "i-t" else (None, None)))
     opts = dict(
         confirmed=True,
@@ -192,6 +212,10 @@ def test_internal_station_command(config, monkeypatch, method):
     cmd = proc.call_args.args[0]
     assert cmd[cmd.index("--internal") + 1] == method and "--ocpt" not in cmd and "--stream" in cmd
     assert sink.call_args.kwargs["internal"] == choice
+    if method == "STEP":
+        assert cmd[cmd.index("--steps") + 1 : cmd.index("--stream")] == "50 2 5 100 -5 150 0 50".split()
+        assert "--direction" not in cmd
+        return
     if method == "i-t":
         assert cmd[cmd.index("--millivolts") + 1] == "-5"
     else:

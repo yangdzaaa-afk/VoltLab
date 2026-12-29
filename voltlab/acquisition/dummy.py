@@ -9,7 +9,7 @@ silent first token. These readings belong to instrument checks, not samples.
 from dataclasses import asdict, dataclass
 
 from . import ocpt_run
-from .checks import alternating, amperometric, frequency, pulses, spectral
+from .checks import alternating, amperometric, frequency, multistep, pulses, spectral
 from .checks.common import CHECK, RANGE, Internal, _finish, _setup, check_start
 from .checks.common import SENSITIVITY as SENSITIVITY
 from .chi660 import isolated
@@ -226,7 +226,7 @@ def coordinates(plan, spec):
         yield from amperometric.coordinates(plan)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
-    elif plan.method in STEPS:
+    elif plan.method in (*STEPS, "STEP"):
         for i in range(plan.count):
             yield single((i + 1) * spec.interval)
     elif plan.method in ("CV", "LSV"):
@@ -312,7 +312,8 @@ def execute(link, plan, coeff, ready, received, cancel):
                     # Wait for the final conversion to settle before the echo.
                     ocpt_run._stop(
                         link,
-                        abort=plan.method not in ("SCV", *STEPS, "DPV", "NPV", "SWV") or not completed,
+                        abort=plan.method not in ("SCV", *STEPS, "STEP", "DPV", "NPV", "SWV")
+                        or not completed,
                     )
                 for packet, delay in plan.finish:
                     link.request(packet, wait_ms=delay)
@@ -331,7 +332,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") == "IMP":
+    if settings.get("method") == "STEP":
+        p = multistep.resolve(settings)
+    elif settings.get("method") == "IMP":
         p = frequency.resolve(settings)
     elif settings.get("method") in spectral.METHODS and "frequency" in settings:
         p = spectral.resolve(settings)

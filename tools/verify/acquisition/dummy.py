@@ -48,9 +48,10 @@ class InternalHost(Host):
             (0x729D50, 0x72AC14),
             (0x74E640, 0x74F610),
             (0x73A770, 0x746430),
+            (0x74CD80, 0x74DE50),
         ):
             self.load(lo, hi)
-        self.stub(0x491390, 1)  # graph drawing
+        self.stub(0x491390, 3)  # 0x491528 RET 0x0C: display, X, Y
         self.em.hook_add(UC_HOOK_CODE, self.diff, begin=0x73B343, end=0x73B343)
         for addr in (0x7C9BE0, 0x7C9D00):
             self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
@@ -97,6 +98,16 @@ class InternalHost(Host):
         self.put(OBJ + 0x12FC, index)
         self.put(OBJ + 0xF18, 0)  # positive anodic convention
         self.floats({0x1608: value, 0x15CC: self.plan.mv / 1000})
+        if self.plan.method == "STEP":
+            p = self.plan
+            # 0x703656 copies positions 7–12 from the second editor page.
+            # Initialising 12 adjacent words is incorrect for the common entry.
+            self.floats({0x15F4: p.cycles, 0x15FC: p.interval, 0x1610: 0})
+            for i in range(12):
+                offset = 4 * (i % 6) + (0x60 if i >= 6 else 0)
+                level = p.levels[i] if i < len(p.levels) else 0
+                count = p.samples[i] if i < len(p.samples) else 0
+                self.floats({0x16F8 + offset: level / 1000, 0x1728 + offset: count * p.sample_ms / 1000})
         if self.plan.method in dummy.SWEEPS:
             p = self.plan
             width = p.width / 1000
@@ -188,11 +199,13 @@ class InternalHost(Host):
 
     def observe(self, em, addr, *args):
         super().observe(em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 19, 20, 22, 26, 69, 70, 71, 72):
+        if addr != 0x7CC592 or self.frames[-1][0] not in (13, 16, 19, 20, 22, 26, 69, 70, 71, 72, 82):
             return
         n = self.get(OBJ + 0x1B88)
         size = self.get(OBJ + 0x1B94)
         divider = int(self.f(0x1E3C))
+        if self.plan.method == "STEP":
+            divider = self.get(OBJ + 0x1B78)
         if self.plan.method == "DNPV":
             divider = int.from_bytes(self.records[-1][0][54:56], "little")  # 2 echo + 4 header + 24 words
         parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
@@ -259,7 +272,7 @@ class InternalHost(Host):
         waits = []
         launch = (
             len(plan.setup) + 1
-            if plan.method not in ("SCV", *dummy.STEPS, "NPV", "DPV", "SWV") and not self.partial
+            if plan.method not in ("SCV", *dummy.STEPS, "STEP", "NPV", "DPV", "SWV") and not self.partial
             else -1
         )
         for i, ((tx, echo), (frame, delay)) in enumerate(zip(self.records, expected, strict=True), 1):
