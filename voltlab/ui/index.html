@@ -80,6 +80,10 @@
       <span id="resistorPlan"></span>
       <span id="resistorStats"></span>
     </div>
+    <div id="nativeStatus" hidden>
+      <b>电极夹断开</b>
+      <span>空载读数只用于检查输入。需要换算时，在右侧选择电位标度。</span>
+    </div>
     <strong>参比电极</strong
     ><select id="kind">
       <option value="ags">Ag/AgCl · 饱和 KCl</option>
@@ -438,6 +442,7 @@
             >导入数据的电位标度<select name="basis">
               <option value="raw">参比电位 → RHE</option>
               <option value="rhe">已是 RHE，不再换算</option>
+              <option value="original" hidden>原始电位，不换算</option>
             </select></label
           >
           <label id="currentPolarity" hidden

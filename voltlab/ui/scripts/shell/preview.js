@@ -41,6 +41,10 @@ function payload() {
     ref: ref(),
     paper: paper(),
   }
+  if (o.basis === 'original') {
+    delete o.ref
+    o.shift = ''
+  }
   if (internalSelection(ids)) {
     o.area = ''
     o.r = ''
@@ -85,6 +89,10 @@ function schedule(ms = 220, retain = false) {
   if (view === 'curve') hand.sync()
   plotNav.before()
   chartNotes.sync()
+  const missing = view === 'curve' && $('options').elements.basis.value === 'original' &&
+    checked().some((i) => files[i][5] === 'unscaled')
+  $('strip').classList.toggle('nativeVoltage', missing)
+  $('nativeStatus').hidden = !missing
   if (playing) return configureLive(ms)
   clearTimeout(timer)
   const r = ++revision
@@ -112,7 +120,11 @@ function schedule(ms = 220, retain = false) {
           $('options').elements.basis.value === 'raw'))
       const shift = needsRef ? await api('reference', ref()) : null
       if (r !== revision) return
-      text('shift', internal ? '内置电阻 · 不换算 RHE' : needsRef ? 'RHE = E参比 ' + signed(shift) + ' V' : '当前数据不换算电位')
+      const original = view === 'curve' && $('options').elements.basis.value === 'original'
+      text('shift', internal ? '内置电阻 · 不换算 RHE'
+        : needsRef ? 'RHE = E参比 ' + signed(shift) + ' V'
+        : missing ? '未记录参比 · 显示原始电位'
+        : original ? '原始电位 · 不换算 RHE' : '当前数据不换算电位')
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
         if (r !== revision) return

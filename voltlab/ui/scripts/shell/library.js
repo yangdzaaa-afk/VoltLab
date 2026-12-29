@@ -146,6 +146,8 @@ function updateSelection() {
   mode(allowed.includes(current) ? current : 'raw', allowed)
   const options = $('options').elements
   options.basis.parentElement.hidden = resistor || !['E', 'V', 'ZE'].includes(kind)
+  options.basis.querySelector('[value="original"]').hidden = kind !== 'V'
+  if (kind !== 'V' && options.basis.value === 'original') options.basis.value = 'raw'
   const automatic = $('mode').value === 'autopeak'
   $('currentPolarity').hidden =
     resistor || kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
@@ -188,6 +190,9 @@ function updateSelection() {
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
   const before = checked()
+  const scale = $('options').elements.basis
+  if (ids.some((i) => files[i][5] === 'unscaled')) scale.value = 'original'
+  else if (before.some((i) => files[i][5] === 'unscaled')) scale.value = 'raw'
   if (ids.join() !== before.join()) {
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
@@ -237,6 +242,7 @@ function addTraceLine(item, i, selected) {
 }
 function drawFiles(list, ids, errors, restore = false) {
   if (!restore) {
+    if ($('options').elements.basis.value === 'original') $('options').elements.basis.value = 'raw'
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
     if (list[ids[0]]?.[1] !== activeKind) clearIntervalFields()

@@ -109,7 +109,7 @@ def _review(items, state):
         or not 1 <= state["limit"] <= 100
         or not _form(state["options"])
         or not state["options"].get("mode")
-        or state["options"].get("basis") not in ("rhe", "raw")
+        or state["options"].get("basis") not in ("rhe", "raw", "original")
         or not all(_form(state["styles"][v]) for v in VIEWS)
         or not all(
             state["models"][k] is None or isinstance(state["models"][k], dict)

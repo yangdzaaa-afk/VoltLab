@@ -6,14 +6,13 @@ import numpy as np
 
 from voltlab.analysis.processing import derive
 from voltlab.data import bench
-from voltlab.data.reference import reference
 from voltlab.data.tables import choose, delimited, page, table_of
 from voltlab.desktop import dialogs
 from voltlab.reporting import appearance, panels
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame, stage_limits
 from voltlab.reporting.workbook import book
-from voltlab.workflow.pipeline import portion, prepare
+from voltlab.workflow.pipeline import portion, potential_shift, prepare
 from voltlab.workflow.stages import PAGE_SIZE
 
 
@@ -83,7 +82,7 @@ def check_recipe(api, cmd, p):
     if not items:
         raise ValueError("请先选择原始信号")
     if not bench.guard(items, o) and items[0][1][0] in ("E", "V", "ZE"):
-        o["shift"] = str(reference(o["ref"])) if o.get("basis") == "raw" else "0"
+        o["shift"] = potential_shift(items[0][1][0], o) if "basis" in o else o.get("shift", "")
     if cmd == "pointPreview":
         from voltlab.reporting.point_preview import Segment
 

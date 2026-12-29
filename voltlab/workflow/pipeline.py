@@ -50,12 +50,26 @@ class Prepared(tuple):
         return value
 
 
+def potential_shift(kind, options):
+    basis = options.get("basis")
+    if basis == "original" and kind == "V":
+        return ""
+    if basis == "rhe":
+        return "0"
+    if basis != "raw":
+        raise ValueError("请确认电位标度")
+    ref = options.get("ref")
+    if not isinstance(ref, dict) or not ref.get("kind"):
+        raise ValueError("缺少参比电极信息，请确认参比条件后再换算 RHE")
+    return str(reference(ref))
+
+
 def prepare(items, o, preview=False):
     if not items:
         raise ValueError("请选择曲线")
     resistor = bench.guard(items, o)
     if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
-        o["shift"] = str(reference(o["ref"])) if o["basis"] == "raw" else "0"
+        o["shift"] = potential_shift(items[0][1][0], o)
     elif items[0][1][0] == "t" and phases.phased(items[0][0]):
         # One saved set of conditions is reused across both channels. Only
         # voltage levels in the stage table use the reference on a current trace.
@@ -66,6 +80,15 @@ def prepare(items, o, preview=False):
     for (name, data), (_, event, diff) in zip(items, events, strict=True):
         info = getattr(name, "metadata", None) or {}
         checks.extend(quality_notes(name))
+        if info.get("未记录参比") is True:
+            checks.append(
+                str(name)
+                + (
+                    " · 未记录参比，显示原始空载电位"
+                    if not o.get("shift")
+                    else " · 未记录参比，当前标度仅供显示检查"
+                )
+            )
         if info.get("核验范围"):
             checks.append(str(name) + " · " + info["核验范围"])
         if diff:

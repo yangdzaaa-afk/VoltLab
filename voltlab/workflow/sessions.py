@@ -83,6 +83,24 @@ def load(path, revision=None, cut=False, *, single_input=False):
             phases.validate(result)
             verify_background(result)
             result = phases.available(result, settings)
+        # Early USB OCPT saves carried no electrode conditions. Treat those
+        # floating inputs as native volts, including revision and partial views.
+        # Do not mutate the file or infer an offset from another experiment.
+        if (
+            source == "instrument"
+            and isinstance(context, dict)
+            and context.get("method") == "OCPT"
+            and context.get("origin") == "isolated"
+            and settings.get("basis") == "raw"
+            and "ref" not in settings
+            and settings.get("shift") in ("", None)
+            and len(result) == 1
+            and result[0][1][0] == "V"
+            and result[0][0].technique == "OCPT"
+        ):
+            settings.update(basis="original", shift="")
+            name = result[0][0]
+            name.metadata = dict(name.metadata or {}, 未记录参比=True)
     return result, settings, ("bookmark" if counts is not None else state)
 
 

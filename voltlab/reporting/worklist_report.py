@@ -234,7 +234,9 @@ def workbook(group, prepare):
         )
         ref = o.get("ref") or {}
         is_e = d[0] in ("E", "V", "ZE")
-        origin = {"raw": "参比", "rhe": "RHE"}.get(o.get("basis")) if is_e else None
+        origin = (
+            {"raw": "参比", "rhe": "RHE", "original": "原始电位"}.get(o.get("basis")) if is_e else None
+        )
         opts = {
             k: v
             for k, v in o.items()
@@ -249,7 +251,7 @@ def workbook(group, prepare):
                 ref.get("temp") if ref.get("kind") != "total" else None,
                 o.get("area"),
                 origin,
-                float(o.get("shift", 0)) if is_e else None,
+                float(o["shift"]) if is_e and o.get("shift") not in ("", None) else None,
                 o.get("currentSign"),
                 plan.get("basis"),
                 plan.get("fields"),

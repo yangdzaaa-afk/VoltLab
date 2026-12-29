@@ -91,6 +91,8 @@ class Api:
                 row += ("internal" if internal else "FTACV", details)
             elif internal:
                 row += ("internal",)
+            elif d[0] == "V" and (getattr(name, "metadata", None) or {}).get("未记录参比") is True:
+                row += ("unscaled",)
             elif "分时说明" in (getattr(name, "metadata", None) or {}):
                 row += ("phases",)
             elif "分段时序" in (getattr(name, "metadata", None) or {}):

@@ -334,7 +334,7 @@ const signalInput = (() => {
     if (info.capture.phased) {
       const s = info.capture
       if (s.counts[selected] >= 2 && !axes?.stages?.phased) {
-        text('shift', s.shift == null ? '电流通道' : 'RHE = E参比 ' + signed(+s.shift) + ' V')
+        text('shift', s.shift === '' ? '原始电位 · 不换算 RHE' : s.shift == null ? '电流通道' : 'RHE = E参比 ' + signed(+s.shift) + ' V')
       }
       for (const option of menu.options) {
         option.disabled = +option.value >= 0 && info.capture.counts[+option.value] < 2
@@ -354,7 +354,7 @@ const signalInput = (() => {
       startPlayback(reply.record)
       text(
         'shift',
-        active.internal ? '内置电阻 · 不换算 RHE' : reply.options.shift == null
+        active.internal ? '内置电阻 · 不换算 RHE' : reply.options.basis === 'original' ? '原始电位 · 不换算 RHE' : !reply.options.shift
           ? '当前数据不换算电位'
           : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
       )

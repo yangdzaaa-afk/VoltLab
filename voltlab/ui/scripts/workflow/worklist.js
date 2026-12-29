@@ -196,6 +196,7 @@ const batches = (() => {
       const scale = select([
         ['raw', '参比 → RHE'],
         ['rhe', '已是 RHE'],
+        ['original', '原始电位'],
       ])
       scale.value = b.basis ?? 'raw'
       const sign = select([
@@ -204,7 +205,15 @@ const batches = (() => {
         ['anodic', '氧化为正'],
       ])
       sign.value = b.currentSign ?? 'record'
-      scale.onchange = () => (b.basis = scale.value)
+      const referenceLabel = el('small', '')
+      const showBasis = () => {
+        referenceLabel.textContent = b.basis === 'original' ? '保留原始电位' : timeLabel(plan?.ref || b.ref || defaults.ref)
+      }
+      scale.onchange = () => {
+        b.basis = scale.value
+        if (b.ref == null) delete b.ref
+        showBasis()
+      }
       sign.onchange = () => (b.currentSign = sign.value)
       const start = input(b.fromX, null, '起点'),
         end = input(b.toX, null, '终点'),
@@ -243,6 +252,11 @@ const batches = (() => {
         analysis.replaceChildren(...modes.map((m) => new Option(modeTitle(m), m)))
         analysis.value = modes.includes(b.mode) ? b.mode : 'raw'
         scale.hidden = !['V', 'E', 'ZE'].includes(f?.[1])
+        scale.querySelector('[value="original"]').hidden = f?.[1] !== 'V'
+        if (b.basis == null || (b.basis === 'original' && f?.[1] !== 'V'))
+          b.basis = f?.[5] === 'unscaled' ? 'original' : 'raw'
+        scale.value = b.basis
+        showBasis()
         sign.hidden = f?.[1] !== 'E'
         how.textContent =
           b.id == null
@@ -258,6 +272,7 @@ const batches = (() => {
       }
       source.onchange = () => {
         b.id = source.value === '' ? null : +source.value
+        if (files[b.id]?.[5] === 'unscaled' || b.basis === 'original') delete b.basis
         b.reason = '手选'
         source.title = b.id == null ? '' : nameOf(b.id)
         refresh()
@@ -267,7 +282,7 @@ const batches = (() => {
         'batchSample',
         el('strong', String(i + 1).padStart(2, '0') + (plan ? '　' + code(plan.tech) : '')),
         sample,
-        el('small', timeLabel(plan?.ref || b.ref || defaults.ref)),
+        referenceLabel,
       )
       const third = node('', analysis, limits, units)
       if (b.recipe?.length) {
@@ -324,7 +339,7 @@ const batches = (() => {
             ? '保留已有记录'
             : s.shift !== ''
               ? 'RHE 偏移 ' + signed(+s.shift) + ' V'
-              : timeLabel(s.ref),
+              : s.basis === 'original' ? '原始电位' : timeLabel(s.ref),
         ),
       )
       if (s.warnings.length && s.state !== 'complete') row.append(el('p', s.warnings.join('　·　')))

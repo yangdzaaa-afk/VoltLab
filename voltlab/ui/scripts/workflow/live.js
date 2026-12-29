@@ -69,6 +69,7 @@ function configureLive(delay) {
       if (!playing || id !== revision) return
       liveShown = { points: -1, revision: -1 }
       if (signalInput.internal) text('shift', '内置电阻 · 不换算 RHE')
+      else if (p.o.basis === 'original') text('shift', '原始电位 · 不换算 RHE')
       else if (state.shift != null)
         text('shift', p.o.basis === 'raw' ? 'RHE = E参比 ' + signed(+state.shift) + ' V' : '数据已是 RHE')
       $('snapshot').disabled = false

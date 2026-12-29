@@ -138,9 +138,14 @@ def normalize(row, binding, items, group, index, total, defaults, prepare):
         raise ValueError("此数据通道不支持该分析")
     ref = row["ref"] if row else binding.get("ref", defaults.get("ref"))
     area = row.get("area", "") if row else binding.get("area", defaults.get("area", ""))
-    basis = binding.get("basis", "raw")
+    native = k == "V" and (getattr(item[0], "metadata", None) or {}).get("未记录参比") is True
+    basis = binding.get("basis", "original" if native else "raw")
     current = binding.get("currentSign", "record")
-    if basis not in ("raw", "rhe") or current not in ("anodic", "cathodic", "record"):
+    if (basis not in ("raw", "rhe") and not (k == "V" and basis == "original")) or current not in (
+        "anodic",
+        "cathodic",
+        "record",
+    ):
         raise ValueError("电位标度或电流方向无效")
     sample = str(binding.get("sample", "")).strip()
     if not sample or len(sample) > 160:
@@ -163,6 +168,8 @@ def normalize(row, binding, items, group, index, total, defaults, prepare):
     )
     if row:
         o["conditionsFrom"] = row
+    if basis == "original":
+        o.pop("ref")
     if k in ("E", "ZE", "V") and basis == "raw":
         reference(ref)
     if mode in ("rp", "wave"):
