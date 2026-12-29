@@ -12,7 +12,7 @@ from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.reporting.appearance import preferences
-from voltlab.workflow import coulometry
+from voltlab.workflow import coulometry, diagnostics
 from voltlab.workflow.incoming import can_find_peaks, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
@@ -24,6 +24,7 @@ MUTATIONS = {
     "captureStart",
     "instrumentStart",
     "instrumentSpot",
+    "instrumentOffsets",
     "probe",
     "examples",
     "open",
@@ -222,6 +223,10 @@ def bench(api, cmd, p):
     ports = [remote.port] if remote else candidates()
     if p.get("confirmed") is not True or p.get("port") not in ports:
         raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
+    if cmd == "instrumentOffsets":
+        if set(p) - {"target", "port", "confirmed"}:
+            raise ValueError("零偏检查不接受实验波形或采集参数")
+        return diagnostics.zero_report(p["port"], confirmed=p["confirmed"], remote=remote)
     internal = p.get("internal")
     if internal is not None:
         if cmd == "instrumentSpot":
@@ -275,5 +280,6 @@ COMMANDS = {
     "captureStart": start,
     "instrumentInfo": bench_info,
     "instrumentSpot": bench,
+    "instrumentOffsets": bench,
     "instrumentStart": bench,
 }

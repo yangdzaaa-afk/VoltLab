@@ -641,3 +641,55 @@ def test_ac_channels_and_tail_on_stop(bench, monkeypatch, method):
         ] == blocks
         bench_info = prepare([items[idx]], dict(options)).bench
         assert bench_info["frequency"] == 50 and "resistance" not in bench_info
+
+
+@pytest.mark.parametrize("fail", ["exit", "save", "limit", None])
+def test_zero_diagnostic_is_not_a_sample(bench, monkeypatch, tmp_path, fail):
+    import json
+
+    from voltlab.acquisition.checks import offsets
+
+    api, _ = bench
+    called = []
+
+    def fake(port, *, confirmed, trace):
+        called.append(port)
+        assert confirmed is True and port == "COM8"
+        trace.update(
+            firmware=dict(version="22.02", revision="2022-10-11"),
+            closed=True,
+            exit_sequence="pending" if fail == "exit" else "sent",
+        )
+        nums = [32768 * 50000] * 7
+        if fail == "limit":
+            nums[-1] += 2_000_000
+        return offsets.summarize(nums, dict(channel=1, span=10.0, zero=0.0, gain=1.0))
+
+    monkeypatch.setattr(offsets, "check", fake)
+    args = dict(port="COM8", confirmed=True)
+    for other in (
+        dict(internal={}),
+        dict(points=6),
+        dict(confirmed=False),
+        dict(confirmed=1),
+        dict(target="remote"),
+    ):
+        assert not api.call("instrumentOffsets", dict(args, **other))["ok"]
+    assert not called
+    if fail == "save":
+        (tmp_path / "诊断").write_text("not a directory")
+    response = api.call("instrumentOffsets", args)
+    assert called == ["COM8"] and not api._items and not api._capture.pending
+    if fail == "exit":
+        assert not response["ok"] and "退出未确认" in response["error"]
+        return
+    assert response["ok"]
+    out = response["value"]
+    assert out["closed"] and out["offsets"]["passed"] == (fail != "limit")
+    assert not list(tmp_path.glob("*.vlt"))
+    if fail == "save":
+        assert out["path"] == ""
+        return
+    (file,) = (tmp_path / "诊断").glob("*.offsets.json")
+    assert out.pop("path") == str(file)
+    assert json.loads(file.read_text(encoding="utf8")) == out

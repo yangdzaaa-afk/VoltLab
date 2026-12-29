@@ -12,6 +12,7 @@ async function instrumentDialog() {
   if (!pane.isConnected || !$('box').open) return
   const types = {
     OCPT: '开路电位',
+    ZERO: '硬件自检 · 零偏',
     'i-t': '计时电流',
     CA: '计时电流 · 阶跃',
     CC: '计时电量',
@@ -50,8 +51,8 @@ async function instrumentDialog() {
     ? [['remote', '实验电脑 USB'], ['local', info.target]]
     : [['local', info.target]]), 'Target')
   const port = identify(select([]), 'Port')
-  const methods = ['OCPT', ...resistorChecks]
-  const choose = identify(select(methods.map((m) => [m, m + '　' + types[m]])), 'Method')
+  const methods = ['OCPT', 'ZERO', ...resistorChecks]
+  const choose = identify(select(methods.map((m) => [m, m === 'ZERO' ? types[m] : m + '　' + types[m]])), 'Method')
   choose.value = methods.includes(code(tech)) ? code(tech) : 'OCPT'
   const dt = identify(select([]), 'Interval')
   const duration = identify(el('input', ''), 'Duration')
@@ -116,6 +117,7 @@ async function instrumentDialog() {
   isolated.type = 'checkbox'
   confirm.className = 'benchVerify'
   confirm.append(isolated, el('span', '端口正确、仪器空闲，电极夹已脱离电解池'))
+  const report = identify(el('div', ''), 'ZeroReport')
   const feedback = identify(el('output', ''), 'Value')
   feedback.setAttribute('aria-live', 'polite')
   const one = identify(btn('单次读数', () => begin(false)), 'Spot')
@@ -200,6 +202,19 @@ async function instrumentDialog() {
     return { points, interval: +dt.value, internal, plotMode: internal ? timePlot.value : 'raw' }
   }
   function validate() {
+    if (choose.value === 'ZERO') {
+      summary.textContent = '0 mV　·　6 档电流通道和 1 个电位通道'
+      summary.classList.remove('invalid')
+      description.textContent = '检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。'
+      one.hidden = one.disabled = true
+      start.textContent = busy ? '正在检查…' : '开始零偏检查'
+      start.disabled = busy || !isolated.checked || !port.value
+      choose.disabled = detect.disabled = busy
+      target.disabled = busy || !info.remote
+      port.disabled = busy || port.options.length < 2
+      isolated.disabled = busy || !port.value
+      return
+    }
     const p = plan()
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
@@ -266,6 +281,7 @@ async function instrumentDialog() {
     isolated.disabled = busy || !port.value
   }
   function reset() {
+    report.replaceChildren()
     isolated.checked = false
     feedback.textContent = ''
     validate()
@@ -273,6 +289,11 @@ async function instrumentDialog() {
   function layout() {
     const method = choose.value
     const rows = [field('检查方法', choose)]
+    if (method === 'ZERO') {
+      settings.replaceChildren(...rows)
+      reset()
+      return
+    }
     if (method === 'STEP') {
       rows.push(field('采样间隔', program.interval), field('循环次数', program.cycles))
     } else if (isStep()) {
@@ -348,6 +369,14 @@ async function instrumentDialog() {
     validate()
     try {
       const common = { target: target.value, port: port.value, confirmed: isolated.checked }
+      if (choose.value === 'ZERO') {
+        report.replaceChildren()
+        feedback.textContent = '正在核对固件、读取标定和测量零偏…'
+        const r = await api('instrumentOffsets', common)
+        showOffsets(report, r)
+        feedback.textContent = ''
+        return
+      }
       if (!series) {
         feedback.textContent = target.value === 'remote' ? '正在连接实验电脑并读取…' : '正在读取…'
         const r = await api('instrumentSpot', common)
@@ -386,8 +415,46 @@ async function instrumentDialog() {
   const link = el('div', '')
   link.className = 'benchLink'
   link.append(target, port)
-  pane.replaceChildren(head, field('连接', link), issueRow, settings, summary, description, confirm, feedback, footer)
+  pane.replaceChildren(head, field('连接', link), issueRow, settings, summary, description, report, confirm, feedback, footer)
   link.previousElementSibling.htmlFor = target.id
   layout()
   target.onchange()
+}
+
+function showOffsets(box, result) {
+  const { readings, passed } = result.offsets
+  const top = el('div', '')
+  const bad = readings.filter((row) => !row.passed).length
+  const title = el('strong', passed ? '7 项零偏均在限内' : bad + ' 项超限，请现场检查')
+  if (bad) title.className = 'outOfRange'
+  const table = el('table', '')
+  const header = table.createTHead().insertRow()
+  const columns = ['通道与灵敏度', '偏差 / mV', '判定']
+  const powers = '⁰¹²³⁴⁵⁶'
+  for (const name of columns) header.append(el('th', name))
+  const data = [columns.join('\t')]
+  const body = table.createTBody()
+  for (const row of readings) {
+    const line = body.insertRow()
+    const value = row.offset_V * 1000
+    const fields = [row.range == null ? '电位' : '电流 · 10⁻' + powers[row.range] + ' A/V',
+      (value > 0 ? '+' : '') + value.toFixed(4), row.passed ? '正常' : '超限']
+    if (!row.passed) line.className = 'outOfRange'
+    for (const s of fields) line.insertCell().textContent = s
+    line.title = '累积原码 ' + row.raw + '，未四舍五入的零偏 ' + value.toPrecision(9) + ' mV'
+    data.push([fields[0], value.toPrecision(10), fields[2]].join('\t'))
+  }
+  const copy = btn('复制表格', async () => {
+    await navigator.clipboard.writeText(data.join('\r\n'))
+    copy.textContent = '已复制'
+  })
+  top.append(title, copy)
+  const saved = el('p', '串口已关闭　·　' + (result.path ? '诊断已保存' : '写入失败，请复制表格'))
+  if (!result.path) saved.className = 'outOfRange'
+  box.replaceChildren(top, table, saved)
+  if (result.path) {
+    const where = el('details', '')
+    where.append(el('summary', '查看文件路径'), el('p', result.path))
+    box.append(where)
+  }
 }

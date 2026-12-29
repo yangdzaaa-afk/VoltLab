@@ -234,3 +234,85 @@ def test_internal_station_command(config, monkeypatch, method):
             assert "--rate" not in cmd
         else:
             assert cmd[cmd.index("--rate") + 1] == "20"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "failed",
+        "raw",
+        "length",
+        "passed",
+        "firmware",
+        "firmware_repeat",
+        "exit",
+        "closed",
+        "range",
+        "weight",
+        "coefficient",
+        "zero",
+        "timeout",
+        "short",
+    ],
+)
+def test_verify_remote_offset_data(config, monkeypatch, change):
+    from voltlab.acquisition.checks.offsets import summarize
+
+    profile = station.Station(**config)
+    fw = dict(version="22.02", revision="2022-10-11")
+    counts = [32768 * 50000] * 7
+    if change == "failed":
+        counts[5] += int(0.011 * 32768 / 10 * 50000)
+    result = summarize(counts, dict(channel=1, span=10.0, zero=0.0, gain=1.0))
+    packet = dict(
+        version=__version__,
+        port=profile.port,
+        closed=True,
+        exit_sequence="sent",
+        ok=True,
+        firmware=dict(fw, ms=3.2, received=26),
+        offset_firmware=fw,
+        offsets=result,
+    )
+    row = result["readings"][0]
+    if change == "raw":
+        row["raw"] += 2000
+    if change == "length":
+        result["readings"].pop()
+    if change == "passed":
+        result["passed"] = 1
+    if change == "firmware":
+        packet["firmware"]["version"] = "22.03"
+    if change == "firmware_repeat":
+        fw["version"] = "22.03"
+    if change == "exit":
+        packet["exit_sequence"] = "pending"
+    if change == "closed":
+        packet["closed"] = False
+    if change == "range":
+        row["range"] = True
+    if change == "weight":
+        row["offset_V"] = 0.00011
+    if change == "coefficient":
+        result["coefficient"]["gain"] = 0.7
+    if change == "zero":
+        result["coefficient"]["zero"] = True
+    if change == "timeout":
+        packet.update(ok=False, error="读取超时")
+    value = json.dumps(packet).encode()
+    if change == "short":
+        value = value[:40]
+    proc = Mock(side_effect=[ok(), ok(), ok(), subprocess.CompletedProcess([], 0, value), ok()])
+    monkeypatch.setattr(station.subprocess, "run", proc)
+    trace = {}
+    if change in (None, "failed"):
+        info = profile.check_offsets("COM8", confirmed=True, trace=trace)
+        assert info == result and info["passed"] == (change is None)
+        assert trace["closed"] and trace["exit_sequence"] == "sent"
+    else:
+        with pytest.raises((ValueError, IOError)):
+            profile.check_offsets("COM8", confirmed=True, trace=trace)
+        assert "offsets" not in trace
+    assert proc.call_args_list[3].args[0][-1] == "--offsets"
+    assert "Remove-Item -LiteralPath" in proc.call_args_list[4].args[0][-1]

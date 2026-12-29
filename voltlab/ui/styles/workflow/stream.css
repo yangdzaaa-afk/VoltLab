@@ -325,3 +325,77 @@ header #ports.isReading em {
     padding-left: 0;
   }
 }
+
+#benchZeroReport:empty {
+  display: none;
+}
+#benchZeroReport {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+#benchZeroReport > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#benchZeroReport strong {
+  color: var(--key);
+}
+#benchZeroReport button {
+  padding: 4px 10px;
+}
+#benchZeroReport table {
+  width: 100%;
+  margin: 6px 0;
+  border-collapse: collapse;
+}
+#benchZeroReport :is(td, th) {
+  padding: 2px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+#benchZeroReport th {
+  font-weight: 500;
+  background: var(--bg);
+}
+#benchZeroReport :is(td, th):first-child {
+  text-align: left;
+}
+#benchZeroReport .outOfRange {
+  color: #a13523;
+  font-weight: 600;
+}
+#benchZeroReport details {
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+#benchZeroReport summary {
+  cursor: pointer;
+}
+
+@media (min-width: 820px) {
+  #box:has(#benchZeroReport:not(:empty)) {
+    width: min(860px, 96vw);
+  }
+  #benchPane:has(#benchZeroReport:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 0.98fr);
+    column-gap: 24px;
+    align-items: start;
+  }
+  #benchPane:has(#benchZeroReport:not(:empty)) > :is(.benchHead, .benchActions) {
+    grid-column: 1/-1;
+  }
+  #benchPane:has(#benchZeroReport:not(:empty)) > :is(.line, .benchSettings, #benchPlan, #benchDetail, .benchVerify) {
+    grid-column: 1;
+  }
+  #benchZeroReport:not(:empty) {
+    grid-column: 2;
+    grid-row: 2 / span 5;
+    border-left: 1px solid var(--line);
+    padding-left: 20px;
+  }
+  #benchPane:has(#benchZeroReport:not(:empty)) .benchVerify {
+    font-size: 12.5px;
+  }
+}

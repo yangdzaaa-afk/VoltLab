@@ -18,6 +18,7 @@ from uuid import uuid4
 from voltlab import __version__
 
 from . import dummy, remote_stream
+from .checks import offsets
 from .ocpt_run import plan
 from .spot import reading
 
@@ -202,6 +203,48 @@ class Station:
                 raise IOError(
                     failed + "未确认清理实验电脑临时文件，请检查 %TEMP%\\" + remote.split("/")[-1]
                 ) from exc
+
+    def check_offsets(self, port, *, confirmed, trace):
+        """Recompute each calibrated voltage and limit decision locally."""
+        with self._worker(port, confirmed) as command:
+            trace["exit_sequence"] = "pending"
+            result = _run(command + ["--offsets"])
+            try:
+                reply = json.loads(result.stdout)
+                if type(reply) is not dict or reply["port"] != port or reply["version"] != __version__:
+                    raise ValueError
+                trace["closed"] = reply.get("closed") is True
+                if reply.get("exit_sequence") == "sent" and trace["closed"]:
+                    trace["exit_sequence"] = "sent"
+                if result.returncode != 0 or reply.get("ok") is not True:
+                    raise IOError(str(reply.get("error") or "实验电脑零偏检查中断")[:300])
+                fw = reply["firmware"]
+                if (
+                    trace["exit_sequence"] != "sent"
+                    or fw["version"] != "22.02"
+                    or fw["revision"] != "2022-10-11"
+                    or reply["offset_firmware"] != dict(version=fw["version"], revision=fw["revision"])
+                ):
+                    raise ValueError
+                info = reply["offsets"]
+                rows = info["readings"]
+                local = offsets.summarize([s["raw"] for s in rows], info["coefficient"])
+                if (
+                    info != local
+                    or type(info["profile"]) is not int
+                    or type(info["passed"]) is not bool
+                    or any(
+                        type(s["passed"]) is not bool
+                        or type(s["offset_V"]) not in (float, int)
+                        or (s["range"] is not None and type(s["range"]) is not int)
+                        for s in rows
+                    )
+                ):
+                    raise ValueError
+                trace.update(firmware=reply["offset_firmware"], offsets=local)
+                return local
+            except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                raise ValueError("实验电脑零偏记录校验失败") from None
 
     def spot(self, port, *, confirmed, trace):
         with self._worker(port, confirmed) as command:

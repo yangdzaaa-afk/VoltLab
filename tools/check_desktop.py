@@ -267,6 +267,20 @@ def check_instrument(evaluate, until, click, loaded):
     evaluate("method('ocp'); true")
     click("#benchStart")
     until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
+    evaluate("$('benchMethod').value='ZERO'; $('benchMethod').onchange(); true")
+    until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "零偏检查独立入口")
+    click("#benchIsolated")
+    click("#benchBegin")
+    until(
+        "$('benchZeroReport').querySelectorAll('tbody tr').length===7 && $('benchBegin').disabled"
+        " && $('benchZeroReport').textContent.includes('1 项超限') && $('benchZeroReport').textContent.includes('诊断已保存')",
+        "零偏分档核对与诊断",
+    )
+    evaluate("$('benchMethod').value='OCPT'; $('benchMethod').onchange(); true")
+    until(
+        "!$('benchZeroReport').textContent && !$('benchSpot').hidden && !$('benchIsolated').checked",
+        "恢复开路输入",
+    )
     click("#benchIsolated")
     click("#benchSpot")
     until(
@@ -446,6 +460,16 @@ def main():
     from voltlab.desktop.windows import Windows
     from voltlab.workflow import sessions
 
+    def dummy_offsets(port, *, confirmed, trace):
+        assert port == "COM8" and confirmed is True
+        trace.update(
+            closed=True, exit_sequence="sent", firmware=dict(version="22.02", revision="2022-10-11")
+        )
+        return capture.diagnostics.offsets.summarize(
+            [32768 * 50000] * 6 + [32768 * 50000 + 2_000_000],
+            dict(channel=1, span=10.0, zero=0.0, gain=1.0),
+        )
+
     def dummy_probe(p, *, trace):
         if p.get("adc"):
             assert not p["firmware"]
@@ -464,6 +488,7 @@ def main():
         patch.object(
             capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}
         ),
+        patch.object(capture.diagnostics.offsets, "check", side_effect=dummy_offsets),
         patch.object(ocpt_run, "acquire", side_effect=simulated_usb),
         patch.object(dummy, "acquire", side_effect=simulated_resistor),
         patch.object(planning, "candidates", return_value=["COM8"]),
