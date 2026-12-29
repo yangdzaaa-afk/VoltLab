@@ -7,6 +7,7 @@ import webview
 from voltlab import __version__
 from voltlab.desktop.app import Api
 from voltlab.desktop.assets import index_path
+from voltlab.desktop.controllers.files import DATA_TYPES, read_signals
 from voltlab.desktop.controllers.history import open_record
 from voltlab.workflow import projects
 
@@ -27,22 +28,31 @@ class Windows:
         self._counter = 0
         self._lock = threading.RLock()
 
-    def startup(self, path):
+    def open_selected(self, path, others=()):
+        suffix = path.suffix.lower()
+        if others and any(p.suffix.lower() in (".vlt", ".vlproj") for p in (path, *others)):
+            raise ValueError("请单独打开项目或实验记录。多份 BIN、TXT 和 CSV 可以一起拖入。")
+        if suffix == ".vlt":
+            return self.create(path.name, record=path)
+        if suffix == ".vlproj":
+            return self.create(path.name, projects.load(path))
+        if suffix not in DATA_TYPES and not others:
+            raise ValueError("请打开 VoltLab 项目、记录或使用“导入数据”支持的文件。")
+        items, errors = read_signals((path, *others))
+        if not items:
+            raise ValueError("无法导入数据。\n" + "\n".join(errors))
+        name = path.name if not others else f"数据对照 · {len(others) + 1 - len(errors)} 份"
+        return self.create(name, signals=(items, errors))
+
+    def startup(self, path, others=()):
         if path is None:
             return self.create()
-        if path.suffix.lower() == ".vlt":
-            return self.create(path.name, record=path)
         try:
-            if path.suffix.lower() != ".vlproj":
-                raise ValueError(
-                    "请拖入 .vlproj 项目或 .vlt 实验记录。BIN、TXT 等数据可从“导入数据”打开。"
-                )
-            project = projects.load(path)
+            return self.open_selected(path, others)
         except (ValueError, OSError) as exc:
             return self.create(problem=str(exc))
-        return self.create(path.name, project)
 
-    def create(self, name=None, project=None, *, problem=None, record=None):
+    def create(self, name=None, project=None, *, problem=None, record=None, signals=None):
         with self._lock:
             self._counter += 1
             key = self._counter
@@ -58,6 +68,9 @@ class Windows:
                 api._name = f"未命名项目 {key}"
         if problem:
             api._initial = dict(problem=problem)
+        if signals is not None:
+            api._items, errors = signals
+            api._initial = dict(signals=api._list(), errors=errors, name=api._name)
         if project is not None:
             api._items, state, summary = project
             api._initial = dict(files=api._list(), state=state, summary=summary, name=api._name)

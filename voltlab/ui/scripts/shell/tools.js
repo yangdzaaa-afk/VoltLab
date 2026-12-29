@@ -99,6 +99,9 @@ async function importFiles(retrieve = false, noise = null, test = null) {
   if (list.length === files.length && !errors.length) return
   if ($('box').open) $('box').close()
   await stop()
+  showImported(list, errors, test)
+}
+function showImported(list, errors, test = null) {
   const added = list.slice(files.length)
   const first = added[0]?.[1]
   const ids = added.length

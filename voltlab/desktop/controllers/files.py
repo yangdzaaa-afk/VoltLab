@@ -82,18 +82,32 @@ def preferences(_api, _cmd, _p):
     return [file.name, settings]
 
 
-def open_data(api, cmd, p):
-    kinds = "CHI (*.txt;*.csv;*.bin;*.tmp;*.vlrx)" if cmd == "open" else "CHI Retrieve (*.tmp)"
-    paths = dialogs.open_files((kinds,), multiple=True)
-    errors = []
-    for path in paths or []:
+DATA_TYPES = (".bin", ".txt", ".csv", ".tmp", ".vlrx")
+DATA_FILTER = ";".join("*" + kind for kind in DATA_TYPES)
+
+
+def read_signals(paths, *, noise=None):
+    """Decode each selected file atomically, retaining successes and named errors."""
+    items, errors = [], []
+    for path in paths:
         file = Path(path)
         try:
-            api._items.extend(
-                bundle(file, noise=(p or {}).get("noise")) if cmd == "retrieve" else bundle(file)
-            )
-        except Exception as e:
-            errors.append(file.name + " · " + str(e))
+            if file.suffix.lower() not in DATA_TYPES:
+                raise ValueError("不支持该数据格式")
+            curves = list(bundle(file, noise=noise) if noise is not None else bundle(file))
+            if not curves:
+                raise ValueError("文件中没有可分析的曲线")
+            items.extend(curves)
+        except Exception as exc:
+            errors.append(file.name + " · " + str(exc))
+    return items, errors
+
+
+def open_data(api, cmd, p):
+    kinds = f"CHI ({DATA_FILTER})" if cmd == "open" else "CHI Retrieve (*.tmp)"
+    paths = dialogs.open_files((kinds,), multiple=True)
+    items, errors = read_signals(paths or (), noise=(p or {}).get("noise") if cmd == "retrieve" else None)
+    api._items.extend(items)
     return [api._list(), errors]
 
 

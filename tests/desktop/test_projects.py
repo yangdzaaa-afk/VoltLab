@@ -229,3 +229,50 @@ def test_opening_a_vlt_in_a_new_window_preserves_the_current_project(host, tmp_p
     assert host.startup(bad)._initial["recordError"]
     assert host.startup(tmp_path / "missing.vlt")._initial["recordError"]
     assert bad.read_bytes() == b"broken"
+
+
+def test_direct_raw_data_keeps_channels_and_failed_names_in_input_order(host, tmp_path):
+    from tests.fixtures.chi import raw_record
+
+    a = tmp_path / "信号 A.BIN"
+    a.write_bytes(raw_record())
+    b = tmp_path / "未写完.bin"
+    b.write_bytes(a.read_bytes()[:-20])
+    c = tmp_path / "时间.CsV"
+    c.write_text("Time/sec,Current/mA\n0,1\n1,3\n", encoding="utf8")
+    before = [p.read_bytes() for p in (a, b, c)]
+    api = host.startup(a, [b, c])
+    boot = api.call("projectBoot", None)["value"]
+    assert boot["signals"] == api._list()
+    assert [r[:3] for r in boot["signals"]] == [(a.name, "E", 300), (c.name, "t", 2)]
+    assert boot["signals"][0][3:] == pytest.approx((100, "CV"))
+    assert len(boot["errors"]) == 1 and b.name in boot["errors"][0]
+    assert "2 份" in boot["name"]
+    assert not api._session and not api._watch and not api._dirty
+    assert api.call("projectBoot", None)["value"] is None
+    assert [p.read_bytes() for p in (a, b, c)] == before
+    assert "单独" in host.startup(a, [tmp_path / "另一个.vlt"])._initial["problem"]
+    assert "单独" in host.startup(tmp_path / "项目.vlproj", [a])._initial["problem"]
+    assert "problem" in host.startup(tmp_path / "没有.exe")._initial
+
+
+def test_open_raw_in_other_window_and_save_as_project(host, tmp_path):
+    from tests.fixtures.chi import raw_record
+
+    path = tmp_path / "材料.1.bin"
+    path.write_bytes(raw_record())
+    api = host.create()
+    api._items = sample()
+    api._window.path = path
+    assert api.call("projectOpen", None)["value"] == path.name
+    other = host._windows[2]
+    assert len(api._items) == 2 and len(other._items) == 1
+    assert other._initial["signals"][0][0] == path.name
+    other._window.path = tmp_path / "保存后"
+    assert other.call("projectSave", state(1))["ok"]
+    assert other._window.suggested == "材料.1.vlproj"
+    assert host.startup(tmp_path / "保存后.vlproj")._list() == other._list()
+    assert path.read_bytes() == raw_record()
+    api._window.path = tmp_path / "缺失.bin"
+    assert not api.call("projectOpen", None)["ok"]
+    assert len(host._windows) == 3

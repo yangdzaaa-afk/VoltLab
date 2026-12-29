@@ -18,7 +18,8 @@ def main(argv=None):
     verify.add_argument(
         "--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备"
     )
-    parser.add_argument("project", nargs="?", type=Path, help="打开 .vlproj 项目或 .vlt 实验记录")
+    parser.add_argument("project", nargs="?", type=Path, help="打开项目、记录或 CHI 实验数据")
+    parser.add_argument("more", nargs="*", type=Path, help="多份 BIN、TXT 或 CSV 可一起打开")
     args = parser.parse_args(argv)
     if args.check_station:
         from voltlab.acquisition.station import configured
@@ -39,7 +40,14 @@ def main(argv=None):
             from voltlab.desktop.checks import check_renderers
 
             if args.project is not None:
-                if args.project.suffix.lower() == ".vlt":
+                paths = (args.project, *args.more)
+                if args.more or args.project.suffix.lower() not in (".vlproj", ".vlt"):
+                    from voltlab.desktop.controllers.files import read_signals
+
+                    items, errors = read_signals(paths)
+                    if errors or not items:
+                        raise ValueError("\n".join(errors) or "没有数据")
+                elif args.project.suffix.lower() == ".vlt":
                     from voltlab.desktop.app import Api
                     from voltlab.desktop.controllers.history import open_record
 
@@ -62,7 +70,7 @@ def main(argv=None):
 
     windows = Windows()
     try:
-        windows.startup(args.project)
+        windows.startup(args.project, args.more)
         webview.start(gui="edgechromium")
     finally:
         windows.shutdown()

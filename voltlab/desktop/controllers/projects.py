@@ -1,6 +1,9 @@
 """Project dialogs and window selection, never activate instruments or directory watches."""
 
+from pathlib import Path
+
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers.files import DATA_FILTER, DATA_TYPES
 from voltlab.workflow import projects
 
 
@@ -23,8 +26,8 @@ def save(api, _cmd, state):
     suggested = api._name if api._name else "VoltLab"
     if suggested.lower().endswith(".vlproj"):
         suggested = suggested[:-7] + " 新版"
-    if suggested.lower().endswith(".vlt"):
-        suggested = suggested[:-4]
+    if Path(suggested).suffix.lower() in (".vlt", *DATA_TYPES):
+        suggested = Path(suggested).stem
     path = dialogs.select_destination(suggested + ".vlproj")
     if path is None:
         return None
@@ -41,13 +44,10 @@ def window(api, cmd, p):
             return []
         raise ValueError("请从桌面版打开项目窗口")
     if cmd == "projectOpen":
-        path = dialogs.open_file("VoltLab 项目和记录 (*.vlproj;*.vlt)")
+        path = dialogs.open_file(f"项目、记录与数据 (*.vlproj;*.vlt;{DATA_FILTER})")
         if not path:
             return
-        if path.suffix.lower() == ".vlt":
-            return host.create(path.name, record=path)._name
-        project = projects.load(path)
-        return host.create(path.name, project)._name
+        return host.open_selected(path)._name
     if cmd == "projectNew":
         return host.create()._name
     if cmd == "projectWindows":
