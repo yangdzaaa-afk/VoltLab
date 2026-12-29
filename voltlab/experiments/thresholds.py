@@ -21,7 +21,7 @@ def charge_series(name, d):
     printed = source.get("原表电量 / C")
     if printed is not None and len(printed) >= len(x):
         return printed[: len(x)], "原表电量"
-    if k != "t" or getattr(name, "technique", None) not in ("i-t", "BE", "CA"):
+    if k != "t" or getattr(name, "technique", None) not in ("i-t", "BE", "CA", "STEP"):
         return None, None
     if len(x) < 2 or min(np.diff(x)) <= 0:
         return None, None

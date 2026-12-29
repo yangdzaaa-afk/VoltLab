@@ -20,7 +20,7 @@ def modes(method, kind="t"):
         return ()
     if method in ("i-t", "BE"):
         return ("chargeTime", "currentRatio")
-    if method == "CA":
+    if method in ("CA", "STEP"):
         return ("chargeTime",)
     return ()
 
@@ -55,7 +55,7 @@ def curves(items, options):
     for name, trace in items:
         kind, x, y, _ = trace
         if mode not in modes(getattr(name, "technique", None), kind):
-            raise ValueError("请选择同类计时电流曲线。电流比支持 i-t 和 BE，电量还支持 CA")
+            raise ValueError("请选择同类计时电流曲线。电流比支持 i-t 和 BE，电量还支持 CA 和 STEP")
         if not len(x) or len(x) != len(y):
             raise ValueError("需要时间与电流一一对应的原始读数")
         if charge:

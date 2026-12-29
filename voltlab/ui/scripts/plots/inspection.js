@@ -75,6 +75,12 @@ function showResistorStats(s) {
     const current = (v) => small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA'
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
+  } else if (s.cycle && s.levels) {
+    text('resistorPlan', s.method + '　' + s.cycle + '/' + s.cycles + ' 轮 · ' + s.phase + '/' + s.levels.length +
+      ' 段 · ' + s.stepMv + ' mV')
+    value.textContent = '本段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
+    value.title = '本段设定 ' + s.hold + ' ms，已收 ' + s.segmentCount + '/' + s.segmentSize +
+      ' 点。均值只含本轮本段的有效点，累积电量从第 1 轮起算。'
   } else if (s.levels) {
     text('resistorPlan', s.method + '　' + [0, ...s.levels].join(' → ') + ' mV · ' + s.hold + ' ms/段')
     value.textContent = '第 ' + s.phase + ' 段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'

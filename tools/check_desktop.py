@@ -310,6 +310,29 @@ def check_resistor(evaluate, until, click, loaded):
     )
     click("#benchIsolated")
     evaluate("""
+        $('benchMethod').value='STEP'
+        $('benchMethod').onchange()
+        true
+    """)
+    until(
+        "$('benchSteps')?.querySelector('svg') && $('benchPlan').textContent.includes('120 点')"
+        " && !$('benchIsolated').checked && $('benchTimePlot').options[2].disabled",
+        "多段阶跃表及单轮波形",
+    )
+    click("#benchIsolated")
+    evaluate("$('benchStepMs0').value='1120';$('benchStepMs0').oninput();true")
+    until(
+        "$('benchPlan').classList.contains('invalid') && !$('benchSteps').querySelector('svg')"
+        " && $('benchBegin').disabled && !$('benchIsolated').checked",
+        "非整数个间隔不能采集",
+    )
+    evaluate("$('benchStepMs0').value='1000';$('benchStepMs0').oninput();true")
+    click("#benchStepAdd")
+    until("$('benchStepMs3')?.value==='500' && $('benchPlan').textContent.includes('140 点')", "添加阶跃")
+    click("#benchSteps .programRow:last-child button:last-child")
+    until("!$('benchStepMs3') && $('benchPlan').textContent.includes('120 点')", "删除阶跃")
+    click("#benchIsolated")
+    evaluate("""
         $('benchMethod').value='SCV'
         $('benchMethod').onchange()
         true

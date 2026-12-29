@@ -92,9 +92,9 @@ const signalInput = (() => {
       if (!input) return
       const row = input.channels[+channel.value]
       mode.options[1].disabled = !row.peaks
-      const timed = row.kind === 't' && ['i-t', 'CA', 'BE'].includes(input.method)
+      const timed = row.kind === 't' && ['i-t', 'CA', 'BE', 'STEP'].includes(input.method)
       mode.options[2].hidden = mode.options[2].disabled = !timed
-      mode.options[3].hidden = mode.options[3].disabled = !timed || input.method === 'CA'
+      mode.options[3].hidden = mode.options[3].disabled = !timed || !['i-t', 'BE'].includes(input.method)
       mode.value = timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
       mode.disabled = !row.peaks && !timed
       const kind = $('kind')

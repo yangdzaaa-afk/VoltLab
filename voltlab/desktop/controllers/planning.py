@@ -19,6 +19,7 @@ def catalog(_api, _cmd, _p):
     checks = (
         "i-t",
         *dummy.STEPS,
+        "STEP",
         *dummy.SWEEPS,
         *dummy.pulses.PERIODS,
         *dummy.amperometric.MEASURED,

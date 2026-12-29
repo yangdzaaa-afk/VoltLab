@@ -117,6 +117,48 @@ def statistics(items):
         )
         return result
     levels = meta.get("阶跃序列 / mV")
+    if name.technique == "STEP" and kind == "t":
+        counts = meta.get("各段点数")
+        holds = meta.get("各段时长 / ms")
+        cycles = meta.get("循环次数")
+        q = (getattr(name, "source", None) or {}).get("接收累积电量 / C")
+        if (
+            not all(isinstance(a, (list, tuple)) for a in (levels, counts, holds))
+            or not 1 <= len(counts) <= 12
+            or len(levels) != len(counts)
+            or len(holds) != len(counts)
+            or any(type(k) is not int or k <= 0 for k in (*counts, *holds))
+            or any(type(v) is not int for v in levels)
+            or type(cycles) is not int
+            or cycles < 1
+            or q is None
+            or np.ndim(q) != 1
+            or len(q) < len(x)
+            or len(y) != len(x)
+            or not np.isfinite(q[len(x) - 1])
+        ):
+            return result
+        # Point at each dwell end belongs to that dwell, not the next one.
+        cycle, pos = divmod(len(x) - 1, sum(counts))
+        if cycle >= cycles:
+            return result
+        for phase, num in enumerate(counts):
+            if pos < num:
+                result.update(
+                    levels=levels,
+                    cycle=cycle + 1,
+                    cycles=cycles,
+                    phase=phase + 1,
+                    hold=holds[phase],
+                    stepMv=levels[phase],
+                    segmentCount=pos + 1,
+                    segmentSize=num,
+                    segmentMean=float(np.mean(y[-(pos + 1) :]) * 1e6),
+                    charge=float(q[len(x) - 1] * 1e6),
+                )
+                break
+            pos -= num
+        return result
     if name.technique in ("CA", "CC") and levels and meta.get("每段点数") == 100:
         phase = (len(x) - 1) // 100
         if phase < len(levels):

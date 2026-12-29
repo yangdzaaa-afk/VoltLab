@@ -123,9 +123,9 @@ function updateSelection() {
   const cycle = kind === 'E' && techniques.every((k) => k === 'CV')
   const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
   if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
-  if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA'].includes(m))) {
+  if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA', 'STEP'].includes(m))) {
     allowed.push('chargeTime')
-    if (!techniques.includes('CA')) allowed.push('currentRatio')
+    if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))

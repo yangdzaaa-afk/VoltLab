@@ -191,7 +191,7 @@ def test_one_point_is_recoverable_without_creating_a_curve(bench, monkeypatch):
     assert dict(reading["single"])["原码字节 1–4 / LE"] == 32768 * 40000
 
 
-@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "SCV", "TAFEL", "CA", "CC"])
+@pytest.mark.parametrize("method", ["i-t", "CV", "LSV", "SCV", "TAFEL", "CA", "CC", "STEP"])
 @pytest.mark.parametrize("single_point", [False, True])
 def test_resistor_desktop(bench, monkeypatch, method, single_point):
     from voltlab.acquisition import dummy
@@ -203,6 +203,8 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     )
     if method in dummy.STEPS:
         req = dict(method=method, width=15, hold_ms=2000, segments=2, up=False)
+    if method == "STEP":
+        req = dict(method=method, levels=[5, -5, 0], durations_ms=[100, 150, 50], sample_ms=50, cycles=3)
     plan = dummy.resolve(req, *((0.1, 12) if method == "i-t" else (None, None)))
     spec = plan.channel(dict(zero=0.0, gain=1.0))
     count = 1 if single_point else plan.count
@@ -254,7 +256,7 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     name, (kind, x, y, _) = items[0]
     assert name.technique == method and name.metadata["内置电阻"] is True
     assert name.metadata["启动检查"] == check and name.metadata["溢出点数"] == 0
-    assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t", "CA"))
+    assert ("接收累积电量 / C" in name.source) == (method in ("CV", "LSV", "i-t", "CA", "STEP"))
     assert np.array_equal(x, list(dummy.coordinates(plan, spec)))
     assert np.array_equal(name.source[run.raw_key], (32768 + np.arange(count)) * spec.divider)
     decoder = dummy.Decoder(spec)
@@ -263,7 +265,27 @@ def test_resistor_desktop(bench, monkeypatch, method, single_point):
     ]
     assert np.array_equal(name.source["ADC 校正电压 / V"], [q.volts for q in readings])
     assert np.array_equal(y, [q.value for q in readings])
-    assert len(y) == count and kind == {"CC": "C", "CA": "t", "i-t": "t"}.get(method, "E")
+    assert len(y) == count and kind == {"CC": "C", "CA": "t", "i-t": "t", "STEP": "t"}.get(method, "E")
+    if method == "STEP":
+        from voltlab.data.bench import statistics
+
+        assert name.metadata["检查设置"] == req
+        assert name.metadata["各段时长 / ms"] == [100, 150, 50]
+        assert name.metadata["各段点数"] == [2, 3, 1]
+        for i, (cycle, phase, mv) in enumerate(plan.schedule()):
+            assert name.source["循环号"][i] == cycle
+            assert name.source["阶跃号"][i] == phase
+            assert name.source["名义阶跃电位 / V"][i] == mv / 1000
+            edge = statistics([(name, (kind, x[: i + 1], y[: i + 1], None))])
+            first = (cycle - 1) * 6 + [0, 2, 5][phase - 1]
+            assert (edge["cycle"], edge["phase"], edge["stepMv"]) == (cycle, phase, mv)
+            assert edge["segmentMean"] == pytest.approx(np.mean(y[first : i + 1]) * 1e6)
+            assert edge["charge"] == pytest.approx(readings[i].charge * 1e6)
+        labels, rows, _ = prepare(items, dict(o, mode="chargeTime"))
+        assert labels[1] == "Charge (nC)"
+        assert np.allclose(rows[0][2], [p.charge * 1e9 for p in readings], rtol=1e-12, atol=0)
+        with pytest.raises(ValueError):
+            prepare(items, dict(o, mode="currentRatio"))
     if method in dummy.STEPS:
         from voltlab.workflow.pipeline import portion
 

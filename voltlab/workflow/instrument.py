@@ -67,6 +67,13 @@ class InstrumentStream(Stream):
         self.check = dummy.resolve(self.internal, interval, points) if self.internal is not None else None
         if self.check:
             interval, points = self.check.interval, self.check.count
+        self.schedule = None
+        if isinstance(self.check, dummy.multistep.Program):
+            # The caller's lists can change after validation. Only the frozen plan
+            # may define hardware arguments, display metadata or segment labels.
+            self.internal = self.check.settings()
+            self.schedule = np.array(list(self.check.schedule()), dtype=float)
+            self.schedule.flags.writeable = False
         self.spectral = isinstance(self.check, dummy.IMPEDANCE_CHECKS)
         timing = (
             self.check
@@ -76,7 +83,7 @@ class InstrumentStream(Stream):
             else ocpt_run.plan(interval, points)
         )
         self.method = self.check.method if self.check else "OCPT"
-        self.kind = {"OCPT": "V", "CA": "t", "i-t": "t", "CC": "C"}.get(self.method, "E")
+        self.kind = {"OCPT": "V", "CA": "t", "i-t": "t", "STEP": "t", "CC": "C"}.get(self.method, "E")
         self.axis = None
         self.decode = None
         self.overflows = 0
@@ -89,7 +96,11 @@ class InstrumentStream(Stream):
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
         label = "内置电阻" if self.check else "空载检查"
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
-        self.compound = Components(self.check, ARRIVAL) if self.check and self.check.pulse else None
+        self.compound = (
+            Components(self.check, ARRIVAL)
+            if self.check and self.check.pulse and self.schedule is None
+            else None
+        )
         if self.method == "IMP":
             self.compound = SweepComponents(self.check, ARRIVAL)
         elif self.spectral:
@@ -136,6 +147,16 @@ class InstrumentStream(Stream):
                         "脉宽 / ms": self.check.hold_ms,
                         "每段点数": 100,
                         "设定值说明": "按采集计划标注，并非独立测得的端子电压",
+                    }
+                )
+            elif self.schedule is not None:
+                self.info.update(
+                    {
+                        "阶跃序列 / mV": list(self.check.levels),
+                        "各段点数": list(self.check.samples),
+                        "各段时长 / ms": [n * self.check.sample_ms for n in self.check.samples],
+                        "循环次数": self.check.cycles,
+                        "设定值说明": "按已接收的点号匹配设定阶跃，电位未经独立测量。",
                     }
                 )
             if self.spectral:
@@ -265,11 +286,14 @@ class InstrumentStream(Stream):
         if self.check:
             name.metadata["溢出点数"] = self.overflows
             name.source["溢出标志"] = a[6]
-            if self.method in dummy.STEPS:
+            if self.schedule is not None:
+                name.source["循环号"] = self.schedule[: self.count, 0]
+                name.source["阶跃号"] = self.schedule[: self.count, 1]
+            if self.method in (*dummy.STEPS, "STEP"):
                 name.source["名义阶跃电位 / V"] = a[7]
                 if self.method == "CC":
                     name.source["电流 / A"] = a[8]
-            if self.method in ("CV", "LSV", "i-t", "CA"):
+            if self.method in ("CV", "LSV", "i-t", "CA", "STEP"):
                 name.source["接收累积电量 / C"] = a[5]
         return [(name, (self.kind, a[0], a[1], None))]
 
@@ -364,7 +388,11 @@ class InstrumentStream(Stream):
                 p.volts,
                 p.charge or 0.0,
                 int(bool(p.overflow)),
-                self.levels[i // 100] / 1000 if self.method in dummy.STEPS else 0.0,
+                self.schedule[i, 2] / 1000
+                if self.schedule is not None
+                else self.levels[i // 100] / 1000
+                if self.method in dummy.STEPS
+                else 0.0,
                 p.current or 0.0,
             )
         self.last_time = elapsed

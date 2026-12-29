@@ -15,6 +15,7 @@ async function instrumentDialog() {
     'i-t': '计时电流',
     CA: '计时电流 · 阶跃',
     CC: '计时电量',
+    STEP: '多电位阶跃',
     CV: '循环伏安',
     LSV: '线性扫描伏安',
     SCV: '阶梯伏安',
@@ -104,6 +105,7 @@ async function instrumentDialog() {
   const cycles = identify(numbers(info.internal.cycleCounts, '次'), 'Cycles')
   cycles.value = '10'
   phase.value = '100'
+  const program = stepProgramEditor(info.internal.stepProgram, reset)
   const settings = el('div', '')
   settings.className = 'benchSettings'
   const summary = identify(el('output', ''), 'Plan')
@@ -134,6 +136,10 @@ async function instrumentDialog() {
   const isTimedPulse = () => info.internal.timed.includes(choose.value)
   function plan() {
     const method = choose.value
+    if (method === 'STEP') {
+      const { problem, ...data } = program.plan()
+      return { ...data, plotMode: timePlot.value, ...(problem ? { problem } : {}) }
+    }
     if (method === 'IMP') {
       const { low, high, density, points } = sweep()
       return { internal: { method, low, high, density }, points, interval: 1, plotMode: plot.value }
@@ -198,18 +204,21 @@ async function instrumentDialog() {
     const max = p.internal ? 600 : 3000
     const seconds = +(p.points * p.interval).toFixed(6)
     const impedance = choose.value === 'IMP' || isSpectral()
-    const valid = impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
+    const valid = choose.value === 'STEP' ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
     const load = p.internal ? '内置 1 kΩ 电阻' : '开路输入'
-    summary.textContent = impedance
+    summary.textContent = p.problem || (impedance
       ? load + '　·　' + p.points + ' 点　·　' + (method === 'IMP' ? '采集约 ' + sweep().estimate + ' 秒' : '约 2 秒 / 点')
       : valid
         ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + ' 点'
-      : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。'
+      : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。')
     summary.classList.toggle('invalid', !valid)
     let path = ''
-    if (isStep()) {
+    if (method === 'STEP') {
+      path = '初始 0 mV。每轮 ' + p.internal.levels.length + ' 段，按原始点计算分段均值和累积电量。'
+      program.lock(busy)
+    } else if (isStep()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       const sequence = [0, v, method === 'CC' ? 0 : -v].slice(0, 1 + p.internal.segments)
       path = sequence.join(' → ') + ' mV，每段 100 点，间隔 ' + (p.interval * 1000) + ' ms。'
@@ -264,7 +273,9 @@ async function instrumentDialog() {
   function layout() {
     const method = choose.value
     const rows = [field('检查方法', choose)]
-    if (isStep()) {
+    if (method === 'STEP') {
+      rows.push(field('采样间隔', program.interval), field('循环次数', program.cycles))
+    } else if (isStep()) {
       const last = +amplitude.value
       const options = info.internal.steps[method]
       amplitude.replaceChildren(...options.map((v) => new Option(v + ' mV', String(v))))
@@ -301,9 +312,9 @@ async function instrumentDialog() {
       if (it) rows.push(field('测试电位', level))
       rows.push(field('采样间隔', dt), field('时长 / s', duration))
     }
-    if (method === 'i-t' || method === 'CA') {
-      timePlot.options[2].disabled = timePlot.options[2].hidden = method === 'CA'
-      if (method === 'CA' && timePlot.value === 'currentRatio') timePlot.value = 'raw'
+    if (['i-t', 'CA', 'STEP'].includes(method)) {
+      timePlot.options[2].disabled = timePlot.options[2].hidden = method !== 'i-t'
+      if (method !== 'i-t' && timePlot.value === 'currentRatio') timePlot.value = 'raw'
       rows.push(field('实时图', timePlot))
     }
     const labels = info.internal.channels[method]
@@ -311,7 +322,12 @@ async function instrumentDialog() {
       channel.replaceChildren(...labels.map((s, i) => new Option(s, i)))
       rows.push(field('显示通道', channel))
     }
-    settings.replaceChildren(...rows)
+    if (method === 'STEP') {
+      const form = el('div', '')
+      form.className = 'programForm'
+      form.append(...rows, el('p', '每段可设 −' + info.internal.stepProgram.maxMv + ' 到 ' + info.internal.stepProgram.maxMv + ' mV 的整数电位。时长按采样间隔的倍数填写。'))
+      settings.replaceChildren(form, program.panel)
+    } else settings.replaceChildren(...rows)
     reset()
   }
   target.onchange = () => {
