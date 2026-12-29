@@ -40,11 +40,11 @@ def _finite(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def prepare(sample_ms, peak):
-    # The first filter is at zero bandwidth. The second has a different
-    # threshold, even when the sample clock and the averaging mode match.
-    filt = 2 if sample_ms == 2 else 3 if sample_ms < 300 else 5
-    pole = 2 if sample_ms == 2 else 3 if sample_ms < 30 else 4 if sample_ms < 300 else 5
+def prepare_us(sample_us, peak):
+    # Profile 0, thresholds measured in integer microseconds. At zero
+    # bandwidth slot 6 skips code 4, whereas slot 126 still uses it.
+    pole = 1 + sum(sample_us >= n for n in (300, 3000, 29994, 299932, 2999311, 29993103))
+    filt = 3 if pole == 4 else pole
     base = _setup(filt, 32768, 0, second_filter=pole)
     return (
         *base[:2],
@@ -237,7 +237,7 @@ def istep(rows, sample_ms, cycles, *, low=-1.0, high=1.0, shared=True, anodic=Tr
     words[124:127] = [t.reload, t.prescale, t.factor or 0]
     words[130:137] = [n, 0, 1, 1, 4, 0, t.low]
     words[139] = cycles
-    setup = prepare(sample_ms, peak)
+    setup = prepare_us(sample_ms * 1000, peak)
     setup = (*setup, *setup[9:11], setup[0], (_packet(40, words[122]), 0))
     return MultiCurrent(
         tuple(steps),
