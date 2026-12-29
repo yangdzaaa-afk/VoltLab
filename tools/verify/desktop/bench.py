@@ -148,7 +148,13 @@ def exercise(api, port, stop, with_spot, internal=None):
         "校验计划",
     )
     click("#benchBegin")
-    until(loaded + " && playing && signalInput.device && livePointCount >= 4", "收到首帧")
+    failed = "!playing && /已保存单个|保留片段|未生成记录|写入异常/.test($('live').textContent)"
+    until(
+        loaded + " && playing && signalInput.device && livePointCount >= 4 || (" + failed + ")",
+        "收到首帧",
+    )
+    if evaluate(failed):
+        raise IOError(evaluate("$('live').title || $('live').textContent"))
     if evaluate("signalInput.internal") != bool(internal):
         raise ValueError("工作站检查来源不符")
     run = api._session

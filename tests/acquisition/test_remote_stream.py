@@ -301,3 +301,39 @@ def test_ac_phase_groups_and_cache_verified_on_both_hosts(monkeypatch, method):
     rows[2]["raw"] = (raw[:15] + b"\xff" * 5 + raw[20:]).hex()
     with pytest.raises(ValueError, match="累加范围"):
         receive(rows, **opts)
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_retain_verified_startup_after_error(monkeypatch, tamper):
+    from voltlab.acquisition import dummy
+
+    rows = internal_rows(monkeypatch)
+    check = dummy.preflight((30100 * 50000).to_bytes(4, "little"), dict(channel=1, span=10.0, **COEFF), 0)
+    assert not check["passed"]
+    done = dict(
+        rows[-1], error="启动前电位核对未通过", count=0, state="interrupted", connection_check=check
+    )
+    if tamper:
+        check["potential_V"] = 0.01
+    trace = {}
+    data = b"".join(json.dumps(event).encode() + b"\n" for event in (rows[0], rows[1], done))
+    proc = Mock(stdout=io.BytesIO(data))
+    proc.wait.return_value = 1
+    proc.stdin.write.side_effect = lambda b: len(b)
+    with pytest.raises(IOError, match="启动前电位核对"):
+        remote_stream.receive(
+            proc,
+            PORT,
+            interval=RATE,
+            points=N,
+            trace=trace,
+            ready=lambda _: None,
+            received=lambda *_: pytest.fail("unexpected point"),
+            cancel=lambda: False,
+            internal=INTERNAL,
+        )
+    assert trace["closed"] and trace["exit_sequence"] == "sent"
+    if tamper:
+        assert "connection_check" not in trace
+    else:
+        assert trace["connection_check"] == check

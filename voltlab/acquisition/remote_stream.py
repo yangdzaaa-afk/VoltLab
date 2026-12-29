@@ -82,6 +82,21 @@ def _event(row):
     return message
 
 
+def _startup(message, spec, timing):
+    check = message.get("connection_check")
+    code = check.get("raw") if isinstance(check, dict) else None
+    if type(code) is not int or not 0 <= code <= 0xFFFFFFFF:
+        raise ValueError("实验电脑未提供完整的启动检查原码")
+    local = dummy.preflight(
+        code.to_bytes(4, "little"),
+        dict(channel=1, span=10.0, zero=spec.adc_zero, gain=spec.adc_gain),
+        timing.mv,
+    )
+    if local != check or type(check.get("passed")) is not bool:
+        raise ValueError("实验电脑启动检查结果不一致")
+    return local
+
+
 def _finish(message, trace, count, points, stopped):
     state = message.get("state")
     exited = message.get("exit_sequence")
@@ -207,18 +222,20 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 index, last = index + 1, t
             elif kind == "done" and stage != "hello":
                 done = True
-                _finish(m, trace, index, points, stopped)
+                try:
+                    _finish(m, trace, index, points, stopped)
+                except IOError:
+                    # A failed preflight can be the only reading. Check the
+                    # raw value locally without losing the termination error.
+                    if internal is not None and spec is not None and m.get("connection_check"):
+                        try:
+                            trace["connection_check"] = _startup(m, spec, timing)
+                        except ValueError:
+                            pass
+                    raise
                 if internal is not None and index:
-                    check = m.get("connection_check")
-                    code = check.get("raw") if isinstance(check, dict) else None
-                    if type(code) is not int or not 0 <= code <= 0xFFFFFFFF:
-                        raise ValueError("实验电脑未提供完整的启动检查原码")
-                    checked = dummy.preflight(
-                        code.to_bytes(4, "little"),
-                        dict(channel=1, span=10.0, zero=spec.adc_zero, gain=spec.adc_gain),
-                        timing.mv,
-                    )
-                    if not checked["passed"] or checked != check:
+                    checked = _startup(m, spec, timing)
+                    if not checked["passed"]:
                         raise ValueError("实验电脑启动检查结果不一致")
                     trace["connection_check"] = checked
                     if isinstance(timing, dummy.frequency.Sweep):

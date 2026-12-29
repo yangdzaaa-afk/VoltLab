@@ -323,6 +323,18 @@ const signalInput = (() => {
     const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
     status(problem || (data ? saved : empty), !!problem)
+    if (device && problem && !info?.points && info?.capture?.diagnostic) {
+      const d = info.capture.diagnostic
+      const headline = el('p', problem)
+      headline.id = 'benchFailure'
+      headline.setAttribute('role', 'alert')
+      const result = el('p', d.方法 + '　·　' + d.位置 + '　·　未收到完整点')
+      const controls = el('p', '退出指令' + d.退出指令 + '　·　端口关闭' + d.端口关闭)
+      const file = el('small', d.诊断文件 ? '诊断文件　' + d.诊断文件 : '诊断文件未写入，请保留本窗口信息。')
+      file.style.overflowWrap = 'anywhere'
+      file.style.userSelect = 'text'
+      dialog('工作站检查中断', [result, headline, controls, file])
+    }
   }
 
   return {

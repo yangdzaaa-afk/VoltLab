@@ -1,5 +1,6 @@
 """Direct USB recording. The device finishes before a run can be marked complete."""
 
+import json
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -97,6 +98,7 @@ class InstrumentStream(Stream):
             self.kind = self.compound.kind
         self.matrix = None if self.compound else np.empty((points, 9), dtype=float)
         self.last_time = 0.0
+        self.diagnostic = None
         self.count = 0
         self.raw_key = f"原码字节 1–{timing.mode} / LE"
         self.info = {
@@ -384,6 +386,48 @@ class InstrumentStream(Stream):
             meta=describe_items(items, planned=self.total),
         )
 
+    def view(self):
+        selected, info, items, opts = super().view()
+        if self.diagnostic:
+            info["capture"]["diagnostic"] = dict(self.diagnostic)
+        return selected, info, items, opts
+
+    def _failed_start(self):
+        """No empty VLT. Keep a separate instrument-only diagnostic."""
+        trace = self.trace
+        check = trace.get("connection_check")
+        details = {
+            "开始时间": self.created,
+            "方法": self.method,
+            "位置": self.info["连接位置"],
+            "计划点数": self.total,
+            "已收点数": 0,
+            "固件": trace.get("firmware", {}).get("version"),
+            "退出指令": "已发送" if trace.get("exit_sequence") == "sent" else "未确认",
+            "端口关闭": "已确认" if trace.get("closed") is True else "未确认",
+            "失败环节": "启动电位超限"
+            if check and not check["passed"]
+            else "等待首点"
+            if self.spec is not None
+            else "连接与通道核对",
+        }
+        if self.check:
+            details["内置电阻设置"] = self.internal
+        if check:
+            details["启动检查"] = {
+                k: check[k] for k in ("raw", "zero", "gain", "potential_V", "passed") if k in check
+            }
+        path = self.path.parent / "诊断" / (self.path.stem + ".usb.json")
+        try:
+            path.parent.mkdir(exist_ok=True)
+            raw = json.dumps(details, ensure_ascii=False, allow_nan=False, indent=2)
+            with path.open("x", encoding="utf-8") as fp:
+                fp.write(raw + "\n")
+            details["诊断文件"] = str(path)
+        except (OSError, ValueError, TypeError):
+            details["诊断文件"] = ""
+        self.diagnostic = details
+
     def _work(self):
         problem = ""
         try:
@@ -429,6 +473,8 @@ class InstrumentStream(Stream):
                 self.info["启动检查"] = self.trace["connection_check"]
             if problem:
                 self.info["恢复提示"] = problem
+                if not self.count:
+                    self._failed_start()
             with self.lock:
                 self.message = problem
                 self.waiting = ""

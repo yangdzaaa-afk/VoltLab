@@ -1,6 +1,8 @@
 """Desktop bench recording, real storage and plotting, synthetic USB driver."""
 
+import json
 import threading
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -119,6 +121,15 @@ def test_failure(bench, when):
     if when == "before":
         assert not api._session.path.exists() and not api._items
         assert "固件" in final["capture"]["issue"]
+        diag = final["capture"]["diagnostic"]
+        path = Path(diag.pop("诊断文件"))
+        assert path.parent == api._session.path.parent / "诊断"
+        assert path.name.endswith(".usb.json") and json.loads(path.read_text(encoding="utf-8")) == diag
+        assert (
+            diag["端口关闭"] == "未确认"
+            and diag["已收点数"] == 0
+            and diag["失败环节"] == "连接与通道核对"
+        )
     else:
         assert len(api._items) == 1 and "退出未确认" in final["capture"]["issue"]
         assert sessions.load(api._session.path)[2] == "stopped"
