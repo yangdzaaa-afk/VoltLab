@@ -15,12 +15,21 @@ from voltlab.workflow import sessions
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
+from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
 
 
 def _identity(path):
     stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+    # An open WAL can hold new samples while the primary database stays unchanged.
+    wal = None
+    try:
+        side = path.with_name(path.name + "-wal").stat()
+        if side.st_size:
+            wal = (side.st_ino, side.st_size, side.st_mtime_ns)
+    except FileNotFoundError:
+        pass
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, wal
 
 
 def _registered(api, options):
@@ -64,11 +73,28 @@ def export_record(api, _cmd, p):
     path = dialogs.select_destination("VoltLab.vlt")
     if path is None:
         return "已取消"
-    if path.exists():
-        raise FileExistsError
-    run = sessions.Session(items, p["o"], 1, folder=path.parent, destination=path)
-    run.save_analysis()
+    with staging(path) as temp:
+        run = sessions.Session(items, p["o"], 1, folder=temp.parent, destination=temp)
+        run.save_analysis()
+        sessions.load(temp)
+        publish(temp, path)
     return "已保存到 " + str(path)
+
+
+def save_record_copy(api, _cmd, p):
+    if not isinstance(p, dict) or not isinstance(p.get("file"), str):
+        raise ValueError("请在历史记录中选择一份记录")
+    path = _registered(api, p)
+    if path.suffix.lower() != ".vlt" or not path.is_file():
+        raise ValueError("找不到实验记录")
+    before = _identity(path)
+    selected = dialogs.select_destination(path.stem + " 整份记录.vlt")
+    if selected is None:
+        return
+    if before != _identity(path):
+        raise ValueError("记录在选择保存位置时发生变化，请刷新历史记录后重试")
+    info = sessions.copy_record(path, selected)
+    return dict(path=str(selected), **info)
 
 
 def snapshot(api, _cmd, p):
@@ -288,6 +314,7 @@ def playback(api, cmd, p):
 COMMANDS = {
     "recordings": recordings,
     "exportRecord": export_record,
+    "copyRecord": save_record_copy,
     "snapshot": snapshot,
     "restore": restore,
     "timeline": restore,

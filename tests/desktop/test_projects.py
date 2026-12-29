@@ -276,3 +276,30 @@ def test_open_raw_in_other_window_and_save_as_project(host, tmp_path):
     api._window.path = tmp_path / "缺失.bin"
     assert not api.call("projectOpen", None)["ok"]
     assert len(host._windows) == 3
+
+
+def test_copy_record_dialog_does_not_pick_the_local_namesake(host, tmp_path, monkeypatch):
+    from voltlab.workflow import sessions
+
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path / "local")
+    local = sessions.home() / "同步.vlt"
+    external = tmp_path / "同步.vlt"
+    recorded(local, 14)
+    original = recorded(external, 24)
+    api = host.startup(external)
+    item = api._initial["item"]
+    ref = dict(file=item["file"], opened=item["opened"])
+    assert api.call("copyRecord", ref)["value"] is None
+    export = tmp_path / "另存"
+    api._window.path = export
+    res = api.call("copyRecord", ref)
+    assert res["ok"] and res["value"]["marks"] == 1
+    assert api._window.suggested == "同步 整份记录.vlt"
+    path = export.with_suffix(".vlt")
+    assert sessions.timeline(path)[0]["points"] == 12
+    assert len(sessions.load(path)[0][0][1][1]) == 24
+    assert not api.call("copyRecord", ref)["ok"]
+    assert external.read_bytes() == original
+    assert not api.call("copyRecord", dict(ref, opened="bad"))["ok"]
+    external.write_bytes(b"replaced")
+    assert "重新打开" in api.call("copyRecord", ref)["error"]

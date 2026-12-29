@@ -122,6 +122,10 @@ def test_v1_file(tmp_path):
     assert settings == {} and state == "complete"
     np.testing.assert_equal(data[0][1][2], [1, 3, 5, 7])
     assert sessions.timeline(p) == [] and not sessions.describe(p)["changes"]
+    copy = tmp_path / "legacy-copy.vlt"
+    sessions.copy_record(p, copy)
+    assert sessions.timeline(copy) == []
+    np.testing.assert_equal(sessions.load(copy)[0][0][1][2], data[0][1][2])
 
 
 def test_api_when_paused(tmp_path, monkeypatch):
@@ -173,3 +177,57 @@ def test_full_file_across_batches_and_standalone(tmp_path, monkeypatch):
     assert len(restored[0][0].source["额外列"]) == 80000
     monkeypatch.setattr(dialogs, "select_destination", lambda _: None)
     assert api._dispatch("exportRecord", query) == "已取消"
+
+
+def test_whole_record_copy_keeps_unfinished_channels_and_committed_wal_changes(tmp_path):
+    items = [sample(8), sample(8)]
+    path = tmp_path / "未完成.vlt"
+    rec = sessions.Recorder(path, sessions.describe_items(items), "{}", "capture")
+    dest = tmp_path / "完整副本.vlt"
+    try:
+        rec.db.execute("pragma journal_mode=WAL")
+        first = np.arange(12).reshape(4, 3)
+        mark = sessions.revision_row(1, [4, 4], '{"mode":"raw"}', "两路")
+        rec.write([(0, 0, first), (1, 0, first + 3)], [mark])
+        info = sessions.copy_record(path, dest)
+        assert info["state"] == "incomplete" and info["count"] == 2
+        assert info["marks"] == 1 and info["file"] == dest.name
+        assert sessions.timeline(dest) == sessions.timeline(path)
+        rec.write([(0, 4, first), (1, 4, first + 3)], state="complete")
+    finally:
+        rec.close()
+    items, _, state = sessions.load(dest)
+    assert state == "incomplete" and [len(cols[1]) for _, cols in items] == [4, 4]
+    assert sessions.load(path)[2] == "complete"
+    np.testing.assert_equal(items[1][0].source["额外列"], first[:, 2] + 3)
+    assert sessions.load(dest, 1, cut=True)[2] == "bookmark"
+    # The original remains in WAL mode. The copy needs no WAL, SHM or temporary directory.
+    assert not list(tmp_path.glob(dest.name + "-*"))
+    assert not list(tmp_path.glob(".voltlab-*"))
+    with closing(sqlite3.connect(dest)) as db:
+        assert db.execute("pragma journal_mode").fetchone() == ("delete",)
+
+
+def test_record_copy_detects_damage_and_competing_file_without_leaving_scratch(tmp_path, monkeypatch):
+    run = sessions.Session([sample()], {}, 1, tmp_path)
+    run.save_analysis()
+    path = run.path
+    dest = tmp_path / "已存在.vlt"
+    old = path.read_bytes()
+    publish = sessions.publish
+
+    def race(temp, output):
+        output.write_bytes(b"other")
+        publish(temp, output)
+
+    monkeypatch.setattr(sessions, "publish", race)
+    with pytest.raises(FileExistsError):
+        sessions.copy_record(path, dest)
+    with pytest.raises(FileExistsError):
+        sessions.copy_record(path, path)
+    assert dest.read_bytes() == b"other" and path.read_bytes() == old
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE chunks SET raw=zeroblob(length(raw))")
+    with pytest.raises(ValueError, match="校验"):
+        sessions.copy_record(path, tmp_path / "禁止.vlt")
+    assert sorted(tmp_path.iterdir()) == sorted([path, dest])

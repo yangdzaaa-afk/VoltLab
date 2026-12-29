@@ -2,13 +2,10 @@
 
 import hashlib
 import json
-import os
 import sqlite3
 import struct
 from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from voltlab import __version__
 from voltlab.workflow.storage.channels import (
@@ -22,6 +19,8 @@ from voltlab.workflow.storage.channels import (
 )
 
 from . import waveforms
+from .publish import publish as _publish
+from .publish import staging
 
 APPLICATION = int.from_bytes(b"VLPR", "big")
 VERSION = 1
@@ -70,27 +69,13 @@ def _write(db, items, state):
         db.execute("insert into project values (?,?)", (manifest, _digest(db, manifest, len(meta))))
 
 
-def _publish(temp, destination):
-    # Both operations fail atomically if somebody else creates the name while we save.
-    if os.name == "nt":
-        temp.rename(destination)
-    else:
-        os.link(temp, destination)
-
-
 def write(path, items, state):
     """Publish only a committed and successfully re-opened snapshot. Never replace a file."""
-    if path.exists():
-        raise FileExistsError(path)
-    with NamedTemporaryFile(dir=path.parent, prefix=".voltlab-", suffix=".tmp", delete=False) as f:
-        temp = Path(f.name)
-    try:
+    with staging(path) as temp:
         with closing(sqlite3.connect(temp)) as db:
             _write(db, items, state)
         _inspect(temp, decode=False)
         _publish(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def _inspect(path, *, decode):

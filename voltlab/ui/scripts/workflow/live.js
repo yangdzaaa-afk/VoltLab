@@ -140,6 +140,7 @@ async function poll(token) {
         freeze(false)
         schedule(0)
         text('live', '回放已存档 · 未连接仪器')
+        if (!info.error) appendRecordCopy(info.record)
         status('已保存原始点和分析变更，可在历史记录中按时间查看')
         return
       }
@@ -234,6 +235,7 @@ async function finishReplay() {
   }
   await restoreRecord(info.record)
   text('live', '已结束 · 保留 ' + info.points.toLocaleString() + ' 个已保存点')
+  appendRecordCopy(info.record)
   status('当前显示中止时的数据，原文件仍在左侧列表')
 }
 function pinLive() {
@@ -363,6 +365,7 @@ function showVlt(data, item) {
     for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
     pane.append(el('p', data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'))
     if (data.warning) pane.append(el('p', data.warning))
+    if (item) pane.append(saveWholeRecord(item))
     pane.append(btn('返回历史记录', historyList))
     dialog('USB 单点读数', [pane])
     return
@@ -381,6 +384,33 @@ function showVlt(data, item) {
     marks.title = item.file
     $('live').append(marks)
   }
+}
+function appendRecordCopy(file) {
+  if (!file) return
+  const button = saveWholeRecord({ file })
+  button.classList.add('recordShortcut')
+  button.title = '另存 ' + file + ' 的全部通道和标记'
+  $('live').append(button)
+}
+function saveWholeRecord(item) {
+  const save = btn('另存整份记录', async () => {
+    save.disabled = true
+    try {
+      const saved = await api('copyRecord', historyRef(item))
+      if (!saved) return
+      const desc = [recordState(saved), saved.count + ' 条曲线', saved.marks + ' 个标记',
+        saved.changes > saved.marks ? saved.changes - saved.marks + ' 次变更' : ''].filter(Boolean)
+      const message = el('p', saved.path)
+      message.className = 'recordLocation'
+      dialog('已另存整份记录', [el('strong', desc.join(' · ')), message,
+        btn('返回历史记录', historyList), btn('完成', () => $('box').close())])
+    } finally {
+      save.disabled = false
+    }
+  })
+  save.className = 'recordCopy'
+  save.title = '另存所有已写入的数据、通道、标记和分析变更。保持原有完成状态。'
+  return save
 }
 async function timelineView(item) {
   const table = el('div', '')
@@ -414,7 +444,8 @@ async function timelineView(item) {
   const box = el('div', '')
   box.id = 'eventPane'
   box.append(el('p', item.first + '　' + stampText(item.file)), table,
-    btn('查看整份记录', () => restoreRecord(historyRef(item), item)), btn('返回历史记录', historyList))
+    btn('查看整份记录', () => restoreRecord(historyRef(item), item)), saveWholeRecord(item),
+    btn('返回历史记录', historyList))
   dialog('标记和分析变更', [box])
 }
 async function historyList() {
@@ -460,6 +491,7 @@ async function historyList() {
       more.className = 'eventLink'
       row.append(more)
     }
+    row.append(saveWholeRecord(item))
     records.append(row)
   }
   const note = el('p', '')

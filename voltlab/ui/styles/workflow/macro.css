@@ -201,3 +201,17 @@
   background: #dfefed;
   text-decoration: underline;
 }
+
+.recordLocation {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#body .historyList .recordCopy {
+  flex: none;
+  color: var(--key);
+  padding-inline: 9px;
+}
+#body .historyList .record :is(strong, small) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

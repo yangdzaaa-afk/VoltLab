@@ -20,6 +20,7 @@ from voltlab.workflow.storage.channels import (
     reader,
     write_chunks,
 )
+from voltlab.workflow.storage.publish import publish, staging
 
 
 def home():
@@ -125,6 +126,39 @@ def timeline(path):
                 )
             )
         return rows
+
+
+def copy_record(path, destination):
+    """Preserve all channels, marks and revisions in one consistent SQLite snapshot."""
+    if path.suffix.lower() != ".vlt" or destination.suffix.lower() != ".vlt":
+        raise ValueError("请选择 VLT 记录")
+    with staging(destination) as temp:
+        try:
+            with closing(reader(path)) as source, closing(sqlite3.connect(temp)) as target:
+                # The read transaction includes all committed pages, even with an active WAL.
+                source.execute("select state from run").fetchone()
+                source.backup(target)
+                target.execute("pragma trusted_schema=OFF")
+                # The portable copy must reopen by itself, including from a read-only directory.
+                if target.execute("pragma journal_mode=DELETE").fetchone() != ("delete",):
+                    raise ValueError("无法生成独立的 VLT 副本")
+                if target.execute("pragma quick_check(1)").fetchone() != ("ok",):
+                    raise ValueError("VLT 文件校验失败")
+            # Validate both the compressed channels and saved revision entries before publishing.
+            summary = describe(temp)
+            load(temp, single_input=True)
+            timeline(temp)
+        except (
+            sqlite3.DatabaseError,
+            TypeError,
+            KeyError,
+            IndexError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            raise ValueError("无法另存记录，请检查 VLT 文件是否完整") from exc
+        publish(temp, destination)
+        return dict(summary, file=destination.name)
 
 
 def revision_row(seq, counts, settings, note=""):

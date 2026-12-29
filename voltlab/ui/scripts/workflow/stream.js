@@ -361,6 +361,7 @@ const signalInput = (() => {
       ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点'
       : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
+    if ((data || single) && !info.error) appendRecordCopy(info.record)
     const label = internal ? '内置电阻检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
     const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
