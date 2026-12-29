@@ -289,7 +289,7 @@ def sweep(spec, start, low, high, up):
 
 
 def timed(spec):
-    if spec.method not in ("CA", "OCPT", "i-t"):
+    if spec.method not in ("CA", "OCPT", "i-t", "ECN"):
         raise ValueError("不属于计时数据")
     dt = single(spec.interval)
     pos = 0.0

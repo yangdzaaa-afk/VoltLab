@@ -213,6 +213,7 @@ class Samples:
         if self.potential:
             if spec.method == "ECN":
                 info["显示平均点数"] = 1
+                info["坐标来源"] = "按 ECN 主机逐点累加单精度时间，不做抽点平均"
                 if self.with_q:
                     info["电量方向"] = "按方向切换前的电流累积，与显示的正负号可能不同"
                 if spec.channel == "IU":

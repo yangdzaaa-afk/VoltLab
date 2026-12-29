@@ -110,7 +110,9 @@ def coordinates(spec, axis):
         return steps()
     if axis:
         raise ValueError("计时记录使用采样间隔")
-    if isinstance(spec, (Charge, SweepStep)):
+    if spec.method == "ECN":
+        return timed(spec)
+    if isinstance(spec, (Charge, SweepStep)) or spec.method in ("IPAD", "STEP"):
         return (single(j * single(spec.interval)) for j in range(1, spec.length + 1))
     if isinstance(spec, (Pulse, Potential)):
         return (j * spec.interval for j in range(1, spec.length + 1))
