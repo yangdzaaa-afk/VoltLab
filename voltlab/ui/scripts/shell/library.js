@@ -127,6 +127,7 @@ function updateSelection() {
     allowed.push('chargeTime')
     if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
+  if (resistor && ids.length === 1 && kind === 't' && techniques[0] === 'SSF') allowed.push('ssfSweep', 'ssfHold')
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
     allowed.push('tafel', 'corrosion', 'cvmodel')
@@ -273,6 +274,8 @@ function mode(v, allowed = null) {
   $('modes').replaceChildren()
   for (const [k, t] of Object.entries({
     raw: activeKind === 'Z' ? 'Nyquist' : '曲线 / 极值',
+    ssfSweep: '扫描分段',
+    ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     currentRatio: '电流比',
     autopeak: '自动寻峰',

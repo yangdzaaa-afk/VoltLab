@@ -87,6 +87,9 @@ def prepare(items, o, preview=False):
 
 
 def analyze(items, o, preview):
+    if o.get("mode") in ("ssfSweep", "ssfHold"):
+        o.pop("currentRule", None)
+        return scale_current(bench.segment_curves(items, o), o.setdefault("paper", {}))
     if o.get("mode") in ("chargeTime", "currentRatio"):
         o.pop("currentRule", None)
         return scale_current(coulometry.curves(items, o), o.setdefault("paper", {}))

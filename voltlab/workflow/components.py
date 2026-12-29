@@ -170,3 +170,54 @@ class SweepComponents:
         name.frames = tuple(self.frames[:count])
         name.source = dict(zip(self.names, view[3:], strict=True))
         return [(name, ("Z", view[0], view[1], view[2]))]
+
+
+class MixedComponents(Components):
+    """Keep a time trace, both native axes and each raw ADC sum per SSF point."""
+
+    def __init__(self, plan, arrival):
+        self.method = plan.method
+        self.kind = "t"
+        self.labels = ("",)
+        self.n = 1
+        self.positions = plan.positions
+        self.size = max(p.reads for p in self.positions) * 4
+        self.names = [
+            arrival,
+            "溢出标志",
+            "程序段号",
+            "段内点号",
+            "扫描标志",
+            "设定电位 / mV",
+            "段内时间 / s",
+            "原厂扫描坐标 / V",
+            "当前点间隔 / ms",
+            "ADC 校正电压 / V",
+            "阶跃段内累积电量 / C",
+            "原码个数",
+            "累积除数",
+        ] + [f"原码 {i + 1} / uint32 LE" for i in range(self.size // 4)]
+        self.values = np.zeros((plan.count, 2 + len(self.names)), dtype=float)
+
+    def append(self, index, x, point, raw, elapsed):
+        pos = self.positions[index]
+        if len(raw) != 4 * pos.reads or len(point.components) != pos.reads:
+            raise ValueError("SSF 原码个数与当前段不符")
+        self.values[index, : 15 + pos.reads] = (
+            x,
+            point.value,
+            elapsed,
+            int(bool(point.overflow)),
+            pos.segment,
+            pos.step,
+            int(pos.sweep),
+            pos.mv,
+            pos.step * pos.interval_ms / 1000 if pos.sweep else pos.native_x,
+            pos.native_x if pos.sweep else 0.0,
+            pos.interval_ms,
+            point.volts,
+            point.charge or 0.0,
+            pos.reads,
+            pos.divider,
+            *(int.from_bytes(raw[i : i + 4], "little") for i in range(0, len(raw), 4)),
+        )

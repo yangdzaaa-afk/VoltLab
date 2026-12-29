@@ -138,14 +138,14 @@ function stepProgramEditor(limits, reset) {
 }
 
 // One cycle, with horizontal distances proportional to the actual time.
-function drawBenchCycle(preview, limits, levels, holds, total, integration = null) {
+function drawBenchCycle(preview, limits, levels, holds, total, integration = null, starts = null) {
   const svg = (tag, attrs, title = '') => {
     const s = document.createElementNS('http://www.w3.org/2000/svg', tag)
     for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v)
     s.textContent = title
     return s
   }
-  const chart = svg('svg', { viewBox: '0 0 348 110', role: 'img', 'aria-label': '单轮设定电位，横轴时间，纵轴毫伏' })
+  const chart = svg('svg', { viewBox: '0 0 348 110', role: 'img', 'aria-label': '设定电位，横轴时间，纵轴毫伏' })
   const x = (ms) => 47 + 286 * ms / total
   if (integration) chart.append(svg('rect', { x: x(integration[0]), y: 7, width: 286 * integration[1] / total, height: 82, fill: '#daefea' }))
   const y = (mv) => 48 - mv * 33 / limits.maxMv
@@ -156,13 +156,17 @@ function drawBenchCycle(preview, limits, levels, holds, total, integration = nul
   let t = 0, d = 'M47,48'
   for (let i = 0; i < levels.length; i++) {
     t += holds[i]
+    if (starts && starts[i] !== null) {
+      d += ' V' + y(starts[i]) + ' L' + x(t) + ',' + y(levels[i])
+      continue
+    }
     d += integration && (i === 1 || i === 2)
       ? ' L' + x(t) + ',' + y(levels[i])
       : ' V' + y(levels[i]) + ' H' + x(t)
   }
   chart.append(svg('path', { d, fill: 'none', stroke: 'var(--key)', 'stroke-width': 2 }))
   chart.append(svg('text', { x: 47, y: 102 }, '0'))
-  chart.append(svg('text', { x: 190, y: 102, 'text-anchor': 'middle' }, '单轮时间 / s'))
+  chart.append(svg('text', { x: 190, y: 102, 'text-anchor': 'middle' }, starts ? '程序时间 / s' : '单轮时间 / s'))
   chart.append(svg('text', { x: 333, y: 102, 'text-anchor': 'end' }, total / 1000))
   preview.replaceChildren(chart)
 }

@@ -204,7 +204,7 @@ def process(items, o):
             if (
                 k == "t"
                 and np.all(np.diff(x) > 0)
-                and getattr(name, "technique", None) not in ("DPA", "DDPA", "TPA", "IPAD", "ECN")
+                and getattr(name, "technique", None) not in ("DPA", "DDPA", "TPA", "IPAD", "ECN", "SSF")
             ):
                 printed = (getattr(name, "source", None) or {}).get("原表电量 / C")
                 if printed is not None and len(printed) >= len(x) and not o.get("recipe"):

@@ -9,7 +9,7 @@ import numpy as np
 from voltlab.acquisition import dummy, ocpt_run
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
-from voltlab.workflow.components import Components, SpectralComponents, SweepComponents
+from voltlab.workflow.components import Components, MixedComponents, SpectralComponents, SweepComponents
 from voltlab.workflow.sessions import Recorder, describe_items
 from voltlab.workflow.storage import waveforms
 from voltlab.workflow.streaming import Stream
@@ -68,7 +68,7 @@ class InstrumentStream(Stream):
         if self.check:
             interval, points = self.check.interval, self.check.count
         self.schedule = None
-        if isinstance(self.check, dummy.integrated.Program):
+        if isinstance(self.check, (dummy.integrated.Program, dummy.sweep_step.Program)):
             self.internal = self.check.settings()
         if isinstance(self.check, dummy.multistep.Program):
             # The caller's lists can change after validation. Only the frozen plan
@@ -103,7 +103,9 @@ class InstrumentStream(Stream):
             if self.check and self.check.pulse and self.schedule is None
             else None
         )
-        if self.method == "IMP":
+        if self.method == "SSF":
+            self.compound = MixedComponents(self.check, ARRIVAL)
+        elif self.method == "IMP":
             self.compound = SweepComponents(self.check, ARRIVAL)
         elif self.spectral:
             self.compound = SpectralComponents(self.check, ARRIVAL)
@@ -231,6 +233,19 @@ class InstrumentStream(Stream):
                         "每点读数": len(self.compound.widths),
                         "每组相位计数": p.phase_count // 4,
                         "电压说明": "相位组电压为各分量平均电压的四分之一，与原厂求和前的数值相同。辅助读数单独保留。",
+                    }
+                )
+            elif self.method == "SSF":
+                p = self.check
+                self.info.pop("采样间隔 / s")
+                self.info.update(
+                    {
+                        "扫描增量 / mV": p.increment,
+                        "阶跃采样间隔 / ms": p.sample_ms,
+                        "计划时长 / s": p.duration,
+                        "坐标来源": "按每段实际计划间隔累加为整场时间。另存原厂逐步累加的扫描电位、段内时间与主机收到时间。",
+                        "原码说明": "按每点的原码个数读取前 N 列小端无符号字，后面的零为占位。设定电位为名义值。",
+                        "电量说明": "扫描标志为 0 时使用阶跃段内累积电量，每段单独起算。标志为 1 时使用原厂扫描坐标。非适用列填零。",
                     }
                 )
             elif self.method == "IPAD":
@@ -363,6 +378,9 @@ class InstrumentStream(Stream):
             }
         )
         self.info.update(_adc_metadata(spec))
+        if self.method == "SSF":
+            self.info.pop("累积除数")
+            self.info["每点字节数"] = "4 × 本点原码个数"
         if self.method == "IMP" and self.check.low < 100:
             self.info["采样模式"] = "fft24+phase48" if self.check.high > 100 else "phase48"
         if getattr(spec, "divisors", ()) or (

@@ -304,6 +304,8 @@ const modeName = (m) =>
     autopeak: '自动寻峰',
     transform: '数据变换',
     eis: '阻抗拟合',
+    ssfSweep: '扫描分段',
+    ssfHold: '阶跃分段',
     chargeTime: '累积电量',
     currentRatio: '电流比',
     bode: 'Bode 幅值',

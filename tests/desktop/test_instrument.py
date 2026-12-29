@@ -755,3 +755,75 @@ def test_ipad_recording(bench, monkeypatch, count):
         )
     assert not any("RHE" in label for label in prepare(items, opts)[0])
     assert call(api, "restore", start["record"])[2] == state
+
+
+@pytest.mark.parametrize("count", [1, 4, 6, 9, 16])
+def test_ssf_recording(bench, monkeypatch, count):
+    from struct import pack
+
+    from voltlab.acquisition import dummy
+    from voltlab.workflow.pipeline import prepare
+
+    api, _ = bench
+    req = dict(
+        method="SSF", sample_ms=50, increment=4, pairs=[[-10, 10, 20, 5, 150], [10, -6, 10, 0, 200]]
+    )
+    p = dummy.resolve(req)
+    spec = p.channel(dict(zero=0.0, gain=1.0))
+    raw = [
+        b"".join(pack("<I", (32780 + j + i) * z.divider + i) for j in range(z.reads))
+        for i, z in enumerate(p.positions[:count])
+    ]
+
+    def driver(port, *, confirmed, internal, interval, points, trace, received, ready, cancel):
+        assert confirmed and port == "COM8" and dummy.resolve(internal, interval, points) == p
+        trace.update(firmware=dict(version="22.02"), connection_check=dict(passed=True, potential_V=0.0))
+        ready(spec)
+        for pos, data in zip(p.positions[:count], raw, strict=True):
+            received(data, pos.elapsed_ms / 1000 + 0.003)
+        trace.update(
+            closed=True,
+            exit_sequence="sent",
+            series=dict(state="cancelled" if count < p.count else "complete"),
+        )
+
+    monkeypatch.setattr(dummy, "acquire", driver)
+    start = call(api, "instrumentStart", dict(PAYLOAD, interval=p.interval, points=p.count, internal=req))
+    req["pairs"][0][0] = 50
+    run = api._session
+    run.thread.join(3)
+    result = call(api, "poll")
+    assert result["points"] == count and result["state"] == (
+        "complete" if count == p.count else "stopped"
+    )
+    if count == 1:
+        assert dict(call(api, "restore", start["record"])["single"])["电流 / A"] > 0
+        return
+    items, opts, state = sessions.load(run.path)
+    name, (kind, x, y, _) = items[0]
+    assert kind == "t" and name.technique == "SSF" and name.metadata["检查设置"] == p.settings()
+    assert name.metadata["计划时长 / s"] == p.duration and "采样间隔 / s" not in name.metadata
+    assert np.array_equal(x, list(dummy.coordinates(p, spec))[:count])
+    dec = dummy.Decoder(spec)
+    points = [dec(b, i) for i, b in enumerate(raw)]
+    np.testing.assert_array_equal(y, [r.value for r in points])
+    np.testing.assert_array_equal(name.source["阶跃段内累积电量 / C"], [r.charge or 0 for r in points])
+    for i, b in enumerate(raw):
+        assert b == b"".join(
+            pack("<I", int(name.source[f"原码 {j + 1} / uint32 LE"][i]))
+            for j in range(int(name.source["原码个数"][i]))
+        )
+    report = prepare(items, opts)
+    assert report.bench["phase"] == p.positions[count - 1].segment
+    assert report.bench["segmentCount"] == p.positions[count - 1].step
+    sweep = prepare(items, dict(opts, mode="ssfSweep"))
+    assert sweep[0][0] == "Applied potential (mV)"
+    np.testing.assert_array_equal(sweep[1][0][1], [-6, -2, 2, 6, 10][:count])
+    if count >= 6:
+        holds = prepare(items, dict(opts, mode="ssfHold"))
+        assert holds[0][0] == "Time in step (s)"
+        assert len(holds[1]) == (2 if count > 12 else 1)
+    else:
+        with pytest.raises(ValueError, match="还没有"):
+            prepare(items, dict(opts, mode="ssfHold"))
+    assert call(api, "restore", start["record"])[2] == state

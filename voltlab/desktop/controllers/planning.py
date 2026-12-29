@@ -21,6 +21,7 @@ def catalog(_api, _cmd, _p):
         *dummy.STEPS,
         "STEP",
         "IPAD",
+        "SSF",
         *dummy.SWEEPS,
         *dummy.pulses.PERIODS,
         *dummy.amperometric.MEASURED,

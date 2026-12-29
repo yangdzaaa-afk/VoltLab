@@ -135,6 +135,13 @@ function showResistorStats(s) {
     const current = (v) => small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA'
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
+  } else if (s.ssf) {
+    const section = s.sweep ? '扫描' : '阶跃'
+    text('resistorPlan', 'SSF　最新点 · ' + section + ' ' + s.phase + ' · ' + s.stepMv + ' mV')
+    value.textContent = '段均值 ' + s.segmentMean.toFixed(3) + ' µA　' +
+      (s.sweep ? '最新 ' + s.last.toFixed(3) + ' µA' : '段电量 ' + s.charge.toFixed(3) + ' µC')
+    value.title = '本段已有 ' + s.segmentCount + ' 点，间隔 ' + +(s.step * 1000).toFixed(3) +
+      ' ms。电位按程序设定，均值只计算本段已收点。'
   } else if (s.cycle && s.levels) {
     text('resistorPlan', s.method + '　' + s.cycle + '/' + s.cycles + ' 轮 · ' + s.phase + '/' + s.levels.length +
       ' 段 · ' + s.stepMv + ' mV')
@@ -163,6 +170,8 @@ function display([img, notes, names, last, labels, geometry]) {
   text('currentRule', geometry.currentRule || '')
   clearMetrics()
   const measuring = $('mode').value === 'window'
+  if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
+  if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
   if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
   if ($('mode').value === 'transform') {

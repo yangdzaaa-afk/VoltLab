@@ -484,3 +484,66 @@ header #ports.isReading em {
 .noiseResults summary {
   cursor: pointer;
 }
+
+
+#box:has(#benchSsf) {
+  width: min(915px, 96vw);
+}
+#box:has(#benchSsf) #benchPane {
+  gap: 7px;
+}
+.benchSettings:has(#benchSsf) {
+  grid-template-columns: minmax(267px, 0.7fr) minmax(455px, 1fr);
+  gap: 16px;
+}
+#benchSsf {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+  min-width: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#benchSsf .programRow {
+  grid-template-columns: 18px 1fr 1fr 1.18fr 1fr 1.25fr 36px 24px;
+}
+#benchSsf .programRow :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 4px;
+  border-radius: 4px;
+  text-align: center;
+  font-size: 13px;
+}
+#benchSsf .programRow select {
+  text-align: left;
+  padding-left: 8px;
+}
+#benchSsf input::-webkit-inner-spin-button {
+  appearance: none;
+}
+#benchSsf small {
+  display: block;
+  font-size: 11px;
+}
+#benchSsf .programLabels > span:nth-child(n+2):nth-child(-n+4) {
+  color: var(--key);
+}
+#benchSsf p {
+  padding: 9px 0 0;
+  color: var(--dim);
+  line-height: 1.6;
+}
+#benchSsf .programBody {
+  max-height: clamp(120px, 22vh, 233px);
+  margin-right: -6px;
+  scrollbar-gutter: auto;
+}
+@media (max-width: 830px) {
+  .benchSettings:has(#benchSsf) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #benchSsf {
+    border-left: 0;
+    padding-left: 0;
+  }
+}

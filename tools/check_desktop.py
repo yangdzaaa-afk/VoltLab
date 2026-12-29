@@ -367,6 +367,27 @@ def check_resistor(evaluate, until, click, loaded):
     )
     evaluate("$('benchIpadMs1').value='151';$('benchIpadMs1').oninput();true")
     until("document.querySelector('.integrationWindow').textContent.includes('321 ms')", "积分窗复原")
+    evaluate("$('benchMethod').value='SSF'; $('benchMethod').onchange(); true")
+    until(
+        "$('ssfMs1')?.value==='1000' && $('benchPlan').textContent.includes('70 点')"
+        " && $('benchPlan').textContent.includes('2.9 s')",
+        "SSF 混合时长",
+    )
+    click("#benchIsolated")
+    evaluate("$('ssfEnd0').value='0';$('ssfEnd0').oninput();true")
+    until(
+        "$('benchBegin').disabled && !$('benchIsolated').checked && $('benchPlan').textContent.includes('11 mV')",
+        "避免原厂静默跳过短扫描",
+    )
+    evaluate("$('ssfEnd0').value='10'; $('ssfIncrement').value='4';$('ssfIncrement').onchange();true")
+    until(
+        "$('benchPlan').textContent.includes('40 点') && $('benchPlan').textContent.includes('2.9 s')",
+        "SSF 扫描多读数",
+    )
+    click("#ssfAdd")
+    until("$('ssfStart2') && $('benchPlan').textContent.includes('55 点')", "SSF 追加一组")
+    click("#benchSsf .programBody .programRow:last-child button")
+    until("!$('ssfStart2') && $('benchPlan').textContent.includes('40 点')", "SSF 删除一组")
     click("#benchIsolated")
     evaluate("""
         $('benchMethod').value='SCV'

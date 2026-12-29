@@ -70,6 +70,27 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
+    if kind == "t" and name.technique == "SSF":
+        fields = getattr(name, "source", {}) or {}
+        keys = ("程序段号", "设定电位 / mV", "阶跃段内累积电量 / C", "当前点间隔 / ms")
+        if not all(k in fields and len(fields[k]) >= len(x) for k in keys):
+            return result
+        i = len(x) - 1
+        phases = fields[keys[0]][: i + 1]
+        phase = int(phases[-1])
+        v = y[np.asarray(phases) == phase]
+        result.update(
+            ssf=True,
+            phase=phase,
+            sweep=bool(phase % 2),
+            stepMv=float(fields[keys[1]][i]),
+            segmentCount=len(v),
+            segmentMean=float(np.mean(v) * 1e6),
+            last=float(v[-1] * 1e6),
+            charge=None if phase % 2 else float(fields[keys[2]][i] * 1e6),
+            step=float(fields[keys[3]][i] / 1000),
+        )
+        return result
     if kind == "Z" and name.technique == "IMP":
         mag = name.source.get("幅值 / Ω")
         phase = name.source.get("相位 / °")
@@ -207,3 +228,34 @@ def phase_level(name):
         return None
     value = levels[index - 1]
     return value if type(value) in (int, float) and abs(value) <= 10 else None
+
+
+def segment_curves(items, options):
+    """Split a mixed trace on the actual segment numbers, including partial records."""
+    if len(items) != 1 or options.get("recipe"):
+        raise ValueError("请只选一条 SSF 原始记录，并停用处理步骤")
+    name, (kind, x, y, _) = items[0]
+    if not internal(name) or kind != "t" or getattr(name, "technique", None) != "SSF":
+        raise ValueError("请选择包含分段信息的 SSF 记录")
+    fields = getattr(name, "source", {}) or {}
+    sweep = options["mode"] == "ssfSweep"
+    axis = "设定电位 / mV" if sweep else "段内时间 / s"
+    if any(k not in fields or len(fields[k]) < len(x) for k in (axis, "程序段号")):
+        raise ValueError("记录缺少 SSF 坐标或段号")
+    phase = np.asarray(fields["程序段号"][: len(x)])
+    if not np.all(np.isin(phase, np.arange(1, 13))) or np.any(np.diff(phase) < 0):
+        raise ValueError("SSF 段号或次序有误")
+    xx = np.asarray(fields[axis][: len(x)])
+    rows, notes = [], []
+    label = "扫描" if sweep else "阶跃"
+    for number in range(1 if sweep else 2, 13, 2):
+        mask = phase == number
+        if not np.any(mask):
+            continue
+        u, i = xx[mask], y[mask]
+        title = f"{label} {number}"
+        rows.append((title, u, i, None))
+        notes.append(f"{title} · {len(u)} 点 · 最小 {i.min():.5g} / 最大 {i.max():.5g} A")
+    if not rows:
+        raise ValueError(f"当前记录还没有{label}段的读数，可切回整场时间曲线")
+    return ("Applied potential (mV)" if sweep else "Time in step (s)", "Current (A)"), rows, notes
