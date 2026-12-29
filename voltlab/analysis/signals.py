@@ -104,14 +104,15 @@ def fft_size(n):
     return 1 << (n - 1).bit_length()
 
 
-def _detrend(y):
-    if len(y) < 8:
-        raise ValueError("傅里叶处理至少需要 8 点")
+def endpoint_trend(y, width=8):
+    """Remove the line defined by the mean of the first and last blocks."""
+    if not 1 <= width <= len(y):
+        raise ValueError(f"傅里叶处理至少需要 {width} 点")
     y = rounded(y)
     left = right = 0.0
-    for a, b in zip(y[:8], y[-8:]):
-        left = float(np.float32(left + a / 8))
-        right = float(np.float32(right + b / 8))
+    for a, b in zip(y[:width], y[-width:]):
+        left = float(np.float32(left + a / width))
+        right = float(np.float32(right + b / width))
     slope = float(np.float32((right - left) / len(y)))
     return rounded(y - left - slope * np.arange(len(y))), left, slope
 
@@ -119,7 +120,7 @@ def _detrend(y):
 def lowpass(y, step, cutoff):
     """Remove the interior frequency bins after separating the endpoint trend."""
     n = fft_size(len(y))
-    data, intercept, slope = _detrend(y)
+    data, intercept, slope = endpoint_trend(y)
     h = abs(float(np.float32(step)))
     if not 0 < cutoff < 0.5 / h:
         raise ValueError(f"截止频率应大于 0 且低于 {(0.5 / h):.6g} Hz")
@@ -138,7 +139,7 @@ def interpolate(y, scale):
     if scale * len(y) > 2000000:
         raise ValueError("插值超过两百万点，请减小倍率")
     n = fft_size(len(y))
-    data, intercept, slope = _detrend(y)
+    data, intercept, slope = endpoint_trend(y)
     freq = np.fft.fft(data, n=n)
     big = np.zeros(n * scale, dtype=complex)
     big[: n // 2] = freq[: n // 2]

@@ -4,15 +4,14 @@ import math
 import struct
 from dataclasses import dataclass
 
+from voltlab.data.fourier import PERIODS, TOTALS
+
 from ..decoders.adc import single
 from ..decoders.pulse_adc import Pulse
 from ..ocpt import _clock
 from ..ocpt_run import _packet
 from . import dac
 from .common import _finish, _setup, input_setup
-
-PERIODS = (4, 8, 16, 32, 64, 128, 256)
-TOTALS = (8192, 16384, 32768, 65536)
 
 
 def carrier(amplitude, calibration, *, native_gap=False):
