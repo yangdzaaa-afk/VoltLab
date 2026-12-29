@@ -72,6 +72,12 @@ def statistics(items):
     )
     if not len(x) or meta.get("溢出点数") or not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         return result
+    if kind == "E" and name.technique == "HMV":
+        # The demodulated half-difference cannot be treated as a DC I/V slope.
+        result.update(
+            hmv=True, last=float(y[-1] * 1e9), mean=float(np.mean(y) * 1e9), bias=float(x[-1] * 1e3)
+        )
+        return result
     if kind == "E" and name.technique == "FTACV":
         # The X axis is DC bias, not the voltage across the resistor. A
         # straight-line fit of the AC current vs bias would be misleading.

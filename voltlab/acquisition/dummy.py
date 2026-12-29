@@ -15,6 +15,7 @@ from .checks import (
     frequency,
     ft_boundary,
     ft_resistor,
+    hmv_resistor,
     integrated,
     multistep,
     pulses,
@@ -248,7 +249,7 @@ def coordinates(plan, spec):
     """Host convention: do not extend the measured series by one endpoint."""
     if plan.method == "i-t":
         yield from timed(spec)
-    elif isinstance(plan, ft_resistor.Program):
+    elif isinstance(plan, (ft_resistor.Program, hmv_resistor.Program)):
         yield from plan.coordinates()
     elif plan.method in alternating.WAVE_COUNTS:
         yield from alternating.coordinates(plan)
@@ -289,6 +290,19 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
             or ft_resistor.recheck(plan, link.trace.get("dac"), link.calibration["words"]) != plan
         ):
             raise ValueError("FTACV 需要本次完整标定和内阻检查")
+    if (
+        plan.method == "HMV"
+        or plan.request[:2] == b"\x33\x00"
+        or any(k[:2] == b"\x32\0" for k, _ in plan.setup)
+    ):
+        if (
+            type(plan) is not hmv_resistor.Program
+            or not callable(load_gate)
+            or not link.calibration
+            or hmv_resistor.recheck(plan, link.trace.get("dac")) != plan
+            or link.trace.get("ratio") != plan.native.ratio
+        ):
+            raise ValueError("HMV 必须先核对零转速条件、实读系数和内阻")
     spec = plan.channel(coeff)
     series = link.trace["series"] = dict(
         spec=asdict(spec),
@@ -347,7 +361,11 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
         for packet, delay in plan.setup:
             if cancel():
                 break
-            if packet == alternating.WAVE_QUERY:
+            if packet == hmv_resistor.UPLOAD:
+                if not approved or type(plan) is not hmv_resistor.Program:
+                    raise ValueError("HMV 尚未核对内置电阻")
+                hmv_resistor.prepare(link, plan)
+            elif packet == alternating.WAVE_QUERY:
                 if isinstance(plan, ft_resistor.Program):
                     ft_resistor.prepare(link, plan)
                 else:
@@ -371,6 +389,8 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
             if not cancel():
                 if not approved:
                     raise IOError("未完成启动核对，未启动采集")
+                if isinstance(plan, hmv_resistor.Program):
+                    hmv_resistor.check_wave(link.trace.get("wave"))
                 link.request(plan.request, stream=True)
                 launched = True
                 series["state"] = "receiving"
@@ -386,7 +406,8 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
                     # Wait for the final conversion to settle before the echo.
                     ocpt_run._stop(
                         link,
-                        abort=plan.method not in ("SCV", *STEPS, "STEP", "SSF", "DPV", "NPV", "SWV")
+                        abort=plan.method
+                        not in ("SCV", *STEPS, "STEP", "SSF", "DPV", "NPV", "SWV", "HMV")
                         or not completed,
                     )
                 for packet, delay in plan.finish:
@@ -416,7 +437,9 @@ def resolve(settings, interval=None, points=None):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
         return amperometry(settings["mv"], interval, points)
-    if settings.get("method") == "FTACV":
+    if settings.get("method") == "HMV":
+        p = hmv_resistor.resolve(settings)
+    elif settings.get("method") == "FTACV":
         p = ft_resistor.resolve(settings)
     elif settings.get("method") == "SSF":
         p = sweep_step.resolve(settings)
@@ -463,6 +486,9 @@ def acquire(
             return spectral.execute(
                 link, plan, ratio, rows, ready, received, cancel, preflight=preflight, check=CHECK
             )
+        if isinstance(plan, hmv_resistor.Program):
+            plan = hmv_resistor.resolve(plan.settings(), ratio)
+            trace["dac"] = hmv_resistor.verification(plan)
         if isinstance(plan, ft_resistor.Program):
             plan = ft_resistor.calibrated(plan, ratio, link.calibration["words"])
             trace["dac"] = ft_resistor.verification(plan)

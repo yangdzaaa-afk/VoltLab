@@ -214,6 +214,10 @@ function showResistorStats(s) {
     const current = (v) => small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA'
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
+  } else if (s.hmv) {
+    text('resistorPlan', 'HMV　零转速设定 · ' + +s.bias.toFixed(3) + ' mV')
+    value.textContent = '半差 ' + +s.last.toPrecision(4) + ' nA　均值 ' + +s.mean.toPrecision(4) + ' nA'
+    value.title = '仅核对两段采样电流的半差。未接转速控制器，未测真实转速。'
   } else if (s.ft) {
     const order = s.turn ? (s.aligned ? ' · 已对齐' : ' · 原序') : ''
     text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期' + order)

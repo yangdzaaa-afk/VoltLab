@@ -361,6 +361,8 @@ class Station:
                     selection.extend(
                         ["--step-mv", str(trial.step_mv), "--direction", "up" if trial.up else "down"]
                     )
+            elif isinstance(trial, dummy.hmv_resistor.Program):
+                selection.extend(["--rde-disconnected", "--direction", "up" if trial.up else "down"])
             elif isinstance(trial, dummy.ft_resistor.Program):
                 selection.extend(
                     [

@@ -71,7 +71,13 @@ class InstrumentStream(Stream):
             interval, points = self.check.interval, self.check.count
         self.schedule = None
         if isinstance(
-            self.check, (dummy.integrated.Program, dummy.sweep_step.Program, dummy.ft_resistor.Program)
+            self.check,
+            (
+                dummy.integrated.Program,
+                dummy.sweep_step.Program,
+                dummy.ft_resistor.Program,
+                dummy.hmv_resistor.Program,
+            ),
         ):
             self.internal = self.check.settings()
         if isinstance(self.check, dummy.multistep.Program):
@@ -247,6 +253,21 @@ class InstrumentStream(Stream):
                         "每点读数": len(self.compound.widths),
                         "每组相位计数": p.phase_count // 4,
                         "电压说明": "相位组电压为各分量平均电压的四分之一，与原厂求和前的数值相同。辅助读数单独保留。",
+                    }
+                )
+            elif self.method == "HMV":
+                p = self.check
+                self.info.update(
+                    {
+                        "终点电位 / mV": p.width if p.up else -p.width,
+                        "电位增量 / mV": 1,
+                        "转速设定 / rpm": 0,
+                        "转速调制参数 / rpm": 0,
+                        "频率 / Hz": p.frequency,
+                        "每步周期数": 1,
+                        "检查范围": "背面 RDE 两孔空置，转速表全部为零转速设定。未测量真实转速。",
+                        "电流说明": "记录两段有符号电流之差的一半。原始累积值按原厂 51 号分支换算，未另外扣除直流零偏。",
+                        "原码说明": "每点两组五字节累加值和一个状态字节。仅检查内置电阻上的收发，不评价真实调制电流。",
                     }
                 )
             elif self.method == "FTACV":
@@ -445,13 +466,18 @@ class InstrumentStream(Stream):
             raise ValueError("采样点号或接收时间异常")
         if not i and self.check:
             evidence = self.trace.get("connection_check") or {}
-            if self.method == "FTACV" and evidence.get("kind") != "internal-1k":
-                raise ValueError("FTACV 缺少本次内阻核对原码")
+            if self.method in ("FTACV", "HMV") and evidence.get("kind") != "internal-1k":
+                raise ValueError(f"{self.method} 缺少本次内阻核对原码")
             if evidence.get("kind") == "internal-1k":
                 verified = dummy.resistor.recheck(evidence, self.spec)
                 if not verified["passed"]:
                     raise ValueError("内置电阻核对未通过")
                 self.info["启动检查"] = verified
+                if self.method == "HMV":
+                    physical = dummy.hmv_resistor.recheck(self.check, self.trace.get("dac"))
+                    self.info["零转速设置"] = dummy.hmv_resistor.verification(physical)
+                    self.info["设备参考系数"] = physical.native.ratio
+                    self.info["直流电位字"] = self.info["零转速设置"]["dc"]
                 if self.method == "FTACV":
                     # The remote worker supplies the calibration after ready().
                     physical = dummy.ft_resistor.recheck(
@@ -614,7 +640,7 @@ class InstrumentStream(Stream):
                 # Preserve bounded tail diagnostics separately from samples.
                 self.info["停止通信"] = self.trace["stop"]
             if self.check and self.trace.get("wave"):
-                self.info["交流波形核对"] = self.trace["wave"]
+                self.info["零转速表回执" if self.method == "HMV" else "交流波形核对"] = self.trace["wave"]
             if self.method == "IMP":
                 timing = self.trace.get("communication") or dummy.frequency.communication(
                     self.trace.get("steps", ())

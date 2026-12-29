@@ -1,11 +1,16 @@
 """Read an isolated host-side CHI660E 21.02 request from a recording.
 
-No writer or hardware interface. The echo belongs to the opposite direction.
+No hardware interface. The echo belongs to the opposite direction.
 Input must be delimited by the recorder, not by searching measurement bytes.
 """
 
 import struct
 from dataclasses import dataclass
+
+# Only the detached HMV check uses this table. Every entry is midscale.
+RDE_ZERO_HEADER = struct.pack("<HH", 50, 0)
+RDE_ZERO_WORDS = struct.pack("<H", 32768) * 200
+
 
 # 0x7CA290: number of little-endian payload words, indexed by command slot.
 # -1 jumps to the common return without a length field. It is NOT a valid

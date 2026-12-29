@@ -154,6 +154,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
     timing = plan(interval, points) if internal is None else dummy.resolve(internal, interval, points)
     load_check = dummy.resistor.supported(timing)
     ft = isinstance(timing, dummy.ft_resistor.Program)
+    hmv = isinstance(timing, dummy.hmv_resistor.Program)
     ft_codes = [] if ft else None
     packets = points // dummy.ft_resistor.BATCH if ft else points
     inbox = Queue(maxsize=packets + 6)
@@ -217,7 +218,7 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                     heartbeat = monotonic() + 0.4
             elif kind == "ready" and stage == "opening":
                 spec = _spec(m, timing)
-                if ft:
+                if ft or hmv:
                     # The load event supplies raw words for independent reconstruction
                     # before acknowledging any waveform or receiving its samples.
                     reported_dac = m.get("dac")
@@ -248,6 +249,9 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                 if ft:
                     physical = dummy.ft_resistor.recheck(timing, reported_dac, check["words"])
                     trace["dac"] = dummy.ft_resistor.verification(physical)
+                if hmv:
+                    physical = dummy.hmv_resistor.recheck(timing, reported_dac)
+                    trace["dac"] = dummy.hmv_resistor.verification(physical)
                 trace["connection_check"] = check
                 if not stopped and not cancel():
                     send(b"L")
@@ -311,6 +315,8 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
                             trace["communication"] = dummy.frequency.validate_communication(
                                 m["communication"], index, timing
                             )
+                    if hmv:
+                        dummy.hmv_resistor.check_wave(trace.get("wave"))
                     if ft:
                         dummy.ft_resistor.check_wave(timing, trace.get("wave"))
                         if trace["series"]["state"] == "complete":

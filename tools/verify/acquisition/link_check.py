@@ -34,6 +34,7 @@ def main(argv=None):
             "IPAD",
             "SSF",
             "FTACV",
+            "HMV",
             *dummy.pulses.PERIODS,
             *dummy.amperometric.MEASURED,
             *dummy.alternating.WAVE_COUNTS,
@@ -41,6 +42,11 @@ def main(argv=None):
             "IMP",
         ),
         help="Internal resistor check only. Disconnect external leads.",
+    )
+    parser.add_argument(
+        "--rde-disconnected",
+        action="store_true",
+        help="Both rear RDE sockets verified empty. Zero-speed HMV stream only.",
     )
     parser.add_argument("--millivolts", type=int, choices=dummy.LEVELS)
     parser.add_argument(
@@ -157,7 +163,24 @@ def main(argv=None):
         parser.error("Only SSF requires --ssf.")
     if (args.internal == "FTACV") != (args.ft is not None):
         parser.error("Only FTACV requires --ft.")
-    if args.internal == "FTACV":
+    if (args.internal == "HMV") != args.rde_disconnected:
+        parser.error("Only zero-speed HMV requires --rde-disconnected.")
+    if args.internal == "HMV":
+        if (
+            not args.stream
+            or args.direction is None
+            or any(x is not None for x in (args.width, args.rate, args.segments, args.hold_ms))
+        ):
+            parser.error(
+                "HMV requires --stream --direction up/down --rde-disconnected. No speed, current or potential overrides."
+            )
+        internal = dict(method="HMV", up=args.direction == "up", rde_disconnected=True)
+        try:
+            selected = dummy.resolve(internal, args.interval, args.points)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.interval, args.points = selected.interval, selected.count
+    elif args.internal == "FTACV":
         if not args.stream or any(x is not None for x in waveform):
             parser.error("FTACV requires --stream --ft HZ PERIOD_POINTS SEGMENTS END_MV.")
         hz, k, n, end = args.ft

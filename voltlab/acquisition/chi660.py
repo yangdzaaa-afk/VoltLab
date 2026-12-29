@@ -131,8 +131,22 @@ class Link:
         if not self.aligned:
             raise IOError("通信边界未确认，已停止")
         p = self.port
-        self.aligned = False
         slot = int.from_bytes(packet[:2], "little")
+        if slot == 50 or (table is not None and slot != 23):
+            from .requests import RDE_ZERO_HEADER as UPLOAD
+            from .requests import RDE_ZERO_WORDS as IDLE
+
+            if (
+                packet != UPLOAD
+                or type(table) is not bytes
+                or table != IDLE
+                or size != 1
+                or stream
+                or self.trace.get("series", {}).get("spec", {}).get("method") != "HMV"
+                or self.trace.get("connection_check", {}).get("passed") is not True
+            ):
+                raise ValueError("HMV 只允许内阻核对后的零转速表")
+        self.aligned = False
         step = {"slot": slot, "complete": False}
         self.steps.append(step)
         start = perf_counter()
@@ -151,11 +165,14 @@ class Link:
                 self._resume()
             else:
                 self._exchange(step)
-            if table is not None and (
-                slot != 23
-                or len(packet) != 10
-                or size != 1
-                or len(table) != 2 * int.from_bytes(packet[4:6], "little")
+            if (
+                table is not None
+                and slot == 23
+                and (
+                    len(packet) != 10
+                    or size != 1
+                    or len(table) != 2 * int.from_bytes(packet[4:6], "little")
+                )
             ):
                 raise ValueError("交流波形表长度异常")
             if p.write(packet) != len(packet):

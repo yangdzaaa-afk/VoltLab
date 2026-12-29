@@ -36,6 +36,8 @@ class Components:
             + [f"原码字节 {a + 1}–{b} / LE" for a, b in self.parts]
             + [f"换算电压 {j + 1} / V" for j in range(len(self.parts))]
         )
+        if self.method == "HMV":
+            self.names[-3:] = ["第一半周期 / V", "第二半周期 / V", "状态字节"]
         if self.method == "IPAD":
             self.names[-3:] = [
                 "积分平均电压 / V",

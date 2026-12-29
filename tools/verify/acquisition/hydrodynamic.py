@@ -36,6 +36,7 @@ class HydrodynamicHost(InternalHost):
     def settings_boundary(self):
         p = self.plan
         self.selector(self.internal)
+        self.put(OBJ + 0xF98, int(self.connection))
         index, sensitivity = self.range_pair(p.sensitivity)
         assert index + 1 == p.decade and sensitivity == p.sensitivity
         self.floats(
@@ -62,21 +63,28 @@ class HydrodynamicHost(InternalHost):
             self.payload = True
             self.rx += self.raw
 
-    def compare(self, p, raw, selector=1, response=0):
+    def compare(self, p, raw, selector=1, response=0, *, connection=True, zero=0.0, gain=1.0, check=None):
+        self.connection = connection
         values = p.decode(raw)
         self.partial = len(values) < p.count
         self.ack = self.payload = False
         self.internal = selector
         self.response = response
         self.plan = p
-        self.check = int(50000 * 32768 * (1 - p.start / 10)).to_bytes(4, "little")
+        self.check = (
+            check if check is not None else int(50000 * 32768 * (1 - p.start / 10)).to_bytes(4, "little")
+        )
         self.em.mem_write(0xD915E8, struct.pack("<f", p.ratio))
-        self.init(method=NUMBER[p.method], raw=raw, zero=0.0, gain=1.0)
+        self.init(method=NUMBER[p.method], raw=raw, zero=zero, gain=gain)
         assert self.halted == ("end of recorded prefix" if self.partial else ""), self.halted
         assert self.ack and self.payload and self.cursor == len(self.rx)
         expected = [*p.setup, (p.request, 0)]
         if not selector:
             expected.insert(18, (struct.pack("<HH", 2, 0), 17))
+        if not connection:
+            assert expected[12][0][:2] == b"\x0c\0"
+            del expected[12]
+        table_at = 18 if connection else 17
         if not self.partial:
             expected.extend(p.finish)
         waits = []
@@ -86,9 +94,9 @@ class HydrodynamicHost(InternalHost):
             body.extend(tx)
             if delay:
                 waits.append((n, delay))
-            if n == 18:
+            if n == table_at:
                 body.extend(p.table)
-            if not selector and n in (18, 19):
+            if not selector and n in (table_at, table_at + 1):
                 waits.append((n, 1))
         assert self.waits == waits, (self.waits, waits)
         assert body == self.tx, [(j, x, y) for j, (x, y) in enumerate(zip(body, self.tx)) if x != y][:5]
