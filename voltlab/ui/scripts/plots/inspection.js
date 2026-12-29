@@ -48,6 +48,53 @@ function renderChecks(checks = []) {
   box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
+function renderDrive(s) {
+  const box = el('section', '')
+  box.className = 'driveResults'
+  const line = el('div', '')
+  const last = s.steps.at(-1)
+  const label = s.method === 'ISTEP' ? '第 ' + last.cycle + ' 轮 · 阶跃 ' + last.step : '电流斜坡'
+  const fmt = v => String(Number(v.toPrecision(5)))
+  const volts = v => Math.abs(v) < 1e-10 ? '0' : fmt(v)
+  line.append(el('b', label), el('span', s.n.toLocaleString() + ' 点'))
+  box.append(line)
+  if (s.trip) {
+    const t = s.trip
+    const alert = el('div', '')
+    alert.className = 'driveTrip'
+    alert.append(el('b', '第 ' + t.index + ' 点越过' + t.side),
+      el('span', fmt(t.time) + ' s　' + fmt(t.value) + ' V vs. ' + s.basis),
+      el('small', '越限点已单独记录，未计入曲线和统计'))
+    alert.title = 'ADC 原码 ' + t.raw + '　' + t.value.toPrecision(12) + ' V'
+    box.append(alert)
+  }
+  const fields = el('dl', '')
+  for (const [k, v] of [
+    ['末点设定电流', fmt(last.ma) + ' mA'],
+    ['末点电位 · ' + s.basis, fmt(last.last) + ' V'],
+    ['电位窗口 / V', volts(s.low) + ' 至 ' + volts(s.high)],
+    ['最小限位余量', fmt(s.margin * 1000) + ' mV'],
+    ['设定净电量', fmt(s.charge) + ' mC'],
+  ]) fields.append(el('dt', k), el('dd', v))
+  fields.title = '余量按有效点计算。电量按设定电流和有效点对应的采样周期计算，不代表测得的电量。'
+  box.append(fields)
+  if (s.method === 'ISTEP') {
+    const table = el('table', '')
+    const header = table.createTHead().insertRow()
+    for (const h of ['轮 / 步', '设定 mA', '平均 V', '末点 V']) header.append(el('th', h))
+    for (const p of s.steps) {
+      const tr = table.insertRow()
+      for (const v of [p.cycle + ' / ' + p.step, fmt(p.ma), fmt(p.mean), fmt(p.last)])
+        tr.insertCell().textContent = v
+      tr.title = p.n + ' 点 · 至 ' + fmt(p.time) + ' s · 设定净电量 ' + fmt(p.charge) + ' mC'
+    }
+    box.append(table)
+    if (s.segments > s.steps.length)
+      box.append(el('small', '最近 6 段，共 ' + s.segments + ' 段。导出 Excel 可查看全部。'))
+  }
+  box.append(el('small', '电流与电量为设定值。统计仅含' + (s.window ? '选区内' : '') + '已接收的有效点。'))
+  $('notes').append(box)
+}
 function renderNoise(s) {
   const box = el('section', '')
   box.className = 'noiseResults'
@@ -163,7 +210,7 @@ function showResistorStats(s) {
   }
 }
 function display([img, notes, names, last, labels, geometry]) {
-  text('resultTitle', geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
+  text('resultTitle', geometry.drive ? '恒流程序 · 电位响应' : geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
   showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
   plotNav.shown(geometry, labels)
@@ -216,6 +263,7 @@ function display([img, notes, names, last, labels, geometry]) {
   })
   image(img)
   text('notes', '')
+  if (geometry.drive) renderDrive(geometry.drive)
   if (geometry.noise) renderNoise(geometry.noise)
   if (geometry.special) return graphs.render(geometry.special, geometry.metrics, notes)
   if (geometry.hand) return hand.render(geometry.hand, colors)

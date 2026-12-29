@@ -547,3 +547,57 @@ header #ports.isReading em {
     padding-left: 0;
   }
 }
+
+.driveResults {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.driveResults > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.driveResults dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 10px 0;
+  gap: 4px 8px;
+}
+.driveResults dd {
+  margin: 0;
+  text-align: right;
+  color: var(--key);
+  font-weight: 600;
+}
+.driveResults small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  margin-top: 6px;
+}
+.driveTrip {
+  display: grid;
+  margin-top: 9px;
+  padding: 5px 10px;
+  border-left: 3px solid #c76b13;
+  color: #7d3e0b;
+  background: #fff5e8;
+}
+.driveTrip small {
+  color: inherit;
+  margin-top: 0;
+}
+#notes .driveResults table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+#notes .driveResults :is(td, th) {
+  padding: 3px 1px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}

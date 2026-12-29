@@ -9,7 +9,7 @@ from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
-from voltlab.data import bench, noise
+from voltlab.data import bench, current_program, noise
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -80,7 +80,11 @@ def prepare(items, o, preview=False):
         o.get("mode", "raw") == "raw"
         or (o.get("mode") == "window" and getattr(result[1], "metrics", None))
     ):
-        summary = noise.statistics(items, interval(o) if o.get("mode") == "window" else None)
+        bounds = interval(o) if o.get("mode") == "window" else None
+        drive = current_program.statistics(items, o, bounds)
+        if drive:
+            report.drive = drive
+        summary = noise.statistics(items, bounds)
         if summary:
             report.noise = summary
     return report

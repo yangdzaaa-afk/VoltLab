@@ -59,3 +59,19 @@ def check_steps(evaluate, until, click, loaded):
     )
     evaluate("$('box').close();true")
     assert evaluate("$('field_sequence').value") != "0:0.2:20:0.2:2,0.2:0.205:50:0.3:1"
+
+    evaluate("pick('istep');true")
+    until(loaded + " && tech==='istep' && $('field_currents').value.includes('5:.5')", "恢复阶跃草稿")
+    click("#trySignal")
+    until("$('inputSource')?.value==='drive' && !$('inputBegin').disabled", "按当前时序试读")
+    evaluate("$('inputSource').value='driveLimit';$('inputSource').onchange();true")
+    until("!$('inputBegin').disabled && $('inputPane').innerText.includes('模拟越限')", "试读越限")
+    evaluate("$('inputSpeed').value='0';true")
+    click("#inputBegin")
+    until(
+        loaded + " && !playing && document.querySelector('.driveTrip')?.innerText.includes('第 84 点')",
+        "受控电流越限结果",
+    )
+    assert evaluate("files.at(-1)[2]===83 && axes.drive.segments===4 && axes.drive.trip.index===84")
+    click("#resultTab")
+    until("document.querySelector('.driveResults').innerText.includes('10.5 mC')", "设定净电量")

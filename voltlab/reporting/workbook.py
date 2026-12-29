@@ -37,6 +37,39 @@ def _noise(wb, s):
     sheet.append(["统计口径", "仅用实收点，不插值。样本标准差分母为 n−1。"])
 
 
+def _drive(wb, drive):
+    sheet = wb.create_sheet("恒流程序")
+    sheet.freeze_panes = "C2"
+    for col in "ABCDEFGHI":
+        sheet.column_dimensions[col].width = 24
+    sheet.append(
+        [
+            "循环",
+            "阶跃",
+            "有效点数",
+            "末点时间 / s",
+            "末点设定 / mA",
+            "平均电位 / V",
+            "末点电位 / V",
+            "设定净电量 / mC",
+        ]
+    )
+    for s in drive["steps"]:
+        sheet.append([s[k] for k in ("cycle", "step", "n", "time", "ma", "mean", "last", "charge")])
+    sheet.append(["方法", drive["method"], "电位标度", drive["basis"]])
+    sheet.append(["电位下限 / V", drive["low"], "电位上限 / V", drive["high"]])
+    sheet.append(["合计设定净电量 / mC", drive["charge"]])
+    sheet.append(
+        [
+            "统计口径",
+            "按各有效点对应的完整采样间隔积分，阶跃按恒流，斜坡按线性变化。电流与电量均为设定值。",
+        ]
+    )
+    if t := drive.get("trip"):
+        sheet.append(["越限点序号", "时间 / s", "越限方向", "越限电位 / V", "ADC 原码"])
+        sheet.append([t["index"], t["time"], t["side"], t["value"], t["raw"]])
+
+
 def book(result, items, o):
     labels, rows, notes = result
     wb = Workbook(write_only=True)
@@ -58,6 +91,8 @@ def book(result, items, o):
         meta.append(["文件", "项目", "原始设置或来源"])
         for n, _ in items:
             for title, value in (getattr(n, "metadata", None) or {}).items():
+                if isinstance(value, (list, tuple, dict)):
+                    value = json.dumps(value, ensure_ascii=False, allow_nan=False)
                 meta.append([literal(str(n)), literal(title), literal(value)])
     if o.get("recipe"):
         steps = wb.create_sheet("处理步骤")
@@ -107,6 +142,8 @@ def book(result, items, o):
             detail.append(["以下为偏移与显示缩放前的系数，单位见下一行"])
             detail.append(["斜率", "截距", "Pearson r", rows.special["nativeUnit"]])
             detail.append(list(rows.native_line))
+    if hasattr(result, "drive"):
+        _drive(wb, result.drive)
     if hasattr(result, "noise"):
         _noise(wb, result.noise)
     if getattr(rows, "metrics", None):

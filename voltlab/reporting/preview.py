@@ -29,6 +29,8 @@ def frame(result, o, bounds=None):
         geom["bench"] = result.bench
     if hasattr(result, "noise"):
         geom["noise"] = result.noise
+    if hasattr(result, "drive"):
+        geom["drive"] = dict(result.drive, steps=result.drive["steps"][-6:])
     if hasattr(result[1], "cv"):
         geom["cvmodel"] = result[1].summary
     if hasattr(result[1], "special"):

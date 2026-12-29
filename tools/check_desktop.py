@@ -565,8 +565,19 @@ def main():
             webview.start(run, gui="edgechromium", private_mode=True)
         finally:
             host.shutdown()
-        if not outcome or len(list(Path(temp).glob("*.vlt"))) != 5:
-            raise SystemExit("桌面自检没有完成")
+        saved = list(Path(temp).glob("*.vlt"))
+        if not outcome or len(saved) != 6:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/6")
+        # The new limit case has its own history file. Confirm it can be
+        # identified by the trip and the accepted prefix, independent of order.
+        histories = [sessions.load(p)[0] for p in saved]
+        trials = [
+            items[0]
+            for items in histories
+            if items and getattr(items[0][0], "technique", None) == "ISTEP"
+        ]
+        assert len(trials) == 1 and len(trials[0][1][1]) == 83
+        assert trials[0][0].metadata["越限读数"]["序号"] == 84
         print(outcome[0])
 
 
