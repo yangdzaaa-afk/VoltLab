@@ -91,10 +91,15 @@ def get_bounds(result, cfg=None):
             lo = min(lo, min(ends))
             hi = max(hi, max(ends))
         if labels[idx - 1] == "Frequency (Hz)":
+            if not (0 < lo <= hi and math.isfinite(hi)):
+                raise ValueError("对数频率轴需要有限正数")
             # BIN frequencies are float32 and can miss a power of ten by a few ulps.
             low = 10 ** math.floor(math.log10(lo) + 1e-7)
             high = max(low * 10, 10 ** math.ceil(math.log10(hi) - 1e-7))
-            bounds.append((min(lo, low), max(hi, high), None))
+            # Keep full endpoint markers visible without adding a whole
+            # decade. Explicit zoom limits still take precedence in chart().
+            gap = 10 ** (0.022 * (math.log10(high) - math.log10(low)))
+            bounds.append((min(lo / gap, low), max(hi * gap, high), None))
         else:
             tick = float(cfg.get(key + "step") or 0)
             if cfg.get(key + "min", "") != "" and cfg.get(key + "max", "") != "":

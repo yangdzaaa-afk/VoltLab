@@ -57,3 +57,21 @@ def test_cursor_excludes_points_outside_view_and_svg_exports(monkeypatch):
     assert name.endswith(".svg") and b"<svg" in data and b"<!-- 0.2 -->" in data
     with pytest.raises(ValueError, match="全程"):
         a._dispatch("svg", dict(ids=[0], o=dict(settings, limit=30)))
+
+
+@pytest.mark.parametrize("freq", [[1.0, 10.0], [1.0, 79443.305], [0.1, 1.0e5], [0.1, 0.2], [2000.0]])
+def test_bode_automatic_limits_keep_endpoints_clear(freq):
+    x = np.asarray(freq, dtype=np.float32)
+    data = (("Frequency (Hz)", "Phase (°)"), [("Z", x, np.ones(len(x)), None)], [])
+    (low, high, step), _ = get_bounds(data)
+    assert step is None and low > 0
+    span = np.log(high / low)
+    assert np.log(x.min() / low) / span > 0.019
+    assert np.log(high / x.max()) / span > 0.019
+    assert high / low < 10 ** (np.ceil(np.log10(max(freq))) - np.floor(np.log10(min(freq))) + 0.4)
+
+
+@pytest.mark.parametrize("bad", [0, -1, np.nan, np.inf])
+def test_bode_bad_frequency_explains_scale(bad):
+    with pytest.raises(ValueError, match="正数"):
+        get_bounds((("Frequency (Hz)", "Phase (°)"), [("Z", np.array([bad, 2.0]), np.ones(2), None)], []))
