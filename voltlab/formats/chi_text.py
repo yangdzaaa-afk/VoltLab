@@ -6,6 +6,8 @@ import re
 
 import numpy as np
 
+from voltlab.data.noise import pair as pair_noise
+
 TITLES = {
     "CV": "Cyclic Voltammetry",
     "LSV": "Linear Sweep Voltammetry",
@@ -345,7 +347,7 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block):
         add(title, k, values, extras=extra)
     if not out:
         raise ValueError("未找到可识别的信号列和单位")
-    return out
+    return pair_noise(out)
 
 
 def read_text(path, trace):

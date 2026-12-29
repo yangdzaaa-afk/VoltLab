@@ -3,13 +3,13 @@
 from voltlab.analysis import convention, corrosion
 from voltlab.analysis.core import process
 from voltlab.analysis.impedance import results as eis_results
-from voltlab.analysis.measure import automatic, measure
+from voltlab.analysis.measure import automatic, interval, measure
 from voltlab.analysis.peaks import manual as manual_studio
 from voltlab.analysis.peaks import plots as graph_studio
 from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
-from voltlab.data import bench
+from voltlab.data import bench, noise
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -74,6 +74,13 @@ def prepare(items, o, preview=False):
     report = Prepared(result, checks)
     if resistor:
         report.bench = bench.statistics(items)
+    elif not o.get("recipe") and (
+        o.get("mode", "raw") == "raw"
+        or (o.get("mode") == "window" and getattr(result[1], "metrics", None))
+    ):
+        summary = noise.statistics(items, interval(o) if o.get("mode") == "window" else None)
+        if summary:
+            report.noise = summary
     return report
 
 

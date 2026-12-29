@@ -192,7 +192,8 @@ function benchParts(name) {
 }
 function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
-  const before = part ? '内置电阻　' + part.time : technique || types[k]
+  const before = part ? '内置电阻　' + part.time
+    : technique === 'ECN' ? 'ECN · ' + (k === 'U' ? '电压' : '电流') : technique || types[k]
   return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
 }
 function addTraceLine(item, i, selected) {

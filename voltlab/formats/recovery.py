@@ -11,6 +11,7 @@ from datetime import datetime
 
 import numpy as np
 
+from voltlab.data.noise import pair as pair_noise
 from voltlab.formats.chi_archive import NUMBER
 
 HEADER = 169 * 4
@@ -218,4 +219,4 @@ def bundle(path, name_type, noise=None):
         if label:
             n.metadata["通道"] = label
         out.append((n, d))
-    return out
+    return pair_noise(out)

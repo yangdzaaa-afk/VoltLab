@@ -3,6 +3,7 @@
 import numpy as np
 
 from voltlab.data import TraceName as TraceName
+from voltlab.data.noise import pair as pair_noise
 from voltlab.formats.chi_archive import WIDTHS as WIDTHS
 from voltlab.formats.chi_archive import accumulated, sweep, unpack
 from voltlab.formats.chi_text import read_text
@@ -171,7 +172,7 @@ def binary_bundle(filename, raw):
         if key in ("CV", "LSV", "TAFEL") and p[4] > 0:
             name.scan = float(p[4]) * 1000
         out.append((name, d))
-    return out
+    return pair_noise(out)
 
 
 def read(path):

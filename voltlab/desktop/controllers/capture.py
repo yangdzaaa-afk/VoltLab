@@ -213,8 +213,8 @@ def _start_record(api, run):
         ids=[offset + channel],
         channels=[
             dict(index=j, label=(name.metadata or {}).get("通道") or str(name))
-            for j, (name, data) in enumerate(run.source.items)
-            if data[0] == run.source.items[channel][1][0]
+            for j, (name, _) in enumerate(run.source.items)
+            if run.can_switch(channel, j)
         ],
         options=run.settings,
         offset=offset,

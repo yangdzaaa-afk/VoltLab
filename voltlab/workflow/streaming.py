@@ -39,16 +39,25 @@ class Stream(Recording):
         # same committed revision, including a switch just before stopping.
         return self.published["capture"]["channel"]
 
+    def can_switch(self, current, channel):
+        if type(channel) is not int or not 0 <= channel < len(self.items):
+            return False
+        return self.items[current][1][0] == self.items[channel][1][0] or (
+            self.source.method == "ECN"
+            and len(self.items) == 2
+            and {self.items[current][1][0], self.items[channel][1][0]} == {"t", "U"}
+        )
+
     def change(self, settings, note="", *, channel=None):
         current = self.settings["capture"]["channel"]
         if channel is None:
             channel = current
-        if (
-            type(channel) is not int
-            or not 0 <= channel < len(self.items)
-            or self.items[current][1][0] != self.items[channel][1][0]
-        ):
+        if not self.can_switch(current, channel):
             raise ValueError("请选择相同坐标类型的有效显示通道")
+        if self.items[current][1][0] != self.items[channel][1][0] and (
+            settings.get("mode", "raw") != "raw" or settings.get("recipe")
+        ):
+            raise ValueError("两路的量纲不同，请先切回原始曲线并取消处理步骤，再切换 ECN 通道")
         context = dict(self.context, channel=channel)
         return super().change(dict(settings, capture=context), note)
 

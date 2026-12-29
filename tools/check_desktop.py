@@ -68,6 +68,12 @@ def exercise(host, api, inbox):
         "$('inputSource').querySelectorAll('optgroup option').length===31",
         "当前方法试读与分组列表",
     )
+    evaluate("$('inputSource').value='method/ECN'; $('inputSource').onchange(); true")
+    until(
+        "!$('inputBegin').disabled && $('inputChannel').options.length===2 && $('inputMode').value==='raw'"
+        " && $('inputMode').selectedOptions[0].textContent.includes('噪声统计')",
+        "ECN 双路默认显示噪声统计",
+    )
     evaluate("$('inputSource').value='method/OCPT'; $('inputSource').onchange(); true")
     until(
         "!$('inputBegin').disabled && $('inputPane').querySelector('strong').textContent.includes('OCPT')"

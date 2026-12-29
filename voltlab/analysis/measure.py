@@ -152,7 +152,13 @@ def measure(items, o, preview=False):
                     "最大 / " + unit: max(w),
                 }
                 desc += f"{hi - lo:.6g} s · 时间均值 {avg:.5g} {unit} · 变化量 {w[-1] - w[0]:.5g} {unit}"
-                if kind == "t" and getattr(name, "technique", None) not in ("DPA", "DDPA"):
+                if kind == "t" and getattr(name, "technique", None) not in (
+                    "DPA",
+                    "DDPA",
+                    "TPA",
+                    "ECN",
+                    "IPAD",
+                ):
                     q = float(np.trapezoid(w, v) * unit_factor(unit, area))
                     stats["区间电量 / C"] = q
                     desc += " · 区间电量 " + charge_text(q)

@@ -30,7 +30,7 @@ const signalInput = (() => {
     LSV: '1 kΩ 电阻单向扫描。每变化 0.1 V，电流变化约 0.1 mA。',
     OCPT: '观察电位逐渐稳定的过程。图上换算到 RHE，原始记录保留参比电位。',
     SSF: '本例只演示一个扫描段。',
-    ECN: '分开查看电流与电压噪声，两个通道同步保存。',
+    ECN: '选择一路绘图，电流和电压同步保存。右侧同时计算两路噪声统计。',
     file: '跟随写入时，程序等到当前块完整并通过校验后才更新曲线。可随时手动结束。',
   }
 
@@ -95,7 +95,8 @@ const signalInput = (() => {
       const timed = row.kind === 't' && ['i-t', 'CA', 'BE', 'STEP'].includes(input.method)
       mode.options[2].hidden = mode.options[2].disabled = !timed
       mode.options[3].hidden = mode.options[3].disabled = !timed || !['i-t', 'BE'].includes(input.method)
-      mode.value = timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
+      mode.value = input.method === 'ECN' ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
+      mode.options[0].textContent = input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
       mode.disabled = !row.peaks && !timed
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
@@ -232,6 +233,10 @@ const signalInput = (() => {
       active.applied = selected
       for (const box of $('files').querySelectorAll('input[type="checkbox"]')) {
         box.checked = +box.value === active.offset + selected
+      }
+      if (info.capture.method === 'ECN') {
+        plotNav.restore()
+        updateSelection()
       }
       $('files').children[active.offset + selected]?.scrollIntoView({ block: 'nearest' })
       menu.value = String(selected)

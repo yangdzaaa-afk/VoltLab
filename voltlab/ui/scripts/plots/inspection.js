@@ -48,6 +48,66 @@ function renderChecks(checks = []) {
   box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
   for (const message of checks) box.append(el('p', message))
 }
+function renderNoise(s) {
+  const box = el('section', '')
+  box.className = 'noiseResults'
+  const top = el('div', '')
+  top.append(el('b', s.paired ? '双路同步' : s.series.i ? '电流' : s.issue ? '单路' : '电压'), el('small', s.n.toLocaleString() + ' 点'))
+  box.append(top)
+  $('notes').append(box)
+  if (s.issue) {
+    box.append(el('p', s.issue))
+    return
+  }
+  const keys = ['i', 'u'].filter((key) => s.series[key])
+  const labels = { i: '电流', u: '电压' }
+  const names = { mean: '均值', span: '峰峰值', sigma: '标准差', detrended: '去趋势后' }
+  const pretty = (v, suffix) => {
+    if (v == null) return '—'
+    let p = v ? Math.floor(Math.log10(Math.abs(v)) / 3) : 0
+    if (p < -4 || p > 3) return v.toExponential(3) + ' ' + suffix
+    return Number((v / 10 ** (3 * p)).toPrecision(4)) + ' ' + ['p', 'n', 'µ', 'm', '', 'k', 'M', 'G'][p + 4] + suffix
+  }
+  const table = el('table', '')
+  const header = table.createTHead().insertRow()
+  header.append(el('th', '原始值'))
+  for (const k of keys) header.append(el('th', labels[k]))
+  const raw = [['有效点数', s.n], ['指标', ...keys.map((key) => labels[key] + (key === 'i' ? ' / A' : ' / V'))]]
+  if (s.window) raw.splice(1, 0, ['开始 / s', s.window[0]], ['结束 / s', s.window[1]])
+  const body = table.createTBody()
+  for (const [field, label] of Object.entries(names)) {
+    const row = body.insertRow()
+    row.append(el('th', label))
+    raw.push([label, ...keys.map((key) => s.series[key][field] ?? '')])
+    for (const k of keys) {
+      const value = s.series[k][field]
+      const unit = k === 'i' ? 'A' : 'V'
+      const td = row.insertCell()
+      td.textContent = pretty(value, unit)
+      if (value != null) td.title = value.toPrecision(12) + ' ' + unit
+    }
+  }
+  box.append(table)
+  if (s.paired) {
+    const resistance = el('dl', '')
+    for (const [title, v] of [['噪声电阻 Rₙ', s.ratio], ['线性去趋势后', s.detrendedRatio]]) {
+      resistance.append(el('dt', title), el('dd', pretty(v, 'Ω')))
+      raw.push([title + ' / Ω', v ?? ''])
+    }
+    box.append(resistance)
+  }
+  const note = el('details', '')
+  note.append(el('summary', '计算方法'), el('p', '按选中片段中的实收点计算样本标准差，不插值。去趋势后指扣除各通道随时间的直线拟合，再计算样本标准差。' +
+    (s.paired ? 'Rₙ = σU / σI，未按面积归一化。电流无波动时留空。' : '') +
+    '少于 3 点时不去趋势。原始曲线保持不变。'))
+  const copy = btn('复制统计', async () => {
+    await navigator.clipboard.writeText(raw.map((r) => r.join('\t')).join('\r\n'))
+    status('已复制噪声统计，电流用 A，电压用 V。')
+  })
+  const end = el('footer', '')
+  end.append(note, copy)
+  box.append(end)
+}
 function showResistorStats(s) {
   if (!s || !internalSelection()) return
   const plan = s.rate ? s.width + ' mV · ' + s.rate + ' mV/s' : s.start + ' mV · ' + +(s.step * 1000).toFixed(3) + ' ms'
@@ -96,6 +156,7 @@ function showResistorStats(s) {
   }
 }
 function display([img, notes, names, last, labels, geometry]) {
+  text('resultTitle', geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
   showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
   plotNav.shown(geometry, labels)
@@ -146,6 +207,7 @@ function display([img, notes, names, last, labels, geometry]) {
   })
   image(img)
   text('notes', '')
+  if (geometry.noise) renderNoise(geometry.noise)
   if (geometry.special) return graphs.render(geometry.special, geometry.metrics, notes)
   if (geometry.hand) return hand.render(geometry.hand, colors)
   if (geometry.cvmodel) return cvSim.render(geometry.cvmodel)

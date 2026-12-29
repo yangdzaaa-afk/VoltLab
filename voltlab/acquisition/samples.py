@@ -6,6 +6,7 @@ from voltlab.acquisition.decoders.charge_adc import Charge, SweepStep
 from voltlab.acquisition.decoders.fft_adc import SPECTRAL_FIELDS, Window
 from voltlab.acquisition.decoders.potential_adc import Potential
 from voltlab.acquisition.decoders.pulse_adc import Pulse
+from voltlab.data.noise import pair as pair_noise
 
 
 def fft_traces(a, spec, info, source, title, name_type):
@@ -270,4 +271,4 @@ class Samples:
             emit(label, spec.kinds[j - 1] if self.potential else k, a[j])
         if spec.method == "BE":
             emit("电量", "C", source["接收累积电量 / C"])
-        return out
+        return pair_noise(out)

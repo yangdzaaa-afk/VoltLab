@@ -426,3 +426,61 @@ header #ports.isReading em {
   background: #daefea;
   margin-right: 7px;
 }
+
+.noiseResults {
+  font-size: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 11px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.noiseResults > div, .noiseResults footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.noiseResults b {
+  font-size: 14px;
+}
+.noiseResults small, .noiseResults details, .noiseResults th {
+  color: var(--dim);
+  font-weight: 400;
+}
+#notes .noiseResults table {
+  width: 100%;
+  margin: 7px 0;
+  border-collapse: collapse;
+}
+#notes .noiseResults :is(th, td) {
+  white-space: nowrap;
+  padding: 3px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+#notes .noiseResults td {
+  color: inherit;
+  font-weight: 500;
+}
+.noiseResults dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding: 5px 8px;
+  margin-block: 8px;
+  background: var(--tint);
+  color: var(--key);
+  border-radius: 4px;
+}
+.noiseResults dd {
+  font-weight: 600;
+  text-align: right;
+  margin: 0;
+}
+.noiseResults button {
+  flex: none;
+  font-size: 12px;
+  padding: 2px 7px;
+}
+.noiseResults summary {
+  cursor: pointer;
+}
