@@ -337,7 +337,12 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block):
         add(title, kind, y, extras=extra)
     for j, k, values in others:
         title = {"U": "电压", "V": "电位", "C": "电量", "Q": "频移"}[k] if multi else ""
-        add(title, k, values)
+        extra = (
+            {"原表电流 / A": currents[0][1]}
+            if k == "C" and method == "BE" and len(currents) == 1
+            else None
+        )
+        add(title, k, values, extras=extra)
     if not out:
         raise ValueError("未找到可识别的信号列和单位")
     return out

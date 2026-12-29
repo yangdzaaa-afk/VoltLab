@@ -33,6 +33,49 @@ def charge_series(name, d):
     return np.cumsum(y) * dt[0], "由原始电流估算"
 
 
+def current_ratios(current):
+    """BE at one reading per storage interval, as in 21.02 at 0x75AD10.
+
+    Divide the original unprocessed values before converting to display
+    units. The initial value is the first complete storage interval.
+    """
+    data = np.asarray(current, dtype=np.float32)
+    if data.ndim != 1 or not len(data) or not np.isfinite(data).all():
+        return None
+    if data[0] == 0:
+        return None
+    with np.errstate(over="ignore"):
+        ratios = np.abs((data.astype(np.float64) / float(data[0]) * 100).astype(np.float32))
+    return ratios if np.isfinite(ratios).all() else None
+
+
+def ratio_limit(x, current, threshold):
+    """Review an imported main BE block. This never sends an instrument stop."""
+    if not np.isfinite(threshold) or not 0 <= threshold <= 100:
+        raise ValueError("终止电流比应在 0 至 100% 之间")
+    relation = f"|I/I₁| < {threshold:g}%"
+    common = dict(test=relation, source="原始电流", unit="%")
+    if threshold == 0:
+        return dict(**common, text="终止电流比为 0%，不按电流比结束")
+    if len(x) != len(current):
+        raise ValueError("时间和电流点数不一致")
+    ratios = current_ratios(current)
+    if ratios is None:
+        reason = "初始电流为零" if len(current) and current[0] == 0 else "电流数据无效"
+        return dict(**common, text=reason + "，无法计算电流比")
+    hits = np.flatnonzero(ratios < np.float32(threshold))
+    if not len(hits):
+        return dict(**common, text=f"{relation} · 当前记录未达限，末点 {ratios[-1]:.5g}%")
+    i = int(hits[0])
+    return dict(
+        **common,
+        point=i + 1,
+        time=float(x[i]),
+        value=float(ratios[i]),
+        text=f"{relation} · 首次低于设定值 {x[i]:.8g} s（第 {i + 1} 点） · 电流比 {ratios[i]:.5g}%",
+    )
+
+
 def check_limit(name, d, plan):
     if not plan:
         return None
@@ -43,6 +86,13 @@ def check_limit(name, d, plan):
     elif limit and limit["mode"] == "charge" and "charge" in plan.get("fields", {}):
         return None
     if not limit:
+        if plan.get("tech") == "be" and getattr(name, "technique", None) == "BE":
+            ratio = plan.get("fields", {}).get("ratio")
+            if ratio is not None and str(ratio).strip():
+                k, x, y, _ = d
+                current = y if k == "t" else (getattr(name, "source", None) or {}).get("原表电流 / A")
+                if current is not None and len(current) >= len(x):
+                    return ratio_limit(x, current[: len(x)], float(ratio))
         return None
     mode, threshold = limit["mode"], float(limit["value"])
     if mode not in ("charge", "above", "below"):

@@ -50,6 +50,8 @@ class Decoder:
     def __call__(self, raw, index):
         if isinstance(self.spec, Pulse):
             pkt = self.spec.sample(raw, index + 1, self.charge)
+            if pkt.charge is not None:
+                self.charge = pkt.charge
             components = pkt.volts + pkt.auxiliary
             if self.spec.method in alternating.WAVE_COUNTS:
                 # Do not let cancellation in the two differences conceal
@@ -246,6 +248,8 @@ def preflight(raw, coeff, mv):
 
 
 def execute(link, plan, coeff, ready, received, cancel):
+    if not isinstance(plan, Internal) or plan.method == "BE" or plan.request[:2] == b"\x1b\x00":
+        raise ValueError("此计划未核对内置电阻选择，不能用于设备检查")
     spec = plan.channel(coeff)
     series = link.trace["series"] = dict(
         spec=asdict(spec),

@@ -162,6 +162,10 @@ def binary_bundle(filename, raw):
         name = TraceName(filename + (" · " + label if label else ""))
         name.technique = key
         name.metadata = dict(rec.metadata)
+        if key == "BE":
+            # Two separately selectable curves share the same measured block.
+            # Keep the paired column, even if only one trace is saved to VLT.
+            name.source = {"原表电量 / C": data[:, 0]} if d[0] == "t" else {"原表电流 / A": data[:, 1]}
         if label:
             name.metadata["通道"] = label
         if key in ("CV", "LSV", "TAFEL") and p[4] > 0:

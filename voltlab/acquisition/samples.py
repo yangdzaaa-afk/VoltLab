@@ -258,6 +258,8 @@ class Samples:
             name.technique = spec.method
             name.scan = scan
             name.source = source
+            if spec.method == "BE" and kind == "C":
+                name.source = {**source, "原表电流 / A": a[1]}
             name.metadata = dict(info)
             if label:
                 name.metadata["通道"] = label
