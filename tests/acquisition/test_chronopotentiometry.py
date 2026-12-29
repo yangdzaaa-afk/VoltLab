@@ -120,3 +120,36 @@ def test_hold_status_without_a_hold_stops():
 def test_bounds(args):
     with pytest.raises(ValueError):
         cp.cp(*args)
+
+
+@pytest.mark.parametrize("us", [100, 334, 510, 10000, 50000])
+def test_every_split_keeps_order_and_embedded_terminators(us):
+    p = cp.cp(1, -0.2, 0.25, 0.25, 2, us, low_hold=0.12, high_hold=0.1)
+    voltage = p.channel(CAL)
+    current = p.channel(CAL, True)
+    # 0x63 inside an ADC word or the extra fast-mode byte is payload.
+    body = ((32768 * voltage.divider & ~255) | 0x63).to_bytes(max(2, voltage.mode), "little")
+    if voltage.mode == 1:
+        body = b"\x63" + body
+    data = b"".join(bytes([tag]) + body for tag in (0, 1, 2, 3, 0, 2, 1)) + b"\x63"
+    whole = p.decode(data, CAL)
+    for stop in range(len(data) + 1):
+        reader = cp.TaggedReader(voltage, current)
+        points = reader.feed(data[:stop])
+        points.extend(reader.feed(data[stop:]))
+        reader.finish()
+        assert tuple(points) == whole.points
+        assert reader.complete and reader.counts == [4, 3] and reader.offset == len(data)
+        assert not reader.pending
+
+
+def test_bad_status_keeps_only_the_preceding_complete_prefix():
+    p = plan(low_hold=0.1)
+    for suffix in (b"\x00\x41", b"\xff", b"\x63\x00", b"\x02\xff\xff\xff\xff", b""):
+        reader = cp.TaggedReader(p.channel(CAL), p.channel(CAL, True))
+        got = reader.feed(sample(0) + sample(2) + suffix)
+        assert len(got) == 2
+        with pytest.raises(ValueError):
+            reader.finish()
+        if reader.error:
+            assert not reader.feed(sample(0))

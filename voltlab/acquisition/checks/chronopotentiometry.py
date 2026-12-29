@@ -71,46 +71,93 @@ def stored(points, channel, capacity):
     return Stored(tuple(data), k, pending)
 
 
-def split_tagged(raw, voltage, current=None, *, capacity=4000):
-    if not isinstance(raw, bytes) or type(capacity) is not int or capacity < 4 or capacity % 4:
-        raise ValueError("需要字节串与可分成四份的存储容量")
-    out = []
-    counts = [0, 0]
-    size = voltage.size
-    complete = False
-    for start in range(0, len(raw), size):
-        tag = raw[start]
-        if tag == 0x63:
-            if start + 1 != len(raw):
-                raise ValueError("终止字节后还有数据")
-            complete = True
-            break
-        if tag > 3 or (tag >= 2 and current is None):
-            raise ValueError("状态字节与当前计划不符")
-        spec = voltage if tag < 2 else current
-        data = raw[start : start + size]
-        if len(data) != size:
-            raise ValueError("读数不完整")
+class TaggedReader:
+    """Incremental CP/PSA records. Only the byte at a packet boundary can be an end marker."""
+
+    def __init__(self, voltage, current=None):
+        self.voltage = voltage
+        self.current = current
+        if current and (current.size != voltage.size or current.interval != voltage.interval):
+            raise ValueError("两路状态读数需要一致的字宽和采样间隔")
+        self.counts = [0, 0]
+        self.pending = bytearray()
+        self.offset = 0
+        self.complete = False
+        self.error = ""
+
+    def _point(self, data):
+        tag = data[0]
         idx = int(tag >= 2)
-        counts[idx] += 1
+        spec = self.current if idx else self.voltage
         raw_value = int.from_bytes(data[-max(2, spec.mode) :], "little")
         if raw_value > 65535 * spec.divider:
             raise ValueError("读数超过累积上限")
-        value = spec.sample(data, counts[idx], 0.0).values[0]
-        i = len(out) + 1
-        out.append(
-            TaggedPoint(
-                i,
-                single(i * spec.interval),
-                tag,
-                single(counts[idx] * spec.interval),
-                value,
-                raw_value,
-                data[1:2] if spec.mode == 1 else b"",
-            )
+        number = self.counts[idx] + 1
+        value = spec.sample(data, number, 0.0).values[0]
+        self.counts[idx] = number
+        i = sum(self.counts)
+        return TaggedPoint(
+            i,
+            single(i * spec.interval),
+            tag,
+            single(number * spec.interval),
+            value,
+            raw_value,
+            data[1:2] if spec.mode == 1 else b"",
         )
+
+    def feed(self, block):
+        """Return the complete prefix even if the last packet in this block is bad."""
+        if self.error or not block:
+            return []
+        data = bytes(self.pending) + bytes(block)
+        self.pending.clear()
+        size = self.voltage.size
+        out = []
+        for start in range(0, len(data), size):
+            tag = data[start]
+            if self.complete:
+                self.error = "终止字节后还有数据"
+                break
+            if tag == 0x63:
+                self.offset += 1
+                if start + 1 != len(data):
+                    self.error = "终止字节后还有数据"
+                else:
+                    self.complete = True
+                break
+            if tag > 3 or (tag >= 2 and self.current is None):
+                self.error = "状态字节与当前计划不符"
+                break
+            part = data[start : start + size]
+            if len(part) < size:
+                self.pending.extend(part)
+                break
+            try:
+                out.append(self._point(part))
+            except ValueError as exc:
+                self.error = str(exc)
+                break
+            self.offset += size
+        return out
+
+    def finish(self, *, require_end=True):
+        if self.error:
+            raise ValueError(self.error)
+        if self.pending:
+            raise ValueError("读数不完整")
+        if require_end and not self.complete:
+            raise ValueError("未收到状态位结束字节")
+
+
+def split_tagged(raw, voltage, current=None, *, capacity=4000):
+    if not isinstance(raw, bytes) or type(capacity) is not int or capacity < 4 or capacity % 4:
+        raise ValueError("需要字节串与可分成四份的存储容量")
+    reader = TaggedReader(voltage, current)
+    out = reader.feed(raw)
+    reader.finish(require_end=False)
     cap = capacity // 2 if current else capacity
-    return Record(tuple(out), stored(out, "E", cap), stored(out, "I", cap), complete)
+    return Record(tuple(out), stored(out, "E", cap), stored(out, "I", cap), reader.complete)
 
 
 def _schedule(times, segments, first, sample_us):

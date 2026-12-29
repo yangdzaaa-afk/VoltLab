@@ -23,6 +23,51 @@ class DepositionPoint:
     native_charge: float
 
 
+class DepositionMonitor:
+    """Consume actual elapsed milliseconds, independently of the stripping sample clock."""
+
+    def __init__(self, plan, coeff):
+        if coeff.get("channel") != 1 or coeff.get("span") != 10:
+            raise ValueError("沉积阶段需要第一通道 10 V 满标度标定")
+        _check(coeff.get("zero"), "零点", -10.0, 10.0)
+        _check(coeff.get("gain"), "增益", 1.0e-6, 1.0e6)
+        self.plan = plan
+        self.zero = single(coeff["zero"])
+        self.gain = single(coeff["gain"])
+        self.sensitivity = range_base(plan.monitor_range)
+        self.total = 0.0
+        self.count = 0
+        self.prior = 0
+        self.previous_current = None
+        self.integral = 0.0
+
+    def append(self, elapsed, data):
+        if (
+            not self.plan.depositing
+            or type(elapsed) is not int
+            or not self.prior < elapsed <= int(self.plan.duration * 1000)
+        ):
+            raise ValueError("沉积读数时刻和沉积阶段不符")
+        if not isinstance(data, bytes) or len(data) != 4 or int.from_bytes(data, "little") > 9999 * 65535:
+            raise ValueError("沉积电流数据不完整或超过累积上限")
+        # The monitor rounds the uncorrected voltage before subtracting zero.
+        v = offset_voltage(word(data), 9999, 10.0, 0.0)
+        dv = single(single(v - self.zero) / self.gain)
+        current = single(dv * self.sensitivity)
+        if self.plan.positive == "cathodic":
+            current = -current
+        self.total = single(self.total + current)
+        self.count += 1
+        # Preserve the 21.02 running mean times the previous timestamp (0x70AE48).
+        native = single(self.total / self.count * self.prior / 1000)
+        # Also integrate between observed times, without guessing I(0).
+        if self.previous_current is not None:
+            self.integral += (self.previous_current + current) * 0.5 * (elapsed - self.prior) / 1000
+        self.previous_current = current
+        self.prior = elapsed
+        return DepositionPoint(elapsed, current, int.from_bytes(data, "little"), native)
+
+
 def _monitor_range(amps):
     # The last match in 0x70AB29..0x70AD2D wins (notably at exactly 1 mA).
     for i in range(9):
@@ -64,39 +109,8 @@ class Stripping:
 
     def monitor(self, readings, coeff):
         """Pairs of elapsed milliseconds at read start and the slot 7 body."""
-        if coeff.get("channel") != 1 or coeff.get("span") != 10:
-            raise ValueError("沉积阶段需要第一通道 10 V 满标度标定")
-        _check(coeff.get("zero"), "零点", -10.0, 10.0)
-        _check(coeff.get("gain"), "增益", 1.0e-6, 1.0e6)
-        out = []
-        total = 0.0
-        prior = 0
-        for elapsed, data in readings:
-            if (
-                not self.depositing
-                or type(elapsed) is not int
-                or not prior < elapsed <= int(self.duration * 1000)
-            ):
-                raise ValueError("沉积读数时刻和沉积阶段不符")
-            if (
-                not isinstance(data, bytes)
-                or len(data) != 4
-                or int.from_bytes(data, "little") > 9999 * 65535
-            ):
-                raise ValueError("沉积电流数据不完整或超过累积上限")
-            # The native monitor stores the uncorrected voltage to a float
-            # before subtracting zero, unlike the subsequent PSA series.
-            v = offset_voltage(word(data), 9999, 10.0, 0.0)
-            dv = single(single(v - single(coeff["zero"])) / single(coeff["gain"]))
-            i = single(dv * range_base(self.monitor_range))
-            if self.positive == "cathodic":
-                i = -i
-            total = single(total + i)
-            # 0x70AE48 uses the previous timestamp, including zero at entry.
-            charge = single(total / (len(out) + 1) * prior / 1000)
-            out.append(DepositionPoint(elapsed, i, int.from_bytes(data, "little"), charge))
-            prior = elapsed
-        return tuple(out)
+        state = DepositionMonitor(self, coeff)
+        return tuple(state.append(elapsed, data) for elapsed, data in readings)
 
     def setup(self, coeff, monitor_count):
         if type(monitor_count) is not int or not 0 <= monitor_count <= min(

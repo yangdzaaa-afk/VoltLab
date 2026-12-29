@@ -116,3 +116,24 @@ def test_threshold_and_wide_dac():
 def test_reject_invalid_settings(args):
     with pytest.raises(ValueError):
         ps.psa(*args)
+
+
+def test_monitor_prefixes_and_two_distinct_charge_definitions():
+    p = plan(d=1)
+    stream = ps.DepositionMonitor(p, M)
+    rows = [(e, pack("<I", n * 9999)) for e, n in ((40, 33000), (100, 33500), (215, 33400), (630, 32800))]
+    expected = p.monitor(rows, M)
+    integral = 0.0
+    for j, (elapsed, data) in enumerate(rows):
+        obs = stream.append(elapsed, data)
+        assert obs == expected[j]
+        if j:
+            old = expected[j - 1]
+            integral += (old.current + obs.current) / 2 * (elapsed - old.elapsed_ms) / 1000
+        assert stream.integral == pytest.approx(integral, abs=1e-16)
+    assert abs(integral - expected[-1].native_charge) > 1e-9
+    for elapsed, data in [(630, bytes(4)), (640, bytes(3)), (1001, bytes(4))]:
+        with pytest.raises(ValueError):
+            stream.append(elapsed, data)
+        assert stream.count == 4 and stream.prior == 630
+        assert stream.integral == pytest.approx(integral, abs=1e-16)
