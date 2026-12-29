@@ -9,10 +9,10 @@ offering an aligned copy for analysis. No serial I/O or numerical dependencies.
 from math import atan2, cos, hypot, sin, tau
 from statistics import median
 
+from ..trailer import MARKER
 from .ft_resistor import TOTAL, Program
 
 MID = TOTAL // 2
-MARKER = b"\x55" + b"\xe0" * 10
 
 
 def _offset(words, n):

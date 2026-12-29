@@ -421,7 +421,7 @@ const signalInput = (() => {
     const receipt = info?.capture
     const stopped = device && Number.isInteger(receipt?.stopAt) && Number.isInteger(receipt?.afterStop)
     const detail = stopped && info.points
-      ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点'
+      ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点' + (receipt.remainder ? '。' + receipt.remainder : '')
       : ''
     text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
     if ((data || single) && !info.error) appendRecordCopy(info.record)

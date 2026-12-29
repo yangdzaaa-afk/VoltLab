@@ -1,0 +1,82 @@
+"""Receive boundary evidence. Never classify ESC drain bytes as data points."""
+
+from dataclasses import dataclass
+
+MAX_BYTES = 4096
+MARKER = b"\x55" + b"\xe0" * 10
+
+
+@dataclass(frozen=True)
+class Trailer:
+    interrupted: bytes
+    tail: bytes
+    excess: int
+    marker: int
+
+    @property
+    def missing(self):
+        return self.excess + self.marker - len(self.tail)
+
+    @property
+    def summary(self):
+        out = []
+        if self.interrupted:
+            out.append(f"未交付的采样片段 {len(self.interrupted)} 字节")
+        if self.excess:
+            out.append(f"收尾余量 {self.excess} 字节")
+        if self.missing:
+            out.append(f"旧记录仅保留收尾前 {len(self.tail)} 字节")
+        return "，".join(out) + "。未计入曲线。" if out else ""
+
+
+def _bytes(raw, count):
+    if type(raw) is not str or len(raw) != 2 * count:
+        raise ValueError("收尾记录原码长度异常")
+    try:
+        data = bytes.fromhex(raw)
+    except ValueError:
+        raise ValueError("收尾记录原码异常") from None
+    if data.hex() != raw:
+        raise ValueError("收尾记录原码异常")
+    return data
+
+
+def inspect(stop):
+    """Check byte counts before reporting. Old records have a 64 byte prefix."""
+    if not isinstance(stop, dict):
+        raise ValueError("缺少串口收尾记录")
+    n = stop.get("trailing_bytes")
+    excess = stop.get("excess_bytes")
+    marker = stop.get("marker_bytes", 0)
+    partial = stop.get("partial_bytes", 0)
+    version = stop.get("format", 0)
+    if (
+        any(type(v) is not int for v in (n, excess, marker, partial, version))
+        or not 0 <= n <= MAX_BYTES
+        or version not in (0, 1)
+        or not 0 <= partial <= 24
+        or marker not in (0, len(MARKER))
+        or excess < 0
+        or excess + marker != n
+    ):
+        raise ValueError("收尾记录字节数与结束标记不符")
+    data = _bytes(stop.get("tail_hex", ""), n if version else min(n, 64))
+    fragment = _bytes(stop.get("partial_hex", ""), partial)
+    if marker and (stop.get("sent") != 2 or data[excess:] != MARKER[: max(0, len(data) - excess)]):
+        raise ValueError("收尾记录的结束标记不符")
+    if version and stop.get("sent") == 2 and not marker and data.endswith(MARKER):
+        raise ValueError("收尾记录未区分结束标记")
+    return Trailer(fragment, data, excess, marker)
+
+
+def remaining(meta):
+    """Only show a receipt for an actual stop, never for a turn or preview prefix."""
+    if meta.get("格式") != "VoltLab USB" or type(meta.get("请求停止时已收点数")) is not int:
+        return ""
+    stop = meta.get("停止通信")
+    if not stop:
+        return ""
+    try:
+        return inspect(stop).summary
+    except ValueError:
+        return "收尾原码不完整，请查看停止通信记录。"

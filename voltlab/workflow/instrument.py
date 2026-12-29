@@ -518,7 +518,11 @@ class InstrumentStream(Stream):
     def view(self):
         selected, info, items, opts = super().view()
         if info["state"] in ("stopped", "complete") and self._stop_at is not None:
+            from voltlab.acquisition.trailer import remaining
+
             info["capture"].update(stopAt=self._stop_at, afterStop=info["points"] - self._stop_at)
+            if summary := remaining(self.info):
+                info["capture"]["remainder"] = summary
         if self.diagnostic:
             info["capture"]["diagnostic"] = dict(self.diagnostic)
         return selected, info, items, opts

@@ -61,7 +61,12 @@ def quality_notes(name):
             and min(at, extra) >= 0
             and at + extra == info.get("有效点数")
         ):
-            yield f"{name} · 请求停止时已收 {at} 点，收尾补收 {extra} 点，共 {at + extra} 点。"
+            from voltlab.acquisition.trailer import remaining
+
+            yield (
+                f"{name} · 请求停止时已收 {at} 点，收尾补收 {extra} 点，共 {at + extra} 点。"
+                + remaining(info)
+            )
         initial = info.get("启动检查")
         if (
             isinstance(initial, dict)

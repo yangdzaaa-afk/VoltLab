@@ -7,7 +7,15 @@ from openpyxl import Workbook
 
 from voltlab.analysis.processing import NAMES, integer
 from voltlab.data.tables import columns, literal
-from voltlab.reporting.sheets import corrosion, fourier, impedance, quantitation, simulation, stages
+from voltlab.reporting.sheets import (
+    corrosion,
+    fourier,
+    impedance,
+    quantitation,
+    simulation,
+    stages,
+    termination,
+)
 
 
 def _noise(wb, s):
@@ -136,6 +144,7 @@ def book(result, items, o):
                 if isinstance(value, (list, tuple, dict)):
                     value = json.dumps(value, ensure_ascii=False, allow_nan=False)
                 meta.append([literal(str(n)), literal(title), literal(value)])
+    termination.receipt(wb, items)
     if o.get("recipe"):
         steps = wb.create_sheet("处理步骤")
         steps.column_dimensions["B"].width = 24

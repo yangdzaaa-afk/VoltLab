@@ -12,6 +12,7 @@ from .chi660 import isolated
 from .decoders.adc import Channel, single
 from .ocpt import timing
 from .requests import WORDS
+from .trailer import MARKER, MAX_BYTES
 
 # Verified standard filter settings by sampling interval, high-speed link.
 FILTER = {0.02: 5, 0.05: 5, 0.1: 6, 0.125: 6, 0.2: 6, 0.25: 6, 0.5: 6, 1.0: 7, 2.0: 7}
@@ -132,7 +133,10 @@ def finish():
 
 def _stop(link, *, abort=True):
     port = link.port
-    stop = link.trace["stop"] = {"sent": 0}
+    stop = link.trace["stop"] = {"sent": 0, "format": 1}
+    series = link.trace.get("series", {})
+    if series.get("partial_bytes"):
+        stop.update(partial_bytes=series["partial_bytes"], partial_hex=series["partial_hex"])
     for _ in range(2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
@@ -146,10 +150,10 @@ def _stop(link, *, abort=True):
     t0 = last = perf_counter()
     while True:
         now = perf_counter()
-        if now - t0 > 3.5 or len(capture) > 4096:
+        if now - t0 > 3.5 or len(capture) > MAX_BYTES:
             raise IOError("中止后仍有数据，请现场检查")
         n = port.in_waiting
-        if n > 4096:
+        if n > MAX_BYTES - len(capture):
             raise IOError("停止后收到过多数据，请现场检查")
         if not n:
             if now - last >= 0.4:
@@ -162,11 +166,11 @@ def _stop(link, *, abort=True):
         capture += data
         last = perf_counter()
         stop["trailing_bytes"] = len(capture)
-        stop["tail_hex"] = capture[:64].hex()
+        stop["tail_hex"] = capture.hex()
         if not data:
             raise IOError("读取停止后的尾部数据失败，请现场检查")
     stop["quiet_ms"] = round((now - t0) * 1000, 1)
-    marker = b"\x55" + b"\xe0" * 10
+    marker = MARKER
     if abort and capture.endswith(marker):
         link.stop_reply = marker
         del capture[-len(marker) :]
@@ -204,11 +208,11 @@ def _collect(link, spec, received, cancel):
         limit = perf_counter() + (2 if not index else 1) * frame.interval + 0.55
         while len(partial) < frame.size:
             if cancel():
-                series["partial_bytes"] = len(partial)
+                series.update(partial_bytes=len(partial), partial_hex=partial.hex())
                 return False
             partial.extend(port.read(frame.size - len(partial)))
             if perf_counter() > limit:
-                series["partial_bytes"] = len(partial)
+                series.update(partial_bytes=len(partial), partial_hex=partial.hex())
                 raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{frame.size} 字节")
         raw = bytes(partial)
         elapsed = perf_counter() - start

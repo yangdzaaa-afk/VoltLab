@@ -9,7 +9,7 @@ from time import monotonic
 
 from voltlab import __version__
 
-from . import dummy
+from . import dummy, trailer
 from .decoders.adc import Channel, single
 from .decoders.charge_adc import Charge
 from .decoders.pulse_adc import Pulse
@@ -116,6 +116,11 @@ def _finish(message, trace, count, points, stopped):
         raise IOError(str(message["error"])[:300])
     if type(message.get("count")) is not int or message["count"] != count or not trace["closed"]:
         raise IOError("实验电脑收点计数或关闭状态不符")
+    stop = trace.get("stop")
+    if isinstance(stop, dict) and "format" in stop:
+        if stop["format"] != 1:
+            raise ValueError("实验电脑停止通信格式不符")
+        trailer.inspect(stop)
     if state == "cancelled" and stopped and message.get("reason") == "operator":
         if exited == "sent" or (count == 0 and exited is None):
             return
@@ -152,9 +157,11 @@ def receive(process, port, *, interval, points, trace, ready, received, cancel, 
     ft_codes = [] if ft else None
     packets = points // dummy.ft_resistor.BATCH if ft else points
     inbox = Queue(maxsize=packets + 6)
-    line_limit = (
-        2 * dummy.spectral.SAMPLE_SIZE + 1024 if isinstance(timing, dummy.IMPEDANCE_CHECKS) else 8192
-    )
+    # The last event can include the entire 4096-byte serial drain in hex,
+    # along with launch checks, error detail and the two exit echoes.
+    line_limit = 2 * trailer.MAX_BYTES + 8192
+    if isinstance(timing, dummy.IMPEDANCE_CHECKS):
+        line_limit = max(line_limit, 2 * dummy.spectral.SAMPLE_SIZE + 1024)
     reader = Thread(
         target=_pump, args=(process.stdout, inbox, packets + int(load_check), line_limit), daemon=True
     )
