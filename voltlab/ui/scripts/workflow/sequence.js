@@ -1,5 +1,21 @@
 'use strict'
 
+function openDesign(r, index = -1) {
+  if (pendingScale) return
+  rememberPlan()
+  legacyFields = r.legacyFields || null
+  macroOrigin = r.macro || null
+  edit = index
+  planDetails = 'full'
+  method(r.tech, r.fields)
+  applySettings(r)
+  associate(null)
+  setBasis(r.basis)
+  $('name').value = r.name
+  text('enqueue', edit < 0 ? '加入实验序列' : '保存修改')
+  switchView('wave')
+}
+
 function table(rows, info) {
   queue = rows
   projectMenu.check()
@@ -18,22 +34,7 @@ function table(rows, info) {
       tr.insertCell().textContent = t
     const ops = tr.insertCell()
     ops.append(
-      btn('编辑', () => {
-        if (pendingScale) return
-        rememberPlan()
-        legacyFields = r.legacyFields || null
-        macroOrigin = r.macro || null
-        edit = i
-        planDetails = 'full'
-        method(r.tech, r.fields)
-        applySettings(r)
-        associate(null)
-        reflayout()
-        setBasis(r.basis)
-        $('name').value = r.name
-        text('enqueue', '保存修改')
-        switchView('wave')
-      }),
+      btn('编辑', () => openDesign(r, i)),
       btn('移除', () => replace(rows.filter((_, j) => j !== i))),
     )
     if (i)

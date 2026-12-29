@@ -1,31 +1,18 @@
 """Potential step statistics, restricted to samples actually present in the trace."""
 
-from dataclasses import dataclass
-
 import numpy as np
 
 from voltlab.data.bench import internal
+from voltlab.data.potential_program import Span, parse
 from voltlab.data.reference import reference
 from voltlab.experiments.thresholds import charge_series
 
 
-@dataclass(frozen=True)
-class Span:
-    cycle: int
-    step: int
-    points: int
-    dt: float
-    mv: float
-    to_mv: float | None = None
-
-    @property
-    def sweep(self):
-        return self.to_mv is not None
-
-
 def _program(method, meta, bench):
     """Keep adjacent, equal-voltage steps separate and respect skipped SSF slots."""
-    if method == "SSF" and bench:
+    if not bench and "分段时序" in meta:
+        yield from parse(method, meta["分段时序"]).spans()
+    elif method == "SSF" and bench:
         request = meta.get("检查设置") or {}
         pairs = request.get("pairs")
         if not pairs or len(pairs) > 6:
@@ -88,7 +75,7 @@ def _matches(method, spans, x, source):
         if not np.allclose(x[idx], elapsed + span.dt * order, rtol=2e-6, atol=1e-10):
             return False
         if method == "SSF":
-            level = span.mv + (span.to_mv - span.mv) * order / span.points if span.sweep else span.mv
+            level = span.levels(order)
             controls = {
                 "程序段号": span.step,
                 "段内点号": order,
@@ -106,7 +93,7 @@ def _matches(method, spans, x, source):
             series = source[k]
             if len(series) < stop or not np.allclose(series[idx], expected, rtol=1e-7, atol=1e-10):
                 return False
-        elapsed += span.dt * span.points
+        elapsed += span.seconds
         begin = stop
     return True
 
@@ -213,8 +200,9 @@ def statistics(items, options):
                 planned=span.points,
                 complete=complete,
                 level=float(span.mv if bench else span.mv / 1000 + (shift or 0.0)),
-                to=span.to_mv,
+                to=span.to_mv if bench or not span.sweep else span.to_mv / 1000 + (shift or 0.0),
                 rawV=float(span.mv / 1000),
+                rawToV=span.to_mv / 1000 if span.sweep else None,
                 mean=mean,
                 charge=charge,
                 tail=tail,

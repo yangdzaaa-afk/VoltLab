@@ -16,10 +16,20 @@ __all__ = ("Capture", "bundle", "demo", "header", "impedance_demo", "pack", "pul
 class Capture:
     """One descriptor, one coordinate generator and one receiver across all input blocks."""
 
-    def __init__(self, stream, title):
+    def __init__(self, stream, title, *, design=None):
         self.title = title
+        self.design = design
         self.spec, self.axis, self.origin = framing.descriptor(stream)
-        axis = framing.coordinates(self.spec, self.axis)
+        if design is not None and self.origin != "synthetic":
+            raise ValueError("试读方案仅用于合成输入")
+        self.program = None
+        if type(self.axis) is dict and "stages" in self.axis:
+            from .potential_stream import resolve
+
+            self.program = resolve(self.spec, self.axis, self.origin)
+            axis = self.program.times()
+        else:
+            axis = framing.coordinates(self.spec, self.axis)
         # Validate lazy sweep settings now, before creating a recording.
         self.coordinates = chain((next(axis),), axis)
         self.receiver = (

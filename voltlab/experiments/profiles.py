@@ -7,6 +7,7 @@ import numpy as np
 from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
 from voltlab.data.fourier import orders
+from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
 from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 
@@ -26,10 +27,6 @@ def steps(text, columns, limit):
     return rows
 
 
-def intervals(duration, spacing):
-    return math.floor(round(duration / spacing, 8))
-
-
 class Profile:
     # Segments after the displayed preview are counted analytically.
     def __init__(self, row, shift, summary):
@@ -43,6 +40,7 @@ class Profile:
         self.unit = "Time (s)"
         self.axis = "Potential (V vs. RHE)"
         self.potentials = {}
+        self.stage_rows = []
         self.warnings = []
         self.notes = []
         self.windows = []
@@ -393,6 +391,7 @@ class Profile:
             raise ValueError("采样间隔不能长于阶跃")
         if points < 1000:
             self.warnings.append("每步不足 1000 点，原机可能调整采样间隔")
+        self.stage_rows = [[i + 1, duration, dt, pair[i % 2] - self.shift, None] for i in range(n)]
         t = self.init(a)
         for i in range(self.count(n)):
             t = self.level(t, duration, pair[i % 2])
@@ -528,6 +527,8 @@ class Profile:
                 raise ValueError(f"第 {i} 步短于采样间隔")
             v = u if current else self.voltage(u)
             seq.append((v, duration))
+            if not current:
+                self.stage_rows.append([i, duration, dt, v - self.shift, None])
             self.phase(f"阶跃 {i}", duration, f"{v:.5g} " + ("mA" if current else "V"), n)
         if not seq:
             raise ValueError("至少需要一个有效阶跃")
@@ -559,6 +560,9 @@ class Profile:
                 t += seconds
                 self.add(t, b)
                 points += intervals(abs(a - b), de)
+                self.stage_rows.append(
+                    [2 * i - 1, seconds, de * 1000 / rate, a - self.shift, b - self.shift]
+                )
                 phases += 1
             elif a != b:
                 self.warnings.append(f"第 {i} 组扫描不足 10 mV，按手册跳过")
@@ -566,6 +570,7 @@ class Profile:
                 self.phase(f"阶跃 {2 * i}", duration, f"{u:g} V")
                 t = self.level(t, duration, u)
                 points += intervals(duration, dt)
+                self.stage_rows.append([2 * i, duration, dt, u - self.shift, None])
                 phases += 1
             elif duration:
                 self.warnings.append(f"第 {i} 组阶跃不足 1 ms 或少于 3 点，按手册跳过")

@@ -316,14 +316,14 @@ function display([img, notes, names, last, labels, geometry]) {
   if (geometry.report) return quant.render(geometry.report)
   if (geometry.circuits?.length) return circuits.render(geometry)
   if ($('mode').value === 'autopeak') return autoResults(geometry.metrics, names, colors)
-  for (const msg of geometry.harmonics ? [] : notes) {
+  for (const [series, msg] of (geometry.harmonics ? [] : notes).entries()) {
     const [title, ...detail] = msg.split(/ +·  +|\n/)
     const article = el('article', '')
     const part = internalSelection() && benchParts(title.trim().replace(/^\d+\s+/, ''))
     const headline = el('b', part ? part.title + '　' + part.time : title.trim())
     headline.title = title.trim()
     article.append(headline)
-    const color = colorAt($('notes').childElementCount)
+    const color = colorAt(series)
     if (color) article.style.setProperty('--series', color)
     for (const val of detail.flatMap((v) => v.split(' · '))) {
       const pair = val

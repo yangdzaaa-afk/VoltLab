@@ -288,3 +288,56 @@ def test_modulation_stream_and_persisted_raw(desk, method, mode):
     assert first.metadata == second.metadata and o["mode"] == mode
     if method == "ftacv":
         assert o["ftView"] == "all" and second.metadata["每周期点数"] == 32
+
+
+@pytest.mark.parametrize("method", ["ca", "cc", "step", "ssf"])
+def test_step_design_roundtrip_and_recalculation(desk, method):
+    from copy import deepcopy
+
+    from tests.experiments.test_station import setup_row
+    from voltlab.workflow.pipeline import prepare
+
+    row = dict(setup_row(method), version=2, area="0.07", name="样品二")
+    if method == "step":
+        row["fields"].update(steps="0.1:1.0,0:0,0.2:2.0", cycles="3")
+    original = deepcopy(row)
+    d = call(desk, "captureInspect", dict(source="stages", row=row))
+    assert "模拟电路" in d["stageNote"] and "样品二" in d["title"]
+    # Edits after inspection must not silently change a prepared program.
+    row["ref"] = dict(kind="total", offset=0.4)
+    row["fields"]["ei"] = "0.8"
+    start = call(
+        desk,
+        "captureStart",
+        dict(
+            token=d["token"],
+            seconds=0,
+            channel=0,
+            mode="raw",
+            options=dict(ref=row["ref"], area="12", stageTail="50"),
+        ),
+    )
+    assert start["options"]["conditionsFrom"] == original
+    assert start["options"]["area"] == "0.07"
+    assert start["options"]["ref"] == original["ref"]
+    assert start["files"][0][-1] == {"trial": True}
+    info = wait(desk, lambda s: s["state"] != "running")
+    assert info["points"] == d["planned"] and info["state"] == "complete"
+    stage = info["frame"][-1]["stages"]
+    assert stage["tailPercent"] == 50 and stage["complete"] == stage["groups"]
+    (record,) = call(desk, "recordings")
+    (files, ids), restored, state = call(desk, "restore", record["file"])
+    assert state == "complete" and files[ids[0]][-1] == {"trial": True}
+    assert restored["conditionsFrom"] == original
+    [metadata] = call(desk, "metadata", ids)
+    assert metadata["试读方案"] == original
+    [plan] = call(desk, "queue", [metadata["试读方案"]])
+    assert plan["samples"] == d["planned"]
+    original_name = desk._items[0][0]
+    restored_item = desk._items[ids[0]]
+    for k, v in original_name.source.items():
+        np.testing.assert_array_equal(restored_item[0].source[k], v)
+    report = prepare([restored_item], restored)
+    assert report.stages["tailPercent"] == 50 and report.stages["complete"] == stage["complete"]
+    for a, b in zip(stage["rows"], report.stages["rows"], strict=True):
+        assert all(a[k] == value for k, value in b.items())

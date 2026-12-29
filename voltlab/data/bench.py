@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from voltlab.data.reference import reference
+
 
 def internal(name):
     return (getattr(name, "metadata", None) or {}).get("内置电阻") is True
@@ -239,7 +241,9 @@ def segment_curves(items, options):
     if len(items) != 1 or options.get("recipe"):
         raise ValueError("请只选一条 SSF 原始记录，并停用处理步骤")
     name, (kind, x, y, _) = items[0]
-    if not internal(name) or kind != "t" or getattr(name, "technique", None) != "SSF":
+    bench = internal(name)
+    timed = "分段时序" in (getattr(name, "metadata", None) or {})
+    if not (bench or timed) or kind != "t" or getattr(name, "technique", None) != "SSF":
         raise ValueError("请选择包含分段信息的 SSF 记录")
     fields = getattr(name, "source", {}) or {}
     sweep = options["mode"] == "ssfSweep"
@@ -250,6 +254,11 @@ def segment_curves(items, options):
     if not np.all(np.isin(phase, np.arange(1, 13))) or np.any(np.diff(phase) < 0):
         raise ValueError("SSF 段号或次序有误")
     xx = np.asarray(fields[axis][: len(x)])
+    xlabel = "Applied potential (mV)" if sweep else "Time in step (s)"
+    if sweep and not bench:
+        shift = reference(options["ref"]) if options.get("ref") else None
+        xx = xx / 1000 + (shift or 0)
+        xlabel = "Potential (V vs. RHE)" if shift is not None else "Potential (V vs. Ref.)"
     rows, notes = [], []
     label = "扫描" if sweep else "阶跃"
     for number in range(1 if sweep else 2, 13, 2):
@@ -259,7 +268,7 @@ def segment_curves(items, options):
         u, i = xx[mask], y[mask]
         title = f"{label} {number}"
         rows.append((title, u, i, None))
-        notes.append(f"{title} · {len(u)} 点 · 最小 {i.min():.5g} / 最大 {i.max():.5g} A")
+        notes.append(f"{title} · {len(u)} 点  ·  最小 {i.min():.5g} / 最大 {i.max():.5g} A")
     if not rows:
         raise ValueError(f"当前记录还没有{label}段的读数，可切回整场时间曲线")
-    return ("Applied potential (mV)" if sweep else "Time in step (s)", "Current (A)"), rows, notes
+    return (xlabel, "Current (A)"), rows, notes

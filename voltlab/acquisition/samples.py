@@ -184,6 +184,8 @@ class Samples:
             "坐标来源": "按给定实验参数推算",
             "完整输入块 SHA-256": h.hexdigest(),
         }
+        if capture.design is not None:
+            info["试读方案"] = capture.design
         if hasattr(rec, "drive"):
             source.update(rec.drive.columns(self.count))
             info.update(rec.metadata())
@@ -260,6 +262,14 @@ class Samples:
             k = spec.kind
         else:
             k = "V" if spec.method == "OCPT" else "t" if spec.method in ("CA", "i-t") else "E"
+        labels = self.labels
+        if capture.program is not None:
+            from .potential_stream import describe as describe_program
+
+            describe_program(capture, info, source, a[1])
+            if spec.method == "SSF":
+                labels = ("电流",)
+                k = "t"
         out = []
 
         def emit(label, kind, y):
@@ -274,7 +284,7 @@ class Samples:
                 name.metadata["通道"] = label
             out.append((name, (kind, a[0], y, None)))
 
-        for j, label in enumerate(self.labels, 1):
+        for j, label in enumerate(labels, 1):
             emit(label, spec.kinds[j - 1] if self.potential else k, a[j])
         if spec.method == "BE":
             emit("电量", "C", source["接收累积电量 / C"])

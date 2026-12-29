@@ -19,6 +19,7 @@ const desk = (() => {
     series: 'M4 5h16M4 12h16M4 19h16M8 3v4m4 3v4m4 3v4',
     batchFiles: 'M3 5h11v11H3zM8 19h10V9m-7 13h10V12',
     watch: 'M2 6h8l2 2h10v12H2zM8 14h2l2-3 2 6 2-3h2',
+    reuseTrial: 'M3 8h8M15 8h6M3 16h3M10 16h11M11 5v6h4V5H11ZM6 13v6h4v-6H6Z',
     connect: 'M10 7l2-2a5 5 0 1 1 7 7l-3 3m-2 2-2 2a5 5 0 1 1-7-7l3-3M8 16l8-8',
     bring: 'M3 19V5h7l2 3h9v3M3 19l3-8h16l-3 8H3',
     importMacro: 'M9 6l-6 6 6 6m6-12 6 6-6 6M14 4l-4 16',

@@ -171,3 +171,34 @@ def resolve_modulation(row):
     form = Profile(row, reference(row["ref"]), True)
     form.render()
     return form.signal_plan
+
+
+def resolve_stages(row):
+    """Reuse the validated program, including skipped slots and the reference conversion."""
+    from voltlab.data.potential_program import parse
+
+    from .profiles import Profile
+
+    if (
+        not isinstance(row, dict)
+        or row.get("tech") not in ("ca", "cc", "step", "ssf")
+        or row.get("basis") not in ("raw", "rhe")
+        or not isinstance(row.get("fields"), dict)
+        or not isinstance(row.get("ref"), dict)
+    ):
+        raise ValueError("请先填写计时电流、计时电量、多电位阶跃或扫描与阶跃参数")
+    form = Profile(row, reference(row["ref"]), True)
+    form.render()
+    if form.tech == "step" and not form.is_on("electrode"):
+        raise ValueError("工作电极 1 设为断开。要试读阶跃电流，请先把方案中的工作电极 1 设为接通")
+    method = form.tech.upper()
+    description = dict(
+        initial=form.potentials["ei"][1],
+        quiet=form.quiet,
+        cycles=form.num("cycles", 1, 10000, True) if form.tech == "step" else 1,
+        rows=form.stage_rows,
+    )
+    plan = parse(method, description)
+    if plan.count != form.samples:
+        raise ValueError("分段点数和波形预览不一致，请核对采样周期")
+    return plan, description, form.num("sens")

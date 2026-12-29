@@ -32,7 +32,7 @@ def controls(window, *, timeout=12):
 def exercise(host, api, inbox):
     from tools.verify.desktop.fourier import check_fourier
     from tools.verify.desktop.projects import check_project
-    from tools.verify.desktop.step_table import check_steps
+    from tools.verify.desktop.step_table import check_stages, check_steps
 
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
@@ -150,7 +150,8 @@ def exercise(host, api, inbox):
     check_resistor(evaluate, until, click, loaded)
     check_steps(evaluate, until, click, loaded)
     check_fourier(evaluate, until, click, loaded)
-    return "HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
+    check_stages(evaluate, until, click, loaded)
+    return "SSF 分段试读与原条件复用、HMV 转速、FTACV 谐波和频谱、分步表粘贴与时序、帮助和方程、模拟 CV、采集条件、寻峰与标注、项目多窗口与草稿恢复、BIN 监测和转换、SWV 三通道追加与恢复、USB 空载及内置电阻模拟采集、标记和中止通过"
 
 
 def check_folder_workflow(inbox, evaluate, until, click, loaded):
@@ -660,8 +661,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 7:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/7")
+        if not outcome or len(saved) != 8:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/8")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = [sessions.load(p)[0] for p in saved]
@@ -674,6 +675,12 @@ def main():
         assert trials[0][0].metadata["越限读数"]["序号"] == 84
         ft = [items[0] for items in histories if items and items[0][0].technique == "FTACV"]
         assert len(ft) == 1 and len(ft[0][1][1]) == 8192 and ft[0][0].metadata["每周期点数"] == 32
+        ssf = [items[0] for items in histories if items and items[0][0].technique == "SSF"]
+        assert len(ssf) == 1
+        name, (_, times, _, _) = ssf[0]
+        assert len(times) == 224 and abs(times[-1] - 4.2) < 1e-8
+        assert name.metadata["试读方案"]["fields"]["si"] == "2"
+        assert list(name.source["程序段号"]) == [1] * 100 + [2] * 10 + [3] * 100 + [4] * 14
         print(outcome[0])
 
 

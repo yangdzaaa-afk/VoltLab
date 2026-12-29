@@ -5,8 +5,13 @@
 const signalInput = (() => {
   let active = null
 
+  const staged = ['ca', 'cc', 'step', 'ssf']
+
   function sourceMenu() {
     const source = select([['file', '打开 VLRX 文件…']])
+    if (staged.includes(tech)) {
+      source.add(new Option(code(tech) + ' · 本次设定　分段试读', 'stages'))
+    }
     if (['istep', 'cpcr'].includes(tech)) {
       const name = code(tech) + ' · 本次设定'
       source.add(new Option(name + '　完整接收', 'drive'))
@@ -106,8 +111,8 @@ const signalInput = (() => {
       const timed = row.kind === 't' && ['i-t', 'CA', 'BE', 'STEP'].includes(input.method)
       mode.options[2].hidden = mode.options[2].disabled = !timed
       mode.options[3].hidden = mode.options[3].disabled = !timed || !['i-t', 'BE'].includes(input.method)
-      mode.value = input.method === 'ECN' ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
-      mode.options[0].textContent = input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
+      mode.value = input.stageNote || input.method === 'ECN' ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
+      mode.options[0].textContent = input.stageNote ? '曲线与分段响应' : input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
       while (mode.options.length > 4) mode.remove(4)
       if (row.fourier) {
         mode.add(new Option('全部谐波峰值', 'ft/all'))
@@ -123,7 +128,7 @@ const signalInput = (() => {
       mode.disabled = !row.peaks && !timed && !row.fourier
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
-      reference.hidden = !['E', 'V', 'ZE'].includes(row.kind)
+      reference.hidden = !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)
       reference.textContent =
         kind.value === 'total'
           ? '按主界面总偏移 ' + $('offset').value + ' V 换算至 RHE'
@@ -137,7 +142,7 @@ const signalInput = (() => {
       busy(true)
       text('feedback', '')
       try {
-        const custom = ['drive', 'driveLimit', 'modulation'].includes(key)
+        const custom = ['drive', 'driveLimit', 'modulation', 'stages'].includes(key)
         const descriptor = await api('captureInspect', { source: key, ...(custom ? { row: row() } : {}) })
         if (!descriptor) return
         input = descriptor
@@ -149,7 +154,7 @@ const signalInput = (() => {
           input.channels.length + ' 路全部保存',
         ].join('　')
         choose.hidden = !input.file
-        note.textContent = custom ? descriptions[key] : input.file
+        note.textContent = input.stageNote ? input.stageNote + ' 仅用于检查时序和分析，不预测样品响应。' : custom ? descriptions[key] : input.file
           ? descriptions.file
           : [
               descriptions[key === 'truncated' ? key : input.method],
@@ -217,7 +222,7 @@ const signalInput = (() => {
     )
     dialog('离线分块接收', [pane])
     const key = typeof method === 'string' && method ? method : code(tech)
-    const trial = { istep: 'drive', cpcr: 'drive', ftacv: 'modulation', hmv: 'modulation' }[tech]
+    const trial = staged.includes(tech) ? 'stages' : { istep: 'drive', cpcr: 'drive', ftacv: 'modulation', hmv: 'modulation' }[tech]
     return inspect(trial && key === code(tech) ? trial : 'method/' + key)
   }
 

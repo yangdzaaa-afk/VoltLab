@@ -13,12 +13,13 @@ from voltlab.data import TraceName
 class Source:
     """Inspect only the descriptor until the caller starts the incoming signal."""
 
-    def __init__(self, path=None, *, data=None, title=None):
+    def __init__(self, path=None, *, data=None, title=None, design=None):
         if (path is None) == (data is None):
             raise ValueError("请指定一个离线接收来源")
         self.path = Path(path) if path is not None else None
         self.title = self.path.name if self.path else str(title or "接收演示")
         self.data = data
+        self.design = design
         self.stat = None
         if self.path is not None:
             if self.path.suffix.lower() != ".vlrx" or not self.path.is_file():
@@ -27,7 +28,7 @@ class Source:
             if self.stat.st_size > MAX_FILE:
                 raise ValueError("接收记录文件过大")
         with self._open() as fp:
-            capture = Capture(fp, self.title)
+            capture = Capture(fp, self.title, design=self.design)
             size = fp.tell()
             fp.seek(0)
             self.descriptor = fp.read(size)
@@ -73,5 +74,5 @@ class Source:
             if fp.read(len(self.descriptor)) != self.descriptor:
                 raise ValueError("接收描述发生变化，请重新选择文件")
             fp.seek(0)
-            capture = Capture(fp, self.title)
+            capture = Capture(fp, self.title, design=self.design)
             yield fp, capture, previous

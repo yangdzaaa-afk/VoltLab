@@ -131,7 +131,7 @@ function updateSelection() {
     allowed.push('chargeTime')
     if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
-  if (resistor && ids.length === 1 && kind === 't' && techniques[0] === 'SSF') allowed.push('ssfSweep', 'ssfHold')
+  if (ids.length === 1 && kind === 't' && techniques[0] === 'SSF' && (resistor || files[ids[0]][5] === 'stages')) allowed.push('ssfSweep', 'ssfHold')
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!resistor && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
     allowed.push('tafel', 'corrosion', 'cvmodel')
@@ -180,6 +180,7 @@ function updateSelection() {
   $('same').title = '在搜索结果中选择同方法、同通道的曲线'
   $('connect').disabled = !kind || resistor
   $('connect').hidden = resistor
+  $('reuseTrial').hidden = ids.length !== 1 || !files[ids[0]]?.at(-1)?.trial
 }
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
@@ -246,6 +247,17 @@ function setupLibrary() {
   bind('compareConditions', showConditions)
   bind('panelsOpen', panelView.open)
   bind('connect', conditions)
+  bind('reuseTrial', async () => {
+    const ids = checked()
+    if (playing || ids.length !== 1) return
+    const [data] = await api('metadata', ids)
+    const plan = data['试读方案']
+    if (!plan || code(plan.tech) !== files[ids[0]]?.[4]) throw Error('试读方案与所选方法不符')
+    await api('queue', [plan])
+    if (playing || checked().join() !== ids.join()) return
+    openDesign(plan)
+    status('已载入试读时的参数与参比条件，原记录和实验序列保持不变')
+  })
   bind('bring', () => $('open').click())
   bind('single', () => selectFiles(checked().slice(0, 1)))
   bind('same', () => {

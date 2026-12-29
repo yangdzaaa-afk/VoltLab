@@ -90,6 +90,10 @@ class Api:
                 row += ("internal" if internal else "FTACV", details)
             elif internal:
                 row += ("internal",)
+            elif "分段时序" in (getattr(name, "metadata", None) or {}):
+                row += ("stages",)
+            if "试读方案" in (getattr(name, "metadata", None) or {}):
+                row += ({"trial": True},)
             rows.append(row)
         return rows
 

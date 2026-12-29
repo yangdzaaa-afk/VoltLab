@@ -49,7 +49,7 @@ def spreadsheet(wb, report):
             "实收点数",
             "计划点数",
             f"设定 / {report['unit']}",
-            "扫描终点 / mV",
+            f"扫描终点 / {report['unit']}",
             "原设定 / V",
             "均值 / µA",
             "段电量 / µC",
@@ -57,6 +57,7 @@ def spreadsheet(wb, report):
             "末段均值 / µA",
             "末段标准差 / µA",
             "溢出点数",
+            "原扫描终点 / V",
         ]
     )
     for r in report["rows"]:
@@ -83,5 +84,6 @@ def spreadsheet(wb, report):
                 r["tail"],
                 r["sigma"],
                 r["overflows"],
+                r["rawToV"],
             ]
         )

@@ -75,3 +75,46 @@ def check_steps(evaluate, until, click, loaded):
     assert evaluate("files.at(-1)[2]===83 && axes.drive.segments===4 && axes.drive.trip.index===84")
     click("#resultTab")
     until("document.querySelector('.driveResults').innerText.includes('10.5 mC')", "设定净电量")
+
+
+def check_stages(evaluate, until, click, loaded):
+    evaluate("pick('ssf');true")
+    until(loaded + " && tech==='ssf' && $('field_sequence')", "扫描与阶跃方案")
+    original = evaluate("ref()")
+    sequence = "0.2:0.4:200:0.3:0.5,0.6:0.4:100:0.1:0.7"
+    evaluate(f"""$('field_sequence').value='{sequence}'
+        $('field_si').value='2'
+        $('field_dt').value='0.05'
+        schedule(0)
+        true""")
+    until(loaded + " && $('notes').innerText.includes('224 点')", "分段预览")
+    click("#trySignal")
+    until("$('inputSource')?.value==='stages' && !$('inputBegin').disabled", "按本次电位和时序试读")
+    assert evaluate("$('inputMode').value==='raw' && $('inputPane').textContent.includes('模拟电路')")
+    evaluate("$('inputSpeed').value='0';true")
+    click("#inputBegin")
+    until(loaded + " && !playing && axes?.stages?.complete===4", "分段电量与均值")
+    assert evaluate("axes.stages.rows.map(s=>s.n).join()==='100,10,100,14' && !$('reuseTrial').hidden")
+    click("#resultTab")
+    evaluate("$('stageTail').value='50';$('stageTail').onchange();true")
+    until(loaded + " && axes.stages.rows[3].tailCount===7", "修改末尾区间")
+    for kind, label in (("ssfSweep", "扫描段"), ("ssfHold", "阶跃段")):
+        evaluate(f"""$('mode').value='{kind}'
+            $('mode').dispatchEvent(new Event('input',{{bubbles:true}}))
+            true""")
+        until(
+            loaded
+            + f" && $('plotName').innerText.startsWith('{label} · ') && document.querySelectorAll('#notes article').length===2",
+            label,
+        )
+        assert evaluate("""Array.from(document.querySelectorAll('#notes article')).every(
+            (e,i)=>e.style.getPropertyValue('--series')===axes.colors[i])""")
+    evaluate("""$('kind').value='total'
+        $('offset').value='0.322'
+        $('kind').dispatchEvent(new Event('input',{bubbles:true}))
+        true""")
+    until(loaded + " && axes.stages.shift===0.322", "更改显示参比")
+    click("#reuseTrial")
+    until(loaded + " && view==='wave' && $('field_si').value==='2'", "按最初方案继续设计")
+    assert evaluate("edit===-1 && $('field_sequence').value==='" + sequence + "'")
+    assert evaluate("ref()") == original

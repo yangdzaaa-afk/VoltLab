@@ -65,6 +65,18 @@ class Workspace:
         return dict(files=api._list(), ids=self.ids[channel : channel + 1], options=options)
 
 
+def _trial_source(row, raw, title):
+    from copy import deepcopy
+
+    from voltlab.experiments.station import validate
+
+    design = deepcopy(row)
+    name = str(row.get("name") or "").strip() or row["tech"].upper()
+    design.update(name=name, version=2)
+    validate([design])
+    return Source(data=raw, title=name + " · " + title, design=design)
+
+
 def inspect(api, _cmd, p):
     work = api._capture
     if p["source"] == "file":
@@ -72,24 +84,39 @@ def inspect(api, _cmd, p):
         if not path:
             return None
         source = Source(path)
+    elif p["source"] == "stages":
+        from voltlab.acquisition.potential_stream import trial
+        from voltlab.experiments.station import resolve_stages
+
+        raw, title = trial(*resolve_stages(p.get("row")))
+        source = _trial_source(p["row"], raw, title)
     elif p["source"] == "modulation":
         from voltlab.acquisition.examples import modulation_trial
         from voltlab.experiments.station import resolve_modulation
 
         raw, title = modulation_trial(resolve_modulation(p.get("row")))
-        source = Source(data=raw, title=title)
+        source = _trial_source(p["row"], raw, title)
     elif p["source"] in ("drive", "driveLimit"):
         from voltlab.acquisition.examples import current_trial
         from voltlab.experiments.station import resolve_drive
 
         plan = resolve_drive(p.get("row"))
         raw, title = current_trial(plan, trip=p["source"] == "driveLimit")
-        source = Source(data=raw, title=title)
+        source = _trial_source(p["row"], raw, title)
     else:
         raw, title = demonstration(p["source"])
         source = Source(data=raw, title=title)
     work.source, work.token = source, uuid4().hex
+    info = source.items[0][0].metadata
+    stage_note = ""
+    if "分段时序" in info:
+        stage_note = f"按本次时序试读。模拟电路为 R 与串联 RC 并联，R = {info['模拟电阻 / Ω']:g} Ω，RC = {info['模拟时间常数 / s']:g} s。静置不记点。"
+        if "时序说明" in info:
+            stage_note += info["时序说明"] + "。"
+        if source.method == "CA":
+            stage_note += "只模拟主通道。"
     return dict(
+        **({"stageNote": stage_note} if stage_note else {}),
         token=work.token,
         file=source.path is not None,
         title=source.title,
@@ -219,8 +246,17 @@ def start(api, _cmd, p):
     # A new stream has its own original electrode scale and current convention.
     # Never inherit a previous sample's correction, interval, fitted curve or labels.
     has_potential = item[1][0] in ("E", "V", "ZE")
+    if source.design:
+        options = dict(options, ref=source.design["ref"], area=source.design.get("area", ""))
     settings = profile(dict(options, basis="raw", currentSign="record"), has_potential=has_potential)
+    if source.design:
+        settings["conditionsFrom"] = source.design
     settings.update(mode=mode, paper=preferences(options.get("paper", {})))
+    if "分段时序" in (item[0].metadata or {}):
+        fraction = str(options.get("stageTail", "20"))
+        if fraction not in ("10", "20", "50", "100"):
+            raise ValueError("请选择分段末尾的取样比例")
+        settings["stageTail"] = fraction
     if mode == "fourier":
         view = p.get("ftView", "h1")
         if view not in fourier.views(details["bands"]):
