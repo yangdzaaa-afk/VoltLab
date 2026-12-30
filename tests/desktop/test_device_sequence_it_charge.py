@@ -121,7 +121,17 @@ def test_two_variable_endpoint_approvals_are_independent(api, monkeypatch, tmp_p
     p=ok(api,"deviceQueueConfirm",dict(args,acceptChargeEndpoint=True,acceptTimedEndpoint=True))
     out=ok(api,"deviceQueueStop",dict(p,record=None))
     assert out["state"] == "stopped" and not list(tmp_path.glob("*.vlt"))
-    for scope,d in [(I,row),(E,design(charge=".001")),(E,design(duration="300.1",charge=".00001"))]:
+    # The editor and endpoint now support 300.1 s and 1 mC. Review both
+    # without granting execution, and test the actual upper bounds.
+    allowed = review(api, [(E, design(charge=".001")), (E, design(duration="300.1", charge=".00001"))])
+    assert [s["plan"]["maximumSamples"] for s in allowed["steps"]] == [10, 3001]
+    assert allowed["steps"][0]["plan"]["chargeLimitC"] == 0.001
+    assert not api.call("deviceQueueConfirm", authorization(allowed))["ok"]
+    for scope, d in [
+        (I, row),
+        (E, design(charge="100001")),
+        (E, design(duration="6553.7", charge=".00001")),
+    ]:
         assert not api.call("deviceQueueReview",dict(port="COM3",title="bad",steps=[dict(row=d,scope=scope)]))["ok"]
 
 
