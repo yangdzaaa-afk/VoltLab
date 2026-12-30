@@ -932,3 +932,47 @@ footer {
 #notes .harmonics th:first-child { width: 17%; }
 #notes .harmonics th:nth-child(2) { width: 22%; }
 #notes .harmonics th:nth-child(3) { width: 30%; }
+
+/* English labels need room at the default WebView2 client width. */
+@media (max-width: 1360px) {
+  header:has(#wave:lang(en)) {
+    gap: 2px;
+    padding-inline: 10px;
+  }
+  header:has(#wave:lang(en)) button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 1220px) {
+  header:has(#wave:lang(en)) button svg {
+    display: none;
+  }
+}
+#form #trySignal:lang(en),
+#form:has(#trySignal:lang(en)) #rememberPlanConditions {
+  white-space: normal;
+  line-height: 1.25;
+  height: auto;
+  padding-block: 5px;
+}
+body:has(#languagePreview:not([hidden])) #options #modes button {
+  display: flex;
+  align-items: center;
+  white-space: normal;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+body:has(#languagePreview:not([hidden])) #options #modes .deskIcon {
+  flex-shrink: 0;
+}
+@container (max-width: 800px) {
+  #lower .bar:has(#trialQueue:lang(en)) button {
+    padding-inline: 5px;
+    white-space: normal;
+    line-height: 1.15;
+    height: 34px;
+  }
+  #lower .bar:has(#trialQueue:lang(en)) button svg {
+    display: none;
+  }
+}
