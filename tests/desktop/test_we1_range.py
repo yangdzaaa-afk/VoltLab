@@ -1,0 +1,164 @@
+"""External passive fixture: review, exact wire settings, limits and durable readback."""
+
+from copy import deepcopy
+from dataclasses import replace
+
+import pytest
+
+from tests.desktop import test_it_charge_endpoint as endpoint
+from tests.desktop.test_we1_plan import design
+from tests.fixtures.we1 import COEFF, word
+from voltlab.acquisition import we1_check
+from voltlab.acquisition.checks import we1_range
+from voltlab.acquisition.we1_record import verify
+from voltlab.experiments import we1_plan
+from voltlab.workflow import sessions
+
+api = endpoint.api
+
+
+def simulate(monkeypatch, row, samples):
+    wire, plan = endpoint.wirepoints(monkeypatch, row, samples)
+    for i, (packet, _) in enumerate(wire.steps):
+        if packet == b"\x55\xaa" + we1_check.CHECK:
+            startup = round((32768 - plan.mv / 1000 * 32768 / 10) * 50000)
+            wire.steps[i] = (packet, startup.to_bytes(4, "little"))
+            return wire, plan
+    raise AssertionError("missing startup query")
+
+
+@pytest.mark.parametrize(
+    "tech,fields,count,current,code",
+    [
+        ("cv", dict(el="-.5", eh=".5", v="100"), 1500, 0.0004, 3),
+        ("lsv", dict(ei="0", ef="1", v="100"), 1000, 0.0009, 3),
+        ("lsv", dict(ei="1", ef="-1.1", v="50"), 2100, -0.001, 2),
+        ("it", dict(ei="-.5", dt=".5", duration="10"), 20, -0.00045, 3),
+        ("it", dict(ei="1", dt=".05", duration="1"), 20, 0.0009, 2),
+    ],
+)
+def test_external_range_reopen(api, monkeypatch, tmp_path, tech, fields, count, current, code):
+    d = design(tech, sens=str(10.0**-code), **fields)
+    wire, plan = simulate(monkeypatch, d, [current] * count)
+    assert plan.setup[2][0][4:] == code.to_bytes(2, "little") == plan.request[18:20]
+    assert plan.setup[6][0][4:] == (code == 2).to_bytes(2, "little")
+    q = endpoint.review(api, d)
+    assert q["loadLimits"] == we1_range.limits(plan)
+    assert q["program"]["points"] == count
+    r = endpoint.start(api, q)
+    api._session.thread.join(10)
+    status = endpoint.call(api, "poll")
+    assert status["state"] == "complete", status.get("error")
+    assert wire.stops == 2 and not wire.steps
+    [(name, (_, x, y, _))], settings, state = sessions.load(tmp_path / r["record"])
+    assert state == "complete" and len(x) == count
+    assert settings["plannedDeviceCheck"]["loadLimits"] == q["loadLimits"]
+    assert y[-1] == pytest.approx(current, abs=1e-7)
+    trace = name.metadata["WE1 原始记录"]
+    assert verify(trace).summary()["expected_points"] == count
+    assert endpoint.call(api, "restore", r["record"])[2] == "complete"
+    bad = deepcopy(trace)
+    bad["series"]["load_limits"]["steadyA"] *= 2
+    with pytest.raises(ValueError):
+        verify(bad)
+
+
+@pytest.mark.parametrize("sens,mv", [(".001", 751), (".01", -1001), (".002", 500), (".0001", 500)])
+def test_do_not_silently_switch_decade(sens, mv):
+    with pytest.raises(ValueError):
+        we1_plan.resolve(design("it", sens=sens, ei=str(mv / 1000)))
+
+
+def test_range_and_startup_guard():
+    d = design("it", sens=".001", ei=".5")
+    config, _ = we1_plan.resolve(d)
+    plan = we1_check.program(**we1_check.configuration(config))
+    spec = plan.channel(COEFF)
+    raw = word(spec, 0.002)
+    assert we1_check._guard(spec, raw, 1, plan=plan) > 0.001
+    with pytest.raises(IOError):
+        we1_check._guard(spec, raw, 3, plan=plan)
+    with pytest.raises(IOError):
+        we1_check._guard(spec, word(spec, 0.007), 1, plan=plan)
+    assert not we1_range.startup_ok(plan, 0, we1_check.LIMIT_V)
+    assert not we1_range.startup_ok(plan, 0.56, we1_check.LIMIT_V)
+    with pytest.raises(ValueError):
+        replace(plan, range_code=2)
+    with pytest.raises(ValueError):
+        replace(plan, sensitivity=1e-4)
+
+
+def test_real_calibration_near_rounding_tie():
+    d = design("lsv", ei="0", ef="-1.1", v="100", sens=".001")
+    config, _ = we1_plan.resolve(d)
+    plan = we1_check.program(**we1_check.configuration(config))
+    spec = plan.channel(dict(zero=0.007670312654227018, gain=0.9934057593345642))
+    # Eighth 4-byte word of the WE1 run, independently converted by 21.02.
+    assert spec.sample(bytes.fromhex("dbb7c209"), 7, 0).value == -1.2882215742138214e-05
+
+
+@pytest.mark.parametrize("fault", ["stop", "guard", "short", "exit"])
+def test_broad_scan_early_release(api, monkeypatch, tmp_path, fault):
+    from tests.desktop import test_we1_plan
+    from voltlab.acquisition.we1_record import verify_stopped
+
+    d = design("cv", sens=".001", el="-1", eh="1", v="100")
+    wire, _, plan = test_we1_plan.substitute(monkeypatch, d, fault)
+    if fault == "guard":
+        for i, (packet, payload) in enumerate(wire.steps):
+            if packet == b"\x55\xaa" + plan.request:
+                spec = plan.channel(COEFF)
+                wire.steps[i] = (packet, payload[: -spec.size] + word(spec, 0.002))
+                break
+    r = endpoint.start(api, endpoint.review(api, d))
+    if fault == "stop":
+        assert wire.gate.wait(4)
+        status = endpoint.call(api, "end", {"record": r["record"]})
+    else:
+        api._session.thread.join(10)
+        status = endpoint.call(api, "poll")
+    t = api._session.trace
+    assert t["closed"] and wire.stops == 2
+    assert (t["exit_sequence"] == "sent") == (fault != "exit")
+    if fault == "stop":
+        assert status["state"] == "stopped"
+        assert len(verify_stopped(t).samples) == 4
+        items, _, state = sessions.load(tmp_path / r["record"])
+        assert state == "stopped" and len(items[0][1][1]) == 4
+    else:
+        assert status["state"] == "error"
+        if fault == "short":
+            assert t["series"]["partial_hex"] == "71"
+        if fault == "guard":
+            assert len(t["series"]["readings"]) == 5
+            assert "value" not in t["series"]["readings"][-1]
+        with pytest.raises(ValueError):
+            verify(t)
+
+
+@pytest.mark.parametrize("code", [2, 3])
+def test_twenty_ms_native_filter(code):
+    cfg, _ = we1_plan.resolve(design("it", ei=".5", sens=we1_range.CODES[code]))
+    plan = we1_check.program(**we1_check.configuration(cfg))
+    assert plan.setup[0][0].hex() == "06000300010006000500"
+
+
+def test_wide_review_missing_guard_or_queued(api, monkeypatch):
+    from voltlab.desktop.controllers import capture
+
+    d = design("cv", sens=".001", el="-1", eh="1", v="100")
+    result = api.call(
+        "deviceQueueReview", dict(port="COM3", title="WE1", steps=[dict(row=d, scope=endpoint.SCOPE)])
+    )
+    assert not result["ok"] and "扩展量程" in result["error"]
+    command = "instrumentWe1PlanReview"
+    original = capture.COMMANDS[command]
+
+    def incomplete(*args):
+        response = original(*args)
+        del response["loadLimits"]
+        return response
+
+    monkeypatch.setitem(capture.COMMANDS, command, incomplete)
+    result = api.call("instrumentPlanReview", dict(row=d, scope=endpoint.SCOPE))
+    assert not result["ok"] and "负载保护" in result["error"]

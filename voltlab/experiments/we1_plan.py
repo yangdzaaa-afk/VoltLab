@@ -5,7 +5,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import we1_check
-from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_cp, we1_scan
+from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_cp, we1_range, we1_scan
 
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
@@ -95,8 +95,10 @@ def resolve(row):
         audit = compile_sample_plan(row)
         f = audit["rawFields"]
         count = audit["nominal"]["sampleCount"]
-        if not _exact(fields, "sens", "0.0001") or not _exact(fields, "qt", 0) or f["aux"] != "off":
-            raise ValueError("WE1 要求固定 100 µA/V、静置 0 s、关闭辅助输入")
+        code = next((c for c, value in we1_range.CODES.items() if _exact(fields, "sens", value)), None)
+        if (code is None and not _exact(fields, "sens", "0.0001")) or not _exact(fields, "qt", 0) or f["aux"] != "off":
+            raise ValueError("WE1 要求固定 0.1、1 或 10 mA/V、静置 0 s、关闭辅助输入")
+        extra = {} if code is None else dict(range_code=code)
         if tech == "it":
             ms = round(f["dt"] * 1000)
             mv = round(f["ei"] * 1000)
@@ -109,12 +111,12 @@ def resolve(row):
                 or f["scales"] != "1"
                 or not charge_pc.is_finite() or charge_pc != charge_pc.to_integral_value()
             ):
-                raise ValueError("i-t WE1 要求原始低幅电位、完整整数采样周期、单标度与明确电量")
-            profile = dict(ms=ms, count=count, mv=mv, charge_pc=int(charge_pc))
+                raise ValueError("i-t WE1 要求整数毫伏电位、完整整数采样周期、单标度与明确电量")
+            profile = dict(ms=ms, count=count, mv=mv, charge_pc=int(charge_pc), **extra)
             it_endpoint.bounds(profile)
             # Preserve the exact configuration identity of older VLTs.
             # Only the new legal parameter/cutoff profiles use the new schema.
-            if mv in (-5, 5) and not charge_pc and (ms, count) in we1_check.IT_CLOCKS:
+            if not extra and mv in (-5, 5) and not charge_pc and (ms, count) in we1_check.IT_CLOCKS:
                 profile = dict(ms=ms, count=count)
             config = we1_check.selection("i-t", reverse=mv < 0, profile=profile)
         else:
@@ -141,7 +143,7 @@ def resolve(row):
                 or f["auto"] != "off"
             ):
                 raise ValueError("WE1 扫描限 1 mV 采样、已核对扫速、关闭自动量程")
-            legacy = (
+            legacy = not extra and (
                 lo == -10 and hi == 10
                 and (start_mv == 0 and legs == 2 if cv else start_mv == (-10 if up else 10))
             )
@@ -151,7 +153,7 @@ def resolve(row):
                     raise ValueError("旧 WE1 扫描与原厂核对参数不符")
                 profile = dict(rate=rate)
             else:
-                profile = dict(start_mv=start_mv, low_mv=lo, high_mv=hi, legs=legs, rate=rate)
+                profile = dict(start_mv=start_mv, low_mv=lo, high_mv=hi, legs=legs, rate=rate, **extra)
                 we1_scan.build(TECH[tech], profile, up=up)
             config = we1_check.selection(TECH[tech], reverse=not up, profile=profile)
     plan = we1_check.program(**we1_check.configuration(config))
@@ -163,6 +165,7 @@ def resolve(row):
         inputPlan=row,
         method=plan.method,
         rawFields=f,
+        **(dict(loadLimits=we1_range.limits(plan)) if we1_range.active(plan) else {}),
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,

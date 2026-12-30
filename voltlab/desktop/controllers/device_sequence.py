@@ -148,8 +148,10 @@ def compile_step(api, row, scope, *, group=None):
     t = offer.pop("token")
     if offer["scope"] != scope:
         raise ValueError("未核实目标台架")
+    if "loadLimits" in offer:
+        raise ValueError("WE1 扩展量程须单项运行，连续切换前需核实模拟池残余电压")
     if offer.get("nativeScan", {}).get("fullLegPoints") == 40:
-        raise ValueError("±20 mV 无源台架资格检查须单项进行，待实机验证后再进入连续队列")
+        raise ValueError("±20 mV 无源台架资格检查须单项进行，尚未核对连续队列")
     _budget_points(offer)
     return t, offer
 

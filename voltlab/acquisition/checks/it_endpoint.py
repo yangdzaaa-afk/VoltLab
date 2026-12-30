@@ -8,7 +8,8 @@ from dataclasses import replace
 
 from .. import ocpt_run
 from ..decoders.adc import single
-from .common import RANGE, Internal, _finish, _setup
+from . import we1_range
+from .common import RANGE, Internal, _finish, _setup, input_setup
 
 INTERVALS_MS = (20, 50, 100, 125, 200, 250, 500, 1000, 2000)
 LEVELS_MV = (-10, -5, 0, 5, 10)
@@ -22,7 +23,7 @@ LIMIT_CHARGE_PC = 200_000_000  # Original optional charge trip, not an output co
 
 
 def extended(profile):
-    return type(profile) is dict and profile.keys() == PROFILE_KEYS
+    return type(profile) is dict and profile.keys() in (PROFILE_KEYS, PROFILE_KEYS | {"range_code"})
 
 
 def has_charge(profile):
@@ -33,14 +34,18 @@ def bounds(profile):
     if (
         not extended(profile)
         or any(type(v) is not int for v in profile.values())
-        or profile["mv"] not in LEVELS_MV
+        or (
+            profile["range_code"] not in we1_range.CODES or abs(profile["mv"]) > we1_range.START_MV
+            if "range_code" in profile
+            else profile["mv"] not in LEVELS_MV
+        )
         or profile["ms"] not in INTERVALS_MS
         or not 2 <= profile["count"] <= MAX_COUNT
         or profile["count"] * profile["ms"] > MAX_DURATION_MS
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
         raise ValueError(
-            "i-t WE1 支持 0、±5、±10 mV，20/50/100/125/200/250/500/1000/2000 ms，2–3000 点，选填电量截止至 0.0002 C"
+            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，20/50/100/125/200/250/500/1000/2000 ms，2–3000 点，选填电量截止至 0.0002 C"
         )
 
 
@@ -53,15 +58,20 @@ def program(profile):
     # fields without broadening its dispatch domain. Slot 26 has a separate count.
     timer = replace(ocpt_run.plan(interval, 2), count=count)
     dac = 32768 + 10 * mv
-    return Internal(
+    code = profile.get("range_code", RANGE)
+    model = Internal if code == RANGE else we1_range.Ranged
+    setup = _setup(ocpt_run.FILTER[interval], dac, 5 if code == RANGE and interval == 0.02 else 6)
+    return model(
         "i-t",
         mv,
         interval,
         count,
         timer,
-        _setup(ocpt_run.FILTER[interval], dac, 5 if interval == 0.02 else 6),
-        ocpt_run._series(timer, dac=dac, range_code=RANGE, direction=int(mv < 0)),
+        tuple(input_setup(code, setup)),
+        ocpt_run._series(timer, dac=dac, range_code=code, direction=int(mv < 0)),
         _finish(),
+        range_code=code,
+        sensitivity=single(10.0**-code),
     )
 
 

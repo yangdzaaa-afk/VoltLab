@@ -99,6 +99,11 @@ class Channel:
         elif self.rate is not None or self.step is not None:
             raise ValueError("该模式的接收换算不使用扫描参数")
 
+    def offset(self, count):
+        # Preserve the arithmetic of the existing fixed-range VLT traces.
+        value = count / single(self.divider) if self.divided else count
+        return single((value - 32768.0) * self.full_scale / 32768.0 - single(self.adc_zero))
+
     def sample(self, raw, index, charge):
         return decode(self, raw, index, charge)
 
@@ -197,9 +202,7 @@ def decode(spec, raw, index, charge=0.0):
         for start in range(0, len(raw), width):
             total = single(total + word(raw[start : start + width]))
         count = single(total / spec.reads)
-    value = count / single(spec.divider) if spec.divided else count
-    delta = single((value - 32768.0) * spec.full_scale / 32768.0 - single(spec.adc_zero))
-    adc = single(delta / single(spec.adc_gain))
+    adc = single(spec.offset(count) / single(spec.adc_gain))
     if spec.method == "OCPT":
         return Point(index, count, adc, -adc, None, None, None, None)
     over = abs(adc) > single(spec.overflow_at)

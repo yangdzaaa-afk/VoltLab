@@ -14,7 +14,10 @@ COEFF = dict(channel=1, span=10.0, zero=0.0, gain=1.0, hold_gain=1.02564)
 
 def word(spec, value=0.0):
     scale = getattr(spec, "amplification", 1)
-    v = -value * scale if spec.method not in (*w.ADC_METHODS, "BE", "HMV") else value / 1e-4
+    if spec.method in w.ADC_METHODS:
+        v = value / spec.sensitivity
+    else:
+        v = value / 1e-4 if spec.method in ("BE", "HMV") else -value * scale
     n = int((32768 + v * 32768 / spec.full_scale) * spec.divider)
     raw = n.to_bytes(max(2, spec.mode), "little")
     if spec.method == "HMV":

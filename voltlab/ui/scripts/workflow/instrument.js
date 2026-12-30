@@ -895,6 +895,12 @@ async function plannedInstrumentDialog() {
   if (scopes.length > 1) {
     const chooser = el('div', '')
     chooser.append(el('p', instrumentLabel('请选择实际接线。内阻与外接 WE1 有不同的已核对参数域，不自动切换。', 'Choose actual wiring. The internal resistor and external WE1 have different checked ranges; never switch automatically.')))
+    if (['cv', 'lsv', 'it'].includes(draft.tech) && scopes.includes('external-we1-only')) {
+      chooser.append(el('p', instrumentLabel(
+        'WE1 伏级方案请在实验设计中将灵敏度设为 0.001 或 0.01 A/V。起始电位分别限 ±0.75 V 和 ±1 V，扫描端点可至 ±1.1 V。电位均相对实际参比。',
+        'For volt-scale WE1 plans, set sensitivity to 0.001 or 0.01 A/V in the editor. Start within ±0.75 V or ±1 V respectively. Sweep limits can reach ±1.1 V vs. the physical reference.'
+      )))
+    }
     for (const scope of scopes) {
       const targetLabel = scope === 'external-we1-only' ? instrumentLabel('外接原 WE1 模拟电解池', 'Original external WE1 dummy cell') : instrumentLabel('内置 1 kΩ 电阻（全部外夹断开）', 'Internal 1 kΩ resistor (all external clips disconnected)')
       chooser.append(btn(targetLabel, () => reviewPlannedInstrument(draft, scope, chooser)))
@@ -943,8 +949,16 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (reviewed.nativeCP) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
   }
+  if (reviewed.loadLimits) {
+    const b = reviewed.loadLimits
+    const ma = value => Number((value * 1000).toPrecision(4))
+    box.append(el('p', instrumentLabel(
+      `WE1 灵敏度 ${ma(b.sensitivityAV)} mA/V。按采样点检查电流，前 ${b.transientS * 1000} ms 阈值为 ±${ma(b.initialA)} mA，随后为 ±${ma(b.steadyA)} mA。启动电位与设定值允许相差 50 mV。仅限原无源模拟池。`,
+      `WE1 sensitivity ${ma(b.sensitivityAV)} mA/V. Sampled current trip ±${ma(b.initialA)} mA for the first ${b.transientS * 1000} ms, then ±${ma(b.steadyA)} mA. Startup tolerance 50 mV from setpoint. Original passive dummy cell only.`
+    )))
+  }
   if (reviewed.nativeScan) {
-    if (reviewed.nativeScan.fullLegPoints === 40) box.append(el('p', instrumentLabel('±20 mV 对称无源模拟池资格检查：原厂已核对的同类扫描报文，外接实机待验。不得用于实际样品。', '±20 mV symmetric dummy-cell qualification: native reference scan checked, external hardware pending. Not for actual samples.')))
+    if (!reviewed.loadLimits && reviewed.nativeScan.fullLegPoints === 40) box.append(el('p', instrumentLabel('±20 mV 对称扫描仅限原 WE1 无源模拟池单项运行，不能接实际样品。', 'Run a single ±20 mV symmetric scan on the original WE1 dummy cell only. No actual samples.')))
     box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。请核对扫描方向与各段点数。', '. Check the direction and count for each leg.')))
   }
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'

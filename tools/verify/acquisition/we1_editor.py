@@ -18,6 +18,9 @@ from voltlab.workflow import sessions
 SCOPE = "external-we1-only"
 # The interval in a sweep review is not a hardware clock. Use the real FFT grid.
 CASES = {
+    "cv-volt": ("cv", dict(ei="0", el="-1", eh="1", pn="p", cl="2", v="100", si="1", sens=".001")),
+    "lsv-volt": ("lsv", dict(ei="0", ef="-1.1", v="100", si="1", sens=".001")),
+    "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
     "mid": ("eis", dict(ei="0", low="100", high="1000", ppd="5")),
     "mixed": ("eis", dict(ei="0", low="100", high="5000", ppd="5")),
     "low": ("eis", dict(ei="0", low="1", high="1000", ppd="5")),
@@ -191,7 +194,7 @@ def measure(api, case, port, stop, folder):
 
 
 # Include the first reversal or segment switch in the retained prefix.
-STOP_AT = {"asymmetric": 11, "linear": 9, "timed-cp": 24}
+STOP_AT = {"asymmetric": 11, "linear": 9, "timed-cp": 24, "cv-volt": 1050}
 
 
 def observe(api, case, port, stop, folder, started, *, log="trace.json"):

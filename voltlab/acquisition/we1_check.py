@@ -19,6 +19,7 @@ from .checks import (
     it_endpoint,
     stripping,
     we1_cp,
+    we1_range,
     we1_scan,
 )
 from .checks import chronopotentiometry as cp
@@ -154,7 +155,7 @@ def _read(port, size, deadline, record, cancel):
     return bytes(part)
 
 
-def _guard(spec, raw, index):
+def _guard(spec, raw, index, *, plan=None):
     # A Potential has tagged CP/PSA words, whose first byte must not be
     # treated as part of the unsigned accumulator.
     if spec.method == "HMV":
@@ -173,8 +174,12 @@ def _guard(spec, raw, index):
         raise ValueError("外接检查的 ADC 原码超出累加范围")
     point = spec.sample(raw, index, 0.0)
     limit = LIMIT_A if spec.method in (*ADC_METHODS, "BE") else LIMIT_V
+    if we1_range.active(plan):
+        limit = we1_range.current_limit(plan, index)
     value = point.value if spec.method in ADC_METHODS else point.values[0]
     if point.overflow or abs(value) > limit:
+        if we1_range.active(plan):
+            raise IOError(f"WE1 第 {index} 点溢出或超出 ±{limit * 1000:.4g} mA，已保留异常原码")
         raise IOError("WE1 读数超出低幅检查窗口，已保留异常原码")
     return value
 
@@ -255,6 +260,10 @@ def execute(
     # 21.02's external ADC branch inserts slot 2 after slot 34, before
     # the final filter pair. Current control and BE use their own routes.
     planned_adc = method in ADC_METHODS and link.trace.get("driver_revision") == PLAN_REVISION
+    if we1_range.active(plan):
+        if not planned_adc:
+            raise ValueError("WE1 扩展量程仅允许本机已核对计划")
+        report["load_limits"] = we1_range.limits(plan)
     if method in SCANS and not planned_adc:
         raise ValueError("外接扫描要求已核对的本机 WE1 计划")
     if planned_adc:
@@ -306,7 +315,7 @@ def execute(
                 report["startup_check"] = check
                 if not check["passed"]:
                     raise IOError("外接检查启动前读数异常")
-                if (planned_adc or endpoint is not None) and abs(check["potential_V"]) > LIMIT_V:
+                if (planned_adc or endpoint is not None) and not we1_range.startup_ok(plan, check["potential_V"], LIMIT_V):
                     raise IOError("WE1 启动电位超出检查窗口")
                 if method == "HMV":
                     if abs(check["potential_V"]) > LIMIT_V:
@@ -356,7 +365,7 @@ def execute(
         link.port.timeout = 0.05
         started = perf_counter()
         deadline = started + (8 if method == "HMV" else 4)
-        if it_stop is not None:
+        if it_stop is not None or we1_range.active(plan):
             deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
@@ -377,7 +386,7 @@ def execute(
                 report["pending_tag_hex"] = ""
             else:
                 until = deadline
-                if it_stop is not None:
+                if it_stop is not None or we1_range.active(plan):
                     until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
                 raw = _read(link.port, spec.size, until, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
@@ -385,7 +394,7 @@ def execute(
                 row["tag"] = raw[0]
             report["readings"].append(row)
             report["received"] = i + 1
-            row["value"] = _guard(spec, raw, i + 1)
+            row["value"] = _guard(spec, raw, i + 1, plan=plan)
             if tags is not None and (i >= len(tags) or row["tag"] != tags[i]):
                 raise IOError("CP 各段极性状态字节或点数与计划不符")
             if endpoint is not None:

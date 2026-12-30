@@ -58,6 +58,15 @@ def review(api, row):
     checked = dict(
         we1=dict(method=response["method"]), points=response["samples"], interval=response["intervalS"]
     )
+    if "loadLimits" in response or (
+        row["tech"] in ("it", "cv", "lsv") and float(raw_row["fields"]["sens"]) in (0.001, 0.01)
+    ):
+        from voltlab.experiments import we1_plan
+
+        _, local = we1_plan.resolve(raw_row)
+        if "loadLimits" not in local or response.get("loadLimits") != local["loadLimits"]:
+            raise ValueError("WE1 灵敏度与负载保护审核不符")
+        checked["loadLimits"] = deepcopy(local["loadLimits"])
     if row["tech"] == "cp":
         from voltlab.experiments import we1_plan
         config, local = we1_plan.resolve(raw_row)

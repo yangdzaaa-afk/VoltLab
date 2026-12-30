@@ -7,7 +7,7 @@ from math import isfinite
 
 from . import dummy, ocpt_run, trailer, we1_check
 from .calibration import checked_record
-from .checks import be_endpoint, current_ramp, dac, hmv_resistor, it_endpoint, stripping
+from .checks import be_endpoint, current_ramp, dac, hmv_resistor, it_endpoint, stripping, we1_range
 from .decoders.adc import single
 
 
@@ -88,7 +88,7 @@ def physical(method, reverse, segments, ratio, calibration, *, driver_revision=N
     return plan, coeff, plan.channel(coeff)
 
 
-def _sample(spec, row, index, prior):
+def _sample(spec, row, index, prior, plan):
     tag_on_wire = spec.method in ("CP", "PSA")
     keys = {"raw_hex", "index", "elapsed_s", "value"} | ({"tag"} if tag_on_wire else set())
     _require(type(row) is dict and row.keys() == keys, "采样记录列与方法不符")
@@ -97,13 +97,13 @@ def _sample(spec, row, index, prior):
     raw = bytes.fromhex(data)
     _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
     latest = 9 if spec.method == "HMV" else 5
-    if spec.method == "i-t":
+    if spec.method == "i-t" or we1_range.active(plan):
         latest = it_endpoint.receive_budget(spec.interval, spec.length) + 1
     _require(
         _number(arrival) and 0 <= arrival < latest and arrival > prior,
         "主机接收时间不连续",
     )
-    value = we1_check._guard(spec, raw, index)
+    value = we1_check._guard(spec, raw, index, plan=plan)
     _require(_number(row["value"]) and row["value"] == value, f"第 {index} 点数值与原码不符")
     packet = spec.sample(raw, index, 0.0)
     voltage = packet.volts if spec.method in we1_check.ADC_METHODS else packet.volts[0]
@@ -172,7 +172,7 @@ class LiveEvidence:
         if channel == "point":
             index = len(self.points) + 1
             _require(index <= self.limits[0], "实收点数超过固定程序上限")
-            sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1)
+            sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1, self.plan)
             _require(self.tags is None or sample.tag == self.tags[index - 1], "CP 各段极性状态不符")
             if self.endpoint is not None:
                 self.endpoint.feed(sample.value)
@@ -347,7 +347,11 @@ def _verify(trace, *, stopped):
     rows = series["readings"]
     if not stopped and method == "PSA" and trace.get("driver_revision") == 7 and type(rows) is list:
         _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
-    row_limit = spec.length if it_extended else we1_check.MAX_STRIP
+    if we1_range.active(plan):
+        _require(_same(series.get("load_limits"), we1_range.limits(plan)), "WE1 负载保护与量程不符")
+    else:
+        _require("load_limits" not in series, "旧量程记录带有额外保护参数")
+    row_limit = spec.length if it_extended or we1_range.active(plan) else we1_check.MAX_STRIP
     _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" or be_planned or it_variable else spec.length
@@ -404,13 +408,13 @@ def _verify(trace, *, stopped):
         check = dummy.preflight(bytes.fromhex(series["startup_raw_hex"]), coeff, getattr(plan, "mv", 0))
         _require(_same(check, series["startup_check"]) and check["passed"], "启动电位检查复算不符")
         if planned:
-            _require(abs(check["potential_V"]) <= we1_check.LIMIT_V, "WE1 启动电位越界")
+            _require(we1_range.startup_ok(plan, check["potential_V"], we1_check.LIMIT_V), "WE1 启动电位越界")
     else:
         _require(method not in (*we1_check.ADC_METHODS, "BE", "HMV"), "缺少启动电位检查")
     points = []
     prior = -1
     for index, row in enumerate(rows, 1):
-        point = _sample(spec, row, index, prior)
+        point = _sample(spec, row, index, prior, plan)
         prior = point.arrival
         points.append(point)
     if be_planned:

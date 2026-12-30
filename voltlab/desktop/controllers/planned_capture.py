@@ -428,6 +428,13 @@ def resolve(row):
 
 
 def details(row, checked):
+    result = _details(row, checked)
+    if "loadLimits" in checked:
+        result["loadLimits"] = checked["loadLimits"]
+    return result
+
+
+def _details(row, checked):
     if row["tech"] == "cp" and "nativeCP" in checked:
         return dict(nativeCP=checked["nativeCP"])
     if row["tech"] in ("cv", "lsv") and "nativeScan" in checked:
