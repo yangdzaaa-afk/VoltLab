@@ -58,9 +58,10 @@ def test_snapshot_is_frozen_before_picker_and_does_not_persist_live_drafts(desk,
     run = desk._session
     before = dict(started["options"], mode="autopeak", area=0.8)
     draft = call(desk, "configureLive", {"ids": started["ids"], "o": before})
-    wait(desk, lambda s: s["saved"] == draft["revision"])
+    wait(desk, lambda s: s["revision"] == draft["revision"] and s["draft"])
     original = run.path
-    assert run.published["mode"] == "autopeak" and run.published["area"] == 0.8
+    assert run.settings["mode"] == "autopeak" and run.settings["area"] == 0.8
+    assert run.saved_revision == 0 and run.published["area"] == started["options"]["area"]
     dest = tmp_path / "阶段.vlt"
     source_before = original.read_bytes()
 
@@ -83,8 +84,9 @@ def test_snapshot_is_frozen_before_picker_and_does_not_persist_live_drafts(desk,
     equal_prefix(dest, original, [28])
     _, opts, _ = sessions.load(dest)
     assert opts["area"] == started["options"]["area"] != before["area"]
-    assert sessions.load(original)[1]["mode"] == "autopeak"
-    assert len(sessions.timeline(original)) == 2
+    assert sessions.load(original)[1]["mode"] == started["options"]["mode"]
+    assert end["draft"] and end["library"]["options"]["mode"] == "autopeak"
+    assert len(sessions.timeline(original)) == 1
     assert len(sessions.timeline(dest)) == 1
 
 

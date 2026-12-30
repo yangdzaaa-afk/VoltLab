@@ -333,7 +333,12 @@ class Recording:
         self.published = json.loads(self.initial)
         self.settings = json.loads(self.initial)
         self.serialized = self.initial
+        # Display revisions and explicitly saved revisions are independent.
+        # Temporary analysis changes must neither wake the writer nor become
+        # a new SQLite analysis revision after raw data is committed.
         self.revision = 0
+        self.queued_revision = 0
+        self.queued_settings = self.initial
         self.saved_revision = 0
         self.pending = []
         self.accepting = True
@@ -353,22 +358,32 @@ class Recording:
     def _received(self):
         return min(self.counts)
 
-    def change(self, settings, note=""):
+    def change(self, settings, note="", *, persist=True):
+        """Change the visible draft; enqueue a revision only for explicit save.
+
+        Persistent callers receive the durable sequence (used by bookmarks).
+        Draft-only callers receive the display revision (used by live polling).
+        """
         data = encode(settings)
         if len(data) > 1000000 or len(note) > 240:
             raise ValueError("设置或标记过长")
+        if note and not persist:
+            raise ValueError("标记必须显式保存")
         with self.lock:
             if not self.accepting:
                 raise ValueError("本次记录已结束，可将修改另存为分析记录")
-            if not note and data == self.serialized:
-                return self.revision
             if note and self._received() < 2:
                 raise ValueError("请在收到两个点后再添加标记")
-            self.settings = json.loads(data)
-            self.serialized = data
-            self.revision += 1
-            self.pending.append(revision_row(self.revision, self.counts, data, note))
-            return self.revision
+            save = persist and (bool(note) or data != self.queued_settings)
+            if data != self.serialized or save:
+                self.settings = json.loads(data)
+                self.serialized = data
+                self.revision += 1
+            if save:
+                self.queued_revision += 1
+                self.queued_settings = data
+                self.pending.append(revision_row(self.queued_revision, self.counts, data, note))
+            return self.queued_revision if persist else self.revision
 
     def _commit(self, rec, counts, state=None, *, items=None, meta=None, publish_state=True):
         source = self.items if items is None else items
@@ -407,6 +422,8 @@ class Recording:
             error=self.error,
             revision=self.revision,
             saved=self.saved_revision,
+            draft=self.serialized != self.queued_settings,
+            savePending=self.saved_revision < self.queued_revision,
             paused=self.paused.is_set(),
         )
 

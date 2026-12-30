@@ -149,14 +149,18 @@ def test_api_when_paused(tmp_path, monkeypatch):
         assert changed["frame"][3][0][1] == pytest.approx(frame["frame"][3][0][1] * 2)
         q = api._dispatch("dataTable", p | dict(live=True))
         assert q["total"] == seen["points"] and len(q["headers"]) == 3
-        api._dispatch("pin", {"note": "sample"})
+        # The configured view was never a durable edit. Only this explicit
+        # bookmark enters the history, with its own contiguous sequence.
+        assert sessions.timeline(tmp_path / name)[0]["seq"] == 0
+        mark = api._dispatch("pin", {"note": "sample"})
+        assert mark == 1
         assert not api.call("configureLive", p | {"o": {"recipe": [{"op": "invalid"}]}})["ok"]
         assert api._session.revision == 2
     finally:
         info = api._dispatch("end", None)
     assert info["state"] == "stopped" and info["record"] == name
     assert api._dispatch("timeline", name)[0]["note"] == "sample"
-    (all, ids), o, state = api._dispatch("restore", dict(file=name, revision=2, cut=True))
+    (all, ids), o, state = api._dispatch("restore", dict(file=name, revision=mark, cut=True))
     assert state == "bookmark" and all[ids[0]][2] == seen["points"]
     assert o["recipe"][0]["value"] == 2
 

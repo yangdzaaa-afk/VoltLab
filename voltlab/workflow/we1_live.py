@@ -120,7 +120,7 @@ class We1Stream(Stream):
 
     @property
     def channel(self):
-        return we1_data.selected(self.counts, self.published["capture"])[0]
+        return we1_data.selected(self.counts, self.settings["capture"])[0]
 
     def _received(self):
         return max(self.counts)
@@ -128,7 +128,7 @@ class We1Stream(Stream):
     def can_switch(self, current, channel):
         return type(channel) is int and 0 <= channel < len(self.items)
 
-    def change(self, settings, note="", *, channel=None):
+    def change(self, settings, note="", *, channel=None, persist=True):
         context = self.settings["capture"].copy()
         selected = self.channel
         if channel is not None:
@@ -142,12 +142,12 @@ class We1Stream(Stream):
                 raise ValueError("请先切回原始曲线并取消处理步骤，再切换采样阶段")
         elif self.variable and (settings.get("mode", "raw") != "raw" or settings.get("recipe")):
             context.update(channel=selected, followPhase=False)
-        return Recording.change(self, self._native(settings, context), note)
+        return Recording.change(self, self._native(settings, context), note, persist=persist)
 
     def view(self):
         with self.lock:
             all_items, info = self._snapshot()
-            options = self.published.copy()
+            options = self.settings.copy()
             context = options["capture"] = options["capture"].copy()
             requested = context["channel"]
             channel, present = we1_data.selected(self.counts, context)
@@ -155,7 +155,6 @@ class We1Stream(Stream):
                 context["channel"] = present.index(channel)
             selected = [all_items[present.index(channel)]] if present else []
             info.update(
-                revision=self.saved_revision,
                 savedFile=self.saved_file,
                 variable=self.variable,
                 total=(None if self.variable else self.total),
