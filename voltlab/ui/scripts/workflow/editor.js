@@ -3,6 +3,7 @@
 const recipes = new Map()
 let recipe = null
 let recipeKey = ''
+let recipeEpoch = 0
 let copySteps = []
 const operationNames = {
   smooth: '最小二乘平滑',
@@ -23,16 +24,19 @@ const operationNames = {
   reverse: '电流反号',
 }
 function newRecipe(steps = []) {
-  return { steps, undo: [], redo: [], original: false }
+  return { steps: structuredClone(steps), undo: [], redo: [], original: false }
 }
 function assignRecipe(ids, steps) {
   recipes.set(ids.join(','), newRecipe(steps || []))
 }
 function syncRecipe(ids) {
   if (!files.length) recipes.clear()
-  recipeKey = ids.join(',')
-  if (!recipes.has(recipeKey)) assignRecipe(ids, [])
-  recipe = recipes.get(recipeKey)
+  const key = ids.join(',')
+  if (!recipes.has(key)) assignRecipe(ids, [])
+  const next = recipes.get(key)
+  if (key !== recipeKey || next !== recipe) ++recipeEpoch
+  recipeKey = key
+  recipe = next
   renderRecipe()
 }
 function activeSteps() {
@@ -41,7 +45,8 @@ function activeSteps() {
 function commitRecipe(changed) {
   recipe.undo.push(recipe.steps)
   if (recipe.undo.length > 50) recipe.undo.shift()
-  recipe.steps = changed
+  recipe.steps = structuredClone(changed)
+  ++recipeEpoch
   recipe.original = false
   recipe.redo = []
   renderRecipe()
@@ -54,6 +59,7 @@ function undoRecipe(reverse = false) {
   if (!source.length) return
   target.push(recipe.steps)
   recipe.steps = source.pop()
+  ++recipeEpoch
   recipe.original = false
   renderRecipe()
   schedule(0)
@@ -68,9 +74,73 @@ function renderRecipe() {
   $('bypass').classList.toggle('selected', recipe.original)
   $('undoStep').disabled = !recipe.undo.length
   $('redoStep').disabled = !recipe.redo.length
+  if ($('resetRecipe')) $('resetRecipe').disabled = !recipe.steps.length
   const info = recipe.steps.map((p) => operationNames[p.op]).join(' → ')
   text('sequenceName', recipe.original ? '当前显示处理前数据' : info || '已还原')
   $('sequenceName').title = info
+}
+// The bridge is asynchronous: a directory monitor can change the selected
+// curves while a dialog is open. Never commit a validated step to a different
+// recipe, nor close a newer dialog when a stale response arrives.
+function recipeContext(panel) {
+  return { panel, key: recipeKey, target: recipe, epoch: recipeEpoch }
+}
+function recipeDialogAlive(context) {
+  return context.panel.isConnected && $('box').open
+}
+function recipeCurrent(context) {
+  return (
+    recipeDialogAlive(context) &&
+    view === 'curve' &&
+    context.key === recipeKey &&
+    context.target === recipe &&
+    context.epoch === recipeEpoch &&
+    checked().join(',') === context.key
+  )
+}
+function recipeStale(context) {
+  if (recipeDialogAlive(context)) text('feedback', '曲线或分析条件已变化，本次未应用。请关闭后重新打开数据处理。')
+  return false
+}
+function recipeSignature(request) {
+  const o = request.o
+  return JSON.stringify([
+    request.ids,
+    o.basis,
+    o.ref,
+    o.area,
+    o.limit,
+    o.scan,
+    o.currentSign,
+    o.conditionMode,
+    o.paper?.unit,
+    o.paper?.voltageUnit,
+    o.paper?.chargeUnit,
+  ])
+}
+async function validateRecipeChange(context, changed) {
+  if (context.panel.inert) return false
+  if (!recipeCurrent(context)) return recipeStale(context)
+  const req = payload()
+  if (req.ids.join(',') !== context.key) return recipeStale(context)
+  const signature = recipeSignature(req)
+  req.o.recipe = structuredClone(changed)
+  context.panel.inert = true
+  try {
+    await api('checkRecipe', req)
+    if (!recipeCurrent(context) || signature !== recipeSignature(payload())) return recipeStale(context)
+    commitRecipe(req.o.recipe)
+    return true
+  } catch (e) {
+    // A stale rejection belongs to the closed/old dialog only.
+    if (recipeCurrent(context) && signature === recipeSignature(payload())) throw e
+    return recipeStale(context)
+  } finally {
+    if (context.panel.isConnected) context.panel.inert = false
+  }
+}
+function resetRecipe() {
+  if (recipe?.steps.length) commitRecipe([])
 }
 function operationSummary(p) {
   const { op, ...args } = p
@@ -111,8 +181,12 @@ function operationSummary(p) {
   return operationNames[op] + '　' + Object.values(args).join(' · ')
 }
 function signalEditor(initial = 'smooth') {
+  if (!recipeKey) throw Error('请先选中要处理的曲线')
+  if (recipe.original) throw Error('正在对照原始值。请先返回处理结果，或点击还原原始值后重新处理。')
   const panel = el('div', '')
   panel.className = 'signalEditor'
+  const context = recipeContext(panel)
+  const current = () => recipeCurrent(context)
   const bench = el('div', ''),
     journal = el('div', '')
   panel.append(bench, journal)
@@ -143,20 +217,17 @@ function signalEditor(initial = 'smooth') {
     return change
   }
   const apply = btn('应用到曲线', async () => {
+    if (!current()) return recipeStale(context)
     const change = getStep()
     preview.stamp(change)
     points.stamp(change)
-    const steps = [...recipe.steps, change]
-    const req = payload()
-    req.o.recipe = steps
-    await api('checkRecipe', req)
-    commitRecipe(steps)
-    $('box').close()
+    const steps = [...context.target.steps, change]
+    if ((await validateRecipeChange(context, steps)) && recipeDialogAlive(context)) $('box').close()
   })
   apply.className = 'primary'
   bench.append(el('h2', '添加处理'), menu, args, desc, apply)
-  const preview = baselineBench(panel, journal, menu, args, apply, getStep)
-  const points = pointBench(panel, journal, menu, args, apply)
+  const preview = baselineBench(panel, journal, menu, args, apply, getStep, current)
+  const points = pointBench(panel, journal, menu, args, apply, current)
   function input(name, label, value, options) {
     const node = options ? select(options) : el('input', '')
     node.name = name
@@ -265,18 +336,22 @@ function signalEditor(initial = 'smooth') {
     r.append(el('span', i + 1 + '　' + operationSummary(step)))
     if (i)
       r.append(
-        btn('上移', () => {
-          const a = recipe.steps.slice()
+        btn('上移', async () => {
+          if (!current()) return recipeStale(context)
+          const a = context.target.steps.slice()
           a.splice(i, 1)
           a.splice(i - 1, 0, step)
-          commitRecipe(a)
-          signalEditor()
+          if ((await validateRecipeChange(context, a)) && recipeDialogAlive(context)) signalEditor()
         }),
       )
     r.append(
-      btn('移除', () => {
-        commitRecipe(recipe.steps.filter((_, j) => j !== i))
-        signalEditor()
+      btn('移除', async () => {
+        if (!current()) return recipeStale(context)
+        const a = context.target.steps.filter((_, j) => j !== i)
+        if (!a.length) {
+          resetRecipe()
+          signalEditor()
+        } else if ((await validateRecipeChange(context, a)) && recipeDialogAlive(context)) signalEditor()
       }),
     )
     journal.append(r)
@@ -284,13 +359,15 @@ function signalEditor(initial = 'smooth') {
   if (recipe.steps.length) {
     journal.append(
       btn('复制全部步骤', () => {
-        copySteps = structuredClone(recipe.steps)
+        if (!current()) return recipeStale(context)
+        copySteps = structuredClone(context.target.steps)
         text('feedback', '已复制，可在其他曲线中套用')
       }),
     )
     journal.append(
       btn('清除步骤', () => {
-        commitRecipe([])
+        if (!current()) return recipeStale(context)
+        resetRecipe()
         $('box').close()
       }),
     )
@@ -298,11 +375,9 @@ function signalEditor(initial = 'smooth') {
   if (copySteps.length)
     journal.append(
       btn('套用已复制步骤', async () => {
-        const req = payload()
-        req.o.recipe = copySteps
-        await api('checkRecipe', req)
-        commitRecipe(structuredClone(copySteps))
-        $('box').close()
+        if (!current()) return recipeStale(context)
+        const steps = structuredClone(copySteps)
+        if ((await validateRecipeChange(context, steps)) && recipeDialogAlive(context)) $('box').close()
       }),
     )
   dialog('数据处理 · ' + checked().length + ' 条输入', [panel])
@@ -328,10 +403,17 @@ function configureTransform() {
 function setupEditor() {
   bind('editSignal', signalEditor)
   bind('bypass', () => {
+    if (!recipe?.steps.length) return
     recipe.original = !recipe.original
+    ++recipeEpoch
     renderRecipe()
     schedule(0)
   })
+  const reset = btn('还原原始值', resetRecipe)
+  reset.id = 'resetRecipe'
+  reset.title = '清除本组选中曲线的处理步骤，不改原始数据；可撤销和重做'
+  reset.disabled = true
+  $('bypass').insertAdjacentElement('afterend', reset)
   bind('undoStep', () => undoRecipe())
   bind('redoStep', () => undoRecipe(true))
   $('transformOptions').oninput = configureTransform

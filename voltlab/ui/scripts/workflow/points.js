@@ -1,7 +1,7 @@
 'use strict'
 
 // Only the plot and the sample under the cursor cross the desktop bridge.
-function pointBench(panel, journal, menu, args, apply) {
+function pointBench(panel, journal, menu, args, apply, current = () => true) {
   const root = el('section', '')
   root.id = 'pointBench'
   root.className = 'baselineBench'
@@ -55,7 +55,7 @@ function pointBench(panel, journal, menu, args, apply) {
     nextHover = null,
     looking = false
   const cutting = () => menu.value === 'snip'
-  const isCurrent = () => !root.hidden && root.isConnected && $('box').open
+  const isCurrent = () => !root.hidden && root.isConnected && $('box').open && current()
 
   function closeView() {
     token++
@@ -83,7 +83,12 @@ function pointBench(panel, journal, menu, args, apply) {
     part.replaceChildren()
     if (field('note')) field('note').maxLength = 240
     if (playing) return error('请先结束当前记录，再修改采样点。')
-    render(1)
+    // signalEditor builds this panel before mounting it in the dialog.
+    // Do not start any preview for an editor already replaced/closed.
+    const ticket = token
+    queueMicrotask(() => {
+      if (ticket === token && isCurrent()) guard(() => render(1))
+    })
   }
   function error(message) {
     hint.textContent = message
@@ -95,6 +100,7 @@ function pointBench(panel, journal, menu, args, apply) {
     s.value = String(value)
   }
   async function render(index, branch = null) {
+    if (!isCurrent()) return
     const activeTrace = Number(trace.value || 0)
     if (!cutting()) field('index').disabled = field('value').disabled = true
     closeView()
@@ -132,7 +138,7 @@ function pointBench(panel, journal, menu, args, apply) {
       img.src = 'data:image/svg+xml;base64,' + data.svg
       selectPoint(data.selected)
     } catch (e) {
-      if (task === token) {
+      if (task === token && isCurrent()) {
         if (field('index')) field('index').disabled = false
         error(e.message)
       }
@@ -178,14 +184,14 @@ function pointBench(panel, journal, menu, args, apply) {
     await choose({ index })
   }
   async function choose(query) {
-    if (!data) return
+    if (!data || !isCurrent()) return
     const current = ++job
     apply.disabled = true
     try {
       const point = await api('pointSelection', { ...query, token: data.token })
       if (current === job && isCurrent()) selectPoint(point, 'new' in point)
     } catch (e) {
-      if (current === job) error(e.message)
+      if (current === job && isCurrent()) error(e.message)
     }
   }
   function refresh() {
@@ -392,7 +398,7 @@ function pointBench(panel, journal, menu, args, apply) {
   }
   pad.onpointerleave = clearHover
   pad.onpointerdown = (e) => {
-    if (e.button !== 0 || moving) return
+    if (e.button !== 0 || moving || !isCurrent()) return
     const pos = coord(e)
     if (!pos?.inside) return
     pad.focus({ preventScroll: true })
@@ -405,7 +411,7 @@ function pointBench(panel, journal, menu, args, apply) {
     const task = ++job
     guard(async () => {
       const result = await api('pointSelection', { x: item.x, token: data.token })
-      if (task !== job || moving !== item) return
+      if (task !== job || moving !== item || !isCurrent()) return
       item.point = result
       selected = result
       if (!cutting()) {
@@ -446,7 +452,7 @@ function pointBench(panel, journal, menu, args, apply) {
     { once: true },
   )
   function readIndex() {
-    if (indexTimer === null || root.hidden) return
+    if (indexTimer === null || !isCurrent()) return
     clearTimeout(indexTimer)
     indexTimer = null
     const idx = Number(field('index').value)
