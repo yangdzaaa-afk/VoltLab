@@ -274,8 +274,29 @@ class Profile:
         )
         if k in ("dpv", "npv", "dnpv"):
             if k == "dnpv":
-                w1 = self.num("width1", 0.001, 0.02)
-                w2 = self.num("width2", 0.001, 0.02)
+                # The general editor keeps its conservative 20 ms bound.
+                # The separately verified resistor path uses two 50 ms
+                # pulses. Admit only that exact bench profile (see the
+                # checked driver and docs/guide.md), not a wider arbitrary
+                # pulse range. Preview and later acquisition use the same
+                # values; no silent replacement with 20 or 50 ms.
+                x, y = (self.potentials[key][1] for key in ("ei", "ef"))
+                bench = (
+                    abs(x + y) < 1e-10
+                    and any(abs(abs(x) - v) < 1e-10 for v in (0.01, 0.015))
+                    and step == 0.001
+                    and amp == 0.005
+                    and period in (0.2, 0.3)
+                    and sw == 0.0167
+                    and not self.is_on("open1")
+                    and not self.quiet
+                    and self.num("sens") == 1e-4
+                    and self.num("width1", 0.001, 0.05) == self.num("width2", 0.001, 0.05) == 0.05
+                )
+                w1 = self.num("width1", 0.001, 0.05 if bench else 0.02)
+                w2 = self.num("width2", 0.001, 0.05 if bench else 0.02)
+                if bench:
+                    self.notes.append("50 ms 双脉冲是已核对内置电阻特例，不扩展通用样品参数范围")
             else:
                 w1 = self.num("width", 0.001, 10)
                 w2 = 0.0
