@@ -40,11 +40,18 @@ function quickValues(row, m) {
   field('变化量', metricLabel('变化量'))
   row.querySelector('button').append(values)
 }
+let lastMissingOverlay = null
 function renderChecks(checks = []) {
   const box = $('conditionNotes')
   box.hidden = !checks.length
   box.replaceChildren()
   if (!checks.length) return
+  const missing = {
+    reference: checks.some(x => x.includes('存在缺失的参比条件')),
+    area: checks.some(x => x.includes('存在未记录的电极面积')),
+  }
+  const review = typeof reviewOverlayConditions === 'function' && view === 'curve' &&
+    !playing && checked().length > 1 && (missing.reference || missing.area)
   const mismatch = checks.some((x) => x.includes('条件差异'))
   const hit = checks.some((x) => x.includes('首次达限'))
   const overflow = checks.some((x) => x.includes('量程溢出'))
@@ -60,10 +67,19 @@ function renderChecks(checks = []) {
           ? inspectionText('信号偏弱，建议复测', 'Weak signal; repeat recommended')
           : mismatch
             ? inspectionText('条件有差异', 'Conditions differ')
-            : inspectionText('数据与条件', 'Data and conditions')
-  box.classList.toggle('attention', mismatch || hit || overflow || stopped || weak)
+            : review
+              ? inspectionText('叠图缺少分析条件', 'Overlay conditions missing')
+              : inspectionText('数据与条件', 'Data and conditions')
+  box.classList.toggle('attention', mismatch || hit || overflow || stopped || weak || review)
   box.append(el('summary', heading + ' · ' + inspectionText(checks.length + ' 项', checks.length + (checks.length === 1 ? ' item' : ' items'))))
   for (const message of checks) box.append(el('p', message))
+  if (review) {
+    const notice = JSON.stringify([checked(), missing])
+    if (notice !== lastMissingOverlay) box.open = true
+    lastMissingOverlay = notice
+    box.append(btn(inspectionText('补充条件 / 保留原始单位…', 'Fill conditions / keep original units…'),
+      () => reviewOverlayConditions(missing)))
+  } else lastMissingOverlay = null
 }
 function renderHarmonics(s, colors) {
   const box = el('section', '')

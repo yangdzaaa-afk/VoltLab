@@ -6,7 +6,7 @@ from pathlib import Path
 from voltlab.analysis.simulation.chemistry import preset
 from voltlab.analysis.simulation.model import simulate
 from voltlab.analysis.simulation.results import trace
-from voltlab.data.conditions import comparison
+from voltlab.data.conditions import DENSITY, POTENTIAL, analysis_conditions, comparison
 from voltlab.desktop import dialogs
 from voltlab.formats import cal_file, cv_file, imp_file
 from voltlab.formats.dataio import bundle
@@ -29,6 +29,33 @@ def metadata(api, cmd, p):
     from voltlab.reporting.sheets.conditions import export
 
     return dialogs.save_as("VoltLab-采集条件对照.xlsx", export(report))
+
+
+def review_overlay_conditions(api, _cmd, p):
+    """Preflight explicit overlay choices without touching any raw record data."""
+    from voltlab.data import bench
+
+    ids = p["ids"]
+    if (
+        not isinstance(ids, list)
+        or len(ids) < 2
+        or any(type(i) is not int or not 0 <= i < len(api._items) for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError("请重新选择要叠加的曲线")
+    items = [api._items[i] for i in ids]
+    kind = items[0][1][0]
+    if kind not in POTENTIAL | DENSITY or any(d[0] != kind for _, d in items):
+        raise ValueError("请选中相同坐标类型的曲线")
+    choices = p["options"]
+    if not isinstance(choices, dict) or choices.get("basis") not in ("original", "raw", "rhe", "recorded"):
+        raise ValueError("请明确选择电位标度")
+    options = {**choices, "conditionMode": "confirmed"}
+    # Device-diagnostic inputs cannot be assigned sample conversion conditions.
+    if bench.guard(items, {}) or any(bench.we1(name) for name, _ in items):
+        raise ValueError("台架检查数据不可套用实际样品的参比或面积")
+    checks, _ = analysis_conditions(items, options)
+    return checks
 
 
 def example_files():
@@ -145,6 +172,7 @@ def open_quantitation(_api, _cmd, _p):
 
 COMMANDS = {
     "metadata": metadata,
+    "reviewOverlayConditions": review_overlay_conditions,
     "conditionsExcel": metadata,
     "examples": examples,
     "receiveTest": receive_test,

@@ -95,3 +95,54 @@ def test_no_silent_excel_truncation_or_nonfinite_input():
         comparison([item("sample", 面积=np.nan)])
     with pytest.raises(ValueError, match="长度"):
         export(comparison([item("sample", 描述="a" * 32768)]))
+
+
+def test_missing_overlay_can_review_common_conditions_without_editing_sources():
+    from copy import deepcopy
+
+    from tests.workflow.test_overlay_conditions import curve, known, settings
+    from voltlab.workflow.pipeline import prepare
+
+    api = Api()
+    api._add([curve("known", known()), curve("missing")])
+    original = deepcopy([n.metadata for n, _ in api._items])
+    request = {
+        "ids": [0, 1],
+        "options": {"basis": "raw", "ref": {"kind": "total", "offset": "0.8"}, "area": "0.5"},
+    }
+    reply = api.call("reviewOverlayConditions", request)
+    assert reply["ok"] and len(reply["value"]) == 2
+    options = settings(**request["options"], conditionMode="confirmed")
+    result = prepare(api._items, options)
+    assert result[0] == ("Potential (V vs. RHE)", "Current density (mA cm⁻²)")
+    for plotted, (_, raw) in zip(result[1], api._items, strict=True):
+        np.testing.assert_allclose(plotted[1], raw[1] + 0.8)
+        np.testing.assert_allclose(plotted[2], raw[2] * 1000 / 0.5)
+    for bad in ({"area": "2"}, {"ref": {"kind": "total", "offset": "0.7"}}):
+        conflict = dict(request, options=dict(request["options"], **bad))
+        assert not api.call("reviewOverlayConditions", conflict)["ok"]
+    raw = {"basis": "original", "area": ""}
+    assert api.call("reviewOverlayConditions", dict(request, options=raw))["ok"]
+    result = prepare(api._items, settings(**raw, conditionMode="confirmed"))
+    assert result[0][1] == "Current (mA)"
+    for plotted, (_, source) in zip(result[1], api._items, strict=True):
+        np.testing.assert_array_equal(plotted[1], source[1])
+    assert [n.metadata for n, _ in api._items] == original
+    assert not api.call("reviewOverlayConditions", {"ids": [0, 0], "options": raw})["ok"]
+    api._items[0][0].metadata["内置电阻"] = True
+    assert not api.call("reviewOverlayConditions", dict(request, options=raw))["ok"]
+
+
+def test_overlay_warning_dialog_preflights_and_preserves_selection():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to execute the desktop dialog")
+    subprocess.run(
+        [node, str(Path(__file__).with_name("overlay_review_ui.js")), str(Path(__file__).resolve().parents[2])],
+        check=True,
+        timeout=15,
+    )

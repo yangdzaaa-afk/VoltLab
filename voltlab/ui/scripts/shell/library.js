@@ -294,6 +294,80 @@ const conditionScope = (() => {
 function applySettings(r, target = 'current') {
   conditionScope.apply(r, target)
 }
+// Compare at a common scale without silently editing the source records.
+// The existing Python condition resolver rejects incompatible known values.
+function reviewOverlayConditions(missing) {
+  const ids = checked(), scope = ids.join(','), originalRows = ids.map(i => files[i])
+  if (view !== 'curve' || playing || ids.length < 2) return
+  const current = { basis: $('options').elements.basis.value, ref: ref(), area: conditionScope.area() }
+  const pane = el('div', '')
+  const basis = select([
+    ['raw', libraryLabel('参比电位 → RHE', 'Reference potential → RHE')],
+    ['rhe', libraryLabel('原数据已是 RHE，不再换算', 'Source already RHE; no conversion')],
+    ['original', libraryLabel('保留原始电位，不换算', 'Keep original potential; no conversion')],
+  ])
+  basis.value = current.basis === 'recorded' ? 'original' : current.basis
+  const kind = select(Array.from($('kind').options).map(o => [o.value, o.textContent]))
+  kind.value = current.ref.kind || ''
+  function field(value) {
+    const input = el('input', '')
+    input.value = value ?? ''
+    return input
+  }
+  const offset = field(current.ref.offset), ph = field(current.ref.ph), temp = field(current.ref.temp)
+  const area = field(current.area === 'recorded' ? '' : current.area)
+  const referenceFields = el('div', '')
+  const offsetRow = line(libraryLabel('参比偏移 / V', 'Reference offset / V'), offset)
+  const phRow = line('pH', ph), tempRow = line(libraryLabel('温度 / °C', 'Temperature / °C'), temp)
+  referenceFields.append(line(libraryLabel('参比电极', 'Reference electrode'), kind), offsetRow, phRow, tempRow)
+  const update = () => {
+    referenceFields.hidden = basis.value !== 'raw'
+    offsetRow.hidden = !['she', 'total'].includes(kind.value)
+    phRow.hidden = tempRow.hidden = kind.value === 'total'
+  }
+  basis.onchange = kind.onchange = update
+  update()
+  pane.append(el('p', libraryLabel(
+    '仅为当前所选曲线补充确认的分析条件，不会改写原始文件。若已记录的参比或面积不同，不能套用同一参数。',
+    'Confirm analysis conditions for this selection only. Original files are unchanged. Different known reference offsets or areas cannot be replaced with one common value.',
+  )))
+  if (missing.reference) pane.append(line(libraryLabel('电位标度', 'Potential scale'), basis), referenceFields)
+  if (missing.area) pane.append(line(libraryLabel('电极面积 / cm²（不填则绝对电流）', 'Electrode area / cm² (blank for absolute current)'), area))
+  function stillSelected() {
+    return pane.isConnected && $('box').open && !playing && view === 'curve' &&
+      checked().join(',') === scope && ids.every((i, j) => files[i] === originalRows[j])
+  }
+  async function apply(original = false) {
+    if (!stillSelected() || pane.inert) return
+    const options = { ...current }
+    if (missing.reference) {
+      options.basis = original ? 'original' : basis.value
+      options.ref = options.basis === 'raw' ? { kind: kind.value, offset: offset.value.trim(), ph: ph.value.trim(), temp: temp.value.trim() } : {}
+    }
+    if (missing.area) options.area = original ? '' : area.value.trim()
+    pane.inert = true
+    try {
+      await api('reviewOverlayConditions', { ids, options })
+      if (!stillSelected()) return
+      associate(null)
+      $('options').elements.basis.value = options.basis
+      conditionScope.apply(options)
+      $('box').close()
+      schedule(0)
+    } catch (error) {
+      if (stillSelected()) text('feedback', error.message)
+    } finally {
+      if (pane.isConnected) pane.inert = false
+    }
+  }
+  const buttons = el('div', '')
+  buttons.append(
+    btn(libraryLabel('确认并应用', 'Confirm and apply'), () => apply()),
+    btn(libraryLabel('不补充，保留原始单位', 'Do not fill; keep original units'), () => apply(true)),
+  )
+  pane.append(buttons)
+  dialog(libraryLabel('叠图 · 缺少分析条件', 'Overlay · missing analysis conditions'), [pane])
+}
 function conditions() {
   const options = queue.map((r, i) => [i, code(r.tech) + '　' + r.name])
   if (!options.length)
