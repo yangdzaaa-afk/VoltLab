@@ -91,6 +91,20 @@ CASES = {
     "time-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="5", amp="2")),
     "spaced-2mv": ("impt", dict(ei="0", freq="2000", zdt="3", duration="9", amp="2")),
     "longer-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="9", amp="2")),
+    "be-auto": (
+        "be",
+        dict(
+            ei=".005",
+            pre="0",
+            preTime="0",
+            dt=".2",
+            duration="2",
+            ratio="0",
+            charge=".000012",
+            beGuard="8",
+            auto="on",
+        ),
+    ),
     "be-timed-charge": (
         "be",
         dict(
@@ -324,12 +338,31 @@ def review(api, case):
 def check_record(path, case, stop, mark):
     items, settings, state = sessions.load(path)
     plan = settings["plannedDeviceCheck"]
+    expected = design(case)
+    if expected["tech"] == "be":
+        # Old BE records predate both the optional guard and the range selector.
+        for key, default in (("auto", "off"), ("beGuard", "")):
+            if key not in plan["row"]["fields"] and expected["fields"].get(key) == default:
+                expected["fields"].pop(key)
     if (
         state != ("stopped" if stop else "complete")
-        or plan["row"] != design(case)
+        or plan["row"] != expected
         or plan["scope"] != scope_for(case)
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    if case == "be-auto":
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items, stopped=stop)
+        [(name, (_, x, _, _))] = items
+        charge = np.abs(name.source["接收累积电量 / C"])
+        if not stop and not (
+            len(x) > 1
+            and np.all(charge[:-1] < np.float32(12e-6))
+            and charge[-1] >= np.float32(12e-6)
+            and name.metadata["截止证据"]["reasons"] == ["charge"]
+        ):
+            raise ValueError("BE 自动量程未按首次实收电量截止")
     if CASES[case][0] == "hmv":
         from voltlab.workflow import we1_data
 

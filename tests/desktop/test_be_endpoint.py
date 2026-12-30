@@ -91,9 +91,11 @@ def test_charge_uses_original_signed_integral_and_earliest_condition():
         e.feed(1e-6)
 
 
+@pytest.mark.parametrize("automatic", ["off", "on"])
 @pytest.mark.parametrize("fault", ["guard", "extra", "first"])
-def test_guard_tail_and_single_point_not_complete(api, monkeypatch, tmp_path, fault):
+def test_guard_tail_and_single_point_not_complete(api, monkeypatch, tmp_path, fault, automatic):
     d = row(ratio="20" if fault == "guard" else "50", charge="0.000000001" if fault == "first" else "")
+    d["fields"]["auto"] = automatic
     values = [1e-6] * 20 if fault == "guard" else [1e-6] if fault == "first" else [1e-6, 0]
     wire, _ = wirepoints(monkeypatch, d, values, extra=fault == "extra")
     r = run(api, d)
@@ -140,8 +142,10 @@ def test_charge_actual_wire_and_zero_baseline(api, monkeypatch, tmp_path, initia
     assert (endpoint["ratio_pct"] is None) is initial_zero
 
 
-def test_operator_stop_before_threshold_does_not_claim_cutoff(api, monkeypatch, tmp_path):
+@pytest.mark.parametrize("automatic", ["off", "on"])
+def test_operator_stop_before_threshold_does_not_claim_cutoff(api, monkeypatch, tmp_path, automatic):
     d = row(ratio="20")
+    d["fields"]["auto"] = automatic
     wire, _ = wirepoints(monkeypatch, d, [1e-6] * 3, fault="stop")
     r = run(api, d)
     assert wire.gate.wait(3)
@@ -166,6 +170,7 @@ def test_be_native_clock_and_non_preview_guard(api,monkeypatch,tmp_path):
     assert not api.call("instrumentPlanReview", {"row":dict(d,fields=dict(d["fields"],beGuard=".667"))})["ok"]
     legacy=row()
     legacy["fields"].pop("beGuard",None)
+    legacy["fields"].pop("auto",None)
     assert call(api,"instrumentPlanReview",{"row":legacy})["endpointGuardPoints"]==20
     review=call(api,"instrumentPlanReview",{"row":d})
     assert review["program"]["points"] is None
@@ -184,3 +189,61 @@ def test_be_native_clock_and_non_preview_guard(api,monkeypatch,tmp_path):
     assert state=="complete" and len(x)==len(y)==25 and x[-1]==pytest.approx(.333*25)
     assert end["reasons"]==["charge"] and end["charge_C"]<=-.00006
     assert describe(d,coeff={"ratio":trace["ratio"]})["bodySha256"]==sha256(bytes.fromhex(trace["series"]["request_hex"])).hexdigest()
+
+
+@pytest.mark.parametrize("dt", [".1", ".2"])
+def test_automatic_be_ranges_raw_charge_and_integrity(api, monkeypatch, tmp_path, dt):
+    from hashlib import sha256
+
+    from voltlab.experiments.native_program import describe
+
+    d = row(rhe=True, ratio="0", charge=str(8e-6 * float(dt)), preview="1")
+    d["fields"].update(dt=dt, auto="on")
+    d.update(area="2")
+    wire, spec = wirepoints(monkeypatch, d, [0]*3)
+    assert spec.size == (5 if dt == ".1" else 6)
+    # 3, 4, 5 µA across three distinct range tags. Threshold at point 3.
+    levels = [(3, .003), (4, .04), (5, .5)]
+    raw = b"".join(bytes([code]) + int((32768 + v*32768/10) * spec.divider).to_bytes(
+        spec.mode, "little") for code, v in levels)
+    i = next(i for i, (p, _) in enumerate(wire.steps) if p[2:] == wire.launch)
+    wire.steps[i] = wire.steps[i][0], raw
+    offer = call(api, "instrumentPlanReview", {"row": d})
+    assert offer["automaticRange"] and offer["initialRangeCode"] == 3
+    result = call(api, "instrumentPlanStart", dict(token=offer["token"], port="COM3", confirmed=True,
+                  paper={}, scope=offer["scope"], acceptVariableEndpoint=True))
+    api._session.thread.join(6)
+    assert api._session.state == "complete", api._session.message
+    [(name, (_, x, y, _))], settings, state = sessions.load(tmp_path / result["record"])
+    trace = name.metadata["WE1 原始记录"]
+    assert state == "complete" and len(x) == 3 and wire.stops == 2 and not wire.steps
+    assert settings["plannedDeviceCheck"]["row"] == d
+    assert name.source["量程码"].tolist() == [3,4,5]
+    assert name.source["实际灵敏度 / (A/V)"] == pytest.approx([1e-3,1e-4,1e-5])
+    assert y == pytest.approx([3e-6,4e-6,5e-6],abs=2e-10)
+    assert name.source["接收累积电量 / C"][-1] == pytest.approx(12e-6*float(dt),rel=1e-4)
+    assert name.source["方案折算电流密度 / (mA/cm²)"] == pytest.approx(y*500)
+    assert name.metadata["截止证据"]["reasons"] == ["charge"]
+    assert b"".join(s.raw for s in verify(trace).samples) == raw
+    native = describe(d,coeff={"ratio":trace["ratio"]})
+    assert native["automatic"] and native["rangePrefixBytes"] == 1
+    assert native["bodySha256"] == sha256(wire.launch).hexdigest()
+    bad = deepcopy(trace)
+    bad["series"]["readings"][0]["raw_hex"] = "0d" + raw[1:spec.size].hex()
+    with pytest.raises(ValueError):
+        verify(bad)
+
+
+def test_be_auto_rejects_saturation_and_bad_headers():
+    from voltlab.acquisition import we1_check as w
+    from voltlab.acquisition.checks import electrolysis
+
+    spec = electrolysis.continuous(5,200,20,ratio=1.0,automatic=True).channel(COEFF)
+    full = (65534 * spec.divider).to_bytes(spec.mode,"little")
+    with pytest.raises(IOError,match="饱和"):
+        w._guard(spec,b"\x06"+full,1)
+    with pytest.raises(ValueError,match="量程"):
+        w._guard(spec,b"\xff"+full,1)
+    for bad in (0,2,True):
+        with pytest.raises(ValueError):
+            be_endpoint.settings(dict(ratio_milli_pct=100,charge_pc=0,auto=bad))

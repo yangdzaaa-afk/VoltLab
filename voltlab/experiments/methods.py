@@ -19,7 +19,7 @@ GROUPS = {
         ("it", "恒电位 i-t", "ei duration dt charge qt sens scales aux"),
         ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux"),
         ("cc", "计时电量", "ei ef count pulse fast qt sens"),
-        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard"),
+        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard auto"),
         ("dpa", "差分脉冲电流", "ei clean cleanT open1 e1 t1 e2 t2 repeat qt sens scales"),
         (
             "ddpa",

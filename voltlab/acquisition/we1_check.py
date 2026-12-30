@@ -83,7 +83,7 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             mv = profile.get("mv", sign * 5)
             if reverse != (mv < 0):
                 raise ValueError("BE 电位极性与采集方案不符")
-            return electrolysis.continuous(mv, ms, budget, ratio=ratio)
+            return electrolysis.continuous(mv, ms, budget, ratio=ratio, automatic="auto" in profile)
         if method == "i-t" and it_endpoint.extended(profile):
             it_endpoint.bounds(profile)
             if reverse is not (profile["mv"] < 0):
@@ -218,6 +218,10 @@ def _guard(spec, raw, index, *, plan=None):
         raise ValueError("外接检查的 ADC 原码超出累加范围")
     source = cp_channel(spec, plan, raw)
     point = source.sample(raw, index, 0.0)
+    if spec.method == "BE" and spec.fixed_code is None and abs(point.volts[0]) >= spec.overflow_at:
+        # The legacy BE decoder does not flag overload. A small A/V scale
+        # can mask ADC saturation even when the computed current is small.
+        raise IOError("BE 自动量程采样饱和，已停止并保留原码")
     if source is not spec:
         if point.overflow or abs(point.volts[0]) >= 9.8 or abs(point.values[0]) > we1_current.MAX_NA * 1e-9:
             raise IOError("CP 保持电流溢出或超过 WE1 保护限值，保留原码")

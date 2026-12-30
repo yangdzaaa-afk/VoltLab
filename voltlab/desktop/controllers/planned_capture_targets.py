@@ -93,6 +93,10 @@ def review(api, row):
         if (response.get("ending") != "host-be-threshold"
                 or any(response.get(k)!=local[k] for k in ("endpointGuardPoints", "endpointGuardSeconds","samples","intervalS"))):
             raise ValueError("BE 截止审核响应不完整")
+        if any(response.get(k) != local.get(k) for k in ("automaticRange", "initialRangeCode")):
+            raise ValueError("BE 自动量程审核与方案不符")
+        if local.get("automaticRange"):
+            checked.update(automaticRange=True, initialRangeCode=local["initialRangeCode"])
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
                        endpointGuardSeconds=response["endpointGuardSeconds"], points=None)
     it_charge = row["tech"] == "it" and bool(str(raw_row["fields"].get("charge", "")).strip())

@@ -54,6 +54,9 @@ class Profile:
             )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
+        if k == "be" and "auto" not in self.d:
+            # Historical BE plans have no range field and used fixed code 4.
+            self.d = dict(self.d, auto="off")
         self.opts = METHODS[k][1]
         for key in self.opts:
             field = self.d.get(key)

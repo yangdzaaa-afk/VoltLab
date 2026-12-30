@@ -122,7 +122,13 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     }
     if endpoint_profile is not None:
         from voltlab.acquisition.checks.be_history import Storage, clock
-        store = Storage(clock(spec.interval, automatic=False))
+        store = Storage(clock(spec.interval, automatic=record.plan.automatic))
+        if record.plan.automatic:
+            info["量程"] = "自动，每个积分读数首字节为实际档位码"
+            name.source["量程码"] = np.array([s.raw[0] for s in p], dtype=float)
+            name.source["实际灵敏度 / (A/V)"] = np.array(
+                [spec.sample(s.raw, s.index, 0).sensitivity for s in p], dtype=float
+            )
         metrics = [store.feed(s.value) for s in p]
         name.source["接收累积电量 / C"] = np.array([m.charge for m in metrics])
         # A zero baseline has no finite ratio. Store an explicit validity

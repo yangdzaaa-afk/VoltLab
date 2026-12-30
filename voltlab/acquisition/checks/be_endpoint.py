@@ -18,14 +18,15 @@ EXTENDED = KEYS | {"mv", "ms", "count"}
 
 
 def settings(profile):
-    if (type(profile) is not dict or profile.keys() not in (KEYS, EXTENDED)
+    if (type(profile) is not dict or profile.keys() not in (KEYS, EXTENDED, KEYS | {"auto"}, EXTENDED | {"auto"})
+            or profile.get("auto", 1) != 1
             or any(type(v) is not int for v in profile.values())):
         raise ValueError("BE 计划格式无效")
     ms, n = profile.get("ms",100), profile.get("count",MAX_POINTS)
     # 100 ohm minimum series impedance, with the existing 100 µA read guard.
     if (abs(profile.get("mv",5)) > 10 or not 100 <= ms <= 100000
             or not 2 <= n <= 4000 or n*ms>500000000):
-        raise ValueError("BE 无源 WE1 按 100 Ω 及 100 µA 保护，固定量程限 ±10 mV，100–100000 ms，2–4000 点")
+        raise ValueError("BE 无源 WE1 按 100 Ω 及 100 µA 保护，限 ±10 mV，100–100000 ms，2–4000 点")
     return ms,n
 
 
@@ -43,7 +44,7 @@ def thresholds(profile):
 class Endpoint:
     def __init__(self, profile):
         self.ratio, self.charge = thresholds(profile)
-        self.storage = Storage(clock(settings(profile)[0] / 1000, automatic=False))
+        self.storage = Storage(clock(settings(profile)[0] / 1000, automatic="auto" in profile))
         self.result = None
 
     def feed(self, current):

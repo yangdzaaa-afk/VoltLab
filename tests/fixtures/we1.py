@@ -22,6 +22,8 @@ def word(spec, value=0.0):
         v = value / 1e-4 if spec.method in ("BE", "HMV") else -value * scale
     n = int((32768 + v * 32768 / spec.full_scale) * spec.divider)
     raw = n.to_bytes(max(2, spec.mode), "little")
+    if spec.method == "BE" and spec.fixed_code is None:
+        return b"\x04" + raw
     if spec.method == "HMV":
         return raw * 2 + b"\0"
     return b"\0" + raw if spec.method in ("CP", "PSA") else raw

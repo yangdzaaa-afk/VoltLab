@@ -163,8 +163,8 @@ def compile_requests(audit, *, coeff=None):
         ):
             raise ValueError("方案包含未映射的附加设置或版本")
         required = set(METHODS[tech][1])
-        if tech == "be" and "beGuard" not in row["fields"]:
-            required.remove("beGuard")
+        if tech == "be":
+            required -= {"beGuard", "auto"} - row["fields"].keys()
         if set(row["fields"]) != required or set(f) != required:
             raise ValueError("参数不完整，不能推定缺失设置")
         if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
@@ -285,11 +285,19 @@ def compile_requests(audit, *, coeff=None):
                 raise ValueError("BE 预电解时序尚未映射")
             ms, mv = _whole(f, "dt", 1000), _whole(f, "ei", 1000)
             electrolysis.validate_clock(mv, ms)
+            automatic = f.get("auto", "off") == "on"
+            if automatic:
+                out.update(automatic=True, initialRangeCode=3, rangePrefixBytes=1)
             out.update(points=None, intervalS=ms / 1000)
             if coeff is None or "ratio" not in coeff:
                 out.update(encoding="calibration", required="DAC 参考系数")
             else:
-                out.update(primary(method, [electrolysis.stream_request(mv, ms, ratio=coeff["ratio"])]))
+                out.update(
+                    primary(
+                        method,
+                        [electrolysis.stream_request(mv, ms, ratio=coeff["ratio"], automatic=automatic)],
+                    )
+                )
             out["notes"].append(
                 "电流比、目标电量由主机逐点核对。预览时长不控制截止，保护点数用尽仍未达限时保留不完整记录"
             )

@@ -212,7 +212,8 @@ def _details(row, checked):
         return dict(nativeScan=checked["nativeScan"])
     if row["tech"] == "be":
         return dict(ending=checked["ending"], endpointGuardPoints=checked["endpointGuardPoints"],
-                    endpointGuardSeconds=checked["endpointGuardSeconds"])
+                    endpointGuardSeconds=checked["endpointGuardSeconds"],
+                    **{k: checked[k] for k in ("automaticRange", "initialRangeCode") if k in checked})
     if row["tech"] == "it" and checked.get("ending") == "host-it-charge-or-time":
         review = {k: checked[k] for k in ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC")}
         # Even sustained operation at the largest transient limit cannot

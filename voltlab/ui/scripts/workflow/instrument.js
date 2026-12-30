@@ -1031,9 +1031,12 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (beEndpoint) {
     box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
     const n = reviewed.endpointGuardPoints, seconds = reviewed.program.interval * n
+    box.append(el('p', reviewed.automaticRange
+      ? instrumentLabel('自动量程从 1 mA/V 启动，每点按实收量程换算。电流超过 ±100 µA 或读数饱和时停止。', 'Auto range starts at 1 mA/V. Each reading uses its own range. Stops above ±100 µA or at ADC saturation.')
+      : instrumentLabel('固定灵敏度 100 µA/V。', 'Fixed sensitivity 100 µA/V.')))
     box.append(el('p', instrumentLabel(
-      `固定量程，无预电解。最多 ${n} 点（${Number(seconds.toFixed(6))} s）。未达截止时保留不完整记录。预览时长不控制采集。`,
-      `Fixed range, no pre-electrolysis. Up to ${n} points (${Number(seconds.toFixed(6))} s). The record stays incomplete if no threshold is reached. Preview duration does not control acquisition.`
+      `无预电解。最多 ${n} 点（${Number(seconds.toFixed(6))} s）。未达截止时保留不完整记录。预览时长不控制采集。`,
+      `No pre-electrolysis. Up to ${n} points (${Number(seconds.toFixed(6))} s). The record stays incomplete if no threshold is reached. Preview duration does not control acquisition.`
     )))
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))

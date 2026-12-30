@@ -43,8 +43,8 @@ def resolve(row):
     tech = row["tech"]
     fields = row.get("fields")
     required = set(METHODS[tech][1])
-    if tech == "be" and type(fields) is dict and "beGuard" not in fields:
-        required.remove("beGuard")
+    if tech == "be" and type(fields) is dict:
+        required -= {"beGuard", "auto"} - fields.keys()
     if type(fields) is not dict or fields.keys() != required:
         raise ValueError("WE1 方案缺少参数或含未知实验参数")
     if any(type(x) not in (str, int, float) for x in fields.values()):
@@ -72,6 +72,8 @@ def resolve(row):
                 raise ValueError("BE 保护时长必须为完整采样间隔的整数倍")
         if (abs(mv),ms,count) != (5,100,be_endpoint.MAX_POINTS):
             profile.update(mv=mv,ms=ms,count=count)
+        if fields.get("auto") == "on":
+            profile["auto"] = 1
         be_endpoint.thresholds(profile)
         config = we1_check.selection("BE", reverse=mv < 0, profile=profile)
     elif tech in ("cp", "cpcr", "istep"):
@@ -162,6 +164,7 @@ def resolve(row):
         rawFields=f,
         **(dict(loadLimits=we1_range.limits(plan)) if we1_range.active(plan) else {}),
         **(dict(automaticRange=True, initialRangeCode=plan.range_code) if spec.mode == 14 else {}),
+        **(dict(automaticRange=True, initialRangeCode=3) if tech == "be" and plan.automatic else {}),
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,

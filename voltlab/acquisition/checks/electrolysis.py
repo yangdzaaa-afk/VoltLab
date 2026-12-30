@@ -97,9 +97,9 @@ def _primary(mv, ms, *, automatic, ratio):
     return hi, (dt, mode, reload, prescale, factor, low, high), _packet(27, *args)
 
 
-def stream_request(mv, ms, *, ratio):
+def stream_request(mv, ms, *, ratio, automatic=False):
     """The BE primary contains no point or elapsed-time limit."""
-    return _primary(mv, ms, automatic=False, ratio=ratio)[2]
+    return _primary(mv, ms, automatic=automatic, ratio=ratio)[2]
 
 
 def continuous(mv, ms, budget, *, ratio, automatic=False):
