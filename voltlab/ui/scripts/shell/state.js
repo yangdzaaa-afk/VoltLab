@@ -18,25 +18,35 @@ let groups,
   watching = false
 const code = (k) => codes[k] || k.toUpperCase()
 const ref = () => Object.fromEntries(['kind', 'offset', 'ph', 'temp'].map((k) => [k, $(k).value]))
+// Analysis conditions must not silently replace a saved experimental draft.
+const planConditions = () => {
+  const p = typeof conditionScope === 'undefined'
+    ? { ref: ref(), area: $('area').value }
+    : conditionScope.plan()
+  return {ref: {...p.ref}, area: p.area}
+}
 const fields = () => Object.fromEntries(new FormData($('form')))
 const row = () => ({
   version: 2,
   ...(macroOrigin ? { macro: macroOrigin } : {}),
   ...(legacyFields ? { legacyFields } : {}),
   name: $('name').value.trim(),
-  ref: ref(),
-  area: $('area').value,
+  ...planConditions(),
   tech,
-  basis: $('basis').value,
+  basis: currentBasis,
+  ...(currentMethod(tech) ? { currentBasis: currentEntryBasis } : {}),
   fields: fields(),
 })
 function reflayout() {
   const k = $('kind').value
   $('manual').hidden = !['total', 'she'].includes(k)
-  $('temp').disabled = $('ph').disabled = k === 'total'
+  $('temp').disabled = $('ph').disabled = k === 'total' || !k
   $('offset').title = k === 'total' ? 'RHE 减原始电位，已含 pH 项' : '参比相对 SHE 的电位，尚未加 pH 项'
 }
-function method(k, values = {}) {
+function method(k, values = {}, entryBasis = null) {
+  // Keep an explicit unknown-reference option; blank pH/temperature may
+  // also be saved with a selected electrode type.
+  if (!$('kind').querySelector('option[value=""]')) $('kind').append(new Option('未指定参比', ''))
   tech = k
   $('benchStart').hidden = false
   const resistor = resistorChecks.includes(code(k))
@@ -44,6 +54,11 @@ function method(k, values = {}) {
   $('benchStart').title = benchLimits[code(k)]?.title || '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]
   text('caption', code(k) + '　' + title)
+  const fresh = !Object.keys(values).length
+  const area = Number(planConditions().area)
+  currentEntryBasis = currentMethod(k)
+    ? entryBasis || (fresh && Number.isFinite(area) && area > 0 ? 'density' : 'absolute')
+    : 'absolute'
   $('inputs').replaceChildren()
   for (const key of keys) {
     const label = fieldName(k, key),
@@ -54,7 +69,9 @@ function method(k, values = {}) {
       segments: [1, 2],
     } : {}
     if (['ftacv', 'hmv'].includes(k)) presets.sens = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
-    const value = values[key] ?? initial
+    const value = fresh && currentEntryBasis === 'density'
+      ? currentDefault(key, initial, area)
+      : values[key] ?? initial
     const options = presets[key]?.map((n) => [String(n), String(n)]) || choices[key]
     const node = options ? select(options) : el('input', '')
     node.name = key
@@ -78,6 +95,17 @@ function method(k, values = {}) {
     $('inputs').append(wrap)
   }
   desk.groupInputs(keys, values)
+  if (currentMethod(k)) {
+    const units = select([['absolute', 'mA'], ['density', 'mA cm⁻²']])
+    units.id = 'currentBasis'
+    units.value = currentEntryBasis
+    const unitLine = line('电流输入', units)
+    units.onchange = changeCurrentScale
+    const note = el('small', '')
+    note.id = 'currentBasisNote'
+    $('inputs').prepend(unitLine, note)
+    labelCurrentFields()
+  }
   $('methods').replaceChildren()
   const quick = ['cv', 'lsv', 'it', 'ca', 'eis', 'ocp', 'cp']
   if (!quick.includes(k)) quick[6] = k
@@ -101,8 +129,11 @@ function pick(k) {
   macroOrigin = null
   edit = -1
   planDetails = 'full'
-  method(k, draft?.fields)
-  setBasis(draft?.basis || 'rhe')
+  if (draft) applySettings(draft, 'wave')
+  method(k, draft?.fields, draft?.currentBasis)
+  // Fresh values default to RHE only if all relevant fields are present.
+  // Preserve the tag of a saved draft, even if its reference is incomplete.
+  setBasis(draft?.basis || (canUseRhe(planConditions().ref) ? 'rhe' : 'raw'))
   text('enqueue', '加入实验序列')
   $('name').value = code(k) + '_' + String(queue.length + 1).padStart(2, '0')
   switchView('wave')

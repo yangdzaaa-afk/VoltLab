@@ -418,10 +418,13 @@ def parse_macro(raw, filename, reference, area="", template=None):
             selected = technique
             fields = None
             if not selected and not identifier and template:
+                from voltlab.experiments.current_units import current_rebase
                 from voltlab.experiments.station import rebase
 
                 selected = template["tech"]
-                fields = rebase(template, "raw")
+                # CHI macro parameters always use physical current entry
+                # units. Do not relabel a density-tagged template as mA.
+                fields = current_rebase(dict(template, fields=rebase(template, "raw")), "absolute")
                 last["tech"] = selected
                 last["notes"].append("原宏未写方法，已按选定实验模板补入")
             if not selected:

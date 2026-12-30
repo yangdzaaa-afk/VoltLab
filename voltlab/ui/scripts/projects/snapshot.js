@@ -26,6 +26,7 @@ const projectState = (() => {
       filter: $('filter').value,
       limit: +$('limit').value,
       options: formData('options'),
+      analysisConditions: conditionScope.save(),
       styles: { wave: style('wave'), curve: style('curve') },
       models: {
         cvmodel: cvSim.get() ?? null,
@@ -50,10 +51,10 @@ const projectState = (() => {
     const draft = s.draft
     macroOrigin = draft.macro || null
     legacyFields = draft.legacyFields || null
-    method(draft.tech, draft.fields)
+    applySettings(draft, 'wave')
+    method(draft.tech, draft.fields, draft.currentBasis)
     $('name').value = draft.name
     setBasis(draft.basis)
-    applySettings(draft)
     if (s.models.quant) quant.restore(s.models.quant)
     if (s.models.circuit) circuits.restore(s.models.circuit)
     if (s.models.cvmodel) cvSim.restore(s.models.cvmodel)
@@ -66,8 +67,12 @@ const projectState = (() => {
     $('styleForm').reset()
     formSet($('styleForm'), s.styles.wave)
     styles.curve = s.styles.curve
+    conditionScope.restore(s.analysisConditions || [])
     if (list.length || s.view === 'curve') {
-      drawFiles(list, s.selection, [], true)
+      // Legacy projects used one shared strip; retain its explicitly saved value
+      // only for the saved selection, never for other imported traces.
+      const saved = s.analysisConditions ? null : { ...s.draft, basis: s.options.basis }
+      drawFiles(list, s.selection, [], true, saved)
       $('limit').value = s.limit
       text('pct', s.limit + '%')
       $('filter').value = s.filter

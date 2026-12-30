@@ -3,6 +3,7 @@
 const styles = {}
 function switchView(v) {
   const changed = view !== v
+  conditionScope.switch(v)
   if (changed) {
     plotNav.tool('')
     styles[view] = paper()
@@ -41,6 +42,8 @@ function payload() {
     ref: ref(),
     paper: paper(),
   }
+  if (view === 'curve' && !playing && ids.length && !internalSelection(ids) && !we1Selection(ids))
+    o.conditionMode = conditionScope.mode()
   if (o.basis === 'original') {
     delete o.ref
     o.shift = ''
@@ -122,10 +125,11 @@ function schedule(ms = 220, retain = false) {
   timer = setTimeout(async () => {
     try {
       const internal = internalSelection(), passive = we1Selection()
-      const needsRef = !internal && !passive && (
-        view === 'wave' ||
+      // Experiment preview gets its own reference result directly from the
+      // validated plan. Incomplete raw conditions are not a conversion error.
+      const needsRef = !internal && !passive && view !== 'wave' &&
         (['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
-          $('options').elements.basis.value === 'raw'))
+          $('options').elements.basis.value === 'raw')
       const shift = needsRef ? await api('reference', ref()) : null
       if (r !== revision) return
       const original = view === 'curve' && $('options').elements.basis.value === 'original'
@@ -137,6 +141,9 @@ function schedule(ms = 220, retain = false) {
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
         if (r !== revision) return
+        text('shift', d.shift == null ? '原始参比电位 · RHE 偏移未知' :
+          currentBasis === 'rhe' ? 'RHE 输入 · 实际 E参比 = RHE ' + signed(-d.shift) + ' V' :
+            '原始参比输入 · RHE = E参比 ' + signed(d.shift) + ' V')
         plotNav.shown(d.geometry, [d.unit, d.axis])
         image(d.img)
         text('resultTitle', '电位对照 / V')
@@ -146,7 +153,7 @@ function schedule(ms = 220, retain = false) {
           const tr = table.insertRow()
           for (const s of [
             fieldName(tech, key).split(' /')[0],
-            ...vs.map((v) => (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4)),
+            ...vs.map((v) => v == null ? '—' : (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4)),
           ])
             tr.insertCell().textContent = s
         }

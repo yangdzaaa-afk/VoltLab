@@ -484,9 +484,10 @@ const cvSim = (() => {
     if (!ids().length) {
       const data = await api('cvAdd')
       close()
-      applySettings({ ref: p.ref, area: cfg.area })
       resetAnalysis()
-      drawFiles(...data, [])
+      // The model's specified conditions belong to these generated curves,
+      // not to the current measurement draft or to other imported records.
+      drawFiles(...data, [], true, { ref: p.ref, area: cfg.area, basis: 'raw' })
       text('live', '模拟 CV · 非仪器采集')
       return
     }

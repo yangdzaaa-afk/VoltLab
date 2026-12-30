@@ -8,9 +8,10 @@ from voltlab.acquisition.usb_info import port_report
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import bench_methods
+from voltlab.experiments.current_units import current_rebase
 from voltlab.experiments.macro_import import parse_macro
 from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS
-from voltlab.experiments.station import rebase, upgrade_plan, validate
+from voltlab.experiments.station import rebase, reference_offset, upgrade_plan, validate
 from voltlab.experiments.thresholds import differences
 from voltlab.reporting.preview import waveform
 
@@ -21,6 +22,10 @@ def catalog(_api, _cmd, _p):
 
 def change_basis(_api, _cmd, p):
     return rebase(p["row"], p["target"])
+
+
+def change_current_basis(_api, _cmd, p):
+    return current_rebase(p["row"], p["target"])
 
 
 def ports(_api, _cmd, _p):
@@ -39,6 +44,10 @@ def preview_wave(_api, _cmd, p):
 
 def calculate_reference(_api, _cmd, p):
     return reference(p)
+
+
+def plan_reference(_api, _cmd, p):
+    return reference_offset(p)
 
 
 def validate_queue(_api, _cmd, p):
@@ -65,8 +74,9 @@ def read_macro(api, _cmd, p):
         api._imported_macro = (source.read_bytes(), source.name)
     if api._imported_macro is None:
         raise ValueError("请先打开宏")
-    reference(p["ref"])
-    return parse_macro(*api._imported_macro, p["ref"], p.get("area", ""), p.get("template"))
+    ref = p.get("ref") or {}
+    reference_offset(dict(basis="raw", ref=ref))
+    return parse_macro(*api._imported_macro, ref, p.get("area", ""), p.get("template"))
 
 
 def load_queue(_api, _cmd, _p):
@@ -82,10 +92,12 @@ def load_queue(_api, _cmd, _p):
 COMMANDS = {
     "catalog": catalog,
     "rebase": change_basis,
+    "rebaseCurrent": change_current_basis,
     "ports": ports,
     "probe": probe_port,
     "wave": preview_wave,
     "reference": calculate_reference,
+    "planReference": plan_reference,
     "queue": validate_queue,
     "savequeue": save_queue,
     "comparePlan": compare_plan,
