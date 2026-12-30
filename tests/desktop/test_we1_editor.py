@@ -458,7 +458,7 @@ def test_physical_bias_grid_is_independent_of_fixture_and_keeps_fractional_mv(ap
     assert describe(row)["encoding"] == "unmapped"
 
 
-@pytest.mark.parametrize("case", ["bias-range", "time-auto"])
+@pytest.mark.parametrize("case", ["bias-range", "time-auto", "time-sensitive"])
 def test_fixed_range_wire_and_native_per_window_selection(api, monkeypatch, case):
     import struct
     from copy import deepcopy
@@ -477,7 +477,11 @@ def test_fixed_range_wire_and_native_per_window_selection(api, monkeypatch, case
         wire = setup_peer(monkeypatch, p, [raw] * p.count)
         start(api, q)
     else:
-        assert p.automatic and p.range_code == 4
+        if case == "time-auto":
+            assert p.automatic and p.range_code == 4
+        else:
+            assert not p.automatic and p.range_code == 5 and p.amplitude_mv == 1
+            assert preview["excitationWord"] == 57
         wire, _ = clock.peer(monkeypatch, q, [2917, 5548, 8179])
         clock.start(api, q)
     run = api._session
@@ -494,6 +498,35 @@ def test_fixed_range_wire_and_native_per_window_selection(api, monkeypatch, case
     bad[2][0].metadata["灵敏度 / (A/V)"] *= 10
     with pytest.raises(ValueError, match="量程"):
         external_impedance_record.verify(bad, settings, state)
+
+
+@pytest.mark.parametrize(
+    "amp,word,coarse,gain",
+    [
+        ("1", 57, 0, 100),
+        ("1.125", 65, 0, 100),
+        ("10.6", 613, 0, 100),
+        ("10.61", 614, 0, 10),
+        ("99.9", 5784, 0, 10),
+        ("100", 579, 1, 10),
+        ("106.05", 614, 1, 10),
+        ("106.1", 614, 1, 1),
+        ("1500", 8685, 1, 1),
+    ],
+)
+def test_native_excitation_mux_and_fixture_boundary(api, amp, word, coarse, gain):
+    from voltlab.experiments.native_program import describe
+
+    row = we1_editor.design("bias-frequency")
+    row["fields"]["amp"] = amp
+    r = describe(row)
+    assert (r["excitationWord"], r["excitationScale"], r["voltageGain"]) == (word, coarse, gain)
+    assert bytes.fromhex(r["voltageRequest"])[4::2] == bytes([0, int(gain == 100), int(gain >= 10)])
+    q = api.call("instrumentPlanReview", dict(row=row, scope=we1_editor.SCOPE))
+    assert q["ok"] is (float(amp) <= 5)
+    if q["ok"]:
+        p = external_impedance.resolve(q["value"]["program"]["externalImpedance"])
+        assert p.amplitude_mv == float(amp)
 
 
 def test_fixed_range_and_fixture_are_independent(api):
@@ -545,7 +578,8 @@ def test_reduced_amplitude_is_opt_in_for_verified_we1_paths_only(api):
         dummy.resolve(reduced)
     for bad in (
         dict(small, amplitude_mv=True),
-        dict(small, amplitude_mv=3),
+        dict(small, amplitude_mv=0.99),
+        dict(small, amplitude_mv=5.01),
         dict(small, frequency=1000),
         dict(small, frequency=10000),
         dict(small, frequency=2361.5),

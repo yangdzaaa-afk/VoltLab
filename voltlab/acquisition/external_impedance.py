@@ -20,8 +20,10 @@ def check_fixed_load(plan):
         raise ValueError("自动量程起始档与原厂不一致")
     spectral.range_filter(plan.range_code)
     # The original WE1 fixture approaches 100 ohm in the split FFT band.
-    # A full pilot wider than 4 V requests a lower gain in 21.02.
-    if plan.range_code > 4 and 2 * plan.amplitude_mv / 1000 / 100 >= 4 * 10**-plan.range_code:
+    # Convert requested RMS to peak-to-peak before applying the 4 V rule.
+    # The calibrated pilot remains authoritative for the actual window.
+    expected_pp = 2 * 1.414 * plan.amplitude_mv / 1000 / 100
+    if plan.range_code > 4 and expected_pp >= 4 * 10**-plan.range_code:
         raise ValueError("原 WE1 模拟池在此激励、灵敏度下预计达到试读换档边界，请降低增益")
 
 
@@ -74,11 +76,11 @@ def resolve(config, interval=None, points=None):
         base = config.copy()
         mv = base.pop("amplitude_mv")
         if (
-            type(mv) is not int or mv != 2
+            type(mv) not in (int, float) or not 1 <= mv < 5
             or base.get("method") not in ("IMPE", "IMPT")
             or not fft_clock.supported(base.get("frequency"))
         ):
-            raise ValueError("外接阻抗的低幅激励仅支持 2 mV、1001 至 9999 Hz 的 IMPE 或 IMPT")
+            raise ValueError("原 WE1 模拟池定频激励限 1 至 5 mV、1001 至 9999 Hz")
         return replace(resolve(base, interval, points), amplitude_mv=mv)
     if type(config) is dict and "dc_mv" in config:
         base = config.copy()

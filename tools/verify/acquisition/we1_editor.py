@@ -67,6 +67,7 @@ CASES = {
     "mid-rhe": ("eis", dict(ei=".306", low="100", high="1000", ppd="5")),
     "bias-rhe": ("impe", dict(ei=".308", ef=".296", freq="2000", si="3", amp="2")),
     "bias-range": ("impe", dict(ei="-.004", ef=".008", freq="2361", si="3", amp="2", sens="1e-3")),
+    "time-sensitive": ("impt", dict(ei="0", freq="2361", zdt="1", duration="5", amp="1", sens="1e-5")),
     "time-auto": ("impt", dict(ei="0", freq="8192", zdt="1", duration="5", amp="2", auto="on")),
     "bias-frequency": ("impe", dict(ei=".008", ef="-.004", freq="2361", si="3", amp="2")),
     "time-frequency": ("impt", dict(ei="0", freq="8192", zdt="1", duration="5", amp="2")),

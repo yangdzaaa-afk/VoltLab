@@ -231,6 +231,13 @@ def compile_requests(audit, *, coeff=None):
                 )
             else:
                 out.update(spectral.fft_clock.details(cfg["frequency"]))
+                ac = spectral.excitation(cfg.get("amplitude_mv", 5))
+                out.update(
+                    excitationWord=ac.word,
+                    excitationScale=ac.coarse,
+                    voltageGain=ac.gain,
+                    voltageRequest=ac.mux.hex(),
+                )
                 code = cfg.get("range_code", 4)
                 out.update(
                     automatic=cfg.get("automatic", False),

@@ -233,7 +233,8 @@ class RangeHost(SpectralHost):
         # ADC amplitudes below the protected pilot thresholds on every range.
         center = self.get(OBJ + 0x136C)
         phase = 2 * np.pi * center * np.arange(sp.N) / sp.N
-        v = self.plan.amplitude_mv / 1000 * sp.VOLTAGE_GAIN * np.sin(phase)
+        # Inject a small independent second-channel signal on every gain.
+        v = 0.002 * self.plan.ac.gain * np.sin(phase)
         cur = -0.02 * np.sin(phase - 0.01 * i)
         return (
             struct.pack("<HHI", 32834, 32702, 32768 * sp.N)
@@ -290,6 +291,29 @@ def verify_transition(exe):
         points += RangeTransitionHost(exe).verify(
             p, internal=False, check=check, current=channel, voltage=channel, ratio=1.0
         )
+    return points
+
+
+def verify_amplitudes(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    host = RangeHost(exe)
+    points = 0
+    for i, mv in enumerate((1, 1.125, 10.6, 10.61, 99.9, 100, 106.05, 106.1, 1500)):
+        method = "IMPE" if i % 2 else "IMPT"
+        p = sp.Check(
+            method,
+            2361,
+            5,
+            5 if method == "IMPE" else 0,
+            True,
+            amplitude_mv=mv,
+            range_code=5 if mv == 1 else 4,
+        )
+        check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+        channel = dict(zero=0.0, gain=1.0)
+        points += host.verify(p, internal=False, check=check, current=channel, voltage=channel, ratio=1.0)
     return points
 
 
@@ -366,8 +390,12 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--clocks", action="store_true")
     parser.add_argument("--ranges", action="store_true")
+    parser.add_argument("--amplitudes", action="store_true")
     args = parser.parse_args()
     path = args.exe
+    if args.amplitudes:
+        print("原厂定频幅值与增益离线核对 %d 点，未连接仪器。" % verify_amplitudes(path))
+        raise SystemExit(0)
     if args.ranges:
         print("原厂定频自动档过载回退离线核对 %d 点，未连接仪器。" % verify_transition(path))
         print("外接定频阻抗档位核查 %d 组、%d 点，未连接仪器。" % verify_ranges(path))

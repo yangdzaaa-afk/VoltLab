@@ -65,14 +65,14 @@ def impedance(method, raw, *, external=False):
         hz = integer(raw["freq"], "频率")
         if external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
-    reduced = amplitude == 2 and (interleaved or external and fixed)
-    if raw["bias"] != "off" or (amplitude != 5 and not reduced):
+    variable_ac = (amplitude == 2 and interleaved) or (external and fixed and 1 <= amplitude <= 1500)
+    if raw["bias"] != "off" or (amplitude != 5 and not variable_ac):
         if external and method in ("impe", "impt"):
-            raise ValueError("外接定频阻抗要求关闭直流电流偏置，可选 2 或 5 mV")
+            raise ValueError("外接定频阻抗要求关闭直流电流偏置，交流幅值限 1 至 1500 mV")
         if interleaved:
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
-    options = dict(amplitude_mv=2) if reduced else {}
+    options = dict(amplitude_mv=numeric_mv(amplitude)) if amplitude != 5 else {}
     if fixed and external:
         code = {Decimal(10) ** -k: k for k in range(3, 7)}.get(number(raw["sens"]))
         if code is None:

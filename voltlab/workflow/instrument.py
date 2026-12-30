@@ -281,7 +281,7 @@ class InstrumentStream(Stream):
                     )
                 else:
                     self.info.update(
-                        {"频率 / Hz": p.frequency, "电压放大倍数": dummy.spectral.VOLTAGE_GAIN}
+                        {"频率 / Hz": p.frequency, "电压放大倍数": p.ac.gain}
                     )
                     if self.external_impedance:
                         clock = dummy.spectral.fft_clock.details(p.frequency)

@@ -110,7 +110,7 @@ def verify(items, settings, state, *, prefix=False):
             requested = Decimal(str(saved["row"]["fields"]["amp"]))
         except InvalidOperation as exc:
             raise ValueError("外接阻抗审核幅值无效") from exc
-        if not requested.is_finite() or requested != amplitude:
+        if not requested.is_finite() or requested != Decimal(str(amplitude)):
             raise ValueError("外接阻抗激励幅值与原始输入不符")
         # Older records did not retain the coordinate audit. A custom DC
         # program must always reconstruct its submitted and physical scales.
@@ -156,6 +156,8 @@ def verify(items, settings, state, *, prefix=False):
                         or n.metadata.get("采样时钟周期数") != clock["sampleClockTicks"] for n, _ in items
                     ) or any(k in saved and saved[k] != v for k, v in clock.items())):
                 raise ValueError("外接定频阻抗设定频率、合成频率或采样时钟不符")
+            if any(n.metadata.get("电压放大倍数") != plan.ac.gain for n, _ in items):
+                raise ValueError("定频阻抗电压通道增益不符")
             mode = "逐窗自动试读" if plan.automatic else "固定"
             legacy_range = plan.range_code == 4 and not plan.automatic and all(
                 "定频初始档" not in n.metadata and "定频量程" not in n.metadata for n, _ in items

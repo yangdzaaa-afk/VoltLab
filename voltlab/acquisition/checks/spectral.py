@@ -1,6 +1,6 @@
 """One pilot and one full two-channel capture per fixed-frequency point.
 
-The original 5 mV route is shared. The lower 2 mV route is WE1 only.
+Internal checks use 5 mV. The external route checks the load separately.
 """
 
 import struct
@@ -26,7 +26,6 @@ SAMPLE_SIZE = PILOT_SIZE + WINDOW_SIZE
 LIMIT = 1e-4
 ZERO = _packet(11, 32768)
 VOLTAGE_GAIN = 100.0
-MUX = _packet(123, 0, 1, 1)
 FILTER = _packet(6, 6, 0, 0)
 
 
@@ -52,9 +51,31 @@ def level(potential, ratio):
     return dac.bias(potential, ratio)[0]
 
 
+@dataclass(frozen=True)
+class Excitation:
+    word: int
+    coarse: int
+    gain: float
+
+    @property
+    def mux(self):
+        return _packet(123, 0, int(self.gain == 100), int(self.gain >= 10))
+
+
+def excitation(mv):
+    """21.02 733540 and 7C6620, 1 kHz < f < 10 kHz, second voltage input."""
+    if type(mv) not in (int, float) or not 1 <= mv <= 1500:
+        raise ValueError("IMPE / IMPT 交流幅值应在 1 至 1500 mV 之间")
+    rms = single(mv / 1000)
+    coarse = int(rms >= 0.1)
+    drive = rms if coarse else single(10 * rms)
+    word = int(single(drive * single(1.414)) * 4095)
+    peak = single(rms / single(0.707))
+    return Excitation(word, coarse, 100.0 if peak < 0.015 else 10.0 if peak < 0.15 else 1.0)
+
+
 def _window_command(frequency, record, amplitude_mv=5):
-    if type(amplitude_mv) is not int or amplitude_mv not in (2, 5):
-        raise ValueError("阻抗激励与已核对的频率、幅值不符")
+    ac = excitation(amplitude_mv)
     word, _, ticks = fft_clock.fixed(frequency)
     hi, lo = divmod(word, 1 << 14)
     return _packet(
@@ -64,8 +85,8 @@ def _window_command(frequency, record, amplitude_mv=5):
         1,
         lo,
         hi,
-        115 if amplitude_mv == 2 else 289,
-        0,
+        ac.word,
+        ac.coarse,
         N,
         65516,
         0,
@@ -86,7 +107,7 @@ class Check:
     count: int
     step_mv: float
     up: bool
-    amplitude_mv: int = field(default=5, kw_only=True)
+    amplitude_mv: float = field(default=5, kw_only=True)
     start_mv: float | None = field(default=None, kw_only=True)
     target_mv: float | None = field(default=None, kw_only=True)
     interval = 1.0
@@ -110,6 +131,10 @@ class Check:
     def end_mv(self):
         return self.mv + (self.count - 1) * (self.step_mv if self.up else -self.step_mv)
 
+    @property
+    def ac(self):
+        return excitation(self.amplitude_mv)
+
     def from_adc(self, rows, *, external=False):
         return self.channel(rows[0], rows[2], external=external)
 
@@ -122,7 +147,7 @@ class Check:
             current["gain"],
             voltage["zero"],
             voltage["gain"],
-            external=external, code=self.range_code,
+            external=external, code=self.range_code, voltage_gain=self.ac.gain,
         )
 
     def positions(self):
@@ -145,11 +170,11 @@ class Check:
             *base[17:],
             *imp_range.upper_band(self.range_code),
             offset,
-            (MUX, 5),
+            (self.ac.mux, 5),
             (ZERO, 2),
             (_packet(9, 1, 1), 5),
             offset,
-            (MUX, 5),
+            (self.ac.mux, 5),
         )
 
     def steps(self, index, x, ratio):
@@ -162,14 +187,14 @@ class Check:
         if self.automatic:
             yield from imp_range.upper_band(code)
         yield _packet(5, level(x, ratio), 1), 2
-        yield MUX, 5
+        yield self.ac.mux, 5
         yield range_filter(code), 100
         yield _window_command(self.frequency, False, self.amplitude_mv), 0
 
     def capture_steps(self, x, ratio, code):
         yield range_filter(code), 100
         yield _packet(5, level(x, ratio), 1), 2
-        yield MUX, 5
+        yield self.ac.mux, 5
         yield _window_command(self.frequency, True, self.amplitude_mv), 0
 
     def finish(self, last=None):
@@ -208,8 +233,11 @@ class Timed(Check):
     def channel(self, current, voltage, *, external=False):
         if external is not True:
             raise ValueError("IMPT 定时方案须选择独立 WE1 外接入口")
-        return TimedInput(self.method, self.count, self.frequency, current["zero"],
-                          current["gain"], voltage["zero"], voltage["gain"], external=True, code=self.range_code)
+        return TimedInput(
+            self.method, self.count, self.frequency, current["zero"], current["gain"],
+            voltage["zero"], voltage["gain"], external=True, code=self.range_code,
+            voltage_gain=self.ac.gain,
+        )
 
 
 def resolve(settings):
@@ -311,6 +339,13 @@ class Input(WindowInput):
     second_gain: float
     external: bool = False
     code: int = field(default=4, kw_only=True)
+    voltage_gain: float = field(default=VOLTAGE_GAIN, kw_only=True)
+
+    def check_gain(self):
+        if type(self.voltage_gain) is not float or self.voltage_gain not in (1.0, 10.0, VOLTAGE_GAIN):
+            raise ValueError("阻抗电压通道增益无效")
+        if not self.external and self.voltage_gain != VOLTAGE_GAIN:
+            raise ValueError("内阻检查增益不符")
 
     @property
     def sensitivity(self):
@@ -321,6 +356,7 @@ class Input(WindowInput):
 
     def __post_init__(self):
         range_filter(self.code)
+        self.check_gain()
         if type(self.external) is not bool or not self.external and self.code != 4:
             raise ValueError("阻抗接线类型无效")
         if (self.method not in METHODS or not fft_clock.supported(self.frequency)
@@ -347,7 +383,7 @@ class Input(WindowInput):
             10.0,
             self.second_zero,
             self.second_gain,
-            [(self.frequency, dt, DIVISOR, self.sensitivity, VOLTAGE_GAIN)],
+            [(self.frequency, dt, DIVISOR, self.sensitivity, self.voltage_gain)],
         )
 
     def pilot(self, data):
@@ -375,6 +411,7 @@ class Input(WindowInput):
 class TimedInput(Input):
     def __post_init__(self):
         range_filter(self.code)
+        self.check_gain()
         if (
             type(self.length) is not int or type(self.frequency) is not int or self.external is not True
             or self.method != "IMPT" or not fft_clock.supported(self.frequency)
@@ -450,13 +487,13 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if type(external) is not bool:
         raise ValueError("阻抗接线类型无效")
     if isinstance(plan, Check) and (
-        type(plan.amplitude_mv) is not int
+        type(plan.amplitude_mv) not in (int, float)
         or not fft_clock.supported(plan.frequency)
         or type(plan.automatic) is not bool or plan.automatic and plan.range_code != 4
         or not external and (plan.frequency not in CLOCKS or plan.range_code != 4 or plan.automatic)
-        or not (plan.amplitude_mv == 5 or external and plan.amplitude_mv == 2)
+        or not (plan.amplitude_mv == 5 or external and 1 <= plan.amplitude_mv <= 5)
     ):
-        raise ValueError("定频阻抗时钟或幅值未核对，2 mV 仅允许外接 WE1")
+        raise ValueError("定频阻抗时钟或幅值未核对，WE1 模拟池限 1 至 5 mV")
     if type(plan) is Timed and not external:
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     if not external and (getattr(plan, "start_mv", None) is not None or getattr(plan, "target_mv", None) is not None or (plan.method=="IMP" and plan.mv)):
