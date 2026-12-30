@@ -4,10 +4,10 @@ import hashlib
 from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name("multicolumn.opju")
-EVENT_SHA256 = "a8e4e86fcc8c61adaf46118ce28c9ec1a3f684e4812fe16760a3796a8c873595"
+EVENT_SHA256 = "8ce67225346bccdf41d824c3a1547eb61f12a22ba451594e395865c0395aefae"
 # Only pin the exact retained binary after the actual single-view desktop path
 # and isolated Origin reopening pass, not merely after candidate verification.
-TEMPLATE_SHA256 = "4239622c92d83c2208eee79daae98803b04ed7adbdec9ac5853473095fd8cab7"
+TEMPLATE_SHA256 = "16491cd63dd2fc71fc88f0155811b4a5a69abf1e081a5b452512fc2bbb5a5356"
 
 
 def template_bytes():

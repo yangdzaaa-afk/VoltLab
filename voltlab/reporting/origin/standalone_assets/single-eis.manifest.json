@@ -1,7 +1,7 @@
 {
   "format": "voltlab-opju-carrier/1",
-  "sha256": "70f9b73aeed69a7bdda85b90789f8faa1317d7f05e5b6a9628e6d0258a407ef1",
-  "file_bytes": 28666,
+  "sha256": "01d7c9402fdb59db021e35d6a82e058a5239d7dda8508be3ace29da89471069f",
+  "file_bytes": 28680,
   "container_build": "4.3835",
   "schema": [
     [

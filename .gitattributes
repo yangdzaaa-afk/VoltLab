@@ -10,3 +10,8 @@
 *.txt text eol=lf
 *.cmd text eol=crlf
 *.png binary
+
+# Exact OPJU/manifest hashes must survive Windows fresh checkouts.
+*.opju binary
+*.ogs text eol=lf
+voltlab/reporting/origin/standalone_assets/*.manifest.json text eol=lf

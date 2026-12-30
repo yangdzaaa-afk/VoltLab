@@ -224,3 +224,40 @@ def test_manifest_and_row_header_hygiene(four):
     modified[-1] ^= 1
     with pytest.raises(ValueError, match="SHA"):
         codec.encode(bytes(modified), manifest, four)
+
+
+def test_single_legend_creation_is_pinned_in_every_native_event():
+    import hashlib
+
+    from tools.verify.origin import pair as pair_event
+    from tools.verify.origin import template
+    from voltlab.reporting.origin import multicolumn_runtime, pair_runtime, transfer
+
+    source = template.SCRIPT.read_text(encoding="ascii")
+    assert hashlib.sha256(source.encode("ascii")).hexdigest() == transfer.EVENT_SHA256
+    assert (
+        hashlib.sha256(cases.event_source().encode("ascii")).hexdigest()
+        == multicolumn_runtime.EVENT_SHA256
+    )
+    assert (
+        hashlib.sha256(pair_event.event_source().encode("ascii")).hexdigest() == pair_runtime.EVENT_SHA256
+    )
+
+    first = b"if (vlCount == 1) legend;"
+    second = b"if (v2Count == 1) legend;"
+    # Origin's single plot does not necessarily create a Legend object. The
+    # guard must appear in the source and in every shipped event carrier,
+    # including the two independent slots and all typed dynamic donors.
+    assert source.count(first.decode("ascii")) == 1
+    assert pair_event.event_source().count(second.decode("ascii")) == 1
+    for path, other_count in (
+        (transfer.TEMPLATE, 0),
+        (multicolumn_runtime.TEMPLATE, 0),
+        (pair_runtime.TEMPLATE, 1),
+    ):
+        raw = path.read_bytes()
+        assert raw.count(first) == 1 and raw.count(second) == other_count
+    for kind, entries in standalone.APPROVED.items():
+        for entry in entries:
+            raw, _manifest = standalone._entry(entry)
+            assert raw.count(first) == 1 and raw.count(second) == int(kind == "pair")

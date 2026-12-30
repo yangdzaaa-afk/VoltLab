@@ -135,6 +135,7 @@
     }
     if (vlView[34]==1)
     {
+        if (vlCount == 1) legend;
         legend.text$ = vlText[5]$;
         legend.link = 1;
         legend.font = vlFont;

@@ -204,10 +204,10 @@ def test_pair_preflight_checks_actual_unverified_source_before_picker(monkeypatc
 
 def test_distributed_pair_template_is_exact_native_verified_asset():
     assert (
-        pair_runtime.TEMPLATE_SHA256 == "c1996e43790b435b6fdbb95c74f82751e2ccd5a89b078b3ece6d3e35a7d7b3f6"
+        pair_runtime.TEMPLATE_SHA256 == "8ece482378265ca6c4f40d2983e13b57c77462091594e9b66c55ce17e68be94d"
     )
     assert sha256(pair_runtime.template_bytes()).hexdigest() == pair_runtime.TEMPLATE_SHA256
     assert sha256(verification.event_source().encode("ascii")).hexdigest() == pair_runtime.EVENT_SHA256
     assert sha256(pair_runtime.TEMPLATE.with_name("empty.opju").read_bytes()).hexdigest() == (
-        "687239f70253153c3bd971c5c992313bbb25a001b39dd6847ecc6779da885191"
+        "e0e1ee6637e69261794018e21e8d6156c448a04c048c906e2b9fe568f665066c"
     )

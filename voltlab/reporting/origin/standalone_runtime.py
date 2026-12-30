@@ -17,54 +17,54 @@ APPROVED = {
     "single": (
         (
             "single-lsv-4",
-            "67321565fbe2f84ddd77deeeb4a0a27aab3e0c60c9d77f9d37e1606819aef95d",
-            "1471eff94586f4881a58c9ad1cfec9f6fd7d86d05464c3dc9d772fcbc52388b8",
+            "3f7ff916ebeffef1de50573acc14b90025e0500840998f10becc7fa34899600c",
+            "8278fa4df5bd9bd293442b4c5253b505460998b8726d9276d7b5332082f4c1b3",
         ),
         (
             "single-base",
-            "820abccbff4ffb34f8c2b086ecd110ccf43132762681b955acd0e2dc28a4a08a",
-            "4d6955879a804bbb14c50479334bbe443afbca65fe8ce8103e55072cd3dd1b99",
+            "9b3707d2abc328a8298d23476a52ab47e50af322580241f3ed6f63426414a75e",
+            "dd4182922fe8cfaab1beec81e86040613b20edba7df8cf34d3ced83ee2d991c3",
         ),
         (
             "single-eis",
-            "3636177c3f170769305fc3f816200a6e300c2cb5f9de9508f38254e784fdbfb7",
-            "70f9b73aeed69a7bdda85b90789f8faa1317d7f05e5b6a9628e6d0258a407ef1",
+            "751af36736bc902e7cf47103f223b9ef79c7111a3a81d13db58b2798e2b6cc40",
+            "01d7c9402fdb59db021e35d6a82e058a5239d7dda8508be3ace29da89471069f",
         ),
         (
             "single-tafel",
-            "27b972f43f12e32502663981d07e736100c7de48c7930bebf1d4c85c4aa71f08",
-            "521a26babe0b326a8bd6bf42a05ac75066f8bc7404c08513c5832e2c770cd66a",
+            "f53317795fe0bf418bd91aa791bd6614813550731bb791240d5bd7d9b4fe77b4",
+            "93d90107a7e3f6f6cb36f30c7a59661eea6298d5b06532f6f391025a6e7c2487",
         ),
         (
             "single-cdl",
-            "de21fe758ebbab486700f883be8778776d314c6735090e1501f5277a72c4e02d",
-            "eeeeb71959c7b4ece236fd1faaaffcd0ea2a756b9a5aca2c5b02b2cfd727c669",
+            "321324f3d4af0108f68a2557d908c423bda518a5dc27e5e871ffe8d714b24e42",
+            "dc91b224c28f64404f2e8f59b7e4b97b916a31f8ccef0dbe1b43bd9d9a85e99c",
         ),
     ),
     "multicolumn": (
         (
             "multi-base",
-            "621478a9e07de3498bae86e2145dd89cd2fbb8d15308f1bac05f902663c2a501",
-            "91534e210fea87598435bea4623a813ab9eea81ee1a9d925db16fef9880825cf",
+            "89fcce162cfd6df58366a3ccf94910bf94d8c94956309702cebcd3dd90997bf5",
+            "4f1c766a8f4df3a1e2b9f5aeaade18c21e55b7dcdd9f8981385af000d8cc63b0",
         ),
     ),
     "stage": (
         (
             "stage-it",
-            "b958dde9b961a08a668f2ca03c9e49a8dda00f6f2bc3a83da62618188ddd8a68",
-            "7575962399b4b99ae6a41caec7b5c9e4082ac9fbc85124c87349d70a34b188a8",
+            "50d8451ee322f8cf0519a148a706134c615acd1209fd297c127240433fd10d79",
+            "f4381da2c414207e465c0c88422267fc44fb45a4d890a64717896a2731045c9a",
         ),
     ),
     "pair": (
         (
             "pair-tafel",
-            "1ad4b7cafe002e1399a7da087d94ff6addeed179a940f30822e78e268c4f5d34",
-            "733bc92551f4b8294585d7b7b7dd6440642be8d799c183125eed8a0c3cd1b606",
+            "174961c9a79889254c9d37b03872f161d2b9d6336442dd5e652208436b1f05a6",
+            "37a259a206223185b8b60dd6d733ad695f7ec6a488f130f0425ffa76db6fcf29",
         ),
         (
             "pair-cdl",
-            "d9dd76317ab744bd40ea3e56dde01c1611fca266bc71e460b3b7deb2c01fd3d5",
-            "77a4d13ffb68a82eb56b2dda06b764e473e4271479451b1d91b7d210593de5b4",
+            "ab8ee6109bb85022255505117c3279b4f1cef7a1b38619f148b9e46cb70e3ff4",
+            "53d4e821a9c959d3f6e7fd2af09387df79b09e48d84160092806bd93ec5bbbec",
         ),
     ),
 }

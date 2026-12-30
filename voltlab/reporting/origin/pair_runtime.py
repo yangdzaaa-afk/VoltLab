@@ -13,10 +13,10 @@ from voltlab.reporting.origin import pair, runtime, standalone_route
 TEMPLATE = Path(__file__).with_name("pair.opju")
 # Canonical ASCII/LF hash of the fixed candidate event source; recorded by the
 # exact native generation and verification tool. Not an executable input.
-EVENT_SHA256 = "8b1e3ec9b835d68bab086f22a4788d1ef29814cf06bde282ff140691efd303ec"
+EVENT_SHA256 = "43fc49f48488fb04e63f69838fdbff417cc4d3308348ef5444d8ce941fc65756"
 # Only update this reviewed source constant once the identical retained
 # template binary has passed the Windows native verification, including Cdl.
-TEMPLATE_SHA256 = "c1996e43790b435b6fdbb95c74f82751e2ccd5a89b078b3ece6d3e35a7d7b3f6"
+TEMPLATE_SHA256 = "8ece482378265ca6c4f40d2983e13b57c77462091594e9b66c55ce17e68be94d"
 SCHEMA = pair.SHEETS
 MODES = pair.MODES
 

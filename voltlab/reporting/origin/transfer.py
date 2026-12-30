@@ -7,7 +7,8 @@ import numpy as np
 
 PROGID = "OrgLab1040.Application"
 DESIGNATIONS = {"X": 3, "Y": 0, "N": 1, "T": 1}
-TEMPLATE_HASH = "687239f70253153c3bd971c5c992313bbb25a001b39dd6847ecc6779da885191"
+EVENT_SHA256 = "5df45e6c435dbb240e063aa035c6136516361aeecf1ba190b4e515caeed4eed2"
+TEMPLATE_HASH = "e0e1ee6637e69261794018e21e8d6156c448a04c048c906e2b9fe568f665066c"
 TEMPLATE = Path(__file__).with_name("empty.opju")
 
 

@@ -159,7 +159,7 @@ def test_worker_independently_validates_digest_and_link_order(monkeypatch, tmp_p
 
 def test_distributed_multicolumn_template_is_exact_native_verified_asset():
     assert multicolumn_runtime.TEMPLATE_SHA256 == (
-        "4239622c92d83c2208eee79daae98803b04ed7adbdec9ac5853473095fd8cab7"
+        "16491cd63dd2fc71fc88f0155811b4a5a69abf1e081a5b452512fc2bbb5a5356"
     )
     assert (
         hashlib.sha256(multicolumn_runtime.template_bytes()).hexdigest()
