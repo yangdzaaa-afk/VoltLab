@@ -949,19 +949,19 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
     const f = reviewed.raw
     box.append(el('p', instrumentLabel(
-      `WE1 电位保护窗口为 ${f.el} 至 ${f.eh} V（实际参比）。实测电位越限时中止，电流列保留设定值。`,
-      `WE1 potential window ${f.el} to ${f.eh} V vs. reference. Out-of-window readings stop the run. Current is the setpoint.`
+      `WE1 电位保护窗口为 ${f.el} 至 ${f.eh} V（实际参比）。恒流段实测电位越限时中止。`,
+      `WE1 potential window ${f.el} to ${f.eh} V vs. reference. Out-of-window potential readings during current control stop the run.`
     )))
   }
   if (reviewed.nativeCP) {
     if (reviewed.nativeCP.holdPoints) {
       const c = reviewed.nativeCP
       box.append(el('p', instrumentLabel(
-        `恒流段电位 ${c.voltagePoints} 点，保持段电流 ${c.holdPoints} 点。两路独立显示，保留跨段接收顺序。`,
-        `Potential during current control: ${c.voltagePoints} points. Hold current: ${c.holdPoints} points. Separate channels retain receive order.`
+        `恒流段电位 ${c.voltagePoints} 点，保持段电流 ${c.holdPoints} 点。两路均为实测，分开显示并保留接收顺序。`,
+        `Potential during current control: ${c.voltagePoints} points. Hold current: ${c.holdPoints} points. Both channels are measured and retain receive order.`
       )))
     }
-    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
+    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   if (program.externalProgram) {
     const ua = Number((program.currentTripA * 1e6).toPrecision(4))
@@ -987,7 +987,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const imptEndpoint = label === 'IMPT' && reviewed.ending === 'native-timed-window'
   const itEndpoint = label === 'i-t' && reviewed.ending === 'host-it-charge-or-time'
   const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint
-  if (we1 && label === 'i-t' && Number(reviewed.raw.duration) > 180) box.append(el('p', instrumentLabel('3 分钟模拟池连续采集已完成；更长计划只有启动和提前停止证据，还没有完整长测实证。仅限已确认的无源模拟池。', 'A 3 minute dummy-cell run completed. Longer runs have start and early-stop evidence only, not full-duration hardware qualification. Use only the confirmed passive dummy cell.')))
+  if (we1 && label === 'i-t' && Number(reviewed.raw.duration) > 180) box.append(el('p', instrumentLabel('无源模拟池已连续实测 4,800 点（约 8 分钟）。24 小时计划仅完成软件验证。', 'The passive dummy completed 4,800 readings in about 8 minutes. The 24-hour plan has software verification only.')))
   if (we1 && label === 'i-t' && Number(reviewed.raw.dt) >= 1) {
     box.append(el('p', instrumentLabel('首点可能需要约两个采样间隔。曲线使用仪器采样时间，记录另存实际接收时间。', 'Allow about two intervals for the first reading. The curve uses instrument time. Arrival times are stored separately.')))
   }

@@ -1,0 +1,157 @@
+"""Run the WE1 design, review, live and archive UI using only a synthetic port."""
+
+import argparse
+import json
+import tempfile
+import threading
+import traceback
+from pathlib import Path
+from time import monotonic
+
+from pytest import MonkeyPatch
+
+from tests.desktop import test_be_endpoint, test_we1_plan
+from tools.check_desktop import controls
+from tools.verify.acquisition.we1_editor import design
+from voltlab.acquisition import station, we1_check
+from voltlab.desktop.controllers import capture, files, planning
+from voltlab.desktop.windows import Windows
+from voltlab.workflow import sessions
+
+
+def exercise(api, case, home, release):
+    ev, until, click = controls(api._window, timeout=8)
+    plot = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
+    until(plot + " && view==='wave'", "实验设计")
+    fields = design(case)["fields"]
+    tech = design(case)["tech"]
+    ev(f"setBasis('raw');pick('{tech}');true")
+    until(f"tech==='{tech}' && $('field_dt')", "选择方法")
+    ev(
+        "for (const [k,v] of Object.entries("
+        + json.dumps(fields)
+        + ")) { $('field_'+k).value=v }; schedule(0);true"
+    )
+    until(plot + " && !$('runPlanBench').disabled", "参数检查")
+    click("#runPlanBench")
+    until("$('box').open && $('body').textContent.includes('WE1')", "核对台架")
+    if not ev("$('body').querySelector('strong')?.textContent.includes('WE1')"):
+        ev(
+            "[...$('body').querySelectorAll('button')].find(b=>b.textContent.includes('WE1')).click();true"
+        )
+    until(
+        "$('body').querySelector('button.primary') && $('body').querySelector('input[type=checkbox]')",
+        "确认页",
+    )
+    note = ev("$('body').textContent")
+    assert ("保持段电流 25 点" if tech == "cp" else "60 点（19.98 s）") in note, note
+    assert ev("$('body').querySelector('button.primary').disabled")
+    ev("for (const b of $('body').querySelectorAll('input[type=checkbox]')) b.click();true")
+    click("#body button.primary")
+    until(plot + " && playing && signalInput.we1 && livePointCount>=2 && !$('snapshot').disabled", "采集")
+    if tech == "cp":
+        until("[...$('liveChannel').options].some(o=>o.value==='1' && !o.disabled)", "电流通道")
+        ev("$('liveChannel').value='1';$('liveChannel').dispatchEvent(new Event('change'));true")
+        until(plot + " && activeKind==='t' && $('liveChannel').value==='1'", "切换至保持电流")
+    click("#snapshot")
+    until("$('live').textContent.includes('1 次已保存分析标记')", "实时标记")
+    release.set()
+    until(plot + " && !playing && !signalInput.active && files.length>0", "采集完成")
+    (saved,) = home.glob("*.vlt")
+    items, settings, state = sessions.load(saved)
+    assert state == "complete", state
+    counts = [len(data[1]) for _, data in items]
+    assert counts == ([70, 25] if tech == "cp" else [25]), counts
+    assert settings["capture"]["channel"] == (1 if tech == "cp" else 0)
+    click("#archive")
+    until("$('recordPane')?.querySelector('.eventLink')", "归档")
+    click("#recordPane .historyList > div:not([hidden]) .eventLink")
+    until("$('eventPane')?.textContent.includes('WE1 采集标记')", "记录标记")
+    ev("[...$('eventPane').querySelectorAll('button')].find(b=>b.textContent==='回到此时').click();true")
+    until(plot + " && !$('box').open && $('live').textContent.includes('已恢复至标记点')", "重开标记")
+    mark = sessions.timeline(saved)[0]["points"]
+    prefix = [40, 7] if tech == "cp" else [10]
+    assert mark == sum(prefix)
+    assert ev("files.slice(-" + str(len(prefix)) + ").map(f=>f[2])") == prefix
+    click("#live .recordShortcut")
+    until("$('eventPane')?.textContent.includes('查看整份记录')", "历史快捷入口")
+    ev(
+        "[...$('eventPane').querySelectorAll('button')].find(b=>b.textContent==='查看整份记录').click();true"
+    )
+    until(
+        plot
+        + " && !$('box').open && $('live').textContent.includes('已恢复') && !$('live').textContent.includes('标记点')",
+        "重开整份",
+    )
+    assert ev("files.slice(-" + str(len(counts)) + ").map(f=>f[2])") == counts
+    return dict(method=tech, channels=counts, mark=mark)
+
+
+def main():
+    import serial
+    import webview
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("case", choices=("hold", "be-timed-charge"))
+    case = parser.parse_args().case
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no serial or SSH access allowed")
+
+    release = threading.Event()
+    with (
+        tempfile.TemporaryDirectory(prefix="voltlab-plan-window-") as folder,
+        MonkeyPatch.context() as mp,
+    ):
+        home = Path(folder)
+        mp.setattr(station, "configured", forbidden)
+        mp.setattr(serial, "Serial", forbidden)
+        mp.setattr(we1_check, "isolated", forbidden)
+        mp.setattr(sessions, "home", lambda: home)
+        mp.setattr(files, "example_files", lambda: [])
+        for mod in (capture, planning):
+            mp.setattr(mod, "candidates", lambda: ["COM3"])
+        mp.setattr(planning, "probe", forbidden)
+        mp.setattr(planning, "port_report", lambda: "模拟串口")
+        d = design(case)
+        if case == "hold":
+            wire, _, _ = test_we1_plan.substitute(mp, d)
+            remaining = 48 * 5 + 1
+        else:
+            wire, _ = test_be_endpoint.wirepoints(mp, d, [-7.3e-6] * 25)
+            remaining = 15 * 5
+        # Hold a synthetic prefix while WebView2 switches the live channel.
+        read = wire.read
+
+        def paced(size):
+            if wire.started and wire.in_waiting == remaining and not release.wait(20):
+                raise TimeoutError("synthetic port release")
+            return read(size)
+
+        wire.read = paced
+        mp.setattr(we1_check, "perf_counter", lambda: monotonic() / 10)
+        host = Windows(hidden=True)
+        api = host.create()
+        result = []
+
+        def run():
+            try:
+                result.append(exercise(api, case, home, release))
+            except Exception:
+                traceback.print_exc()
+            finally:
+                release.set()
+                for window in reversed(list(webview.windows)):
+                    window.destroy()
+
+        try:
+            webview.start(run, gui="edgechromium", private_mode=True)
+        finally:
+            host.shutdown()
+        if not result or wire.steps:
+            raise SystemExit("WE1 window check failed")
+        print(result[0])
+
+
+if __name__ == "__main__":
+    main()
