@@ -32,6 +32,20 @@ def test_terminal_column_evidence_and_corruption(api, monkeypatch, tmp_path, sto
     assert state == live.state and len(x) == n
     assert name.metadata["WE1 原始记录"] == live.trace
     assert we1_data.digest(live.trace) == name.metadata["原始 JSON SHA-256"]
+    from voltlab.data.tables import page, table_of
+    from voltlab.workflow.live_readout import LiveReadout
+
+    items, options, _ = sessions.load(path)
+    sample = page(table_of(items), start=n - 2, size=2)
+    assert len(sample["rows"]) == 2 and sample["total"] == n
+    assert "WE1 原始记录" not in sample["meta"]
+    assert sample["meta"]["原始 JSON SHA-256"] == we1_data.digest(live.trace)
+    assert items[0][0].metadata["WE1 原始记录"] == live.trace
+    summary = LiveReadout(path.name).values(items, options["capture"])
+    charge = summary["charge"]
+    assert charge["intervalIntegral"] == name.source[it_columns.INTEGRAL][-1]
+    assert charge["value"] == name.source["接收累积电量 / C"][-1]
+    assert charge["cutoffActive"] is True
     with closing(sqlite3.connect(path)) as db:
         original = db.execute("select meta from run").fetchone()[0]
         meta = json.loads(original)

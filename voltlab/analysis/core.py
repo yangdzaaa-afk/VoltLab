@@ -234,7 +234,17 @@ def process(items, o, *, trace_conditions=None):
                             f" · 氧化为正电量 {charge_text(-total)} · 方向设置前电量 {charge_text(total)}"
                         )
                     else:
-                        msg += f" · 接收累积电量 {charge_text(total)}"
+                        integral_q = source.get("按设定间隔积分电量 / C")
+                        if k == "t" and integral_q is not None and len(integral_q) >= len(x):
+                            msg += f" · 按设定间隔积分 {charge_text(integral_q[len(x) - 1])}"
+                            usage = (
+                                "截止用原厂累计"
+                                if meta.get("累计电量截止 / C") is not None
+                                else "原厂算法累计"
+                            )
+                            msg += f" · {usage} {charge_text(total)}"
+                        else:
+                            msg += f" · 接收累积电量 {charge_text(total)}"
             if (
                 k == "t"
                 and np.all(np.diff(x) > 0)

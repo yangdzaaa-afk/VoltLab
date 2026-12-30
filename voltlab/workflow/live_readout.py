@@ -212,11 +212,17 @@ class LiveReadout:
             return None
         value = _last(src.get("接收累积电量 / C"), n)
         if value is not None:
-            return dict(
+            charge = dict(
                 value=value,
                 kind="receiver",
                 source="接收端按原始电流与采样间隔逐点累计，不是固件独立库仑计数",
             )
+            if method == "i-t" and kind == "t":
+                precise = _last(src.get("按设定间隔积分电量 / C"), n)
+                if precise is not None:
+                    charge["intervalIntegral"] = precise
+                    charge["cutoffActive"] = meta.get("累计电量截止 / C") is not None
+            return charge
         value = _last(src.get("原表电量 / C"), n)
         if value is not None:
             return dict(value=value, kind="recorded", source="原始记录表中的电量列，来源由该记录决定")

@@ -62,6 +62,10 @@ def choose(tables, index):
 
 def page(tables, index=0, start=0, size=100):
     title, headers, arrays, info = choose(tables, index)
+    # The grid requests this payload again on every page. Raw readings
+    # are already available in the numeric columns and the verified VLT.
+    if isinstance(info.get("WE1 原始记录"), dict):
+        info = {k: v for k, v in info.items() if k != "WE1 原始记录"}
     n = len(arrays[0])
     if not 1 <= size <= 500:
         raise ValueError("请每次读取 1 至 500 个点")

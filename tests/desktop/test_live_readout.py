@@ -200,6 +200,16 @@ def test_real_footer_format_keeps_voltage_in_v_and_charge_in_c():
         {"potential": {"value": 0.6, "source": "原始电位", "setpoint": False}},
         {"charge": {"value": 3e-6, "kind": "native_model", "source": "原厂主机算法"}},
         {"charge": {"value": 4e-6, "kind": "integral", "source": "首末采样点之间"}},
+        {"charge": {"value": -0.58, "intervalIntegral": -0.59, "kind": "receiver", "source": "接收端"}},
+        {
+            "charge": {
+                "value": -0.58,
+                "intervalIntegral": -0.59,
+                "cutoffActive": True,
+                "kind": "receiver",
+                "source": "接收端",
+            }
+        },
     ]
     subprocess.run(
         [
@@ -219,6 +229,9 @@ def test_real_footer_format_keeps_voltage_in_v_and_charge_in_c():
         assert.equal(formatted[1].text, 'E原始 0.6 V')
         assert.match(formatted[2].text, /Q原厂算法复算.* C/)
         assert.match(formatted[3].text, /Q首末积分.* C/)
+        assert.equal(formatted[4].text, 'Q按设定间隔积分 -0.59 C')
+        assert.match(formatted[4].detail, /Q原厂累计 -0.58 C/)
+        assert.match(formatted[5].text, /Q按设定间隔积分 -0.59 C.*Q截止累计 -0.58 C/)
         """,
             str(path),
         ],

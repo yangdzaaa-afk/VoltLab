@@ -121,7 +121,17 @@ function liveMeasurementText(readout) {
         integral: streamLabel('Q首末积分', "Q first-to-last integral"),
         recorded: streamLabel('Q记录', "Q recorded"),
       }[kind] || streamLabel('Q记录', "Q recorded")
-    values.push(label + ' ' + fmt(value) + ' C')
+    const { intervalIntegral, cutoffActive } = readout.charge
+    if (kind === 'receiver' && Number.isFinite(intervalIntegral)) {
+      const q = streamLabel('Q按设定间隔积分 ', "Q interval sum ") + fmt(intervalIntegral) + ' C'
+      const native = (cutoffActive ? streamLabel('Q截止累计 ', "Q cutoff sum ") : streamLabel('Q原厂累计 ', "Q vendor sum ")) + fmt(value) + ' C'
+      values.push(q)
+      if (cutoffActive) values.push(native)
+      details.push(q + streamLabel('（含首个采样周期，双精度）', " (includes the first interval, double precision)"))
+      details.push(native + streamLabel('（逐点单精度）', " (single precision per sample)"))
+    } else {
+      values.push(label + ' ' + fmt(value) + ' C')
+    }
     details.push(streamKnown(source) + '：' + fmt(value) + ' C')
     if (caution) details.push(streamKnown(caution))
   }
