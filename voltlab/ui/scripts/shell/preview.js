@@ -65,8 +65,12 @@ function payload() {
     o.cycle = ''
     o.scan = ''
   }
-  if (ids.length !== 1 || !['STEP','CA','CC','SSF'].includes(files[ids[0]]?.[4]) ||
-      !['raw','chargeTime','ssfSweep','ssfHold'].includes(o.mode)) delete o.stageTail
+  if (
+    ids.length !== 1 ||
+    !['STEP', 'CA', 'CC', 'SSF'].includes(files[ids[0]]?.[4]) ||
+    !['raw', 'chargeTime', 'ssfSweep', 'ssfHold'].includes(o.mode)
+  )
+    delete o.stageTail
   if (o.mode !== 'netCharge') delete o.beResidual
   if (o.mode !== 'fourier') delete o.ftView
   if (!o.ftView || +o.limit < 100 || o.ftAlignment !== 'aligned') delete o.ftAlignment
@@ -97,7 +101,9 @@ function schedule(ms = 220, retain = false) {
   if (view === 'curve') hand.sync()
   plotNav.before()
   chartNotes.sync()
-  const missing = view === 'curve' && $('options').elements.basis.value === 'original' &&
+  const missing =
+    view === 'curve' &&
+    $('options').elements.basis.value === 'original' &&
     checked().some((i) => files[i][5] === 'unscaled')
   $('strip').classList.toggle('nativeVoltage', missing)
   $('nativeStatus').hidden = !missing
@@ -124,26 +130,44 @@ function schedule(ms = 220, retain = false) {
   $('play').disabled = view === 'wave' || !payload().ids.length
   timer = setTimeout(async () => {
     try {
-      const internal = internalSelection(), passive = we1Selection()
+      const internal = internalSelection(),
+        passive = we1Selection()
       // Experiment preview gets its own reference result directly from the
       // validated plan. Incomplete raw conditions are not a conversion error.
-      const needsRef = !internal && !passive && view !== 'wave' &&
-        (['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
-          $('options').elements.basis.value === 'raw')
+      const needsRef =
+        !internal &&
+        !passive &&
+        view !== 'wave' &&
+        ['E', 'V', 'ZE'].includes(files[checked()[0]]?.[1]) &&
+        $('options').elements.basis.value === 'raw'
       const shift = needsRef ? await api('reference', ref()) : null
       if (r !== revision) return
       const original = view === 'curve' && $('options').elements.basis.value === 'original'
-      text('shift', internal ? '内置电阻 · 不换算 RHE'
-        : passive ? 'WE1 原始读数 · 不换算 RHE'
-        : needsRef ? 'RHE = E参比 ' + signed(shift) + ' V'
-        : missing ? '未记录参比 · 显示原始电位'
-        : original ? '原始电位 · 不换算 RHE' : '当前数据不换算电位')
+      text(
+        'shift',
+        internal
+          ? '内置电阻 · 不换算 RHE'
+          : passive
+            ? 'WE1 原始读数 · 不换算 RHE'
+            : needsRef
+              ? 'RHE = E参比 ' + signed(shift) + ' V'
+              : missing
+                ? '未记录参比 · 显示原始电位'
+                : original
+                  ? '原始电位 · 不换算 RHE'
+                  : '当前数据不换算电位',
+      )
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
         if (r !== revision) return
-        text('shift', d.shift == null ? '原始参比电位 · RHE 偏移未知' :
-          currentBasis === 'rhe' ? 'RHE 输入 · 实际 E参比 = RHE ' + signed(-d.shift) + ' V' :
-            '原始参比输入 · RHE = E参比 ' + signed(d.shift) + ' V')
+        text(
+          'shift',
+          d.shift == null
+            ? '原始参比电位 · RHE 偏移未知'
+            : currentBasis === 'rhe'
+              ? 'RHE 输入 · 实际 E参比 = RHE ' + signed(-d.shift) + ' V'
+              : '原始参比输入 · RHE = E参比 ' + signed(d.shift) + ' V',
+        )
         plotNav.shown(d.geometry, [d.unit, d.axis])
         image(d.img)
         text('resultTitle', '电位对照 / V')
@@ -153,17 +177,21 @@ function schedule(ms = 220, retain = false) {
           const tr = table.insertRow()
           for (const s of [
             fieldName(tech, key).split(' /')[0],
-            ...vs.map((v) => v == null ? '—' : (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4)),
+            ...vs.map((v) => (v == null ? '—' : (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4))),
           ])
             tr.insertCell().textContent = s
         }
         if (Object.keys(d.values).length) $('notes').append(table)
         else text('notes', '当前方法无固定电位设定')
         planReport(d)
-        const duration = d.duration != null ? time(d.duration)
-          : tech === 'cp' ? '时长随电位变化'
-          : tech === 'psa' ? '达到终止电位结束'
-          : '时长待定'
+        const duration =
+          d.duration != null
+            ? time(d.duration)
+            : tech === 'cp'
+              ? '时长随电位变化'
+              : tech === 'psa'
+                ? '达到终止电位结束'
+                : '时长待定'
         $('readout').append(el('b', code(tech)), el('span', d.note), el('b', duration))
         text('hint', '仅显示实验设定，未向仪器发送指令。')
         status('离线编排　·　' + methods[tech][0] + '　·　' + d.axis)

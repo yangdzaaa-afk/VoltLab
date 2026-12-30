@@ -10,10 +10,14 @@ function editSequence(key) {
     ? ['起点 V', '终点 V', '扫速 mV/s', '阶跃 V', '时长 s']
     : [currents ? '电流 ' + currentUnit : '电位 V', '时长 s']
   const limit = mixed ? 6 : 12
-  const initial = input.value.replaceAll('，', ',').replaceAll('：', ':').split(',').map((s) => {
-    const values = s.split(':')
-    return cols.map((_, j) => j === cols.length - 1 ? values.slice(j).join(':') : values[j] ?? '')
-  })
+  const initial = input.value
+    .replaceAll('，', ',')
+    .replaceAll('：', ':')
+    .split(',')
+    .map((s) => {
+      const values = s.split(':')
+      return cols.map((_, j) => (j === cols.length - 1 ? values.slice(j).join(':') : (values[j] ?? '')))
+    })
   if (initial.length > limit) throw Error('最多 ' + limit + ' 行，请先检查分步表文本')
   const context = row()
   const table = el('table', '')
@@ -31,15 +35,17 @@ function editSequence(key) {
   const note = el('p', '')
   note.className = 'stepNotice'
   note.setAttribute('role', 'status')
-  let tick = 0, wait, checked = ''
+  let tick = 0,
+    wait,
+    checked = ''
   const number = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
   const clean = (s) => s.trim().replaceAll('−', '-')
   const valid = (s) => number.test(s) && Number.isFinite(Number(s))
   function rows() {
-    return Array.from(body.rows, r => Array.from(r.querySelectorAll('input'), f => clean(f.value)))
+    return Array.from(body.rows, (r) => Array.from(r.querySelectorAll('input'), (f) => clean(f.value)))
   }
   function compact(values) {
-    return values.map(v => v.join(':')).join(',')
+    return values.map((v) => v.join(':')).join(',')
   }
   function check() {
     const serial = ++tick
@@ -51,11 +57,13 @@ function editSequence(key) {
     report.classList.remove('error')
     const values = rows()
     let issue = ''
-    values.forEach((r, i) => r.forEach((s, j) => {
-      const ok = valid(s)
-      body.rows[i].cells[j + 1].firstChild.setAttribute('aria-invalid', String(!ok))
-      if (!ok && !issue) issue = '请在第 ' + (i + 1) + ' 行填写有效的' + cols[j].split(' ')[0]
-    }))
+    values.forEach((r, i) =>
+      r.forEach((s, j) => {
+        const ok = valid(s)
+        body.rows[i].cells[j + 1].firstChild.setAttribute('aria-invalid', String(!ok))
+        if (!ok && !issue) issue = '请在第 ' + (i + 1) + ' 行填写有效的' + cols[j].split(' ')[0]
+      }),
+    )
     if (issue) {
       report.textContent = issue
       report.classList.add('error')
@@ -93,14 +101,14 @@ function editSequence(key) {
     if (pasted.length > 16000) return fail('请只复制所需的数字区域')
     const lines = pasted.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n')
     if (i + lines.length > limit) return fail('从当前行开始最多可放 ' + (limit - i) + ' 行')
-    const block = lines.map(s => s.split(/[\t,，]/).map(clean))
-    if (block.some(r => r.length !== block[0].length || j + r.length > cols.length))
+    const block = lines.map((s) => s.split(/[\t,，]/).map(clean))
+    if (block.some((r) => r.length !== block[0].length || j + r.length > cols.length))
       return fail('列数不一致或超出表格，请从对应列开始')
     if (!block.flat().every(valid)) return fail('只支持数值，请检查表头、空格和缺失项')
     const all = rows()
     block.forEach((r, k) => {
       if (i + k === all.length) all.push(cols.map(() => ''))
-      r.forEach((s, c) => all[i + k][j + c] = s)
+      r.forEach((s, c) => (all[i + k][j + c] = s))
     })
     paint(all, i, j)
     note.textContent = '已填入第 ' + (i + 1) + ' 至 ' + (i + block.length) + ' 行，其他单元格保留'
@@ -123,8 +131,8 @@ function editSequence(key) {
         f.spellcheck = false
         f.autocomplete = 'off'
         f.setAttribute('aria-label', '第 ' + (i + 1) + ' 行 ' + cols[j])
-        f.onpaste = event => paste(event, i, j)
-        f.onkeydown = event => {
+        f.onpaste = (event) => paste(event, i, j)
+        f.onkeydown = (event) => {
           if (event.key !== 'Enter') return
           event.preventDefault()
           const target = i + (event.shiftKey ? -1 : 1)
@@ -142,16 +150,26 @@ function editSequence(key) {
       }
       action('↑', '上移', () => move(i, i - 1), !i)
       action('↓', '下移', () => move(i, i + 1), i === values.length - 1)
-      action('复制', '复制', () => {
-        const all = rows()
-        all.splice(i + 1, 0, [...all[i]])
-        paint(all, i + 1)
-      }, add.disabled)
-      action('移除', '移除', () => {
-        const all = rows()
-        all.splice(i, 1)
-        paint(all, Math.min(i, all.length - 1))
-      }, values.length === 1)
+      action(
+        '复制',
+        '复制',
+        () => {
+          const all = rows()
+          all.splice(i + 1, 0, [...all[i]])
+          paint(all, i + 1)
+        },
+        add.disabled,
+      )
+      action(
+        '移除',
+        '移除',
+        () => {
+          const all = rows()
+          all.splice(i, 1)
+          paint(all, Math.min(i, all.length - 1))
+        },
+        values.length === 1,
+      )
     })
     check()
     if (focus >= 0) {
@@ -162,8 +180,12 @@ function editSequence(key) {
   }
   const add = btn('＋ 增加一行', () => paint([...rows(), cols.map(() => '')], body.rows.length))
   const apply = btn('应用分步表', () => {
-    if (!checked || compact(rows()) !== checked || !input.isConnected ||
-        JSON.stringify(row()) !== JSON.stringify(context))
+    if (
+      !checked ||
+      compact(rows()) !== checked ||
+      !input.isConnected ||
+      JSON.stringify(row()) !== JSON.stringify(context)
+    )
       throw Error('实验条件已更改，请核对后重新打开分步表')
     input.value = checked
     $('box').close()
@@ -172,9 +194,17 @@ function editSequence(key) {
   apply.className = 'primary'
   const actions = el('div', '')
   actions.className = 'stepActions'
-  actions.append(add, count, btn('恢复原表', () => paint(initial)), apply)
-  const hint = el('p', '可从 Excel 或 Origin 复制数字，选中起始格后按 Ctrl + V 粘贴。' +
-    (mixed ? '起止相同跳过扫描，时长填 0 跳过阶跃。' : '回车移到下一行。'))
+  actions.append(
+    add,
+    count,
+    btn('恢复原表', () => paint(initial)),
+    apply,
+  )
+  const hint = el(
+    'p',
+    '可从 Excel 或 Origin 复制数字，选中起始格后按 Ctrl + V 粘贴。' +
+      (mixed ? '起止相同跳过扫描，时长填 0 跳过阶跃。' : '回车移到下一行。'),
+  )
   const name = mixed ? '扫描与阶跃' : currents ? '多电流阶跃' : '多电位阶跃'
   const basis = currents ? currentUnit : $('basis').value === 'rhe' ? 'V vs. RHE' : 'V vs. 参比电极'
   dialog(name + '　·　' + basis, [hint, pane, report, actions, note])

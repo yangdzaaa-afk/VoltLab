@@ -276,8 +276,12 @@ const plotNav = (() => {
         const simple = +v.toPrecision(7)
         return Math.abs(simple - v) <= dt * 0.0001 ? simple : rounded(v)
       }
-      apply({ xmin: seconds(first - margin), xmax: seconds(last + margin),
-        ymin: rounded(ymin), ymax: rounded(ymax) })
+      apply({
+        xmin: seconds(first - margin),
+        xmax: seconds(last + margin),
+        ymin: rounded(ymin),
+        ymax: rounded(ymax),
+      })
     },
     dragging: () => !!drag || chartNotes.dragging(),
     busy: () => !!drag || !!action,

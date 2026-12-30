@@ -20,10 +20,9 @@ const code = (k) => codes[k] || k.toUpperCase()
 const ref = () => Object.fromEntries(['kind', 'offset', 'ph', 'temp'].map((k) => [k, $(k).value]))
 // Analysis conditions must not silently replace a saved experimental draft.
 const planConditions = () => {
-  const p = typeof conditionScope === 'undefined'
-    ? { ref: ref(), area: $('area').value }
-    : conditionScope.plan()
-  return {ref: {...p.ref}, area: p.area}
+  const p =
+    typeof conditionScope === 'undefined' ? { ref: ref(), area: $('area').value } : conditionScope.plan()
+  return { ref: { ...p.ref }, area: p.area }
 }
 const fields = () => Object.fromEntries(new FormData($('form')))
 const row = () => ({
@@ -50,8 +49,18 @@ function method(k, values = {}, entryBasis = null) {
   tech = k
   $('benchStart').hidden = false
   const resistor = resistorChecks.includes(code(k))
-  text('benchStart', k === 'ocp' ? '开路输入检查…' : k === 'ecn' ? 'ECN · 断夹电流检查…' : resistor ? code(k) + ' · 内置电阻检查…' : code(k) + ' · WE1 检查…')
-  $('benchStart').title = benchLimits[code(k)]?.title || '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
+  text(
+    'benchStart',
+    k === 'ocp'
+      ? '开路输入检查…'
+      : k === 'ecn'
+        ? 'ECN · 断夹电流检查…'
+        : resistor
+          ? code(k) + ' · 内置电阻检查…'
+          : code(k) + ' · WE1 检查…',
+  )
+  $('benchStart').title =
+    benchLimits[code(k)]?.title || '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]
   text('caption', code(k) + '　' + title)
   const fresh = !Object.keys(values).length
@@ -63,15 +72,19 @@ function method(k, values = {}, entryBasis = null) {
   for (const key of keys) {
     const label = fieldName(k, key),
       initial = defs[key][1]
-    const presets = k === 'ftacv' ? {
-      total: [8192, 16384, 32768, 65536],
-      points: [4, 8, 16, 32, 64, 128, 256],
-      segments: [1, 2],
-    } : {}
+    const presets =
+      k === 'ftacv'
+        ? {
+            total: [8192, 16384, 32768, 65536],
+            points: [4, 8, 16, 32, 64, 128, 256],
+            segments: [1, 2],
+          }
+        : {}
     if (['ftacv', 'hmv'].includes(k)) presets.sens = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
-    const value = fresh && currentEntryBasis === 'density'
-      ? currentDefault(key, initial, area)
-      : values[key] ?? initial
+    const value =
+      fresh && currentEntryBasis === 'density'
+        ? currentDefault(key, initial, area)
+        : (values[key] ?? initial)
     const options = presets[key]?.map((n) => [String(n), String(n)]) || choices[key]
     const node = options ? select(options) : el('input', '')
     node.name = key
@@ -96,7 +109,10 @@ function method(k, values = {}, entryBasis = null) {
   }
   desk.groupInputs(keys, values)
   if (currentMethod(k)) {
-    const units = select([['absolute', 'mA'], ['density', 'mA cm⁻²']])
+    const units = select([
+      ['absolute', 'mA'],
+      ['density', 'mA cm⁻²'],
+    ])
     units.id = 'currentBasis'
     units.value = currentEntryBasis
     const unitLine = line('电流输入', units)

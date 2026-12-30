@@ -18,7 +18,10 @@ async function importMacro(template = null) {
     el('span', result.txt + ' 次另存文本'),
   )
   if (result.delay) intro.append(el('span', '等待 ' + time(result.delay)))
-  const notice = el('p', '按原始参比电位读取；完整的实验参比条件用于 RHE 对照，缺失时不换算。仅导入方案，所有命令均不执行。')
+  const notice = el(
+    'p',
+    '按原始参比电位读取；完整的实验参比条件用于 RHE 对照，缺失时不换算。仅导入方案，所有命令均不执行。',
+  )
   const list = el('div', ''),
     sheet = el('table', ''),
     info = el('div', '')

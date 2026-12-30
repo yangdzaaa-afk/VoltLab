@@ -167,7 +167,7 @@ const conditionScope = (() => {
     switch: switchTo,
     attach,
     mode: () => kind,
-    plan: () => view === 'wave' || !plan ? read() : structuredClone(plan),
+    plan: () => (view === 'wave' || !plan ? read() : structuredClone(plan)),
     save() {
       remember()
       return [...groups]
