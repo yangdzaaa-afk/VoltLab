@@ -28,6 +28,19 @@ def voltage_unit(peak):
     return "µV" if peak >= 1.0e-7 else "nV"
 
 
+def zoom_unit(settings, labels):
+    """Keep the displayed unit while an automatic Y scale is manually bounded.
+
+    The exact previous axis label is our dimension tag: a current-density
+    range cannot be reused as absolute current, or voltage as potential.
+    Clearing the range (full-range reset) restores automatic unit selection.
+    """
+    if any(settings.get(k) not in (None, "") for k in ("ymin", "ymax", "ystep")):
+        tag = settings.get("rangeY")
+        return labels.get(tag) if isinstance(tag, str) else None
+    return None
+
+
 def scale_current(result, settings):
     labels, rows, notes = result
     if labels[1] == "Voltage (V)":
@@ -36,7 +49,9 @@ def scale_current(result, settings):
         legacy = any(settings.get(k) for k in ("ymin", "ymax", "ystep")) and not settings.get("rangeY")
         unit = settings.get("voltageUnit", "V" if legacy else "auto")
         if unit == "auto":
-            unit = voltage_unit(max(float(np.max(np.abs(row[2]))) for row in rows))
+            unit = zoom_unit(settings, {f"Voltage ({u})": u for u in VOLTAGE_GAIN}) or voltage_unit(
+                max(float(np.max(np.abs(row[2]))) for row in rows)
+            )
             settings["voltageUnit"] = unit
         if type(unit) is not str or unit not in VOLTAGE_GAIN:
             raise ValueError("未知的电压单位")
@@ -56,7 +71,9 @@ def scale_current(result, settings):
         legacy = any(settings.get(k) for k in ("ymin", "ymax", "ystep")) and not settings.get("rangeY")
         unit = settings.get("chargeUnit", "C" if legacy else "auto")
         if unit == "auto":
-            unit = charge_unit(max(float(np.max(np.abs(r[2]))) for r in rows))
+            unit = zoom_unit(
+                settings, {f"Charge ({u})": u for u in ("C", "mC", "µC", "nC", "pC")}
+            ) or charge_unit(max(float(np.max(np.abs(r[2]))) for r in rows))
             settings["chargeUnit"] = unit
         scale = {"C": 1.0, "mC": 1.0e3, "µC": 1.0e6, "nC": 1.0e9, "pC": 1.0e12}[unit]
         adjusted = list(notes)
@@ -73,16 +90,20 @@ def scale_current(result, settings):
     unit = settings.get("unit", "mA" if density else "auto")
     original = 1.0e-3 if density else 1.0
     if unit == "auto":
-        peak = max(float(np.max(np.abs(r[2]))) for r in rows) * original
-        unit = (
-            "mA"
-            if peak >= 0.001 or peak == 0
-            else "µA"
-            if peak >= 1e-6
-            else "nA"
-            if peak >= 1e-9
-            else "pA"
-        )
+        family = "Current density" if density else "Current"
+        suffix = " cm⁻²" if density else ""
+        unit = zoom_unit(settings, {f"{family} ({u}{suffix})": u for u in ("A", "mA", "µA", "nA", "pA")})
+        if unit is None:
+            peak = max(float(np.max(np.abs(r[2]))) for r in rows) * original
+            unit = (
+                "mA"
+                if peak >= 0.001 or peak == 0
+                else "µA"
+                if peak >= 1e-6
+                else "nA"
+                if peak >= 1e-9
+                else "pA"
+            )
         settings["unit"] = unit
     factor = original * {"A": 1, "mA": 1e3, "µA": 1e6, "nA": 1e9, "pA": 1e12}[unit]
     before = "mA/cm²" if density else "A"

@@ -70,7 +70,10 @@ const plotNav = (() => {
     val('rangeY').value = labels[1]
     toolbar.hidden = false
     if (axes.rangeReset) {
-      for (const k of [...fields, 'xLabel', 'yLabel']) val(k).value = ''
+      const reset = axes.rangeResetAxes || ['x', 'y']
+      for (const k of [...fields, 'xLabel', 'yLabel']) {
+        if (reset.includes(k[0])) val(k).value = ''
+      }
       stacks[view] = []
     }
     buffer = null

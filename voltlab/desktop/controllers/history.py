@@ -13,6 +13,7 @@ from voltlab.desktop import dialogs
 from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
+from voltlab.reporting.preview import capture_bounds
 from voltlab.workflow import sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
@@ -333,7 +334,14 @@ def revise(api, cmd, p):
         current, _ = run.snapshot()
         if not current:
             raise ValueError("请在接收到两个完整点后修改分析")
+        # prepare resolves display units to numeric units for the current
+        # prefix. Preserve the user's automatic selection in the recording
+        # so the next prefix (or a full-range reset) can choose independently.
+        paper = o.get("paper", {})
+        auto = {k for k in ("unit", "voltageUnit", "chargeUnit") if paper.get(k) == "auto"}
         prepare(current, o, preview=True)
+        if auto:
+            o["paper"].update(dict.fromkeys(auto, "auto"))
         bounds = None
     else:
         # Playback has a known end, so lock bounds to the whole experiment.
@@ -375,14 +383,18 @@ def playback(api, cmd, p):
         o = deepcopy(options if streaming else run.settings)
         try:
             result = prepare(items, o, preview=True)
-            info["frame"] = display(api, result, o, api._bounds)
+            bounds = (
+                capture_bounds(result, o) if streaming and info["state"] == "running" else api._bounds
+            )
+            info["frame"] = display(api, result, o, bounds)
         except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as e:
             info["waiting"] = str(e)
             base = raw_view(o)
             if "library" in info:
                 info["library"]["options"] = base
             fallback = prepare(items, base)
-            info["raw"] = display(api, fallback, base)
+            bounds = capture_bounds(fallback, base) if streaming and info["state"] == "running" else None
+            info["raw"] = display(api, fallback, base, bounds)
     return info
 
 
