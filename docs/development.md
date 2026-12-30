@@ -115,6 +115,8 @@ npx --yes prettier@3.6.2 --print-width 106 --single-quote --no-semi --embedded-l
 
 ## 构建和交付
 
+当前持续开发阶段按用户要求不打包、不部署，日常交付使用已验证的源码提交。以下命令仅供用户后续明确要求构建时使用。
+
 ```powershell
 python -X utf8 -m tools.build_windows --portable
 python -X utf8 -m tools.build_windows D:\Builds\VoltLab
