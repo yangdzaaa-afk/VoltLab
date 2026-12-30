@@ -60,8 +60,19 @@ def command(work, portable=False):
         args += ["--paths", str(preset), "--add-data", f"{preset / 'electrodesk.json'}{os.pathsep}."]
     for backend in ("svg", "pdf", "agg"):
         args += ["--hidden-import", f"matplotlib.backends.backend_{backend}"]
-    origin_template = ROOT / "voltlab" / "reporting" / "origin" / "empty.opju"
-    for path in [*validate_resources(), origin_template]:
+    origin_root = ROOT / "voltlab" / "reporting" / "origin"
+    origin_template = origin_root / "empty.opju"
+    standalone_assets = sorted(
+        path
+        for pattern in ("*.opju", "*.manifest.json")
+        for path in (origin_root / "standalone_assets").glob(pattern)
+        if path.is_file() and not path.is_symlink()
+    )
+    # The standalone facade is optionally imported by name at runtime. It
+    # must be discoverable by the frozen importer when present in this build.
+    if (origin_root / "standalone_runtime.py").is_file():
+        args += ["--hidden-import", "voltlab.reporting.origin.standalone_runtime"]
+    for path in [*validate_resources(), origin_template, *standalone_assets]:
         args += ["--add-data", f"{path}{os.pathsep}{path.parent.relative_to(ROOT)}"]
     for name in EXCLUDED:
         args += ["--exclude-module", name]

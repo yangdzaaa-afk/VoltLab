@@ -36,9 +36,12 @@ async function exportPreferenceSettings() {
     el('p', exportLabel('“按设置导出”使用以下格式。可同时选择多种；当前每种格式分别选择保存位置。原有单格式导出及原始 VLT 入口仍然有效。', "Export defaults uses the following formats. Multiple formats may be selected; choose a save location for each. Individual exports and original VLT export remain available.")),
     ...fields.map(({ label }) => label),
     el('p', exportLabel(
-      'OPJU 导出依赖本机具备可用的 Orglab；首次在 Origin 打开需要允许工程事件，才能生成原生图形。请以实际导出和重开验证为准。',
-      'OPJU export requires an available local Orglab component. Origin must permit project events when first opening the file to create native graphs. Confirm support by actual export and reopening.')),
+      'OPJU 当前图导出可使用已验收的独立模板或本机可用的 Orglab；首次在 Origin 打开需要允许工程事件，才能生成原生图形。请以实际导出和重开验证为准。',
+      'OPJU current-figure export uses a verified standalone template or an available local Orglab component. Origin must permit project events when first opening the file to create native graphs. Confirm support by actual export and reopening.')),
     ...exportNotes(settings),
+    ...(settings.stageOpju && !settings.stageOpju.available ? [
+      el('p', exportLabel('阶段 OPJU：', 'Stage OPJU: ') + settings.stageOpju.reason),
+    ] : []),
     ...(settings.relatedOpju && !settings.relatedOpju.available ? [
       el('p', exportLabel('关联原图 OPJU：', 'Related source OPJU: ') + settings.relatedOpju.reason),
     ] : []),

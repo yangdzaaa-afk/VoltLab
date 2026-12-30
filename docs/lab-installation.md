@@ -11,6 +11,23 @@
 
 默认记录目录为 `%LOCALAPPDATA%\VoltLab\Sessions`，属于当时运行软件的 Windows 账户。更新应用不需要迁走记录。保存历史时保留同一份 VLT 中的原始通道、标记和分析设置。
 
+## 无 Origin 的科研图导出
+
+实验电脑不需要安装 Origin 或 OrgLab。对支持的普通科研图、阶段快照及 Tafel/Cdl 关联原图和拟合图，在分析页或实时图选择 OPJU，VoltLab 直接离线生成原生工程文件。保留工作表数据与图窗绑定，不用图片或只有数据的工作簿替代。未覆盖的特殊图、工作表结构或超出明确文件预算时，会在导出前或完整校验时拒绝；可以保留原始 VLT 或由用户明确改选其他格式。
+
+把 .opju 移到有 Origin 的个人电脑即可打开；首次生成原生图窗需要按 Origin 自身的工程事件安全提示处理，不需要改变安全设置。事件禁用时工作表仍可读取。支持的图窗可在 Origin 内修改数据、曲线样式并另存重开。
+
+独立导出自检仅使用合成数据、显式的新空目录，不连接或枚举工作站，不调用 Origin 或 OrgLab：
+
+~~~powershell
+$exe = '<安装目录>\VoltLab Studio.exe'
+$out = Join-Path $env:TEMP ('VoltLab-opju-' + [guid]::NewGuid().ToString('N'))
+$p = Start-Process -FilePath $exe -ArgumentList ('--check-standalone-opju "' + $out + '"') -WindowStyle Hidden -Wait -PassThru
+Get-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
+~~~
+
+报告 ok: true 表示该自检中的独立写入及数据回读成功；frozen: true、from_bundle: true 和 imported_com: [] 分别记录便携包运行、模板随包和未加载 Origin 接口。自检不等同于真实样品或实际仪器的验收。
+
 ## 检查本机安装
 
 0.56 增加了本机安装检查。它核对 WebView2 是否已安装、在默认记录目录写入并回读临时文件、列出 Windows 看到的 CP210x 串口及本机的退出保护状态。它不会打开串口，不需要配置远程连接。报告中的端口枚举不能确认固件版本、实际接线或设备是否已进入空闲状态。

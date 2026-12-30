@@ -25,10 +25,20 @@ def test_interface_tree():
 def test_build_includes_each_asset_at_the_same_relative_location(tmp_path):
     args = command(tmp_path, portable=True)
     assets = [args[i + 1] for i, arg in enumerate(args) if arg == "--add-data"]
-    native_template = ROOT / "voltlab" / "reporting" / "origin" / "empty.opju"
-    assert set(assets) == {
-        f"{p}{os.pathsep}{p.parent.relative_to(ROOT)}" for p in [*validate_resources(), native_template]
+    origin_root = ROOT / "voltlab" / "reporting" / "origin"
+    native_template = origin_root / "empty.opju"
+    standalone_assets = {
+        p
+        for p in (origin_root / "standalone_assets").glob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and (p.suffix == ".opju" or p.name.endswith(".manifest.json"))
     }
+    required = [*validate_resources(), native_template, *standalone_assets]
+    assert set(assets) == {f"{p}{os.pathsep}{p.parent.relative_to(ROOT)}" for p in required}
+    if (origin_root / "standalone_runtime.py").is_file():
+        hidden = [args[i + 1] for i, flag in enumerate(args) if flag == "--hidden-import"]
+        assert "voltlab.reporting.origin.standalone_runtime" in hidden
     assert "electrodesk.json" not in " ".join(assets)
 
 

@@ -213,7 +213,7 @@ def _opju(figure, items, options, description, render_lock):
     # Preflight must happen before the picker. Use the already prepared frame,
     # not a newly calculated view of a running acquisition. Native Plot and
     # Results coordinates use the displayed time unit; Raw retains seconds.
-    if reason := runtime.unavailable():
+    if reason := runtime.stage_export_capability()[0]:
         raise ValueError(PREFLIGHT + reason)
     options["stageExport"] = description
     try:
@@ -228,10 +228,10 @@ def _opju(figure, items, options, description, render_lock):
         ):
             raise ValueError("阶段图坐标与当前图不一致，请重新导出")
         spec["metadata"]["notes"].insert(0, STAGE + " · 仅所选通道已显示前缀 · " + figure.record)
-        runtime.validate(spec)
+        plan = runtime.prepare_stage(spec)
     except ValueError as exc:
         raise ValueError(PREFLIGHT + str(exc)) from exc
-    return spec
+    return spec, plan
 
 
 def export(selection, *, render_lock):
@@ -239,7 +239,9 @@ def export(selection, *, render_lock):
     items = _raw_items(figure)
     options = deepcopy(figure.options)
     description = _description(figure)
-    spec = _opju(figure, items, options, description, render_lock) if fmt == "opju" else None
+    spec, plan = (
+        _opju(figure, items, options, description, render_lock) if fmt == "opju" else (None, None)
+    )
     target = dialogs.select_destination(Path(figure.record).stem + f" 阶段当前图.{fmt}")
     if target is None:
         return None
@@ -249,9 +251,9 @@ def export(selection, *, render_lock):
         raise FileExistsError(target)
     if fmt == "opju":
         # The independently frozen/validated spec never changes during the
-        # picker. The isolated Orglab worker and publication run without the
-        # renderer/desktop lock; no acquisition or live Origin instance is used.
-        data = runtime.encode(spec)
+        # picker. The selected native writer and publication run without the
+        # renderer/desktop lock; no live Origin instance or acquisition is used.
+        data = runtime.encode(spec) if plan is None else runtime.encode_prepared(plan)
     elif fmt == "csv":
         # Single trace, untouched original coordinates and all auxiliary
         # columns; explicitly a prefix rather than a complete original run.

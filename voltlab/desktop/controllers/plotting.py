@@ -208,7 +208,8 @@ def export_settings(_api, cmd, p):
     profile = (
         export_preferences.read() if cmd == "readExportPreferences" else export_preferences.confirm(p)
     )
-    reason = runtime.unavailable()
+    reason, backend = runtime.export_capability()
+    profile["opjuBackend"] = backend
     if reason:
         profile["unavailable"] = {"opju": reason}
     else:
@@ -217,9 +218,26 @@ def export_settings(_api, cmd, p):
         profile["notes"] = [
             "首次用 Origin 打开文件需允许工程事件生成原生图；若事件禁用，只能读取工作表。"
         ]
-    related_reason = pair_runtime.unavailable()
+    if backend == "standalone":
+        profile["notes"].append(
+            "本机独立 OPJU 仅支持已验收的模板和工作表结构；导出前逐图检查，不支持时不会自动换格式。"
+        )
+    # Each stage/pair route has its own approved catalog; ordinary current-
+    # figure capability never opens either of these gates.
+    stage_reason, stage_backend = runtime.stage_export_capability()
+    profile["stageOpju"] = dict(
+        available=not bool(stage_reason), reason=stage_reason, backend=stage_backend
+    )
+    if stage_backend == "standalone":
+        profile.setdefault("notes", []).append(
+            "已保存的阶段 VLT/CSV 前缀仍按阶段模板验收，并保留不完整采集来源；尚不支持多栏阶段图。"
+        )
+    related_reason, related_backend = pair_runtime.export_capability()
     profile["relatedOpju"] = dict(
-        available=not bool(related_reason), reason=related_reason, modes=pair_runtime.MODES
+        available=not bool(related_reason),
+        reason=related_reason,
+        backend=related_backend,
+        modes=pair_runtime.MODES,
     )
     return profile
 

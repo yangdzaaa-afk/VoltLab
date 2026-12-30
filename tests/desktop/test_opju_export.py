@@ -32,6 +32,7 @@ def request():
 
 
 def test_gating(api, monkeypatch):
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     monkeypatch.setattr(runtime, "unavailable", lambda: "no Orglab")
     assert "opju" not in profile(api)["available"]
     assert profile(api)["unavailable"]["opju"] == "no Orglab"

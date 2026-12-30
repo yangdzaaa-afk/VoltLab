@@ -59,6 +59,7 @@ def test_incompatible_real_view_never_opens_picker_or_worker(monkeypatch, case, 
             labels=list(labels),
             items=[dict(text="Sample-A", color="#1f405f", x=0.5, y=0.002, dx=0.17, dy=0.1)],
         )
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     monkeypatch.setattr(runtime, "unavailable", lambda: reason if case == "missing-component" else "")
     monkeypatch.setattr(
         dialogs, "select_destination", lambda _: pytest.fail("picker opened before preflight")

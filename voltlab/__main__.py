@@ -35,9 +35,19 @@ def main(argv=None):
     verify.add_argument(
         "--check-local", metavar="新报告.json", type=Path, help="检查本机安装和 USB 枚举，不打开串口"
     )
+    verify.add_argument(
+        "--check-standalone-opju",
+        metavar="空目录",
+        type=Path,
+        help="仅在指定空目录核验独立 OPJU 模板及合成导出，不接触设备或 Origin",
+    )
     parser.add_argument("project", nargs="?", type=Path, help="打开项目、记录或 CHI 实验数据")
     parser.add_argument("more", nargs="*", type=Path, help="多份 BIN、TXT 或 CSV 可一起打开")
     args = parser.parse_args(argv)
+    if args.check_standalone_opju:
+        from voltlab.desktop.standalone_check import check
+
+        return 2 if args.project is not None or args.more else check(args.check_standalone_opju)
     if args.check_local:
         from voltlab.desktop.readiness import check
 

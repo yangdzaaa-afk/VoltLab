@@ -24,6 +24,7 @@ desk = test_capture.desk
 
 def test_orphaned_com_registration_is_not_export_capability(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions, "home", lambda: tmp_path / "history")
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     monkeypatch.setattr(runtime.sys, "platform", "win32")
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: object())
     dll = tmp_path / "component.dll"
@@ -166,7 +167,8 @@ def test_frozen_render_and_com_lock_boundary_and_late_collision(monkeypatch, tmp
         assert not api.call("opju", payload)["ok"]
 
 
-def test_saved_phase_vlt_keeps_partial_provenance(desk, monkeypatch, tmp_path):
+@pytest.mark.parametrize("backend", ["orglab", "standalone"])
+def test_saved_phase_vlt_keeps_partial_provenance(desk, monkeypatch, tmp_path, backend):
     # Use the real simulated acquisition entry point and genuine VLT snapshot,
     # not an invented metadata-only item. No physical instrument is touched.
     growing, remainder, started = setup_file(desk, tmp_path, monkeypatch, 65)
@@ -179,23 +181,53 @@ def test_saved_phase_vlt_keeps_partial_provenance(desk, monkeypatch, tmp_path):
     monkeypatch.setattr(dialogs, "open_files", lambda *_: [str(phase)])
     call(another, "importRecord")
     assert another._items[0][0].metadata["阶段快照"] is True
-    monkeypatch.setattr(runtime, "unavailable", lambda: "")
     target = tmp_path / "prefix.opju"
     monkeypatch.setattr(dialogs, "select_destination", lambda _: target)
+    fake = b"CPYUA " + b"synthetic worker output" * 80
 
-    def encode(spec):
-        assert spec["metadata"]["partial"] is True
-        assert len(spec["raw"][0][2][0]) == 28
-        record = sheets.sheets(spec)["Record"]
-        group, field, value = [col[-1] for col in record]
+    def check_book(book):
+        assert len(book["Raw"][0][3]) == 28
+        group, field, value = [col[-1] for col in book["Record"]]
         rows = list(zip(group, field, value, strict=True))
         assert ("VoltLab", "partial", "true") in rows
         assert ("Raw 1", "阶段快照", "true") in rows
-        return b"synthetic worker output"
 
-    monkeypatch.setattr(runtime, "encode", encode)
+    if backend == "orglab":
+        monkeypatch.setattr(runtime, "unavailable", lambda: "")
+
+        def encode(spec):
+            assert spec["metadata"]["partial"] is True
+            check_book(sheets.sheets(spec))
+            return fake
+
+        monkeypatch.setattr(runtime, "encode", encode)
+    else:
+        monkeypatch.setattr(runtime, "unavailable", lambda: "no Orglab")
+        validated = []
+
+        def validate(book, kind):
+            assert kind == "stage"
+            check_book(book)
+            validated.append(book)
+
+        def encode(book, kind):
+            assert kind == "stage" and book is validated[0]
+            check_book(book)
+            return fake
+
+        monkeypatch.setattr(
+            runtime.standalone_route,
+            "_backend",
+            lambda: SimpleNamespace(
+                unavailable=lambda kind: "" if kind == "stage" else "variant not approved",
+                validate=validate,
+                encode=encode,
+            ),
+        )
+        monkeypatch.setattr(runtime, "encode", lambda *_: pytest.fail("COM used for saved prefix"))
+
     assert call(another, "opju", {"ids": [0], "o": {"mode": "raw", "basis": "original", "paper": {}}})
-    assert target.read_bytes() == b"synthetic worker output"
+    assert target.read_bytes() == fake
     assert phase.read_bytes() == phase_before
     with growing.open("ab") as fp:
         fp.write(remainder)

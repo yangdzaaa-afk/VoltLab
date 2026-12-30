@@ -131,10 +131,33 @@ def test_capability_preflight_cancel_failure_and_collision_preserve_acquisition(
     original = run.path.read_bytes()
     monkeypatch.setattr(dialogs, "select_destination", lambda _: pytest.fail("preflight opened picker"))
     monkeypatch.setattr(runtime.subprocess, "run", lambda *_a, **_k: pytest.fail("unexpected worker"))
+    monkeypatch.setattr(
+        runtime.standalone_route,
+        "_backend",
+        lambda: SimpleNamespace(
+            unavailable=lambda kind: "" if kind == "single" else "variant not approved",
+            validate=lambda *_: None,
+            encode=lambda *_: FAKE,
+        ),
+    )
     monkeypatch.setattr(runtime, "unavailable", lambda: "未发现本机 Orglab；不自动替换")
     reply = desk.call("exportStageFigure", request)
     assert not reply["ok"] and reply["error"].startswith(origin_export.PREFLIGHT)
     assert "不自动替换" in reply["error"]
+    # Even a separately approved stage catalog cannot authorize an unaccepted
+    # current frame schema (and must never open the picker).
+    monkeypatch.setattr(
+        runtime.standalone_route,
+        "_backend",
+        lambda: SimpleNamespace(
+            unavailable=lambda kind: "" if kind == "stage" else "variant not approved",
+            validate=lambda *_: (_ for _ in ()).throw(ValueError("未验收当前阶段结构")),
+            encode=lambda *_: FAKE,
+        ),
+    )
+    reply = desk.call("exportStageFigure", request)
+    assert not reply["ok"] and reply["error"].startswith(origin_export.PREFLIGHT)
+    assert "未验收当前阶段结构" in reply["error"]
     monkeypatch.setattr(runtime, "unavailable", lambda: "")
     validator = runtime.validate
     monkeypatch.setattr(runtime, "validate", lambda _: (_ for _ in ()).throw(ValueError("不支持图形")))
@@ -177,6 +200,69 @@ def test_capability_preflight_cancel_failure_and_collision_preserve_acquisition(
     with growing.open("ab") as fp:
         fp.write(remaining)
     assert wait(desk, lambda s: s["state"] == "complete")["points"] == 1000
+
+
+def test_standalone_stage_exact_clicked_frame_continues_acquisition(desk, tmp_path, monkeypatch):
+    growing, remainder, started = setup_file(desk, tmp_path, monkeypatch, 65)
+    wait(desk, lambda status: status["points"] == 28 and status["capture"]["waiting"])
+    request = dict(frame(desk, started), format="opju")
+    figure = desk._stage_figures[-1]
+    run = desk._session
+    original = run.path.read_bytes()
+    target = tmp_path / "independent-stage.opju"
+    cut = len(remainder) // 3
+    checked = []
+
+    def validate(book, kind):
+        assert not lock.locked() and kind == "stage"
+        for col, a in zip(book["Raw"][:2], figure.items[0][1][1:3], strict=True):
+            np.testing.assert_array_equal(col[3], a)
+        assert len(book["Raw"][0][3]) == 28
+        rows = list(zip(*(c[3] for c in book["Record"]), strict=True))
+        assert ("VoltLab", "partial", "true") in rows
+        assert ("Raw 1", "阶段快照", "true") in rows
+        checked.append(book)
+
+    def encode(book, kind):
+        assert not lock.locked() and kind == "stage" and book is checked[0]
+        assert len(book["Raw"][0][3]) == 28
+        # A slow standalone writer also cannot stop or extend the frozen frame.
+        with growing.open("ab") as fp:
+            fp.write(remainder[cut:])
+        final = wait(desk, lambda status: status["state"] == "complete")
+        assert final["points"] == 1000
+        return FAKE
+
+    def picker(default):
+        assert not lock.locked() and run.thread.is_alive()
+        assert run.path.read_bytes() == original and default.endswith(".opju")
+        with growing.open("ab") as fp:
+            fp.write(remainder[:cut])
+        status = wait(desk, lambda s: s["points"] > 28 and s["capture"]["waiting"])
+        assert status["state"] == "running"
+        return target
+
+    monkeypatch.setattr(runtime, "unavailable", lambda: "no Orglab")
+    monkeypatch.setattr(
+        runtime.standalone_route,
+        "_backend",
+        lambda: SimpleNamespace(
+            unavailable=lambda kind: "" if kind == "stage" else "variant not approved",
+            validate=validate,
+            encode=encode,
+        ),
+    )
+    monkeypatch.setattr(runtime.subprocess, "run", lambda *_a, **_k: pytest.fail("COM appeared"))
+    monkeypatch.setattr(dialogs, "select_destination", picker)
+    profile = call(desk, "readExportPreferences")
+    assert profile["stageOpju"]["available"] and profile["stageOpju"]["backend"] == "standalone"
+    assert "opju" not in profile["available"] and not profile["relatedOpju"]["available"]
+    reply = call(desk, "exportStageFigure", request)
+    assert reply["state"] == STAGE and reply["counts"] == [28]
+    assert target.read_bytes() == FAKE and len(checked) == 1
+    complete = sessions.load(run.path)[0][0][1]
+    for raw, full in zip(figure.items[0][1][1:3], complete[1:3], strict=True):
+        np.testing.assert_array_equal(raw, full[:28])
 
 
 def test_actual_unsupported_rendered_annotation_rejected_before_picker(desk, tmp_path, monkeypatch):

@@ -74,10 +74,13 @@ def _partial(items):
 
 
 def export(selection, render_lock=None):
-    if reason := runtime.unavailable():
-        raise ValueError(PREFLIGHT + reason)
     items, options = selection
     partial = _partial(items)
+    # Saved prefixes are checked against the stage family, not ordinary
+    # availability. Do not mistake a complete saved prefix for a full run.
+    reason = runtime.stage_export_capability()[0] if partial else runtime.export_unavailable()
+    if reason:
+        raise ValueError(PREFLIGHT + reason)
     # Matplotlib's renderer changes process-wide rcParams. Share the desktop's
     # existing render lock for this preparation only; the picker, potentially
     # long COM subprocess and publication must not block acquisition/UI calls.
@@ -90,7 +93,7 @@ def export(selection, render_lock=None):
         # Validate all resulting worksheet values, not just the plotted artists.
         # The same independently frozen spec is used after selection; do not
         # re-render or re-read mutable chart inputs while the picker is open.
-        runtime.validate(spec)
+        plan = runtime.prepare_export(spec)
     except ValueError as exc:
         raise ValueError(PREFLIGHT + str(exc)) from exc
     target = dialogs.select_destination("VoltLab.opju")
@@ -98,7 +101,7 @@ def export(selection, render_lock=None):
         return "已取消"
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
-    data = runtime.encode(spec)
+    data = runtime.encode(spec) if plan is None else runtime.encode_prepared(plan)
     _publish(target, data)
     return "已保存到 " + str(target) + "（首次用 Origin 打开需允许工程事件生成原生图）"
 
@@ -116,8 +119,13 @@ def preview_pair(selection, render_lock=None):
     items, options = selection
     with render_lock if render_lock is not None else nullcontext():
         specs, pngs = pair.prepare_views(items, options, partial=_partial(items))
-    pair_runtime.validate(specs)  # validate both before returning preview
-    reason = pair_runtime.unavailable()
+    workbook = pair_runtime.validate(specs)  # validate both before returning preview
+    # A global pair catalog does not guarantee this exact two-view schema.
+    try:
+        pair_runtime.prepare_workbook(workbook)
+        reason = ""
+    except ValueError as error:
+        reason = str(error)
     return dict(
         nativeAvailable=not bool(reason),
         reason=reason,
@@ -144,12 +152,13 @@ def export_pair(selection, render_lock=None):
     items, options = selection
     if options.get("mode") not in pair_runtime.MODES:
         raise ValueError(PREFLIGHT + "关联原图仅支持 Tafel 或 Cdl 拟合。")
-    if reason := pair_runtime.unavailable():
+    if reason := pair_runtime.export_capability()[0]:
         raise ValueError(PREFLIGHT + reason)
     try:
         with render_lock if render_lock is not None else nullcontext():
             specs, _ = pair.prepare_views(items, options, partial=_partial(items))
         workbook = pair_runtime.validate(specs)
+        plan = pair_runtime.prepare_workbook(workbook)
     except ValueError as error:
         raise ValueError(PREFLIGHT + str(error)) from error
     target = dialogs.select_destination("VoltLab-related.opju")
@@ -157,5 +166,6 @@ def export_pair(selection, render_lock=None):
         return "已取消"
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
-    _publish(target, pair_runtime.encode(workbook))
+    data = pair_runtime.encode(workbook) if plan is None else runtime.encode_prepared(plan)
+    _publish(target, data)
     return "已保存到 " + str(target) + "（原图和拟合图；首次打开需允许 Origin 工程事件）"

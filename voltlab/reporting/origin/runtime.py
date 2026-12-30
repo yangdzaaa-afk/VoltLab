@@ -7,14 +7,14 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from voltlab.reporting.origin import multicolumn, multicolumn_runtime, sheets, transfer
+from voltlab.reporting.origin import multicolumn, multicolumn_runtime, sheets, standalone_route, transfer
 
 
 def unavailable():
     if sys.platform != "win32":
-        return "OPJU 导出需要 Windows 和独立 Orglab 组件；不会自动换成其他格式。"
+        return "Orglab OPJU 路线需要 Windows 和独立 Orglab 组件；不会自动换成其他格式。"
     if getattr(sys, "frozen", False):
-        return "独立打包版的 OPJU 工作进程尚未实机验收，请使用源码版。"
+        return "独立打包版的 Orglab OPJU 工作进程尚未实机验收，请使用源码版。"
     try:
         import importlib.util
         import winreg
@@ -46,6 +46,65 @@ def unavailable():
     return ""
 
 
+def export_capability():
+    """Discover current-figure support only; not a promise for any one schema.
+
+    The live-stage and related-figure routes have separate discovery and
+    exact-schema gates. Never infer their support from this result.
+    """
+    return standalone_route.export_capability(unavailable())
+
+
+def export_unavailable():
+    return export_capability()[0]
+
+
+def stage_export_capability():
+    return standalone_route.export_capability(unavailable(), ("stage",))
+
+
+def prepare_stage(spec):
+    """Select independent stage support; ordinary templates never imply it."""
+    reason = unavailable()
+    if not reason:
+        validate(spec)
+        return None
+    if not spec["metadata"].get("partial") or multicolumn.requested(spec):
+        raise ValueError("独立阶段 OPJU 当前仅支持已验收的不完整单列图例阶段图。")
+    workbook, _module = _workbook(spec, check_com_template=False)
+    return standalone_route.prepare(workbook, "stage", reason)
+
+
+def prepare_export(spec):
+    """Select a backend and freeze an exact standalone workbook before the picker.
+
+    None means the established Orglab route. encode(spec) never falls back after
+    its worker starts (or loses capability while the picker is open).
+    """
+    reason = unavailable()
+    if not reason:
+        validate(spec)
+        return None
+    is_multi = multicolumn.requested(spec)
+    # A saved VLT/CSV prefix used in normal analysis is still a partial
+    # acquisition. It must use the separately approved stage carrier and
+    # preserve the partial provenance, never an ordinary complete-record pin.
+    if spec["metadata"].get("partial"):
+        if is_multi:
+            raise ValueError("独立阶段 OPJU 当前尚未验收多栏图例。")
+        kind = "stage"
+    else:
+        kind = "multicolumn" if is_multi else "single"
+    workbook, _module = _workbook(spec, check_com_template=False)
+    return standalone_route.prepare(workbook, kind, reason)
+
+
+def encode_prepared(plan):
+    """Encode the exact backend/workbook selected before the destination picker."""
+    data = standalone_route.encode(plan)
+    return _checked_bytes(data)
+
+
 def validate(spec):
     """Check the complete data-only worksheet contract before asking for a path.
 
@@ -55,10 +114,11 @@ def validate(spec):
     _workbook(spec)
 
 
-def _workbook(spec):
+def _workbook(spec, *, check_com_template=True):
     if multicolumn.requested(spec):
         workbook = multicolumn.workbook(spec)
-        multicolumn_runtime.template_bytes()
+        if check_com_template:
+            multicolumn_runtime.template_bytes()
         return workbook, "voltlab.reporting.origin.multicolumn_worker"
     return sheets.sheets(spec), "voltlab.reporting.origin.worker"
 
@@ -95,7 +155,12 @@ def _encode_workbook(workbook, worker_module):
         path = folder / "figure.opju"
         if path.is_symlink() or not path.is_file():
             raise ValueError("Orglab 未返回有效的 OPJU 文件。")
-        data = path.read_bytes()
-        if len(data) < 1024 or not data.startswith(b"CPYUA "):
-            raise ValueError("生成结果不是受支持的原生 OPJU 文件。")
-        return data
+        return _checked_bytes(path.read_bytes())
+
+
+def _checked_bytes(data):
+    # Both production backends must first perform a complete independent
+    # readback; this common outer check is deliberately only a sanity check.
+    if not isinstance(data, bytes) or len(data) < 1024 or not data.startswith(b"CPYUA "):
+        raise ValueError("生成结果不是受支持的原生 OPJU 文件。")
+    return data

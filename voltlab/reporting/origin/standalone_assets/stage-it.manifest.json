@@ -1,0 +1,81 @@
+{
+  "format": "voltlab-opju-carrier/1",
+  "sha256": "7575962399b4b99ae6a41caec7b5c9e4082ac9fbc85124c87349d70a34b188a8",
+  "file_bytes": 30010,
+  "container_build": "4.3835",
+  "schema": [
+    [
+      "Plot",
+      [
+        "X",
+        "Y"
+      ]
+    ],
+    [
+      "Raw",
+      [
+        "X",
+        "Y",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ]
+    ],
+    [
+      "Results",
+      [
+        "X",
+        "Y"
+      ]
+    ],
+    [
+      "Record",
+      [
+        "T",
+        "T",
+        "T"
+      ]
+    ],
+    [
+      "View",
+      [
+        "N",
+        "T"
+      ]
+    ],
+    [
+      "Style",
+      [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ]
+    ],
+    [
+      "Text",
+      [
+        "T",
+        "T"
+      ]
+    ],
+    [
+      "Fit",
+      [
+        "T"
+      ]
+    ]
+  ]
+}

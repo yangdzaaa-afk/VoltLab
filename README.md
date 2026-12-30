@@ -2,7 +2,7 @@
 
 [使用指南](docs/guide.md)　·　[实验电脑安装](docs/lab-installation.md)　·　[按操作查源码](voltlab/)　·　[开发指南](docs/development.md)　·　[方法清单](docs/verification/方法覆盖.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
 
-Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。
+Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。 对支持的科研图，实验电脑无需安装 Origin 或 OrgLab 即可离线生成原生可编辑 OPJU，保留原始数据、结果、样式与图线关系。
 
 > **在实验电脑上运行 VoltLab，经 USB 直接控制 CHI660E。** 首选[本机 USB](docs/lab-installation.md)启动，采集、实时图和记录都留在实验电脑。运行便携版不需要 Python、SSH、RustDesk 或辰华软件。独立驱动已为 31 种方法取得至少一组限定条件的台架采集记录。现阶段只开放断夹输入、内置电阻和固定 WE1 模拟电解池检查。真实电解池、完整参数范围、输出精度、端子断电和故障联锁仍需现场验收。[逐项核查](docs/verification/方法覆盖.md)
 

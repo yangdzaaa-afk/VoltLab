@@ -62,6 +62,8 @@ def test_actual_ui_payload_to_candidate_api_keeps_fit_view_and_source(monkeypatc
     api._add(items)
     monkeypatch.setattr(dialogs, "select_destination", forbidden)
     monkeypatch.setattr(runtime, "encode", forbidden)
+    monkeypatch.setattr(runtime, "unavailable", lambda: "no Orglab")
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     before = copy.deepcopy(payload)
     result = api.call("previewOriginPair", payload)
     assert result["ok"], result

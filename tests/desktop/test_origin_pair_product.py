@@ -26,6 +26,7 @@ def forbidden(*_args, **_kwargs):
 
 def test_pending_template_gate_even_when_single_available(monkeypatch, tmp_path):
     assert pair_runtime.EVENT_SHA256 == sha256(verification.event_source().encode("ascii")).hexdigest()
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     monkeypatch.setattr(runtime, "unavailable", lambda: "")
     monkeypatch.setattr(pair_runtime, "TEMPLATE", tmp_path / "new.opju")
     monkeypatch.setattr(pair_runtime, "TEMPLATE_SHA256", None)

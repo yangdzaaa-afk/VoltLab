@@ -194,7 +194,7 @@ ARTICLES = {
             ),
             (
                 "Native Origin project (OPJU)",
-                "Select saved complete curves on the Analysis page. For stage data, first save a separate VLT and then select its curves. Export defaults selects OPJU by default. The Windows source version needs a registered architecture-matched Orglab component, pywin32 and the verified template; a separate Orglab installation without full Origin and the frozen application have not been verified. Missing components are reported; no silent substitute format is written. On first opening in Origin, native graphs require project events to be allowed; do not change security settings for this. Worksheets remain readable when events are disabled. Representative Origin 2027 projects were reopened with edits preserved. Special figures, narrow log-axis ticks and multi-column legends are not guaranteed; if refused, explicitly select PNG, SVG or PDF instead.",
+                "Select complete curves on the Analysis page, or export the displayed stage prefix during acquisition. The default export is OPJU. For supported figures, VoltLab can write an editable native OPJU directly offline without Origin or OrgLab installed; a verified local OrgLab 10.4 remains an alternative. Unsupported figure or worksheet structures are reported before export; no substitute format is silently written. On first opening in Origin, native graphs require project events to be allowed; do not change security settings for this. Worksheets remain readable when events are disabled. Representative Origin 2027 projects were reopened with edits preserved. For unsupported figures or axes, explicitly select PNG, SVG or PDF or retain the raw VLT.",
             ),
         ],
     ),

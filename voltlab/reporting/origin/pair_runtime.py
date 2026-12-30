@@ -8,7 +8,7 @@ from a user path or a self-declared checksum beside it.
 import hashlib
 from pathlib import Path
 
-from voltlab.reporting.origin import pair, runtime
+from voltlab.reporting.origin import pair, runtime, standalone_route
 
 TEMPLATE = Path(__file__).with_name("pair.opju")
 # Canonical ASCII/LF hash of the fixed candidate event source; recorded by the
@@ -38,6 +38,20 @@ def unavailable():
     except (OSError, ValueError) as error:
         return str(error)
     return runtime.unavailable()
+
+
+def export_capability():
+    """Related figures need a distinct approved standalone pair carrier."""
+    return standalone_route.export_capability(unavailable(), ("pair",))
+
+
+def prepare_workbook(workbook):
+    """Preflight the exact frozen related workbook before any destination."""
+    if tuple(workbook) != SCHEMA:
+        raise ValueError("关联原图 OPJU 工作表架构无效。")
+    if reason := unavailable():
+        return standalone_route.prepare(workbook, "pair", reason)
+    return None
 
 
 def validate(specs):

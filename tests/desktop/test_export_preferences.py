@@ -24,6 +24,7 @@ def call(api, command, p=None):
 def test_default_native_project_is_a_choice_not_a_claim(root, monkeypatch):
     from voltlab.reporting.origin import runtime
 
+    monkeypatch.setattr(runtime.standalone_route, "_backend", lambda: None)
     monkeypatch.setattr(runtime, "unavailable", lambda: "独立组件尚未可用")
     profile = call(Api(), "readExportPreferences")
     assert profile["formats"] == ["opju"]

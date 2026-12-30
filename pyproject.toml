@@ -28,6 +28,8 @@ voltlab = [
     "reporting/origin/empty.opju",
     "reporting/origin/pair.opju",
     "reporting/origin/multicolumn.opju",
+    "reporting/origin/standalone_assets/*.opju",
+    "reporting/origin/standalone_assets/*.manifest.json",
     "ui/index.html",
     "ui/styles/*.css",
     "ui/styles/*/*.css",
