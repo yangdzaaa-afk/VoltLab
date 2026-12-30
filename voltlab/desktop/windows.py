@@ -9,11 +9,10 @@ from voltlab.desktop.app import Api
 from voltlab.desktop.assets import index_path
 from voltlab.desktop.controllers.files import DATA_TYPES, read_signals
 from voltlab.desktop.controllers.history import open_record
-from voltlab.workflow import projects
+from voltlab.workflow import projects, sessions
+from voltlab.workflow.storage import retention
 
-CLOSE_NOTE = (
-    "此窗口里有未保存的项目内容。确认直接关闭？\n如需保存，请点“取消”，再按 Ctrl+S。其他窗口不受影响。"
-)
+CLOSE_NOTE = "此窗口里有未保存的项目内容。确认直接关闭？\n如需保存，请点“取消”，再按 Ctrl+S。临时恢复文件仍保留，其他窗口不受影响。"
 
 
 def title(api):
@@ -26,6 +25,7 @@ class Windows:
     def __init__(self, *, hidden=False):
         self.hidden = hidden
         self._windows = {}
+        self._discard_on_close = set()
         self._counter = 0
         self._lock = threading.RLock()
 
@@ -158,6 +158,59 @@ class Windows:
                 target._window.restore()
             target._window.show()
         return target._name
+
+    def protected_records(self, owner):
+        """Do not discard a file held by another project/history window."""
+        with self._lock:
+            return {
+                path.absolute()
+                for other in self._windows.values()
+                if other is not owner
+                for path, _ in (
+                    *list(other._opened_records.values()),
+                    *list(other._record_directory.entries.values()),
+                )
+            }
+
+    def close_discard(self, api, plan):
+        # The explicit command holds the serialized desktop bridge until the
+        # native closed event and cleanup. Other history windows cannot open
+        # a new reference midway through deletion. No authorization remains
+        # armed for a subsequent X/system close or a cancelled native close.
+        with api._lifecycle:
+            run = api._session
+            if api._device_action or (run is not None and run.thread.is_alive()):
+                raise ValueError("请先结束当前采集，已接收的数据保留")
+        key, win = api._number, api._window
+        with self._lock:
+            event = getattr(win.events.closed, "is_set", None)
+            if (
+                self._windows.get(key) is not api
+                or key in self._discard_on_close
+                or (event is not None and event())
+            ):
+                raise ValueError("本窗口已关闭或正在关闭")
+            self._discard_on_close.add(key)
+        prior = win.confirm_close
+        win.confirm_close = False  # The explicit browser warning included unsaved project changes.
+        closed = False
+        try:
+            win.destroy()
+            event = getattr(win.events.closed, "is_set", None)
+            with self._lock:
+                closed = event() if event is not None else key not in self._windows
+            if not closed:
+                raise ValueError("窗口未关闭，临时记录仍保留")
+            protected = self.protected_records(api)
+            for record_id, (path, identity) in plan.items():
+                if path.absolute() not in protected:
+                    retention.discard_owned(path, sessions.home(), record_id, identity)
+        finally:
+            with self._lock:
+                self._discard_on_close.discard(key)
+            if not closed:
+                win.confirm_close = prior
+        return dict(closing=True)
 
     def release(self, key):
         with self._lock:

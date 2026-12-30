@@ -19,6 +19,7 @@ from voltlab.desktop.controllers import (
     projects,
     quantitation,
     record_directory,
+    retention,
     simulation,
 )
 from voltlab.workflow import fourier, worklist
@@ -42,6 +43,7 @@ def _routes():
         plotting,
         projects,
         quantitation,
+        retention,
         simulation,
     ):
         duplicates = result.keys() & module.COMMANDS.keys()
@@ -77,6 +79,11 @@ class Api:
         self._batch = worklist.Workspace()
         self._examples = None
         self._session = None
+        # Only the acquisition creator owns this session's temporary IDs.
+        # No raw arrays are retained by this bookkeeping.
+        self._temporary_runs = {}
+        self._temporary_outcomes = {}
+        self._temporary_offer = None
         self._capture = capture.Workspace()
         self._imported_macro = None
         self._eis = impedance.Workspace()
@@ -103,10 +110,19 @@ class Api:
         with self._lifecycle:
             if self._retired:
                 raise ValueError("项目窗口已关闭，未启动记录")
+            # Freeze a prior acquisition's final outcome without retaining
+            # its data arrays after another recording takes ownership.
+            previous = self._session
+            if getattr(previous, "temporary_id", None) and not previous.thread.is_alive():
+                self._temporary_outcomes[previous.temporary_id] = (
+                    previous.state in ("complete", "stopped") and not previous.error
+                )
             # The native close callback cannot miss a worker between start and
             # publishing it to its owning window.
             run.start()
             self._session = run
+            if getattr(run, "temporary_id", None):
+                self._temporary_runs[run.temporary_id] = run.path
 
     def _before_close(self):
         """Request a normal stop without waiting on the Windows UI thread."""

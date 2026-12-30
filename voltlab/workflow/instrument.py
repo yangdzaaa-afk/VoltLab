@@ -471,6 +471,7 @@ class InstrumentStream(Stream):
             describe_items(self._items("准备采集"), planned=self.total),
             self.initial,
             "instrument",
+            temporary_id=self.temporary_id,
         )
         with self.lock:
             self.waiting = (

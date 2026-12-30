@@ -13,6 +13,7 @@ from pathlib import Path
 from voltlab.data import phases
 from voltlab.workflow import record_quality, we1_data
 from voltlab.workflow.prefix import visible_name
+from voltlab.workflow.storage import retention
 from voltlab.workflow.storage.archive_identity import mark_managed
 from voltlab.workflow.storage.channels import (
     create_chunks,
@@ -143,8 +144,13 @@ def describe(path):
         changes = marks = 0
         if versioned(db):
             changes, marks = db.execute("select count(*),sum(note!='') from revisions").fetchone()
+        try:
+            temporary = retention.temporary_label(db, path, home())
+        except KeyError:
+            temporary = False
         return dict(
             file=path.name,
+            **({"temporaryRecovery": True} if temporary else {}),
             finish=details.get("接收状态"),
             started=details.get("开始时间") if isinstance(details.get("开始时间"), str) else "",
             **record_quality.summarize(db, source, state, rows, o),
@@ -236,7 +242,7 @@ def revision_row(seq, counts, settings, note=""):
 class Recorder:
     """One thread owns the writer. Complete batches are committed together."""
 
-    def __init__(self, path, meta, initial, source, *, flexible=()):
+    def __init__(self, path, meta, initial, source, *, flexible=(), temporary_id=None):
         self.meta = meta
         if not all(type(i) is int and 0 <= i < len(meta) for i in flexible):
             raise ValueError("可变采样长度的通道无效")
@@ -263,7 +269,7 @@ class Recorder:
                     archive_root = home()
                 except KeyError:
                     archive_root = None
-                mark_managed(db, path, archive_root, source)
+                mark_managed(db, path, archive_root, source, temporary_id=temporary_id)
         except Exception:
             db.close()
             raise
@@ -309,11 +315,21 @@ class Recorder:
 class Recording:
     """Common writer and durable sample snapshots for playback and incoming signals."""
 
-    def __init__(self, items, settings, meta, folder=None, destination=None):
+    def __init__(self, items, settings, meta, folder=None, destination=None, *, capture=False):
         self.meta = meta
         self.items = items
         folder = folder or home()
         folder.mkdir(exist_ok=True, parents=True)
+        self.temporary_id = None
+        if capture:
+            try:
+                archive_root = home()
+            except KeyError:
+                archive_root = None
+            if archive_root is not None:
+                self.temporary_id = retention.new_temporary_id(
+                    archive_root, folder, settings, destination=destination
+                )
         self.path = destination or folder / (
             datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:10] + ".vlt"
         )
