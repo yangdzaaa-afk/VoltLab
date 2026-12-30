@@ -7,7 +7,6 @@ from voltlab.experiments.station import resolve_phases
 
 # These fixed checks exist independently, but cannot implement the editor's control contract.
 HELD = {
-    "be": "BE 方案可按实测电流比或电量结束，并包含预电解；已有 WE1 诊断固定为 20 点/2 秒。不会用定时诊断替代本方案。",
     "impt": "IMPT 方案按时长和窗间隔编排；已有内阻诊断按 5 或 10 个完整窗结束，接收时间不固定。不会把时长换算成固定窗数。",
 }
 

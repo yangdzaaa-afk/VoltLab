@@ -5,12 +5,13 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import we1_check
+from voltlab.acquisition.checks import be_endpoint
 
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
 from .station import resolve_trial, validate
 
-TECH = {"cv": "CV", "lsv": "LSV", "it": "i-t", "cp": "CP"}
+TECH = {"cv": "CV", "lsv": "LSV", "it": "i-t", "cp": "CP", "be": "BE"}
 KEYS = {"version", "name", "tech", "ref", "area", "fields", "basis", "currentBasis"}
 
 
@@ -28,7 +29,7 @@ def _exact(fields, key, value):
 def resolve(row):
     """Freeze explicit raw inputs. Never infer a passive load from the potential."""
     if type(row) is not dict or type(row.get("tech")) is not str or row["tech"] not in TECH:
-        raise ValueError("WE1 参数采集支持 CV、LSV、i-t 和定时 CP")
+        raise ValueError("WE1 参数采集支持 CV、LSV、i-t、定时 CP 与限定 BE 截止")
     if row.keys() - KEYS or row.get("version", 2) != 2:
         raise ValueError("WE1 只接收单条当前方案，不接收宏、等待、旧版或附加操作")
     if (
@@ -44,7 +45,29 @@ def resolve(row):
         raise ValueError("WE1 方案缺少参数或含未知实验参数")
     if any(type(x) not in (str, int, float) for x in fields.values()):
         raise ValueError("WE1 实验参数格式无效")
-    if tech == "cp":
+    if tech == "be":
+        validate([row])
+        f, _ = resolve_trial(row, TECH)
+        if (
+            not _exact(fields, "ei", -0.005 if f["ei"] < 0 else 0.005)
+            or not _exact(fields, "dt", 0.1)
+            or not _exact(fields, "preTime", 0)
+        ):
+            raise ValueError("BE WE1 截止仅支持原始 ±5 mV、100 ms、无预电解；不替代运行")
+        def scaled(key, scale):
+            raw = str(fields.get(key, "")).strip()
+            value = Decimal(raw) * scale if raw else Decimal(0)
+            if not value.is_finite() or value != value.to_integral_value():
+                raise ValueError("BE 截止数值精度超出已核对域")
+            return int(value)
+        profile = dict(
+            ratio_milli_pct=scaled("ratio", be_endpoint.RATIO_SCALE),
+            charge_pc=scaled("charge", be_endpoint.CHARGE_SCALE),
+        )
+        be_endpoint.thresholds(profile)
+        config = we1_check.selection("BE", reverse=f["ei"] < 0, profile=profile)
+        count = be_endpoint.MAX_POINTS
+    elif tech == "cp":
         validate([row])
         f, count = resolve_trial(row, TECH)
         # Display and saved drive use oxidation positive. The 22.02 fixed
@@ -121,7 +144,8 @@ def resolve(row):
         rawFields=f,
         samples=count,
         intervalS=round(spec.interval, 6),
-        durationS=round(spec.interval, 6) * count,
+        durationS=None if tech == "be" else round(spec.interval, 6) * count,
+        **(dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold") if tech == "be" else {}),
         load="WE1",
         target="local",
         sampleAllowed=False,

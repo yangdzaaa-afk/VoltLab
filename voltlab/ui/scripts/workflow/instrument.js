@@ -920,8 +920,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
-  const variableEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
-  if (variableEndpoint) {
+  const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
+  const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
+  const variableEndpoint = psaEndpoint || beEndpoint
+  if (beEndpoint) {
+    box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
+    box.append(el('p', instrumentLabel('仅无预电解、原始 ±5 mV、100 ms、固定量程。20 点/4 s 是保护界限，不是正常结束，也不是预览时长。未达限保留不完整记录。', 'No pre-electrolysis, raw ±5 mV, 100 ms, fixed range only. 20 readings/4 s are guards, not successful completion or preview duration. Unreached limits retain an incomplete record.')))
+  } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
@@ -940,7 +945,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
     if (key === 'charge' && val === '') continue
-    const name = variableEndpoint && key === 'duration' ? instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)') : (defs[key]?.[0] || key)
+    const name = variableEndpoint && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }
   box.append(el('p', instrumentLabel('以下为实际原始参比设定，不应用样品 RHE 或面积换算。', 'The following are resolved raw-reference settings; no sample RHE or area correction is applied.')), verified)
@@ -963,7 +968,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const endpoint = variableEndpoint ? el('input', '') : null
   if (endpoint) {
     endpoint.type = 'checkbox'
-    box.append(line(instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
+    box.append(line(beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
   }
   const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
     go.disabled = true

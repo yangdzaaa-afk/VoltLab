@@ -210,7 +210,16 @@ def read_channels(
             if size is not None:
                 name.frames = name.frames[: len(arr)]
         if len(arr) < n:
-            name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=n)
+            # BE's storage allocation is a protective cap, not a predicted
+            # endpoint. Retain the unknown plan length on partial reopening.
+            endpoint = (
+                name.technique == "BE"
+                and separate
+                and meta.get("结束方式") == "实测电流比/累计电量截止"
+                and meta.get("保护点数") == n
+                and meta.get("计划点数") is None
+            )
+            name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=None if endpoint else n)
         name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
         restore_usb_volts(name)
         if recording:

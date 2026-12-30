@@ -557,7 +557,7 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     _idle(api)
     if (
         type(p) is not dict
-        or p.keys() - {"row", "token", "port", "we1Connected", "options", "target"}
+        or p.keys() - {"row", "token", "port", "we1Connected", "options", "target", "acceptVariableEndpoint"}
         or p.get("target") != "local"
         or p.get("we1Connected") is not True
         or not saved
@@ -565,6 +565,8 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     ):
         raise ValueError("请重新核对 WE1 方案、本机 USB 和无源模拟电解池接线")
     config, review = we1_plan.resolve(p.get("row"))
+    if p.get("acceptVariableEndpoint", False) is not (review["method"] == "BE"):
+        raise ValueError("请明确核对 BE 实测截止与台架保护界限")
     if we1_plan.fingerprint(review) != saved[1]:
         raise ValueError("实验条件已更改，请重新核对 WE1 方案")
     return _start_we1(api, p, config, design=review["inputPlan"], plan_context=plan_context)

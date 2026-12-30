@@ -88,6 +88,7 @@ class We1Stream(Stream):
             (),
         )
         self.variable = plan.method == "PSA"
+        self.be_endpoint = plan.method == "BE" and "profile" in params
         if design is not None:
             self.trace.update(design=design, configuration=params)
             if coordinates is not None:
@@ -175,8 +176,8 @@ class We1Stream(Stream):
             selected = [all_items[present.index(channel)]] if present else []
             info.update(
                 savedFile=self.saved_file,
-                variable=self.variable,
-                total=(None if self.variable else self.total),
+                variable=self.variable or self.be_endpoint,
+                total=(None if self.variable or self.be_endpoint else self.total),
                 capture=dict(
                     channel=channel,
                     channels=len(self.items),
@@ -226,7 +227,7 @@ class We1Stream(Stream):
                 self._meta(data),
                 self.initial,
                 "instrument",
-                flexible=(0, 1) if self.variable else (),
+                flexible=(0, 1) if self.variable else (0,) if self.be_endpoint else (),
                 temporary_id=self.temporary_id,
             )
             with self.lock:

@@ -10,9 +10,9 @@ from datetime import datetime
 from time import perf_counter, sleep
 
 from . import dummy, ocpt_run
+from .checks import be_endpoint, dac, electrolysis, galvanostatic, hmv_resistor, stripping
 from .checks import chronopotentiometry as cp
 from .checks import current_ramp as cr
-from .checks import dac, electrolysis, galvanostatic, hmv_resistor, stripping
 from .checks.common import CHECK
 from .chi660 import isolated
 from .link660 import probe
@@ -56,6 +56,9 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             raise ValueError("WE1 计划缺少有效的采样参数")
         if method in SCANS and profile.keys() == {"rate"} and profile["rate"] in SCAN_RATES[method]:
             return dummy.sweep_check(method, 10, profile["rate"], not reverse)
+        if method == "BE":
+            be_endpoint.thresholds(profile)
+            return electrolysis.build(sign * 5, be_endpoint.INTERVAL, be_endpoint.MAX_POINTS, ratio=ratio)
         if method == "i-t" and profile.keys() == {"ms", "count"}:
             if (profile["ms"], profile["count"]) in IT_CLOCKS:
                 return dummy.amperometry(sign * 5, profile["ms"] / 1000, profile["count"])
@@ -183,6 +186,18 @@ def execute(
         partial_hex="",
         expected_points=spec.length if method != "PSA" else None,
     )
+    be_profile = link.trace.get("configuration", {}).get("profile") if method == "BE" else None
+    endpoint = be_endpoint.Endpoint(be_profile) if be_profile is not None else None
+    if endpoint is not None:
+        if (
+            link.trace.get("driver_revision") != PLAN_REVISION
+            or link.trace["configuration"] != configuration(selection(
+                method, reverse=plan.mv < 0, profile=be_profile
+            ))
+            or plan != program(method, reverse=plan.mv < 0, profile=be_profile, ratio=link.trace["ratio"])
+        ):
+            raise ValueError("BE 截止方案与已核对程序不一致")
+        report.update(expected_points=None, endpoint_limit=spec.length)
     setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
     if method == "HMV":
@@ -258,7 +273,7 @@ def execute(
                 report["startup_check"] = check
                 if not check["passed"]:
                     raise IOError("外接检查启动前读数异常")
-                if planned_adc and abs(check["potential_V"]) > LIMIT_V:
+                if (planned_adc or endpoint is not None) and abs(check["potential_V"]) > LIMIT_V:
                     raise IOError("WE1 启动电位超出检查窗口")
                 if method == "HMV":
                     if abs(check["potential_V"]) > LIMIT_V:
@@ -331,10 +346,18 @@ def execute(
             report["readings"].append(row)
             report["received"] = i + 1
             row["value"] = _guard(spec, raw, i + 1)
+            if endpoint is not None:
+                endpoint.feed(row["value"])
             if on_point is not None:
                 on_point(row.copy())
+            if endpoint is not None and endpoint.result is not None:
+                report["endpoint"] = endpoint.result
+                complete = True
+                break
         else:
-            complete = not tagged
+            complete = not tagged and endpoint is None
+        if endpoint is not None and not complete:
+            raise IOError("BE 台架达到 20 点保护上限但截止条件未满足；保留不完整记录")
         if not complete:
             raise IOError("WE1 检查未收到完整结束条件")
     except BaseException:
@@ -350,6 +373,14 @@ def execute(
     if link.trace.get("stop", {}).get("excess_bytes"):
         report["state"] = "review"
         raise IOError("WE1 结束后有额外字节，需复核")
+    if endpoint is not None:
+        stop = link.trace.get("stop", {})
+        if stop.get("marker_bytes") != len(ocpt_run.MARKER) or stop.get("format") != 1:
+            report["state"] = "review"
+            raise IOError("BE 截止后未确认完整停止标记；保留不完整记录")
+        if report["received"] < 2:
+            report["state"] = "review"
+            raise IOError("BE 首点已经达到截止，保留单点记录但不能作为完整曲线")
     if method == "CP" and report["received"] != spec.length:
         report["state"] = "review"
         raise IOError("CP 已结束，但实收点数与计划段数不一致，不能作为通过记录")

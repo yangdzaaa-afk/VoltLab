@@ -7,7 +7,7 @@ from math import isfinite
 
 from . import dummy, ocpt_run, trailer, we1_check
 from .calibration import checked_record
-from .checks import current_ramp, dac, hmv_resistor, stripping
+from .checks import be_endpoint, current_ramp, dac, hmv_resistor, stripping
 from .decoders.adc import single
 
 
@@ -59,7 +59,7 @@ class Verified:
             method=self.plan.method,
             reverse=self.trace["reverse"],
             points=len(self.samples),
-            expected_points=None if self.plan.method == "PSA" else self.spec.length,
+            expected_points=None if self.plan.method == "PSA" or (self.plan.method == "BE" and self.trace.get("configuration", {}).get("profile")) else self.spec.length,
             monitor_points=len(self.monitor),
             minimum=min(p.value for p in self.samples),
             maximum=max(p.value for p in self.samples),
@@ -154,6 +154,7 @@ class LiveEvidence:
         self.points, self.monitored = [], []
         self.decoder = stripping.DepositionMonitor(self.plan, coeff) if method == "PSA" else None
         self.tags = we1_check.cp_tags(self.plan) if method == "CP" else None
+        self.endpoint = be_endpoint.Endpoint(config["profile"]) if method == "BE" and "profile" in config else None
         self.limits = (
             (self.spec.length,)
             if self.decoder is None
@@ -169,6 +170,8 @@ class LiveEvidence:
             _require(index <= self.limits[0], "实收点数超过固定程序上限")
             sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1)
             _require(self.tags is None or sample.tag == self.tags[index - 1], "CP 各段极性状态不符")
+            if self.endpoint is not None:
+                self.endpoint.feed(sample.value)
             self.points.append(sample)
         elif channel == "monitor" and self.decoder is not None and not self.points:
             self.monitored.append(_monitor(self.decoder, row))
@@ -242,6 +245,7 @@ def _verify(trace, *, stopped):
     _require(method in we1_check.RECORDED_METHODS and type(reverse) is bool, "WE1 方法或方向无效")
     planned = trace.get("driver_revision") == we1_check.PLAN_REVISION
     _require(not planned or "schema" in trace, "WE1 计划缺少版本")
+    be_planned = method == "BE" and planned
     _require(method not in we1_check.SCANS or planned, "外接扫描需要 WE1 计划记录")
     _require("error" not in trace, "记录包含采集错误")
     _require(trace.get("opened") is True and trace.get("closed") is True, "端口打开和关闭未确认")
@@ -256,7 +260,7 @@ def _verify(trace, *, stopped):
     _require(_same(series["load"], we1_check.LOAD), "WE1 网络参数不符")
     if stopped:
         _require(
-            method in (*we1_check.ADC_METHODS, "CP")
+            (method in (*we1_check.ADC_METHODS, "CP") or be_planned)
             and "schema" in trace
             and trace.get("operator_stop") is True
             and series.get("state") == "interrupted"
@@ -273,7 +277,7 @@ def _verify(trace, *, stopped):
     stop = trace["stop"]
     tail = bytes.fromhex(stop.get("tail_hex", ""))
     _require(stop.get("trailing_bytes") == len(tail), "停止尾部字节数不符")
-    if stopped:
+    if stopped or be_planned:
         receipt = trailer.inspect(stop)
         _require(
             stop.get("format") == 1
@@ -282,6 +286,8 @@ def _verify(trace, *, stopped):
             and not receipt.missing,
             "提前停止未确认完整结束标记",
         )
+        if be_planned:
+            _require(receipt.excess == 0, "BE 截止后仍有未归属字节")
         tail = tail[receipt.excess :]
     else:
         _require(stop.get("excess_bytes") == 0, "停止后存在额外字节")
@@ -332,10 +338,12 @@ def _verify(trace, *, stopped):
         _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
     _require(type(rows) is list and 2 <= len(rows) <= we1_check.MAX_STRIP, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
-    expected = None if method == "PSA" else spec.length
+    expected = None if method == "PSA" or be_planned else spec.length
+    if be_planned:
+        _require(series.get("endpoint_limit") == spec.length and len(rows) <= spec.length, "BE 保护点数不符")
     _require(series.get("expected_points") == expected, "计划点数记录不符")
     if stopped:
-        _require(len(rows) < expected, "操作员提前停止应只保留已收前缀")
+        _require(len(rows) < (spec.length if be_planned else expected), "操作员提前停止应只保留已收前缀")
         _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess])
     else:
         _require(expected is None or len(rows) == expected, "实收点数不足或超过完整计划段数")
@@ -393,6 +401,15 @@ def _verify(trace, *, stopped):
         point = _sample(spec, row, index, prior)
         prior = point.arrival
         points.append(point)
+    if be_planned:
+        endpoint = be_endpoint.Endpoint(profile)
+        for point in points:
+            endpoint.feed(point.value)
+        if stopped:
+            _require(endpoint.result is None and "endpoint" not in series, "BE 操作员停止不能冒充截止")
+        else:
+            _require(endpoint.result is not None and endpoint.result["index"] == len(points)
+                     and _same(series.get("endpoint"), endpoint.result), "BE 未达到实测截止或截止证据不符")
     monitored = []
     if method == "PSA":
         monitor = stripping.DepositionMonitor(plan, coeff)

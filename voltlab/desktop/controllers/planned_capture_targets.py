@@ -12,8 +12,8 @@ from voltlab.desktop.controllers import capture
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 EXTERNAL = "external-we1-only"
-EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp"))
-METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP"}
+EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be"))
+METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP", "be": "BE"}
 
 
 def available(method):
@@ -58,6 +58,11 @@ def review(api, row):
     checked = dict(
         we1=dict(method=response["method"]), points=response["samples"], interval=response["intervalS"]
     )
+    if row["tech"] == "be":
+        if response.get("ending") != "host-be-threshold" or response.get("endpointGuardPoints") != 20:
+            raise ValueError("BE 截止审核响应不完整")
+        checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
+                       endpointGuardSeconds=response["endpointGuardSeconds"], points=None)
     return checked, deepcopy(response["rawFields"]), response["token"]
 
 
@@ -75,6 +80,7 @@ def start(api, row, token, port, paper, *, plan_context=None):
             port=port,
             we1Connected=True,
             options={"paper": paper},
+            **({"acceptVariableEndpoint": True} if row["tech"] == "be" else {}),
         ),
         plan_context=plan_context,
     )

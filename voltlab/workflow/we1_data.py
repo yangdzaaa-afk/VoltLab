@@ -23,6 +23,7 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     trace = record.trace
     finished = status == "已完成"
     method = record.plan.method
+    endpoint_profile = trace.get("configuration", {}).get("profile") if method == "BE" else None
     info = {
         "格式": "VoltLab USB",
         "来源": "CHI660E · 外接 WE1 模拟电解池",
@@ -34,8 +35,8 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         "采样间隔 / s": spec.interval,
         "接收状态": status,
         "有效点数": len(record.samples),
-        "计划点数": len(record.samples) if finished else spec.length if method != "PSA" else None,
-        "结束方式": "包边界终止标记" if record.plan.method == "PSA" else "固定程序点数",
+        "计划点数": len(record.samples) if finished else spec.length if method != "PSA" and endpoint_profile is None else None,
+        "结束方式": "实测电流比/累计电量截止" if endpoint_profile is not None else "包边界终止标记" if record.plan.method == "PSA" else "固定程序点数",
         "固件": trace.get("firmware", {}).get("version", "未读取"),
         "退出序列": "已发送" if trace.get("exit_sequence") == "sent" else "未确认",
         "端口关闭": trace.get("closed") is True,
@@ -51,6 +52,10 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         if method in ("HMV", *SCANS)
         else "采样序号乘仪器间隔，按原厂 float32 保存。主机收到时间另列。",
     }
+    if endpoint_profile is not None:
+        info["保护点数"] = spec.length
+        if trace.get("series", {}).get("endpoint") is not None:
+            info["截止证据"] = trace["series"]["endpoint"]
     if retain:
         info["WE1 原始记录"] = trace
     if digest:
@@ -92,6 +97,14 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         "主机收到时间 / s": np.array([s.arrival for s in p]),
         "溢出标志": np.zeros(len(p)),
     }
+    if endpoint_profile is not None:
+        from voltlab.acquisition.checks.be_history import Storage, clock
+        store = Storage(clock(spec.interval, automatic=False))
+        metrics = [store.feed(s.value) for s in p]
+        name.source["接收累积电量 / C"] = np.array([m.charge for m in metrics])
+        # A zero baseline has no finite ratio. Store an explicit validity
+        # mask and leave the ratio column absent rather than inventing zero.
+        name.source["电流比有效"] = np.array([m.ratio is not None for m in metrics], dtype=float)
     if record.plan.method == "HMV":
         packets = [spec.sample(s.raw, s.index, 0.0) for s in p]
         for j in (0, 1):
