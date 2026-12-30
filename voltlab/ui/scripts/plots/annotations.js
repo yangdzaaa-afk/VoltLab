@@ -22,9 +22,9 @@ const chartNotes = (() => {
     $('plot').hasAttribute('src') &&
     !$('plot').classList.contains('pending')
   const number = (x) => +x.toPrecision(6)
-  function scope() {
-    if (view !== 'curve' || !checked().length) return ''
-    const { ids, o } = payload()
+  function scope(p = payload()) {
+    if (view !== 'curve' || !p.ids.length) return ''
+    const { ids, o } = p
     const { paper, limit, conditionsFrom, ...analysis } = o
     return JSON.stringify([ids, analysis, paper.unit, paper.chargeUnit, paper.voltageUnit])
   }
@@ -69,6 +69,7 @@ const chartNotes = (() => {
     apply(list.length ? { labels: layer?.labels || axes.labels, items: list } : null)
   }
   function clear() {
+    if (typeof anchorReview !== "undefined") anchorReview.reset()
     context = ''
     incoming = undefined
     entries.clear()
@@ -77,6 +78,7 @@ const chartNotes = (() => {
     cancel()
   }
   function restore(value) {
+    if (typeof anchorReview !== "undefined") anchorReview.reset()
     incoming = value || null
   }
   function valid() {
@@ -399,12 +401,42 @@ const chartNotes = (() => {
     canvas.addEventListener('lostpointercapture', cancel)
     window.addEventListener('resize', cancel)
   }
+  // A conversion may carry verified sampling anchors to the new scope.
+  // Free coordinates, stale sampling coordinates and any excess marks remain
+  // in their original layer; there is no physical mapping for them.
+  function migrate(source, change, p) {
+    const previous = entries.get(source), target = scope(p), existing = entries.get(target)
+    if (!previous || !change?.moved?.length || source === target) return null
+    if (existing && JSON.stringify(existing.labels) !== JSON.stringify(change.labels)) return null
+    const current = existing?.items || []
+    const moved = change.moved.slice(0, Math.max(0, 32 - current.length))
+    if (!moved.length) return null
+    const remove = new Set(moved.map(m => m.index))
+    const next = { labels: change.labels, items: [...current, ...moved.map(m => m.mark)] }
+    const retained = previous.items.filter((_, i) => !remove.has(i))
+    return {
+      layer: next,
+      commit() {
+        if (target !== context || entries.get(source) !== previous) return
+        if (retained.length) entries.set(source, { labels: previous.labels, items: retained })
+        else entries.delete(source)
+        layer = next
+        entries.set(target, next)
+        undo = []
+        refresh()
+      },
+    }
+  }
   function loadProject(layers) {
     clear()
     for (const [key, value] of layers) entries.set(key, value)
   }
   return {
     project: () => [...entries],
+    key: () => context,
+    forKey: key => entries.get(key),
+    forPayload: p => entries.get(scope(p)),
+    migrate,
     loadProject,
     sync,
     refreshLanguage: refresh,

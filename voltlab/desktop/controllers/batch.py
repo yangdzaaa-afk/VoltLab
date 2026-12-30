@@ -1,7 +1,7 @@
 """Sequence review, replay and export from the desktop."""
 
 from voltlab.desktop import dialogs
-from voltlab.desktop.controllers import trial_batch
+from voltlab.desktop.controllers import capture, trial_batch
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.worklist_report import export
 from voltlab.workflow.pipeline import prepare
@@ -22,6 +22,8 @@ def dispatch(api, cmd, p):
         return batch.review(p, api._items, prepare)
     if cmd == "batchConfirm":
         if batch.expect(p["key"]).get("trial"):
+            api._capture.check("trialNext")
+            capture._idle(api)
             return trial_batch.confirm(batch, p)
         return batch.start(p)
     if cmd == "batchNext":

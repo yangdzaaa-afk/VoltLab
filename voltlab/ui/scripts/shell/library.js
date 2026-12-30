@@ -596,6 +596,7 @@ function drawFiles(list, ids, errors, restore = false, settings = null) {
   $('limit').value = 100
   text('pct', '100%')
   files = list
+  if (typeof refreshPlanName === 'function') refreshPlanName()
   $('files').replaceChildren()
   if (!list.length) $('files').append(el('p', libraryLabel('导入数据后，点文件名单独查看，勾选多条曲线叠加。', "After importing, click a filename to view it alone; check multiple curves to overlay them.")))
   list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))

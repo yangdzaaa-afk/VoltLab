@@ -143,6 +143,31 @@ def _legend_identity(name):
     else:
         method = method.upper()
 
+    # Trial provenance remains in the source identity, not in every plotted
+    # legend. User-assigned archive filenames take priority over trial names.
+    info = getattr(name, "metadata", None) or {}
+    archive_name = info.get("展示归档文件名")
+    plan = info.get("试读方案")
+    title = (
+        archive_name
+        if isinstance(archive_name, str)
+        else (plan.get("name") if isinstance(plan, dict) else None)
+    )
+    if isinstance(title, str):
+        title = "".join(" " if ord(c) < 32 else c for c in title).strip()
+        if archive_name:
+            title = re.sub(r"(?i)\.vlt$", "", title)
+        elif title.casefold() in _UNNAMED or title.casefold() == method.casefold():
+            title = ""
+        if title:
+            channel = info.get("通道")
+            if isinstance(channel, str) and channel:
+                title += " · " + channel
+            if "标记序号" in info:
+                title += " · 标记 " + str(info["标记序号"])
+            return title, method
+        return None, method
+
     # A real filename is named, even if its stem happens to be "CV" or "untitled".
     # Preserve channel/revision suffixes used to distinguish one source's traces.
     matches = list(_FILE_ENDING.finditer(source))

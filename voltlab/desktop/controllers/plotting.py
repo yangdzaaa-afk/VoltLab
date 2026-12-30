@@ -18,6 +18,15 @@ from voltlab.workflow.pipeline import portion, potential_shift, prepare
 from voltlab.workflow.stages import PAGE_SIZE
 
 
+def rebase_anchors(api, _cmd, p):
+    from voltlab.reporting.anchors import rebase
+
+    ids = p["ids"]
+    if len(set(ids)) != len(ids) or any(type(i) is not int or i < 0 or i >= len(api._items) for i in ids):
+        raise ValueError("请重新选择有效的曲线")
+    return rebase([api._items[i] for i in ids], p["before"], p["after"])
+
+
 def panel_layout(api, _cmd, p):
     return panels.dispatch(p, api._items, prepare, dialogs.save_as)
 
@@ -219,6 +228,7 @@ COMMANDS = {
     "readPlotStyle": plot_style,
     "savePlotStyle": plot_style,
     "point": nearest_point,
+    "rebaseAnchors": rebase_anchors,
     "stagePage": stage_page,
     "stageClose": stage_page,
     "dataTable": data_table,

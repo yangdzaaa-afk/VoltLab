@@ -2,9 +2,12 @@
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import time
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +33,7 @@ def frame(desk, started):
     return dict(record=started["record"], frame=info["stageFigure"]["token"], format="csv")
 
 
-@pytest.mark.parametrize("fmt", ["csv", "xlsx", "png"])
+@pytest.mark.parametrize("fmt", ["csv", "xlsx", "png", "svg", "pdf"])
 def test_exact_displayed_prefix_with_acquisition_completing_in_picker(desk, monkeypatch, tmp_path, fmt):
     growing, remainder, started = setup_file(desk, tmp_path, monkeypatch, 65)
     wait(desk, lambda s: s["points"] == 28 and s["capture"]["waiting"])
@@ -92,6 +95,51 @@ def test_exact_displayed_prefix_with_acquisition_completing_in_picker(desk, monk
         np.testing.assert_allclose([x[1] for x in plotted[2:]], row[2])
         assert any(r[1] == "阶段快照" and r[2] is True for r in wb["采集条件"].values)
         wb.close()
+    elif fmt == "svg":
+        ns = "{http://www.w3.org/2000/svg}"
+        actual = ET.parse(dest).getroot()
+        description = json.loads(actual.find(ns + "desc").text)
+        assert description == live_figure._description(selected)
+        expected = ET.fromstring(
+            live_figure.chart(selected.result, "svg", selected.options["paper"], selected.bounds)
+        )
+
+        def paths(root):
+            return [(x.get("d"), x.get("style")) for x in root.iter(ns + "path")]
+
+        assert paths(actual) and paths(actual) == paths(expected)
+        assert not list(actual.iter(ns + "image"))
+    elif fmt == "pdf":
+        from matplotlib.backends.backend_pdf import pdfRepr
+
+        content = dest.read_bytes()
+        assert content.startswith(b"%PDF-") and b"/Subtype /Image" not in content
+        desc = json.dumps(live_figure._description(selected), ensure_ascii=False)
+        assert b"/Subject " + pdfRepr(desc) in content
+        expected = live_figure.chart(selected.result, "pdf", selected.options["paper"], selected.bounds)
+
+        def vector_stream(data):
+            for body in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S):
+                try:
+                    decoded = zlib.decompress(body)
+                except zlib.error:
+                    decoded = body
+                if b" m\n" in decoded and b" l\n" in decoded and b"S\n" in decoded:
+                    return decoded
+            pytest.fail("PDF contained no vector drawing stream")
+
+        assert vector_stream(content) == vector_stream(expected)
+        # Optional independent parser in the cloud environment; the above
+        # metadata and vector assertions never depend on this extra package.
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            pass
+        else:
+            parsed = PdfReader(dest)
+            assert len(parsed.pages) == 1 and json.loads(
+                parsed.metadata.subject
+            ) == live_figure._description(selected)
     else:
         with Image.open(dest) as actual:
             description = json.loads(actual.info["Description"])
@@ -113,7 +161,7 @@ def test_stale_tokens_bad_format_and_cancel_never_touch_live_record(desk, monkey
     for override in (
         {"record": "other.vlt"},
         {"frame": "unknown"},
-        {"format": "opju"},
+        {"format": "unsupported"},
         {"format": []},
         {"extra": True},
     ):
@@ -147,6 +195,38 @@ def test_stale_tokens_bad_format_and_cancel_never_touch_live_record(desk, monkey
         fp.write(remainder)
     wait(desk, lambda s: s["state"] == "complete")
     assert desk._stage_figures is None
+
+
+@pytest.mark.parametrize("fmt", ["svg", "pdf"])
+def test_stage_vector_cancel_collision_and_render_failure_do_not_touch_acquisition(
+    desk, tmp_path, monkeypatch, fmt
+):
+    growing, remainder, started = setup_file(desk, tmp_path, monkeypatch, 65)
+    request = dict(frame(desk, started), format=fmt)
+    run = desk._session
+    source = run.path.read_bytes()
+    target = tmp_path / ("existing." + fmt)
+    bad = []
+
+    def fail(*args):
+        bad.append(args[-1])
+        raise OSError("vector rendering failed")
+
+    monkeypatch.setattr(live_figure, "_vector", fail)
+    monkeypatch.setattr(dialogs, "select_destination", lambda _: None)
+    assert call(desk, "exportStageFigure", request) is None and not bad
+    target.write_bytes(b"already exists")
+    monkeypatch.setattr(dialogs, "select_destination", lambda _: target)
+    assert not desk.call("exportStageFigure", request)["ok"] and not bad
+    assert target.read_bytes() == b"already exists"
+    target.unlink()
+    reply = desk.call("exportStageFigure", request)
+    assert not reply["ok"] and "rendering failed" in reply["error"]
+    assert bad == [fmt] and not target.exists() and not list(tmp_path.glob(".voltlab-*"))
+    assert run.thread.is_alive() and not run.stop.is_set() and run.path.read_bytes() == source
+    with growing.open("ab") as fp:
+        fp.write(remainder)
+    assert wait(desk, lambda s: s["state"] == "complete")["points"] == 1000
 
 
 def test_cache_bounded_and_retains_previous_same_revision_frame(desk, monkeypatch, tmp_path):
@@ -204,7 +284,7 @@ def test_js_only_exports_presented_loaded_frame_and_not_inflight_changes():
             const fs = require('node:fs')
             const vm = require('node:vm')
             let calls = [], resolve
-            const buttons = Object.fromEntries(['png','xlsx','preferredExport'].map(k => [k, {disabled:true}]))
+            const buttons = Object.fromEntries(['png','svg','pdf','xlsx','preferredExport'].map(k => [k, {disabled:true}]))
             const plot = {complete:false,naturalWidth:900,src:'current',getAttribute:() => plot.src}
             const ctx = vm.createContext({
               playing:true,signalInput:{active:true,record:'live.vlt'},
@@ -216,18 +296,18 @@ def test_js_only_exports_presented_loaded_frame_and_not_inflight_changes():
             function set(src) { vm.runInContext('stageFigure={record:"live.vlt",token:"shown",src:"'+src+'"};refreshStageFigureButtons()',ctx) }
             async function save() { return vm.runInContext('exportVisibleStage("png")',ctx) }
             ;(async () => {
-              set('current'); assert(buttons.png.disabled)
+              set('current'); assert(buttons.png.disabled); assert(buttons.svg.disabled && buttons.pdf.disabled)
               await assert.rejects(save()); assert.equal(calls.length,0)
-              plot.complete=true; set('current'); assert(!buttons.png.disabled)
+              plot.complete=true; set('current'); assert(!buttons.png.disabled); assert(!buttons.svg.disabled && !buttons.pdf.disabled)
               plot.src='new'; vm.runInContext('refreshStageFigureButtons()',ctx)
-              assert(buttons.png.disabled); await assert.rejects(save()); assert.equal(calls.length,0)
-              set('new'); const pending=save(); assert(buttons.png.disabled)
+              assert(buttons.png.disabled); assert(buttons.svg.disabled && buttons.pdf.disabled); await assert.rejects(save()); assert.equal(calls.length,0)
+              set('new'); const pending=save(); assert(buttons.png.disabled); assert(buttons.svg.disabled && buttons.pdf.disabled)
               assert.equal(calls[0][0], 'exportStageFigure')
               assert.equal(calls[0][1].record,'live.vlt')
               assert.equal(calls[0][1].frame,'shown')
               await assert.rejects(save()); assert.equal(calls.length,1)
-              resolve(null); await pending; assert(!buttons.png.disabled)
-              vm.runInContext('livePending=true;refreshStageFigureButtons()',ctx); assert(buttons.png.disabled)
+              resolve(null); await pending; assert(!buttons.png.disabled); assert(!buttons.svg.disabled && !buttons.pdf.disabled)
+              vm.runInContext('livePending=true;refreshStageFigureButtons()',ctx); assert(buttons.png.disabled); assert(buttons.svg.disabled && buttons.pdf.disabled)
             })().catch(e=>{console.error(e);process.exitCode=1})
             """,
             str(path),

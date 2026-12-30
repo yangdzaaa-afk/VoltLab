@@ -18,7 +18,7 @@ const projectState = (() => {
       selection: checked(),
       view,
       detail: planDetails,
-      draft: { ...row(), name: $('name').value },
+      draft: { ...row(), name: $('name').value, automaticName: isAutomaticPlanName() },
       drafts: [...drafts],
       queue,
       edit,
@@ -53,7 +53,7 @@ const projectState = (() => {
     legacyFields = draft.legacyFields || null
     applySettings(draft, 'wave')
     method(draft.tech, draft.fields, draft.currentBasis)
-    $('name').value = draft.name
+    setPlanName(draft.name, draft.automaticName === true)
     setBasis(draft.basis)
     if (s.models.quant) quant.restore(s.models.quant)
     if (s.models.circuit) circuits.restore(s.models.circuit)

@@ -239,7 +239,7 @@ function stageFigureReady() {
 function refreshStageFigureButtons() {
   if (!playing || !signalInput.active) return
   const disabled = !stageFigureReady()
-  for (const id of ['png', 'xlsx', 'preferredExport']) $(id).disabled = disabled
+  for (const id of ['png', 'svg', 'pdf', 'xlsx', 'preferredExport']) $(id).disabled = disabled
 }
 async function exportVisibleStage(format) {
   if (!stageFigureReady())
@@ -254,7 +254,13 @@ async function exportVisibleStage(format) {
         stageFigureText('阶段导出已保存 · ', 'Stage export saved · ') +
           saved.counts.map((n) => n.toLocaleString()).join(' / ') +
           stageFigureText(' 点 · 原始采集不受影响 · ', ' points · Acquisition unaffected · ') +
-          saved.path,
+          saved.path +
+          (format === 'opju'
+            ? stageFigureText(
+                '（首次在 Origin 中打开需允许工程事件）',
+                ' (Allow project events when first opened in Origin)',
+              )
+            : ''),
       )
   } finally {
     stageFigurePending = false
@@ -268,12 +274,15 @@ function stageFigureDialog() {
     el(
       'p',
       stageFigureText(
-        '导出点击时已显示的阶段前缀。PNG 保留当前图及坐标范围，Excel 含所见结果与所选通道原始数据，CSV 仅含所选通道原始数据。不会停止采集或将临时分析写入历史；全部通道请另存阶段 VLT。',
-        'Export the stage displayed when clicked. PNG retains the current plot and range; Excel includes plotted results and selected-channel raw data; CSV includes selected-channel raw data only. Acquisition and analysis history are unaffected. Save a stage VLT for all channels.',
+        '导出点击时已显示的阶段前缀。OPJU 保留当前可支持的原生图和原始数据；依赖本机 Orglab，不能导出时明确提示，不自动替换。PNG、SVG、PDF 保留当前图及坐标范围，Excel 含所见结果与所选通道原始数据，CSV 仅含所选通道原始数据。不会停止采集或将临时分析写入历史；全部通道请另存阶段 VLT。',
+        'Export the stage displayed when clicked. OPJU preserves native graphs within supported capabilities and raw data; local Orglab is required, and unavailable exports are not silently replaced. PNG, SVG and PDF retain the current plot and range; Excel includes plotted results and selected-channel raw data; CSV includes selected-channel raw data only. Acquisition and analysis history are unaffected. Save a stage VLT for all channels.',
       ),
     ),
     ...[
+      ['opju', stageFigureText('阶段 OPJU · Origin 原生图', 'Stage OPJU · Origin native graph')],
       ['png', stageFigureText('阶段 PNG', 'Stage PNG')],
+      ['svg', stageFigureText('阶段 SVG · 矢量图', 'Stage SVG · vector graphic')],
+      ['pdf', stageFigureText('阶段 PDF · 矢量图', 'Stage PDF · vector graphic')],
       ['xlsx', stageFigureText('阶段 Excel', 'Stage Excel')],
       ['csv', stageFigureText('阶段原始 CSV（含条件）', 'Stage raw CSV (with conditions)')],
     ].map(([format, title]) =>
@@ -611,12 +620,14 @@ function saveWholeRecord(item) {
     try {
       const saved = await api(command, historyRef(item))
       if (!saved) return
-      if (saved.moved)
+      if (saved.moved) {
         Object.assign(item, {
           file: saved.file,
           opened: saved.opened,
           archiveOriginal: saved.archiveOriginal,
         })
+        if (typeof schedule === 'function' && typeof view !== 'undefined' && view === 'curve') schedule(0)
+      }
       const desc = [
         recordBrowser.warning(saved),
         recordState(saved),

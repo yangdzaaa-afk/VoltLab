@@ -295,7 +295,7 @@ function fieldName(k, key) {
   return planCatalogLabel(labelsByMethod[k]?.[key] || defs[key][0])
 }
 function rememberPlan() {
-  if ($('inputs').childElementCount && edit < 0) drafts.set(tech, { ...row(), basis: currentBasis })
+  if ($('inputs').childElementCount && edit < 0) drafts.set(tech, { ...row(), basis: currentBasis, automaticName: isAutomaticPlanName() })
 }
 function setBasis(v) {
   currentBasis = v

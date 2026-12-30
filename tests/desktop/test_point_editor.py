@@ -156,3 +156,27 @@ def test_legacy_point_without_explicit_index_can_be_exported():
         assert entries[1][3] == 1 and entries[1][7] == 11
     finally:
         wb.close()
+
+
+@pytest.mark.parametrize("kind", ["E", "V", "ZE"])
+def test_point_preview_matches_raw_or_rhe_axis_without_changing_file_point(kind):
+    api = Api()
+    api._add([curve(kind)])
+    for basis, expected_label, offset in [
+        ("original", "Potential (V, raw ref)", 0),
+        ("raw", "Potential (V vs. RHE)", 0.6),
+        ("rhe", "Potential (V vs. RHE)", 0),
+    ]:
+        p = request()
+        p["index"] = 2
+        p["o"]["basis"] = basis
+        view = api._dispatch("pointPreview", p)
+        assert view["labels"][1 if kind == "V" else 0] == expected_label
+        point = view["selected"]
+        assert point["index"] == 2
+        assert point["x"] == pytest.approx(0.01)
+        assert point["value"] == pytest.approx(2e-6)
+        if kind == "V":
+            assert point["xy"][1] == pytest.approx(2e-6 + offset)
+        else:
+            assert point["xy"][0] == pytest.approx(0.01 + offset)

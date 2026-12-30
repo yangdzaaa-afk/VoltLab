@@ -3,17 +3,21 @@
 import io
 import json
 import os
+import re
 from collections import deque
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
+from xml.sax.saxutils import escape
 
 from PIL import Image, PngImagePlugin
 
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers.origin_export import PREFLIGHT
 from voltlab.formats.portable_csv import encode
+from voltlab.reporting.origin import runtime, specification
 from voltlab.reporting.paper import chart
 from voltlab.reporting.workbook import book
 from voltlab.workflow.live_snapshot import STAGE
@@ -21,7 +25,7 @@ from voltlab.workflow.pipeline import Prepared
 from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
 
-FORMATS = {"png", "csv", "xlsx"}
+FORMATS = {"opju", "png", "svg", "pdf", "csv", "xlsx"}
 
 
 @dataclass(frozen=True)
@@ -138,7 +142,9 @@ def _description(figure):
         points=figure.counts,
         revision=figure.revision,
         time=figure.stamp,
-        axes=dict(x=figure.geometry["x"], y=figure.geometry["y"]),
+        axes=dict(
+            x=figure.geometry["x"], y=figure.geometry["y"], timeAxis=figure.geometry.get("timeAxis")
+        ),
         description="仅导出已显示通道的已提交前缀；全部通道请保存阶段 VLT。未保存分析草稿不写入历史。",
     )
 
@@ -174,8 +180,66 @@ def _png(figure, options, description):
         return buf.getvalue()
 
 
+def _vector(figure, options, description, fmt):
+    # Preserve native vector artists and the exact view. Do not reassemble the
+    # figure from an image or convert between formats. Stage identity travels
+    # as standard document metadata, without a visible watermark on the plot.
+    geometry = {}
+    text = json.dumps(description, ensure_ascii=False)
+    if fmt == "pdf":
+        from matplotlib.backends.backend_pdf import PdfPages
+
+        buf = io.BytesIO()
+        with PdfPages(buf, metadata={"Title": "VoltLab 阶段当前图", "Subject": text}) as pages:
+            chart(figure.result, "pdf", options.get("paper"), figure.bounds, geometry, pages=pages)
+        data = buf.getvalue()
+    else:
+        data = chart(figure.result, "svg", options.get("paper"), figure.bounds, geometry)
+        # Matplotlib's SVG has a standard root element. Insert a standard SVG
+        # desc directly after its opening tag, leaving all vector/XML bytes
+        # from the renderer unchanged. Escape the data-only provenance text.
+        root = re.search(rb"<svg\b[^>]*>", data)
+        if root is None:
+            raise ValueError("无法识别 SVG 阶段图，未生成输出文件")
+        end = root.end()
+        desc = ("<desc>" + escape(text) + "</desc>").encode("utf-8")
+        data = data[:end] + desc + data[end:]
+    if any(geometry[k] != figure.geometry[k] for k in ("x", "y")):
+        raise ValueError("阶段图坐标与当前图不一致，请重新导出")
+    return data
+
+
+def _opju(figure, items, options, description, render_lock):
+    # Preflight must happen before the picker. Use the already prepared frame,
+    # not a newly calculated view of a running acquisition. Native Plot and
+    # Results coordinates use the displayed time unit; Raw retains seconds.
+    if reason := runtime.unavailable():
+        raise ValueError(PREFLIGHT + reason)
+    options["stageExport"] = description
+    try:
+        with render_lock:
+            spec, _ = specification.build(
+                figure.result, items, options, bounds=figure.bounds, partial=True
+            )
+        divisor = figure.geometry.get("timeAxis", {}).get("divisor", 1.0)
+        if (
+            list(spec["native"]["x"]["limits"]) != [value / divisor for value in figure.geometry["x"]]
+            or list(spec["native"]["y"]["limits"]) != figure.geometry["y"]
+        ):
+            raise ValueError("阶段图坐标与当前图不一致，请重新导出")
+        spec["metadata"]["notes"].insert(0, STAGE + " · 仅所选通道已显示前缀 · " + figure.record)
+        runtime.validate(spec)
+    except ValueError as exc:
+        raise ValueError(PREFLIGHT + str(exc)) from exc
+    return spec
+
+
 def export(selection, *, render_lock):
     figure, fmt = selection
+    items = _raw_items(figure)
+    options = deepcopy(figure.options)
+    description = _description(figure)
+    spec = _opju(figure, items, options, description, render_lock) if fmt == "opju" else None
     target = dialogs.select_destination(Path(figure.record).stem + f" 阶段当前图.{fmt}")
     if target is None:
         return None
@@ -183,18 +247,24 @@ def export(selection, *, render_lock):
         raise ValueError("请选择与阶段导出格式一致的文件名")
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
-    items = _raw_items(figure)
-    options = deepcopy(figure.options)
-    description = _description(figure)
-    if fmt == "csv":
+    if fmt == "opju":
+        # The independently frozen/validated spec never changes during the
+        # picker. The isolated Orglab worker and publication run without the
+        # renderer/desktop lock; no acquisition or live Origin instance is used.
+        data = runtime.encode(spec)
+    elif fmt == "csv":
         # Single trace, untouched original coordinates and all auxiliary
         # columns; explicitly a prefix rather than a complete original run.
         if len(items) != 1:
             raise ValueError("请选择单一显示通道导出原始 CSV；全部通道请保存阶段 VLT")
         data = encode(items[0], partial=True)
-    elif fmt == "png":
+    elif fmt in {"png", "svg", "pdf"}:
         with render_lock:
-            data = _png(figure, options, description)
+            data = (
+                _png(figure, options, description)
+                if fmt == "png"
+                else _vector(figure, options, description, fmt)
+            )
     else:
         # Workbook and disk output do not share Matplotlib's global state
         # or hold the desktop / acquisition lock.

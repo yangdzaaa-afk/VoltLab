@@ -56,6 +56,7 @@ async function init() {
     schedule()
   }
   $('form').oninput = (e) => {
+    if (e.target.id === 'name') suggestedPlanName = null
     if (e.target.id !== 'basis') view === 'wave' ? schedule() : switchView('wave')
   }
   $('form').onsubmit = (e) => {

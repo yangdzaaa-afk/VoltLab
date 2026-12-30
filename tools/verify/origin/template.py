@@ -28,20 +28,20 @@ def private_session():
     return origin_session()
 
 
-def _create(op, folder):
+def _create(op, folder, *, sheet_names=SHEETS, event_source=SCRIPT):
     op.new()
     book = op.new_book()
     book.name = "VoltLab"
     book.lname = "VoltLab"
-    book[0].name = SHEETS[0]
-    for name in SHEETS[1:]:
+    book[0].name = sheet_names[0]
+    for name in sheet_names[1:]:
         book.add_sheet(name, active=False)
-    assert [sheet.name for sheet in book] == list(SHEETS)
+    assert [sheet.name for sheet in book] == list(sheet_names)
     assert book.name == "VoltLab"
     helper = folder / "attach.c"
     helper.write_text(ATTACH, encoding="ascii")
     event = folder / "ProjectEvents.ogs"
-    event.write_text(SCRIPT.read_text(encoding="ascii"), encoding="ascii")
+    event.write_text(event_source.read_text(encoding="ascii"), encoding="ascii")
     op.set_lt_str("voltlabAttachSource", str(helper))
     op.set_lt_str("voltlabEventPath", str(event))
     assert op.lt_float('run.LoadOC("%(voltlabAttachSource$)",16)') == 0

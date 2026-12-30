@@ -50,6 +50,7 @@ const runtimeNotices = new Map([
   ['请核对所选方法的实时图', 'Check the live plot for the selected method'],
   ['请核对 FTACV 实时图', 'Check the FTACV live plot'],
   ['WE1 台架只运行已核对的固定参数', 'The WE1 bench accepts verified fixed parameters only'],
+  ['工作站台架检查包含未支持的参数；当前不接收真实样品方案或样品截止条件', 'The bench check contains unsupported parameters; real sample plans and sample cutoff conditions are not accepted by this route.'],
   ['请重新检测要使用的实验电脑', 'Detect the intended lab PC again'],
   ['请核对端口，确保仪器空闲且只接 WE1 模拟电解池', 'Check the port, confirm the instrument is idle, and connect only the WE1 dummy cell'],
   ['WE1 不使用样品参比、面积或内阻修正', 'WE1 does not use sample reference, area or internal-resistance correction'],

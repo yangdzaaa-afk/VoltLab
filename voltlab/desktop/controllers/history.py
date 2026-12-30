@@ -1,6 +1,7 @@
 """Snapshot, restore, replay controls and revision-aware incremental previews."""
 
 import json
+import re
 import sqlite3
 from copy import deepcopy
 from pathlib import Path
@@ -199,6 +200,13 @@ def save_record_options(api, _cmd, p):
     return dict(canMove=not active and archive.can_move(path, sessions.home()))
 
 
+def _display_archive(name, path):
+    """Keep an explicit saved filename as presentation provenance, not raw identity."""
+    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]+\.vlt", path.name, re.IGNORECASE):
+        return
+    name.metadata = dict(name.metadata or {}, 展示归档文件名=path.name)
+
+
 def save_record_copy(api, cmd, p):
     if not isinstance(p, dict):
         raise ValueError("请在历史记录中选择一份记录")
@@ -229,6 +237,16 @@ def save_record_copy(api, cmd, p):
             key = p.get("opened")
             if key not in keys:
                 key = _archive_token(api, path.name, dest)
+            # Captured curves are linked by source path AND its final identity;
+            # restored curves by the exact opened token. Never match title or
+            # sample name: repeated scans can have the same name.
+            for name, _ in api._items:
+                opened = getattr(name, "_opened_view", None)
+                received = getattr(name, "_captured_record", None)
+                if (opened and opened[0][0] in keys) or received == (path, before):
+                    _display_archive(name, dest)
+                    if received == (path, before):
+                        name._captured_record = (dest, _identity(dest))
             result.update(opened=key, archiveOriginal=path.name)
         else:
             retention.preserve(path, sessions.home())
@@ -372,6 +390,8 @@ def _read(api, path, options):
             warning=meta.get("恢复提示", ""),
             closed=meta.get("端口关闭") is True and meta.get("退出序列") == "已发送",
         )
+    for name, _ in items:
+        _display_archive(name, path)
     selected = items
     if "capture" in o:
         channel = o["capture"].get("channel") if isinstance(o["capture"], dict) else None
@@ -392,6 +412,8 @@ def _read(api, path, options):
         found = {getattr(name, "_opened_view", None): i for i, (name, _) in enumerate(api._items)}
         if all((key, j) in found for j in range(len(items))):
             ids = [found[key, j] for j in range(len(items))]
+            for i in ids:
+                _display_archive(api._items[i][0], path)
         else:
             for j, (name, columns) in enumerate(items):
                 if state == "bookmark":
@@ -503,7 +525,16 @@ def playback(api, cmd, p):
             channel = (
                 options["capture"]["channel"] if run.phased or isinstance(run, We1Stream) else run.channel
             )
+            receiving = api._capture.pending
             info["library"] = api._capture.publish(api, all_items, channel, options)
+            if receiving and run.path.is_file():
+                try:
+                    path = run.path.resolve(strict=True)
+                    origin = (path, _identity(path))
+                    for i in api._capture.ids:
+                        api._items[i][0]._captured_record = origin
+                except OSError:
+                    pass  # A missing archive cannot invalidate displayed data.
             # A finished flow does not imply every planned sample was stored.
             # Use the same persisted evidence as the history browser; failure
             # to read its summary must not conceal a published raw curve.

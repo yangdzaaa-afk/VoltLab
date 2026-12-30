@@ -12,7 +12,7 @@ function openDesign(r, index = -1) {
   method(r.tech, r.fields, r.currentBasis)
   associate(null)
   setBasis(r.basis)
-  $('name').value = r.name
+  setPlanName(r.name)
   text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
   switchView('wave')
 }
@@ -111,10 +111,11 @@ function editWaiting(rows, index) {
     }),
   ])
 }
-async function replace(rows) {
+async function replace(rows, advanceName = false) {
   const data = rows.length ? await api('queue', rows) : []
   table(rows, data)
-  $('name').value = code(tech) + '_' + String(queue.length + 1).padStart(2, '0')
+  if (advanceName) setPlanName(nextPlanName(), true)
+  else refreshPlanName()
 }
 async function submit() {
   if (pendingScale) return
@@ -122,7 +123,7 @@ async function submit() {
   const draft = row()
   if (edit >= 0 && a[edit]?.waitBefore) draft.waitBefore = a[edit].waitBefore
   a[edit < 0 ? a.length : edit] = draft
-  await replace(a)
+  await replace(a, true)
   // Explicitly adding or updating this validated experiment is a confirmation;
   // opening/reordering an old sequence calls replace() alone and does not write.
   try {
@@ -156,13 +157,14 @@ function series() {
         throw Error(sequenceLabel('重复次数限 1 至 500', 'Repeat count must be from 1 to 500'))
       const a =
         use.value === 'rates' ? rates.value.replaceAll('，', ',').split(',') : Array(count).fill(null)
-      const rows = a.map((v, i) => {
+      const auto = isAutomaticPlanName(), rows = []
+      for (const [i, v] of a.entries()) {
         const r = row()
         if (v !== null) r.fields['v' in r.fields ? 'v' : 'slow'] = v.trim()
-        r.name += '_' + (i + 1)
-        return r
-      })
-      await replace([...queue, ...rows])
+        r.name = auto ? nextPlanName(tech, rows) : r.name + '_' + (i + 1)
+        rows.push(r)
+      }
+      await replace([...queue, ...rows], true)
       try {
         await rememberConfirmedPlan(rows[0])
         status(sequenceLabel('已加入实验序列并记住本次条件', 'Added to sequence and remembered conditions'))

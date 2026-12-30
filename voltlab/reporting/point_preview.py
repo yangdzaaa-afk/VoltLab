@@ -17,7 +17,7 @@ Y_LABELS = {
     "t": "Current (A)",
     "index": "Current (A)",
     "C": "Charge (C)",
-    "V": "Potential (V vs. RHE)",
+    "V": "Potential (V, raw ref)",
     "U": "Voltage (V)",
     "Q": "Δf (Hz)",
     "ZE": "Z (Ω)",
@@ -71,6 +71,15 @@ class Segment:
         self.initial = idx if self.block.start <= idx < self.block.stop else self.block.start
         self.x = x[self.block]
         self.y = y[self.block]
+        potential_label = (
+            "Applied potential (V)"
+            if internal(name)
+            else "Potential (V vs. RHE)"
+            if options.get("shift")
+            else "Potential (V, raw ref)"
+        )
+        if k == "V":
+            self.ylabel = potential_label
         self.shift = number(options, "shift") if k in ("E", "V", "ZE") else 0.0
         self.yshift = self.shift if k == "V" else 0.0
         self.display_x = self.x + self.shift if k in ("E", "ZE") else self.x
@@ -79,11 +88,7 @@ class Segment:
             self.display_x = np.arange(1, len(self.x) + 1, dtype=float)
             self.raw_y = np.hypot(self.x, self.y)
         self.xlabel = (
-            ("Applied potential (V)" if internal(items[0][0]) else "Potential (V vs. RHE)")
-            if k in ("E", "ZE")
-            else "Point"
-            if k in ("index", "Z")
-            else "Time (s)"
+            potential_label if k in ("E", "ZE") else "Point" if k in ("index", "Z") else "Time (s)"
         )
         if self.operation == "snip":
             self.display_x = np.arange(1, len(self.x) + 1, dtype=float)

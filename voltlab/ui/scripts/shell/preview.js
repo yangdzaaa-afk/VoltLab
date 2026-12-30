@@ -101,6 +101,61 @@ function payload() {
   if (linked && !internalSelection(ids) && !we1Selection(ids)) o.conditionsFrom = linked
   return { ids, o }
 }
+// A successful preview identifies which exact sampling rows the user saw.
+// Rebase after display-scale edits only; a deliberate new range or selection
+// is never interpreted as a request to move an old sampling interval.
+const anchorReview = (() => {
+  let previous = null
+  const scale = (o) => JSON.stringify([
+    o.basis, o.ref, o.area, o.conditionMode, o.currentSign,
+    o.paper?.unit, o.paper?.chargeUnit, o.paper?.voltageUnit,
+  ])
+  const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  return {
+    reset() { previous = null },
+    remember(p) { previous = { p: structuredClone(p), scope: chartNotes.key() } },
+    async change(p, rev) {
+      const old = previous
+      if (!old || playing || !sameIds(old.p.ids, p.ids) || scale(old.p.o) === scale(p.o))
+        return { p }
+      const source = structuredClone(old.p.o)
+      // Annotation edits can be made immediately before a scale edit, while
+      // their own render is still queued. Use the latest source-scope layer,
+      // not a stale list of indexes from the previously rendered payload.
+      const currentLayer = chartNotes.forKey(old.scope)
+      if (currentLayer) source.paper.annotations = currentLayer
+      else delete source.paper.annotations
+      if (!['raw', 'window'].includes(source.mode) || source.mode !== p.o.mode ||
+          (!source.paper?.annotations?.items?.some(m => m.point) &&
+           !(source.mode === 'window' && source.fromX && source.toX)))
+        return { p }
+      const change = await api('rebaseAnchors', { ids: p.ids, before: source, after: p.o })
+      if (rev !== revision || old !== previous) return { p }
+      let commitFields
+      if (change.window) {
+        // Do not mutate controls before the preview succeeds. A rapid second
+        // scale edit must still refer to the last successfully rendered range.
+        p = structuredClone(p)
+        p.o.fromX = String(change.window[0])
+        p.o.toX = String(change.window[1])
+        if (change.windowCleared) p.o.relationship = 'curve'
+        const existing = chartNotes.forPayload(p)
+        if (existing) p.o.paper.annotations = existing
+        else delete p.o.paper.annotations
+        commitFields = () => {
+          $('fromX').value = p.o.fromX
+          $('toX').value = p.o.toX
+          if (change.windowCleared) $('relationship').value = 'curve'
+          chartNotes.sync()
+        }
+      }
+      const transfer = chartNotes.migrate(old.scope, change.annotations, p)
+      if (transfer) p.o.paper.annotations = transfer.layer
+      return { p, transfer, commitFields, cleared: change.windowCleared }
+    },
+  }
+})()
+
 function schedule(ms = 220, retain = false) {
   projectMenu.check()
   if (view === 'curve') hand.sync()
@@ -166,6 +221,7 @@ function schedule(ms = 220, retain = false) {
                     : previewLabel('当前数据不换算电位', "No potential conversion for current data"),
       )
       if (view === 'wave') {
+        anchorReview.reset()
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
         if (r !== revision) return
         text(
@@ -220,10 +276,17 @@ function schedule(ms = 220, retain = false) {
           status(previewLabel('等待数据', "Waiting for data"))
           return
         }
-        const result = await api('preview', p)
+        const updated = await anchorReview.change(p, r)
+        if (r !== revision) return
+        const result = await api('preview', updated.p)
         const [, , names, , labels] = result
         if (r !== revision) return
+        updated.commitFields?.()
+        updated.transfer?.commit()
+        anchorReview.remember(updated.p)
         display(result)
+        if (updated.cleared)
+          text('hint', previewLabel('各曲线无法保留同一物理选区，已清空，请重新选择。', 'The same physical interval cannot be retained for all curves. Select a new range.'))
         text(
           'source',
           (+p.o.limit < 100 ? previewLabel('回看 ', "Reviewing ") + p.o.limit + '% · ' : '') +

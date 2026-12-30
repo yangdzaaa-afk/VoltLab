@@ -31,6 +31,24 @@ DEVICE_COMMANDS = {
     "probe",
 }
 
+# A sequence keeps ownership between its individual records (including a
+# manual wait). A separate acquisition, probe or playback must not replace
+# the session before the sequence advances or is explicitly stopped.
+SEQUENCE_CONFLICTS = DEVICE_COMMANDS | {
+    "instrumentInfo",
+    "ports",
+    "captureInspect",
+    "captureStart",
+    "begin",
+    "watch",
+}
+
+
+def check_sequence(api, command):
+    if command in SEQUENCE_CONFLICTS:
+        api._batch.ensure_idle()
+
+
 # Until the last poll, the browser uses provisional row numbers for incoming
 # channels. Leaving the actual library unchanged makes even a zero-point abort safe.
 MUTATIONS = {
@@ -333,8 +351,31 @@ def _start_record(api, run):
     )
 
 
+# The current device entry is for explicit bench checks only. Do not silently
+# ignore a future sample program, cutoff or queue row and then start a
+# different check under that caller's assumed method.
+BENCH_START_FIELDS = frozenset(
+    {
+        "target",
+        "port",
+        "confirmed",
+        "interval",
+        "points",
+        "internal",
+        "noiseCurrent",
+        "channel",
+        "options",
+        "plotMode",
+        "ftView",
+        "ftMethod",
+    }
+)
+
+
 def bench(api, cmd, p):
     _idle(api)
+    if cmd == "instrumentStart" and (not isinstance(p, dict) or p.keys() - BENCH_START_FIELDS):
+        raise ValueError("工作站台架检查包含未支持的参数；当前不接收真实样品方案或样品截止条件")
     location = p.get("target", "local")
     remote = api._capture.station if location == "remote" else None
     if location != "local" and not remote:

@@ -17,6 +17,31 @@ let groups,
   timer,
   watching = false
 const code = (k) => codes[k] || k.toUpperCase()
+// Auto names are workspace-local, method-specific and fixed into the actual
+// plan before acquisition. Hand-entered names are never advanced automatically.
+let suggestedPlanName = 'CV-1'
+function nextPlanName(k = tech, extra = []) {
+  const prefix = code(k), names = new Set()
+  for (const r of [...queue, ...extra]) if (r.tech === k) names.add(r.name)
+  for (const item of files) if (item[4] === prefix) {
+    const sample = item.at(-1)?.sample
+    names.add(sample || String(item[0]).split(' · ')[0].replace(/\.(bin|txt|csv|vlt|vlrx)$/i, ''))
+  }
+  let n = 1
+  while (names.has(prefix + '-' + n) || names.has(prefix + '_' + String(n).padStart(2, '0'))) n++
+  return prefix + '-' + n
+}
+function isAutomaticPlanName() {
+  return edit < 0 && (!$('name').value.trim() || $('name').value === suggestedPlanName)
+}
+function setPlanName(name, automatic = false) {
+  $('name').value = name
+  suggestedPlanName = automatic ? name : null
+}
+function refreshPlanName() {
+  if (isAutomaticPlanName()) setPlanName(nextPlanName(), true)
+  return $('name').value.trim()
+}
 const ref = () => Object.fromEntries(['kind', 'offset', 'ph', 'temp'].map((k) => [k, $(k).value]))
 // Analysis conditions must not silently replace a saved experimental draft.
 const planConditions = () => {
@@ -29,7 +54,7 @@ const row = () => ({
   version: 2,
   ...(macroOrigin ? { macro: macroOrigin } : {}),
   ...(legacyFields ? { legacyFields } : {}),
-  name: $('name').value.trim(),
+  name: refreshPlanName(),
   ...planConditions(),
   tech,
   basis: currentBasis,
@@ -162,6 +187,7 @@ function pick(k) {
   // Preserve the tag of a saved draft, even if its reference is incomplete.
   setBasis(draft?.basis || (canUseRhe(planConditions().ref) ? 'rhe' : 'raw'))
   text('enqueue', planLabel('加入实验序列', 'Add to sequence'))
-  $('name').value = code(k) + '_' + String(queue.length + 1).padStart(2, '0')
+  if (draft && !draft.automaticName && draft.name) setPlanName(draft.name)
+  else setPlanName(nextPlanName(k), true)
   switchView('wave')
 }

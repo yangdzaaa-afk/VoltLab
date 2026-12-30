@@ -246,7 +246,8 @@ def begin(api, p):
     source = _source(step["plan"])
     settings = deepcopy(step["settings"])
     if (
-        source.planned != step["count"]
+        source.origin != "synthetic"
+        or source.planned != step["count"]
         or len(source.items) != step["channels"]
         or settings["mode"] not in _modes(source)
     ):

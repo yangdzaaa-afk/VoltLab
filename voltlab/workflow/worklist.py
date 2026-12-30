@@ -361,6 +361,24 @@ def record_path(step):
     return sessions.home() / fn
 
 
+def _trial_integrity(status):
+    """A generated trial is complete only with consistent persisted evidence.
+
+    A lifecycle flag is not proof of valid raw bytes or matching manifests;
+    prior() additionally decodes the data, verifies CRC and binds plan lengths.
+    Device captures are never accepted as synthetic queue records.
+    """
+    evidence = status["integrity"]
+    if (
+        status["source"] != "capture"
+        or evidence["device"] is not None
+        or evidence["storage"] != "contiguous"
+        or evidence["metadata"] != "consistent"
+        or evidence["plan"] in ("short", "excess", "mixed")
+    ):
+        raise ValueError("试读记录完整性核对失败：来源、存储、元数据或计划点数不一致")
+
+
 def load(key):
     path = location(key)
     if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
@@ -373,6 +391,11 @@ def load(key):
             try:
                 status = sessions.describe(record_path(step))
                 step["state"] = status["state"]
+                if group.get("trial") and status["state"] == "complete":
+                    try:
+                        _trial_integrity(status)
+                    except ValueError as exc:
+                        step.update(state="error", error=str(exc))
                 if not group.get("trial") or "mode" not in step:
                     step["mode"] = status["mode"]
             except (OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
@@ -519,7 +542,7 @@ def prior(group, step):
         index = capture.get("channel")
         if (
             batch.get("trial") is not True
-            or not capture
+            or capture.get("origin") != "synthetic"
             or type(index) is not int
             or not 0 <= index < len(items)
             or capture.get("method") != step["type"]
@@ -527,6 +550,7 @@ def prior(group, step):
         ):
             raise ValueError("试读方案、方法或通道与记录不符")
         if state == "complete":
+            _trial_integrity(sessions.describe(record_path(step)))
             lengths = step["lengths"]
             single = items[0][0].metadata.get("单独读数")
             if (
@@ -659,6 +683,12 @@ class Workspace:
                 try:
                     items, o, state = prior(group, step)
                     if group.get("trial"):
+                        if state != run.state or (state == "complete" and run.message):
+                            raise ValueError("试读结束状态与已保存记录不一致")
+                        if run.message and run.message != "已手动结束离线接收":
+                            # Keep the actual stop cause alongside the partial
+                            # record, not just on the transient live status bar.
+                            step["error"] = run.message
                         channel = o["capture"]["channel"]
                         items = [items[channel]]
                         label = items[0][0].metadata.get("通道") or "通道 " + str(channel + 1)
@@ -687,7 +717,14 @@ class Workspace:
             # Stopping an unstarted, waiting row leaves it pending for a
             # future resume. The old confirmation token must not survive.
             group.pop("waitingGate", None)
-        save(group)
+        # The index must be durably committed before another step can run.
+        # In a failed write the earlier on-disk index and the raw VLT remain
+        # available for explicit recovery; never continue from in-memory state.
+        try:
+            save(group)
+        except Exception:
+            group["state"] = "stopped"
+            raise
         return dict(
             key=key,
             state=group["state"],

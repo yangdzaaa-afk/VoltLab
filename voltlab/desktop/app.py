@@ -257,6 +257,7 @@ class Api:
         ):
             raise ValueError("此窗口仅用于历史分析，请回到采集窗口操作仪器")
         self._capture.check(cmd)
+        capture.check_sequence(self, cmd)
         action = COMMANDS.get(cmd)
         if action is not None:
             if cmd in capture.DEVICE_COMMANDS:

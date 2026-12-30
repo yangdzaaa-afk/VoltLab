@@ -220,6 +220,9 @@ vm.runInContext(`
   ]
   const projectMenu={check(){}}
   const code=k=>k
+  const nextPlanName=()=>tech+'-1'
+  const setPlanName=name=>controls.name.value=name
+  const refreshPlanName=()=>controls.name.value
   const time=v=>String(v)
   const text=(id,s)=>controls[id].textContent=s
   const status=()=>{}
