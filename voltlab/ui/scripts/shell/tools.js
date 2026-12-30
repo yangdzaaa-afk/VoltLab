@@ -224,7 +224,7 @@ async function recordRetentionSettings() {
       await api('closeDiscardTemporary', { nonce: pending.nonce, confirmed: true })
     }))
   } else nodes.push(el('p', '本窗口没有可明确放弃的临时记录。'))
-  if (pending.retained) nodes.push(el('p', pending.retained + ' 份恢复记录因异常、已有保存或其他窗口使用等原因仍保留。'))
+  if (pending.retained) nodes.push(el('p', pending.retained + ' 份恢复记录因完整性未知、异常、已有保存或其他窗口使用等原因仍保留。'))
   nodes.push(el('p', '普通关闭、系统退出、崩溃均保留恢复记录，不会自动删除。'), btn('返回工作台设置', tools))
   dialog('记录与恢复设置', nodes)
 }

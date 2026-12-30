@@ -234,3 +234,37 @@ def test_already_closed_native_event_cannot_authorize_new_cleanup(desktop):
     api._window.destroy = lambda: pytest.fail("already closed window cannot be discarded again")
     assert not api.call("closeDiscardTemporary", {"nonce": info["nonce"], "confirmed": True})["ok"]
     assert run.path.exists()
+
+
+def test_explicit_close_retains_short_complete_saved_copy_and_other_window_reference(
+    desktop, tmp_path, monkeypatch
+):
+    import json
+
+    host, _ = desktop
+    a, b = host.create(), host.create()
+    call(a, "setRecordRetention", {"autoKeep": False})
+    short = temp_run(a)
+    with closing(sqlite3.connect(short.path)) as db, db:
+        rows = json.loads(db.execute("select meta from run").fetchone()[0])
+        rows[0][6]["计划点数"] += 20
+        db.execute("update run set meta=?", (json.dumps(rows),))
+    # The raw arrays still open normally; only the independent actual/plan
+    # evidence reveals that the nominally completed run is incomplete.
+    assert sessions.load(short.path)[2] == "complete" and short.state == "complete"
+    assert sessions.describe(short.path)["integrity"]["plan"] == "short"
+    saved = temp_run(a)
+    target = tmp_path / "explicitly-saved.vlt"
+    monkeypatch.setattr(dialogs, "select_destination", lambda name: target)
+    call(a, "copyRecord", {"file": saved.path.name})
+    shared = temp_run(a)
+    open_record(b, shared.path)
+    normal = temp_run(a)
+    info = call(a, "temporaryRecords")
+    assert [r["id"] for r in info["records"]] == [normal.temporary_id]
+    assert info["retained"] == 3
+    protected = {p: p.read_bytes() for p in (short.path, saved.path, shared.path, target)}
+    normal_destroy(a)
+    call(a, "closeDiscardTemporary", {"nonce": info["nonce"], "confirmed": True})
+    assert not normal.path.exists() and b._number in host._windows
+    assert all(path.read_bytes() == before for path, before in protected.items())

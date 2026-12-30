@@ -35,6 +35,7 @@ def _plan(api):
                     # apparently terminal metadata remain available to recover.
                     try:
                         sessions.load(path, single_input=True)
+                        sessions.timeline(path)
                     except Exception:
                         continue
                     if retention.candidate(path, sessions.home(), key) == identity:
