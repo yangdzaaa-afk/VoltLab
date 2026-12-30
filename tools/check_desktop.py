@@ -1,6 +1,7 @@
 """Run a hidden, isolated Windows WebView2 smoke test with simulated inputs only."""
 
 import json
+import os
 import sys
 import tempfile
 import time
@@ -353,7 +354,17 @@ def check_instrument(evaluate, until, click, loaded):
     until("$('inputSource')?.value==='phases' && !$('inputBegin').disabled", "使用本次 CP 设定")
     evaluate("$('box').close();pick('ocp'); true")
     click("#benchStart")
-    until("$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled", "空载模式确认")
+    until(
+        "$('benchTarget')?.value==='local' && $('benchPort')?.value==='COM8' && $('benchBegin')?.disabled",
+        "远程配置不可用时仍默认本机 USB",
+    )
+    evaluate("$('benchTarget').value='remote'; $('benchTarget').onchange(); true")
+    until(
+        "$('benchIssue').textContent==='模拟远程配置不可用' && $('benchBegin').disabled && !$('benchPort').value",
+        "只在明确切换之后检测远程验收",
+    )
+    evaluate("$('benchTarget').value='local'; $('benchTarget').onchange(); true")
+    until("$('benchPort').value==='COM8' && !$('benchIsolated').checked", "回到本机并重新确认接线")
     evaluate("$('benchMethod').value='CAL'; $('benchMethod').onchange(); true")
     until("$('benchSpot').hidden && $('benchBegin').disabled && !$('benchDuration')", "标定只读入口")
     click("#benchIsolated")
@@ -719,7 +730,8 @@ def main():
         return "模拟固件 11.02"
 
     with (
-        patch.object(capture.station, "configured", return_value=None),
+        patch.dict(os.environ, {"VOLTLAB_STATION": "模拟远程配置"}),
+        patch.object(capture.station, "configured", side_effect=ValueError("模拟远程配置不可用")),
         patch.object(capture, "candidates", return_value=["COM8"]),
         patch.object(
             capture, "isolated_spot", return_value={"potential_V": 0.000321, "near_limit": False}

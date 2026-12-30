@@ -29,7 +29,9 @@ def exercise(api, port, stop, with_spot, internal=None):
     until(loaded + " && view === 'wave'", "实验设计")
     evaluate("method('cv'); true" if internal else "method('ocp'); true")
     click("#benchStart")
-    until("$('benchTarget')?.value==='remote' && $('benchPort')", "实验电脑入口")
+    until("$('benchTarget')?.value==='local' && $('benchPort')", "本机 USB 为默认连接")
+    evaluate("$('benchTarget').value='remote'; $('benchTarget').onchange(); true")
+    until("$('benchTarget').value==='remote' && !$('benchTarget').disabled", "明确选择远程验收")
     if evaluate("$('benchPort').value") != port:
         issue = evaluate("$('benchIssue')?.textContent") or "实验电脑端口与预期不一致"
         raise ValueError(f"{issue}，未执行采集")

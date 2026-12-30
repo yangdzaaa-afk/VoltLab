@@ -1,6 +1,7 @@
 """Build and exercise a Windows one-file distribution. Run with python -m tools.build_windows."""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -81,6 +82,22 @@ def build(root, portable=False):
         isolated = work / "test"
         isolated.mkdir()
         subprocess.run([str(exe), "--check-renderers"], cwd=isolated, check=True, timeout=120)
+        report = isolated / "local.json"
+        checked = subprocess.run(
+            [str(exe), "--check-local", str(report)],
+            cwd=isolated,
+            env=dict(os.environ, LOCALAPPDATA=str(isolated / "profile")),
+            timeout=120,
+        )
+        data = json.loads(report.read_text(encoding="utf-8"))
+        if (
+            checked.returncode not in (0, 1)
+            or data["version"] != __version__
+            or data["connection"] != "local-usb"
+            or data["device_opened"] is not False
+            or data["storage_ready"] is not True
+        ):
+            raise RuntimeError("成品本机安装检查未通过")
         for option in ("--local-we1", "--local-bench"):
             refused = subprocess.run(
                 [

@@ -32,9 +32,16 @@ def main(argv=None):
     verify.add_argument(
         "--check-renderers", action="store_true", help="检查界面资源和离线计算渲染，不打开设备"
     )
+    verify.add_argument(
+        "--check-local", metavar="新报告.json", type=Path, help="检查本机安装和 USB 枚举，不打开串口"
+    )
     parser.add_argument("project", nargs="?", type=Path, help="打开项目、记录或 CHI 实验数据")
     parser.add_argument("more", nargs="*", type=Path, help="多份 BIN、TXT 或 CSV 可一起打开")
     args = parser.parse_args(argv)
+    if args.check_local:
+        from voltlab.desktop.readiness import check
+
+        return 2 if args.project is not None else check(args.check_local)
     if args.check_station:
         from voltlab.acquisition.station import configured
 

@@ -19,20 +19,44 @@ def folder():
 def _path(port):
     if not (port.startswith("COM") and port[3:].isascii() and port[3:].isdigit()):
         raise ValueError("串口名称无效")
-    return folder() / (port + ".state")
+    # COM1 through COM9 with a file extension can still be interpreted as
+    # DOS device names on Windows. Never use the port name as the basename.
+    return folder() / ("port-" + port + ".state")
+
+
+def _legacy(path, port):
+    """Address an existing old state file literally, outside DOS name parsing."""
+    previous = str(path.with_name(port + ".state").absolute())
+    if previous.startswith("\\\\?\\"):
+        return Path(previous)
+    if previous.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + previous[2:])
+    return Path("\\\\?\\" + previous)
+
+
+def _unsafe_state(path):
+    try:
+        with path.open("rb") as f:
+            return f.read(2) not in (b"", b"0")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def blocked(port):
     """Read the state without creating it, reserving the port or opening USB."""
     if sys.platform != "win32":
         return False
+    path = _path(port)
     try:
-        with _path(port).open("rb") as f:
-            return f.read(2) not in (b"", b"0")
+        with path.open("rb") as f:
+            prior = f.read(2)
     except FileNotFoundError:
-        return False
+        prior = b""
     except OSError:
         return True
+    return _unsafe_state(_legacy(path, port)) if not prior else prior != b"0"
 
 
 @contextmanager
@@ -59,7 +83,9 @@ def hold(port, trace, *, recover=False):
         try:
             f.seek(0)
             prior = f.read(2)
-            if prior not in (b"", b"0") and recover is not True:
+            if recover is not True and (
+                prior not in (b"", b"0") or (not prior and _unsafe_state(_legacy(target, port)))
+            ):
                 raise IOError(BLOCKED)
             write(b"1")
             try:

@@ -15,7 +15,30 @@ PORT = "COM3"
 @pytest.fixture(autouse=True)
 def state_path(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    return gate.folder() / (PORT + ".state")
+    return gate.folder() / ("port-" + PORT + ".state")
+
+
+@pytest.mark.parametrize("port", ["COM1", "COM3", "COM9", "COM10", "COM255"])
+def test_state_path_is_a_file_name_not_a_dos_device_alias(port):
+    name = gate._path(port).name
+    assert name == f"port-{port}.state"
+
+
+def test_previous_unconfirmed_exit_is_not_lost_by_name_change(monkeypatch, tmp_path, state_path):
+    # Windows configurations differ in whether a legacy DOS basename can be
+    # created on disk. Model an actual existing file using a normal name.
+    legacy = tmp_path / "old-state"
+    legacy.write_bytes(b"1")
+    assert str(gate._legacy(state_path, PORT)).startswith("\\\\?\\")
+    monkeypatch.setattr(gate, "_legacy", lambda *args: legacy)
+    assert not state_path.exists() and gate.blocked(PORT)
+    with pytest.raises(OSError, match="退出未确认"), gate.hold(PORT, {}):
+        pytest.fail("legacy device state ignored")
+    assert gate.blocked(PORT)
+    with gate.hold(PORT, {"closed": True, "exit_sequence": "sent"}, recover=True):
+        pass
+    assert not gate.blocked(PORT)
+    assert state_path.read_bytes() == b"0" and legacy.read_bytes() == b"1"
 
 
 def test_success_releases_and_concurrent_open_is_rejected(state_path):

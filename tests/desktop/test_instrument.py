@@ -3,6 +3,7 @@
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -66,6 +67,44 @@ def call(api, cmd, p=None):
     r = api.call(cmd, p)
     assert r["ok"], r
     return r["value"]
+
+
+def test_local_detection_does_not_touch_a_configured_remote(bench, monkeypatch):
+    api, _ = bench
+    monkeypatch.setenv("VOLTLAB_STATION", "unavailable-profile")
+
+    def not_local():
+        pytest.fail("Local detection must not read the SSH profile")
+
+    monkeypatch.setattr(capture.station, "configured", not_local)
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda _: True)
+    info = call(api, "instrumentInfo")
+    assert info["target"] == "本机 USB" and info["ports"] == info["blockedPorts"] == ["COM8"]
+    assert info["remote"]["available"] is False and api._capture.station is None
+    start = api.call("instrumentStart", PAYLOAD)
+    assert not start["ok"] and start["error"] == capture.device_gate.BLOCKED
+    assert api._session is None
+
+
+def test_remote_detection_requires_selection_and_does_not_hide_local_ports(bench, monkeypatch):
+    api, _ = bench
+    monkeypatch.setenv("VOLTLAB_STATION", "test-profile")
+    checks = []
+    remote = SimpleNamespace(port="COM3", check=lambda: checks.append("checked"))
+    monkeypatch.setattr(capture.station, "configured", lambda: remote)
+    assert not call(api, "instrumentInfo")["remote"]["available"] and not checks
+    info = call(api, "instrumentInfo", dict(target="remote"))
+    assert info["ports"] == ["COM8"] and info["remote"]["available"] and checks == ["checked"]
+    assert api._capture.station is remote
+
+    def unavailable():
+        raise ValueError("远程配置无法读取")
+
+    monkeypatch.setattr(capture.station, "configured", unavailable)
+    info = call(api, "instrumentInfo", dict(target="remote"))
+    assert info["ports"] == ["COM8"] and not info["remote"]["available"] and info["remote"]["issue"]
+    assert api._capture.station is None
+    assert call(api, "instrumentInfo", dict(target="local"))["ports"] == ["COM8"]
 
 
 @pytest.mark.parametrize("cancel", [True, False])

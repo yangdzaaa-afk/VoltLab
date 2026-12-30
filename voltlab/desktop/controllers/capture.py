@@ -1,5 +1,6 @@
 """VLRX input selection, acquisition and handing the durable channels to the curve library."""
 
+import os
 from uuid import uuid4
 
 from voltlab.acquisition import device_gate, dummy, noise_input, station, we1_check
@@ -125,15 +126,30 @@ def inspect(api, _cmd, p):
     )
 
 
-def bench_info(api, cmd, p):
-    remote = api._capture.station = station.configured()
-    available, issue = False, ""
-    if remote is not None:
+def bench_info(api, _cmd, p):
+    location = (p or {}).get("target", "local")
+    if location not in ("local", "remote"):
+        raise ValueError("请选择本机 USB 或远程验收")
+    api._capture.station = None
+    report = None
+    if location == "remote":
+        remote = None
+        issue = ""
         try:
+            remote = station.configured()
+            if remote is None:
+                raise ValueError("尚未配置远程验收入口")
             remote.check()
-            available = True
-        except OSError as exc:
+            api._capture.station = remote
+        except (OSError, ValueError) as exc:
             issue = str(exc)
+        report = dict(
+            port=remote.port if remote else None, available=api._capture.station is not None, issue=issue
+        )
+    elif os.environ.get("VOLTLAB_STATION"):
+        # Merely opening the local USB screen must not parse a private
+        # station profile, resolve a remote host, or start SSH.
+        report = dict(port=None, available=False, issue="选择远程验收后检查连接")
     ports = candidates()
     return dict(
         ports=ports,
@@ -208,7 +224,7 @@ def bench_info(api, cmd, p):
             channels={k: GROUPS[k] for k in ("SWV", "DPA", "DDPA", *dummy.alternating.WAVE_COUNTS)}
             | dict.fromkeys(dummy.spectral.METHODS, dummy.spectral.LABELS),
         ),
-        remote=dict(port=remote.port, available=available, issue=issue) if remote else None,
+        remote=report,
     )
 
 
@@ -324,6 +340,8 @@ def bench(api, cmd, p):
     ports = [remote.port] if remote else candidates()
     if p.get("confirmed") is not True or p.get("port") not in ports:
         raise ValueError("请确认仪器空闲、电极夹已脱离电解池并核对端口")
+    if remote is None and device_gate.blocked(p["port"]):
+        raise IOError(device_gate.BLOCKED)
     if cmd == "instrumentCalibration":
         if set(p) - {"target", "port", "confirmed"}:
             raise ValueError("读取标定不接受写入、波形或采集参数")
