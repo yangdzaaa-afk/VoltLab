@@ -24,26 +24,102 @@ const recordBrowser = (() => {
         : item.we1
           ? ''
           : stampText(item.file)
-  const warning = (item) =>
-    item.source !== 'instrument' || item.finish === '阶段快照（采集未结束）'
-      ? ''
-      : item.closed === false
-        ? '端口关闭未确认'
-        : item.exitSent === false
-          ? '退出未确认'
-          : ''
-
-  function pointCount(item) {
-    if (!Number.isSafeInteger(item.points)) return ''
-    const n = item.points.toLocaleString()
-    return item.expected && item.expected !== item.points
-      ? n + ' / ' + item.expected.toLocaleString() + ' 点'
-      : n + ' 点'
+  const stage = (item) => item.finish === '阶段快照（采集未结束）'
+  function deviceQuality(item) {
+    if (item.source !== 'instrument') return ''
+    if (stage(item)) return '采集阶段快照，不代表仪器已停止'
+    const device = item.integrity?.device
+    if (!device)
+      return [
+        item.exitSent === true ? '退出指令已发送' : '退出未确认',
+        item.closed === true ? '端口已关闭' : '端口关闭未确认',
+      ].join(' · ')
+    return [
+      { sent: '退出指令已发送', unconfirmed: '退出未确认', unknown: '未记录退出指令' }[device.exit],
+      { closed: '端口已关闭', unconfirmed: '端口关闭未确认', unknown: '未记录端口关闭' }[device.port],
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  function warning(item) {
+    if (item.source !== 'instrument' || stage(item)) return ''
+    const device = item.integrity?.device
+    if (!device)
+      return [item.exitSent !== true ? '退出未确认' : '', item.closed !== true ? '端口关闭未确认' : '']
+        .filter(Boolean)
+        .join(' · ')
+    return [
+      device.exit === 'unknown' ? '未记录退出指令' : device.exit !== 'sent' ? '退出未确认' : '',
+      device.port === 'unknown' ? '未记录端口关闭' : device.port !== 'closed' ? '端口关闭未确认' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   }
 
+  function dataQuality(item) {
+    const q = item.integrity
+    if (!q) return ''
+    const notices = []
+    if (q.storage === 'invalid') notices.push('记录块或清单不一致')
+    if (q.metadata === 'conflict') notices.push('点数与元数据不一致')
+    const planned = q.channels.some((channel) => Number.isSafeInteger(channel.planned))
+    const sizes = {
+      matched: q.storage === 'prefix' ? '存储范围达到计划（待回读）' : '点数符合计划',
+      short: '点数不足计划',
+      excess: '点数超出计划',
+      mixed: '各路点数与计划不符',
+      variable: '变长记录 · 无固定计划点数',
+      unknown: planned ? '部分计划点数未记录或无法核对' : '计划点数未记录',
+    }
+    if (sizes[q.plan] && !(q.storage === 'invalid' && q.plan === 'matched')) notices.push(sizes[q.plan])
+    return notices.join(' · ')
+  }
+
+  function pointCount(item) {
+    const channelPoints = (recorded, planned) => {
+      if (!Number.isSafeInteger(recorded)) return '无法核对点数'
+      const n = recorded.toLocaleString()
+      return Number.isSafeInteger(planned) ? n + ' / ' + planned.toLocaleString() + ' 点' : n + ' 点'
+    }
+    const q = item.integrity
+    const extent = q?.storage === 'prefix' ? '（存储范围）' : ''
+    if (
+      q &&
+      q.channels.length > 1 &&
+      (q.independent ||
+        !Number.isSafeInteger(item.points) ||
+        q.channels.some((c) => c.recorded !== item.points || c.planned !== item.expected))
+    ) {
+      return (
+        q.channels
+          .map(
+            (c, i) => (c.label || '第 ' + (i + 1) + ' 路') + ' ' + channelPoints(c.recorded, c.planned),
+          )
+          .join('；') + extent
+      )
+    }
+    if (!Number.isSafeInteger(item.points)) return q ? '无法核对点数' : ''
+    return channelPoints(item.points, item.expected) + extent
+  }
+
+  function badgeText(item) {
+    return [recordState(item), dataQuality(item), item.temporaryRecovery ? '临时恢复' : '']
+      .filter(Boolean)
+      .join(' · ')
+  }
+
+  function dataProblem(item) {
+    const q = item.integrity
+    return (
+      !!q &&
+      (q.storage === 'invalid' ||
+        q.metadata === 'conflict' ||
+        (item.state === 'complete' && ['short', 'excess', 'mixed'].includes(q.plan)))
+    )
+  }
   function statusOf(item) {
     if (item.state === 'unavailable') return '无法读取'
-    if (warning(item) && item.state === 'complete') return '待核对'
+    if (item.state === 'complete' && (warning(item) || dataProblem(item))) return '待核对'
     if (item.state === 'complete' && item.source === 'analysis') return '已保存'
     return recordState(item)
   }
@@ -313,11 +389,9 @@ const recordBrowser = (() => {
           : [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
-        const badge = el(
-          'span',
-          [status === '待核对' ? '已收齐' : status, note].filter(Boolean).join(' · '),
-        )
-        if (note || status === '异常中断' || status === '未完成') badge.className = 'recordWarning'
+        const badge = el('span', badgeText(item))
+        if (note || dataProblem(item) || status === '异常中断' || status === '未完成')
+          badge.className = 'recordWarning'
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
         const origin = item.we1
@@ -333,12 +407,16 @@ const recordBrowser = (() => {
           device ? '' : item.technique,
           origin,
           item.conditions,
-          pointCount(item),
           item.count > 1 ? item.count + ' 路' : '',
           item.mode && item.mode !== 'raw' ? modeName(item.mode) : '',
           item.subfolder,
         ]
-        openRecord.append(lead, el('small', parts.filter(Boolean).join('　')))
+        const details = el('small', parts.filter(Boolean).join('　'))
+        details.title = details.textContent
+        const evidence = el('small', [pointCount(item), deviceQuality(item)].filter(Boolean).join('　'))
+        evidence.className = 'recordEvidence'
+        openRecord.append(lead, details)
+        if (evidence.textContent) openRecord.append(evidence)
         node.append(openRecord)
         if (item.changes) {
           const changes = item.changes - item.marks
@@ -427,7 +505,7 @@ const recordBrowser = (() => {
     search.setSelectionRange(search.value.length, search.value.length)
     rows.scrollTop = state.offset
   }
-  return { open, warning, stamp }
+  return { open, warning, stamp, statusOf, pointCount, dataQuality, deviceQuality, badgeText }
 })()
 
 let openingHistory = false

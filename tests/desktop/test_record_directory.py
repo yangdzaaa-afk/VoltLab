@@ -190,7 +190,8 @@ def test_wal_change_invalidates_snapshot(tmp_path):
 
 def test_describe_tracks_collection_and_shutdown_independently(tmp_path):
     path = tmp_path / "record.vlt"
-    recorded(path, 12)
+    # Fourteen actual stored rows, not merely a metadata claim of fourteen.
+    recorded(path, 14)
     import json
 
     with closing(sqlite3.connect(path)) as db, db:
