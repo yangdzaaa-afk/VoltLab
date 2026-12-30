@@ -69,13 +69,13 @@ def test_primary_matches_driver_at_identical_calibration_with_or_without_referen
         assert describe(design_row, coeff=COEFF)["bodySha256"] == sha256(packet).hexdigest()
 
 
-def test_density_converts_before_sign_and_passive_dummy_rejects_area():
+def test_density_converts_once_before_sign_and_load_check():
     row = design("phases")
     density = dict(
         row, currentBasis="density", area="2", fields=dict(row["fields"], current="-.15", anodic=".1")
     )
     assert describe(density, coeff=COEFF)["bodySha256"] == describe(row, coeff=COEFF)["bodySha256"]
-    assert all(not x["matches"] and "面积" in x["reason"] for x in preview(density)["routes"])
+    assert any(x["scope"] == "external-we1-only" and x["matches"] for x in preview(density)["routes"])
 
 
 def test_primary_is_not_a_load_or_a_license(monkeypatch):

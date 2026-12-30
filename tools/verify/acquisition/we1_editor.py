@@ -236,13 +236,19 @@ def call(api, command, **payload):
     return response["value"]
 
 
+CASES["density"] = ("cp", dict(CASES["phases"][1], current="-.15", anodic=".1", el="-.2", eh=".8"))
+
+
 def design(case):
     tech, overrides = CASES[case]
     fields = {k: FIELDS[k][1] for k in METHODS[tech][1]}
     if "qt" in fields:
         fields["qt"] = "0"
     fields.update(overrides)
-    return dict(name="WE1 " + case, version=2, tech=tech, fields=fields, basis="raw", area="", ref={})
+    row = dict(name="WE1 " + case, version=2, tech=tech, fields=fields, basis="raw", area="", ref={})
+    if case == "density":
+        row.update(currentBasis="density", area="2", basis="rhe", ref=dict(kind="total", offset=".3"))
+    return row
 
 
 def scope_for(case):

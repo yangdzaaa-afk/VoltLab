@@ -6,9 +6,15 @@ Never infer a reference or electrode area from a missing parameter.
 
 from copy import deepcopy
 
+from voltlab.data.reference import value
+
 from .current_units import current_rebase
 from .methods import METHODS
 from .station import rebase, validate
+
+# Hardware setpoints are never densities. The electrode geometry belongs to
+# the submitted plan and the analysis, not to the low-level command.
+PHYSICAL_UNITS = frozenset(("cv", "lsv", "it", "cp", "cpcr", "istep", "eis", "impe", "impt"))
 
 
 def compile_operating_plan(row):
@@ -32,6 +38,10 @@ def compile_operating_plan(row):
     raw_row = dict(row, basis="raw", fields=raw_fields)
     if "currentBasis" in row:
         raw_row["currentBasis"] = "absolute"
+    if row["tech"] in PHYSICAL_UNITS and str(row.get("area", "")).strip():
+        if value(row, "area") <= 0:
+            raise ValueError("电极面积必须为正")
+        raw_row["area"] = ""
     raw_validated = validate([raw_row])[0]
     if raw_validated["samples"] != validated["samples"]:
         raise ValueError("原始标度与输入标度的采样点数不一致，请核对设定精度")

@@ -1009,13 +1009,20 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
       reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + instrumentLabel(' V。扫速、相对幅度和时间不变。此台架仍只显示和保存实际原始值；RHE 条件仅保留为设计审核依据。', ' V. Scan rate, relative amplitudes and timing do not change. The bench still displays and saves actual raw values; RHE conditions are design audit only.')))
   }
+  if (reviewed.coordinateAudit?.sourceCurrentBasis === 'density') {
+    const area = reviewed.coordinateAudit.inputPlan.area
+    box.append(el('p', instrumentLabel(
+      `方案面积 ${area} cm²。电流密度已乘以面积，下方显示实际设定电流（mA）。`,
+      `Design area ${area} cm². Current density was multiplied by area. Applied setpoints below are in mA.`
+    )))
+  }
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
     if (key === 'charge' && val === '') continue
     const name = (psaEndpoint || beEndpoint) && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }
-  box.append(el('p', instrumentLabel('以下为实际原始参比设定，不应用样品 RHE 或面积换算。', 'The following are resolved raw-reference settings; no sample RHE or area correction is applied.')), verified)
+  box.append(el('p', instrumentLabel('下方为仪器实际使用的原始参比设定及绝对电流。', 'Instrument settings use the original reference and absolute current.')), verified)
   const statusLine = el('p', instrumentLabel('正在读取可用本机端口…', 'Reading available local ports…'))
   box.append(statusLine)
   dialog(instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])

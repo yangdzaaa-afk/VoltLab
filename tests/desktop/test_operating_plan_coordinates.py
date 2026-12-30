@@ -58,7 +58,7 @@ def test_wave_compiles_delta_voltage_and_absolute_current(api):
     assert audit["operationalPlan"]["fields"]["si"] == row["fields"]["si"]
     assert audit["operationalPlan"]["fields"]["v"] == row["fields"]["v"]
     assert audit["displayPotentialBasis"] == "rhe" and audit["displayCurrentBasis"] == "density"
-    assert not api.call("instrumentPlanReview", {"row": row, "scope": "external-we1-only"})["ok"]
+    assert review(api, row)["coordinateAudit"] == audit
     cp = test_we1_plan.design("cp")
     cp.update(area="2", currentBasis="density")
     cp["fields"].update(current="-.005", anodic=".005")
@@ -77,3 +77,45 @@ def test_missing_ref_is_not_zero_and_missing_area_not_density(api):
     assert audit["displayCurrentBasis"] == "absolute"
     assert not api.call("wave", dict(row, basis="rhe"))["ok"]
     assert not api.call("instrumentPlanReview", {"row": dict(row, basis="rhe"), "scope": "external-we1-only"})["ok"]
+
+
+
+@pytest.mark.parametrize("tech", ["cv", "lsv", "it", "cp"])
+def test_geometry_on_we1_from_review_to_record(api, monkeypatch, tmp_path, tech):
+    from tools.verify.acquisition.we1_editor import design
+
+    if tech == "cp":
+        row = design("density")
+    else:
+        base = test_we1_plan.design(tech)
+        base.update(ref=dict(kind="total", offset=".3"), area="2")
+        row = dict(base, basis="rhe", fields=rebase(base, "rhe"))
+    audit = compile_operating_plan(row)
+    raw = audit["operationalPlan"]
+    assert not raw["area"] and raw.get("currentBasis", "absolute") == "absolute"
+    if tech == "cp":
+        assert [float(raw["fields"][k]) for k in ("current", "anodic", "el", "eh")] == [-.3, .2, -.5, .5]
+    wire, _, _ = test_we1_plan.substitute(monkeypatch, raw)
+    offer = review(api, row)
+    assert not wire.sent and offer["coordinateAudit"] == audit
+    reply = start(api, offer)
+    api._session.thread.join(6)
+    assert call(api, "poll")["state"] == "complete"
+    [(name, (kind, x, y, _))], settings, state = sessions.load(tmp_path / reply["record"])
+    assert state == "complete" and not wire.steps
+    assert settings["plannedDeviceCheck"]["row"] == row
+    assert name.metadata["WE1 原始记录"]["designCoordinates"] == audit
+    if tech == "cp":
+        assert name.source["方案设定电流密度 / (mA/cm²)"] == pytest.approx(name.source["设定电流 / mA"] / 2)
+    else:
+        assert name.source["方案折算电流密度 / (mA/cm²)"] == pytest.approx(y * 500)
+    if kind in ("E", "V"):
+        assert name.source["方案折算电位 / V vs. RHE"] == pytest.approx((x if kind == "E" else y) + .3)
+
+
+def test_reject_density_after_real_current_conversion(api):
+    from tools.verify.acquisition.we1_editor import design
+
+    for area in ("", "0", "-1", "nan", "12"):
+        row = dict(design("density"), area=area)
+        assert not api.call("instrumentPlanReview", {"row": row, "scope": "external-we1-only"})["ok"]

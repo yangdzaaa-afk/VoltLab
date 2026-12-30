@@ -119,7 +119,9 @@ def resolve(row):
         "waitBefore",
     }:
         raise ValueError("方案包含当前入口未支持的参数")
-    if str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute":
+    if row["tech"] not in ("cpcr", "istep") and (
+        str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute"
+    ):
         raise ValueError("台架不是样品，请勿设置电极面积或电流密度")
     method = row["tech"]
     fields = row.get("fields")

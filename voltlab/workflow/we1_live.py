@@ -64,7 +64,10 @@ class We1Stream(Stream):
                 raise ValueError("WE1 方案与本机 USB 采集设置不一致")
             design = review["inputPlan"]
         context = settings.get("plannedDeviceCheck", {})
-        coordinates = context.get("coordinateAudit") if context.get("scope") == "external-we1-only" else None
+        coordinates = context.get("coordinateAudit") if (
+            context.get("scope") == "external-we1-only"
+            or context.get("scope") == "we1-dummy-only" and design is not None and design["tech"] in ("cpcr", "istep")
+        ) else None
         if coordinates is not None and coordinates.get("operationalPlan") != design:
             raise ValueError("原始参比编译与 WE1 方案不一致")
         params = we1_check.configuration(config)

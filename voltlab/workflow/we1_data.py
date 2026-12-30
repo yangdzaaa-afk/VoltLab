@@ -211,7 +211,21 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             )
     else:
         x = np.array([record.plan.native.coordinate(s.index) if method == "HMV" else s.time for s in p])
-    result = [(name, (k, x, np.array([s.value for s in p]), None))]
+    y = np.array([s.value for s in p])
+    audit = trace.get("designCoordinates")
+    if audit and audit.get("displayCurrentBasis") == "density":
+        # Geometry is a design input. Keep measured V/A and all raw words
+        # untouched. Label derived dummy quantities explicitly as previews.
+        area = float(audit["inputPlan"]["area"])
+        info["方案面积 / cm²"] = area
+        info["方案标度说明"] = "按输入方案折算，仅用于模拟池演练"
+        if k == "V":
+            name.source["方案设定电流密度 / (mA/cm²)"] = name.source["设定电流 / mA"] / area
+        else:
+            name.source["方案折算电流密度 / (mA/cm²)"] = y * 1000 / area
+        if audit.get("sourcePotentialBasis") == "rhe" and k in ("E", "V"):
+            name.source["方案折算电位 / V vs. RHE"] = (x if k == "E" else y) + audit["referenceOffsetV"]
+    result = [(name, (k, x, y, None))]
     if record.monitor or (live and method == "PSA"):
         monitor = TraceName("PSA · WE1 · 沉积监测")
         monitor.technique = "PSA"

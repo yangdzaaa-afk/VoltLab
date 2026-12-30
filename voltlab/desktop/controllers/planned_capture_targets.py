@@ -9,7 +9,7 @@ back to the resistor path if a WE1 request fails.
 from copy import deepcopy
 
 from voltlab.desktop.controllers import capture
-from voltlab.experiments.operating_plan import compile_operating_plan
+from voltlab.experiments.operating_plan import PHYSICAL_UNITS, compile_operating_plan
 
 EXTERNAL = "external-we1-only"
 EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impe", "impt"))
@@ -26,7 +26,9 @@ def available(method):
 def operational(row):
     # A passive fixture has no electrode area or sample reference. Only
     # rehearse exact physical raw setpoints calculated from a design.
-    if str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute":
+    if row.get("tech") not in PHYSICAL_UNITS and (
+        str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute"
+    ):
         raise ValueError("无源 WE1 不能使用样品面积或电流密度")
     return compile_operating_plan(row)["operationalPlan"]
 
