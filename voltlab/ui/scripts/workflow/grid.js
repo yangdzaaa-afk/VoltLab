@@ -69,9 +69,12 @@ async function openGrid() {
   chart.onchange = () => guard(() => show(0))
   const save = (type) =>
     btn('导出 ' + type.toUpperCase(), async () => text('feedback', await api(type, ask())))
+  const csvSave = save('csv'),
+    tsvSave = save('tsv')
+  tsvSave.title = '普通数值表，不附加采集条件'
   const holder = el('span', '')
   holder.append(raw, displayed)
-  bar.append(holder, chart, el('span', ''), save('csv'), save('tsv'))
+  bar.append(holder, chart, el('span', ''), csvSave, tsvSave)
   bar.children[2].className = 'spacer'
   pages.append(first, prev, next, last, count, el('span', ''), el('small', '点号'), position, jump)
   pages.children[5].className = 'spacer'
@@ -84,6 +87,8 @@ async function openGrid() {
     text('feedback', '')
     raw.classList.toggle('chosen', !derived)
     displayed.classList.toggle('chosen', derived)
+    csvSave.textContent = derived ? '导出 CSV' : 'CSV（含条件）'
+    csvSave.title = derived ? '普通数值表' : '原始数据及其已记录采集条件，可重新导入，末列保存条件'
     const request = ask(at)
     const record = await api('dataTable', request)
     if (ticket !== serialGrid || !main.isConnected) return

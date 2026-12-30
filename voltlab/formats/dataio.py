@@ -185,4 +185,9 @@ def read(path):
 
 
 def text_bundle(path):
+    if path.suffix.lower() == ".csv":
+        from voltlab.formats import portable_csv
+
+        if (items := portable_csv.read(path)) is not None:
+            return items
     return read_text(path, TraceName)
