@@ -15,6 +15,7 @@ from .checks import current_ramp as cr
 from .checks import dac, electrolysis, galvanostatic, hmv_resistor, stripping
 from .checks.common import CHECK
 from .chi660 import isolated
+from .link660 import probe
 
 METHODS = ("i-t", "CPCR", "ISTEP", "CP", "BE", "PSA", "HMV")
 LOAD = {"series_ohm": 100, "parallel_ohm": 1000, "parallel_F": 100e-6, "counter_ohm": 1000}
@@ -389,6 +390,11 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", action="store_true")
+    parser.add_argument(
+        "--firmware",
+        action="store_true",
+        help="Read firmware and close without selecting an output path.",
+    )
     parser.add_argument("--port", default="COM3")
     parser.add_argument("--method", choices=METHODS)
     parser.add_argument("--we1-connected", action="store_true")
@@ -398,6 +404,27 @@ def main(argv=None):
     parser.add_argument("--cp-segments", type=int, choices=(1, 2, 3, 4), default=2)
     args = parser.parse_args(argv)
     trace = {"opened": False}
+    if args.firmware:
+        if (
+            not args.we1_connected
+            or args.suite
+            or args.method is not None
+            or args.recover
+            or args.reverse
+            or args.rde_disconnected
+            or args.cp_segments != 2
+        ):
+            print(json.dumps(dict(trace, error="只读固件检查需确认 WE1 接线，且不能搭配实验参数")))
+            return 1
+        trace["ok"] = False
+        try:
+            probe(dict(port=args.port, baud=115200, confirmed=True, firmware=True), trace=trace)
+            trace["ok"] = True
+        except (OSError, ValueError, RuntimeError) as exc:
+            trace["error"] = str(exc)
+        del trace["opened"]
+        print(json.dumps(trace, allow_nan=False))
+        return int(not trace["ok"])
     if args.suite:
         if (
             not args.we1_connected

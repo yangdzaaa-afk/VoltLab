@@ -284,6 +284,28 @@ def test_suite_cli_never_opens_without_load_confirmation(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["opened"] is False
 
 
+def test_we1_read_only_firmware_check(monkeypatch, capsys):
+    calls = []
+
+    def probe(options, *, trace):
+        calls.append(options)
+        trace["closed"] = True
+        trace["firmware"] = {"version": "22.02"}
+
+    monkeypatch.setattr(w, "probe", probe)
+    for extra in ([], ["--we1-connected", "--suite"], ["--we1-connected", "--method", "i-t"]):
+        assert w.main(["--firmware", *extra]) == 1
+        assert json.loads(capsys.readouterr().out)["opened"] is False
+    assert calls == []
+    assert w.main(["--we1-connected", "--firmware", "--port", "COM8"]) == 0
+    assert calls == [dict(port="COM8", baud=115200, confirmed=True, firmware=True)]
+    assert json.loads(capsys.readouterr().out) == {
+        "closed": True,
+        "firmware": {"version": "22.02"},
+        "ok": True,
+    }
+
+
 def test_hmv_status_and_individual_components_cannot_hide_in_difference():
     spec = w.program("HMV").channel(COEFF)
     raw = word(spec)
