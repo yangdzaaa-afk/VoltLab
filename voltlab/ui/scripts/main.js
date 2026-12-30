@@ -44,6 +44,7 @@ async function init() {
   $('strip').oninput = () => {
     associate(null)
     reflayout()
+    if (view === 'wave') syncConfirmedPlanConditions()
     schedule()
   }
   $('form').oninput = (e) => {
@@ -70,6 +71,7 @@ async function init() {
   circuits.attach()
   quant.attach()
   mode('raw')
+  await prepareConfirmedPlan()
   method('cv')
   table([], [])
   await projectMenu.start()

@@ -32,6 +32,7 @@ def controls(window, *, timeout=12):
 
 
 def exercise(host, api, inbox):
+    from tools.verify.desktop.confirmed_conditions import check_confirmed_conditions
     from tools.verify.desktop.fourier import check_fourier
     from tools.verify.desktop.impedance_trial import check_impedance
     from tools.verify.desktop.phase_trial import check_phases
@@ -47,6 +48,7 @@ def exercise(host, api, inbox):
     evaluate, until, click = controls(api._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view === 'wave'", "实验设计")
+    check_confirmed_conditions(host, api, controls, loaded)
     click("#ports")
     until("$('body').textContent.includes('读取固件版本')", "固件信息入口")
     evaluate("""

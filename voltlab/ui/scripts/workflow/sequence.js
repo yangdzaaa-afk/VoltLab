@@ -114,7 +114,14 @@ async function submit() {
   if (edit >= 0 && a[edit]?.waitBefore) draft.waitBefore = a[edit].waitBefore
   a[edit < 0 ? a.length : edit] = draft
   await replace(a)
-  status('已保存实验条件和参比设置')
+  // Explicitly adding or updating this validated experiment is a confirmation;
+  // opening/reordering an old sequence calls replace() alone and does not write.
+  try {
+    await rememberConfirmedPlan(draft)
+    status('已保存实验并记住本次条件')
+  } catch (e) {
+    status('实验已保存；未能记住本次条件：' + e.message, true)
+  }
 }
 function series() {
   const n = el('input', '')
@@ -147,6 +154,12 @@ function series() {
         return r
       })
       await replace([...queue, ...rows])
+      try {
+        await rememberConfirmedPlan(rows[0])
+        status('已加入实验序列并记住本次条件')
+      } catch (e) {
+        status('序列已保存；未能记住本次条件：' + e.message, true)
+      }
       $('box').close()
     }),
   ])
