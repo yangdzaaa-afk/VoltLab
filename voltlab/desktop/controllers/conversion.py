@@ -61,7 +61,7 @@ def export_chi(api, command, payload):
             warning=(
                 source.warning
                 + " 需要已存在且同一实验时间、扫描条件及逐点电位完全匹配的原厂 CV TXT 模板。"
-                "本接口的原厂读取验收仍待完成，不直接写 BIN。"
+                "本接口只写 TXT，不直接写 BIN。"
             ),
         )
     if payload.get("token") != token:

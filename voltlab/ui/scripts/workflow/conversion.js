@@ -237,15 +237,15 @@ async function exportChiCvDialog() {
     }
   })
   choose.className = 'primary'
-  dialog(conversionLabel('CHI CV TXT 交换 · 待原厂验收', 'CHI CV TXT exchange · CHI validation pending'), [
+  dialog(conversionLabel('CHI CV TXT 交换 · 需匹配模板', 'CHI CV TXT exchange · Matching template required'), [
     el('strong', preview.name),
     el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
     el('p', conversionLabel(
       '仅导出所选完整原始 CV，不应用参比换算、面积归一化或分析处理。需提供扫描条件及逐点电位完全匹配的辰华原厂 CV TXT 模板。不会覆盖原始文件，也不直接写入 BIN。',
       'Export only the selected complete original CV, without reference conversion, area normalization or analysis processing. A CHI CV TXT template with matching scan conditions and point-by-point potentials is required. Original files are not overwritten, and BIN is not written directly.')),
     el('p', conversionLabel(
-      '这是限定范围的试验性文件交换；原厂程序实际读取仍需验收，不代表其他测试方法或原生 BIN 已支持。',
-      'This is limited experimental file exchange. Actual CHI software read-back still requires validation; other methods and native BIN export are not claimed.')),
+      'CHI660E 21.02 已读回一份 1,200 点合成 CV。其他扫描布局和方法尚未验证，请保留 VLT 原始记录。',
+      'CHI660E 21.02 read back one 1,200-point synthetic CV. Other scan layouts and methods remain unverified. Keep the original VLT record.')),
     el('p', preview.warning),
     choose,
     btn(conversionLabel('返回工作台设置', 'Back to workbench settings'), tools),
