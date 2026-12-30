@@ -1,7 +1,7 @@
 """Finite mode-4 current programs on the original passive WE1 fixture."""
 
 from ..decoders.adc import single
-from . import chronopotentiometry, current_ramp, galvanostatic
+from . import chronopotentiometry, current_ramp, galvanostatic, we1_cp
 
 METHODS = ("CP", "ISTEP", "CPCR")
 COMMON = {"low_uv", "high_uv", "sample_us"}
@@ -65,10 +65,21 @@ def build(method, profile, *, reverse, segments=2):
         p = galvanostatic.sequence(rows, dt, profile["cycles"], shared=bool(profile["shared"]), **limits)
         if [s.count for s in p.steps] != [t // dt for t in times]:
             raise ValueError("阶跃时钟会改变每段点数，请调整采样间隔")
-    elif method == "CP" and profile.keys() in (CP, CP | {"low_hold_us", "high_hold_us"}):
+    elif method == "CP" and profile.keys() - {"potential"} in (CP, CP | {"low_hold_us", "high_hold_us"}):
         a, b = profile["cath_na"], profile["an_na"]
         ct, at = profile["cath_us"], profile["an_us"]
-        limits = validate(profile, [-a, b])
+        potential = "potential" in profile
+        if potential:
+            # Reachable switching thresholds, distinct from immutable fixture
+            # protection. Check both steady-state extremes against the latter.
+            guard = we1_cp.GUARD_UV
+            validate(dict(profile, low_uv=-guard, high_uv=guard), [-a, b])
+            lo, hi = profile["low_uv"], profile["high_uv"]
+            if profile["potential"] != 1 or not 0 < -lo * 10 < 11 * a or not 0 < hi * 10 < 11 * b:
+                raise ValueError("CP 换向电位须在原 WE1 两个方向各自可达的稳态电位以内")
+            limits = dict(low=lo / 1e6, high=hi / 1e6)
+        else:
+            limits = validate(profile, [-a, b])
         if (
             min(a, b) <= 0
             or profile["shared"] not in (0, 1)
@@ -81,7 +92,7 @@ def build(method, profile, *, reverse, segments=2):
         if "low_hold_us" in profile:
             # Bound even a polarity reversal across the 100 ohm branch
             # using the largest preceding charge on the parallel RC.
-            limit = max(abs(profile["low_uv"]), abs(profile["high_uv"]))
+            limit = we1_cp.GUARD_UV if potential else max(abs(profile["low_uv"]), abs(profile["high_uv"]))
             if (
                 not (low or high)
                 or any(t and (t < 2 * dt or t % dt) for t in (low, high))
@@ -98,6 +109,7 @@ def build(method, profile, *, reverse, segments=2):
             first="a" if reverse else "c",
             low_hold=low / 1e6,
             high_hold=high / 1e6,
+            timed=not potential,
             shared=bool(profile["shared"]),
             **limits,
         )

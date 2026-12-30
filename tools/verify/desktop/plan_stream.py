@@ -10,7 +10,7 @@ from time import monotonic
 
 from pytest import MonkeyPatch
 
-from tests.desktop import test_be_endpoint, test_we1_plan
+from tests.desktop import test_be_endpoint, test_cp_switching, test_we1_plan
 from tools.check_desktop import controls
 from tools.verify.acquisition.we1_editor import design
 from voltlab.acquisition import station, we1_check
@@ -23,8 +23,8 @@ def exercise(api, case, home, release):
     ev, until, click = controls(api._window, timeout=8)
     plot = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(plot + " && view==='wave'", "实验设计")
-    fields = design(case)["fields"]
-    tech = design(case)["tech"]
+    row = test_cp_switching.switch_row() if case == "cp-potential" else design(case)
+    fields, tech = row["fields"], row["tech"]
     ev(f"setBasis('raw');pick('{tech}');true")
     until(f"tech==='{tech}' && $('field_dt')", "选择方法")
     ev(
@@ -44,7 +44,13 @@ def exercise(api, case, home, release):
         "确认页",
     )
     note = ev("$('body').textContent")
-    assert ("保持段电流 25 点" if tech == "cp" else "60 点（19.98 s）") in note, note
+    if case == "cp-potential":
+        assert all(
+            text in note
+            for text in ("保持段电流 35 点", "电位优先", "±50 mV", "每段最多 40/30", "最多 145 点")
+        ), note
+    else:
+        assert ("保持段电流 25 点" if tech == "cp" else "60 点（19.98 s）") in note, note
     assert ev("$('body').querySelector('button.primary').disabled")
     ev("for (const b of $('body').querySelectorAll('input[type=checkbox]')) b.click();true")
     click("#body button.primary")
@@ -66,7 +72,7 @@ def exercise(api, case, home, release):
     items, settings, state = sessions.load(saved)
     assert state == "complete", state
     counts = [len(data[1]) for _, data in items]
-    assert counts == ([70, 25] if tech == "cp" else [25]), counts
+    assert counts == ([32, 35] if case == "cp-potential" else [70, 25] if tech == "cp" else [25]), counts
     assert settings["capture"]["channel"] == (1 if tech == "cp" else 0)
     click("#archive")
     until("$('recordPane')?.querySelector('.eventLink')", "归档")
@@ -75,8 +81,11 @@ def exercise(api, case, home, release):
     ev("[...$('eventPane').querySelectorAll('button')].find(b=>b.textContent==='回到此时').click();true")
     until(plot + " && !$('box').open && $('live').textContent.includes('已恢复至标记点')", "重开标记")
     mark = sessions.timeline(saved)[0]["points"]
-    prefix = [40, 7] if tech == "cp" else [10]
+    prefix = [11, 7] if case == "cp-potential" else [40, 7] if tech == "cp" else [10]
     assert mark == sum(prefix)
+    if case == "cp-potential":
+        cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
+        assert kind == "bookmark" and "已到限段实收点数" not in cut[0][0].metadata
     assert ev("files.slice(-" + str(len(prefix)) + ").map(f=>f[2])") == prefix
     click("#live .recordShortcut")
     until("$('eventPane')?.textContent.includes('查看整份记录')", "历史快捷入口")
@@ -97,7 +106,7 @@ def main():
     import webview
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("hold", "be-timed-charge"))
+    parser.add_argument("case", choices=("hold", "be-timed-charge", "cp-potential"))
     case = parser.parse_args().case
 
     def forbidden(*args, **kwargs):
@@ -118,8 +127,11 @@ def main():
             mp.setattr(mod, "candidates", lambda: ["COM3"])
         mp.setattr(planning, "probe", forbidden)
         mp.setattr(planning, "port_report", lambda: "模拟串口")
-        d = design(case)
-        if case == "hold":
+        d = test_cp_switching.switch_row() if case == "cp-potential" else design(case)
+        if case == "cp-potential":
+            wire, _ = test_cp_switching.simulate(mp, d)
+            remaining = (67 - 18) * 5 + 1
+        elif case == "hold":
             wire, _, _ = test_we1_plan.substitute(mp, d)
             remaining = 48 * 5 + 1
         else:

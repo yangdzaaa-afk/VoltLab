@@ -221,6 +221,9 @@ def read_channels(
                 and meta.get("保护点数") == n
                 and meta.get("计划点数") is None
             ) or (
+                name.technique == "CP" and separate
+                and meta.get("恒流段保护点数") == n and meta.get("计划点数") is None
+            ) or (
                 name.technique == "i-t" and separate
                 and meta.get("结束方式") == "累计电量或最长时长截止"
                 and meta.get("最长采样点数") == n and meta.get("计划点数") is None

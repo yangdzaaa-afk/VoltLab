@@ -171,7 +171,20 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     if method in ("CP", "PSA", "HMV"):
         name.source["状态字节"] = np.array([s.tag for s in p], dtype=float)
     if record.plan.method == "CP":
-        phases = tuple(islice(we1_cp.phases(record.plan), len(p)))
+        if we1_cp.variable(record.plan):
+            switching = we1_cp.Switching(record.plan)
+            phases = tuple(switching.accept(s.tag, s.value) for s in p)
+            if finished:
+                switching.finish()
+            info.update(
+                结束方式="实测到达电位限值换向及包边界终止",
+                恒流段保护点数=record.plan.voltage_count,
+                已到限段实收点数=switching.lengths,
+                电位保护范围=f"±{we1_cp.GUARD_UV / 1000:g} mV",
+                计划点数=len(p) if finished else None,
+            )
+        else:
+            phases = tuple(islice(we1_cp.phases(record.plan), len(p)))
         name.source["恒流段号"] = np.array([phase for phase, _, _ in phases])
         if record.plan.current_count:
             return _hold_items(name, record, phases, finished)
@@ -182,7 +195,10 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         if trace.get("configuration", {}).get("profile"):
             info["验证范围"] = "原厂完整报文/坐标内存回放及合成USB，外接实机待验"
             info["恒流段数"] = record.plan.segments
-            info["阴极时长 / s"], info["阳极时长 / s"] = record.plan.times[:2]
+            if not record.plan.timed:
+                info["阴极保护时长 / s"], info["阳极保护时长 / s"] = record.plan.times[:2]
+            else:
+                info["阴极时长 / s"], info["阳极时长 / s"] = record.plan.times[:2]
     elif record.plan.method in ("CPCR", "ISTEP"):
         drive = Drive.from_axis(spec, drive_axis(record.plan))
         name.source.update(drive.columns(len(p)))
@@ -353,7 +369,7 @@ def _hold_items(template, record, phases, finished):
         name = TraceName(f"{template} · {label}")
         name.technique = "CP"
         name.metadata = dict(template.metadata, 通道=label, 有效点数=len(selected),
-            计划点数=len(selected) if finished else limit, 恒流段数=plan.segments,
+            计划点数=len(selected) if finished else limit if plan.timed or held else None, 恒流段数=plan.segments,
             坐标来源="各通道独立采样时钟，接收序号和仪器采样时间跨通道连续")
         name.source = {key: values[indices] for key, values in source.items()}
         y = np.array([s.value for s in selected], dtype=float)

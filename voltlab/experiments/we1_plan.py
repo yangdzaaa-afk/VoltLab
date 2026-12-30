@@ -30,7 +30,7 @@ def _exact(fields, key, value):
 def resolve(row):
     """Freeze explicit raw inputs. Never infer a passive load from the potential."""
     if type(row) is not dict or type(row.get("tech")) is not str or row["tech"] not in TECH:
-        raise ValueError("WE1 参数采集支持 CV、LSV、i-t、定时 CP、CPCR、ISTEP 与限定 BE 截止")
+        raise ValueError("WE1 参数采集支持 CV、LSV、i-t、CP、CPCR、ISTEP 与限定 BE 截止")
     if row.keys() - KEYS or row.get("version", 2) != 2:
         raise ValueError("WE1 只接收单条当前方案，不接收宏、等待、旧版或附加操作")
     if (
@@ -154,7 +154,7 @@ def resolve(row):
             config = we1_check.selection(TECH[tech], reverse=not up, profile=profile)
     plan = we1_check.program(**we1_check.configuration(config))
     spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
-    if tech == "cp" and plan.current_count and count is None:
+    if tech == "cp" and (plan.current_count or not plan.timed) and count is None:
         count = plan.voltage_count + plan.current_count
     if count != spec.length:
         raise ValueError("方案点数与 WE1 驱动不符")
@@ -170,7 +170,7 @@ def resolve(row):
            if tech=="be" and "pre_ms" in profile else {}),
         samples=count,
         intervalS=round(spec.interval, 6),
-        durationS=None if tech == "be" else round(spec.interval, 6) * count,
+        durationS=None if tech == "be" or we1_cp.variable(plan) else round(spec.interval, 6) * count,
         **(dict(nativeCP=we1_cp.summary(plan)) if tech == "cp" and config.get("profile") else {}),
         **(
             dict(

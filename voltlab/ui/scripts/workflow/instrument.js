@@ -970,7 +970,14 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
   if (we1 && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
-  if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
+  const switchCP = reviewed.nativeCP?.switch === 'potential'
+  if (switchCP) {
+    const c = reviewed.nativeCP
+    box.append(el('p', instrumentLabel(
+      `电位优先，按实际参比 ${reviewed.raw.el} 和 ${reviewed.raw.eh} V 换向。阴极、阳极设定时长分别为每段保护上限。实测电位超出 ±${c.guardUV / 1000} mV 或保持电流超过 1 mA 时停止。此模式尚待真机验证。`,
+      `Potential switching at ${reviewed.raw.el} and ${reviewed.raw.eh} V vs. reference. Each set duration limits one segment. Stops beyond ±${c.guardUV / 1000} mV or 1 mA hold current. Device validation pending.`
+    )))
+  } else if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
     const f = reviewed.raw
     box.append(el('p', instrumentLabel(
       `WE1 电位保护窗口为 ${f.el} 至 ${f.eh} V（实际参比）。恒流段实测电位越限时中止。`,
@@ -981,11 +988,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (reviewed.nativeCP.holdPoints) {
       const c = reviewed.nativeCP
       box.append(el('p', instrumentLabel(
-        `恒流段电位 ${c.voltagePoints} 点，保持段电流 ${c.holdPoints} 点。两路均为实测，分开显示并保留接收顺序。`,
-        `Potential during current control: ${c.voltagePoints} points. Hold current: ${c.holdPoints} points. Both channels are measured and retain receive order.`
+        `恒流段电位${switchCP ? "最多" : ""} ${c.voltagePoints} 点，保持段电流 ${c.holdPoints} 点。两路均为实测，分开显示并保留接收顺序。`,
+        `Potential during current control: ${switchCP ? "up to " : ""}${c.voltagePoints} points. Hold current: ${c.holdPoints} points. Both channels are measured and retain receive order.`
       )))
     }
-    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
+    box.append(el('p', (switchCP ? instrumentLabel('阴极/阳极每段最多 ', 'Maximum cathodic/anodic readings per segment ') : instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ')) + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
   if (['DPA', 'DDPA', 'TPA'].includes(label) && pulse?.times_ms) {
@@ -1061,7 +1068,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
-  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
+  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
   if (reviewed.frequencyHz) {
     const first = reviewed.frequencyHz[0]
     const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]

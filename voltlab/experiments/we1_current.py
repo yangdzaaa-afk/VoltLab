@@ -41,11 +41,13 @@ def resolve(tech, fields):
             reverse = p["na0"] < 0
         elif tech == "cp":
             if (
-                fields["switch"] != "time"
+                fields["switch"] not in ("time", "potential")
                 or fields["aux"] != "off"
                 or fields["initial"] not in ("a", "c")
             ):
-                raise ValueError("WE1 CP 仅支持时间优先，须关闭辅助输入")
+                raise ValueError("请核对 CP 换向方式与极性，并关闭辅助输入")
+            if fields["switch"] == "potential":
+                p["potential"] = 1
             segments = read("segments", 1)
             reverse = fields["initial"] == "a"
             p.update(
@@ -60,7 +62,8 @@ def resolve(tech, fields):
             # represents the very same signed values, timings and limits.
             keys = ("cath_na", "an_na", "cath_us", "an_us", "sample_us")
             if (
-                "low_hold_us" not in p
+                "potential" not in p
+                and "low_hold_us" not in p
                 and (p["low_uv"], p["high_uv"], p["shared"]) == (-50000, 50000, 1)
                 and not any(p[k] % 1000 for k in keys)
             ):

@@ -49,6 +49,11 @@ def visible_name(name, count, *, bookmark=False):
                 "原始 JSON SHA-256",
             ):
                 info.pop(key, None)
+            if "恒流段保护点数" in info:
+                # The eventual segment lengths are unknown at a live mark.
+                info.pop("已到限段实收点数", None)
+                if info.get("通道") != "保持段电流":
+                    info["计划点数"] = None
             events = info.get("定时窗核查")
             if isinstance(events, list) and count > 0:
                 stored = 0

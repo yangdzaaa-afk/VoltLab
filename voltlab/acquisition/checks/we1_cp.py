@@ -1,4 +1,4 @@
-"""Bounded timed CP settings for the original passive WE1 fixture only."""
+"""CP settings and tagged switching for the original passive WE1 fixture only."""
 
 from .chronopotentiometry import cp
 
@@ -31,7 +31,16 @@ def build(profile, *, reverse, segments):
 
 
 def wire_request(plan, packet):
-    """Timed CP on the pinned 22.02 firmware, preserving the 21.02 packet separately."""
+    """Apply the 22.02 field order, preserving the 21.02 packet separately."""
+    if variable(plan):
+        # The threshold pair is stored as two decreasing ADC sums. Short
+        # holds use separate calibrated DAC words and must retain polarity.
+        if int.from_bytes(packet[68:72], "little") <= int.from_bytes(packet[72:76], "little"):
+            raise ValueError("标定后无法区分 CP 换向阈值")
+        if (plan.counts[3] and int.from_bytes(packet[4:6], "little") <= 32768) or (
+            plan.counts[2] and int.from_bytes(packet[6:8], "little") >= 32768
+        ):
+            raise ValueError("CP 电位保持目标在标定后不能保持指定极性")
     # Word 15 selects the segment count. Hold duration words follow the
     # high/low DAC order, whereas the plan stores low/high.
     if plan.current_count:
@@ -52,8 +61,66 @@ def phases(plan):
             yield phase + 1, 3 - tag, None
 
 
+# Separate from the requested switch levels. This is the existing 50 mV
+# diagnostic envelope of the original passive fixture, never a sample rating.
+GUARD_UV = 50_000
+
+
+def variable(plan):
+    return getattr(plan, "method", None) == "CP" and not plan.timed
+
+
+class Switching:
+    """Verify an actual CP prefix, including the final hold before terminal 63."""
+
+    def __init__(self, plan):
+        if not variable(plan):
+            raise ValueError("需要电位优先 CP 计划")
+        self.plan = plan
+        self.segment = 1
+        self.side = int(plan.first == "a")
+        self.remaining = 0
+        self.count = 0
+        self.lengths = []
+
+    def _advance(self):
+        self.segment += 1
+        self.side ^= 1
+        self.count = 0
+
+    def accept(self, tag, value):
+        p, side, segment = self.plan, self.side, self.segment
+        if segment > p.segments:
+            raise ValueError("CP 已完成全部换向段，仍收到额外数据")
+        expected = 3 - side if self.remaining else side
+        if tag != expected:
+            raise ValueError("CP 电位优先状态与实际换向或保持顺序不符")
+        if self.remaining:
+            self.remaining -= 1
+            if not self.remaining:
+                self._advance()
+            return segment, tag, None
+        self.count += 1
+        reached = value >= p.high if side else value <= p.low
+        if reached:
+            self.lengths.append(self.count)
+            self.remaining = p.counts[side + 2]
+            if not self.remaining:
+                self._advance()
+        elif self.count >= p.counts[side]:
+            raise ValueError(f"CP 第 {segment} 段达到保护时长，尚无实测电位到阈证据")
+        return segment, tag, -(p.cathodic, p.anodic)[tag]
+
+    def finish(self):
+        if self.segment != self.plan.segments + 1 or sum(self.lengths) < 2:
+            raise ValueError("CP 结束前未收齐换向段、保持电流或至少两个电位读数")
+        return self.lengths.copy()
+
+
 def summary(plan):
     hold = dict(holdPoints=plan.current_count, voltagePoints=plan.voltage_count,
                 lowHoldPoints=plan.counts[2], highHoldPoints=plan.counts[3]) if plan.current_count else {}
+    if variable(plan):
+        hold.update(switch="potential", guardUV=GUARD_UV, lowV=plan.low, highV=plan.high)
     return dict(**hold, cathodicPoints=plan.counts[0], anodicPoints=plan.counts[1], segments=plan.segments,
                 initial=plan.first, scope="vendor-replay-and-synthetic-usb", hardwareVerified=False)

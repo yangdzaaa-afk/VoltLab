@@ -149,6 +149,8 @@ def compile_step(api, row, scope, *, group=None):
     t = offer.pop("token")
     if offer["scope"] != scope:
         raise ValueError("未核实目标台架")
+    if offer.get("nativeCP", {}).get("switch") == "potential":
+        raise ValueError("电位优先 CP 须单项运行，连续换向尚未实测")
     if offer.get("nativeCP", {}).get("holdPoints"):
         raise ValueError("含保持电流的独立双通道记录仅支持单项采集")
     if "loadLimits" in offer:

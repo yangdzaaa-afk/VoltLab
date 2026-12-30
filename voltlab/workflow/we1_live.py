@@ -94,6 +94,7 @@ class We1Stream(Stream):
         )
         if plan.method == "i-t" and it_endpoint.extended(params.get("profile")):
             self.trace["time_axis"] = self.base.trace["time_axis"] = CLOCK
+        self.cp_endpoint = plan.method == "CP" and not plan.timed
         self.holds = plan.method == "CP" and bool(plan.current_count)
         pre_points = be_endpoint.pre_points(params.get("profile")) if plan.method=="BE" else 0
         self.variable = plan.method == "PSA" or bool(pre_points)
@@ -187,8 +188,8 @@ class We1Stream(Stream):
             selected = [all_items[present.index(channel)]] if present else []
             info.update(
                 savedFile=self.saved_file,
-                variable=self.variable or self.be_endpoint or self.it_endpoint,
-                total=(None if self.variable or self.be_endpoint or self.it_endpoint else self.total),
+                variable=self.variable or self.be_endpoint or self.it_endpoint or self.cp_endpoint,
+                total=(None if self.variable or self.be_endpoint or self.it_endpoint or self.cp_endpoint else self.total),
                 capture=dict(
                     channel=channel,
                     channels=len(self.items),
@@ -242,7 +243,7 @@ class We1Stream(Stream):
                 self._meta(data),
                 self.initial,
                 "instrument",
-                flexible=(0, 1) if self.variable else (0,) if self.be_endpoint or self.it_endpoint else (),
+                flexible=(0, 1) if self.variable else (0,) if self.be_endpoint or self.it_endpoint or self.cp_endpoint else (),
                 temporary_id=self.temporary_id,
             )
             with self.lock:

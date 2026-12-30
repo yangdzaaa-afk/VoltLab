@@ -231,7 +231,11 @@ def _guard(spec, raw, index, *, plan=None):
         limit = we1_range.current_limit(plan, index)
     value = point.value if spec.method in ADC_METHODS else point.values[0]
     if spec.method in we1_current.METHODS and plan is not None:
-        if point.overflow or not plan.low <= value <= plan.high:
+        low, high = (plan.low, plan.high)
+        if we1_cp.variable(plan):
+            high = we1_cp.GUARD_UV / 1e6
+            low = -high
+        if point.overflow or not low <= value <= high:
             raise IOError(f"WE1 第 {index} 点电位 {value:.6g} V 超出计划保护窗口，已保留异常原码")
         return value
     if point.overflow or abs(value) > limit:
@@ -303,6 +307,11 @@ def execute(
         partial_hex="",
         expected_points=spec.length if method != "PSA" else None,
     )
+    switching = we1_cp.Switching(plan) if we1_cp.variable(plan) else None
+    if switching:
+        if link.trace.get("driver_revision") != PLAN_REVISION:
+            raise ValueError("电位优先 CP 需要已审核的 WE1 计划")
+        report.update(expected_points=None, endpoint_limit=spec.length, cp_guard_uv=we1_cp.GUARD_UV)
     be_profile = link.trace.get("configuration", {}).get("profile") if method == "BE" else None
     endpoint = be_endpoint.Endpoint(be_profile) if be_profile is not None else None
     if endpoint is not None:
@@ -351,7 +360,7 @@ def execute(
         # On the verified 22.02 bench that executes only the first segment,
         # even if word 24 is three. Word 15 equal to two returns both phases.
         # Keep the original request as evidence, and scope the correction to
-        # this finite timed program on the pinned firmware.
+        # the pinned firmware. Potential-priority operation needs a separate bench check.
         report["factory_request_hex"] = request.hex()
         request = we1_cp.wire_request(plan, request)
         report["cp_segment_field"] = 15
@@ -481,7 +490,7 @@ def execute(
             deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if method == "PSA" else spec.length + int(method == "CP")
-        tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
+        tags = cp_tags(plan) if method == "CP" and not switching and link.trace.get("driver_revision") == PLAN_REVISION else None
         prior_charge = 0.0
         for i in range(count):
             if cancel():
@@ -493,6 +502,8 @@ def execute(
                 first = _read(link.port, 1, until, report, cancel)
                 if first == b"\x63":
                     report["terminal_hex"] = "63"
+                    if switching:
+                        report["cp_segment_points"] = switching.finish()
                     complete = True
                     break
                 # Preserve the tag even when the remaining word is short.
@@ -509,6 +520,8 @@ def execute(
             report["readings"].append(row)
             report["received"] = i + 1
             row["value"] = _guard(spec, raw, i + 1, plan=plan)
+            if switching:
+                switching.accept(row["tag"], row["value"])
             if tags is not None and (i >= len(tags) or row["tag"] != tags[i]):
                 raise IOError("CP 各段极性状态字节或点数与计划不符")
             if endpoint is not None:
@@ -583,10 +596,10 @@ def execute(
         if report["received"] < 2:
             report["state"] = "review"
             raise IOError(f"{method} 首点已经达到截止，保留单点记录但不能作为完整曲线")
-    if method == "CP" and report["received"] != spec.length:
+    if method == "CP" and not switching and report["received"] != spec.length:
         report["state"] = "review"
         raise IOError("CP 已结束，但实收点数与计划段数不一致，不能作为通过记录")
-    if method == "CP" and [r["tag"] for r in report["readings"]] != cp_tags(plan):
+    if method == "CP" and not switching and [r["tag"] for r in report["readings"]] != cp_tags(plan):
         report["state"] = "review"
         raise IOError("CP 点数完整，但各段状态字节与计划极性不一致")
     report["state"] = "complete"

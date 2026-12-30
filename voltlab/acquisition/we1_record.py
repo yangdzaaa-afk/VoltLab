@@ -15,6 +15,7 @@ from .checks import (
     hmv_resistor,
     it_endpoint,
     stripping,
+    we1_cp,
     we1_current,
     we1_range,
 )
@@ -72,7 +73,7 @@ class Verified:
             method=self.plan.method,
             reverse=self.trace["reverse"],
             points=len(self.samples),
-            expected_points=None if self.plan.method == "PSA" or (self.plan.method == "BE" and self.trace.get("configuration", {}).get("profile")) or (self.plan.method == "i-t" and it_endpoint.has_charge(self.trace.get("configuration", {}).get("profile"))) else self.spec.length,
+            expected_points=None if we1_cp.variable(self.plan) or self.plan.method == "PSA" or (self.plan.method == "BE" and self.trace.get("configuration", {}).get("profile")) or (self.plan.method == "i-t" and it_endpoint.has_charge(self.trace.get("configuration", {}).get("profile"))) else self.spec.length,
             monitor_points=len(self.monitor),
             minimum=min(p.value for p in values),
             maximum=max(p.value for p in values),
@@ -169,7 +170,8 @@ class LiveEvidence:
         _require(_same(observed, asdict(self.spec)), "采样设置与固定程序或标定不符")
         self.points, self.monitored = [], []
         self.decoder = stripping.DepositionMonitor(self.plan, coeff) if method == "PSA" else None
-        self.tags = we1_check.cp_tags(self.plan) if method == "CP" else None
+        self.switching = we1_cp.Switching(self.plan) if we1_cp.variable(self.plan) else None
+        self.tags = we1_check.cp_tags(self.plan) if method == "CP" and not self.switching else None
         self.pre = None
         profile = config.get("profile") or {}
         if method == "BE" and "pre_ms" in profile:
@@ -195,6 +197,8 @@ class LiveEvidence:
             index = len(self.points) + 1
             _require(index <= self.limits[0], "实收点数超过固定程序上限")
             sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1, self.plan)
+            if self.switching:
+                self.switching.accept(sample.tag, sample.value)
             _require(self.tags is None or sample.tag == self.tags[index - 1], "CP 各段极性状态不符")
             if self.endpoint is not None:
                 self.endpoint.feed(sample.value)
@@ -289,7 +293,7 @@ def _undelivered_window(series, plan, spec, received, stop, receipt):
         we1_check._guard(word, block[start : start + word.size], index, plan=plan)
 
 
-def _undelivered_cp(series, plan, spec, received, extra):
+def _undelivered_cp(series, plan, spec, received, extra, switching=None):
     # An ESC may land between the tag and payload. This evidence is never
     # appended to the accepted points and has no host arrival timestamp.
     tag = series.get("pending_tag_hex", "")
@@ -297,11 +301,16 @@ def _undelivered_cp(series, plan, spec, received, extra):
     if not tag and not prefix and not extra:
         return
     _require(plan.method == "CP" and received < spec.length, "停止边界有无法解释的额外字节")
-    _require(tag == f"{we1_check.cp_tags(plan)[received]:02x}", "停止时 CP 未交付点极性不符")
+    if switching is None:
+        _require(tag == f"{we1_check.cp_tags(plan)[received]:02x}", "停止时 CP 未交付点极性不符")
+    else:
+        _require(type(tag) is str and re.fullmatch("0[0-3]", tag), "停止时 CP 状态无效")
     _require(type(prefix) is str and re.fullmatch("[0-9a-f]*", prefix), "CP 片段编码不符")
     raw = bytes.fromhex(tag + prefix) + extra
     _require(extra and len(raw) == spec.size, "CP 停止片段与尾部无法对应一个完整读数")
-    we1_check._guard(spec, raw, received + 1, plan=plan)
+    value = we1_check._guard(spec, raw, received + 1, plan=plan)
+    if switching:
+        switching.accept(raw[0], value)
 
 
 def _verify(trace, *, stopped):
@@ -424,18 +433,26 @@ def _verify(trace, *, stopped):
     row_limit = spec.length if it_extended or be_planned or we1_range.active(plan) or method in we1_current.METHODS else we1_check.MAX_STRIP
     _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
-    expected = None if method == "PSA" or be_planned or it_variable else spec.length
-    if be_planned or it_extended:
+    switching = we1_cp.Switching(plan) if we1_cp.variable(plan) else None
+    if switching:
+        _require(planned and series.get("cp_guard_uv") == we1_cp.GUARD_UV, "CP 电位保护证据不符")
+    elif method == "CP":
+        _require(
+            "cp_guard_uv" not in series and "cp_segment_points" not in series,
+            "定时 CP 不应带电位切换证据",
+        )
+    expected = None if method == "PSA" or be_planned or it_variable or switching else spec.length
+    if be_planned or it_extended or switching:
         _require(series.get("endpoint_limit") == spec.length and len(rows) <= spec.length, "截止保护或最长点数不符")
     _require(series.get("expected_points") == expected, "计划点数记录不符")
     if stopped:
         _require(
-            len(rows) < (spec.length if be_planned or it_extended else expected),
+            len(rows) < (spec.length if be_planned or it_extended or switching else expected),
             "操作员提前停止应只保留已收前缀",
         )
         if "window_prefix_hex" in series:
             _undelivered_window(series, plan, spec, len(rows), stop, receipt)
-        else:
+        elif not switching:
             _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess])
     else:
         _require(expected is None or len(rows) == expected, "实收点数不足或超过完整计划段数")
@@ -446,7 +463,8 @@ def _verify(trace, *, stopped):
         if plan.current_count:
             _require(series.get("cp_hold_fields") == {"high": 13, "low": 14}, "CP 保持时长字段不符")
         _require(series.get("cp_segment_field") == 15, "CP 段数字段修正未确认")
-        _require([r["tag"] for r in rows] == we1_check.cp_tags(plan)[: len(rows)], "CP 各段极性状态不符")
+        if not switching:
+            _require([r["tag"] for r in rows] == we1_check.cp_tags(plan)[: len(rows)], "CP 各段极性状态不符")
     _require(series["request_hex"] == request.hex(), "采集请求与程序不符")
     pre = None
     if be_planned and "pre_ms" in profile:
@@ -501,7 +519,18 @@ def _verify(trace, *, stopped):
     for index, row in enumerate(rows, 1):
         point = _sample(spec, row, index, prior, plan)
         prior = point.arrival
+        if switching:
+            switching.accept(point.tag, point.value)
         points.append(point)
+    if switching:
+        if stopped:
+            _require(
+                "cp_segment_points" not in series and "terminal_hex" not in series,
+                "提前停止记录不能含 CP 完成标记",
+            )
+            _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess], switching)
+        else:
+            _require(_same(series.get("cp_segment_points"), switching.finish()), "CP 实际换向点数不符")
     if be_planned:
         endpoint = be_endpoint.Endpoint(profile)
         for point in points:

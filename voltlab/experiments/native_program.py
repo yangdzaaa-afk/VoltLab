@@ -195,6 +195,9 @@ def compile_requests(audit, *, coeff=None):
             if tech == "cp":
                 out.update(holdSamples=p.current_count, segments=p.segments)
                 out["notes"].append("原厂段数字和 22.02 定时分段修正分开核对")
+                if not p.timed:
+                    out.update(switch="potential", nominalPoints=None)
+                    out["notes"].append("电位优先，恒流段实收点数随到达限值的时刻变化。保持段单独计数")
             if tech == "psa":
                 out["notes"].append("duration 仅预览，溶出以仪器结束包为准")
             if callable(p.request) and coeff is None:
