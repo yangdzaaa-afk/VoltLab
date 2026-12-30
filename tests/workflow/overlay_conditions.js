@@ -13,11 +13,11 @@ const nodes = Object.fromEntries(Object.entries({
   kind:'ag3', offset:'', ph:'14', temp:'25', area:'0.196',
 }).map(([key, value]) => [key,{value}]))
 const options = []
-nodes.options = {elements:{basis:{
+nodes.options = {elements:{...Object.fromEntries(['low','high','eq','target','cs','rates'].map(k=>[k,{value:''}])),basis:{
   value:'raw',
   add:o=>options.push(o),
   querySelector:()=>options.find(o=>o.value==='recorded'),
-  addEventListener(){},
+  addEventListener(name,fn){this.listener=fn},
 }}}
 const unknown={value:'',textContent:''}
 nodes.kind.insertBefore=()=>{}
@@ -64,6 +64,34 @@ requests[0].resolve({plot:{settings:{basis:'raw',ref:{kind:'total',offset:'0.8'}
     assert.equal(nodes.offset.value,'0.7')
     assert.equal(nodes.area.value,'0.5')
     assert.equal(conditionScope.mode(),'recorded')
+    // Same numerical fit fields can remain valid-looking after a basis shift;
+    // only an effective potential scale edit invalidates them.
+    const form=nodes.options.elements
+    const fit=()=>({low:form.low.value,high:form.high.value,eq:form.eq.value,target:form.target.value})
+    const enter=()=>Object.entries({low:'-0.1',high:'0.2',eq:'0',target:'0.04',cs:'40',rates:'10,20,40'}).forEach(([k,value])=>form[k].value=value)
+    const expected={low:'-0.1',high:'0.2',eq:'0',target:'0.04'}
+    const cleared={low:'',high:'',eq:'',target:''}
+    enter();nodes.area.value='0.6';nodes.strip.listeners.input({target:nodes.area})
+    assert.deepEqual(fit(),expected)
+    nodes.offset.value='0.70';nodes.strip.listeners.input({target:nodes.offset})
+    assert.deepEqual(fit(),expected)
+    nodes.ph.value='12';nodes.strip.listeners.input({target:nodes.ph}) // total offset ignores pH
+    assert.deepEqual(fit(),expected)
+    nodes.offset.value='0.8';nodes.strip.listeners.input({target:nodes.offset})
+    assert.deepEqual(fit(),cleared)
+    assert.equal(form.target.placeholder,'电位标度已改变，请重新填写')
+    assert.equal(form.cs.value,'40');assert.equal(form.rates.value,'10,20,40')
+    enter();form.basis.value='original';form.basis.listener({target:form.basis})
+    assert.deepEqual(fit(),cleared)
+    enter();nodes.offset.value='0.9';nodes.strip.listeners.input({target:nodes.offset})
+    assert.deepEqual(fit(),expected) // original view does not use ref parameters
+    form.basis.value='raw';form.basis.listener({target:form.basis})
+    assert.deepEqual(fit(),cleared)
+    enter();conditionScope.apply({ref:{kind:'total',offset:'0.6'},area:'1'})
+    assert.deepEqual(fit(),cleared)
+    // Restore already-saved analysis values without reinterpreting on load.
+    enter();conditionScope.restored([1],{basis:'raw',ref:{kind:'total',offset:'0.6'},area:'1'})
+    selectCurve([1]);assert.deepEqual(fit(),expected)
     selectCurve([0,1])
     assert.equal(nodes.options.elements.basis.value,'original')
     assert.equal(nodes.area.value,'')
@@ -71,7 +99,7 @@ requests[0].resolve({plot:{settings:{basis:'raw',ref:{kind:'total',offset:'0.8'}
     conditionScope.apply({ref:{kind:'total',offset:'0.6',ph:'',temp:''},area:'1'})
     nodes.options.elements.basis.value='raw'
     // The manually applied condition is bound to this precise selection.
-    const entries=conditionScope.save()
+    const entries=conditionScope.save().filter(([key])=>key==='0,1')
     assert.equal(entries[0][0],'0,1')
     assert.equal(entries[0][1].area,'1')
     requests[2].resolve({plot:{settings:{basis:'original',area:''}}})

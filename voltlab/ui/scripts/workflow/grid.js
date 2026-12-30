@@ -144,7 +144,7 @@ async function openGrid() {
       entry('数值单位', '与当前图中坐标一致')
     } else {
       for (const [k, v] of Object.entries(d.meta)) if (k !== 'SHA-256') entry(k, v)
-      if (d.meta['SHA-256']) entry('原文件 SHA-256', d.meta['SHA-256'])
+      if (d.meta['SHA-256']) entry(d.meta['格式'] === 'VoltLab 原始 CSV/1' ? '当前 CSV SHA-256' : '原文件 SHA-256', d.meta['SHA-256'])
     }
     if (playing || +query.o.limit < 100) entry('范围', '仅列出查看时已显示的数据')
     meta.scrollTop = 0

@@ -542,17 +542,52 @@ def chart(
         annotations.draw(ax, labels, rows, cfg.get("annotations"), geometry, scale)
         if geometry is not None:
             geometry.pop("legendBox", None)
-            legend = ax.get_legend()
-            if legend is not None:
-                # Use the actual renderer from savefig (including chosen
-                # "best" location and wrapped labels). No second draw.
-                def legend_bounds(event):
-                    bounds = ax.transAxes.inverted().transform_bbox(
-                        legend.get_window_extent(event.renderer)
-                    )
-                    geometry["legendBox"] = [float(v) for v in bounds.bounds]
+            geometry.pop("axisHits", None)
 
-                fig.canvas.mpl_connect("draw_event", legend_bounds)
+            # Read actual text/spine extents from the existing savefig draw.
+            # The legend and axis hit regions use the same axes coordinates.
+            def interaction_bounds(event):
+                relative = ax.transAxes.inverted()
+
+                def box(bbox):
+                    bounds = [float(v) for v in relative.transform_bbox(bbox).bounds]
+                    return bounds if all(math.isfinite(v) for v in bounds) else None
+
+                def text_box(text):
+                    if text.get_visible() and text.get_text():
+                        return box(text.get_window_extent(event.renderer))
+                    return None
+
+                legend = ax.get_legend()
+                if legend is not None:
+                    geometry["legendBox"] = box(legend.get_window_extent(event.renderer))
+                if not ax.axison or ax.name != "rectilinear":
+                    return
+                hits = {}
+                for key, axis, side in (("x", ax.xaxis, "bottom"), ("y", ax.yaxis, "left")):
+                    if not axis.get_visible():
+                        continue
+                    lo, hi = sorted(axis.get_view_interval())
+                    pad = 4 * np.spacing(max(abs(lo), abs(hi)))
+                    tick_boxes = []
+                    for tick in (*axis.get_major_ticks(), *axis.get_minor_ticks()):
+                        if tick.get_visible() and lo - pad <= tick.get_loc() <= hi + pad:
+                            tick_boxes.extend(
+                                b for label in (tick.label1, tick.label2) if (b := text_box(label))
+                            )
+                    if offset := text_box(axis.get_offset_text()):
+                        tick_boxes.append(offset)
+                    spine = ax.spines[side]
+                    hits[key] = dict(
+                        title=text_box(axis.label),
+                        ticks=tick_boxes,
+                        line=box(spine.get_path().transformed(spine.get_transform()).get_extents())
+                        if spine.get_visible()
+                        else None,
+                    )
+                geometry["axisHits"] = hits
+
+            fig.canvas.mpl_connect("draw_event", interaction_bounds)
         if panel is not None:
             for spine in ax.spines.values():
                 spine.set_linewidth(spine.get_linewidth() * scale)

@@ -8,11 +8,16 @@
 |---|---|
 | [Windows 桌面自检](check_desktop.py)，模拟数据、[独立项目窗口](verify/desktop/projects.py)、临时历史、目录监测、转换回读及追加文件的分块接收 | `python -X utf8 -m tools.check_desktop` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
+| [长时采集离线压力验收](verify/desktop/live_performance.py)，默认 12 万点、10 万点阶段 VLT；可选 `--million` 或 `--history 60` | `python -X utf8 -m tools.verify.desktop.live_performance` |
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |
 | 原厂结构盘点，含方程命令按方法跳转的主题编号 | `python -X utf8 -m tools.inspect_chi <EXE> <输出目录>` |
 | 只列举本机 USB 候选，不打开串口 | `python -m tools.verify.acquisition.link_check` |
 | 数值对照 | `python -X utf8 -m tools.verify.类别.模块 <输入> <输出>` |
+
+## 长时采集性能验收（按需执行）
+
+仅使用生成的 i-t VLRX 输入和自动清理的临时目录，不访问仪器、网络或用户历史。默认 12 万点，测量真实 Python bridge 的接收、预览、无新增点轮询、历史列表及 10 万点阶段快照保存和回读；验证最终原码与输入完全一致、阶段快照逐列与最终记录前缀相同。加 `--million` 才运行百万点；加 `--history 60` 才生成 60 份约 6.4 MB 的独立合成历史文件，额外占用约 384 MB 临时空间。控制台 JSON 为本次实际耗时，不设跨机器的固定速度阈值，不加入默认测试。这些时间包含 Python 数据处理、保存、SVG 生成和序列化前的 bridge 调用，不包括 Windows WebView2 的最终绘制、真实 USB 通讯或实际用户磁盘性能。
 
 ## 串口握手、固件信息和 ADC 系数
 

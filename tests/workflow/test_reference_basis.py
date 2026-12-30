@@ -88,3 +88,68 @@ def test_cdl_target_invariant_for_common_reference_shift():
     np.testing.assert_allclose(raw[1][0][2], rhe[1][0][2])
     assert raw[2][0] == rhe[2][0]
     assert "Cdl 1 mF" in raw[2][0] and "ECSA 25 cm²" in raw[2][0]
+
+
+def test_unshifted_absolute_fit_inputs_can_remain_plausible_but_wrong():
+    # The old fit range remains inside the newly shifted curve. Merely checking
+    # bounds or R² therefore cannot identify an old equilibrium potential.
+    name = TraceName("overlap-LSV")
+    name.technique = "LSV"
+    potential = np.linspace(-0.4, 0.4, 17)
+    current = 1e-3 * 10 ** (potential / 0.1)
+    items = [(name, ("E", potential, current, None))]
+    original = dict(mode="tafel", basis="original", area="1", low=-0.1, high=0.3, eq=0)
+    converted = dict(original, basis="raw", ref={"kind": "total", "offset": 0.2})
+    stale = prepare(items, converted)
+    corrected = prepare(items, dict(converted, eq=0.2))
+    np.testing.assert_allclose(stale[1][0][2] - corrected[1][0][2], 200)
+    assert "100 mV/dec" in stale[2][0] and "R² 1.00000" in stale[2][0]
+    assert "100 mV/dec" in corrected[2][0]
+    with pytest.raises(ValueError, match="平衡电位"):
+        prepare(items, dict(converted, eq=""))
+
+    # A potential-dependent charging current changes the fitted capacitance if
+    # the unchanged old target now refers to a different physical potential.
+    curves = []
+    x = np.array([-0.4, 0.0, 0.4, 0.0, -0.4])
+    for rate in (20, 40, 80):
+        name = TraceName(str(rate))
+        name.technique, name.scan = "CV", rate
+        y = (1 + x) * 1e-3 * rate / 1000 * np.array([1, 1, 1, -1, -1])
+        curves.append((name, ("E", x.copy(), y, None)))
+    cap = dict(mode="cap", basis="original", target=-0.1, cs="40")
+    before = prepare(curves, cap)
+    cap = dict(cap, basis="raw", ref={"kind": "total", "offset": 0.2})
+    stale = prepare(curves, cap)
+    right = prepare(curves, dict(cap, target=0.1))
+    assert "Cdl 0.9 mF" in before[2][0] and "Cdl 0.7 mF" in stale[2][0]
+    assert before[2][0] == right[2][0]
+    with pytest.raises(ValueError, match="目标电位"):
+        prepare(curves, dict(cap, target=""))
+
+
+def test_repeated_tafel_calculation_does_not_apply_ir_twice():
+    name = TraceName("LSV-anodic")
+    name.technique = "LSV"
+    true = np.array([0.06, 0.12, 0.18])
+    current = np.array([0.0001, 0.001, 0.01])
+    acquired = true + current * 2 - 0.2
+    raw = acquired.copy()
+    items = [(name, ("E", acquired, current, None))]
+    options = dict(
+        mode="tafel",
+        basis="raw",
+        ref={"kind": "total", "offset": 0.2},
+        area="0.1",
+        r="2",
+        currentSign="anodic",
+        low="0.05",
+        high="0.19",
+        eq="0",
+    )
+    for _ in range(2):
+        result = prepare(items, options)
+        np.testing.assert_allclose(result[1][0][1], [0, 1, 2])
+        np.testing.assert_allclose(result[1][0][2], true * 1000)
+        assert "60 mV/dec" in result[2][0]
+    np.testing.assert_array_equal(acquired, raw)

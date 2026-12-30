@@ -2,6 +2,7 @@
 
 from voltlab.analysis.equations import evaluate
 from voltlab.desktop import guide
+from voltlab.workflow import ui_language
 
 
 def catalog(_api, _cmd, _request):
@@ -16,4 +17,14 @@ def estimate(_api, _cmd, request):
     return evaluate(request["rule"], request["values"])
 
 
-COMMANDS = {"guide": catalog, "guideSetting": summary, "estimate": estimate}
+def language(_api, cmd, request):
+    return ui_language.read() if cmd == "readUiLanguage" else ui_language.confirm(request)
+
+
+COMMANDS = {
+    "guide": catalog,
+    "guideSetting": summary,
+    "estimate": estimate,
+    "readUiLanguage": language,
+    "setUiLanguage": language,
+}

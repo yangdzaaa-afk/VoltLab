@@ -55,7 +55,7 @@ function method(k, values = {}, entryBasis = null) {
   text('benchStart', k === 'ocp' ? '开路输入检查…' : k === 'ecn' ? 'ECN · 断夹电流检查…' : resistor ? code(k) + ' · 内置电阻检查…' : code(k) + ' · WE1 检查…')
   $('benchStart').title = benchLimits[code(k)]?.title || '查看可用的独立检查与接线要求。不会发送左侧实验参数。'
   const [title, keys] = methods[k]
-  text('caption', code(k) + '　' + title)
+  text('caption', code(k) + '　' + uiLanguage.methodName(k, title))
   const fresh = !Object.keys(values).length
   const area = Number(planConditions().area)
   currentEntryBasis = currentMethod(k)
@@ -136,11 +136,14 @@ function method(k, values = {}, entryBasis = null) {
   for (const key of quick) {
     const button = btn('', () => pick(key))
     button.append(el('b', code(key)))
-    button.title = methods[key][0]
+    button.dataset.methodKey = key
+    button.title = uiLanguage.methodName(key, methods[key][0])
     if (key === k) button.className = 'selected'
     $('methods').append(button)
   }
-  $('methods').append(btn('更多', catalog))
+  const more = btn(uiLanguage.label('更多', 'More'), catalog)
+  more.id = 'methodMore'
+  $('methods').append(more)
 }
 function catalog() {
   desk.catalog()

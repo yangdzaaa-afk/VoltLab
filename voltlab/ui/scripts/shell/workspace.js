@@ -166,37 +166,30 @@ const desk = (() => {
     const input = el('input', '')
     input.type = 'search'
     input.id = 'methodQuery'
-    input.placeholder = '输入方法名或缩写，例如 方波、SWV'
+    input.placeholder = uiLanguage.label('输入方法名或缩写，例如 方波、SWV', 'Search by name or code, e.g. SWV / 方波')
     const library = el('div', '')
     library.id = 'methodLibrary'
     for (const [group, items] of Object.entries(groups)) {
       const block = el('section', '')
-      block.append(el('h2', group))
+      block.append(el('h2', uiLanguage.groupName(group)))
       for (const [key, title] of items) {
         const b = btn('', () => {
           $('box').close()
           pick(key)
         })
-        b.append(el('b', code(key)), el('span', title))
+        b.append(el('b', code(key)), el('span', uiLanguage.methodName(key, title)))
+        b.dataset.search = uiLanguage.methodSearch(key, title, code(key))
         b.classList.toggle('current', tech === key)
         block.append(b)
       }
       library.append(block)
     }
-    const empty = el('p', '没有匹配的方法')
+    const empty = el('p', uiLanguage.label('没有匹配的方法', 'No matching methods'))
     empty.hidden = true
     function lookup() {
       const term = input.value.trim().replace(/[ _-]/g, '').toLowerCase()
       for (const b of library.querySelectorAll('button'))
-        b.hidden =
-          !b.innerText
-            .replace(/[\s_-]/g, '')
-            .toLowerCase()
-            .includes(term) &&
-          !b.textContent
-            .replace(/[\s_-]/g, '')
-            .toLowerCase()
-            .includes(term)
+        b.hidden = !b.dataset.search.includes(term)
       for (const box of library.children) box.hidden = !box.querySelector('button:not([hidden])')
       empty.hidden = !!library.querySelector('button:not([hidden])')
     }
@@ -207,7 +200,7 @@ const desk = (() => {
         library.querySelector('button:not([hidden])')?.click()
       }
     }
-    dialog('实验方法', [input, library, empty])
+    dialog(uiLanguage.label('实验方法', 'Experimental methods'), [input, library, empty])
     input.focus()
   }
   function attach() {

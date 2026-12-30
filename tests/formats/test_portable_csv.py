@@ -188,3 +188,36 @@ def test_marked_malformed_csv_is_not_guessed_as_ordinary_csv(tmp_path, fault):
     path.write_bytes(csv_bytes(records))
     with pytest.raises(ValueError, match="原始 CSV"):
         bundle(path)
+
+
+def test_reexport_preserves_original_name_and_recorded_source_digest(tmp_path):
+    import hashlib
+
+    source = tmp_path / "source.csv"
+    source.write_text("Potential/V,Current/A\n0,1\n1,2\n")
+    origin = hashlib.sha256(source.read_bytes()).hexdigest()
+    item = bundle(source)[0]
+    for i in range(2):
+        path = tmp_path / f"round-{i}.csv"
+        path.write_bytes(encode(item))
+        item = bundle(path)[0]
+        info = item[0].metadata
+        assert info["原始曲线名称"] == "source.csv"
+        assert info["原始来源 SHA-256"] == origin
+        assert info["SHA-256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+        assert info["SHA-256"] != origin
+
+
+def test_old_unrecorded_origin_digest_stays_unknown_on_reexport(tmp_path):
+    # An older portable file never carried a source digest; hashing that file
+    # is not evidence about the original sample's source.
+    item = trace("original")
+    first = tmp_path / "legacy.csv"
+    first.write_bytes(encode(item))
+    saved = bundle(first)[0]
+    assert "原始来源 SHA-256" not in saved[0].metadata
+    second = tmp_path / "new.csv"
+    second.write_bytes(encode(saved))
+    reopened = bundle(second)[0]
+    assert reopened[0].metadata["原始曲线名称"] == "original"
+    assert "原始来源 SHA-256" not in reopened[0].metadata

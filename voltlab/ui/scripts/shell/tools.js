@@ -229,20 +229,21 @@ async function recordRetentionSettings() {
   dialog('记录与恢复设置', nodes)
 }
 function tools() {
-  dialog('工作台设置', [
-    btn('记录与恢复设置…', recordRetentionSettings),
-    btn('默认导出格式…', exportPreferenceSettings),
-    btn('图形与坐标轴', () => {
+  dialog(uiLanguage.label('工作台设置', 'Workbench settings'), [
+    btn('界面语言 / Navigation language…', uiLanguage.settings),
+    btn(uiLanguage.label('记录与恢复设置…', 'Record and recovery settings…'), recordRetentionSettings),
+    btn(uiLanguage.label('默认导出格式…', 'Default export formats…'), exportPreferenceSettings),
+    btn(uiLanguage.label('图形与坐标轴', 'Figure and axes'), () => {
       $('box').close()
       panel(true)
     }),
-    btn('批量转换 BIN…', convertBin),
-    btn('恢复中断的实验…', recoveryDialog),
-    btn('查看原厂设置…', inspectPreferences),
-    btn('离线分块接收…', signalInput.open),
-    btn('离线接收核对…', receiveTests),
-    btn('USB 端口检查', ports),
-    btn('使用帮助与公式试算　F1', () => helpDesk.open('start')),
+    btn(uiLanguage.label('批量转换 BIN…', 'Batch BIN conversion…'), convertBin),
+    btn(uiLanguage.label('恢复中断的实验…', 'Recover interrupted experiment…'), recoveryDialog),
+    btn(uiLanguage.label('查看原厂设置…', 'View CHI settings…'), inspectPreferences),
+    btn(uiLanguage.label('离线分块接收…', 'Offline chunked reception…'), signalInput.open),
+    btn(uiLanguage.label('离线接收核对…', 'Offline reception check…'), receiveTests),
+    btn(uiLanguage.label('USB 端口检查', 'USB port check'), ports),
+    btn(uiLanguage.label('使用帮助与公式试算　F1', 'Help and calculations　F1'), () => helpDesk.open('start')),
     el('p', '期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。'),
     el('p', '回放使用已打开的数据。USB 可检查开路输入或内置电阻，请保持电极夹断开。'),
     el('p', '预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。'),
