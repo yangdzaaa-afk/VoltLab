@@ -70,7 +70,9 @@ def test_all_help_topics_bilingual_with_identical_scientific_keys(tmp_path, monk
     assert "template-free writing or direct BIN writing" in str(by_id["tables"]["articles"])
     assert "without pausing acquisition" in str(by_id["record"]["articles"])
     assert "project events" in str(by_id["plots"]["articles"])
-    assert "not been verified" in str(by_id["plots"]["articles"])
+    assert "without Origin or OrgLab installed" in str(by_id["plots"]["articles"])
+    assert "Unsupported figure or worksheet structures" in str(by_id["plots"]["articles"])
+    assert "do not change security settings" in str(by_id["plots"]["articles"])
     assert "do not start another experiment" in str(by_id["capture"]["articles"])
     assert not list(tmp_path.iterdir())
     assert api._items == [] and api._session is None
