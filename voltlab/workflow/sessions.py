@@ -13,7 +13,7 @@ from pathlib import Path
 from voltlab.data import phases
 from voltlab.workflow import we1_data
 from voltlab.workflow.prefix import visible_name
-from voltlab.workflow.storage.archive import mark_managed
+from voltlab.workflow.storage.archive_identity import mark_managed
 from voltlab.workflow.storage.channels import (
     create_chunks,
     describe_items,
