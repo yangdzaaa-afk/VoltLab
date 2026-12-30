@@ -169,13 +169,17 @@ class Timed(Check):
     duration_ms: int = 5000
 
     def __post_init__(self):
-        impt_clock.bounds(self.spacing_ms, self.duration_ms)
+        windows, _ = impt_clock.bounds(self.spacing_ms, self.duration_ms)
         if (
             type(self.frequency) is not int or type(self.count) is not int
             or type(self.step_mv) is not int or self.up is not True
-            or (self.method, self.frequency, self.count, self.step_mv) != ("IMPT", 2000, impt_clock.MAX_ATTEMPTS, 0)
+            or (self.method, self.frequency, self.count, self.step_mv) != ("IMPT", 2000, windows, 0)
         ):
             raise ValueError("IMPT 定时入口仅支持已核对的 2 kHz 固定路径")
+
+    @property
+    def elapsed_ms(self):
+        return impt_clock.bounds(self.spacing_ms, self.duration_ms)[1]
 
     def channel(self, current, voltage, *, external=False):
         if external is not True:
@@ -338,7 +342,8 @@ class TimedInput(Input):
     def __post_init__(self):
         if (
             type(self.length) is not int or type(self.frequency) is not int or self.external is not True
-            or (self.method, self.length, self.frequency) != ("IMPT", impt_clock.MAX_ATTEMPTS, 2000)
+            or (self.method, self.frequency) != ("IMPT", 2000)
+            or not impt_clock.MAX_ATTEMPTS <= self.length <= impt_clock.MAX_STREAM_WINDOWS
         ):
             raise ValueError("IMPT 定时窗设置异常")
         self.check_calibration()
@@ -434,7 +439,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if external:
         series.update(external=True, load="original-we1-passive-dummy", expected_points=None if timed else plan.count)
     if timed:
-        series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=impt_clock.MAX_ELAPSED_MS,
+        series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=timer.elapsed_ms,
                       spacing_ms=plan.spacing_ms, duration_ms=plan.duration_ms)
     ready(spec)
     if cancel():
@@ -534,7 +539,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
             if timed and cancel():
                 series["state"] = "cancelled"
                 return
-            if timed and perf_counter() - start >= impt_clock.MAX_ELAPSED_MS / 1000:
+            if timed and perf_counter() - start >= timer.elapsed_ms / 1000:
                 raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
             if automatic:
@@ -615,7 +620,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                         from hashlib import sha256
                         raw_ms = int((perf_counter() - start) * 1000)
                         if not impt_clock.arrival_valid(elapsed, raw_ms,
-                                series["timed_windows"][-1]["received_s"] if series["timed_windows"] else -1):
+                                series["timed_windows"][-1]["received_s"] if series["timed_windows"] else -1,
+                                limit=timer.elapsed_ms):
                             series["timed_unaccepted"] = dict(raw_hex=raw.hex(), received_s=elapsed,
                                                               decision_ms=raw_ms)
                             raise IOError("IMPT 完整窗的真实计时异常或已触发保护")

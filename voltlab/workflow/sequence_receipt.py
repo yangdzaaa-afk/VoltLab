@@ -84,14 +84,14 @@ def inspect(group, step, path):
         raise ValueError("BE 截止与已审核的保护范围不符")
     if timed_impedance:
         config = program.get("externalImpedance", {})
-        impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
+        windows, elapsed = impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
         events = meta.get("定时窗核查")
         if (
             not external_impedance or step["scope"] != "external-we1-only"
             or program.get("points") is not None or program.get("ending") != "native-timed-window"
-            or step["count"] != impt_clock.MAX_ATTEMPTS
+            or step["count"] != windows
             or program.get("endpointGuardPoints") != step["count"]
-            or program.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000
+            or program.get("endpointGuardSeconds") != elapsed / 1000
             or len(items) != 3 or type(events) is not list or not 1 <= len(events) <= step["count"]
             or sum(event.get("stored") is True for event in events) != size
             or any(

@@ -8,19 +8,36 @@ clock; the published USB coordinate remains the measured receive time.
 from dataclasses import dataclass
 from math import isfinite
 
+from ..decoders.adc import single
+
+# Existing short records retain their original budgets. The streaming layer
+# accepts arrival times below one hour. These limits are not firmware limits.
 MAX_ATTEMPTS = 20
 MAX_ELAPSED_MS = 30_000
+STREAM_MS = 3_600_000
+# 12288 data bytes plus eight pilot bytes, 8N1 on the 115200-baud link.
+MIN_WINDOW_MS = 12296 * 10 * 1000 // 115200
+MAX_STREAM_WINDOWS = STREAM_MS // MIN_WINDOW_MS + 1
+
+
+def budget(spacing_ms, duration_ms):
+    """One final storage interval plus room for setup and in-flight windows."""
+    if (type(spacing_ms) is not int or type(duration_ms) is not int
+            or not 1000 <= spacing_ms <= 20_000_000 or not spacing_ms <= duration_ms <= 500_000_000):
+        raise ValueError("IMPT 原厂计时参数无效")
+    horizon = duration_ms + spacing_ms
+    windows = max(MAX_ATTEMPTS, (horizon + 6000) // MIN_WINDOW_MS + 1)
+    elapsed = max(MAX_ELAPSED_MS, ((horizon + 999) // 1000 + 10) * 1000)
+    return windows, elapsed
 
 
 def bounds(spacing_ms, duration_ms):
-    # Integer second intervals and a short duration, within the independently
-    # replayed envelope. Preserve fractional duration in tenths of a second.
-    if (
-        type(spacing_ms) is not int or spacing_ms not in (1000, 3000, 4000)
-        or type(duration_ms) is not int or duration_ms % 100
-        or not spacing_ms < duration_ms <= 9000
-    ):
-        raise ValueError("IMPT 暂限 1/3/4 s 间隔、时长大于间隔且不超过 9 s（0.1 s 精度）")
+    windows, elapsed = budget(spacing_ms, duration_ms)
+    if spacing_ms == duration_ms:
+        raise ValueError("IMPT 必须允许至少两个存点，请让时长大于存点间隔")
+    if elapsed > STREAM_MS:
+        raise ValueError("IMPT 预计连同末窗和退出余量超出当前采集层 1 小时范围，不自动缩短设定")
+    return windows, elapsed
 
 
 @dataclass(frozen=True)
@@ -34,14 +51,11 @@ class Decision:
 
 class Clock:
     def __init__(self, spacing_ms, duration_ms):
-        # Pure replay also permits probe values outside the released envelope.
-        if (
-            type(spacing_ms) is not int or type(duration_ms) is not int
-            or not 1000 <= spacing_ms <= duration_ms <= 9000
-        ):
-            raise ValueError("IMPT 原厂计时参数无效")
-        self.spacing = spacing_ms
-        self.duration = duration_ms
+        # A dry replay can examine the full parameter domain. Only the
+        # physical driver additionally applies bounds() before USB access.
+        self.windows, self.elapsed_ms = budget(spacing_ms, duration_ms)
+        self.spacing = single(spacing_ms / 1000)
+        self.duration = single(duration_ms / 1000)
         self.offset = 0
         self.stored = 0
         self.attempts = 0
@@ -51,31 +65,33 @@ class Clock:
     def feed(self, decision_ms):
         if (
             self.ended or type(decision_ms) is not int
-            or not self.last < decision_ms <= MAX_ELAPSED_MS
-            or self.attempts >= MAX_ATTEMPTS
+            or not self.last < decision_ms <= self.elapsed_ms
+            or self.attempts >= self.windows
         ):
             raise ValueError("IMPT 计时超出保护、顺序异常或截止后仍有新窗")
         self.last = decision_ms
         self.attempts += 1
         logical = decision_ms - self.offset
-        store = logical >= (self.stored + 1) * self.spacing
+        store = single(logical / 1000) >= (self.stored + 1) * self.spacing
         native = None
         if store:
             if not self.stored:
                 # The native first saved point supplies the reference clock,
                 # even if the transfer took much longer than the interval.
-                self.offset = decision_ms - self.spacing
-                logical = self.spacing
+                # 75F282/75F304 compare binary32 seconds, then truncate
+                # spacing * 1000 for the timer origin. Do not round to seconds.
+                logical = int(self.spacing * 1000)
+                self.offset = decision_ms - logical
             self.stored += 1
             native = logical // 1000
             # Probe 5.1 s / 5.5 s both stored x=6, not x=5.
-            self.ended = native * 1000 >= self.duration
+            self.ended = native >= self.duration
         return Decision(self.attempts, logical, store, native, self.ended)
 
 
-def arrival_valid(arrival, decision_ms, prior):
+def arrival_valid(arrival, decision_ms, prior, *, limit=MAX_ELAPSED_MS):
     return (
         type(arrival) in (int, float) and isfinite(arrival)
         and arrival > prior >= -1 and 0 <= arrival
-        and int(arrival * 1000) <= decision_ms <= MAX_ELAPSED_MS
+        and int(arrival * 1000) <= decision_ms <= limit
     )

@@ -95,10 +95,20 @@ def summarize(db, source, state, rows, options):
         or any(_count(d.get("分时总点数")) is not None for d in details)
         or (context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA")
     )
+    from voltlab.acquisition.checks import impt_clock
+
+    guard = None
+    if context.get("method") == "IMPT" and details:
+        cfg = details[0].get("检查设置")
+        if isinstance(cfg, dict):
+            try:
+                guard, _ = impt_clock.bounds(cfg.get("spacing_ms"), cfg.get("duration_ms"))
+            except ValueError:
+                pass
     timed_impedance = (
         source == "instrument" and context.get("origin") == "we1-impedance"
         and context.get("method") == "IMPT" and len(details) == 3
-        and all(d.get("定时策略") == "native-timed-window" and d.get("保护窗数") == 20
+        and all(d.get("定时策略") == "native-timed-window" and guard is not None and d.get("保护窗数") == guard
                 and d.get("计划点数") is None for d in details)
     )
     from voltlab.acquisition.checks.it_endpoint import CHARGE_SCALE, LIMIT_CHARGE_PC

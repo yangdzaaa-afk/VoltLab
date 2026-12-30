@@ -124,6 +124,35 @@ def test_real_operator_stop_waits_full_current_window(api, monkeypatch, tmp_path
         release.set()
 
 
+def test_extended_fractional_schedule_and_three_channel_reopen(api, monkeypatch, tmp_path):
+    d = design(2.5, 48)
+    offer = call(api, "instrumentPlanReview", {"row": d, "scope": SCOPE})
+    assert offer["endpointGuardPoints"] > 20 and offer["endpointGuardSeconds"] > 48
+    assert offer["spacingSeconds"] == 2.5 and offer["program"]["points"] is None
+    times = list(range(2200, 55000, 2200))
+    clock = impt_clock.Clock(2500, 48000)
+    chosen = []
+    for j, t in enumerate(times):
+        decision = clock.feed(t)
+        if decision.stored:
+            chosen.append(j)
+        if decision.ending:
+            break
+    assert decision.ending and j >= 20
+    wire, frames = peer(monkeypatch, offer, times[:j + 1])
+    r = start(api, offer)
+    api._session.thread.join(10)
+    assert api._session.state == "complete", api._session.error
+    assert not wire.steps and api._session.trace["closed"]
+    items, _, state = sessions.load(tmp_path / r["record"], single_input=True)
+    assert state == "complete" and len(items) == 3
+    for name, (_, x, _, _) in items:
+        assert name.frames == tuple(frames[i] for i in chosen)
+        assert name.metadata["保护窗数"] == offer["endpointGuardPoints"]
+        assert len(name.metadata["定时窗核查"]) == j + 1
+        assert x[-1] > 48
+
+
 def test_attempt_guard_not_complete(api, monkeypatch, tmp_path):
     offer = review(api, design(4, 9))
     # Faster-than-plausible memory transport is a negative test: a hard
@@ -144,7 +173,7 @@ def test_plan_scope_guards_and_dual_confirmation(api, monkeypatch):
     edge = design()
     edge["fields"]["ei"] = ".01"
     assert review(api, edge)["program"]["externalImpedance"]["dc_mv"] == 10
-    for fields in (dict(zdt="2"), dict(duration="90"), dict(duration="1"), dict(ei=".010001"),
+    for fields in (dict(zdt="2.0001"), dict(duration="3600"), dict(duration="1"), dict(ei=".010001"),
                    dict(freq="3000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on")):
         d = design()
         d["fields"].update(fields)

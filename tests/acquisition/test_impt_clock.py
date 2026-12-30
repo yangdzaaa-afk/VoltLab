@@ -34,3 +34,19 @@ def test_original_storage_and_duration_logic(spacing, duration, ms, indices, x):
     assert [d.ending for d in decisions] == [False] * (len(ms) - 1) + [True]
     with pytest.raises(ValueError):
         clock.feed(ms[-1] + 100)
+
+
+# 21.02 ClockProbe.measure, external=WE1, 2 mV, injected ReadFile delays.
+# Each timestamp is relative to the initial origin, before the first stored point resets it.
+@pytest.mark.parametrize("spacing,duration,times,expected", [
+    (2000, 12000, [2917, 5548, 8179, 10810, 13441], [2, 4, 7, 9, 12]),
+    (2500, 12000, [2917, 5548, 8179, 10810, 13441], [2, 5, 7, 10, 13]),
+    (3123, 12345, [2917, 5546, 8177, 10806, 13437, 16068], [3, 8, 11, 13]),
+    (10000, 120000, [11117, 21948, 32779, 43610, 54441, 65272, 76103, 86934, 97765, 108596, 119427, 130258],
+        [10, 20, 31, 42, 53, 64, 74, 85, 96, 107, 118, 129]),
+])
+def test_native_extended_timestamps(spacing, duration, times, expected):
+    clock = Clock(spacing, duration)
+    results = [clock.feed(t) for t in times]
+    assert [r.native_seconds for r in results if r.stored] == expected
+    assert clock.ended and results[-1].ending

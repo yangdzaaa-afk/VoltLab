@@ -79,12 +79,13 @@ def resolve(config, interval=None, points=None):
     if type(config) is dict and set(config) == {"method", "frequency", "spacing_ms", "duration_ms"}:
         if config["method"] != "IMPT" or type(config["frequency"]) is not int or config["frequency"] != 2000:
             raise ValueError("IMPT 定时仅支持 2000 Hz")
+        windows, _ = impt_clock.bounds(config["spacing_ms"], config["duration_ms"])
         if (
             interval is not None and (type(interval) not in (int, float) or interval != 1.0)
-            or points is not None and (type(points) is not int or points != impt_clock.MAX_ATTEMPTS)
+            or points is not None and (type(points) is not int or points != windows)
         ):
             raise ValueError("IMPT 不能把设定时长转换为固定点数")
-        return require_plan(spectral.Timed("IMPT", 2000, impt_clock.MAX_ATTEMPTS, 0, True,
+        return require_plan(spectral.Timed("IMPT", 2000, windows, 0, True,
                                           config["spacing_ms"], config["duration_ms"]))
     return require_plan(dummy.resolve(config, interval, points))
 

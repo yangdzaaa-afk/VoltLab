@@ -43,7 +43,7 @@ def timed_audit(md, plan, spec, frames, state, prefix):
         if type(event) is not dict:
             raise ValueError("IMPT 定时窗记录格式异常")
         arrival, decision = event["received_s"], event["decision_ms"]
-        if not impt_clock.arrival_valid(arrival, decision, previous):
+        if not impt_clock.arrival_valid(arrival, decision, previous, limit=clock.elapsed_ms):
             raise ValueError("IMPT 窗口时间戳异常")
         previous = arrival
         outcome = clock.feed(decision)

@@ -148,9 +148,8 @@ def resolve_external(row):
     details = (dict(nominalPoints=summary["samples"], frequencyHz=list(plan.positions()),
                     synthesizedHz=[t.synthesized for t in plan.tones]) if method == "eis" else {})
     if method == "impt":
-        from voltlab.acquisition.checks import impt_clock
         details = dict(ending="native-timed-window", endpointGuardPoints=plan.count,
-                       endpointGuardSeconds=impt_clock.MAX_ELAPSED_MS / 1000,
+                       endpointGuardSeconds=plan.elapsed_ms / 1000,
                        durationSeconds=plan.duration_ms / 1000, spacingSeconds=plan.spacing_ms / 1000,
                        nominalPoints=summary["samples"])
     return config, dict(

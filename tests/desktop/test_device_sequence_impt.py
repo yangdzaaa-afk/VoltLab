@@ -189,7 +189,11 @@ def test_impt_timing_tamper_does_not_advance(api, monkeypatch, tmp_path):
 
 def test_impt_queue_rejects_unreviewed_domain_and_clamp(api, monkeypatch, tmp_path):
     monkeypatch.setattr(capture, "candidates", lambda: pytest.fail("review must not enumerate"))
-    for scope, patch in [(I,{}),(E,{"zdt":"2"}),(E,{"duration":"90"}),(E,{"freq":"3000"})]:
+    extended = test_impt_timed.design(2, 90)
+    group = review(api, [(E, extended)])
+    assert group["steps"][0]["plan"]["endpointGuardSeconds"] > 90
+    assert group["steps"][0]["plan"]["endpointGuardPoints"] > 20
+    for scope, patch in [(I,{}),(E,{"zdt":"2.0001"}),(E,{"duration":"3600"}),(E,{"freq":"3000"})]:
         d = test_impt_timed.design()
         d["fields"].update(patch)
         assert not api.call("deviceQueueReview", dict(port="COM3",title="unsupported",

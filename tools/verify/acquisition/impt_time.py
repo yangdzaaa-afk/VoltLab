@@ -79,7 +79,7 @@ class ClockProbe(SpectralHost):
             return
         assert self.get(OBJ + 0x1B88) == sp.N and self.cursor == len(self.rx)
         if not self.get(OBJ + 0x1B94):
-            if len(self.frames_in) == MAX_WINDOWS:
+            if len(self.frames_in) == getattr(self, "window_budget", MAX_WINDOWS):
                 self.halted = "probe window budget"
                 em.emu_stop()
                 return
@@ -121,9 +121,66 @@ class ClockProbe(SpectralHost):
         return output
 
 
+class RecordProbe(ClockProbe):
+    """Replay actual short and full replies at recorded monotonic decision times."""
+
+    def synthesize(self, i):
+        return self.inputs[i]
+
+    def event(self, kind, **kw):
+        if kind == "complete_raw_window":
+            if self.initial is None:
+                self.initial = self.get(OBJ + 0x1F3C)
+            # The next native tick call increments the counter once. Keep
+            # the origin fixed even after the original adjusts its own clock.
+            self.ticks = self.initial + self.decisions[len(self.frames_in) - 1] - 1
+        super().event(kind, **kw)
+
+    def compare(self, path):
+        from tools.verify.acquisition.dummy import Y
+        from voltlab.acquisition import external_impedance
+        from voltlab.workflow import sessions
+
+        items, _, state = sessions.load(path, single_input=True)
+        name = items[0][0]
+        md = name.metadata
+        plan = external_impedance.resolve(md["检查设置"])
+        if state != "complete" or not isinstance(plan, sp.Timed):
+            raise ValueError("需要完整的 IMPT 定时采集记录")
+        timed = md["定时窗核查"]
+        self.initial = None
+        self.window_budget = len(timed)
+        stored = iter(name.frames)
+        self.inputs = [next(stored) if e["stored"] else bytes.fromhex(e["raw_hex"]) for e in timed]
+        self.decisions = [e["decision_ms"] for e in timed]
+        self.spacing, self.duration, self.wire_ms = plan.spacing_ms / 1000, plan.duration_ms / 1000, 0
+        self.events, self.frames_in, self.original = [], [], []
+        self.active = None
+        current = dict(zero=md["ADC 零点 / V"], gain=md["ADC 增益"])
+        self.voltage = dict(zero=md["第二通道零点 / V"], gain=md["第二通道增益"])
+        self.em.mem_write(0xD915E8, struct.pack("<f", md["设备参考系数"]))
+        self.spec = plan.channel(current, self.voltage, external=True)
+        self.replay(plan, check=md["启动检查"]["raw"].to_bytes(4, "little"), internal=False, **current)
+        assert not self.halted and self.cursor == len(self.rx)
+        assert self.frames_in == self.inputs and len(self.original) == len(timed)
+        n = len(name.frames)
+        assert self.get(OBJ + 0x1340) == n
+        assert self.series(X, n) == tuple(e["native_seconds"] for e in timed if e["stored"])
+        assert self.series(Y, n) == tuple(items[1][1][2])
+        for j, (raw, point) in enumerate(zip(self.inputs, self.original, strict=True), 1):
+            data, _ = self.spec.sample(raw, j)
+            assert (*data.values, data.auxiliary[14]) == point
+        return dict(windows=len(timed), stored=n, logical=self.series(X, n))
+
+
 def main():
     forbid_serial()
     path = Path(sys.argv[1])
+    if len(sys.argv) == 4 and sys.argv[2] == "--record":
+        if not __debug__:
+            raise SystemExit("原厂回放不能关闭断言")
+        print(json.dumps(RecordProbe(path).compare(Path(sys.argv[3]))))
+        return
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     probes = []
     # All settings within UI min interval 1 s and duration >= interval.

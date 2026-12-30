@@ -118,11 +118,10 @@ def review(api, row):
             raise ValueError("外接阻抗驱动审核方法不符")
         checked["externalImpedance"] = deepcopy(config)
         if row["tech"] == "impt":
-            from voltlab.acquisition.checks import impt_clock
             from voltlab.experiments import bench_impedance
             if (response.get("ending") != "native-timed-window" or
                     response.get("endpointGuardPoints") != plan.count or
-                    response.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000 or
+                    response.get("endpointGuardSeconds") != plan.elapsed_ms / 1000 or
                     response.get("spacingSeconds") != plan.spacing_ms / 1000 or
                     response.get("durationSeconds") != plan.duration_ms / 1000):
                 raise ValueError("IMPT 定时方案的审核响应不符")

@@ -66,6 +66,7 @@ CASES = {
     "mid-auto": ("eis", dict(ei="0", low="100", high="1000", ppd="5", amp="2", auto="on")),
     "mid-rhe": ("eis", dict(ei=".306", low="100", high="1000", ppd="5")),
     "bias-rhe": ("impe", dict(ei=".308", ef=".296", freq="2000", si="3", amp="2")),
+    "time-extended": ("impt", dict(ei="0", freq="2000", zdt="2.5", duration="48", amp="2")),
     "time-rhe": ("impt", dict(ei=".306", freq="2000", zdt="1", duration="5", amp="2")),
     "mid": ("eis", dict(ei="0", low="100", high="1000", ppd="5")),
     "mixed": ("eis", dict(ei="0", low="100", high="5000", ppd="5")),
@@ -515,6 +516,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
         "it-continuous": 540,
         "it-counter": 850,
         "low": 75,
+        "time-extended": 85,
         "cv-automatic": 60,
         "cv-cycles": 65,
     }.get(case, 40)

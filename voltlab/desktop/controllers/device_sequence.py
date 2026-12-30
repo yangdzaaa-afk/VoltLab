@@ -86,19 +86,19 @@ def _budget_points(offer):
         from voltlab.acquisition.checks import impt_clock
 
         config = program.get("externalImpedance", {})
-        impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
+        windows, elapsed = impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
         if (offer["scope"] != EXTERNAL or program.get("points") is not None
                 or program.get("we1", {}).get("method") != "IMPT"
                 or config.get("method") != "IMPT" or config.get("frequency") != 2000
                 or program.get("ending") != "native-timed-window"
-                or program.get("endpointGuardPoints") != impt_clock.MAX_ATTEMPTS
-                or program.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000
+                or program.get("endpointGuardPoints") != windows
+                or program.get("endpointGuardSeconds") != elapsed / 1000
                 or program.get("spacingSeconds") != config["spacing_ms"] / 1000
                 or program.get("durationSeconds") != config["duration_ms"] / 1000
                 or any(offer.get(k) != program[k] for k in ("ending", "endpointGuardPoints",
                     "endpointGuardSeconds", "spacingSeconds", "durationSeconds", "nominalPoints"))):
             raise ValueError("IMPT 必须核对原厂定时、存点间隔及窗口保护范围")
-        return impt_clock.MAX_ATTEMPTS  # maximum attempted complete windows, not plotted points
+        return windows  # maximum attempted complete windows, not plotted points
     if offer["row"]["tech"] == "it" and (
         program.get("ending") == "host-it-charge-or-time" or offer.get("ending") == "host-it-charge-or-time"
     ):
