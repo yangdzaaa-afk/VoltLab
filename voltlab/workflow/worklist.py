@@ -138,10 +138,14 @@ def normalize(row, binding, items, group, index, total, defaults, prepare):
         raise ValueError("此数据通道不支持该分析")
     ref = row["ref"] if row else binding.get("ref", defaults.get("ref"))
     area = row.get("area", "") if row else binding.get("area", defaults.get("area", ""))
-    native = k == "V" and (getattr(item[0], "metadata", None) or {}).get("未记录参比") is True
+    native = (
+        k in ("V", "E", "ZE") and (getattr(item[0], "metadata", None) or {}).get("未记录参比") is True
+    )
     basis = binding.get("basis", "original" if native else "raw")
     current = binding.get("currentSign", "record")
-    if (basis not in ("raw", "rhe") and not (k == "V" and basis == "original")) or current not in (
+    if (
+        basis not in ("raw", "rhe") and not (k in ("V", "E", "ZE") and basis == "original")
+    ) or current not in (
         "anodic",
         "cathodic",
         "record",

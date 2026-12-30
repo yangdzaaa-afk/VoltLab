@@ -122,7 +122,8 @@
       </div>
       <div id="link">
         <button id="batchFiles">批量分析所选数据</button><small id="selected"></small
-        ><button id="reuseTrial" hidden title="把当时的参数、参比和面积载入实验设计，不会开始采集">用原方案调参</button
+        ><button id="reuseTrial" hidden title="把当时的参数、参比和面积载入实验设计，不会开始采集">
+          用原方案调参</button
         ><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button
         ><button id="watchLog" hidden></button>
       </div>
@@ -136,7 +137,9 @@
       <form id="form">
         <div id="planIdentity">
           <h2 id="caption"></h2>
-          <button type="button" id="trySignal" title="用该方法的合成数据体验接收和分析，不连接仪器">试读曲线</button>
+          <button type="button" id="trySignal" title="用该方法的合成数据体验接收和分析，不连接仪器">
+            试读曲线
+          </button>
         </div>
         <div class="line planName">
           <label for="name">实验名称</label><input id="name" value="CV_01" />
@@ -221,7 +224,12 @@
       <div id="transport">
         <span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button
         ><button id="finish" hidden>结束回放</button>
-        <select id="liveChannel" hidden aria-label="实时显示通道" title="切换实时显示通道，所有通道仍同时保存"></select>
+        <select
+          id="liveChannel"
+          hidden
+          aria-label="实时显示通道"
+          title="切换实时显示通道，所有通道仍同时保存"
+        ></select>
         <label id="replay"
           ><input id="limit" type="range" min="1" max="100" value="100" /><output id="pct"
             >100%</output
@@ -238,7 +246,9 @@
           <strong>实验序列</strong><small id="total"></small><span class="spacer"></span
           ><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button
           ><button id="save">保存方案</button><button id="matchQueue">配对回放</button
-          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析">连续试读</button>
+          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析">
+            连续试读
+          </button>
         </div>
         <div class="scroll"><table id="queue"></table></div>
       </div>
@@ -395,7 +405,8 @@
           <div id="modes"></div>
           <button type="button" hidden id="toQuant">用于标定与定量…</button>
           <section id="ftTools" hidden>
-            <label>显示分量
+            <label
+              >显示分量
               <select name="ftView" id="ftView">
                 <option value="h1">基频峰值 · 1f</option>
                 <option value="h2">第 2 次谐波峰值</option>
@@ -420,13 +431,15 @@
                 </optgroup>
               </select>
             </label>
-            <label id="ftMethodLine">计算方法
+            <label id="ftMethodLine"
+              >计算方法
               <select name="ftMethod" id="ftMethod">
                 <option value="fft">逐周期 FFT</option>
                 <option value="joint">漂移与谐波联合拟合</option>
               </select>
             </label>
-            <label id="ftAlignmentLine" hidden>换向处理
+            <label id="ftAlignmentLine" hidden
+              >换向处理
               <select name="ftAlignment" id="ftAlignment" disabled>
                 <option value="record">保留原始顺序</option>
                 <option value="aligned">对齐往返两段</option>
@@ -463,11 +476,15 @@
           </div>
           <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录" /></label
           ><input type="hidden" name="mode" id="mode" value="raw" />
-          <label id="beReview" hidden>背景电流 / µA
+          <label id="beReview" hidden
+            >背景电流 / µA
             <input name="beResidual" inputmode="decimal" placeholder="试读可留空，按预电解末段计算" />
-            <small>按原记录的正负号填写。净电量为原电量减去背景电流乘正式电解时间。已扣背景的数据请勿重复扣除。</small>
+            <small
+              >按原记录的正负号填写。净电量为原电量减去背景电流乘正式电解时间。已扣背景的数据请勿重复扣除。</small
+            >
           </label>
-          <label id="ratioReview" hidden>标记首次低于 / %
+          <label id="ratioReview" hidden
+            >标记首次低于 / %
             <input name="reviewRatio" inputmode="decimal" placeholder="选填，0 至 100" />
             <small>按首点电流的绝对值归一。标记不会停止采集。</small>
           </label>
@@ -751,12 +768,12 @@
           <div class="pair tafel" hidden>
             <label>下限 / V<input name="low" /></label><label>上限 / V<input name="high" /></label>
           </div>
-          <label class="tafel" hidden>平衡电位 / V vs RHE<input name="eq" /></label>
+          <label class="tafel" hidden>平衡电位 / V（与图同标度）<input name="eq" /></label>
           <label class="cap" hidden
             >各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40"
           /></label>
           <div class="pair cap" hidden>
-            <label>目标 / V RHE<input name="target" /></label
+            <label>目标 / V（与图同标度）<input name="target" /></label
             ><label>Cs / μF cm⁻²<input name="cs" /></label>
           </div>
         </form>
@@ -766,7 +783,8 @@
           <h2 id="resultTitle">电位对照</h2>
           <button id="showValues" title="放大查看、复制分析结果">查看全部</button>
         </div>
-        <label id="stageTools" hidden>阶跃末尾取样
+        <label id="stageTools" hidden
+          >阶跃末尾取样
           <select id="stageTail" name="stageTail" form="options">
             <option value="10">末 10%</option>
             <option value="20" selected>末 20%</option>
@@ -781,7 +799,12 @@
         <div class="foot">
           <button id="xlsx">Excel</button><button id="png">PNG</button
           ><button id="svg" title="矢量图，可在绘图软件中编辑">SVG</button><button id="pdf">PDF</button
-          ><button id="vlt" title="保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。">VLT</button>
+          ><button
+            id="vlt"
+            title="保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。"
+          >
+            VLT
+          </button>
         </div>
       </div>
       <div id="hint"></div>

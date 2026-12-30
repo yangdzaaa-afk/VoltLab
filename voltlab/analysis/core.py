@@ -129,7 +129,7 @@ def process(items, o):
             if k != "E" or not area:
                 raise ValueError("Tafel 需要电位曲线和电极面积")
             if any(not str(o.get(key, "")).strip() for key in ("low", "high", "eq")):
-                raise ValueError("请填写拟合区间和 RHE 平衡电位")
+                raise ValueError("请填写拟合区间和与图同标度的平衡电位")
             low, high, eq = (number(o, key) for key in ("low", "high", "eq"))
             if low >= high:
                 raise ValueError("拟合上限必须高于下限")

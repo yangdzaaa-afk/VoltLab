@@ -187,7 +187,7 @@ def calculate(items, o, preview):
         shift=shift,
         gain=gain,
         unit=unit,
-        axis="V vs. RHE" if kind == "E" else "s",
+        axis=("V vs. RHE" if o.get("shift") else "V (raw ref)") if kind == "E" else "s",
         count=rows.segments,
         results=results,
     )

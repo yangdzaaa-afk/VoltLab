@@ -110,7 +110,8 @@ function updateSelection() {
   if (linked && linkedIds !== checked().join()) associate(null)
   const ids = checked(),
     kind = files[ids[0]]?.[1]
-  const resistor = internalSelection(ids), passive = resistor || we1Selection(ids)
+  const resistor = internalSelection(ids),
+    passive = resistor || we1Selection(ids)
   showResistor(resistor)
   if (we1Selection(ids)) $('options').elements.basis.value = 'original'
   text('selected', '已选 ' + ids.length + ' / ' + files.length + ' 条' + (kind ? '　' + types[kind] : ''))
@@ -131,14 +132,29 @@ function updateSelection() {
   const allowed = kind === 'Z' ? ['raw', 'bode', 'phase', 'negative', 'eis', 'circuit'] : ['raw']
   if (kind === 'E' && ids.every((i) => fourierAvailable(files[i]))) allowed.push('fourier')
   if ((kind === 'E' && !techniques.includes('SSF')) || kind === 't') allowed.push('autopeak')
-  if (kind === 't' && techniques.length === ids.length && techniques.every((m) => ['i-t', 'BE', 'CA', 'STEP'].includes(m))) {
+  if (
+    kind === 't' &&
+    techniques.length === ids.length &&
+    techniques.every((m) => ['i-t', 'BE', 'CA', 'STEP'].includes(m))
+  ) {
     allowed.push('chargeTime')
     if (techniques.every((m) => ['i-t', 'BE'].includes(m))) allowed.push('currentRatio')
   }
   if (ids.length === 1 && files[ids[0]]?.at(-1)?.pulseMode) allowed.push(files[ids[0]].at(-1).pulseMode)
-  if (ids.length === 1 && ['t', 'C'].includes(kind) && techniques[0] === 'BE' &&
-      !files[ids[0]]?.at(-1)?.pre) allowed.push('netCharge')
-  if (ids.length === 1 && kind === 't' && techniques[0] === 'SSF' && (resistor || files[ids[0]][5] === 'stages')) allowed.push('ssfSweep', 'ssfHold')
+  if (
+    ids.length === 1 &&
+    ['t', 'C'].includes(kind) &&
+    techniques[0] === 'BE' &&
+    !files[ids[0]]?.at(-1)?.pre
+  )
+    allowed.push('netCharge')
+  if (
+    ids.length === 1 &&
+    kind === 't' &&
+    techniques[0] === 'SSF' &&
+    (resistor || files[ids[0]][5] === 'stages')
+  )
+    allowed.push('ssfSweep', 'ssfHold')
   if (['E', 't'].includes(kind)) allowed.push('manual')
   if (!passive && kind === 'E' && techniques.every((k) => ['CV', 'LSV', 'TAFEL'].includes(k)))
     allowed.push('tafel', 'corrosion', 'cvmodel')
@@ -150,16 +166,19 @@ function updateSelection() {
   mode(allowed.includes(current) ? current : 'raw', allowed)
   const options = $('options').elements
   options.basis.parentElement.hidden = passive || !['E', 'V', 'ZE'].includes(kind)
-  options.basis.querySelector('[value="original"]').hidden = !['V', 'E'].includes(kind)
-  if (!['V', 'E'].includes(kind) && options.basis.value === 'original') options.basis.value = 'raw'
+  options.basis.querySelector('[value="original"]').hidden = !['V', 'E', 'ZE'].includes(kind)
+  if (!['V', 'E', 'ZE'].includes(kind) && options.basis.value === 'original') options.basis.value = 'raw'
   const automatic = $('mode').value === 'autopeak'
   $('currentPolarity').hidden =
-    passive || kind !== 'E' || !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
+    passive ||
+    kind !== 'E' ||
+    !['autopeak', 'special', 'tafel', 'raw', 'window'].includes($('mode').value)
   graphs.sync(automatic && kind === 'E')
   $('timeOptions').hidden = !automatic || kind !== 't'
   $('handTools').hidden = $('mode').value !== 'manual'
   options.r.parentElement.parentElement.hidden =
-    passive || kind !== 'E' ||
+    passive ||
+    kind !== 'E' ||
     automatic ||
     ['manual', 'special', 'transform', 'corrosion', 'cvmodel', 'fourier'].includes(current)
   const measuring = $('mode').value === 'window'
@@ -180,7 +199,10 @@ function updateSelection() {
     current === 'cvmodel'
   if (!cycle) options.cycle.value = ''
   options.scan.parentElement.hidden =
-    passive || kind !== 'E' || !ids.some((i) => files[i][3]) || !['raw', 'transform'].includes($('mode').value)
+    passive ||
+    kind !== 'E' ||
+    !ids.some((i) => files[i][3]) ||
+    !['raw', 'transform'].includes($('mode').value)
   if (options.scan.parentElement.hidden) options.scan.value = ''
   $('options').hidden = !kind
   $('export').hidden = !kind
@@ -209,30 +231,38 @@ function selectFiles(ids) {
 function benchParts(name) {
   const match = name.match(/^(.+?) · 内置电阻 (\d{2}-\d{2}-\d{2})(?: · (.+))?$/)
   if (!match) return null
-  return { title: [match[1], match[3]].filter(Boolean).join('　'), time: match[2].replaceAll('-', ':'), label: match[3] || '' }
+  return {
+    title: [match[1], match[3]].filter(Boolean).join('　'),
+    time: match[2].replaceAll('-', ':'),
+    label: match[3] || '',
+  }
 }
 function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
-  const before = part ? '内置电阻　' + part.time
-    : ['phases', 'trial'].includes(origin) ? technique + ' · 合成试读'
-    : origin === 'we1' ? technique + ' · 外接 WE1 模拟电解池'
-    : technique === 'ECN' ? 'ECN · ' + (k === 'U' ? '电压' : '电流') : technique || types[k]
+  const before = part
+    ? '内置电阻　' + part.time
+    : ['phases', 'trial'].includes(origin)
+      ? technique + ' · 合成试读'
+      : origin === 'we1'
+        ? technique + ' · 外接 WE1 模拟电解池'
+        : technique === 'ECN'
+          ? 'ECN · ' + (k === 'U' ? '电压' : '电流')
+          : technique || types[k]
   return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
 }
 function addTraceLine(item, i, selected) {
   const [name, , , , , origin] = item
   const part = origin === 'internal' && benchParts(name)
   const trial = ['phases', 'trial'].includes(origin) && item.at(-1)
-  const title = trial?.sample ? [trial.phase || trial.channel, trial.sample].filter(Boolean).join('　') : part?.title || name
+  const title = trial?.sample
+    ? [trial.phase || trial.channel, trial.sample].filter(Boolean).join('　')
+    : part?.title || name
   const k = item[1]
   const line = el('div', ''),
     c = el('input', '')
   const body = btn('', () => selectFiles([i]))
   body.title = '单独查看 ' + name
-  body.append(
-    el('strong', title),
-    el('small', channelLine(item)),
-  )
+  body.append(el('strong', title), el('small', channelLine(item)))
   c.type = 'checkbox'
   c.checked = selected
   c.value = i
@@ -291,7 +321,11 @@ function setupLibrary() {
       return item[0].split(' · ').slice(1).join()
     }
     const ids = files.flatMap((item, i) => {
-      const match = item[5] === first[5] && item[1] === first[1] && item[4] === first[4] && channel(item) === channel(first)
+      const match =
+        item[5] === first[5] &&
+        item[1] === first[1] &&
+        item[4] === first[4] &&
+        channel(item) === channel(first)
       return match && !$('files').children[i].hidden ? [i] : []
     })
     if (!ids.length) throw Error('筛选结果中没有同类曲线')
@@ -367,8 +401,10 @@ function syncFourier() {
   const original = picked.every((r) => r[6].old)
   for (const opt of menu.options) {
     const order = /^(?:h|old)(\d)$/.exec(opt.value)
-    const valid = opt.value === 'reopened' ? original :
-      (!opt.value.startsWith('old') || full) && (!order || +order[1] <= bands)
+    const valid =
+      opt.value === 'reopened'
+        ? original
+        : (!opt.value.startsWith('old') || full) && (!order || +order[1] <= bands)
     opt.hidden = opt.disabled = !valid
   }
   menu.querySelector('optgroup').hidden = !full && !original
@@ -402,14 +438,30 @@ function syncFourier() {
   }
   picker.hidden = bands < 2
   const order = /^(?:h|old)(\d)$/.exec(active)
-  const frequency = (order ? hz * +order[1] : hz)
-  const cue = fitting ? '每周期同时估计直线背景和 1–6 阶谐波' :
-    harmonic && !enough ? '联合拟合至少需要 16 点/周期' :
-    legacy ? (active === 'oldDC' ? '整段周期均值' : '按原厂分组取平均绝对偏差') :
-    active === 'reopened' ? '沿用原厂重开坐标，不改变原始电流' :
-    active === 'spectrum' ? '直流至奈奎斯特频率' :
-    active === 'rms' ? '每周期扣除直流均值' : '每周期一个电位点'
-  const hint = canAlign ? (alignment.value === 'aligned' ? '。对齐仅用于完整记录，原始电流保持不变。' : '。换向有重复读数，可切换对齐方式。') : ''
-  text('ftHint', (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue + hint)
+  const frequency = order ? hz * +order[1] : hz
+  const cue = fitting
+    ? '每周期同时估计直线背景和 1–6 阶谐波'
+    : harmonic && !enough
+      ? '联合拟合至少需要 16 点/周期'
+      : legacy
+        ? active === 'oldDC'
+          ? '整段周期均值'
+          : '按原厂分组取平均绝对偏差'
+        : active === 'reopened'
+          ? '沿用原厂重开坐标，不改变原始电流'
+          : active === 'spectrum'
+            ? '直流至奈奎斯特频率'
+            : active === 'rms'
+              ? '每周期扣除直流均值'
+              : '每周期一个电位点'
+  const hint = canAlign
+    ? alignment.value === 'aligned'
+      ? '。对齐仅用于完整记录，原始电流保持不变。'
+      : '。换向有重复读数，可切换对齐方式。'
+    : ''
+  text(
+    'ftHint',
+    (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue + hint,
+  )
   menu.oninput = estimator.oninput = alignment.oninput = syncFourier
 }

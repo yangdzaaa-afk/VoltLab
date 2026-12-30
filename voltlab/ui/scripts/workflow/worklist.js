@@ -207,12 +207,18 @@ const batches = (() => {
       sign.value = b.currentSign ?? 'record'
       const referenceLabel = el('small', '')
       const showBasis = () => {
-        referenceLabel.textContent = b.basis === 'original' ? '保留原始电位' : timeLabel(plan?.ref || b.ref || defaults.ref)
+        referenceLabel.textContent =
+          b.basis === 'original'
+            ? '保留原始电位'
+            : b.basis === 'rhe'
+              ? '数据已是 RHE'
+              : timeLabel(plan?.ref || b.ref || defaults.ref)
       }
       scale.onchange = () => {
         b.basis = scale.value
         if (b.ref == null) delete b.ref
         showBasis()
+        reset()
       }
       sign.onchange = () => (b.currentSign = sign.value)
       const start = input(b.fromX, null, '起点'),
@@ -236,13 +242,14 @@ const batches = (() => {
         start.placeholder = rp ? '过零' : wave ? '下限' : '起点'
         end.placeholder = rp ? '30' : wave ? '上限' : '终点'
         const isE = files[b.id]?.[1] === 'E'
+        const potentialUnit = b.basis === 'original' ? 'V（原始参比）' : 'V vs RHE'
         seg.hidden = !isE
         units.textContent = rp
-          ? '中心 V vs RHE · 总宽 mV · 段号'
+          ? '中心 ' + potentialUnit + ' · 总宽 mV · 段号'
           : wave
-            ? '波位 V vs RHE · 段号'
+            ? '波位 ' + potentialUnit + ' · 段号'
             : isE
-              ? 'V vs RHE · 段号'
+              ? potentialUnit + ' · 段号'
               : '时间 / s'
       }
       analysis.onchange = reset
@@ -252,8 +259,8 @@ const batches = (() => {
         analysis.replaceChildren(...modes.map((m) => new Option(modeTitle(m), m)))
         analysis.value = modes.includes(b.mode) ? b.mode : 'raw'
         scale.hidden = !['V', 'E', 'ZE'].includes(f?.[1])
-        scale.querySelector('[value="original"]').hidden = f?.[1] !== 'V'
-        if (b.basis == null || (b.basis === 'original' && f?.[1] !== 'V'))
+        scale.querySelector('[value="original"]').hidden = !['V', 'E', 'ZE'].includes(f?.[1])
+        if (b.basis == null || (b.basis === 'original' && !['V', 'E', 'ZE'].includes(f?.[1])))
           b.basis = ['unscaled', 'we1'].includes(f?.[5]) ? 'original' : 'raw'
         scale.value = b.basis
         showBasis()
@@ -339,7 +346,9 @@ const batches = (() => {
             ? '保留已有记录'
             : s.shift !== ''
               ? 'RHE 偏移 ' + signed(+s.shift) + ' V'
-              : s.basis === 'original' ? '原始电位' : timeLabel(s.ref),
+              : s.basis === 'original'
+                ? '原始电位'
+                : timeLabel(s.ref),
         ),
       )
       if (s.warnings.length && s.state !== 'complete') row.append(el('p', s.warnings.join('　·　')))
@@ -586,8 +595,7 @@ const batches = (() => {
       )
       body.append(b)
     }
-    if (!list.length)
-      body.append(el('p', '连续试读、配对回放和批量分析的记录与汇总都会保存在这里。'))
+    if (!list.length) body.append(el('p', '连续试读、配对回放和批量分析的记录与汇总都会保存在这里。'))
     show(
       '序列历史',
       body,

@@ -52,7 +52,7 @@ class Prepared(tuple):
 
 def potential_shift(kind, options):
     basis = options.get("basis")
-    if basis == "original" and kind in ("V", "E"):
+    if basis == "original" and kind in ("V", "E", "ZE"):
         return ""
     if basis == "rhe":
         return "0"
