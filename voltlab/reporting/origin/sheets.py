@@ -11,6 +11,11 @@ SUPER = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"
 SUB = "₀₁₂₃₄₅₆₇₈₉₊₋"
 DIGITS = "0123456789+-"
 SHEETS = ("Plot", "Raw", "Results", "Record", "View", "Style", "Text", "Fit")
+# The OrgLab1040 text column saved only 799 UTF-8 bytes of a longer cell
+# in the Windows 15-curve candidate. Keep every Record value byte by
+# splitting at Unicode character boundaries, not at a character count.
+# Leave margin below the observed bound instead of relying on the edge.
+RECORD_CELL_BYTES = 768
 
 
 def rich_label(text):
@@ -118,13 +123,25 @@ def worksheet(tables):
     ]
 
 
+def _record_chunks(value):
+    start = 0
+    size = 0
+    for i, char in enumerate(value):
+        width = len(char.encode("utf-8"))
+        if size + width > RECORD_CELL_BYTES:
+            yield value[start:i]
+            start, size = i, 0
+        size += width
+    yield value[start:]
+
+
 def _record(spec):
     rows = []
 
     def add(group, name, value):
         value = value if isinstance(value, str) else as_text(value)
-        for start in range(0, max(1, len(value)), 1000):
-            rows.append((group, name if start == 0 else "↳", value[start : start + 1000]))
+        for i, chunk in enumerate(_record_chunks(value)):
+            rows.append((group, name if i == 0 else "↳", chunk))
 
     for key, value in spec["metadata"].items():
         if key == "notes":

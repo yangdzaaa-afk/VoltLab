@@ -1,7 +1,9 @@
 """Own one isolated CHI process for offline file-format acceptance on Windows."""
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -132,11 +134,12 @@ class VendorApp:
             raise ValueError("原厂离线核查只允许文件菜单")
         self.require_owned(self.main)
         self.gui.PostMessage(self.main, self.con.WM_COMMAND, number, 0)
+        self.last_file_command = number
 
     def dialogs(self):
         return [h for h in self.roots() if self.gui.GetClassName(h) == "#32770"]
 
-    def error(self):
+    def error(self, *, hide=True):
         for h in self.dialogs():
             message = " ".join(
                 self.gui.GetWindowText(c)
@@ -146,9 +149,98 @@ class VendorApp:
                 and self.gui.GetWindowText(c)
             )
             if message:
-                self.gui.ShowWindow(h, self.con.SW_HIDE)
+                if hide:
+                    self.gui.ShowWindow(h, self.con.SW_HIDE)
                 return message
         return ""
+
+    def diagnostic(self):
+        """Read-only bounded window/menu snapshot of this private process only.
+
+        A hidden or disabled dialog is evidence, not permission to reveal,
+        focus or interact with it. Menu state is an observed value, not proof
+        that MFC has processed the posted command.
+        """
+        state = {
+            "pid": self.process.pid,
+            "lastFileCommand": (
+                f"0x{self.last_file_command:04X}" if hasattr(self, "last_file_command") else None
+            ),
+            "windows": [],
+            "fileMenuStates": {},
+        }
+
+        def safe(get, default=None):
+            try:
+                return get()
+            except Exception as exc:
+                # Preserve the original timeout even when a window disappears.
+                state.setdefault("diagnosticErrors", [])
+                if len(state["diagnosticErrors"]) < 12:
+                    state["diagnosticErrors"].append(type(exc).__name__)
+                return default
+
+        def window(h, *, title=False):
+            if not safe(lambda: self.owns(h), False):
+                return None
+            info = {
+                "handle": h,
+                "class": safe(lambda: self.gui.GetClassName(h)),
+                "visible": safe(lambda: bool(self.gui.IsWindowVisible(h))),
+                "enabled": safe(lambda: bool(self.gui.IsWindowEnabled(h))),
+                "controlId": safe(lambda: self.gui.GetDlgCtrlID(h)),
+            }
+            if title:
+                # These are roots of the verified temporary process, not the
+                # user's existing instrument application. Redact temp paths.
+                value = safe(lambda: self.gui.GetWindowText(h), "")
+                info["title"] = re.sub(re.escape(str(self.folder)), "<private-temp>", value, flags=re.I)[
+                    :180
+                ]
+            return info
+
+        for h in safe(self.roots, [])[:20]:
+            if (root := window(h, title=True)) is None:
+                continue
+            children = safe(lambda: self.children(h), [])
+            root["childCount"] = len(children)
+            # Include child classes and IDs only, never editable text. This
+            # reveals whether a dialog contains file picker controls.
+            root["children"] = [item for c in children[:40] if (item := window(c)) is not None]
+            state["windows"].append(root)
+
+        # Directly inspect only the file-command IDs already in our whitelist.
+        # No menu initialization, simulated keystrokes or command retransmit.
+        if hasattr(self, "main") and safe(lambda: self.owns(self.main), False):
+            visited = set()
+
+            def menu_states(menu, depth=0):
+                if not menu or depth > 8 or menu in visited or len(visited) >= 128:
+                    return
+                visited.add(menu)
+                count = safe(lambda: self.gui.GetMenuItemCount(menu), 0)
+                for pos in range(min(count, 256)):
+                    command = safe(lambda: self.gui.GetMenuItemID(menu, pos))
+                    if command in FILE_COMMANDS:
+                        flags = safe(lambda: self.gui.GetMenuState(menu, pos, self.con.MF_BYPOSITION))
+                        state["fileMenuStates"][f"0x{command:04X}"] = {
+                            "rawFlags": flags,
+                            "enabled": (
+                                not bool(flags & (self.con.MF_DISABLED | self.con.MF_GRAYED))
+                                if flags not in (None, -1, 0xFFFFFFFF)
+                                else None
+                            ),
+                        }
+                    menu_states(safe(lambda: self.gui.GetSubMenu(menu, pos)), depth + 1)
+
+            menu_states(safe(lambda: self.gui.GetMenu(self.main)))
+        return state
+
+    def failure_state(self):
+        try:
+            return json.dumps(self.diagnostic(), ensure_ascii=False, separators=(",", ":"))
+        except Exception as exc:
+            return json.dumps({"diagnosticUnavailable": type(exc).__name__})
 
     def wait(self, check, label):
         stop = time.monotonic() + self.timeout
@@ -158,15 +250,17 @@ class VendorApp:
             if value := check():
                 return value
             time.sleep(0.025)
-        raise TimeoutError(f"等待{label}超时")
+        raise TimeoutError(f"等待{label}超时；私有原厂状态：{self.failure_state()}")
 
-    def _dialog(self):
+    def _dialog(self, action):
         def ready():
-            if message := self.error():
-                raise ValueError("原厂拒绝文件，" + message)
+            if message := self.error(hide=False):
+                raise RuntimeError(
+                    f"原厂{action}文件名尚未提交，出现提示：{message}；私有原厂状态：{self.failure_state()}"
+                )
             return next((h for h in self.dialogs() if self.gui.IsWindowVisible(h)), None)
 
-        return self.wait(ready, "原厂文件对话框")
+        return self.wait(ready, f"原厂{action}文件对话框（尚未输入文件名）")
 
     def _automation(self, hwnd):
         self.require_owned(hwnd)
@@ -239,7 +333,7 @@ class VendorApp:
             self.command(NEW)
             self.wait(lambda: len(self.children(self.main)) > before, "新建导入文档")
         self.command(IMPORT if text else OPEN)
-        dialog = self._dialog()
+        dialog = self._dialog("导入 TXT" if text else "打开 BIN")
         self._filename(dialog, path)
         self.wait(lambda: not self.gui.IsWindow(dialog), "文件读取")
         self.wait(lambda: self.gui.IsWindowEnabled(self.main) or self.error(), "文件解析")
@@ -255,7 +349,7 @@ class VendorApp:
         if path.parent != self.folder or path.exists() or path.suffix not in (".txt", ".bin"):
             raise ValueError("原厂只保存到本次临时目录的新 TXT 或 BIN")
         self.command(SAVE_AS)
-        dialog = self._dialog()
+        dialog = self._dialog("另存")
         label = "Data Files" if path.suffix == ".bin" else "Text Files"
 
         def select_type():

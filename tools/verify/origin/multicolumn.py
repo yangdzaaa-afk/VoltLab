@@ -1,6 +1,7 @@
 """Candidate-only native legend check; fixed event, temporary synthetic data."""
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -50,6 +51,31 @@ def fixture(count):
     return sheets.sheets(spec)
 
 
+def _source_text(columns):
+    rows = list(zip(*columns, strict=True))
+    (index,) = [i for i, (group, field, _) in enumerate(rows) if (group, field) == ("VoltLab", "sources")]
+    chunks = [rows[index][2]]
+    while index + 1 < len(rows) and rows[index + 1][:2] == ("VoltLab", "↳"):
+        index += 1
+        chunks.append(rows[index][2])
+    return "".join(chunks)
+
+
+def check_record_sources(op, book, count):
+    record = op.find_sheet("w", "[VoltLab]Record")
+    assert record.cols == 3
+    expected = _source_text([column[3] for column in book["Record"]])
+    actual = _source_text([record.to_list(i) for i in range(3)])
+    assert actual == expected, (
+        f"Record sources differ: expected {len(expected.encode('utf-8'))} bytes, "
+        f"read {len(actual.encode('utf-8'))}"
+    )
+    assert len(json.loads(actual)) == count
+    print(
+        f"Record sources: {count} complete entries, {len(actual.encode('utf-8'))} UTF-8 bytes", flush=True
+    )
+
+
 def check(op, path, book):
     assert list(path.parent.iterdir()) == [path]
     assert op.open(str(path))
@@ -60,6 +86,7 @@ def check(op, path, book):
     count, columns = int(view[2]), int(view[45])
     assert len(layer.plot_list()) == count
     assert op.find_sheet("w", "[VoltLab]Plot").cols == 2 * count
+    check_record_sources(op, book, count)
     legend = layer.label("Legend")
     raw = legend.text
     assert set(re.findall(r"\\l\((\d+)\)", raw)) == {str(i) for i in range(1, count + 1)}

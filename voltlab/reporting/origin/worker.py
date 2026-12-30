@@ -2,6 +2,7 @@
 
 import hashlib
 import sys
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -82,12 +83,39 @@ def _process(template, target, workbook):
         _check(app.FindWorksheet("[VoltLab]" + name), columns)
 
 
+def _release_failed_frames(error):
+    # An exception traceback keeps the unwound _process/_check frames alive,
+    # including DispatchEx's app and worksheet/column COM wrappers. Release
+    # those references before CoUninitialize, while retaining the traceback's
+    # filenames and line numbers and the original failure. In-process callers
+    # must also be able to remove an unsuccessfully checked temporary file.
+    pending = [error]
+    seen = set()
+    while pending:
+        failure = pending.pop()
+        if id(failure) in seen:
+            continue
+        seen.add(id(failure))
+        # Start at a known private worker frame. An unrelated exception which
+        # happened to be active in the caller must not have its locals cleared.
+        tb = failure.__traceback__
+        owned = (_process.__code__, _write.__code__, _check.__code__, _column.__code__)
+        while tb is not None and tb.tb_frame.f_code not in owned:
+            tb = tb.tb_next
+        if tb is not None:
+            traceback.clear_frames(tb)
+        pending.extend(e for e in (failure.__cause__, failure.__context__) if e is not None)
+
+
 def produce(template, target, workbook):
     import pythoncom
 
     pythoncom.CoInitialize()
     try:
         _process(template, target, workbook)
+    except BaseException as error:
+        _release_failed_frames(error)
+        raise
     finally:
         pythoncom.CoUninitialize()
 

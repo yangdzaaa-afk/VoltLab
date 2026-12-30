@@ -39,3 +39,17 @@ python -m tools.verify.origin.multicolumn --allow-host
 ```
 
 临时宿主验证从 8 条和 15 条真实 Matplotlib 曲线捕获实际多栏图例，从固定事件源码插入官方 `label -al`，另生成候选模板、Orglab回读、原生打开。脚本核对全部图例关联、其多栏宽高相对于单列确实改变；仍须人工检查行列布局、颜色与标签、位置是否与真实预览一致，不得仅以几何测试推出视觉通过。候选捕获入口显式隔离，常规 renderer 保持多栏拒绝。
+
+### e606175 首次 Windows 实测失败后的修订候选
+
+实测产物 `initial.opju` SHA256 `b20fc74bf7317e5f18bb72e9c6bcc3512efd1afbc3c397c874ab37e7bc4c8a0d`（50,430 bytes），Windows 首次打开断言未获得两个原生图窗。初始日志只有断言；同一原生会话随后补读：Graph count=1，View rendered=1/curves=1，View2 rendered=1/curves=2，唯一 Graph1 有 Tafel 坐标和标题、2 条曲线绑定 VoltLab_B、VoltLab_D@9。两个槽都执行了，但复用了同一 Graph1，且混合了不同工作表的曲线，确认根因是依赖活动图窗。云端直接检查该产物二进制，确认两个 View/Plot/Style/Text 工作表名称及完整两段固定 AfterOpenDoc 都在工程中，不是事件或第二组表未封装。先前的云端数据测试不能替代这次失败的原生验收。
+
+修订只作用于候选脚本；真实宿主验收也增加逐图窗直接读取绑定列名、所有 Y 值和点数，不以单个数值相同或标题相同冒充正确绑定：根据 OriginLab 官方 [plotxy](https://docs.originlab.com/x-function/ref/plotxy/) 明确指定新图窗名称与追加曲线的目标图层，不再依赖默认活动图窗。根据官方 [工程事件](https://docs.originlab.com/labtalk/guide/projectevents-script/) 和 [脚本分段](https://docs.originlab.com/labtalk/guide/flow-of-control/) 文档，将两段独立样式操作放入固定命名 section，由 AfterOpenDoc 调用，避免第一段提前 return 影响第二段。各图窗仍有独立 rendered 标记，禁止初次打开后的编辑或删除被自动覆盖。
+
+下一次只需原命令 `python -m tools.verify.origin.pair --allow-host`，无需重跑正式单图或接触用户仪器。新增即时打印每个原生图窗的名称、曲线数，两个 View 表的 `schema/rendered/curves`：
+- 初次应为 `VLSource:1, VLFit:2`，View 为 `[1,1,1]`、View2 为 `[1,1,2]`；
+- 另存改名后只能为 `VLSource:1, EditedFit:2`、两个 rendered 均 1；
+- 删除原图后只能为 `EditedFit:2`、两个 rendered 仍 1。
+- 若两个标志均为 0 且无图，先核查当前工程事件有没有执行（只在用户明确允许的私有宿主中），不要强制改变信任设置或手工运行事件冒充正常打开。如果只有第二标志为 0，需保留完整诊断追查第二段；如两个标志均 1 但只有一图，则查图窗建立/命名和图层绑定。
+
+根因通过原生补读确认，修订仍是官方命令支持的候选，尚无修订后原生通过证明。正式单图模板与 hash 保持原样，功能仍不开启。

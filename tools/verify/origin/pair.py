@@ -17,17 +17,42 @@ from voltlab.reporting.origin import pair, specification, worker
 from voltlab.workflow.pipeline import prepare
 
 
+def _graph_slot(block, graph, prefix):
+    # In LabTalk most page/layer properties act on the active window. Use an
+    # explicit new graph and explicit later destination, then activate the
+    # graph we just created before applying its existing verified style block.
+    first = f"plot:=$({prefix}P);"
+    later = f"plot:=$({prefix}P) ogl:=1!;"
+    assert block.count(first) == block.count(later) == 1
+    block = block.replace(first, f"plot:=$({prefix}P) ogl:=[<new name:={graph}>];").replace(
+        later, f"plot:=$({prefix}P) ogl:=[{graph}]1!;"
+    )
+    anchor = f"        layer.plot$({prefix}I).color"
+    assert block.count(anchor) == 1
+    return block.replace(anchor, f"        win -a {graph};\n" + anchor)
+
+
 def event_source():
-    """Generate a fixed second slot from audited script, never from user data."""
+    """Generate two independent fixed sections, never from user data."""
     event = template.SCRIPT.read_text(encoding="ascii")
     start = event.index("    range vlView")
     end = event.index("\n}\n", start)
     original = event[start:end]
-    # Only the four fixed worksheet references and internal variables change.
-    # plotxy's first invocation must create a new native graph on the host.
     other = re.sub(r"\[VoltLab\](View|Text|Style|Plot)!", r"[VoltLab]\g<1>2!", original)
     other = re.sub(r"\bvl([A-Z]\w*)", r"v2\1", other)
-    return event[:end] + "\n" + other + event[end:]
+    source = _graph_slot(original, "VLSource", "vl")
+    fit = _graph_slot(other, "VLFit", "v2")
+    # Separate sections prevent an early return from the first slot
+    # swallowing the second. Each retains its own rendered flag, so editing
+    # or deleting either graph after first open never regenerates it.
+    return (
+        "[AfterOpenDoc]\n{\n"
+        "    run.section(ProjectEvents, VLSourceGraph);\n"
+        "    run.section(ProjectEvents, VLFitGraph);\n"
+        "}\n\n"
+        "[VLSourceGraph]\n{\n" + source + "\n}\n\n"
+        "[VLFitGraph]\n{\n" + fit + event[end:]
+    )
 
 
 def fixture():
@@ -52,7 +77,23 @@ def check(op, path, workbook, *, changed=False, deleted=False):
     assert list(path.parent.iterdir()) == [path]
     assert op.open(str(path)) and Path(op.path("p")).resolve() == path.parent.resolve()
     graphs = list(op.pages("g"))
-    assert len(graphs) == (1 if deleted else 2), "Not two independent native graph windows"
+    states = {}
+    for name in ("View", "View2"):
+        try:
+            sheet = op.find_sheet("w", "[VoltLab]" + name)
+            states[name] = sheet.to_list(0)[:3]
+        except Exception as error:
+            states[name] = f"{type(error).__name__}: {error}"
+    graph_state = {}
+    for graph in graphs:
+        try:
+            graph_state[graph.name] = len(graph[0].plot_list())
+        except Exception as error:
+            graph_state[graph.name] = f"{type(error).__name__}: {error}"
+    print(f"Pair opened: graphs={graph_state}; View schema/rendered/curves={states}", flush=True)
+    assert len(graphs) == (1 if deleted else 2), (
+        f"Not two independent native graph windows: graphs={graph_state}; View states={states}"
+    )
     for slot, suff in enumerate(("", "2")):
         for key in ("Raw", "Results", "Plot", "Fit"):
             name = key + suff
@@ -72,20 +113,34 @@ def check(op, path, workbook, *, changed=False, deleted=False):
         matches = [graph for graph in graphs if graph[0].label("VoltLabTitle").text == chart_title]
         assert len(matches) == 1
         graph = matches[0]
+        assert graph.name == ("VLSource" if slot == 0 else "EditedFit" if changed else "VLFit")
         layer = graph[0]
         layer.activate()
         assert len(layer.plot_list()) == view[2]
         assert layer.axis("x").title == workbook["Text" + suff][0][3][1]
         assert layer.axis("y").title == workbook["Text" + suff][0][3][2]
         for i in range(int(view[2])):
-            # A graph native data range must follow the corresponding workbook,
-            # not an active unrelated graph or a screenshot.
+            # Directly identify the actual worksheet-bound datasets. This
+            # candidate template's fixed Plot and Plot2 sheets are the 1st
+            # and 9th sheet (Origin formal names use creation-order index).
+            expected_name = "VoltLab_" + chr(66 + 2 * i) + ("@9" if slot else "")
+            actual_name = layer.get_str(f"plot{i + 1}.name")
+            assert actual_name == expected_name, (graph.name, actual_name, expected_name)
+            # Independently read every plotted Y value and its range size.
+            # Two Tafel series can have the same first Y, so that alone
+            # would not establish correct binding.
             graph_range = f"[{graph.name}]1!{i + 1}"
-            assert op.lt_exec(f"range testY = {graph_range}; double pairY = testY[1];")
-            expected = (
-                42.0 if slot == 1 and changed and i == 0 else workbook["Plot" + suff][2 * i + 1][3][0]
-            )
-            np.testing.assert_allclose(op.lt_float("pairY"), expected)
+            variable = f"vpY{slot}_{i}"
+            count = f"vpCount{slot}_{i}"
+            expected = workbook["Plot" + suff][2 * i + 1][3].copy()
+            if slot == 1 and changed and i == 0:
+                expected[0] = 42.0
+            commands = [f"range {variable} = {graph_range}; int {count} = {variable}.getSize();"]
+            values = [f"vpVal{slot}_{i}_{j}" for j in range(len(expected))]
+            commands.extend(f"double {name} = {variable}[{j + 1}];" for j, name in enumerate(values))
+            assert op.lt_exec(" ".join(commands)), graph_range
+            assert op.lt_float(count) == len(expected), graph_range
+            np.testing.assert_allclose([op.lt_float(name) for name in values], expected)
         if slot == 1 and changed:
             assert graph.name == "EditedFit"
             assert layer.get_float("plot1.line.width") == 5

@@ -12,11 +12,19 @@ from voltlab.reporting.origin import pair, schema, transfer
 def test_fixed_candidate_event_uses_own_slots_and_leaves_verified_template_intact():
     source = SCRIPT.read_text(encoding="ascii")
     candidate = verification.event_source()
-    start = source.index("    range vlView")
-    end = source.index("\n}\n", start)
-    assert candidate.startswith(source[:end])
-    assert candidate.endswith(source[end:])
-    second = candidate[end : -len(source[end:])]
+    assert candidate.endswith(source[source.index("\n[BeforeCloseDoc]") :])
+    entry, other = candidate.split("[VLFitGraph]\n", 1)
+    calls, first = entry.split("[VLSourceGraph]\n", 1)
+    second = other.split("[BeforeCloseDoc]", 1)[0]
+    assert calls.count("run.section(ProjectEvents, VLSourceGraph);") == 1
+    assert calls.count("run.section(ProjectEvents, VLFitGraph);") == 1
+    for name, prefix, block in (("VLSource", "vl", first), ("VLFit", "v2", second)):
+        assert f"plot:=$({prefix}P) ogl:=[<new name:={name}>];" in block
+        assert f"plot:=$({prefix}P) ogl:=[{name}]1!;" in block
+        assert f"win -a {name};" in block
+        assert "ogl:=1!" not in block
+        assert f"{prefix}View[2] = 1;" in block
+    assert "[VoltLab]Plot2!" not in first
     for sheet in ("View", "Text", "Style", "Plot"):
         assert f"[VoltLab]{sheet}2!" in second
         assert f"[VoltLab]{sheet}!" not in second
@@ -25,6 +33,46 @@ def test_fixed_candidate_event_uses_own_slots_and_leaves_verified_template_intac
     assert "plotxy iy:=[VoltLab]Plot2!" in second
     assert "%(" not in second  # no dynamic string substitutions from input
     assert hashlib.sha256(transfer.TEMPLATE.read_bytes()).hexdigest() == transfer.TEMPLATE_HASH
+
+
+def test_failed_native_graph_count_reports_both_render_markers(tmp_path):
+    import pytest
+
+    class Sheet:
+        def __init__(self, values):
+            self.values = values
+
+        def to_list(self, _):
+            return self.values
+
+    class Layer:
+        def plot_list(self):
+            return [object()]
+
+    class Graph:
+        name = "VLSource"
+
+        def __getitem__(self, _):
+            return Layer()
+
+    class Host:
+        def open(self, _):
+            return True
+
+        def path(self, _):
+            return str(tmp_path)
+
+        def pages(self, kind):
+            assert kind == "g"
+            return [Graph()]
+
+        def find_sheet(self, _, name):
+            return Sheet([1, 1, 1] if name.endswith("View") else [1, 0, 2])
+
+    path = tmp_path / "example.opju"
+    path.touch()
+    with pytest.raises(AssertionError, match=r"graphs=\{'VLSource': 1\}.*View2.*\[1, 0, 2\]"):
+        verification.check(Host(), path, {})
 
 
 def test_pair_data_reversible_round_trip(tmp_path):
