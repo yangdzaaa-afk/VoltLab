@@ -189,7 +189,7 @@ class SweepHost(SpectralHost):
             voltage,
             narrow_i,
             narrow_v,
-            external=not internal and fr.fft_clock.custom_band(plan.low, plan.high, plan.density),
+            external=not internal and fr.fft_clock.supports_sweep(plan.low, plan.high, plan.density),
         )
         self.simulate = frames is None
         self.frames_in = [] if self.simulate else list(frames)

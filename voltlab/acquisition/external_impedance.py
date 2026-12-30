@@ -5,7 +5,7 @@ from dataclasses import replace
 from voltlab.data.impedance_program import legacy_biases
 
 from . import dummy
-from .checks import fft_clock, frequency, imp_range, impt_clock, spectral
+from .checks import fft_clock, frequency, impt_clock, spectral
 from .chi660 import isolated
 
 
@@ -31,17 +31,14 @@ def require_plan(plan):
     _dc(plan.mv)
     if isinstance(plan, spectral.Check):
         check_fixed_load(plan)
-    if (type(plan) is frequency.Sweep and plan.automatic is False
-            and type(plan.amplitude_mv) is int and plan.amplitude_mv in (2, 5)
-            and fft_clock.custom_band(plan.low, plan.high, plan.density) and 3 <= plan.count <= 101):
-        return plan
-    if (type(plan) is frequency.Sweep and
-            type(plan.automatic) is bool and type(plan.amplitude_mv) is int and
-            (not plan.automatic and plan.amplitude_mv == 5 or plan.amplitude_mv in (2, 5)
-             and (plan.low, plan.high, plan.density) in imp_range.BANDS) and
-            (plan.low, plan.high, plan.density) in frequency.BANDS and
-            (plan.low >= 100 or (plan.low, plan.high, plan.density) in frequency.EXTERNAL_LOW_BANDS)):
-        return plan
+    if (type(plan) is frequency.Sweep and type(plan.automatic) is bool
+            and type(plan.amplitude_mv) is int and plan.amplitude_mv in (2, 5)):
+        band = (plan.low, plan.high, plan.density)
+        if fft_clock.supports_sweep(*band, automatic=plan.automatic) and 3 <= plan.count <= 101:
+            return plan
+        if (not plan.automatic and plan.amplitude_mv == 5 and band in frequency.BANDS
+                and (plan.low >= 100 or band in frequency.EXTERNAL_LOW_BANDS)):
+            return plan
     if (type(plan) is spectral.Check and plan.method == "IMPE" and fft_clock.supported(plan.frequency)
             and type(plan.step_mv) in (float, int) and 1 <= plan.step_mv <= 10
             and type(plan.up) is bool and type(plan.count) is int and 2 <= plan.count <= 21):
@@ -124,7 +121,7 @@ def resolve(config, interval=None, points=None):
             raise ValueError("IMPT 不能把设定时长转换为固定点数")
         return require_plan(spectral.Timed("IMPT", config["frequency"], windows, 0, True,
                                           config["spacing_ms"], config["duration_ms"]))
-    if type(config) is dict and config.get("method") == "IMP" and fft_clock.custom_band(
+    if type(config) is dict and config.get("method") == "IMP" and fft_clock.supports_sweep(
             config.get("low"), config.get("high"), config.get("density")):
         plan = frequency.resolve(config, external=True)
         if (interval is not None and (type(interval) not in (int, float) or interval != plan.interval)

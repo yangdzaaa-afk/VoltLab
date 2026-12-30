@@ -4,6 +4,30 @@
 const instrumentLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 const instrumentNotice = value => typeof runtimeNotice === 'function' ? runtimeNotice(value) : value
 
+// Exact WE1 results only. This table labels prior evidence and never enables acquisition.
+function we1SweepEvidence(sweep) {
+  const { high, low, density, amplitude_mv = 5, dc_mv = 0, automatic = false } = sweep
+  const key = [high, low, density, amplitude_mv, dc_mv, automatic ? 'auto' : 'fixed'].join('/')
+  switch (key) {
+    case '1000/100/5/2/0/auto':
+    case '1000/100/5/5/0/fixed':
+    case '1000/1/5/5/0/fixed':
+      return instrumentLabel('此设置已在 WE1 模拟池验证正常结束和提前停止。', 'This setting completed and stopped early on the WE1 dummy cell.')
+    case '5000/100/5/5/0/fixed':
+      return instrumentLabel('此频段此前中断两次，调整绘图时序后一次收齐 9 点。', 'Two previous interruptions. One 9-point run completed with revised preview timing.')
+  }
+  const points = {
+    '1000/100/5/5/6/fixed': 6,
+    '7350/1680/7/2/0/fixed': 5,
+    '23120/11010/11/2/0/fixed': 4,
+    '850/250/7/2/0/fixed': 4,
+    '620/125/9/2/0/auto': 7
+  }[key]
+  return points
+    ? instrumentLabel(`此设置在 WE1 模拟池收齐 ${points} 点。`, `All ${points} points were acquired on the WE1 dummy cell.`)
+    : instrumentLabel('此设置暂无实机通过记录。', 'No verified hardware result for this setting yet.')
+}
+
 const we1Bench = {
   'i-t': ['恒电位 ±5 mV，每 20 ms 采样，共 100 点。', "Constant potential ±5 mV, sampled every 20 ms, 100 points."],
   CPCR: ['从 0 扫到 ±10 µA，速率 5 µA/s，每 20 ms 采样。', "Sweep from 0 to ±10 µA at 5 µA/s; sample every 20 ms."],
@@ -933,18 +957,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', `${dcTitle}  ${dc}`))
     if (label === 'IMP') {
       if (sweep.automatic) box.append(el('p', instrumentLabel('自动量程先试读和预读一窗。预读不计入结果，后续各点按上一窗阻抗选档。', 'Auto range uses pilot reads and a scout spectrum, excluded from plotted points. Each subsequent range uses the preceding impedance.')))
-      const band = sweep?.density === 5 && !sweep.dc_mv && !sweep.automatic && !sweep.amplitude_mv ? sweep.high + '/' + sweep.low : ''
-      const verifiedAuto = sweep.automatic && sweep.amplitude_mv === 2 && sweep.density === 5 && !sweep.dc_mv
-      const evidence = verifiedAuto || band === '1000/100'
-        ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
-        : sweep.dc_mv === 6 && !sweep.automatic && !sweep.amplitude_mv && sweep.density === 5 && sweep.high === 1000 && sweep.low === 100
-          ? instrumentLabel('此设置在 WE1 模拟池收齐 6 点。', 'All 6 points were acquired on the WE1 dummy cell.')
-        : band === '1000/1'
-          ? instrumentLabel('此频段在 WE1 模拟池收齐 16 点。', 'All 16 points were acquired on the WE1 dummy cell.')
-          : band === '5000/100'
-            ? instrumentLabel('此频段此前中断两次，调整绘图时序后一次收齐 9 点。', 'Two previous interruptions. One 9-point run completed with revised preview timing.')
-            : instrumentLabel('该参数组合尚未通过实机验收。', 'This configuration is pending hardware verification.')
-      box.append(el('p', evidence))
+      box.append(el('p', we1SweepEvidence(sweep)))
     } else {
       const amp = sweep?.amplitude_mv ?? 5
       box.append(el('p', instrumentLabel('交流幅值 ', 'AC amplitude ') + amp + ' mV · ' + sweep.frequency + ' Hz'))

@@ -501,8 +501,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
     if plan.method == "IMP" and (automatic or plan.amplitude_mv != 5) and (
         not external or plan.amplitude_mv not in (2, 5)
-        or (plan.low, plan.high, plan.density) not in imp_range.BANDS
-        and (automatic or not fft_clock.custom_band(plan.low, plan.high, plan.density))
+        or not fft_clock.supports_sweep(plan.low, plan.high, plan.density, automatic=automatic)
     ):
         raise ValueError("扫频自动量程及低幅激励尚未核对该路径")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)

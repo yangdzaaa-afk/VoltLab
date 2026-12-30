@@ -42,8 +42,9 @@ def mid_band(low, high, density):
     )
 
 
-def custom_band(low, high, density):
-    return mid_band(low, high, density) or split_band(low, high, density)
+def supports_sweep(low, high, density, *, automatic=False):
+    """Single-band sweeps. Pilot and spectrum feedback are interleaved only."""
+    return mid_band(low, high, density) or (not automatic and split_band(low, high, density))
 
 
 def nominal_grid(scale, high, density):

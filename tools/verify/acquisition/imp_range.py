@@ -67,7 +67,10 @@ class MidHost(SweepHost):
         self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
         if check is None:
             check = round((32768 - plan.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
-        self.replay(plan, check=check, internal=False, **spec.coefficients()[0])
+        # Same interleaved loop as fixed mode. Supply the original user floor,
+        # then use the native epilogue at the host cutoff instead of running on.
+        self.frames_in = range(plan.count)
+        self.replay(plan, check=check, internal=False, partial=plan.low > 100, **spec.coefficients()[0])
         assert self.cursor == len(self.rx)
         assert self.get(OBJ + 0x1340) == len(self.original) == plan.count == len(self.blocks) - 1
         assert self.inputs is None or next(self.inputs, None) is None
@@ -119,15 +122,20 @@ def verify_record(exe, path):
 
 def verify(exe):
     coeff = dict(zero=0.0, gain=1.0)
-    for amp, density, microamps in (
-        (2, 5, [20]),
-        (2, 10, [20, 4, 1, 0.4, 1, 4, 20]),
-        (5, 5, [10]),
-        (5, 10, [3, 1, 0.5, 0.2, 0.05, 0.02, 0.05, 0.2, 0.5, 1, 3, 4]),
+    for low, high, amp, density, microamps in (
+        (100, 1000, 2, 5, [20]),
+        (100, 1000, 2, 10, [20, 4, 1, 0.4, 1, 4, 20]),
+        (100, 1000, 5, 5, [10]),
+        (100, 1000, 5, 10, [3, 1, 0.5, 0.2, 0.05, 0.02, 0.05, 0.2, 0.5, 1, 3, 4]),
+        (125, 620, 2, 9, [20, 4, 1, 0.4, 1, 4, 20]),
+        (100, 401, 5, 11, [3, 1, 0.5, 0.2, 0.05, 0.02, 0.05, 0.2, 0.5, 1]),
+        (200, 700, 2, 7, [20]),
     ):
-        plan = frequency.Sweep(100, 1000, density, mv=6, amplitude_mv=amp, automatic=True)
+        plan = frequency.Sweep(low, high, density, mv=6, amplitude_mv=amp, automatic=True)
         spec = plan.channel(*[coeff] * 4, external=True)
         print(
+            low,
+            high,
             amp,
             density,
             MidHost(exe).compare(plan, spec, single(1.005), signal=[x * 1e-6 for x in microamps]),

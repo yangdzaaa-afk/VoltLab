@@ -19,8 +19,8 @@ from voltlab.workflow import external_impedance_record, sessions
 api = bench.api
 
 
-def auto_peer(api, monkeypatch, fault):
-    offer = we1_editor.review(api, "mid-auto")
+def auto_peer(api, monkeypatch, fault, case):
+    offer = we1_editor.review(api, case)
     p = external_impedance.resolve(offer["program"]["externalImpedance"])
     spec = p.from_adc(CAL, external=True)
     assert p.automatic and p.amplitude_mv == 2
@@ -51,8 +51,9 @@ def auto_peer(api, monkeypatch, fault):
 
 
 @pytest.mark.parametrize("fault", [None, "stop", "limit", "short"])
-def test_feedback_sweep(api, monkeypatch, fault):
-    offer, wire, frames = auto_peer(api, monkeypatch, fault)
+@pytest.mark.parametrize("case", ["mid-auto", "custom-auto"])
+def test_feedback_sweep(api, monkeypatch, fault, case):
+    offer, wire, frames = auto_peer(api, monkeypatch, fault, case)
     hit, release = Event(), Event()
     if fault == "stop":
         sample = bench.InstrumentStream._sample
@@ -85,7 +86,7 @@ def test_feedback_sweep(api, monkeypatch, fault):
         items, settings, state = sessions.load(run.path, single_input=True)
         assert state == ("stopped" if fault else "complete"), run.error
         name, data = items[0]
-        assert len(data[1]) == (2 if fault else 6)
+        assert len(data[1]) == (2 if fault else len(frames))
         assert name.frames == tuple(frames[: len(data[1])])
         assert len(name.metadata["自动量程预读"]["pilots"]) == 2
         assert name.metadata["自动量程预读"]["scout"] == frames[0].hex()

@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
-from voltlab.acquisition.checks import fft_clock, imp_range
+from voltlab.acquisition.checks import fft_clock
 
 from .methods import METHODS
 from .operating_plan import compile_operating_plan
@@ -54,25 +54,23 @@ def numeric_mv(value):
 
 def impedance(method, raw, *, external=False):
     amplitude = number(raw["amp"])
-    interleaved = external and method == "eis" and (
-        number(raw["low"]), number(raw["high"]), number(raw["ppd"])
-    ) in imp_range.BANDS
     automatic = raw.get("auto", "off") == "on"
     fixed = method in ("impe", "impt")
-    if automatic and not (interleaved or fixed and external):
-        raise ValueError("自动选档仅核对了外接定频 FFT 和 IMP 1000 至 100 Hz，5 或 10 点/十倍频")
+    custom = external and method == "eis" and number(raw["low"]) >= 100 and fft_clock.supports_sweep(
+        integer(raw["low"], "低频"), integer(raw["high"], "高频"), integer(raw["ppd"], "每十倍频点数"),
+        automatic=automatic,
+    )
+    if automatic and not (custom or fixed and external):
+        raise ValueError("自动选档支持外接定频 FFT 和 100 至 1000 Hz 内的单频段交织扫频")
     if fixed:
         hz = integer(raw["freq"], "频率")
         if external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
-    custom = external and method == "eis" and number(raw["low"]) >= 100 and fft_clock.custom_band(
-        integer(raw["low"], "低频"), integer(raw["high"], "高频"), integer(raw["ppd"], "每十倍频点数")
-    )
-    variable_ac = (amplitude == 2 and (interleaved or custom)) or (external and fixed and 1 <= amplitude <= 1500)
+    variable_ac = (amplitude == 2 and custom) or (external and fixed and 1 <= amplitude <= 1500)
     if raw["bias"] != "off" or (amplitude != 5 and not variable_ac):
         if external and method in ("impe", "impt"):
             raise ValueError("外接定频阻抗要求关闭直流电流偏置，交流幅值限 1 至 1500 mV")
-        if interleaved or custom:
+        if custom:
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=numeric_mv(amplitude)) if amplitude != 5 else {}

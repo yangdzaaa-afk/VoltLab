@@ -12,7 +12,6 @@ from .common import SENSITIVITY
 
 FIRST = 3
 MAX_CODE = 7
-BANDS = {(100, 1000, 5), (100, 1000, 10)}
 PILOT_BYTES = 8
 
 

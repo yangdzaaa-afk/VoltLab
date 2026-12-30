@@ -349,7 +349,7 @@ def resolve(settings, *, external=False):
         raise ValueError("请核对内置电阻扫频参数")
     p = Sweep(settings["low"], settings["high"], settings["density"])
     if (p.low, p.high, p.density) not in BANDS and not (
-        external and fft_clock.custom_band(p.low, p.high, p.density)
+        external and fft_clock.supports_sweep(p.low, p.high, p.density)
     ):
         raise ValueError("请核对已验证的阻抗频段和密度")
     if not 3 <= p.count <= (101 if external else 60):
@@ -435,7 +435,7 @@ class Input(spectral.WindowInput):
             raise ValueError("扫频点数不符")
         imp_range.sensitivity(self.code)
         if self.code != 4 and (
-            not self.external or (self.low, self.high, self.density) not in imp_range.BANDS
+            not self.external or not fft_clock.mid_band(self.low, self.high, self.density)
         ):
             raise ValueError("未核对逐窗灵敏度的阻抗路径")
         self.check_calibration()

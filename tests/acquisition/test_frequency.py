@@ -261,7 +261,8 @@ def test_custom_mid_honors_synthesized_floor_and_original_tail():
         assert list(fr.Sweep(100, 1000, density).positions()) == [k * 5000 / 1024 for k in bins]
     dense = list(fr.Sweep(100, 230, 100).positions())
     assert len(dense) == 37 > len(set(dense))
-    for patch in (dict(low=700), dict(automatic=True), dict(low=250.0), dict(density=101)):
+    assert external_impedance.resolve(dict(cfg, automatic=True)).tones == plan.tones
+    for patch in (dict(low=700), dict(automatic=1), dict(low=250.0), dict(density=101)):
         with pytest.raises(ValueError):
             external_impedance.resolve(dict(cfg, **patch))
 
