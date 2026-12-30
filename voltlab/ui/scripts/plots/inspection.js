@@ -536,7 +536,7 @@ function setupStudio() {
   bind('archive', historyList)
   bind('play', play)
   bind('finish', finishReplay)
-  bind('vlt', async () => status(await api('exportRecord', payload())))
+  bind('vlt', exportVisibleRecord)
   bind('demo', async () => {
     await stop()
     const [all, ids] = await api('examples')

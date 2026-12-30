@@ -18,12 +18,13 @@ from tools.verify.desktop.projects import wait_for
 from voltlab.acquisition import ocpt_run
 from voltlab.acquisition.decoders.adc import Channel, single
 from voltlab.data import TraceName
+from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import capture, files, planning
 from voltlab.desktop.windows import Windows
 from voltlab.workflow import sessions
 
 
-def exercise(host, active, source, initial_bytes, release):
+def exercise(host, active, source, initial_bytes, stage_file, release):
     evaluate, until, click = controls(active._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view==='wave'", "实验设计")
@@ -45,7 +46,18 @@ def exercise(host, active, source, initial_bytes, release):
     until(loaded + " && playing && signalInput.device && livePointCount===4", "模拟 USB 首批点")
     first = evaluate("JSON.stringify([signalInput.record,checked(),livePointCount])")
     original = active._session
+    committed = original.path.read_bytes()
     assert not evaluate("$('archive').inert")
+    until("$('vlt').textContent==='阶段 VLT' && !$('vlt').disabled", "阶段 VLT 入口")
+    click("#vlt")
+    until("$('status').textContent.includes('阶段 VLT 已保存')", "采集中导出阶段快照")
+    stage, _, state = sessions.load(stage_file)
+    assert state == "incomplete" and len(stage[0][1][1]) == 4
+    assert stage[0][0].metadata["阶段快照"] is True
+    assert stage[0][0].metadata["快照来源记录"] == original.path.name
+    assert original.path.read_bytes() == committed
+    assert active._session is original and original.thread.is_alive()
+    assert evaluate("JSON.stringify([signalInput.record,checked(),livePointCount])") == first
     click("#archive")
     wait_for(lambda: len(host.listing(active)) == 2, "独立历史窗口")
     other = next(api for api in host._windows.values() if api is not active)
@@ -74,8 +86,14 @@ def exercise(host, active, source, initial_bytes, release):
     until(loaded + " && !playing && !signalInput.active && files.at(-1)[2]===80", "USB 继续并完整结束")
     items, _, status = sessions.load(original.path)
     assert status == "complete" and len(items[0][1][1]) == 80
+    snapshot, _, snapshot_status = sessions.load(stage_file)
+    assert snapshot_status == "incomplete"
+    np.testing.assert_array_equal(snapshot[0][1][1], items[0][1][1][:4])
+    np.testing.assert_array_equal(snapshot[0][1][2], items[0][1][2][:4])
+    for key, value in snapshot[0][0].source.items():
+        np.testing.assert_array_equal(value, items[0][0].source[key][:4])
     assert source.read_bytes() == initial_bytes
-    print("WebView2 历史窗口隔离通过：52 点旧记录，模拟 USB 4→80 点，无真实设备或 SSH。")
+    print("WebView2 验收通过：4 点独立阶段 VLT、52 点旧记录分析、模拟 USB 4→80 点，无真实设备或 SSH。")
 
 
 def main():
@@ -105,6 +123,7 @@ def main():
     with (
         tempfile.TemporaryDirectory(prefix="voltlab-history-ui-") as temp,
         patch.object(sessions, "home", return_value=Path(temp)),
+        patch.object(dialogs, "select_destination", return_value=Path(temp) / "phase.vlt"),
         patch.object(capture.station, "configured", side_effect=RuntimeError("不应查询 SSH")),
         patch.object(capture, "candidates", return_value=["COM8"]),
         patch.object(capture.device_gate, "blocked", return_value=False),
@@ -129,7 +148,7 @@ def main():
 
         def run():
             try:
-                exercise(host, active, source, initial_bytes, release)
+                exercise(host, active, source, initial_bytes, Path(temp) / "phase.vlt", release)
                 outcome.append(True)
             except Exception:
                 traceback.print_exc()

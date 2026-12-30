@@ -25,7 +25,7 @@ const recordBrowser = (() => {
           ? ''
           : stampText(item.file)
   const warning = (item) =>
-    item.source !== 'instrument'
+    item.source !== 'instrument' || item.finish === '阶段快照（采集未结束）'
       ? ''
       : item.closed === false
         ? '端口关闭未确认'
