@@ -1,5 +1,8 @@
 'use strict'
 
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const conversionLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 // Conversion stays separate from the traces, reference settings and playback in the current analysis.
 async function convertBin() {
   const files = await api('convertPick')
@@ -16,32 +19,32 @@ async function convertBin() {
   const info = el('span', '')
   const meter = el('progress', '')
   const format = select([
-    ['tab', 'TXT · 制表符'],
-    ['csv', 'CSV · 逗号'],
-    ['space', 'TXT · 空格'],
-    ['lines', 'TXT · 每个值一行'],
+    ['tab', conversionLabel('TXT · 制表符', "TXT · Tab-separated")],
+    ['csv', conversionLabel('CSV · 逗号', "CSV · Comma-separated")],
+    ['space', conversionLabel('TXT · 空格', "TXT · Space-separated")],
+    ['lines', conversionLabel('TXT · 每个值一行', "TXT · One value per line")],
   ])
   const digits = select([
-    ['0', '完整精度'],
-    ...Array.from({ length: 10 }, (_, i) => [String(i + 1), i + 1 + ' 位有效数字']),
+    ['0', conversionLabel('完整精度', "Full precision")],
+    ...Array.from({ length: 10 }, (_, i) => [String(i + 1), i + 1 + conversionLabel(' 位有效数字', " significant digits")]),
   ])
   const interval = el('input', '')
   interval.type = 'number'
   interval.min = interval.value = '1'
   interval.max = '1000000'
   const sign = select([
-    ['record', '按记录，缺失时还原为正'],
-    ['cathodic', '还原为正'],
-    ['anodic', '氧化为正'],
+    ['record', conversionLabel('按记录，缺失时还原为正', "As recorded; cathodic positive if absent")],
+    ['cathodic', conversionLabel('还原为正', "Cathodic positive")],
+    ['anodic', conversionLabel('氧化为正', "Anodic positive")],
   ])
   sign.value = $('options').elements.currentSign.value || 'record'
   const boxes = {}
   const contents = el('div', '')
   for (const [id, label] of Object.entries({
-    memo: '文件信息',
-    parameters: '实验参数',
-    results: '重新分析',
-    data: '数值表',
+    memo: conversionLabel('文件信息', "File information"),
+    parameters: conversionLabel('实验参数', "Experiment parameters"),
+    results: conversionLabel('重新分析', "Reanalyse"),
+    data: conversionLabel('数值表', "Data table"),
   })) {
     const field = el('label', label)
     const input = el('input', '')
@@ -58,19 +61,19 @@ async function convertBin() {
     label.append(input)
     return label
   }
-  const direction = field('原始正电流', sign, 'sign')
+  const direction = field(conversionLabel('原始正电流', "Original positive current"), sign, 'sign')
   const hint = el('small', '')
-  const run = btn('选择输出目录并转换…', start)
-  const pick = btn('重新选取…', convertBin)
-  const stop = btn('停止', () => {
+  const run = btn(conversionLabel('选择输出目录并转换…', "Choose output folder and convert…"), start)
+  const pick = btn(conversionLabel('重新选取…', "Select files again…"), convertBin)
+  const stop = btn(conversionLabel('停止', "Stop"), () => {
     cancelling = true
     stop.disabled = true
-    info.textContent = '完成当前文件后停止'
+    info.textContent = conversionLabel('完成当前文件后停止', "Stop after the current file finishes")
   })
   run.className = 'primary'
   stop.hidden = meter.hidden = true
   meter.max = files.length
-  sample.setAttribute('aria-label', '转换预览')
+  sample.setAttribute('aria-label', conversionLabel('转换预览', "Conversion preview"))
   info.setAttribute('role', 'status')
   let revision = 0
   let running = false
@@ -91,16 +94,16 @@ async function convertBin() {
     direction.hidden = !opts.results
     format.disabled = interval.disabled = digits.disabled = !opts.data
     hint.textContent = opts.results
-      ? '全量原始数据重新计算。电流曲线按方法寻峰，其他通道列出极值。'
-      : '按文件原始电位和电流输出，保留已解析的通道。不套用 RHE 或 iR 校正。'
+      ? conversionLabel('全量原始数据重新计算。电流曲线按方法寻峰，其他通道列出极值。', "Recalculate from all original data points. Find peaks in current traces according to the method; report extrema for other channels.")
+      : conversionLabel('按文件原始电位和电流输出，保留已解析的通道。不套用 RHE 或 iR 校正。', "Export original recorded potentials and currents in parsed channels. Do not apply RHE conversion or iR correction.")
     const empty = !Object.values(boxes).some((b) => b.checked)
     run.disabled = empty || !interval.checkValidity() || opts.interval < 1
     info.textContent = empty
-      ? '请至少选择一项'
+      ? conversionLabel('请至少选择一项', "Select at least one item")
       : run.disabled
-        ? '请填写 1 至 1000000 的整数'
-        : '共 ' + files.length + ' 个文件 · 新建子目录保存'
-    sample.textContent = run.disabled ? '' : '正在生成预览…'
+        ? conversionLabel('请填写 1 至 1000000 的整数', "Enter an integer from 1 to 1000000")
+        : conversionLabel('共 ', "Total: ") + files.length + conversionLabel(' 个文件 · 新建子目录保存', " files · Saved in a new subfolder")
+    sample.textContent = run.disabled ? '' : conversionLabel('正在生成预览…', "Generating preview…")
     summary.textContent = detail.textContent = ''
     if (run.disabled) return
     setTimeout(async () => {
@@ -113,38 +116,38 @@ async function convertBin() {
           method +
           ' · ' +
           channels +
-          ' 条曲线 · ' +
+          conversionLabel(' 条曲线 · ', " traces · ") +
           rows +
-          ' 行原始数据' +
-          (opts.data ? ' → ' + output + ' 行' : '')
+          conversionLabel(' 行原始数据', " original data rows") +
+          (opts.data ? ' → ' + output + conversionLabel(' 行', " rows") : '')
         sample.textContent = text
         detail.textContent =
           warning ||
           (opts.data && (opts.interval > 1 || opts.digits)
-            ? '取点或舍入会损失细节，定量计算建议使用原始 BIN。'
-            : '仅预览开头几行。每份 BIN 生成一个文件，另附转换清单。')
+            ? conversionLabel('取点或舍入会损失细节，定量计算建议使用原始 BIN。', "Subsampling or rounding loses detail. Use the original BIN for quantitative analysis.")
+            : conversionLabel('仅预览开头几行。每份 BIN 生成一个文件，另附转换清单。', "Only the first rows are previewed. Each BIN creates one file, plus a conversion manifest."))
       } catch (err) {
         if (token === revision && !running) {
           sample.textContent = err.message
-          detail.textContent = '此文件无法预览。转换时会记录失败原因并继续处理其余文件。'
+          detail.textContent = conversionLabel('此文件无法预览。转换时会记录失败原因并继续处理其余文件。', "This file cannot be previewed. Conversion records the failure and proceeds to the remaining files.")
         }
       }
     }, 160)
   }
   side.append(
-    el('strong', '输出内容'),
+    el('strong', conversionLabel('输出内容', "Output contents")),
     contents,
-    field('格式', format, 'format'),
-    field('精度', digits, 'digits'),
-    field('每 N 点取 1 点', interval, 'interval'),
+    field(conversionLabel('格式', "Format"), format, 'format'),
+    field(conversionLabel('精度', "Precision"), digits, 'digits'),
+    field(conversionLabel('每 N 点取 1 点', "Keep every Nth point"), interval, 'interval'),
     direction,
     hint,
   )
-  preview.append(field('预览', source, 'source'), summary, sample, detail)
+  preview.append(field(conversionLabel('预览', "Preview"), source, 'source'), summary, sample, detail)
   foot.append(pick, info, meter, stop, run)
   main.append(side, preview, foot)
   main.oninput = refresh
-  dialog('批量转换 BIN', [main])
+  dialog(conversionLabel('批量转换 BIN', "Batch BIN conversion"), [main])
   refresh()
 
   async function start() {
@@ -169,7 +172,7 @@ async function convertBin() {
     meter.value = 0
     sample.textContent = ''
     detail.textContent = folder
-    summary.textContent = '正在转换'
+    summary.textContent = conversionLabel('正在转换', "Converting")
     const messages = []
     let final
     try {
@@ -187,16 +190,64 @@ async function convertBin() {
       final = await api('convertFinish')
       if ($('box').open && main.isConnected) {
         summary.textContent =
-          '成功 ' + final.ok + ' 份 · 失败 ' + final.failed + ' 份 · 跳过 ' + final.skipped + ' 份'
-        info.textContent = '详情见「转换清单.csv」'
+          conversionLabel('成功 ', "Succeeded: ") + final.ok + conversionLabel(' 份 · 失败 ', " · Failed: ") + final.failed + conversionLabel(' 份 · 跳过 ', " · Skipped: ") + final.skipped + conversionLabel(' 份', " files")
+        info.textContent = conversionLabel('详情见「转换清单.csv」', "See the conversion manifest (转换清单.csv) for details")
         sample.textContent = messages.join('\n')
         sample.scrollTop = 0
         meter.hidden = stop.hidden = true
         foot.append(
-          btn('转换另一批…', convertBin),
-          btn('完成', () => $('box').close()),
+          btn(conversionLabel('转换另一批…', "Convert another batch…"), convertBin),
+          btn(conversionLabel('完成', "Done"), () => $('box').close()),
         )
       }
     }
   }
+}
+
+// CHI exchange is a separate, narrow path: no plotted/smoothed data, no
+// direct BIN writing, no replacement of the original file or instrument run.
+function chiExchangeAvailable() {
+  const ids = checked()
+  return !playing && ids.length === 1 && files[ids[0]]?.[4] === 'CV'
+}
+async function exportChiCvDialog() {
+  if (!chiExchangeAvailable())
+    throw Error(conversionLabel(
+      '请先结束采集或回放，再单独选中一条完整的原始 CV。',
+      'Finish acquisition or playback, then select exactly one complete original CV trace.'))
+  const ids = checked()
+  const preview = await api('chiExportPreview', { ids })
+  if (!preview) return
+  const choose = btn(conversionLabel(
+    '确认原始记录，选择原厂模板并导出…',
+    'Confirm original record, choose CHI template and export…'), async () => {
+    if (!chiExchangeAvailable() || checked().join() !== ids.join())
+      throw Error(conversionLabel('所选数据已改变，请重新打开本对话框。', 'Selection changed; reopen this dialog.'))
+    choose.disabled = true
+    try {
+      const result = await api('chiExport', { ids, token: preview.token })
+      if (result == null || result === '已取消') {
+        status(conversionLabel('已取消 CHI CV TXT 交换', 'CHI CV TXT exchange cancelled'))
+        return
+      }
+      $('box').close()
+      status(result)
+    } finally {
+      choose.disabled = false
+    }
+  })
+  choose.className = 'primary'
+  dialog(conversionLabel('CHI CV TXT 交换 · 待原厂验收', 'CHI CV TXT exchange · CHI validation pending'), [
+    el('strong', preview.name),
+    el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
+    el('p', conversionLabel(
+      '仅导出所选完整原始 CV，不应用参比换算、面积归一化或分析处理。需提供扫描条件及逐点电位完全匹配的辰华原厂 CV TXT 模板。不会覆盖原始文件，也不直接写入 BIN。',
+      'Export only the selected complete original CV, without reference conversion, area normalization or analysis processing. A CHI CV TXT template with matching scan conditions and point-by-point potentials is required. Original files are not overwritten, and BIN is not written directly.')),
+    el('p', conversionLabel(
+      '这是限定范围的试验性文件交换；原厂程序实际读取仍需验收，不代表其他测试方法或原生 BIN 已支持。',
+      'This is limited experimental file exchange. Actual CHI software read-back still requires validation; other methods and native BIN export are not claimed.')),
+    el('p', preview.warning),
+    choose,
+    btn(conversionLabel('返回工作台设置', 'Back to workbench settings'), tools),
+  ])
 }

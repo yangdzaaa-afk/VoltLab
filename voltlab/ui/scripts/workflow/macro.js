@@ -1,4 +1,5 @@
 'use strict'
+const macroLabel = (zh, en) => typeof planLabel === 'function' ? planLabel(zh, en) : zh
 let macroOrigin = null
 async function importMacro(template = null) {
   if (pendingScale) return
@@ -13,14 +14,14 @@ async function importMacro(template = null) {
   const n = result.runs.length
   intro.append(
     el('strong', result.file),
-    el('span', n + ' 次运行'),
-    el('span', result.bin + ' 次保存 BIN'),
-    el('span', result.txt + ' 次另存文本'),
+    el('span', macroLabel(n + ' 次运行', n + ' runs')),
+    el('span', macroLabel(result.bin + ' 次保存 BIN', result.bin + ' BIN saves')),
+    el('span', macroLabel(result.txt + ' 次另存文本', result.txt + ' text saves')),
   )
-  if (result.delay) intro.append(el('span', '等待 ' + time(result.delay)))
+  if (result.delay) intro.append(el('span', macroLabel('等待 ', 'Wait ') + time(result.delay)))
   const notice = el(
     'p',
-    '按原始参比电位读取；完整的实验参比条件用于 RHE 对照，缺失时不换算。仅导入方案，所有命令均不执行。',
+    macroLabel('按原始参比电位读取；完整的实验参比条件用于 RHE 对照，缺失时不换算。仅导入方案，所有命令均不执行。', 'Read against the raw reference. Complete reference conditions are required for RHE comparison; otherwise no conversion is made. Only import plans; no commands are executed.'),
   )
   const list = el('div', ''),
     sheet = el('table', ''),
@@ -30,7 +31,7 @@ async function importMacro(template = null) {
   const head = el('thead', ''),
     hdr = el('tr', ''),
     body = el('tbody', '')
-  for (const t of ['选择', '行号', '方法', '记录名', '主要条件', '状态']) hdr.append(el('th', t))
+  for (const t of [macroLabel('选择', 'Select'), macroLabel('行号', 'Line'), macroLabel('方法', 'Method'), macroLabel('记录名', 'Record name'), macroLabel('主要条件', 'Key conditions'), macroLabel('状态', 'Status')]) hdr.append(el('th', t))
   head.append(hdr)
   sheet.append(head, body)
   list.append(sheet)
@@ -40,7 +41,7 @@ async function importMacro(template = null) {
   const count = el('small', '')
   const foot = el('div', '')
   foot.className = 'macroActions'
-  const accept = btn('追加到实验序列', async () => {
+  const accept = btn(macroLabel('追加到实验序列', 'Append to experiment sequence'), async () => {
     const rows = result.runs.flatMap((e, i) => {
       if (!checks[i].checked || !e.row) return []
       const copy = structuredClone(e.row)
@@ -54,19 +55,19 @@ async function importMacro(template = null) {
       }
       return [copy]
     })
-    if (!rows.length) throw Error('请选择可预览的行')
+    if (!rows.length) throw Error(macroLabel('请选择可预览的行', 'Select rows available for preview.'))
     const pos = queue.length
     await replace([...queue, ...rows])
     $('box').close()
     switchView('wave')
     $('queue').rows[pos + 1]?.querySelector('button')?.click()
-    status('已追加 ' + rows.length + ' 项，原宏和原保存路径保持不变')
+    status(macroLabel('已追加 ' + rows.length + ' 项，原宏和原保存路径保持不变', 'Appended ' + rows.length + ' items; original macro and save paths unchanged.'))
   })
   accept.className = 'primary'
   accept.id = 'macroAppend'
   function update() {
     const size = checks.filter((c) => c.checked).length
-    count.textContent = '已选 ' + size + ' / ' + n + ' 项'
+    count.textContent = macroLabel('已选 ' + size + ' / ' + n + ' 项', 'Selected ' + size + ' / ' + n + ' items')
     accept.disabled = !size
   }
   function render(e, index) {
@@ -78,26 +79,26 @@ async function importMacro(template = null) {
     const origin = r.macro
     const notes = [...e.notes]
     if (origin.before.length)
-      notes.push('前置步骤 ' + origin.before.map((x) => x.type + ' ' + time(x.seconds)).join('、'))
+      notes.push(macroLabel('前置步骤 ', 'Preceding steps: ') + origin.before.map((x) => x.type + ' ' + time(x.seconds)).join('、'))
     if (origin.limit)
       notes.push(
-        '终止设置 ' +
+        macroLabel('终止设置 ', 'Stop conditions: ') +
           {
-            overflow: '电流溢出',
+            overflow: macroLabel('电流溢出', 'Current overflow'),
             charge: '|Q| ≥ ' + origin.limit.value + ' C',
             above: '|I| ≥ ' + origin.limit.value + ' A',
             below: '|I| ≤ ' + origin.limit.value + ' A',
-            steady: '信号变化量 ' + origin.limit.value,
+            steady: macroLabel('信号变化量 ', 'Signal change ') + origin.limit.value,
           }[origin.limit.mode],
       )
     if (notes.length) info.append(el('p', notes.join('。')))
     if (e.missing.length) {
-      const sub = el('strong', '未写入宏的参数 · 同方法共用')
+      const sub = el('strong', macroLabel('未写入宏的参数 · 同方法共用', 'Parameters omitted from macro · shared within method'))
       info.append(sub)
       for (const key of e.missing) {
         const id = e.tech + '_' + key
         if (!overrides.has(id)) {
-          const input = choices[key] ? select(choices[key]) : el('input', '')
+          const input = choices[key] ? select(typeof planChoices === 'function' ? planChoices(choices[key]) : choices[key]) : el('input', '')
           input.value = r.fields[key]
           input.id = 'review_' + id
           overrides.set(id, input)
@@ -107,7 +108,7 @@ async function importMacro(template = null) {
     }
     const details = el('details', '')
     details.open = !e.missing.length
-    details.append(el('summary', '宏中指定的参数'))
+    details.append(el('summary', macroLabel('宏中指定的参数', 'Parameters specified in macro')))
     for (const [key, value] of Object.entries(origin.inputs)) details.append(el('p', key + '　' + value))
     if (e.saves.length)
       details.append(el('p', e.saves.map((s) => s.kind.toUpperCase() + '　' + s.name).join('\n')))
@@ -119,32 +120,32 @@ async function importMacro(template = null) {
     check.type = 'checkbox'
     check.disabled = !e.row
     check.checked = !!e.row
-    check.title = '选择第 ' + e.line + ' 行'
+    check.title = macroLabel('选择第 ' + e.line + ' 行', 'Select line ' + e.line)
     check.onchange = update
     tr.insertCell().append(check)
     for (const value of [
       e.line,
-      e.tech ? code(e.tech) : '未知',
+      e.tech ? code(e.tech) : macroLabel('未知', 'Unknown'),
       e.name,
       e.summary?.note || '—',
-      e.error ? '缺参数' : e.missing.length ? '核对 ' + e.missing.length + ' 项' : '可预览',
+      e.error ? macroLabel('缺参数', 'Missing parameters') : e.missing.length ? macroLabel('核对 ' + e.missing.length + ' 项', 'Review ' + e.missing.length + ' items') : macroLabel('可预览', 'Available for preview'),
     ])
       tr.insertCell().textContent = value
     if (!e.row) tr.className = 'blocked'
     tr.onclick = () => render(e, i)
     checks.push(check)
   })
-  const selectAll = btn('全选', () => {
+  const selectAll = btn(macroLabel('全选', 'Select all'), () => {
     checks.forEach((c) => (c.checked = !c.disabled))
     update()
   })
-  const erase = btn('清除选择', () => {
+  const erase = btn(macroLabel('清除选择', 'Clear selection'), () => {
     checks.forEach((c) => (c.checked = false))
     update()
   })
   foot.append(selectAll, erase, count)
   if (result.runs.some((e) => !e.tech)) {
-    const use = btn('用当前 ' + code(tech) + ' 模板补全缺失方法', () => importMacro(row()))
+    const use = btn(macroLabel('用当前 ' + code(tech) + ' 模板补全缺失方法', 'Use current ' + code(tech) + ' template for missing methods'), () => importMacro(row()))
     use.id = 'macroTemplate'
     foot.append(use)
   }
@@ -153,11 +154,11 @@ async function importMacro(template = null) {
   foot.append(spacer, accept)
   const warnings = el('details', '')
   if (result.issues.length) {
-    warnings.append(el('summary', '有 ' + result.issues.length + ' 项指令需另行核对'))
-    for (const item of result.issues) warnings.append(el('p', '第 ' + item.line + ' 行 · ' + item.text))
+    warnings.append(el('summary', macroLabel('有 ' + result.issues.length + ' 项指令需另行核对', result.issues.length + ' instructions require further review')))
+    for (const item of result.issues) warnings.append(el('p', macroLabel('第 ' + item.line + ' 行 · ', 'Line ' + item.line + ' · ') + item.text))
   } else warnings.hidden = true
   main.append(intro, notice, warnings, columns, foot)
-  dialog('从辰华宏导入实验', [main])
+  dialog(macroLabel('从辰华宏导入实验', 'Import experiments from CHI macro'), [main])
   render(result.runs[0], 0)
   update()
 }

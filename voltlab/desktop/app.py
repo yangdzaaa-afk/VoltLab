@@ -14,6 +14,7 @@ from voltlab.desktop.controllers import (
     impedance,
     live_snapshot,
     monitor,
+    origin_export,
     planning,
     plotting,
     projects,
@@ -203,6 +204,16 @@ class Api:
         return [self._list(), list(range(n, len(self._items)))]
 
     def call(self, cmd, p):
+        if cmd == "opju":
+            try:
+                with lock:
+                    selection = origin_export.freeze(self, p)
+                with dialogs.owner(self._window):
+                    return dict(ok=True, value=origin_export.export(selection, render_lock=lock))
+            except FileExistsError:
+                return dict(ok=False, error="已有同名文件，请另取名称，原件已保留")
+            except Exception as e:
+                return dict(ok=False, error=str(e) or type(e).__name__)
         # A chart render in any project may hold the global lock. Wake the
         # matching USB worker immediately. Publishing still happens under lock.
         requested = p.get("record") if cmd == "end" and isinstance(p, dict) else None

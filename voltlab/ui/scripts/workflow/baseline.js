@@ -1,5 +1,8 @@
 'use strict'
 
+const baselineText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 // Preview only. The recipe remains untouched until the normal Apply action.
 function baselineBench(panel, journal, menu, args, apply, getStep, current = () => true) {
   const root = el('section', '')
@@ -19,18 +22,18 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     part = select([])
   trace.id = 'baselineTrace'
   part.id = 'baselinePart'
-  trace.setAttribute('aria-label', '预览曲线')
-  part.setAttribute('aria-label', '预览扫描段')
+  trace.setAttribute('aria-label', baselineText('预览曲线', 'Preview curve'))
+  part.setAttribute('aria-label', baselineText('预览扫描段', 'Preview sweep segment'))
   toolbar.append(trace, part)
   const stage = el('div', ''),
     img = el('img', ''),
     pad = el('canvas', '')
   stage.className = 'baselineStage'
-  img.alt = '所选扫描段的基线预览'
+  img.alt = baselineText('所选扫描段的基线预览', 'Baseline preview for the selected segment')
   pad.id = 'baselinePad'
-  pad.setAttribute('aria-label', '横向拖动选择峰区，画线模式按鼠标方向取两个端点')
+  pad.setAttribute('aria-label', baselineText('横向拖动选择峰区，画线模式按鼠标方向取两个端点', 'Drag horizontally to select a peak region; line mode uses two endpoints in the drag direction'))
   stage.append(img, pad)
-  const reset = btn('清空选区', () => {
+  const reset = btn(baselineText('清空选区', 'Clear selection'), () => {
     for (const name of ['ignore', 'left', 'right', 'startY', 'endY']) {
       const node = field(name)
       if (node) node.value = ''
@@ -49,9 +52,9 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
   const field = (name) => args.querySelector('[name="' + name + '"]')
   const format = (v) => String(+v.toPrecision(7))
   for (const [key, label] of [
-    ['compare', '原线与基线'],
-    ['difference', '扣除后'],
-    ['baseline', '仅基线'],
+    ['compare', baselineText('原线与基线', 'Raw curve and baseline')],
+    ['difference', baselineText('扣除后', 'After subtraction')],
+    ['baseline', baselineText('仅基线', 'Baseline only')],
   ]) {
     const b = btn(label, () => {
       view = key
@@ -78,7 +81,7 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     trace.replaceChildren()
     part.replaceChildren()
     img.removeAttribute('src')
-    reset.textContent = menu.value === 'baseline' ? '清空选区' : '清除画线'
+    reset.textContent = menu.value === 'baseline' ? baselineText('清空选区', 'Clear selection') : baselineText('清除画线', 'Clear line')
     clearTimeout(timer)
     ticket++
     apply.disabled = on
@@ -95,7 +98,7 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     const isFit = menu.value === 'baseline',
       isDraw = menu.value === 'drawLine'
     const all = field('segment')?.value === '0'
-    const indices = Array.from({ length: s.segments }, (_, i) => [i + 1, '第 ' + (i + 1) + ' 段'])
+    const indices = Array.from({ length: s.segments }, (_, i) => [i + 1, baselineText(`第 ${i + 1} 段`, `Segment ${i + 1}`)])
     setOptions(
       trace,
       s.names.map((name, i) => [i, name]),
@@ -104,7 +107,7 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     setOptions(part, indices, s.part)
     part.hidden = s.segments === 1 || !all
     if (field('segment')) {
-      setOptions(field('segment'), [[0, '全部段 · 逐段'], ...indices], all ? 0 : s.part)
+      setOptions(field('segment'), [[0, baselineText('全部段 · 逐段', 'All segments · individually')], ...indices], all ? 0 : s.part)
       field('segment').parentElement.hidden = s.segments === 1
     }
     img.src = 'data:image/svg+xml;base64,' + s.svg
@@ -115,27 +118,27 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     }
     caption.replaceChildren()
     if (s.view === 'compare') {
-      caption.append(el('span', '输入曲线'), el('span', '扣除量'))
-      if (isFit) caption.append(el('span', '排除峰区'))
+      caption.append(el('span', baselineText('输入曲线', 'Input curve')), el('span', baselineText('扣除量', 'Subtraction')))
+      if (isFit) caption.append(el('span', baselineText('排除峰区', 'Excluded peak regions')))
     }
     if (s.ready) {
       const count = isFit
-        ? '参与拟合 ' + s.used + ' / ' + s.count + ' 点'
-        : '作用 ' + s.used + ' / ' + s.count + ' 点'
+        ? baselineText(`参与拟合 ${s.used} / ${s.count} 点`, `Fit uses ${s.used} / ${s.count} points`)
+        : baselineText(`作用 ${s.used} / ${s.count} 点`, `Applies to ${s.used} / ${s.count} points`)
       caption.append(el('b', count))
-    } else caption.append(el('b', s.count + ' 个点'))
+    } else caption.append(el('b', baselineText(`${s.count} 个点`, `${s.count} points`)))
     hint.classList.remove('error')
     hint.textContent =
       view !== 'compare'
-        ? '切回“原线与基线”可重新拖选。'
+        ? baselineText('切回“原线与基线”可重新拖选。', 'Switch back to Raw curve and baseline to select another region.')
         : isFit
-          ? '沿横轴拖动排除峰区，可连续拖选多处。圆点标出保留采样点。'
+          ? baselineText('沿横轴拖动排除峰区，可连续拖选多处。圆点标出保留采样点。', 'Drag along X to exclude peak regions. Repeat for multiple regions. Dots mark retained samples.')
           : isDraw
-            ? '从起点拖至终点，也可手填两端坐标。纵坐标按原始单位写入。'
-            : '横向拖动指定两个位置，纵坐标自动取自曲线。'
+            ? baselineText('从起点拖至终点，也可手填两端坐标。纵坐标按原始单位写入。', 'Drag from start to end, or enter both endpoints. Y coordinates are entered in original units.')
+            : baselineText('横向拖动指定两个位置，纵坐标自动取自曲线。', 'Drag horizontally to select two positions; Y coordinates come from the curve.')
     if (s.error) return fail(s.error)
     if (field('output').value === 'baseline' && !all && s.segments > 1) {
-      return fail('单段仅导出基线时，请先提取该段。保留全部段可在左侧改选“全部段”。')
+      return fail(baselineText('单段仅导出基线时，请先提取该段。保留全部段可在左侧改选“全部段”。', 'Extract the segment first to export only its baseline. Select All segments on the left to retain every segment.'))
     }
     apply.disabled = !s.ready
   }
@@ -146,7 +149,7 @@ function baselineBench(panel, journal, menu, args, apply, getStep, current = () 
     clearTimeout(timer)
     apply.disabled = true
     hint.classList.remove('error')
-    hint.textContent = '正在更新预览…'
+    hint.textContent = baselineText('正在更新预览…', 'Updating preview…')
     drag = null
     timer = setTimeout(async () => {
       if (!root.isConnected || !$('box').open || rev !== ticket || !current()) return

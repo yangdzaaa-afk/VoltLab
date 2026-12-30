@@ -21,7 +21,10 @@ def call(api, command, p=None):
     return result["value"]
 
 
-def test_default_native_project_is_a_choice_not_a_claim(root):
+def test_default_native_project_is_a_choice_not_a_claim(root, monkeypatch):
+    from voltlab.reporting.origin import runtime
+
+    monkeypatch.setattr(runtime, "unavailable", lambda: "独立组件尚未可用")
     profile = call(Api(), "readExportPreferences")
     assert profile["formats"] == ["opju"]
     assert profile["available"] == ["png", "svg", "pdf", "xlsx"]

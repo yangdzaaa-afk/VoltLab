@@ -1,9 +1,12 @@
 'use strict'
+
+const panelsText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 const panelView = (() => {
   let previous = null
   const cloneList = (xs) => xs.map((e) => ({ ...e }))
   function open() {
-    if (!files.length) throw Error('请先导入数据')
+    if (!files.length) throw Error(panelsText('请先导入数据', 'Import data first'))
     const stamp = JSON.stringify(files)
     const prior = previous?.stamp === stamp ? previous : null
     const entry = (id) => ({ id, title: '', mode: 'raw', basis: 'default', offset: '' })
@@ -18,35 +21,35 @@ const panelView = (() => {
     const top = el('div', '')
     top.id = 'panelTools'
     const layout = select([
-      ['2x2', '2 列 × 2 行'],
-      ['2x1', '2 列 × 1 行'],
-      ['1x2', '1 列 × 2 行'],
-      ['3x1', '3 列 × 1 行'],
-      ['3x2', '3 列 × 2 行'],
-      ['2x3', '2 列 × 3 行'],
+      ['2x2', panelsText('2 列 × 2 行', '2 cols × 2 rows')],
+      ['2x1', panelsText('2 列 × 1 行', '2 cols × 1 row')],
+      ['1x2', panelsText('1 列 × 2 行', '1 col × 2 rows')],
+      ['3x1', panelsText('3 列 × 1 行', '3 cols × 1 row')],
+      ['3x2', panelsText('3 列 × 2 行', '3 cols × 2 rows')],
+      ['2x3', panelsText('2 列 × 3 行', '2 cols × 3 rows')],
     ])
     layout.id = 'panelLayout'
     if (entries.length === 3) layout.value = '3x1'
     const shared = select([
-      ['none', '分别缩放'],
-      ['both', '共用 X 和 Y'],
-      ['x', '共用 X 轴'],
-      ['y', '共用 Y 轴'],
+      ['none', panelsText('分别缩放', 'Independent scales')],
+      ['both', panelsText('共用 X 和 Y', 'Shared X and Y')],
+      ['x', panelsText('共用 X 轴', 'Shared X')],
+      ['y', panelsText('共用 Y 轴', 'Shared Y')],
     ])
-    shared.title = '仅合并同一标度和单位的轴'
+    shared.title = panelsText('仅合并同一标度和单位的轴', 'Share axes only with the same scale and units')
     shared.id = 'panelShared'
     const colors = select([
-      ['color', '按图着色'],
-      ['black', '统一单色'],
+      ['color', panelsText('按图着色', 'Color by panel')],
+      ['black', panelsText('统一单色', 'Monochrome')],
     ])
     const numbers = select([
-      ['on', '自动编号'],
-      ['off', '取消编号'],
+      ['on', panelsText('自动编号', 'Automatic numbering')],
+      ['off', panelsText('取消编号', 'No numbering')],
     ])
     const basis = select([
-      ['raw', '参比电位 → RHE'],
-      ['rhe', '原数据已是 RHE'],
-      ['original', '保留参比电位'],
+      ['raw', panelsText('参比电位 → RHE', 'Reference potential → RHE')],
+      ['rhe', panelsText('原数据已是 RHE', 'Data already vs RHE')],
+      ['original', panelsText('保留参比电位', 'Keep reference potential')],
     ])
     basis.value = $('options').elements.basis.value
     const filters = el('div', ''),
@@ -57,7 +60,7 @@ const panelView = (() => {
     plots.id = 'panelPlots'
     const query = el('input', '')
     query.type = 'search'
-    query.placeholder = '查找文件、方法或通道'
+    query.placeholder = panelsText('查找文件、方法或通道', 'Find files, methods or channels')
     const target = select([])
     target.id = 'panelSource'
     const list = el('div', '')
@@ -65,7 +68,7 @@ const panelView = (() => {
     const count = el('span', ''),
       extra = el('p', '')
     const image = el('img', '')
-    image.alt = '并排分图'
+    image.alt = panelsText('并排分图', 'Side-by-side panels')
     image.id = 'panelImage'
     const empty = el('p', '')
     const stage = el('div', '')
@@ -77,27 +80,27 @@ const panelView = (() => {
       pages = 1,
       id = 0,
       timeout
-    const back = btn('上一页', () => {
+    const back = btn(panelsText('上一页', 'Previous page'), () => {
       if (page) {
         page--
         refresh()
       }
     })
-    const forward = btn('下一页', () => {
+    const forward = btn(panelsText('下一页', 'Next page'), () => {
       if (page + 1 < pages) {
         page++
         refresh()
       }
     })
     const save = async (format) => {
-      text('feedback', '正在生成文件…')
+      text('feedback', panelsText('正在生成文件…', 'Generating file…'))
       text('feedback', await api('panels', { ...config(), format }))
     }
     const outputs = [
-      btn('复制此页', () => appearanceUI.copy(image)),
+      btn(panelsText('复制此页', 'Copy this page'), () => appearanceUI.copy(image)),
       btn('SVG', () => save('svg')),
       btn('PNG', () => save('png')),
-      btn('全部导出 PDF', () => save('pdf')),
+      btn(panelsText('全部导出 PDF', 'Export all as PDF'), () => save('pdf')),
     ]
     outputs.at(-1).className = 'primary'
     bar.append(back, indicator, forward, el('span', ''), ...outputs)
@@ -123,7 +126,7 @@ const panelView = (() => {
       clearTimeout(timeout)
       const n = entries.length,
         per = perPage()
-      count.textContent = '分图 · ' + n + ' / 120'
+      count.textContent = panelsText('分图 · ', 'Panels · ') + n + ' / 120'
       pages = Math.max(1, Math.ceil(n / per))
       page = Math.max(0, Math.min(page, pages - 1))
       back.disabled = !page
@@ -134,7 +137,7 @@ const panelView = (() => {
       for (const button of outputs) button.disabled = true
       image.hidden = true
       text('feedback', '')
-      empty.textContent = n ? '正在排图…' : '选择左侧通道，加入分图'
+      empty.textContent = n ? panelsText('正在排图…', 'Rendering panels…') : panelsText('选择左侧通道，加入分图', 'Select channels on the left to add panels')
       empty.hidden = false
       if (!n) return
       timeout = setTimeout(async () => {
@@ -188,11 +191,11 @@ const panelView = (() => {
           entries.splice(i, 1)
           draw()
         })
-        remove.title = '移出分图'
+        remove.title = panelsText('移出分图', 'Remove panel')
         head.append(tag, up, down, remove)
         const title = el('input', '')
         title.maxLength = 52
-        title.placeholder = '图题 · 默认按文件名'
+        title.placeholder = panelsText('图题 · 默认按文件名', 'Title · uses filename by default')
         title.value = t.title
         title.oninput = () => {
           t.title = title.value
@@ -202,9 +205,9 @@ const panelView = (() => {
         if (kind === 'Z') {
           const mode = select([
             ['raw', 'Nyquist'],
-            ['bode', 'Bode · 幅值'],
-            ['negative', 'Bode · 负相位'],
-            ['phase', 'Bode · 相位'],
+            ['bode', panelsText('Bode · 幅值', 'Bode · magnitude')],
+            ['negative', panelsText('Bode · 负相位', 'Bode · negative phase')],
+            ['phase', panelsText('Bode · 相位', 'Bode · phase')],
           ])
           mode.value = t.mode
           mode.onchange = () => {
@@ -215,13 +218,13 @@ const panelView = (() => {
         }
         if (['E', 'ZE', 'V'].includes(kind)) {
           const chosen = select([
-            ['default', '同上方标度'],
-            ['original', '保留参比电位'],
-            ['rhe', '原数据已是 RHE'],
-            ['offset', '指定到 RHE 的总偏移 / V'],
+            ['default', panelsText('同上方标度', 'Use the scale above')],
+            ['original', panelsText('保留参比电位', 'Keep reference potential')],
+            ['rhe', panelsText('原数据已是 RHE', 'Data already vs RHE')],
+            ['offset', panelsText('指定到 RHE 的总偏移 / V', 'Total offset to RHE / V')],
           ])
           const custom = el('input', '')
-          custom.placeholder = '加到原始电位的 V 数'
+          custom.placeholder = panelsText('加到原始电位的 V 数', 'Voltage added to raw potential / V')
           custom.value = t.offset
           chosen.value = t.basis
           custom.hidden = t.basis !== 'offset'
@@ -251,24 +254,24 @@ const panelView = (() => {
     }
     query.oninput = populate
     populate()
-    const push = btn('加入分图', () => {
-      if (target.value === '') throw Error('未找到该通道')
-      if (entries.length >= 120) throw Error('单次最多比较 120 幅分图')
+    const push = btn(panelsText('加入分图', 'Add panel'), () => {
+      if (target.value === '') throw Error(panelsText('未找到该通道', 'Channel not found'))
+      if (entries.length >= 120) throw Error(panelsText('单次最多比较 120 幅分图', 'Compare at most 120 panels at once'))
       entries.push(entry(+target.value))
       page = Math.floor((entries.length - 1) / perPage())
       draw()
       list.scrollTop = list.scrollHeight
     })
-    const reset = btn('清空选择', () => {
+    const reset = btn(panelsText('清空选择', 'Clear selection'), () => {
       entries = []
       draw()
     })
     const tools = el('div', '')
-    const use = btn('加入筛选结果', () => {
+    const use = btn(panelsText('加入筛选结果', 'Add filtered results'), () => {
       const ids = Array.from(target.options, (o) => Number(o.value)).filter(
         (i) => !entries.some((e) => e.id === i),
       )
-      if (ids.length + entries.length > 120) throw Error('超过 120 幅，请再缩小筛选范围')
+      if (ids.length + entries.length > 120) throw Error(panelsText('超过 120 幅，请再缩小筛选范围', 'More than 120 panels; narrow the filter'))
       entries.push(...ids.map(entry))
       draw()
     })
@@ -276,7 +279,7 @@ const panelView = (() => {
     const addRow = el('div', '')
     addRow.append(push, use)
     add.append(query, target, addRow)
-    const more = btn('上次排图', () => {
+    const more = btn(panelsText('上次排图', 'Previous layout'), () => {
       entries = cloneList(prior.entries)
       layout.value = prior.grid
       shared.value = prior.share
@@ -289,14 +292,14 @@ const panelView = (() => {
     more.disabled = !prior
     top.append(layout, shared, colors, numbers, basis, more)
     extra.textContent =
-      '各图取原始通道，电极面积和参比条件沿用当前工作区。共用范围只合并同标度、同单位的坐标。'
+      panelsText('各图取原始通道，电极面积和参比条件沿用当前工作区。共用范围只合并同标度、同单位的坐标。', 'Panels use raw channels and the current workspace area and reference conditions. Shared ranges require equal scales and units.')
     filters.append(add, tools, list, extra)
     desk.append(top, filters, plots)
     top.onchange = () => {
       page = 0
       refresh()
     }
-    dialog('并排比较', [desk])
+    dialog(panelsText('并排比较', 'Compare panels'), [desk])
     $('box').addEventListener(
       'close',
       () => {

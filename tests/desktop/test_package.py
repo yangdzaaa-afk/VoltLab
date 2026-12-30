@@ -25,7 +25,10 @@ def test_interface_tree():
 def test_build_includes_each_asset_at_the_same_relative_location(tmp_path):
     args = command(tmp_path, portable=True)
     assets = [args[i + 1] for i, arg in enumerate(args) if arg == "--add-data"]
-    assert set(assets) == {f"{p}{os.pathsep}{p.parent.relative_to(ROOT)}" for p in validate_resources()}
+    native_template = ROOT / "voltlab" / "reporting" / "origin" / "empty.opju"
+    assert set(assets) == {
+        f"{p}{os.pathsep}{p.parent.relative_to(ROOT)}" for p in [*validate_resources(), native_template]
+    }
     assert "electrodesk.json" not in " ".join(assets)
 
 

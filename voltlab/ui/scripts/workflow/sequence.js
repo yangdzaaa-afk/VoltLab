@@ -1,4 +1,5 @@
 'use strict'
+const sequenceLabel = (zh, en) => typeof planLabel === 'function' ? planLabel(zh, en) : zh
 
 function openDesign(r, index = -1) {
   if (pendingScale) return
@@ -12,7 +13,7 @@ function openDesign(r, index = -1) {
   associate(null)
   setBasis(r.basis)
   $('name').value = r.name
-  text('enqueue', edit < 0 ? '加入实验序列' : '保存修改')
+  text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
   switchView('wave')
 }
 
@@ -21,18 +22,18 @@ function table(rows, info) {
   projectMenu.check()
   edit = -1
   macroOrigin = null
-  text('enqueue', '加入实验序列')
-  $('queue').innerHTML = '<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>'
+  text('enqueue', sequenceLabel('加入实验序列', 'Add to sequence'))
+  $('queue').innerHTML = sequenceLabel('<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>', '<tr><th>Name</th><th>Method</th><th>Conditions</th><th>Duration</th><th>Actions</th></tr>')
   if (!rows.length) {
     const td = $('queue').insertRow().insertCell()
     td.colSpan = 5
-    td.textContent = '尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。'
+    td.textContent = sequenceLabel('尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。', 'No experiments scheduled yet. Set parameters on the left, then add an experiment or multiple scan rates.')
   }
   rows.forEach((r, i) => {
     const tr = $('queue').insertRow()
     const waiting = r.waitBefore?.trim()
     const brief = waiting && waiting.length > 20 ? waiting.slice(0, 20) + '…' : waiting
-    const condition = info[i].note + (brief ? ' · 人工等待：' + brief : '')
+    const condition = info[i].note + (brief ? sequenceLabel(' · 人工等待：', ' · Manual wait: ') + brief : '')
     for (const t of [
       r.name,
       code(r.tech),
@@ -40,15 +41,16 @@ function table(rows, info) {
       (info[i].stopCondition?.timeLimitS != null ? '≤ ' : '') + time(info[i].duration),
     ])
       tr.insertCell().textContent = t
-    if (waiting) tr.cells[2].title = info[i].note + ' · 人工等待：' + waiting
+    if (tr.cells[2].dataset) tr.cells[2].dataset.planNote = info[i].note
+    if (waiting) tr.cells[2].title = info[i].note + sequenceLabel(' · 人工等待：', ' · Manual wait: ') + waiting
     const ops = tr.insertCell()
-    const waitButton = btn(waiting ? '编辑等待' : '人工等待', () => editWaiting(rows, i))
-    waitButton.title = '在 ' + r.name + ' 试读前设置人工等待'
+    const waitButton = btn(waiting ? sequenceLabel('编辑等待', 'Edit wait') : sequenceLabel('人工等待', 'Manual wait'), () => editWaiting(rows, i))
+    waitButton.title = sequenceLabel('在 ' + r.name + ' 试读前设置人工等待', 'Set a manual wait before the trial of ' + r.name)
     waitButton.setAttribute('aria-label', waitButton.title)
     ops.append(
-      btn('编辑', () => openDesign(r, i)),
+      btn(sequenceLabel('编辑', 'Edit'), () => openDesign(r, i)),
       waitButton,
-      btn('移除', () => replace(rows.filter((_, j) => j !== i))),
+      btn(sequenceLabel('移除', 'Remove'), () => replace(rows.filter((_, j) => j !== i))),
     )
     if (i)
       ops.append(
@@ -60,7 +62,7 @@ function table(rows, info) {
         }),
       )
   })
-  text('total', rows.length + ' 项')
+  text('total', sequenceLabel(rows.length + ' 项', rows.length + ' items'))
   $('save').disabled = !rows.length
   $('trialQueue').disabled = !rows.length
 }
@@ -71,16 +73,16 @@ function editWaiting(rows, index) {
   note.id = 'waitBeforeNote'
   note.maxLength = 160
   note.value = prior.waitBefore || '请确认下一项样品与电解液条件已准备好'
-  note.setAttribute('aria-label', '人工等待说明')
+  note.setAttribute('aria-label', sequenceLabel('人工等待说明', 'Manual wait instruction'))
 
   async function update(instruction) {
-    if (queue !== rows || rows[index] !== prior) throw Error('实验序列已变化，请重新打开')
+    if (queue !== rows || rows[index] !== prior) throw Error(sequenceLabel('实验序列已变化，请重新打开', 'Experiment sequence changed; reopen it.'))
     const next = rows.slice()
     next[index] = { ...prior }
     if (instruction) next[index].waitBefore = instruction
     else delete next[index].waitBefore
     const data = await api('queue', next)
-    if (queue !== rows) throw Error('实验序列已变化，请重新打开')
+    if (queue !== rows) throw Error(sequenceLabel('实验序列已变化，请重新打开', 'Experiment sequence changed; reopen it.'))
     // Changing only queue metadata must not discard unsaved parameters
     // currently being edited in the left-hand form.
     const draft = { edit, name: $('name').value, macroOrigin }
@@ -88,27 +90,23 @@ function editWaiting(rows, index) {
     edit = draft.edit
     macroOrigin = draft.macroOrigin
     $('name').value = draft.name
-    text('enqueue', edit < 0 ? '加入实验序列' : '保存修改')
+    text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
     projectMenu.check()
     $('box').close()
   }
 
-  dialog('运行前人工等待', [
+  dialog(sequenceLabel('运行前人工等待', 'Manual wait before run'), [
     el(
       'p',
-      '在第 ' +
-        (index + 1) +
-        ' 项（' +
-        prior.name +
-        '）之前等待人工确认。仅用于本地连续试读；本项尚未开始。',
+      sequenceLabel('在第 ' + (index + 1) + ' 项（' + prior.name + '）之前等待人工确认。仅用于本地连续试读；本项尚未开始。', 'Wait for manual confirmation before item ' + (index + 1) + ' (' + prior.name + '). Only for local sequential trials; this item has not started.'),
     ),
-    line('等待说明', note),
-    el('p', '例如：更换样品、补加电解液、确认连接。试读时必须明确点击继续；关闭等待提示会停止序列。'),
-    ...(prior.waitBefore ? [btn('取消此等待', () => update(''))] : []),
-    btn('取消', () => $('box').close()),
-    btn('保存等待', () => {
+    line(sequenceLabel('等待说明', 'Wait instruction'), note),
+    el('p', sequenceLabel('例如：更换样品、补加电解液、确认连接。试读时必须明确点击继续；关闭等待提示会停止序列。', 'For example: replace the sample, add electrolyte or check connections. Explicitly continue the trial to proceed; closing the wait dialog stops the sequence.')),
+    ...(prior.waitBefore ? [btn(sequenceLabel('取消此等待', 'Remove this wait'), () => update(''))] : []),
+    btn(sequenceLabel('取消', 'Cancel'), () => $('box').close()),
+    btn(sequenceLabel('保存等待', 'Save wait'), () => {
       const instruction = note.value.trim()
-      if (!instruction) throw Error('请填写等待说明，或取消此等待')
+      if (!instruction) throw Error(sequenceLabel('请填写等待说明，或取消此等待', 'Enter a wait instruction or remove this wait.'))
       return update(instruction)
     }),
   ])
@@ -129,9 +127,9 @@ async function submit() {
   // opening/reordering an old sequence calls replace() alone and does not write.
   try {
     await rememberConfirmedPlan(draft)
-    status('已保存实验并记住本次条件')
+    status(sequenceLabel('已保存实验并记住本次条件', 'Experiment saved and conditions remembered'))
   } catch (e) {
-    status('实验已保存；未能记住本次条件：' + e.message, true)
+    status(sequenceLabel('实验已保存；未能记住本次条件：', 'Experiment saved; conditions could not be remembered: ') + e.message, true)
   }
 }
 function series() {
@@ -140,22 +138,22 @@ function series() {
   const rates = el('input', '')
   rates.value = tech === 'tafel' ? '0.5,1,2,5,10' : '10,20,40,60,80,100'
   const scan = 'v' in fields() || 'slow' in fields()
-  const use = select([['repeat', '重复当前条件'], ...(scan ? [['rates', '不同扫速']] : [])])
-  const input = line('重复次数', n),
-    ratesLine = line('扫速 / mV s⁻¹', rates)
+  const use = select([['repeat', sequenceLabel('重复当前条件', 'Repeat current conditions')], ...(scan ? [['rates', sequenceLabel('不同扫速', 'Different scan rates')]] : [])])
+  const input = line(sequenceLabel('重复次数', 'Repeats'), n),
+    ratesLine = line(sequenceLabel('扫速 / mV s⁻¹', 'Scan rate / mV s⁻¹'), rates)
   ratesLine.hidden = true
   use.onchange = () => {
     input.hidden = use.value === 'rates'
     ratesLine.hidden = !input.hidden
   }
-  dialog('批量加入序列', [
-    line('方式', use),
+  dialog(sequenceLabel('批量加入序列', 'Add batch to sequence'), [
+    line(sequenceLabel('方式', 'Mode'), use),
     input,
     ratesLine,
-    btn('加入序列', async () => {
+    btn(sequenceLabel('加入序列', 'Add to sequence'), async () => {
       const count = Number(n.value)
       if (use.value === 'repeat' && (!Number.isInteger(count) || count < 1 || count > 500))
-        throw Error('重复次数限 1 至 500')
+        throw Error(sequenceLabel('重复次数限 1 至 500', 'Repeat count must be from 1 to 500'))
       const a =
         use.value === 'rates' ? rates.value.replaceAll('，', ',').split(',') : Array(count).fill(null)
       const rows = a.map((v, i) => {
@@ -167,11 +165,50 @@ function series() {
       await replace([...queue, ...rows])
       try {
         await rememberConfirmedPlan(rows[0])
-        status('已加入实验序列并记住本次条件')
+        status(sequenceLabel('已加入实验序列并记住本次条件', 'Added to sequence and remembered conditions'))
       } catch (e) {
-        status('序列已保存；未能记住本次条件：' + e.message, true)
+        status(sequenceLabel('序列已保存；未能记住本次条件：', 'Sequence saved; conditions could not be remembered: ') + e.message, true)
       }
       $('box').close()
     }),
   ])
+}
+
+// Update only visible, known table captions. Do not call table(), which
+// resets editing state; sample names, wait instructions and plan values stay
+// exactly as recorded.
+function refreshSequenceLabels() {
+  const tableNode = $('queue')
+  if (!tableNode?.rows?.length) return
+  const headers = [
+    ['名称', 'Name'], ['方法', 'Method'], ['条件', 'Conditions'],
+    ['时长', 'Duration'], ['操作', 'Actions'],
+  ]
+  Array.from(tableNode.rows[0].cells).forEach((cell, i) => {
+    if (headers[i]) cell.textContent = sequenceLabel(...headers[i])
+  })
+  if (!queue.length && tableNode.rows[1]?.cells[0]) {
+    tableNode.rows[1].cells[0].textContent = sequenceLabel('尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。', 'No experiments scheduled yet. Set parameters on the left, then add an experiment or multiple scan rates.')
+  }
+  queue.forEach((r, i) => {
+    const row = tableNode.rows[i + 1]
+    if (!row || row.cells.length < 5) return
+    const waiting = r.waitBefore?.trim()
+    const brief = waiting && waiting.length > 20 ? waiting.slice(0, 20) + '…' : waiting
+    const note = row.cells[2].dataset.planNote
+    if (note !== undefined) {
+      row.cells[2].textContent = note + (brief ? sequenceLabel(' · 人工等待：', ' · Manual wait: ') + brief : '')
+      if (waiting) row.cells[2].title = note + sequenceLabel(' · 人工等待：', ' · Manual wait: ') + waiting
+    }
+    const [editButton, waitButton, removeButton] = row.cells[4].querySelectorAll('button')
+    if (editButton) editButton.textContent = sequenceLabel('编辑', 'Edit')
+    if (waitButton) {
+      waitButton.textContent = waiting ? sequenceLabel('编辑等待', 'Edit wait') : sequenceLabel('人工等待', 'Manual wait')
+      waitButton.title = sequenceLabel('在 ' + r.name + ' 试读前设置人工等待', 'Set a manual wait before the trial of ' + r.name)
+      waitButton.setAttribute('aria-label', waitButton.title)
+    }
+    if (removeButton) removeButton.textContent = sequenceLabel('移除', 'Remove')
+  })
+  if ($('total')) text('total', sequenceLabel(queue.length + ' 项', queue.length + ' items'))
+  if ($('enqueue')) text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
 }

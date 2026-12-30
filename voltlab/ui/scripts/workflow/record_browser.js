@@ -1,5 +1,8 @@
 'use strict'
 
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const historyLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 // Browsing holds only the current window's opaque record tokens. Opening the
 // timeline or returning from a saved view keeps the last query and position.
 const recordBrowser = (() => {
@@ -9,6 +12,47 @@ const recordBrowser = (() => {
     monitor: '目录监测',
     capture: '离线接收',
     instrument: '工作站',
+  }
+  const sourceNames = { analysis: 'Analysis', replay: 'Playback', monitor: 'Folder monitoring',
+    capture: 'Offline reception', instrument: 'Workstation' }
+  const sourceLabel = key => historyLabel(sources[key] || key, sourceNames[key] || key)
+  const statesEnglish = {
+    '无法读取': 'Unreadable', '待核对': 'Review required', '已保存': 'Saved',
+    '退出待核对': 'Device exit requires review', '阶段快照 · 未完成': 'Stage snapshot · Incomplete',
+    '分析已保存': 'Analysis saved', '监测记录已保存': 'Monitoring record saved',
+    '流程已结束': 'Process ended', '手动停止': 'Manually stopped',
+    '异常中断': 'Unexpected interruption', '记录已停止': 'Record stopped', '未完成': 'Incomplete',
+  }
+  const statusLabel = key => historyLabel(key, statesEnglish[key] || key)
+  const integrityLabels = {
+    '采集阶段快照，不代表仪器已停止': 'Acquisition snapshot; does not establish that the instrument stopped',
+    '退出指令已发送': 'Exit command sent', '退出未确认': 'Exit not confirmed',
+    '端口已关闭': 'Port closed', '端口关闭未确认': 'Port closure not confirmed',
+    '未记录退出指令': 'Exit command not recorded', '未记录端口关闭': 'Port closure not recorded',
+    '记录块或清单不一致': 'Record block or manifest inconsistent',
+    '点数与元数据不一致': 'Point count inconsistent with metadata',
+    '存储范围达到计划（待回读）': 'Stored extent matches the plan (read-back pending)',
+    '点数符合计划': 'Point count matches the plan', '点数不足计划': 'Fewer points than planned',
+    '点数超出计划': 'More points than planned', '各路点数与计划不符': 'Channel point counts differ from plan',
+    '变长记录 · 无固定计划点数': 'Variable-length record · No fixed planned point count',
+    '部分计划点数未记录或无法核对': 'Some planned point counts are unrecorded or cannot be verified',
+    '计划点数未记录': 'Planned point count not recorded',
+    '临时恢复': 'Temporary recovery',
+  }
+  const evidenceLabel = key => historyLabel(key, integrityLabels[key] || key)
+  const translatedEvidence = value => {
+    if (!value) return value
+    // Only controller-generated evidence notices, not user-supplied data.
+    const parts = value.split(' · ')
+    return parts.map((part, i) => {
+      if (part === '变长记录' && parts[i + 1] === '无固定计划点数') return evidenceLabel('变长记录 · 无固定计划点数')
+      if (part === '无固定计划点数' && parts[i - 1] === '变长记录') return ''
+      return evidenceLabel(part)
+    }).filter(Boolean).join(' · ')
+  }
+  function badgeDisplay(item) {
+    return [statusLabel(recordState(item)), translatedEvidence(dataQuality(item)),
+      item.temporaryRecovery ? evidenceLabel('临时恢复') : ''].filter(Boolean).join(' · ')
   }
   const empty = () => ({ query: '', method: '', status: '', source: '', offset: 0 })
   let folder = null,
@@ -75,14 +119,15 @@ const recordBrowser = (() => {
     return notices.join(' · ')
   }
 
-  function pointCount(item) {
+  function pointCount(item, display = false) {
+    const l = display ? historyLabel : (zh) => zh
     const channelPoints = (recorded, planned) => {
-      if (!Number.isSafeInteger(recorded)) return '无法核对点数'
+      if (!Number.isSafeInteger(recorded)) return l('无法核对点数', 'Point count cannot be verified')
       const n = recorded.toLocaleString()
-      return Number.isSafeInteger(planned) ? n + ' / ' + planned.toLocaleString() + ' 点' : n + ' 点'
+      return Number.isSafeInteger(planned) ? n + ' / ' + planned.toLocaleString() + l(' 点', ' points') : n + l(' 点', ' points')
     }
     const q = item.integrity
-    const extent = q?.storage === 'prefix' ? '（存储范围）' : ''
+    const extent = q?.storage === 'prefix' ? l('（存储范围）', ' (stored extent)') : ''
     if (
       q &&
       q.channels.length > 1 &&
@@ -93,12 +138,12 @@ const recordBrowser = (() => {
       return (
         q.channels
           .map(
-            (c, i) => (c.label || '第 ' + (i + 1) + ' 路') + ' ' + channelPoints(c.recorded, c.planned),
+            (c, i) => (c.label || l('第 ', 'Channel ') + (i + 1) + l(' 路', '')) + ' ' + channelPoints(c.recorded, c.planned),
           )
           .join('；') + extent
       )
     }
-    if (!Number.isSafeInteger(item.points)) return q ? '无法核对点数' : ''
+    if (!Number.isSafeInteger(item.points)) return q ? l('无法核对点数', 'Point count cannot be verified') : ''
     return channelPoints(item.points, item.expected) + extent
   }
 
@@ -159,7 +204,7 @@ const recordBrowser = (() => {
   }
 
   function importButton() {
-    const button = btn('导入 WE1 记录…', async () => {
+    const button = btn(historyLabel('导入 WE1 记录…', "Import WE1 records…"), async () => {
       if (pending) return
       const pane = $('recordPane')
       pending = true
@@ -177,7 +222,7 @@ const recordBrowser = (() => {
       }
     })
     button.id = 'importWe1'
-    button.title = '选择一份或多份 JSON、JSONL、NDJSON，按原码复算后保存到本机历史'
+    button.title = historyLabel('选择一份或多份 JSON、JSONL、NDJSON，按原码复算后保存到本机历史', "Select one or more JSON, JSONL or NDJSON files, recalculate from raw codes and save to local history")
     return button
   }
 
@@ -185,7 +230,7 @@ const recordBrowser = (() => {
     const pane = el('div', '')
     pane.id = 'recordPane'
     const counts = { imported: 0, existing: 0, review: 0 }
-    const names = { imported: '新导入', existing: '已有', review: '需核对' }
+    const names = { imported: historyLabel('新导入', "Newly imported"), existing: historyLabel('已有', "Existing"), review: historyLabel('需核对', "Review required") }
     const totals = el('div', '')
     totals.className = 'recordTotals'
     const rows = el('div', '')
@@ -195,21 +240,21 @@ const recordBrowser = (() => {
       const node = el('div', '')
       node.dataset.result = row.status
       const detail = el('div', '')
-      const file = row.file + (row.line ? ' · 第 ' + row.line + ' 行' : '')
-      const direction = row.reverse ? '反向' : '正向'
+      const file = row.file + (row.line ? historyLabel(' · 第 ', " · Line ") + row.line + historyLabel(' 行', "") : '')
+      const direction = row.reverse ? historyLabel('反向', "Reverse") : historyLabel('正向', "Forward")
       const method = row.method
-        ? row.method + ' · ' + direction + (row.segments ? ' · ' + row.segments + ' 段' : '')
+        ? row.method + ' · ' + direction + (row.segments ? ' · ' + row.segments + historyLabel(' 段', " segments") : '')
         : ''
       const points = row.monitor_points
-        ? '溶出 ' + row.points + ' 点，沉积 ' + row.monitor_points + ' 点'
-        : row.points + ' 点'
+        ? historyLabel('溶出 ', "Stripping: ") + row.points + historyLabel(' 点，沉积 ', " points; deposition: ") + row.monitor_points + historyLabel(' 点', ' points')
+        : row.points + historyLabel(' 点', ' points')
       const summary = row.record
-        ? [method, points, row.legacy ? '旧版记录' : '']
+        ? [method, points, row.legacy ? historyLabel('旧版记录', "Legacy record") : '']
         : [method, row.reason, row.device_error]
       detail.append(el('strong', file), el('small', summary.filter(Boolean).join('　')))
       node.append(el('span', names[row.status]), detail)
       if (row.record)
-        node.append(btn('打开分析', () => restoreRecord(historyRef(row.record), row.record)))
+        node.append(btn(historyLabel('打开分析', "Open analysis"), () => restoreRecord(historyRef(row.record), row.record)))
       rows.append(node)
     }
     const count = el(
@@ -230,26 +275,26 @@ const recordBrowser = (() => {
         rows.scrollTop = 0
       }
       const only = el('label', '')
-      only.append(check, el('span', '只看需核对'))
+      only.append(check, el('span', historyLabel('只看需核对', "Show only review-required records")))
       totals.append(only)
     }
     const foot = el('div', '')
     foot.className = 'recordLinks'
-    const back = btn('返回本机历史', () => {
+    const back = btn(historyLabel('返回本机历史', "Back to local history"), () => {
       filters.home = empty()
       return open('home')
     })
     back.id = 'we1Home'
-    const save = btn('导出核查报告…', async () => text('feedback', await api('exportWe1ImportReport')))
+    const save = btn(historyLabel('导出核查报告…', "Export verification report…"), async () => text('feedback', await api('exportWe1ImportReport')))
     save.id = 'we1Report'
     foot.append(back, importButton(), save)
     pane.append(
       totals,
       rows,
-      el('small', '核查通过的记录已存入本机历史。需核对的记录保留原文件，未写入历史。'),
+      el('small', historyLabel('核查通过的记录已存入本机历史。需核对的记录保留原文件，未写入历史。', "Verified records are saved to local history. Records requiring review remain in their original files and are not added to history.")),
       foot,
     )
-    dialog('WE1 外接模拟电解池 · 导入结果', [pane])
+    dialog(historyLabel('WE1 外接模拟电解池 · 导入结果', "WE1 external dummy cell · Import results"), [pane])
   }
 
   function render(list) {
@@ -260,7 +305,7 @@ const recordBrowser = (() => {
     const locations = el('div', '')
     locations.className = 'historyLocations'
     for (const [key, title] of [
-      ['home', '本机历史'],
+      ['home', historyLabel('本机历史', "Local history")],
       ...(folder ? [['directory', folder.directory]] : []),
     ]) {
       const node = btn(title, () => open(key))
@@ -283,24 +328,26 @@ const recordBrowser = (() => {
           await open('directory', next)
         })
       const label = el('label', '')
-      label.append(check, el('span', '包含一级子目录'))
+      label.append(check, el('span', historyLabel('包含一级子目录', "Include immediate subfolders")))
       tools.append(label)
     }
-    const choose = btn('选择记录目录…', () => open('choose', false))
+    const choose = btn(historyLabel('选择记录目录…', "Choose record folder…"), () => open('choose', false))
     choose.id = 'pickRecordsFolder'
-    const refresh = btn('刷新', () => open())
+    const refresh = btn(historyLabel('刷新', "Refresh"), () => open())
     refresh.id = 'refreshRecords'
     tools.append(choose, refresh)
     locations.append(tools)
     const search = el('input', '')
     search.type = 'search'
     search.id = 'historyQuery'
-    search.placeholder = '搜索名称、日期、目录或文件名'
-    search.setAttribute('aria-label', '搜索记录')
+    search.placeholder = historyLabel('搜索名称、日期、目录或文件名', "Search names, dates, folders or filenames")
+    search.setAttribute('aria-label', historyLabel('搜索记录', "Search records"))
     search.value = state.query
 
     const methodNames = Object.fromEntries(
-      Object.entries(methods).map(([key, data]) => [code(key), data[0]]),
+      Object.entries(methods).map(([key, data]) => [
+        code(key), typeof uiLanguage === 'undefined' ? data[0] : uiLanguage.methodName(key, data[0])
+      ]),
     )
     const byMethod = [...new Set(list.map((i) => i.technique).filter(Boolean))].sort()
     const bySource = [...new Set(list.map((i) => i.source).filter(Boolean))]
@@ -329,24 +376,24 @@ const recordBrowser = (() => {
     filter(
       'recordMethod',
       'method',
-      '全部方法',
+      historyLabel('全部方法', "All methods"),
       byMethod.map((key) => [key, key + (methodNames[key] ? '　' + methodNames[key] : '')]),
     )
     filter(
       'recordSource',
       'source',
-      '全部来源',
-      bySource.map((key) => [key, sources[key] || key]),
+      historyLabel('全部来源', "All sources"),
+      bySource.map((key) => [key, sourceLabel(key)]),
     )
     filter(
       'recordStatus',
       'status',
-      '全部状态',
+      historyLabel('全部状态', "All statuses"),
       byStatus.map((key) => [
         key,
         key === '退出待核对'
-          ? key + ' (' + list.filter(warning).length + ')'
-          : countText(key, statuses, key),
+          ? statusLabel(key) + ' (' + list.filter(warning).length + ')'
+          : countText(statusLabel(key), statuses, key),
       ]),
     )
     const label = el('div', '')
@@ -354,7 +401,7 @@ const recordBrowser = (() => {
     const info = el('span', '')
     info.id = 'recordCount'
     info.setAttribute('aria-live', 'polite')
-    const reset = btn('清空筛选', () => {
+    const reset = btn(historyLabel('清空筛选', "Clear filters"), () => {
       filters[current] = empty()
       render(list)
     })
@@ -371,7 +418,7 @@ const recordBrowser = (() => {
       const note = warning(item)
       if (item.state === 'unavailable') {
         node.className = 'recordBroken'
-        node.append(el('strong', title), el('span', status))
+        node.append(el('strong', title), el('span', statusLabel(status)))
       } else {
         const openRecord = btn('', () => restoreRecord(historyRef(item), item))
         openRecord.className = 'record'
@@ -389,38 +436,38 @@ const recordBrowser = (() => {
           : [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
-        const badge = el('span', badgeText(item))
+        const badge = el('span', badgeDisplay(item))
         if (note || dataProblem(item) || status === '异常中断' || status === '未完成')
           badge.className = 'recordWarning'
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
         const origin = item.we1
-          ? '外接 WE1 模拟电解池'
+          ? historyLabel('外接 WE1 模拟电解池', "External WE1 dummy cell")
           : item.internal
-            ? '内置电阻'
+            ? historyLabel('内置电阻', "Internal resistor")
             : ['OCPT', 'ECN'].includes(item.technique) && device
-              ? '空载检查'
-              : sources[item.source] || '记录'
+              ? historyLabel('空载检查', "Open-load check")
+              : sourceLabel(item.source) || historyLabel('记录', 'Record')
         const parts = [
           stamp(item),
-          item.archiveOriginal ? '已归档' : '',
+          item.archiveOriginal ? historyLabel('已归档', "Archived") : '',
           device ? '' : item.technique,
           origin,
           item.conditions,
-          item.count > 1 ? item.count + ' 路' : '',
+          item.count > 1 ? item.count + historyLabel(' 路', ' channels') : '',
           item.mode && item.mode !== 'raw' ? modeName(item.mode) : '',
           item.subfolder,
         ]
         const details = el('small', parts.filter(Boolean).join('　'))
         details.title = details.textContent
-        const evidence = el('small', [pointCount(item), deviceQuality(item)].filter(Boolean).join('　'))
+        const evidence = el('small', [pointCount(item, true), translatedEvidence(deviceQuality(item))].filter(Boolean).join('　'))
         evidence.className = 'recordEvidence'
         openRecord.append(lead, details)
         if (evidence.textContent) openRecord.append(evidence)
         node.append(openRecord)
         if (item.changes) {
           const changes = item.changes - item.marks
-          const text = [item.marks ? '标记 ' + item.marks : '', changes ? '变更 ' + changes : '']
+          const text = [item.marks ? historyLabel('标记 ', "Marks: ") + item.marks : '', changes ? historyLabel('变更 ', "Changes: ") + changes : '']
             .filter(Boolean)
             .join(' · ')
           const events = btn(text, () => timelineView(item))
@@ -440,6 +487,9 @@ const recordBrowser = (() => {
         item.technique,
         item.source,
         sources[item.source],
+        sourceLabel(item.source),
+        status,
+        badgeText(item),
       ]
         .join(' ')
         .toLowerCase()
@@ -467,17 +517,17 @@ const recordBrowser = (() => {
       }
       reset.hidden = !(state.method || state.source || state.status || state.query)
       info.textContent = [
-        n + (n < list.length ? ' / ' + list.length : '') + ' 份记录',
-        methods.size ? methods.size + ' 种方法' : '',
-        marks ? marks + ' 处标记' : '',
+        n + (n < list.length ? ' / ' + list.length : '') + historyLabel(' 份记录', " records"),
+        methods.size ? methods.size + historyLabel(' 种方法', " methods") : '',
+        marks ? marks + historyLabel(' 处标记', " marks") : '',
       ]
         .filter(Boolean)
         .join('　')
       note.textContent = !list.length
         ? external
-          ? '当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。'
-          : '这里会保留保存的分析、试读和工作站记录。'
-        : '没有符合条件的记录，请调整筛选或搜索内容。'
+          ? historyLabel('当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。', "No VLT records in the current scope. Include immediate subfolders or choose another folder.")
+          : historyLabel('这里会保留保存的分析、试读和工作站记录。', "Saved analyses, trial records and workstation records appear here.")
+        : historyLabel('没有符合条件的记录，请调整筛选或搜索内容。', "No matching records. Adjust filters or search terms.")
       note.hidden = n > 0
       rows.hidden = !n
       if (clearPosition) rows.scrollTop = state.offset = 0
@@ -489,18 +539,18 @@ const recordBrowser = (() => {
     update()
     const foot = el('div', '')
     foot.className = 'recordLinks'
-    foot.append(btn('按实验序列查看', batches.history))
+    foot.append(btn(historyLabel('按实验序列查看', "Browse by experiment sequence"), batches.history))
     if (lastImport) {
-      const report = btn('上次导入结果', showImport)
+      const report = btn(historyLabel('上次导入结果', "Last import results"), showImport)
       report.id = 'lastWe1'
       foot.append(report)
     }
     foot.append(
       importButton(),
-      btn('打开单份 VLT…', () => restoreRecord()),
+      btn(historyLabel('打开单份 VLT…', "Open one VLT file…"), () => restoreRecord()),
     )
     pane.append(locations, toolbar, label, rows, note, foot)
-    dialog('历史记录', [pane])
+    dialog(historyLabel('历史记录', "History"), [pane])
     search.focus({ preventScroll: true })
     search.setSelectionRange(search.value.length, search.value.length)
     rows.scrollTop = state.offset
@@ -515,7 +565,7 @@ async function historyList() {
   openingHistory = true
   try {
     await api('projectHistory')
-    status('已打开独立历史分析窗口，当前记录保持原状态')
+    status(historyLabel('已打开独立历史分析窗口，当前记录保持原状态', "Opened a separate history window; current record is unchanged"))
   } finally {
     openingHistory = false
   }

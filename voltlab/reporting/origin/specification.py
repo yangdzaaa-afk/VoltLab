@@ -1,6 +1,7 @@
 """Freeze an already-prepared view and its complete raw inputs for OPJU."""
 
 import json
+from copy import deepcopy
 from datetime import datetime, timezone
 
 import numpy as np
@@ -13,21 +14,28 @@ from voltlab.reporting.paper import chart
 
 
 def build(result, items, options, *, bounds=None, partial=False):
-    """Return the current publication PNG and a data-only native project spec."""
+    """Freeze a stable input/result snapshot, with no mutable aliases after return.
+
+    The caller must keep the provided acquisition/result stable during this call.
+    The later worker consumes only this independent data spec, not live arrays.
+    """
     native = {}
     cfg = options.get("paper")
     preview = chart(result, "png", cfg, bounds=bounds, native=native)
     if len(native["lines"]) > 2000:
         raise ValueError("单个原生 OPJU 图最多支持 2000 条曲线")
     styles = [schema.curve_style(line, i) for i, line in enumerate(native["lines"])]
+    axis = time_axis.choose(result, cfg, extent=time_axis.planned_extent(result, bounds))
+    displayed = time_axis.display_table(result, cfg, axis=axis)
     metadata = dict(
         format="VoltLab native OPJU/1",
         application=__version__,
         created=datetime.now(timezone.utc).isoformat(),
         opening="首次用 Origin 打开时，固定的 ProjectEvents.ogs 从本工程工作表生成原生图；保存后重开保留编辑。",
-        parameters=options,
-        notes=result[2],
-        labels=result[0],
+        parameters=deepcopy(options),
+        notes=deepcopy(result[2]),
+        labels=deepcopy(result[0]),
+        display_labels=deepcopy(displayed[0]),
         partial=partial,
         sources=[
             dict(
@@ -42,12 +50,11 @@ def build(result, items, options, *, bounds=None, partial=False):
     )
     if getattr(result[1], "tafel", None):
         metadata["tafel"] = [dict(slope_mV_dec=m, intercept_mV=b, r2=r2) for m, b, r2 in result[1].tafel]
-    axis = time_axis.choose(result, cfg, extent=time_axis.planned_extent(result, bounds))
     return dict(
         native=native,
         styles=styles,
-        raw=table_of(items),
-        result=table_of(items, time_axis.display_table(result, cfg, axis=axis)),
+        raw=deepcopy(table_of(items)),
+        result=deepcopy(table_of(items, displayed)),
         metadata=metadata,
     ), preview
 

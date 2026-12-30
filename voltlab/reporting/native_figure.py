@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 from matplotlib.colors import to_hex
-from matplotlib.ticker import MultipleLocator
+from matplotlib.ticker import FixedLocator, MultipleLocator
 
 
 def _text(artist):
@@ -81,6 +81,10 @@ def capture(ax, divisor=1.0):
         labels = [axis.get_major_formatter()(value, index) for index, value in enumerate(ticks)]
         sample = axis.get_major_ticks()[0]
         locator = axis.get_major_locator()
+        if getattr(ax, "get_" + key + "scale")() == "log" and isinstance(locator, FixedLocator):
+            # VoltLab's narrow log view uses arbitrary fixed ticks; the current
+            # Origin event only establishes a logarithmic axis and its bounds.
+            raise ValueError("窄范围对数轴的自定义刻度尚未通过 OPJU 验证，请重置范围或选择 PNG、SVG、PDF")
         if isinstance(locator, MultipleLocator):
             # Public ticks include neighbors outside a narrow manual viewport.
             locations = axis.get_majorticklocs()
@@ -107,10 +111,14 @@ def capture(ax, divisor=1.0):
     if legend is not None and legend.get_visible():
         inverse = ax.transAxes.inverted()
         bounds = inverse.transform_bbox(legend.get_window_extent()).bounds
+        columns = math.ceil(len(legend.get_texts()) / 7)
+        if columns > 1:
+            # The attached event currently creates a single-column legend.
+            raise ValueError("多栏图例尚未通过 OPJU 验证，请关闭图例或选择 PNG、SVG、PDF")
         result["legend"] = dict(
             labels=[text.get_text() for text in legend.get_texts()],
             size=float(legend.get_texts()[0].get_fontsize()),
-            columns=math.ceil(len(legend.get_texts()) / 7),
+            columns=columns,
             box=list(bounds),
         )
     if not all(math.isfinite(v) for v in (*result["box"], result["width"], result["height"])):

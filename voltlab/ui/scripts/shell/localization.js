@@ -1,7 +1,8 @@
 'use strict'
 
-// Presentation-only dictionary. Stable IDs and method codes are intentional:
-// never walk arbitrary text, translate sample names, or rewrite data values.
+// Presentation-only translation. Static markup opts in explicitly with
+// data-ui-* English labels; dynamic controls select a known text pair.
+// Never translate arbitrary DOM, sample names or scientific data values.
 const uiLanguage = (() => {
   const preview = 'en-navigation-preview'
   const controls = {
@@ -86,6 +87,39 @@ const uiLanguage = (() => {
 
   let current = 'zh-CN'
   const label = (zh, en) => current === preview ? en : zh
+
+  // Capture the Chinese presentation at script evaluation, after the index
+  // markup is parsed and before any of the dynamic UI or acquisition starts.
+  // The marker is the opt-in: no arbitrary DOM text is inspected. Keep the
+  // original and translated pair, so later runtime labels are not overwritten.
+  const markedAttributes = ['title', 'placeholder', 'aria-label', 'alt', 'label']
+  const staticSelector = ['text', ...markedAttributes].map(key => '[data-ui-' + key + ']').join(',')
+  const staticBindings = typeof document === 'undefined' || typeof document.querySelectorAll !== 'function' ? [] :
+    Array.from(document.querySelectorAll(staticSelector)).map(node => {
+      const bindings = { node, text: null, attrs: [] }
+      const translated = node.getAttribute('data-ui-text')
+      const part = translated && Array.from(node.childNodes).find(n =>
+        n.nodeType === 3 && /[\u3400-\u9fff]/.test(n.nodeValue))
+      // An implicit <option> value tracks its text. Never change that value.
+      if (part && (node.localName !== 'option' || node.hasAttribute('value')))
+        bindings.text = [part.nodeValue.trim(), translated]
+      for (const attr of markedAttributes) {
+        const en = node.getAttribute('data-ui-' + attr)
+        const zh = node.getAttribute(attr)
+        if (en != null && zh != null) bindings.attrs.push([attr, zh, en])
+      }
+      return bindings
+    })
+
+  function applyStatic() {
+    for (const { node, text, attrs } of staticBindings) {
+      if (node.isConnected === false) continue
+      if (text) replaceLabel(node, ...text)
+      for (const [attr, zh, en] of attrs) {
+        if ([zh, en].includes(node.getAttribute(attr))) node.setAttribute(attr, label(zh, en))
+      }
+    }
+  }
   const methodName = (key, zh) => label(zh, methodNames[key] || zh)
   const groupName = (zh) => label(zh, groupNames[zh] || zh)
   function methodSearch(key, zh, originalCode) {
@@ -108,6 +142,7 @@ const uiLanguage = (() => {
   }
 
   function apply() {
+    applyStatic()
     for (const [id, [zh, en, tipZh, tipEn]] of Object.entries(controls)) {
       const node = $(id)
       if (!node) continue
@@ -122,7 +157,8 @@ const uiLanguage = (() => {
     }
     const notice = $('languagePreview')
     if (notice) notice.hidden = current !== preview
-    // The remainder is Chinese, deliberately keep document lang=zh.
+    // Dynamic content remains partially Chinese; keep document lang=zh and
+    // mark translated text elements individually.
     // Updating the method heading must not regenerate the form or change draft
     // parameters, units, currentBasis, selected traces, or project state.
     if (typeof methods !== 'undefined') {
@@ -134,6 +170,9 @@ const uiLanguage = (() => {
         if (methods[key]) b.title = methodName(key, methods[key][0])
       }
     }
+    if (typeof refreshPlanningLabels === 'function') refreshPlanningLabels()
+    if (typeof refreshAnalysisLanguage === 'function') refreshAnalysisLanguage()
+    if (typeof localizeFileLibrary === 'function') localizeFileLibrary()
   }
 
   async function load() {
@@ -153,14 +192,14 @@ const uiLanguage = (() => {
     const profile = await api('readUiLanguage')
     const choice = select([
       ['zh-CN', '简体中文（默认）'],
-      [preview, 'English navigation preview · 部分英文'],
+      [preview, 'English interface preview · 部分英文'],
     ])
     choice.value = profile.language
-    choice.setAttribute('aria-label', '界面导航语言 / Navigation language')
+    choice.setAttribute('aria-label', '界面语言 / Interface language')
     const nodes = [
-      el('p', '中文仍是完整界面。English navigation preview changes selected navigation labels and method names only.'),
-      el('p', '仪器与安全提示、参数说明、分析结果、帮助与其他动态内容暂保留中文。Scientific data, axis units and sample names are never translated.'),
-      line('界面导航语言 / Navigation language', choice),
+      el('p', '中文仍是完整界面。English interface preview translates the static workspace, controls and method names, with additional localized workflows.'),
+      el('p', '部分动态提示、仪器安全提示、后端分析结果和帮助内容仍为中文。Some generated messages, instrument safety details, backend results and help remain Chinese. Scientific data, axis units and sample names are not changed.'),
+      line('界面语言 / Interface language', choice),
     ]
     if (profile.warning) nodes.push(el('p', profile.warning))
     nodes.push(btn('保存 / Save', async () => {
@@ -171,7 +210,7 @@ const uiLanguage = (() => {
       tools()
     }))
     nodes.push(btn('返回 / Back', tools))
-    dialog('界面导航语言 / Navigation language', nodes)
+    dialog('界面语言 / Interface language', nodes)
   }
   // Keep the supported keys inspectable for coverage tests; no translation
   // functions are exposed to raw scientific data or record serialization.

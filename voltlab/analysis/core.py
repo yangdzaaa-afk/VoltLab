@@ -160,6 +160,8 @@ def process(items, o, *, trace_conditions=None):
             x, y = np.log10(abs(b)), 1000 * (a - eq)
             if not np.isfinite(x).all() or not np.isfinite(y).all() or np.ptp(x) == 0:
                 raise ValueError("拟合区间内的电流密度需有可辨识的变化")
+            if np.ptp(y) == 0:
+                raise ValueError("拟合区间内的电位需有可辨识的变化")
             fit = linregress(x, y)
             if not np.isfinite([fit.slope, fit.intercept, fit.rvalue]).all():
                 raise ValueError("Tafel 拟合结果无效，请检查区间和数据")

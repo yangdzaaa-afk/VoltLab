@@ -1,5 +1,8 @@
 'use strict'
 
+const pointText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 // Only the plot and the sample under the cursor cross the desktop bridge.
 function pointBench(panel, journal, menu, args, apply, current = () => true) {
   const root = el('section', '')
@@ -14,24 +17,24 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
   const trace = select([]),
     part = select([])
   trace.id = 'pointTrace'
-  trace.setAttribute('aria-label', '预览曲线')
+  trace.setAttribute('aria-label', pointText('预览曲线', 'Preview curve'))
   part.id = 'pointPart'
-  part.setAttribute('aria-label', '预览扫描段')
-  const prev = btn('上一点', () => step(-1)),
-    next = btn('下一点', () => step(1))
-  const reset = btn('撤回本次调整', () => selectPoint(selected))
-  const start = btn('保留为首点', () => trim('start'))
-  const end = btn('保留为末点', () => trim('end'))
+  part.setAttribute('aria-label', pointText('预览扫描段', 'Preview sweep segment'))
+  const prev = btn(pointText('上一点', 'Previous point'), () => step(-1)),
+    next = btn(pointText('下一点', 'Next point'), () => step(1))
+  const reset = btn(pointText('撤回本次调整', 'Undo this edit'), () => selectPoint(selected))
+  const start = btn(pointText('保留为首点', 'Keep as first point'), () => trim('start'))
+  const end = btn(pointText('保留为末点', 'Keep as last point'), () => trim('end'))
   toolbar.append(trace, part)
   controls.append(prev, next, start, end, reset)
   const stage = el('div', ''),
     img = el('img', ''),
     pad = el('canvas', '')
   stage.className = 'baselineStage'
-  img.alt = '当前信号和待修改的采样点'
+  img.alt = pointText('当前信号和待修改的采样点', 'Current signal and selected sample')
   pad.id = 'pointPad'
   pad.tabIndex = 0
-  pad.setAttribute('aria-label', '左右键按采集顺序选点，修改单点时可垂直拖动')
+  pad.setAttribute('aria-label', pointText('左右键按采集顺序选点，修改单点时可垂直拖动', 'Use left and right keys to select in acquisition order. Drag vertically to edit a sample'))
   stage.append(img, pad)
   const caption = el('div', ''),
     hint = el('p', '')
@@ -82,7 +85,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
     trace.replaceChildren()
     part.replaceChildren()
     if (field('note')) field('note').maxLength = 240
-    if (playing) return error('请先结束当前记录，再修改采样点。')
+    if (playing) return error(pointText('请先结束当前记录，再修改采样点。', 'Finish the current record before editing samples.'))
     // signalEditor builds this panel before mounting it in the dialog.
     // Do not start any preview for an editor already replaced/closed.
     const ticket = token
@@ -107,7 +110,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
     const task = token
     apply.disabled = true
     hint.classList.remove('error')
-    hint.textContent = '正在读取数据…'
+    hint.textContent = pointText('正在读取数据…', 'Reading data…')
     const req = payload()
     req.o.recipe = recipe.steps
     try {
@@ -131,7 +134,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
       )
       chooseOptions(
         part,
-        Array.from({ length: data.segments }, (_, i) => [i + 1, '第 ' + (i + 1) + ' 段']),
+        Array.from({ length: data.segments }, (_, i) => [i + 1, pointText(`第 ${i + 1} 段`, `Segment ${i + 1}`)]),
         data.part,
       )
       part.hidden = data.segments < 2
@@ -149,8 +152,8 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
     candidate = value
     const input = field('value')
     input.value = fmt(shown(value))
-    input.title = String(value) + ' ' + data.unit + ' · 文件单位'
-    input.parentElement.querySelector('label').textContent = '新值 / ' + unit(data.labels[1])
+    input.title = String(value) + ' ' + data.unit + pointText(' · 文件单位', ' · File units')
+    input.parentElement.querySelector('label').textContent = pointText('新值 / ', 'New value / ') + unit(data.labels[1])
   }
   function selectPoint(point, changed = false) {
     if (!point || !data) return
@@ -179,7 +182,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
   async function moveTo(index) {
     if (!data) return
     if (!Number.isInteger(index) || index < 1 || index > data.count)
-      return error('点序号应在 1 到 ' + data.count + ' 之间')
+      return error(pointText(`点序号应在 1 到 ${data.count} 之间`, `Point index must be between 1 and ${data.count}`))
     if (index < data.start || index > data.end) return render(index)
     await choose({ index })
   }
@@ -197,7 +200,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
   function refresh() {
     if (!selected || !data) return
     const p = hover || selected
-    const pos = '第 ' + p.index + ' / ' + data.count + ' 点'
+    const pos = pointText(`第 ${p.index} / ${data.count} 点`, `Point ${p.index} / ${data.count}`)
     const xunit = unit(data.labels[0]),
       yunit = unit(data.labels[1])
     const note = [pos, xunit ? fmt(p.xy[0]) + ' ' + xunit : '', fmt(p.xy[1]) + ' ' + yunit]
@@ -212,37 +215,28 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
       const max =
         field('rule').value === 'chi' ? Math.max(0, Math.floor(data.count / 2) - 1) : data.count - 2
       const valid = Number.isInteger(a) && Number.isInteger(b) && Math.min(a, b) >= 0 && a + b <= max
-      if (!valid) error('首尾合计最多去除 ' + max + ' 个点，请使用非负整数。')
+      if (!valid) error(pointText(`首尾合计最多去除 ${max} 个点，请使用非负整数。`, `Trim at most ${max} points in total. Use nonnegative integers.`))
       else {
         apply.disabled = a + b === 0
         hint.textContent =
-          '保留第 ' +
-          (a + 1) +
-          ' 至 ' +
-          (data.count - b) +
-          ' 点，共 ' +
-          remaining +
-          ' 点。首尾合计最多去除 ' +
-          max +
-          ' 点。'
+          pointText(`保留第 ${a + 1} 至 ${data.count - b} 点，共 ${remaining} 点。首尾合计最多去除 ${max} 点。`,
+            `Keep points ${a + 1} to ${data.count - b} (${remaining} points). Trim at most ${max} points in total.`)
       }
     } else {
       const changed = candidate !== selected.value
-      if (!Number.isFinite(candidate)) error('请填写有效数值，单位 ' + yunit)
-      else if (Number(field('index').value) !== selected.index) error('请先确认点序号')
+      if (!Number.isFinite(candidate)) error(pointText('请填写有效数值，单位 ', 'Enter a valid value in units of ') + yunit)
+      else if (Number(field('index').value) !== selected.index) error(pointText('请先确认点序号', 'Confirm the point index first'))
       else {
         apply.disabled = !changed || !!moving || indexTimer !== null
         hint.textContent = changed
-          ? '第 ' +
-            selected.index +
-            ' 点　' +
+          ? pointText(`第 ${selected.index} 点　`, `Point ${selected.index}　`) +
             fmt(selected.xy[1]) +
             ' → ' +
             fmt(shown(candidate)) +
             ' ' +
             yunit +
-            '　·　可撤销'
-          : '在图中单击选点，垂直拖动修改。左右键逐点移动。'
+            pointText('　·　可撤销', '　·　Undo available')
+          : pointText('在图中单击选点，垂直拖动修改。左右键逐点移动。', 'Click a point, drag vertically to edit, or move one point at a time with left and right keys.')
       }
     }
     caption.textContent = note
@@ -374,9 +368,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
       const pixel = Math.trunc(((moving.point.xy[1] - bottom) * h) / span) - Math.sign(hi - lo) * delta
       moving.preview = delta ? bottom + (span * Math.min(h, Math.max(0, pixel))) / h : moving.point.xy[1]
       hint.textContent =
-        '第 ' +
-        moving.point.index +
-        ' 点　' +
+        pointText(`第 ${moving.point.index} 点　`, `Point ${moving.point.index}　`) +
         fmt(moving.point.xy[1]) +
         ' → ' +
         fmt(moving.preview) +
@@ -458,7 +450,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
     const idx = Number(field('index').value)
     if (data) guard(() => moveTo(idx))
     else if (Number.isSafeInteger(idx) && idx >= 1) render(idx)
-    else error('点序号应为正整数')
+    else error(pointText('点序号应为正整数', 'Point index must be a positive integer'))
   }
   args.addEventListener('input', (e) => {
     if (root.hidden) return
@@ -476,7 +468,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
         ? Number(t) / data.gain - data.offset
         : NaN
       e.target.title = Number.isFinite(candidate)
-        ? String(candidate) + ' ' + data.unit + ' · 文件单位'
+        ? String(candidate) + ' ' + data.unit + pointText(' · 文件单位', ' · File units')
         : ''
     }
     refresh()
@@ -493,7 +485,7 @@ function pointBench(panel, journal, menu, args, apply, current = () => true) {
     update,
     stamp(change) {
       if (root.hidden) return
-      if (!data || !selected || apply.disabled) throw Error('请先确认预览中的修改')
+      if (!data || !selected || apply.disabled) throw Error(pointText('请先确认预览中的修改', 'Confirm the previewed modification first'))
       if (change.op === 'replace') {
         Object.assign(change, {
           value: String(candidate),

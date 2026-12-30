@@ -194,9 +194,21 @@ def render(api, cmd, p):
 
 
 def export_settings(_api, cmd, p):
-    if cmd == "readExportPreferences":
-        return export_preferences.read()
-    return export_preferences.confirm(p)
+    from voltlab.reporting.origin import runtime
+
+    profile = (
+        export_preferences.read() if cmd == "readExportPreferences" else export_preferences.confirm(p)
+    )
+    reason = runtime.unavailable()
+    if reason:
+        profile["unavailable"] = {"opju": reason}
+    else:
+        profile["available"].insert(0, "opju")
+        profile["unavailable"] = {}
+        profile["notes"] = [
+            "首次用 Origin 打开文件需允许工程事件生成原生图；若事件禁用，只能读取工作表。"
+        ]
+    return profile
 
 
 COMMANDS = {

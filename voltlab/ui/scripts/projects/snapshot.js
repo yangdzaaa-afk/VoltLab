@@ -45,7 +45,7 @@ const projectState = (() => {
     const { state: s, files: list, summary } = initial
     table(s.queue, summary)
     edit = s.edit
-    text('enqueue', edit < 0 ? '加入实验序列' : '保存修改')
+    text('enqueue', edit < 0 ? planLabel('加入实验序列', 'Add to sequence') : planLabel('保存修改', 'Save changes'))
     for (const [k, r] of s.drafts) drafts.set(k, r)
     planDetails = s.detail
     const draft = s.draft

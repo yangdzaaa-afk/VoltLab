@@ -1,5 +1,8 @@
 'use strict'
 
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const libraryLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 const types = {
   E: '电位–电流',
   t: '时间–电流',
@@ -12,6 +15,12 @@ const types = {
   index: '序号',
   Q: '频移',
 }
+const englishTypes = {
+  E: 'Potential–current', t: 'Time–current', V: 'Time–potential', U: 'Time–voltage',
+  C: 'Time–charge', Z: 'Impedance', ZE: 'Potential–impedance', ZT: 'Time–impedance',
+  index: 'Index', Q: 'Frequency shift',
+}
+const traceTypeLabel = kind => libraryLabel(types[kind], englishTypes[kind] || types[kind])
 const checked = () => Array.from(document.querySelectorAll('#files input:checked'), (n) => +n.value)
 const primary = (name) =>
   !/ · (正向|反向|同相|正交|分量 [12]|Re|Im|通道 [234]|首块 · 电量|电量)$/.test(name)
@@ -20,7 +29,7 @@ let linked = null,
 function associate(plan, ids = checked()) {
   linked = plan ? structuredClone(plan) : null
   linkedIds = linked ? ids.join() : ''
-  text('connect', linked ? '条件 · ' + linked.name : '套用实验条件')
+  text('connect', linked ? libraryLabel('条件 · ', "Conditions · ") + linked.name : libraryLabel('套用实验条件', "Apply experiment conditions"))
   desk.decorate($('connect'))
 }
 function resetAnalysis() {
@@ -34,6 +43,7 @@ function resetAnalysis() {
 // analysis group. IDs are append-only within a workspace; clear the cache if
 // the library is replaced. A later selection never inherits an earlier one.
 const conditionScope = (() => {
+  const libraryLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
   const groups = new Map()
   let plan = null,
     active = null,
@@ -75,7 +85,7 @@ const conditionScope = (() => {
           // Never infer how a user intends to reinterpret an old absolute
           // voltage. These coordinates require explicit input in the new scale.
           fields[key].value = ''
-          fields[key].placeholder = '电位标度已改变，请重新填写'
+          fields[key].placeholder = libraryLabel('电位标度已改变，请重新填写', "Potential scale changed; enter the values again")
         }
       }
     }
@@ -90,27 +100,39 @@ const conditionScope = (() => {
     $('area').value = r.area === 'recorded' ? '' : (r.area ?? '')
     reflayout()
   }
+  function displayLabels(active = true) {
+    const scale = $('options').elements.basis
+    const ownRef = active && scale.value === 'recorded'
+    const unknown = $('kind').querySelector?.('[value=""]')
+    if (unknown) unknown.textContent = ownRef
+      ? libraryLabel('按各记录参比', 'Use each record’s reference')
+      : libraryLabel('参比未确认', 'Reference not confirmed')
+    const option = scale.querySelector?.('[value="recorded"]')
+    if (option) option.textContent = libraryLabel('按各记录参比 → RHE', 'Recorded references → RHE')
+    const toggle = $('recordedArea')
+    if (toggle) {
+      toggle.textContent = recordedArea && active ? libraryLabel('各自面积 ✓', 'Individual areas ✓') : libraryLabel('按各自面积', 'Use individual areas')
+      toggle.title = libraryLabel('切换每条曲线的已记录面积归一化 / 绝对电流', 'Toggle individual recorded-area normalization / absolute current')
+    }
+    $('area').placeholder = recordedArea && active ? libraryLabel('各自面积', 'Individual areas') : libraryLabel('选填', 'Optional')
+    $('area').title = recordedArea && active
+      ? libraryLabel('各曲线使用自己的已记录面积；点击按钮切回绝对电流', 'Each curve uses its recorded area; click to return to absolute current')
+      : libraryLabel('电极面积；未填时显示绝对电流', 'Electrode area; absolute current is shown if unspecified')
+  }
   function displayModes(active = true) {
     const scale = $('options').elements.basis
     const option = scale.querySelector?.('[value="recorded"]')
     if (option) option.hidden = !active || !refAvailable
     const ownRef = active && scale.value === 'recorded'
-    const unknown = $('kind').querySelector?.('[value=""]')
-    if (unknown) unknown.textContent = ownRef ? '按各记录参比' : '参比未确认'
     $('kind').disabled = $('offset').disabled = ownRef
     if (ownRef) $('temp').disabled = $('ph').disabled = true
     else reflayout()
     const toggle = $('recordedArea')
     if (toggle) {
       toggle.hidden = !active || !areaAvailable
-      toggle.textContent = recordedArea && active ? '各自面积 ✓' : '按各自面积'
       toggle.setAttribute('aria-pressed', String(recordedArea && active))
     }
-    $('area').placeholder = recordedArea && active ? '各自面积' : '选填'
-    $('area').title =
-      recordedArea && active
-        ? '各曲线使用自己的已记录面积；点击按钮切回绝对电流'
-        : '电极面积；未填时显示绝对电流'
+    displayLabels(active)
   }
   function install(r) {
     write(r)
@@ -228,12 +250,12 @@ const conditionScope = (() => {
   }
   function attach() {
     const current = $('kind').value
-    $('kind').insertBefore(new Option('参比未确认', ''), $('kind').firstChild)
+    $('kind').insertBefore(new Option(libraryLabel('参比未确认', "Reference not confirmed"), ''), $('kind').firstChild)
     $('kind').value = current
-    const opt = new Option('按各记录参比 → RHE', 'recorded')
+    const opt = new Option(libraryLabel('按各记录参比 → RHE', "Recorded references → RHE"), 'recorded')
     opt.hidden = true
     $('options').elements.basis.add(opt)
-    const toggle = btn('按各自面积', () => {
+    const toggle = btn(libraryLabel('按各自面积', "Use individual areas"), () => {
       if (!areaAvailable || view !== 'curve' || (playing && signalInput.active)) return
       recordedArea = !recordedArea
       $('area').value = ''
@@ -241,7 +263,7 @@ const conditionScope = (() => {
       schedule(0)
     })
     toggle.id = 'recordedArea'
-    toggle.title = '切换每条曲线的已记录面积归一化 / 绝对电流'
+    toggle.title = libraryLabel('切换每条曲线的已记录面积归一化 / 绝对电流', "Toggle individual recorded-area normalization / absolute current")
     toggle.hidden = true
     $('area').parentElement.insertAdjacentElement('afterend', toggle)
     $('strip').addEventListener('input', confirm, true)
@@ -254,6 +276,7 @@ const conditionScope = (() => {
     apply,
     switch: switchTo,
     attach,
+    localize: () => displayLabels(view === "curve"),
     mode: () => kind,
     area,
     individual,
@@ -274,9 +297,9 @@ function applySettings(r, target = 'current') {
 function conditions() {
   const options = queue.map((r, i) => [i, code(r.tech) + '　' + r.name])
   if (!options.length)
-    return dialog('套用实验条件', [
-      el('p', '先在实验设计里加入实验，或打开一份已保存的方案。'),
-      btn('去实验设计', () => {
+    return dialog(libraryLabel('套用实验条件', "Apply experiment conditions"), [
+      el('p', libraryLabel('先在实验设计里加入实验，或打开一份已保存的方案。', "Add an experiment in Experiment design, or open a saved plan.")),
+      btn(libraryLabel('去实验设计', "Go to Experiment design"), () => {
         $('box').close()
         switchView('wave')
       }),
@@ -301,7 +324,7 @@ function conditions() {
       name,
       ['she', 'total'].includes(ref.kind) ? ref.offset + ' V' : '',
       ref.kind === 'total' ? '' : 'pH ' + ref.ph + '　' + ref.temp + ' °C',
-      r.area ? r.area + ' cm²' : '面积未填',
+      r.area ? r.area + ' cm²' : libraryLabel('面积未填', "Area unspecified"),
     ]
       .filter(Boolean)
       .join('　')
@@ -313,12 +336,12 @@ function conditions() {
         .join('\n')
   }
   pick.onchange()
-  dialog('套用实验条件', [
-    line('选择实验', pick),
+  dialog(libraryLabel('套用实验条件', "Apply experiment conditions"), [
+    line(libraryLabel('选择实验', "Select experiment"), pick),
     summary,
     mismatch,
-    el('p', '更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。'),
-    btn('应用并更新曲线', () => {
+    el('p', libraryLabel('更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。', "Update workspace reference, pH, temperature and area. Original data and scan rates remain unchanged. Limits are used only for offline estimation.")),
+    btn(libraryLabel('应用并更新曲线', "Apply and update curves"), () => {
       associate(queue[+pick.value])
       const scale = $('options').elements.basis
       if (
@@ -328,7 +351,7 @@ function conditions() {
       )
         scale.value = 'raw'
       applySettings(linked)
-      text('connect', '条件 · ' + linked.name)
+      text('connect', libraryLabel('条件 · ', "Conditions · ") + linked.name)
       $('box').close()
       schedule(0)
     }),
@@ -359,8 +382,8 @@ function updateSelection() {
   showResistor(resistor)
   conditionScope.select(ids)
   if (we1Selection(ids)) $('options').elements.basis.value = 'original'
-  text('selected', '已选 ' + ids.length + ' / ' + files.length + ' 条' + (kind ? '　' + types[kind] : ''))
-  text('plotName', kind ? types[kind] : '数据曲线')
+  text('selected', libraryLabel('已选 ', "Selected ") + ids.length + ' / ' + files.length + libraryLabel(' 条', " traces") + (kind ? '　' + traceTypeLabel(kind) : ''))
+  text('plotName', kind ? traceTypeLabel(kind) : libraryLabel('数据曲线', "Data curves"))
   $('batchFiles').disabled = !kind
   $('gridOpen').disabled = !kind
   $('single').disabled = ids.length < 2
@@ -453,10 +476,50 @@ function updateSelection() {
   $('export').hidden = !kind
   $('resultTitle').hidden = !kind
   $('next').hidden = !!kind
-  $('same').title = '在搜索结果中选择同方法、同通道的曲线'
+  $('same').title = libraryLabel('在搜索结果中选择同方法、同通道的曲线', "Select curves from the same method and channel in search results")
   $('connect').disabled = !kind || passive
   $('connect').hidden = passive
   $('reuseTrial').hidden = ids.length !== 1 || !files[ids[0]]?.at(-1)?.trial
+}
+// Language changes update only existing labels, not selected IDs, options,
+// graph mode, data, linked plans or the partially edited analysis form.
+function localizeFileLibrary() {
+  if (typeof files === 'undefined' || !$('files') || !$('libraryScope')) return
+  const ids = checked(), kind = files[ids[0]]?.[1]
+  text('selected', libraryLabel('已选 ', 'Selected ') + ids.length + ' / ' + files.length + libraryLabel(' 条', ' traces') + (kind ? '　' + traceTypeLabel(kind) : ''))
+  const plotTitle = $('plotName')?.textContent
+  if (view === 'curve' && [types[kind], englishTypes[kind], '数据曲线', 'Data curves'].includes(plotTitle))
+    text('plotName', kind ? traceTypeLabel(kind) : libraryLabel('数据曲线', 'Data curves'))
+  text('connect', linked ? libraryLabel('条件 · ', 'Conditions · ') + linked.name : libraryLabel('套用实验条件', 'Apply experiment conditions'))
+  desk.decorate($('connect'))
+  const lines = $('files').children
+  if (!files.length && lines[0]?.tagName === 'P') lines[0].textContent = libraryLabel(
+    '导入数据后，点文件名单独查看，勾选多条曲线叠加。',
+    'After importing, click a filename to view it alone; check multiple curves to overlay them.')
+  files.forEach((item, i) => {
+    const row = lines[i], name = item[0]
+    if (!row) return
+    const body = row.querySelector('button'), checkbox = row.querySelector('input')
+    if (body) {
+      body.title = libraryLabel('单独查看 ', 'View only ') + name
+      const labels = body.querySelectorAll('small')
+      if (labels[0]) labels[0].textContent = channelLine(item)
+      if (labels[1]) labels[1].textContent = libraryFilter.label(item)
+    }
+    if (checkbox) checkbox.title = libraryLabel('叠加 ', 'Overlay ') + name
+  })
+  libraryFilter.localize()
+  if (view === 'curve') conditionScope.localize()
+  if ($('same')) $('same').title = libraryLabel('在搜索结果中选择同方法、同通道的曲线', 'Select curves from the same method and channel in search results')
+  const labels = analysisModeLabels()
+  for (const button of $('modes').querySelectorAll('[data-mode]')) {
+    const label = labels[button.dataset.mode]
+    const node = Array.from(button.childNodes).find(n => n.nodeType === 3)
+    if (node && label) node.nodeValue = label
+  }
+  text('toQuant', $('mode').value === 'report'
+    ? libraryLabel('编辑定量报告…', 'Edit quantitation report…')
+    : libraryLabel('用于标定与定量…', 'Use for calibration and quantitation…'))
 }
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
@@ -483,15 +546,15 @@ function benchParts(name) {
 function channelLine([name, k, n, rate, technique, origin]) {
   const part = origin === 'internal' && benchParts(name)
   const before = part
-    ? '内置电阻　' + part.time
+    ? libraryLabel('内置电阻　', "Internal resistor　") + part.time
     : ['phases', 'trial'].includes(origin)
-      ? technique + ' · 合成试读'
+      ? technique + libraryLabel(' · 合成试读', " · Synthetic trial")
       : origin === 'we1'
-        ? technique + ' · 外接 WE1 模拟电解池'
+        ? technique + libraryLabel(' · 外接 WE1 模拟电解池', " · External WE1 dummy cell")
         : technique === 'ECN'
-          ? 'ECN · ' + (k === 'U' ? '电压' : '电流')
-          : technique || types[k]
-  return before + '　' + n.toLocaleString() + ' 点' + (rate ? '　' + rate + ' mV/s' : '')
+          ? 'ECN · ' + (k === 'U' ? libraryLabel('电压', "Voltage") : libraryLabel('电流', "Current"))
+          : technique || traceTypeLabel(k)
+  return before + '　' + n.toLocaleString() + libraryLabel(' 点', " points") + (rate ? '　' + rate + ' mV/s' : '')
 }
 function addTraceLine(item, i, selected) {
   const [name, , , , , origin] = item
@@ -504,14 +567,14 @@ function addTraceLine(item, i, selected) {
   const line = el('div', ''),
     c = el('input', '')
   const body = btn('', () => selectFiles([i]))
-  body.title = '单独查看 ' + name
+  body.title = libraryLabel('单独查看 ', "View only ") + name
   body.append(el('strong', title), el('small', channelLine(item)))
   const received = libraryFilter.label(item)
   if (received) body.append(el('small', received))
   c.type = 'checkbox'
   c.checked = selected
   c.value = i
-  c.title = '叠加 ' + name
+  c.title = libraryLabel('叠加 ', "Overlay ") + name
   c.onchange = () => {
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
@@ -534,7 +597,7 @@ function drawFiles(list, ids, errors, restore = false, settings = null) {
   text('pct', '100%')
   files = list
   $('files').replaceChildren()
-  if (!list.length) $('files').append(el('p', '导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
+  if (!list.length) $('files').append(el('p', libraryLabel('导入数据后，点文件名单独查看，勾选多条曲线叠加。', "After importing, click a filename to view it alone; check multiple curves to overlay them.")))
   list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))
   text('errors', errors.join('\n'))
   libraryFilter.refresh(ids)
@@ -549,7 +612,7 @@ function setupLibrary() {
   bind('compareConditions', showConditions)
   bind('panelsOpen', () => {
     if (conditionScope.individual())
-      throw Error('按各记录换算当前支持叠图及导出；分图请分别选择曲线的实际条件或使用原始单位。')
+      throw Error(libraryLabel('按各记录换算当前支持叠图及导出；分图请分别选择曲线的实际条件或使用原始单位。', "Individual recorded conversions currently support overlay and export. For separate panels, select the actual conditions for each curve separately or use the original units."))
     panelView.open()
   })
   bind('connect', conditions)
@@ -558,11 +621,11 @@ function setupLibrary() {
     if (playing || ids.length !== 1) return
     const [data] = await api('metadata', ids)
     const plan = data['试读方案']
-    if (!plan || code(plan.tech) !== files[ids[0]]?.[4]) throw Error('试读方案与所选方法不符')
+    if (!plan || code(plan.tech) !== files[ids[0]]?.[4]) throw Error(libraryLabel('试读方案与所选方法不符', "Trial plan does not match the selected method"))
     await api('queue', [plan])
     if (playing || checked().join() !== ids.join()) return
     openDesign(plan)
-    status('已载入试读时的参数与参比条件，原记录和实验序列保持不变')
+    status(libraryLabel('已载入试读时的参数与参比条件，原记录和实验序列保持不变', "Loaded trial parameters and reference conditions; original record and experiment sequence remain unchanged"))
   })
   bind('bring', () => $('open').click())
   bind('single', () => selectFiles(checked().slice(0, 1)))
@@ -582,11 +645,39 @@ function setupLibrary() {
         channel(item) === channel(first)
       return match && !$('files').children[i].hidden ? [i] : []
     })
-    if (!ids.length) throw Error('筛选结果中没有同类曲线')
+    if (!ids.length) throw Error(libraryLabel('筛选结果中没有同类曲线', "No matching curves in the filtered results"))
     selectFiles(ids)
   })
   $('filter').oninput = libraryFilter.apply
   $('libraryScope').onchange = libraryFilter.apply
+}
+function analysisModeLabels() {
+  return {
+    raw: activeKind === 'Z' ? 'Nyquist' : libraryLabel('曲线 / 极值', 'Curve / extrema'),
+    ssfSweep: libraryLabel('扫描分段', 'Sweep segments'),
+    ssfHold: libraryLabel('阶跃分段', 'Step segments'),
+    chargeTime: libraryLabel('累积电量', 'Accumulated charge'),
+    netCharge: libraryLabel('扣背景电量', 'Background-subtracted charge'),
+    pulseCharge: libraryLabel('积分窗核对', 'Integration-window check'),
+    pulsePairs: libraryLabel('两组差值', 'Paired difference'),
+    currentRatio: libraryLabel('电流比', 'Current ratio'),
+    fourier: libraryLabel('谐波与频谱', 'Harmonics and spectrum'),
+    autopeak: libraryLabel('自动寻峰', 'Automatic peak detection'),
+    manual: libraryLabel('手动画线', 'Manual baseline'),
+    window: files[checked()[0]]?.[1] === 'E' ? libraryLabel('两点基线', 'Two-point baseline') : libraryLabel('区间统计', 'Interval statistics'),
+    report: libraryLabel('定量报告', 'Quantitation report'),
+    special: libraryLabel('特征图', 'Characteristic plot'),
+    tafel: libraryLabel('Tafel 斜率', 'Tafel slope'),
+    corrosion: libraryLabel('腐蚀分析', 'Corrosion analysis'),
+    cvmodel: libraryLabel('机理拟合', 'Mechanism fitting'),
+    cap: 'Cdl / ECSA',
+    eis: libraryLabel('快速 RC 拟合', 'Quick RC fit'),
+    circuit: libraryLabel('等效电路', 'Equivalent circuit'),
+    bode: libraryLabel('Bode 幅值', 'Bode magnitude'),
+    negative: libraryLabel('Bode 负相位', 'Bode negative phase'),
+    phase: libraryLabel('Bode 相位', 'Bode phase'),
+    transform: libraryLabel('数据变换', 'Data transform'),
+  }
 }
 function mode(v, allowed = null) {
   $('mode').value = v
@@ -598,37 +689,12 @@ function mode(v, allowed = null) {
   circuits.show(v === 'circuit')
   $('toQuant').hidden =
     !['autopeak', 'window', 'manual', 'report'].includes(v) || !['E', 't'].includes(activeKind)
-  text('toQuant', v === 'report' ? '编辑定量报告…' : '用于标定与定量…')
+  text('toQuant', v === 'report' ? libraryLabel('编辑定量报告…', "Edit quantitation report…") : libraryLabel('用于标定与定量…', "Use for calibration and quantitation…"))
   configureTransform()
   for (const k of ['tafel', 'corrosion', 'cap'])
     document.querySelectorAll('.' + k).forEach((n) => (n.hidden = k !== v))
   $('modes').replaceChildren()
-  for (const [k, t] of Object.entries({
-    raw: activeKind === 'Z' ? 'Nyquist' : '曲线 / 极值',
-    ssfSweep: '扫描分段',
-    ssfHold: '阶跃分段',
-    chargeTime: '累积电量',
-    netCharge: '扣背景电量',
-    pulseCharge: '积分窗核对',
-    pulsePairs: '两组差值',
-    currentRatio: '电流比',
-    fourier: '谐波与频谱',
-    autopeak: '自动寻峰',
-    manual: '手动画线',
-    window: files[checked()[0]]?.[1] === 'E' ? '两点基线' : '区间统计',
-    report: '定量报告',
-    special: '特征图',
-    tafel: 'Tafel 斜率',
-    corrosion: '腐蚀分析',
-    cvmodel: '机理拟合',
-    cap: 'Cdl / ECSA',
-    eis: '快速 RC 拟合',
-    circuit: '等效电路',
-    bode: 'Bode 幅值',
-    negative: 'Bode 负相位',
-    phase: 'Bode 相位',
-    transform: '数据变换',
-  })) {
+  for (const [k, t] of Object.entries(analysisModeLabels())) {
     if (allowed && !allowed.includes(k)) continue
     const b = btn(t, () => {
       if (k === 'special' && v !== k) graphs.choose()
@@ -685,35 +751,35 @@ function syncFourier() {
       menu.dispatchEvent(new Event('input', { bubbles: true }))
     })
     b.setAttribute('aria-pressed', String(active === key))
-    b.title = '第 ' + k + ' 次谐波' + (sameHz ? ' · ' + +(hz * k).toPrecision(6) + ' Hz' : '')
+    b.title = libraryLabel('第 ', "Harmonic ") + k + libraryLabel(' 次谐波', "") + (sameHz ? ' · ' + +(hz * k).toPrecision(6) + ' Hz' : '')
     picker.append(b)
   }
   picker.hidden = bands < 2
   const order = /^(?:h|old)(\d)$/.exec(active)
   const frequency = order ? hz * +order[1] : hz
   const cue = fitting
-    ? '每周期同时估计直线背景和 1–6 阶谐波'
+    ? libraryLabel('每周期同时估计直线背景和 1–6 阶谐波', "Estimate linear background and harmonics 1–6 simultaneously per cycle")
     : harmonic && !enough
-      ? '联合拟合至少需要 16 点/周期'
+      ? libraryLabel('联合拟合至少需要 16 点/周期', "Joint fitting requires at least 16 points per cycle")
       : legacy
         ? active === 'oldDC'
-          ? '整段周期均值'
-          : '按原厂分组取平均绝对偏差'
+          ? libraryLabel('整段周期均值', "Whole-cycle mean")
+          : libraryLabel('按原厂分组取平均绝对偏差', "Mean absolute deviation using CHI grouping")
         : active === 'reopened'
-          ? '沿用原厂重开坐标，不改变原始电流'
+          ? libraryLabel('沿用原厂重开坐标，不改变原始电流', "Use the CHI reopened coordinates without changing original current")
           : active === 'spectrum'
-            ? '直流至奈奎斯特频率'
+            ? libraryLabel('直流至奈奎斯特频率', "DC to Nyquist frequency")
             : active === 'rms'
-              ? '每周期扣除直流均值'
-              : '每周期一个电位点'
+              ? libraryLabel('每周期扣除直流均值', "Remove the DC mean per cycle")
+              : libraryLabel('每周期一个电位点', "One potential point per cycle")
   const hint = canAlign
     ? alignment.value === 'aligned'
-      ? '。对齐仅用于完整记录，原始电流保持不变。'
-      : '。换向有重复读数，可切换对齐方式。'
+      ? libraryLabel('。对齐仅用于完整记录，原始电流保持不变。', ". Alignment applies only to complete records; original current is unchanged.")
+      : libraryLabel('。换向有重复读数，可切换对齐方式。', ". Turning points have repeat readings; alignment can be changed.")
     : ''
   text(
     'ftHint',
-    (sameHz ? (order ? '' : '基频 ') + +frequency.toPrecision(6) + ' Hz · ' : '') + cue + hint,
+    (sameHz ? (order ? '' : libraryLabel('基频 ', "Fundamental ")) + +frequency.toPrecision(6) + ' Hz · ' : '') + cue + hint,
   )
   menu.oninput = estimator.oninput = alignment.oninput = syncFourier
 }

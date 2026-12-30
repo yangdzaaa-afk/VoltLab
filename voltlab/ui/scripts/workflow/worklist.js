@@ -1,16 +1,17 @@
 'use strict'
+const worklistLabel = (zh, en) => typeof planLabel === 'function' ? planLabel(zh, en) : zh
 const batches = (() => {
   let active = null
   const stateName = (k) =>
     ({
-      complete: '完成',
-      stopped: '中止',
-      incomplete: '部分记录',
-      missing: '缺少文件',
-      pending: '待处理',
-      error: '异常',
-      recording: '记录中',
-      unavailable: '无法读取',
+      complete: worklistLabel('完成', 'Complete'),
+      stopped: worklistLabel('中止', 'Stopped'),
+      incomplete: worklistLabel('部分记录', 'Partial record'),
+      missing: worklistLabel('缺少文件', 'Missing file'),
+      pending: worklistLabel('待处理', 'Pending'),
+      error: worklistLabel('异常', 'Error'),
+      recording: worklistLabel('记录中', 'Recording'),
+      unavailable: worklistLabel('无法读取', 'Unavailable'),
     })[k] || k
   const node = (className, ...kids) => {
     const e = el('div', '')
@@ -41,26 +42,26 @@ const batches = (() => {
   const who = (i, n) => String(i + 1).padStart(2, '0') + ' / ' + String(n).padStart(2, '0')
   const info = (title, text) => node('batchNote', el('strong', title), el('span', text))
   const timeLabel = (r) =>
-    r?.kind === 'total' ? '实测偏移 ' + r.offset + ' V' : r ? 'pH ' + r.ph + ' · ' + r.temp + ' °C' : ''
+    r?.kind === 'total' ? worklistLabel('实测偏移 ', 'Measured offset ') + r.offset + ' V' : r ? 'pH ' + r.ph + ' · ' + r.temp + ' °C' : ''
   const modeTitle = (m) =>
     ({
-      rp: '极化电阻',
-      wave: '半对数图',
-      negative: 'Bode 负相位',
-      window: '区间统计',
-      raw: '曲线与极值',
+      rp: worklistLabel('极化电阻', 'Polarization resistance'),
+      wave: worklistLabel('半对数图', 'Semilog plot'),
+      negative: worklistLabel('Bode 负相位', 'Bode negative phase'),
+      window: worklistLabel('区间统计', 'Interval statistics'),
+      raw: worklistLabel('曲线与极值', 'Curve and extrema'),
     })[m] || modeName(m)
   function methodDescription(s) {
     const g = s.graph
     if (s.channels) return trialQueue.modeLabel(s, s.mode)
     if (s.kind === 'Z' && s.mode === 'raw') return 'Nyquist'
     if (s.mode !== 'special' || !g) return modeTitle(s.mode)
-    const summary = modeTitle(g.graphKind) + ' · 第 ' + g.graphSegment + ' 段'
+    const summary = modeTitle(g.graphKind) + worklistLabel(' · 第 ' + g.graphSegment + ' 段', ' · Segment ' + g.graphSegment)
     if (g.graphKind === 'rp')
       return (
         summary +
         ' · ' +
-        (g.graphCenter !== '' ? g.graphCenter + ' V vs RHE' : '自动过零') +
+        (g.graphCenter !== '' ? g.graphCenter + ' V vs RHE' : worklistLabel('自动过零', 'Automatic zero crossing')) +
         ' · ' +
         g.graphWidth +
         ' mV' +
@@ -68,12 +69,12 @@ const batches = (() => {
       )
     return (
       summary +
-      (g.graphLow !== '' ? ' · ' + g.graphLow + ' ～ ' + g.graphHigh + ' V vs RHE' : ' · 全段搜索')
+      (g.graphLow !== '' ? ' · ' + g.graphLow + ' ～ ' + g.graphHigh + ' V vs RHE' : worklistLabel(' · 全段搜索', ' · Entire segment'))
     )
   }
   const nameOf = (i) =>
     files[i]
-      ? [files[i][0], files[i][3] ? files[i][3] + ' mV/s' : null, files[i][2].toLocaleString() + ' 点']
+      ? [files[i][0], files[i][3] ? files[i][3] + ' mV/s' : null, files[i][2].toLocaleString() + worklistLabel(' 点', ' points')]
           .filter(Boolean)
           .join('　')
       : ''
@@ -88,13 +89,13 @@ const batches = (() => {
     const rows = resume?.rows ?? (planned ? queue : [])
     if (!files.length || (!rows.length && !resume && planned)) {
       const msg = rows.length
-        ? '已编排 ' + rows.length + ' 项实验。导入已保存的实验文件来核对条件、逐项回放并自动归档。'
-        : '先导入已有文件，或在左侧设置好实验后加入序列。'
-      const nodes = [info('离线回放', msg)]
+        ? worklistLabel('已编排 ' + rows.length + ' 项实验。导入已保存的实验文件来核对条件、逐项回放并自动归档。', rows.length + ' experiments scheduled. Import saved experiment files to review conditions, replay each item and archive automatically.')
+        : worklistLabel('先导入已有文件，或在左侧设置好实验后加入序列。', 'Import existing files or set experiment parameters on the left and add them to a sequence.')
+      const nodes = [info(worklistLabel('离线回放', 'Offline playback'), msg)]
       if (rows.length || !files.length)
         nodes.push(
           action(
-            '导入数据',
+            worklistLabel('导入数据', 'Import data'),
             async () => {
               await importFiles()
               if (files.length)
@@ -103,13 +104,13 @@ const batches = (() => {
             'batchImport',
           ),
         )
-      if (files.length) nodes.push(action('直接分析所选数据', () => open(false), 'batchOnly'))
-      nodes.push(btn('已归档的序列', history))
-      dialog('实验序列', nodes)
+      if (files.length) nodes.push(action(worklistLabel('直接分析所选数据', 'Analyze selected data directly'), () => open(false), 'batchOnly'))
+      nodes.push(btn(worklistLabel('已归档的序列', 'Archived sequences'), history))
+      dialog(worklistLabel('实验序列', 'Experiment sequence'), nodes)
       return
     }
     const ids = checked()
-    if (!rows.length && !resume && !ids.length) throw Error('请在左侧先勾选曲线')
+    if (!rows.length && !resume && !ids.length) throw Error(worklistLabel('请在左侧先勾选曲线', 'Select curves on the left first.'))
     const hints = await api('batchSuggest', { rows })
     const bindings =
       resume?.bindings ??
@@ -134,18 +135,18 @@ const batches = (() => {
   }
   function editBindings(state) {
     const { rows, hints, bindings, defaults } = state
-    const title = input(state.title, 'batchTitle', '组名')
+    const title = input(state.title, 'batchTitle', worklistLabel('组名', 'Group name'))
     title.oninput = () => (state.title = title.value)
     const mode = select([
-      ['raw', '曲线与极值'],
-      ['autopeak', '自动寻峰'],
-      ['eis', '快速 RC 拟合'],
-      ['bode', 'Bode 幅值'],
-      ['chargeTime', '累积电量'],
-      ['currentRatio', '电流比'],
-      ['corrosion', '腐蚀分析'],
-      ['rp', '极化电阻'],
-      ['wave', '半对数图'],
+      ['raw', worklistLabel('曲线与极值', 'Curve and extrema')],
+      ['autopeak', worklistLabel('自动寻峰', 'Automatic peak finding')],
+      ['eis', worklistLabel('快速 RC 拟合', 'Quick RC fitting')],
+      ['bode', worklistLabel('Bode 幅值', 'Bode magnitude')],
+      ['chargeTime', worklistLabel('累积电量', 'Accumulated charge')],
+      ['currentRatio', worklistLabel('电流比', 'Current ratio')],
+      ['corrosion', worklistLabel('腐蚀分析', 'Corrosion analysis')],
+      ['rp', worklistLabel('极化电阻', 'Polarization resistance')],
+      ['wave', worklistLabel('半对数图', 'Semilog plot')],
     ])
     mode.id = 'batchDefault'
     mode.value = state.lastMode || 'raw'
@@ -157,13 +158,13 @@ const batches = (() => {
     }
     const tools = node(
       'batchTools',
-      field('记录组名', title),
-      field('统一分析', mode),
-      btn('应用到兼容项', setAll),
+      field(worklistLabel('记录组名', 'Record group name'), title),
+      field(worklistLabel('统一分析', 'Common analysis'), mode),
+      btn(worklistLabel('应用到兼容项', 'Apply to compatible items'), setAll),
     )
     if (rows.length) {
       tools.append(
-        btn('按导入顺序配对', async () => {
+        btn(worklistLabel('按导入顺序配对', 'Match by import order'), async () => {
           const match = await api('batchSuggest', { rows, order: true })
           bindings.forEach((b, i) => {
             b.id = match.choices[i].selected
@@ -177,16 +178,16 @@ const batches = (() => {
     grid.append(
       node(
         'batchRow batchHeader',
-        ...['步骤与样品', '来源与通道', '分析方法', '导入标度与电流'].map((t) => el('b', t)),
+        ...[worklistLabel('步骤与样品', 'Steps and samples'), worklistLabel('来源与通道', 'Sources and channels'), worklistLabel('分析方法', 'Analysis method'), worklistLabel('导入标度与电流', 'Import scale and current')].map((t) => el('b', t)),
       ),
     )
     bindings.forEach((b, i) => {
       const plan = rows[i]
       const ids = hints.choices[i]?.ids ?? files.map((_, k) => k)
-      const sample = input(b.sample, null, '样品名称')
-      sample.setAttribute('aria-label', '第 ' + (i + 1) + ' 项样品')
+      const sample = input(b.sample, null, worklistLabel('样品名称', 'Sample name'))
+      sample.setAttribute('aria-label', worklistLabel('第 ' + (i + 1) + ' 项样品', 'Sample ' + (i + 1)))
       sample.oninput = () => (b.sample = sample.value)
-      const source = select([['', '请选择数据'], ...ids.map((k) => [k, nameOf(k)])])
+      const source = select([['', worklistLabel('请选择数据', 'Select data')], ...ids.map((k) => [k, nameOf(k)])])
       source.className = 'batchSource'
       source.value = b.id ?? ''
       source.title = b.id == null ? '' : nameOf(b.id)
@@ -194,24 +195,24 @@ const batches = (() => {
       analysis.className = 'batchMode'
       const how = el('small', '')
       const scale = select([
-        ['raw', '参比 → RHE'],
-        ['rhe', '已是 RHE'],
-        ['original', '原始电位'],
+        ['raw', worklistLabel('参比 → RHE', 'Reference → RHE')],
+        ['rhe', worklistLabel('已是 RHE', 'Already RHE')],
+        ['original', worklistLabel('原始电位', 'Raw potential')],
       ])
       scale.value = b.basis ?? 'raw'
       const sign = select([
-        ['record', '按记录'],
-        ['cathodic', '还原为正'],
-        ['anodic', '氧化为正'],
+        ['record', worklistLabel('按记录', 'As recorded')],
+        ['cathodic', worklistLabel('还原为正', 'Reduction positive')],
+        ['anodic', worklistLabel('氧化为正', 'Oxidation positive')],
       ])
       sign.value = b.currentSign ?? 'record'
       const referenceLabel = el('small', '')
       const showBasis = () => {
         referenceLabel.textContent =
           b.basis === 'original'
-            ? '保留原始电位'
+            ? worklistLabel('保留原始电位', 'Keep raw potential')
             : b.basis === 'rhe'
-              ? '数据已是 RHE'
+              ? worklistLabel('数据已是 RHE', 'Data already in RHE')
               : timeLabel(plan?.ref || b.ref || defaults.ref)
       }
       scale.onchange = () => {
@@ -221,9 +222,9 @@ const batches = (() => {
         reset()
       }
       sign.onchange = () => (b.currentSign = sign.value)
-      const start = input(b.fromX, null, '起点'),
-        end = input(b.toX, null, '终点'),
-        seg = input(b.segment ?? 1, null, '段')
+      const start = input(b.fromX, null, worklistLabel('起点', 'Start')),
+        end = input(b.toX, null, worklistLabel('终点', 'End')),
+        seg = input(b.segment ?? 1, null, worklistLabel('段', 'Segment'))
       let key1, key2
       start.oninput = () => (b[key1] = start.value)
       end.oninput = () => (b[key2] = end.value)
@@ -239,18 +240,18 @@ const batches = (() => {
         key2 = rp ? 'graphWidth' : wave ? 'graphHigh' : 'toX'
         start.value = b[key1] ?? ''
         end.value = b[key2] ?? ''
-        start.placeholder = rp ? '过零' : wave ? '下限' : '起点'
-        end.placeholder = rp ? '30' : wave ? '上限' : '终点'
+        start.placeholder = rp ? worklistLabel('过零', 'Zero crossing') : wave ? worklistLabel('下限', 'Lower limit') : worklistLabel('起点', 'Start')
+        end.placeholder = rp ? '30' : wave ? worklistLabel('上限', 'Upper limit') : worklistLabel('终点', 'End')
         const isE = files[b.id]?.[1] === 'E'
-        const potentialUnit = b.basis === 'original' ? 'V（原始参比）' : 'V vs RHE'
+        const potentialUnit = b.basis === 'original' ? worklistLabel('V（原始参比）', 'V (raw reference)') : 'V vs RHE'
         seg.hidden = !isE
         units.textContent = rp
-          ? '中心 ' + potentialUnit + ' · 总宽 mV · 段号'
+          ? worklistLabel('中心 ', 'Center ') + potentialUnit + worklistLabel(' · 总宽 mV · 段号', ' · Total width mV · Segment')
           : wave
-            ? '波位 ' + potentialUnit + ' · 段号'
+            ? worklistLabel('波位 ', 'Wave position ') + potentialUnit + worklistLabel(' · 段号', ' · Segment')
             : isE
-              ? potentialUnit + ' · 段号'
-              : '时间 / s'
+              ? potentialUnit + worklistLabel(' · 段号', ' · Segment')
+              : worklistLabel('时间 / s', 'Time / s')
       }
       analysis.onchange = reset
       const refresh = () => {
@@ -268,8 +269,8 @@ const batches = (() => {
         how.textContent =
           b.id == null
             ? b.source
-              ? '未找到原数据 · ' + b.source
-              : '未配对'
+              ? worklistLabel('未找到原数据 · ', 'Original data not found · ') + b.source
+              : worklistLabel('未配对', 'Unmatched')
             : [b.reason, f[4] || types[f[1]], types[f[1]]]
                 .filter(Boolean)
                 .filter((v, j, a) => a.indexOf(v) === j)
@@ -298,7 +299,7 @@ const batches = (() => {
         keep.checked = true
         const stored = b.recipe
         keep.onchange = () => (b.recipe = keep.checked ? stored : [])
-        third.append(field('保留处理步骤', keep))
+        third.append(field(worklistLabel('保留处理步骤', 'Keep processing steps'), keep))
       }
       grid.append(node('batchRow', first, node('', source, how), third, node('', scale, sign)))
     })
@@ -308,13 +309,13 @@ const batches = (() => {
       apply.type = 'checkbox'
       apply.checked = !!state.recipe
       apply.onchange = () => (state.recipe = apply.checked)
-      bottom.append(field('统一应用当前 ' + defaults.recipe.length + ' 步处理', apply))
+      bottom.append(field(worklistLabel('统一应用当前 ' + defaults.recipe.length + ' 步处理', 'Apply current ' + defaults.recipe.length + ' processing steps to all'), apply))
     }
     bottom.append(
-      btn('序列历史', history),
-      el('span', '共 ' + bindings.length + ' 项'),
+      btn(worklistLabel('序列历史', 'Sequence history'), history),
+      el('span', worklistLabel('共 ' + bindings.length + ' 项', bindings.length + ' items')),
       action(
-        '核对条件',
+        worklistLabel('核对条件', 'Review conditions'),
         async () => {
           const payload = {
             rows,
@@ -329,7 +330,7 @@ const batches = (() => {
         'batchCheck',
       ),
     )
-    show(rows.length ? '按实验方案配对' : '批量处理所选数据', tools, grid, bottom)
+    show(rows.length ? worklistLabel('按实验方案配对', 'Match experiment plans') : worklistLabel('批量处理所选数据', 'Batch-process selected data'), tools, grid, bottom)
   }
   function confirmGroup(group, state) {
     const rows = node('batchGrid'),
@@ -343,11 +344,11 @@ const batches = (() => {
         el(
           'span',
           s.state === 'complete'
-            ? '保留已有记录'
+            ? worklistLabel('保留已有记录', 'Retain existing record')
             : s.shift !== ''
-              ? 'RHE 偏移 ' + signed(+s.shift) + ' V'
+              ? worklistLabel('RHE 偏移 ', 'RHE offset ') + signed(+s.shift) + ' V'
               : s.basis === 'original'
-                ? '原始电位'
+                ? worklistLabel('原始电位', 'Raw potential')
                 : timeLabel(s.ref),
         ),
       )
@@ -355,10 +356,10 @@ const batches = (() => {
       rows.append(row)
     }
     const duration = select([
-      ['10', '每项 10 秒'],
-      ['30', '每项 30 秒'],
-      ['60', '每项 60 秒'],
-      ['3', '每项 3 秒'],
+      ['10', worklistLabel('每项 10 秒', '10 s / item')],
+      ['30', worklistLabel('每项 30 秒', '30 s / item')],
+      ['60', worklistLabel('每项 60 秒', '60 s / item')],
+      ['3', worklistLabel('每项 3 秒', '3 s / item')],
     ])
     duration.value = state.seconds
     duration.id = 'batchTime'
@@ -366,11 +367,11 @@ const batches = (() => {
     const ack = el('input', '')
     ack.type = 'checkbox'
     ack.id = 'batchAck'
-    const note = field('已复核以上差异，保留文件原始点和扫速，按选定条件分析', ack)
+    const note = field(worklistLabel('已复核以上差异，保留文件原始点和扫速，按选定条件分析', 'I reviewed the differences. Retain original data points and scan rates; analyze using the selected conditions.'), ack)
     note.hidden = !warnings
     let busy = false
     const commit = async (seconds) => {
-      if (warnings && !ack.checked) throw Error('请先核查差异，或返回修改配对')
+      if (warnings && !ack.checked) throw Error(worklistLabel('请先核查差异，或返回修改配对', 'Review the differences first, or return to edit the matches.'))
       if (active || busy) return
       busy = true
       try {
@@ -384,16 +385,16 @@ const batches = (() => {
     }
     const foot = node(
       'batchFoot',
-      btn('返回修改', () => editBindings(state)),
+      btn(worklistLabel('返回修改', 'Back to edit'), () => editBindings(state)),
       duration,
-      btn('直接处理并归档', () => commit(0)),
-      action('逐项回放并归档', () => commit(+duration.value), 'batchRun'),
+      btn(worklistLabel('直接处理并归档', 'Process and archive directly'), () => commit(0)),
+      action(worklistLabel('逐项回放并归档', 'Replay and archive sequentially'), () => commit(+duration.value), 'batchRun'),
     )
     show(
-      '核对实验条件',
+      worklistLabel('核对实验条件', 'Review experiment conditions'),
       info(
-        group.title + ' · ' + group.steps.length + ' 项',
-        warnings ? warnings + ' 项需要复核' : '每项将独立保存。数据来自已打开的文件。',
+        group.title + worklistLabel(' · ' + group.steps.length + ' 项', ' · ' + group.steps.length + ' items'),
+        warnings ? worklistLabel(warnings + ' 项需要复核', warnings + ' items require review') : worklistLabel('每项将独立保存。数据来自已打开的文件。', 'Each item will be saved independently. Data come from the open files.'),
       ),
       rows,
       note,
@@ -404,15 +405,15 @@ const batches = (() => {
     const progress = el('progress', '')
     progress.max = job.group.steps.length
     progress.value = 0
-    const msg = el('p', '准备文件…')
-    const cancel = btn('完成本项后停止', () => {
+    const msg = el('p', worklistLabel('准备文件…', 'Preparing files…'))
+    const cancel = btn(worklistLabel('完成本项后停止', 'Stop after this item'), () => {
       job.cancel = true
       cancel.disabled = true
-      msg.textContent = '正在保存当前实验…'
+      msg.textContent = worklistLabel('正在保存当前实验…', 'Saving current experiment…')
     })
     show(
-      '正在处理序列',
-      info(job.group.title, '已完成的项目可在历史中单独查看'),
+      worklistLabel('正在处理序列', 'Processing sequence'),
+      info(job.group.title, worklistLabel('已完成的项目可在历史中单独查看', 'Completed items can be viewed individually in History.')),
       progress,
       msg,
       node('batchFoot', cancel),
@@ -426,7 +427,7 @@ const batches = (() => {
     return {
       render(done) {
         progress.value = done
-        msg.textContent = '已完成 ' + done + ' / ' + progress.max + ' 项'
+        msg.textContent = worklistLabel('已完成 ' + done + ' / ' + progress.max + ' 项', 'Completed ' + done + ' / ' + progress.max + ' items')
       },
       detach() {
         $('box').removeEventListener('cancel', prevent)
@@ -462,7 +463,7 @@ const batches = (() => {
       text('batchNow', label)
       $('batchNow').hidden = false
       startPlayback(item.record)
-      status('序列回放 · ' + label)
+      status(worklistLabel('序列回放 · ', 'Sequence playback · ') + label)
     } catch (e) {
       if (playing) freeze(false)
       await api('batchStop', { key }).catch(() => {})
@@ -497,7 +498,7 @@ const batches = (() => {
       const last = group.steps.filter((s) => s.file && ['complete', 'stopped'].includes(s.state)).at(-1)
       if (last) await restoreRecord(last.file)
     } else schedule(0)
-    text('live', result.state === 'complete' ? '序列已归档' : '序列已停止 · 已保存记录保留')
+    text('live', result.state === 'complete' ? worklistLabel('序列已归档', 'Sequence archived') : worklistLabel('序列已停止 · 已保存记录保留', 'Sequence stopped · Saved records retained'))
     await details(key)
     if (result.error) issue(Error(result.error))
   }
@@ -515,31 +516,31 @@ const batches = (() => {
         el('span', stateName(s.state)),
       )
       if (s.file && ['complete', 'stopped', 'incomplete'].includes(s.state))
-        row.append(btn('打开分析', () => restoreRecord(s.file)))
+        row.append(btn(worklistLabel('打开分析', 'Open analysis'), () => restoreRecord(s.file)))
       if (group.trial && s.waitBefore) {
         const confirmed = s.waitConfirmed?.time
-        row.append(el('p', '运行前人工等待：' + s.waitBefore +
-          (confirmed ? ' · 确认记录 ' + confirmed.replace('T', ' ') : '')))
+        row.append(el('p', worklistLabel('运行前人工等待：', 'Manual wait before run: ') + s.waitBefore +
+          (confirmed ? worklistLabel(' · 确认记录 ', ' · Confirmed ') + confirmed.replace('T', ' ') : '')))
       }
       if (s.error) row.append(el('p', s.error))
       if (s.check?.text) row.append(el('p', s.check.text))
       if (s.note || s.warnings?.length) {
         const d = el('details', '')
-        d.append(el('summary', s.warnings.length ? '结果和条件差异' : '分析结果'))
+        d.append(el('summary', s.warnings.length ? worklistLabel('结果和条件差异', 'Results and condition differences') : worklistLabel('分析结果', 'Analysis results')))
         if (s.note) d.append(el('p', s.note))
         for (const msg of s.warnings) d.append(el('p', msg))
         row.append(d)
       }
       rows.append(row)
     }
-    const foot = node('batchFoot', btn('全部序列', history))
+    const foot = node('batchFoot', btn(worklistLabel('全部序列', 'All sequences'), history))
     if (canContinue && group.trial) {
-      const resume = btn('继续试读未完成项', () => trialQueue.open(group))
+      const resume = btn(worklistLabel('继续试读未完成项', 'Resume unfinished trials'), () => trialQueue.open(group))
       resume.id = 'resumeTrial'
       foot.append(resume)
     } else if (canContinue)
       foot.append(
-        btn('接着处理未完成项', async () => {
+        btn(worklistLabel('接着处理未完成项', 'Continue unfinished items'), async () => {
           const rem = await api('batchResume', { key })
           rem.key = key
           await open(!!rem.rows.length, rem)
@@ -548,7 +549,7 @@ const batches = (() => {
     if (count) {
       const save = async (cmd) => {
         foot.inert = true
-        text('feedback', '正在整理已完成的实验…')
+        text('feedback', worklistLabel('正在整理已完成的实验…', 'Preparing completed experiments…'))
         try {
           text('feedback', await api(cmd, { key }))
         } finally {
@@ -556,19 +557,19 @@ const batches = (() => {
         }
       }
       foot.append(
-        btn('多页 PDF', () => save('batchPdf')),
-        action('汇总 Excel', () => save('batchExcel'), 'batchXlsx'),
+        btn(worklistLabel('多页 PDF', 'Multipage PDF'), () => save('batchPdf')),
+        action(worklistLabel('汇总 Excel', 'Excel summary'), () => save('batchExcel'), 'batchXlsx'),
       )
     }
     show(
-      group.trial ? '连续试读记录 · 模拟信号' : '序列记录',
+      group.trial ? worklistLabel('连续试读记录 · 模拟信号', 'Sequential trial record · simulated signal') : worklistLabel('序列记录', 'Sequence record'),
       info(
         group.title,
-        '已完成 ' +
+        worklistLabel('已完成 ', 'Completed ') +
           count +
           ' / ' +
           group.steps.length +
-          ' 项　' +
+          worklistLabel(' 项　', ' items · ') +
           group.created.replace('T', ' ') +
           '　' +
           stateName(group.state),
@@ -585,7 +586,7 @@ const batches = (() => {
       b.className = 'record'
       b.disabled = group.state === 'unavailable'
       b.append(
-        el('strong', (group.trial ? '试读　' : '') + group.title),
+        el('strong', (group.trial ? worklistLabel('试读　', 'Trial · ') : '') + group.title),
         el(
           'small',
           group.created.replace('T', ' ') +
@@ -595,19 +596,19 @@ const batches = (() => {
             group.done +
             ' / ' +
             group.count +
-            ' 项',
+            worklistLabel(' 项', ' items'),
         ),
       )
       body.append(b)
     }
-    if (!list.length) body.append(el('p', '连续试读、配对回放和批量分析的记录与汇总都会保存在这里。'))
+    if (!list.length) body.append(el('p', worklistLabel('连续试读、配对回放和批量分析的记录与汇总都会保存在这里。', 'Sequential trials, paired playback and batch analysis records and summaries are saved here.')))
     show(
-      '序列历史',
+      worklistLabel('序列历史', 'Sequence history'),
       body,
       node(
         'batchFoot',
-        btn('单项记录', historyList),
-        btn('配对实验方案', () => open(true)),
+        btn(worklistLabel('单项记录', 'Individual records'), historyList),
+        btn(worklistLabel('配对实验方案', 'Match experiment plans'), () => open(true)),
       ),
     )
   }

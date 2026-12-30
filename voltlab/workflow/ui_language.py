@@ -1,4 +1,4 @@
-"""A local presentation preference only; English is a navigation preview."""
+"""Local presentation preference; English interface coverage remains partial."""
 
 import json
 import os
@@ -7,6 +7,7 @@ from uuid import uuid4
 from voltlab.workflow import sessions
 
 NAME = "ui-language.json"
+# Persist the original preview identifier for existing installations.
 MODES = ("zh-CN", "en-navigation-preview")
 
 
@@ -15,6 +16,7 @@ def _path():
 
 
 def _profile(language=MODES[0], warning=""):
+    # The API coverage key remains stable; it does not claim complete translation.
     return dict(language=language, coverage="navigation-preview", warning=warning)
 
 
@@ -41,7 +43,7 @@ def read():
 
 def confirm(data):
     if not isinstance(data, dict) or set(data) != {"language"} or data["language"] not in MODES:
-        raise ValueError("请选择中文或部分英文导航预览")
+        raise ValueError("请选择中文或部分英文界面预览")
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():

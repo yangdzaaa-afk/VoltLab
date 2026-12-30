@@ -60,7 +60,8 @@ def command(work, portable=False):
         args += ["--paths", str(preset), "--add-data", f"{preset / 'electrodesk.json'}{os.pathsep}."]
     for backend in ("svg", "pdf", "agg"):
         args += ["--hidden-import", f"matplotlib.backends.backend_{backend}"]
-    for path in validate_resources():
+    origin_template = ROOT / "voltlab" / "reporting" / "origin" / "empty.opju"
+    for path in [*validate_resources(), origin_template]:
         args += ["--add-data", f"{path}{os.pathsep}{path.parent.relative_to(ROOT)}"]
     for name in EXCLUDED:
         args += ["--exclude-module", name]

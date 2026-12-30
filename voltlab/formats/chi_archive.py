@@ -149,7 +149,15 @@ def details(key, fields, u, a, p, raw, n, tail, explicit):
     if key in {"CV", "LSV", "SCV", "TAFEL", "DPV", "NPV", "DNPV", "SWV", "ACV", "SHACV", "HMV", "FTACV"}:
         info["起始电位 / V"] = float(p[0])
         if key == "CV":
-            info.update({"上限电位 / V": float(p[2]), "下限电位 / V": float(p[3])})
+            info.update(
+                {
+                    "上限电位 / V": float(p[2]),
+                    "下限电位 / V": float(p[3]),
+                    # The stored final slot can be disabled; preserve its value
+                    # without labelling it an actually measured endpoint.
+                    "终止电位设定 / V": float(p[1]),
+                }
+            )
         else:
             info["终止电位 / V"] = float(p[1])
         info["电位间隔 / V"] = abs(float(p[8] if key in {"CV", "LSV", "SCV", "TAFEL", "FTACV"} else p[5]))

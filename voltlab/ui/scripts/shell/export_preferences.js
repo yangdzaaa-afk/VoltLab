@@ -1,40 +1,51 @@
 'use strict'
 
-const exportLabels = {
-  opju: 'OPJU · Origin 原生可编辑绘图工程',
-  png: 'PNG · 图片',
-  svg: 'SVG · 矢量图',
-  pdf: 'PDF · 论文图',
-  xlsx: 'Excel · 数据及分析结果',
-}
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const exportLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 
+const exportLabels = () => ({
+  opju: exportLabel('OPJU · Origin 原生可编辑绘图工程', 'OPJU · Origin project'),
+  png: exportLabel('PNG · 图片', 'PNG · Image'),
+  svg: exportLabel('SVG · 矢量图', 'SVG · Vector graphic'),
+  pdf: exportLabel('PDF · 论文图', 'PDF · Publication figure'),
+  xlsx: exportLabel('Excel · 数据及分析结果', 'Excel · Data and analysis results'),
+})
+
+// Native OPJU availability is decided by the backend, never inferred
+// from a language choice or the existence of an export preference.
+const exportNotes = settings => Object.values(settings.notes || {}).filter(x => typeof x === 'string' && x).map(note => el('p', note))
 async function exportPreferenceSettings() {
   const settings = await api('readExportPreferences')
-  const fields = Object.entries(exportLabels).map(([id, title]) => {
+  const fields = Object.entries(exportLabels()).map(([id, title]) => {
     const node = el('input', '')
     node.type = 'checkbox'
     node.checked = settings.formats.includes(id)
     node.setAttribute('aria-label', title)
-    const label = el('label', title + (settings.available.includes(id) ? '' : '（待接入）'))
+    const label = el('label', title + (settings.available.includes(id) ? '' : exportLabel('（待接入）', " (not available yet)")))
     label.prepend(node)
     return { id, node, label }
   })
-  const save = btn('保存默认导出格式', async () => {
+  const save = btn(exportLabel('保存默认导出格式', "Save default export formats"), async () => {
     const formats = fields.filter(({ node }) => node.checked).map(({ id }) => id)
-    if (!formats.length) throw Error('请至少选择一种默认导出格式')
+    if (!formats.length) throw Error(exportLabel('请至少选择一种默认导出格式', "Select at least one default export format"))
     const saved = await api('setExportPreferences', { formats })
-    status('默认导出格式：' + saved.formats.map((id) => id.toUpperCase()).join('、'))
+    status(exportLabel('默认导出格式：', "Default export formats: ") + saved.formats.map((id) => id.toUpperCase()).join('、'))
     await exportPreferenceSettings()
   })
   const nodes = [
-    el('p', '“按设置导出”使用以下格式。可同时选择多种；当前每种格式分别选择保存位置。原有单格式导出及原始 VLT 入口仍然有效。'),
+    el('p', exportLabel('“按设置导出”使用以下格式。可同时选择多种；当前每种格式分别选择保存位置。原有单格式导出及原始 VLT 入口仍然有效。', "Export defaults uses the following formats. Multiple formats may be selected; choose a save location for each. Individual exports and original VLT export remain available.")),
     ...fields.map(({ label }) => label),
-    el('p', 'OPJU 为默认选择，PNG 不默认勾选。暂未接入的格式可以保留为偏好，但不会自动替换为其他格式。'),
+    el('p', exportLabel(
+      'OPJU 导出依赖本机具备可用的 Orglab；首次在 Origin 打开需要允许工程事件，才能生成原生图形。请以实际导出和重开验证为准。',
+      'OPJU export requires an available local Orglab component. Origin must permit project events when first opening the file to create native graphs. Confirm support by actual export and reopening.')),
+    ...exportNotes(settings),
+    el('p', exportLabel('OPJU 为默认选择，PNG 不默认勾选。暂未接入的格式可以保留为偏好，但不会自动替换为其他格式。', "OPJU is selected by default; PNG is not. Unavailable formats may remain preferences, but are never silently replaced with other formats.")),
   ]
-  for (const reason of Object.values(settings.unavailable)) nodes.push(el('p', reason))
+  for (const [format, reason] of Object.entries(settings.unavailable))
+    nodes.push(el('p', exportLabel(reason, format.toUpperCase() + ' unavailable: ' + reason)))
   if (settings.warning) nodes.push(el('p', settings.warning))
-  nodes.push(save, btn('返回工作台设置', tools))
-  dialog('默认导出格式', nodes)
+  nodes.push(save, btn(exportLabel('返回工作台设置', "Back to workbench settings"), tools))
+  dialog(exportLabel('默认导出格式', "Default export formats"), nodes)
 }
 
 let exportInProgress = false
@@ -45,12 +56,12 @@ async function exportChosenFormats(formats) {
   try {
     // Recheck the visible chart's export state at the time of the explicit
     // request. Use the same snapshot of chart/selection for every format.
-    if ($('preferredExport').disabled) throw Error('请等待当前图更新完成后再导出')
+    if ($('preferredExport').disabled) throw Error(exportLabel('请等待当前图更新完成后再导出', "Wait for the current figure to finish updating before exporting"))
     const p = payload()
     for (const format of formats) {
       const reply = await api(format, p)
       if (reply === '已取消') {
-        status((completed.length ? completed.join('；') + '；' : '') + '已取消后续导出')
+        status((completed.length ? completed.join('；') + '；' : '') + exportLabel('已取消后续导出', "Remaining exports cancelled"))
         return
       }
       completed.push(format.toUpperCase() + '：' + reply)
@@ -71,18 +82,21 @@ async function preferredExport() {
   const missing = settings.formats.filter((fmt) => !settings.available.includes(fmt))
   if (missing.length || settings.warning) {
     const nodes = [
-      el('p', '已选格式：' + settings.formats.map((fmt) => fmt.toUpperCase()).join('、')),
-      ...missing.map((fmt) => el('p', (fmt.toUpperCase() + '：' + (settings.unavailable[fmt] || '当前不可用')))),
+      el('p', exportLabel('已选格式：', "Selected formats: ") + settings.formats.map((fmt) => fmt.toUpperCase()).join('、')),
+      ...missing.map((fmt) => el('p', (fmt.toUpperCase() + '：' + (settings.unavailable[fmt]
+          ? exportLabel(settings.unavailable[fmt], 'Unavailable: ' + settings.unavailable[fmt])
+          : exportLabel('当前不可用', 'Currently unavailable'))))),
     ]
+    nodes.push(...exportNotes(settings))
     if (settings.warning) nodes.push(el('p', settings.warning))
     if (formats.length) {
-      nodes.push(btn('仅导出已选可用格式：' + formats.map((fmt) => fmt.toUpperCase()).join('、'), async () => {
+      nodes.push(btn(exportLabel('仅导出已选可用格式：', "Export only selected available formats: ") + formats.map((fmt) => fmt.toUpperCase()).join('、'), async () => {
         $('box').close()
         await exportChosenFormats(formats)
       }))
-    } else nodes.push(el('p', '本次没有可直接导出的所选格式；不会自动生成其他文件。'))
-    nodes.push(btn('修改默认导出格式…', exportPreferenceSettings))
-    dialog('默认导出格式 · 当前能力提示', nodes)
+    } else nodes.push(el('p', exportLabel('本次没有可直接导出的所选格式；不会自动生成其他文件。', "None of the selected formats are currently available. Other files will not be generated automatically.")))
+    nodes.push(btn(exportLabel('修改默认导出格式…', "Change default export formats…"), exportPreferenceSettings))
+    dialog(exportLabel('默认导出格式 · 当前能力提示', "Default export formats · Availability"), nodes)
     return
   }
   await exportChosenFormats(formats)

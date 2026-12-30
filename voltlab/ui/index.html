@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh">
-  <meta charset="utf-8" /><title>VoltLab · 电化学工作站</title>
+  <meta charset="utf-8" /><title data-ui-text="VoltLab · Electrochemical Workstation">VoltLab · 电化学工作站</title>
   <link rel="stylesheet" href="styles/base.css" />
   <link rel="stylesheet" href="styles/layout.css" />
   <link rel="stylesheet" href="styles/plots/measurement.css" />
@@ -53,73 +53,73 @@
       aria-haspopup="true"
       aria-expanded="false"
       aria-controls="projectMenu"
-      title="项目 · 新建、打开或保存整个工作区"
+      title="项目 · 新建、打开或保存整个工作区" data-ui-title="New, open or save a project" data-ui-text="Project"
     >
       项目
     </button>
     <nav>
-      <button id="wave" title="实验设计  Alt+1">实验设计</button
-      ><button id="curve" title="数据分析  Alt+2">数据分析</button>
+      <button id="wave" title="实验设计  Alt+1" data-ui-title="Experiment design  Alt+1" data-ui-text="Experiment">实验设计</button
+      ><button id="curve" title="数据分析  Alt+2" data-ui-title="Data analysis  Alt+2" data-ui-text="Analysis">数据分析</button>
     </nav>
-    <button id="open" title="导入数据  Ctrl+O">导入数据</button><button id="load">打开方案</button
-    ><button id="archive">历史记录</button> <i class="divider"></i><button id="quant">定量分析</button
-    ><button id="circuits">等效电路</button><button id="cvSim">CV 模拟</button
-    ><button id="more">工具</button> <span class="spacer"></span
-    ><button id="ports" title="查看连接、诊断与空载采集"><em></em><span>CHI660E　</span>USB</button>
+    <button id="open" title="导入数据  Ctrl+O" data-ui-title="Import data  Ctrl+O" data-ui-text="Import">导入数据</button><button id="load" data-ui-text="Open plan">打开方案</button
+    ><button id="archive" data-ui-text="History">历史记录</button> <i class="divider"></i><button id="quant" data-ui-text="Quantitation">定量分析</button
+    ><button id="circuits" data-ui-text="Circuits">等效电路</button><button id="cvSim" data-ui-text="CV simulation">CV 模拟</button
+    ><button id="more" data-ui-text="Tools">工具</button> <span class="spacer"></span
+    ><button id="ports" title="查看连接、诊断与空载采集" data-ui-title="Inspect connection, diagnostics and open-input acquisition"><em></em><span>CHI660E　</span>USB</button>
   </header>
-  <section id="projectMenu" hidden aria-label="项目">
+  <section id="projectMenu" hidden aria-label="项目" data-ui-aria-label="Project">
     <div><strong id="projectName"></strong><small id="projectSummary"></small></div>
-    <button id="projectNew">新建项目<kbd>Ctrl+N</kbd></button>
-    <button id="projectOpen">打开文件…<kbd>Ctrl+Shift+O</kbd></button>
-    <button id="projectSave">项目另存为…<kbd>Ctrl+S</kbd></button>
+    <button id="projectNew" data-ui-text="New project">新建项目<kbd>Ctrl+N</kbd></button>
+    <button id="projectOpen" data-ui-text="Open file…">打开文件…<kbd>Ctrl+Shift+O</kbd></button>
+    <button id="projectSave" data-ui-text="Save project as…">项目另存为…<kbd>Ctrl+S</kbd></button>
     <div id="projectList" hidden></div>
     <p id="projectHint"></p>
   </section>
   <div id="strip">
     <div id="resistorStatus" hidden>
-      <b>内置 1 kΩ 电阻</b>
+      <b data-ui-text="Internal 1 kΩ resistor">内置 1 kΩ 电阻</b>
       <span id="resistorPlan"></span>
       <span id="resistorStats"></span>
     </div>
     <div id="we1Status" hidden>
-      <b>外接 WE1 模拟电解池</b>
-      <span>显示原始电位和电流，保留两个通道各自的采样时间。</span>
+      <b data-ui-text="External WE1 dummy cell">外接 WE1 模拟电解池</b>
+      <span data-ui-text="Shows raw potential and current, preserving each channel&#x27;s own sampling times.">显示原始电位和电流，保留两个通道各自的采样时间。</span>
     </div>
     <div id="nativeStatus" hidden>
-      <b>电极夹断开</b>
-      <span>空载读数只用于检查输入。需要换算时，在右侧选择电位标度。</span>
+      <b data-ui-text="Electrode clips disconnected">电极夹断开</b>
+      <span data-ui-text="Open-input readings are for input checks only. Select a potential scale on the right if conversion is needed.">空载读数只用于检查输入。需要换算时，在右侧选择电位标度。</span>
     </div>
-    <strong>参比电极</strong
+    <strong data-ui-text="Reference electrode">参比电极</strong
     ><select id="kind">
-      <option value="ags">Ag/AgCl · 饱和 KCl</option>
+      <option value="ags" data-ui-text="Ag/AgCl · saturated KCl">Ag/AgCl · 饱和 KCl</option>
       <option value="ag3">Ag/AgCl · 3 M KCl</option>
-      <option value="sce">甘汞 · 饱和 KCl</option>
-      <option value="she">自定义 · vs SHE</option>
-      <option value="total">实测总偏移 · 至 RHE</option>
+      <option value="sce" data-ui-text="Calomel · saturated KCl">甘汞 · 饱和 KCl</option>
+      <option value="she" data-ui-text="Custom · vs SHE">自定义 · vs SHE</option>
+      <option value="total" data-ui-text="Measured total offset · to RHE">实测总偏移 · 至 RHE</option>
     </select>
-    <label id="manual" hidden>偏移 <input id="offset" placeholder="V" /> V</label>
-    <label>pH <input id="ph" value="7.00" /></label><label>温度 <input id="temp" value="25" /> °C</label>
-    <i class="divider"></i><label>面积 <input id="area" placeholder="选填" /> cm²</label
+    <label id="manual" hidden data-ui-text="Offset">偏移 <input id="offset" placeholder="V" /> V</label>
+    <label>pH <input id="ph" value="7.00" /></label><label data-ui-text="Temperature">温度 <input id="temp" value="25" /> °C</label>
+    <i class="divider"></i><label data-ui-text="Area">面积 <input id="area" placeholder="选填" data-ui-placeholder="Optional" /> cm²</label
     ><span class="spacer"></span> <output id="shift">RHE</output>
   </div>
   <main>
     <aside id="library">
       <div class="head">
-        <h2 id="dataHeading">数据与通道</h2>
-        <button id="compareConditions" hidden title="并排检查原始采集条件">条件对照</button>
-        <button id="clear">清空</button>
+        <h2 id="dataHeading" data-ui-text="Data &amp; channels">数据与通道</h2>
+        <button id="compareConditions" hidden title="并排检查原始采集条件" data-ui-title="Compare original acquisition conditions side by side" data-ui-text="Conditions">条件对照</button>
+        <button id="clear" data-ui-text="Clear">清空</button>
       </div>
       <div id="find">
-        <input id="filter" placeholder="搜索文件或通道" type="search" />
-        <select id="libraryScope" aria-label="数据来源筛选" title="本次接收仅统计当前窗口中已结束的采集或离线接收">
-          <option value="all">全部曲线</option>
-          <option value="received">本次接收</option>
-          <option value="other">导入及其他</option>
+        <input id="filter" placeholder="搜索文件或通道" type="search" data-ui-placeholder="Search files or channels" />
+        <select id="libraryScope" aria-label="数据来源筛选" title="本次接收仅统计当前窗口中已结束的采集或离线接收" data-ui-aria-label="Filter by data source" data-ui-title="This session counts only completed acquisition or offline reception in the current window">
+          <option value="all" data-ui-text="All curves">全部曲线</option>
+          <option value="received" data-ui-text="This session">本次接收</option>
+          <option value="other" data-ui-text="Imported &amp; other">导入及其他</option>
         </select>
         <small id="libraryFilterStatus" aria-live="polite" hidden></small>
         <div class="foot">
-          <button id="same">叠加同类</button><button id="single" title="仅保留首条">只看首条</button
-          ><button id="panelsOpen" title="跨方法并排比较">并排比较</button>
+          <button id="same" data-ui-text="Overlay">叠加同类</button><button id="single" title="仅保留首条" data-ui-title="Keep only the first curve" data-ui-text="First only">只看首条</button
+          ><button id="panelsOpen" title="跨方法并排比较" data-ui-title="Compare methods side by side" data-ui-text="Compare">并排比较</button>
         </div>
       </div>
       <div class="scroll">
@@ -127,89 +127,92 @@
         <div id="files"></div>
       </div>
       <div id="link">
-        <button id="batchFiles">批量分析所选数据</button><small id="selected"></small
-        ><button id="reuseTrial" hidden title="把当时的参数、参比和面积载入实验设计，不会开始采集">
+        <button id="batchFiles" data-ui-text="Batch analysis">批量分析所选数据</button><small id="selected"></small
+        ><button id="reuseTrial" hidden title="把当时的参数、参比和面积载入实验设计，不会开始采集" data-ui-title="Load original parameters, reference and area into the experiment design; does not start acquisition" data-ui-text="Reuse plan">
           用原方案调参</button
-        ><button id="connect">套用实验条件</button><button id="watch">监测 BIN 目录</button
+        ><button id="connect" data-ui-text="Apply experiment conditions">套用实验条件</button><button id="watch" data-ui-text="Monitor BIN folder">监测 BIN 目录</button
         ><button id="watchLog" hidden></button>
       </div>
     </aside>
     <aside id="set">
       <div class="head">
-        <h2 id="experimentHeading">实验设置</h2>
-        <button id="all" title="全部实验方法  Ctrl+K">全部方法</button>
+        <h2 id="experimentHeading" data-ui-text="Experiment settings">实验设置</h2>
+        <button id="all" title="全部实验方法  Ctrl+K" data-ui-title="All experimental methods  Ctrl+K" data-ui-text="All methods">全部方法</button>
       </div>
       <div id="methods"></div>
       <form id="form">
         <div id="planIdentity">
           <h2 id="caption"></h2>
-          <button type="button" id="trySignal" title="用该方法的合成数据体验接收和分析，不连接仪器">
+          <button type="button" id="trySignal" title="用该方法的合成数据体验接收和分析，不连接仪器" data-ui-title="Try reception and analysis with synthetic data; no instrument connection" data-ui-text="Try simulated curve">
             试读曲线
           </button>
         </div>
         <div class="line planName">
-          <label for="name">实验名称</label><input id="name" value="CV_01" />
+          <label for="name" data-ui-text="Experiment name">实验名称</label><input id="name" value="CV_01" />
         </div>
         <div class="line">
-          <label>输入标度</label
+          <label data-ui-text="Input scale">输入标度</label
           ><select id="basis">
             <option value="rhe">V vs RHE</option>
-            <option value="raw">V vs 参比</option>
+            <option value="raw" data-ui-text="V vs reference">V vs 参比</option>
           </select>
         </div>
         <div id="inputs"></div>
       </form>
       <div class="foot" id="planActions">
-        <button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter">
+        <button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter" data-ui-title="Add or edit  Ctrl+Enter" data-ui-text="Add to experiment sequence">
           加入实验序列</button
-        ><button type="button" id="series">批量设置</button>
+        ><button type="button" id="series" data-ui-text="Batch setup">批量设置</button>
       </div>
     </aside>
     <div id="middle">
       <div class="bar">
         <div class="plotHeading">
-          <strong id="plotName">设定波形</strong>
-          <small id="source">离线预览</small>
+          <strong id="plotName" data-ui-text="Programmed waveform">设定波形</strong>
+          <small id="source" data-ui-text="Offline preview">离线预览</small>
         </div>
-        <div id="viewTools" role="toolbar" aria-label="坐标范围" hidden>
-          <button id="copyChart" aria-label="复制当前图" title="复制当前图像 · Ctrl+Shift+C"></button>
+        <div id="viewTools" role="toolbar" aria-label="坐标范围" hidden data-ui-aria-label="Axis range">
+          <button id="copyChart" aria-label="复制当前图" title="复制当前图像 · Ctrl+Shift+C" data-ui-aria-label="Copy current figure" data-ui-title="Copy current image · Ctrl+Shift+C"></button>
           <button
             id="annotate"
             title="标注文字 · 拖动可加箭头，Esc 退出"
             aria-label="图中标注"
             hidden
+            data-ui-title="Add text annotation · drag for an arrow; Esc to exit" data-ui-aria-label="Figure annotation"
           ></button>
           <button
             id="enlarge"
             aria-label="框选放大"
             title="框选放大 · 或用滚轮缩放，Ctrl 只缩放 X，Shift 只缩放 Y"
+            data-ui-aria-label="Box zoom" data-ui-title="Box zoom · or scroll to zoom; Ctrl for X only, Shift for Y only"
           ></button>
           <button
             id="translate"
             aria-label="平移"
             title="平移 · 也可按 Alt 或中键拖动，Esc 退出"
+            data-ui-aria-label="Pan" data-ui-title="Pan · Alt or middle-button drag; Esc to exit"
           ></button>
-          <button id="previousRange" aria-label="上一个范围" title="上一个范围"></button>
-          <button id="fullRange" aria-label="恢复全图" title="恢复全图 · 双击绘图区"></button>
+          <button id="previousRange" aria-label="上一个范围" title="上一个范围" data-ui-aria-label="Previous range" data-ui-title="Previous range"></button>
+          <button id="fullRange" aria-label="恢复全图" title="恢复全图 · 双击绘图区" data-ui-aria-label="Reset view" data-ui-title="Reset view · double-click plot area"></button>
         </div>
-        <button id="gridOpen">数据表</button><button id="editSignal">数据处理</button
-        ><button id="detail" hidden>看局部</button><button id="focus" title="展开绘图区">展开</button>
+        <button id="gridOpen" data-ui-text="Data table">数据表</button><button id="editSignal" data-ui-text="Process data">数据处理</button
+        ><button id="detail" hidden data-ui-text="Zoom detail">看局部</button><button id="focus" title="展开绘图区" data-ui-title="Expand plot area" data-ui-text="Expand">展开</button>
       </div>
       <div id="figure">
         <div id="recipeBar" hidden>
-          <span id="sequenceName"></span><button id="bypass">对照原始信号</button
-          ><button id="undoStep" title="Ctrl + Z">撤销</button
-          ><button id="redoStep" title="Ctrl + Y">重做</button>
+          <span id="sequenceName"></span><button id="bypass" data-ui-text="Compare with raw signal">对照原始信号</button
+          ><button id="undoStep" title="Ctrl + Z" data-ui-text="Undo">撤销</button
+          ><button id="redoStep" title="Ctrl + Y" data-ui-text="Redo">重做</button>
         </div>
         <div id="windowBar" hidden>
-          <label id="anchorStart"
-            >区间<input form="options" name="fromX" id="fromX" aria-label="区间下限" placeholder="起点"
+          <label id="anchorStart" data-ui-text="Range"
+            >区间<input form="options" name="fromX" id="fromX" aria-label="区间下限" placeholder="起点" data-ui-aria-label="Lower bound" data-ui-placeholder="Start"
           /></label>
           <span>—</span>
           <label
-            ><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点"
+            ><input form="options" name="toX" id="toX" aria-label="区间上限" placeholder="终点" data-ui-aria-label="Upper bound" data-ui-placeholder="End"
           /></label>
-          <span id="axisUnit">V</span><button id="resetWindow">重选</button>
+          <span id="axisUnit">V</span><button id="resetWindow" data-ui-text="Reselect">重选</button>
         </div>
         <div id="canvas">
           <img id="plot" draggable="false" />
@@ -228,31 +231,32 @@
       </div>
       <div id="readout"></div>
       <div id="transport">
-        <span id="batchNow" hidden></span><button id="play" class="primary">▶　回放</button
-        ><button id="finish" hidden>结束回放</button>
+        <span id="batchNow" hidden></span><button id="play" class="primary" data-ui-text="▶　Playback">▶　回放</button
+        ><button id="finish" hidden data-ui-text="End playback">结束回放</button>
         <select
           id="liveChannel"
           hidden
           aria-label="实时显示通道"
           title="切换实时显示通道，所有通道仍同时保存"
+          data-ui-aria-label="Live display channel" data-ui-title="Switch display channel; all channels continue to be saved"
         ></select>
         <label id="replay"
           ><input id="limit" type="range" min="1" max="100" value="100" /><output id="pct"
             >100%</output
           ></label
         >
-        <select id="speed" title="全程回放时长">
-          <option value="30">30 秒</option>
-          <option value="10">10 秒</option>
-          <option value="60">60 秒</option>
+        <select id="speed" title="全程回放时长" data-ui-title="Total playback duration">
+          <option value="30" data-ui-text="30 s">30 秒</option>
+          <option value="10" data-ui-text="10 s">10 秒</option>
+          <option value="60" data-ui-text="60 s">60 秒</option>
         </select>
       </div>
       <div id="lower">
         <div class="bar">
-          <strong id="sequenceHeading">实验序列</strong><small id="total"></small><span class="spacer"></span
-          ><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button
-          ><button id="save">保存方案</button><button id="matchQueue">配对回放</button
-          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析">
+          <strong id="sequenceHeading" data-ui-text="Sequence">实验序列</strong><small id="total"></small><span class="spacer"></span
+          ><button id="batchHistory" data-ui-text="Sequence history">序列记录</button><button id="importMacro" data-ui-text="Import macro">导入宏</button
+          ><button id="save" data-ui-text="Save plan">保存方案</button><button id="matchQueue" data-ui-text="Match playback">配对回放</button
+          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析" data-ui-title="Generate simulated signals sequentially, saving and analyzing automatically" data-ui-text="Sequential simulation">
             连续试读
           </button>
         </div>
@@ -261,20 +265,20 @@
     </div>
     <aside id="analyze">
       <div class="bar">
-        <button class="selected" id="analysisTab">分析</button><button id="resultTab">结果</button
-        ><button id="paperTab">图形设置</button>
+        <button class="selected" id="analysisTab" data-ui-text="Analysis">分析</button><button id="resultTab" data-ui-text="Results">结果</button
+        ><button id="paperTab" data-ui-text="Figure settings">图形设置</button>
       </div>
       <form id="styleForm" hidden>
-        <h2>期刊图预设</h2>
-        <label
+        <h2 data-ui-text="Journal figure preset">期刊图预设</h2>
+        <label data-ui-text="Layout"
           >版式<select name="layout">
-            <option value="single">单栏</option>
-            <option value="double">双栏</option>
+            <option value="single" data-ui-text="Single column">单栏</option>
+            <option value="double" data-ui-text="Double column">双栏</option>
           </select></label
         >
-        <label id="currentUnits"
+        <label id="currentUnits" data-ui-text="Current unit"
           >电流单位<select name="unit">
-            <option value="auto">自动选择</option>
+            <option value="auto" data-ui-text="Automatic">自动选择</option>
             <option>mA</option>
             <option>µA</option>
             <option>nA</option>
@@ -282,26 +286,26 @@
             <option>A</option>
           </select></label
         >
-        <label id="voltageUnits" hidden
+        <label id="voltageUnits" hidden data-ui-text="Voltage unit"
           >电压单位<select name="voltageUnit">
-            <option value="auto">自动选择</option>
+            <option value="auto" data-ui-text="Automatic">自动选择</option>
             <option>V</option>
             <option>mV</option>
             <option>µV</option>
             <option>nV</option>
           </select></label
         >
-        <label id="timeUnits" hidden
+        <label id="timeUnits" hidden data-ui-text="Time-axis display unit"
           >时间轴显示单位<select name="timeUnit">
-            <option value="auto">按时长自动</option>
-            <option value="s">秒 (s)</option>
-            <option value="min">分钟 (min)</option>
-            <option value="h">小时 (h)</option>
+            <option value="auto" data-ui-text="Automatic by duration">按时长自动</option>
+            <option value="s" data-ui-text="Seconds (s)">秒 (s)</option>
+            <option value="min" data-ui-text="Minutes (min)">分钟 (min)</option>
+            <option value="h" data-ui-text="Hours (h)">小时 (h)</option>
           </select></label
         >
-        <label id="chargeUnits" hidden
+        <label id="chargeUnits" hidden data-ui-text="Charge unit"
           >电量单位<select name="chargeUnit">
-            <option value="auto">自动选择</option>
+            <option value="auto" data-ui-text="Automatic">自动选择</option>
             <option>mC</option>
             <option>µC</option>
             <option>nC</option>
@@ -310,67 +314,67 @@
           </select></label
         >
         <div class="pair">
-          <label
+          <label data-ui-text="Legend"
             >图例<select name="legend">
-              <option value="auto">自动</option>
-              <option value="on">显示</option>
-              <option value="off">隐藏</option>
+              <option value="auto" data-ui-text="Auto">自动</option>
+              <option value="on" data-ui-text="Show">显示</option>
+              <option value="off" data-ui-text="Hide">隐藏</option>
             </select></label
-          ><label
+          ><label data-ui-text="Data points"
             >数据点<select name="points">
-              <option value="auto">自动</option>
-              <option value="on">显示</option>
-              <option value="off">隐藏</option>
+              <option value="auto" data-ui-text="Auto">自动</option>
+              <option value="on" data-ui-text="Show">显示</option>
+              <option value="off" data-ui-text="Hide">隐藏</option>
             </select></label
           >
         </div>
-        <input hidden name="series" /><button id="curveAppearance" type="button">编辑曲线和图例</button>
-        <button id="noteManager" type="button" hidden>图中标注</button>
+        <input hidden name="series" /><button id="curveAppearance" type="button" data-ui-text="Edit curves and legend">编辑曲线和图例</button>
+        <button id="noteManager" type="button" hidden data-ui-text="Figure annotation">图中标注</button>
         <div class="pair">
-          <label
+          <label data-ui-text="Legend position"
             >图例位置<select name="legendPos">
-              <option value="best">自动</option>
-              <option value="upper left">左上</option>
-              <option value="upper right">右上</option>
-              <option value="lower left">左下</option>
-              <option value="lower right">右下</option>
-              <option value="center left">靠左</option>
-              <option value="center right">靠右</option>
+              <option value="best" data-ui-text="Auto">自动</option>
+              <option value="upper left" data-ui-text="Upper left">左上</option>
+              <option value="upper right" data-ui-text="Upper right">右上</option>
+              <option value="lower left" data-ui-text="Lower left">左下</option>
+              <option value="lower right" data-ui-text="Lower right">右下</option>
+              <option value="center left" data-ui-text="Center left">靠左</option>
+              <option value="center right" data-ui-text="Center right">靠右</option>
             </select></label
           >
-          <label
+          <label data-ui-text="Gridlines"
             >网格线<select name="grid">
-              <option value="off">隐藏</option>
-              <option value="both">横纵</option>
-              <option value="x">纵线</option>
-              <option value="y">横线</option>
+              <option value="off" data-ui-text="Hide">隐藏</option>
+              <option value="both" data-ui-text="Both axes">横纵</option>
+              <option value="x" data-ui-text="Vertical">纵线</option>
+              <option value="y" data-ui-text="Horizontal">横线</option>
             </select></label
           >
         </div>
-        <label id="zAspect" hidden
+        <label id="zAspect" hidden data-ui-text="Nyquist aspect ratio"
           >Nyquist 比例<select name="aspect">
-            <option value="equal">横纵等比例</option>
-            <option value="auto">自动填满画布</option>
+            <option value="equal" data-ui-text="Equal X and Y scale">横纵等比例</option>
+            <option value="auto" data-ui-text="Fill plot area automatically">自动填满画布</option>
           </select></label
         >
         <details id="typeSettings">
-          <summary>标题、字体与线条</summary>
-          <label>图题<input name="chartTitle" placeholder="不填写则沿用预设" maxlength="60" /></label>
-          <label>X 轴标题<input name="xLabel" maxlength="60" /></label>
-          <label>Y 轴标题<input name="yLabel" maxlength="60" /></label>
+          <summary data-ui-text="Titles, fonts and lines">标题、字体与线条</summary>
+          <label data-ui-text="Figure title">图题<input name="chartTitle" placeholder="不填写则沿用预设" maxlength="60" data-ui-placeholder="Leave blank to use preset" /></label>
+          <label data-ui-text="X-axis title">X 轴标题<input name="xLabel" maxlength="60" /></label>
+          <label data-ui-text="Y-axis title">Y 轴标题<input name="yLabel" maxlength="60" /></label>
           <div class="pair">
-            <label
+            <label data-ui-text="Font"
               >字体<select name="fontFace">
-                <option value="">预设</option>
+                <option value="" data-ui-text="Preset">预设</option>
                 <option>Arial</option>
                 <option>Times New Roman</option>
                 <option>Calibri</option>
-                <option value="Microsoft YaHei">微软雅黑</option>
+                <option value="Microsoft YaHei" data-ui-text="Microsoft YaHei">微软雅黑</option>
               </select></label
             >
-            <label
+            <label data-ui-text="Font size"
               >字号<select name="fontScale">
-                <option value="">预设</option>
+                <option value="" data-ui-text="Preset">预设</option>
                 <option value="0.75">75%</option>
                 <option value="0.85">85%</option>
                 <option value="1.1">110%</option>
@@ -379,143 +383,144 @@
             >
           </div>
           <div class="pair">
-            <label>线宽 / pt<input name="lineWidth" inputmode="decimal" placeholder="预设" /></label>
-            <label
+            <label data-ui-text="Line width / pt">线宽 / pt<input name="lineWidth" inputmode="decimal" placeholder="预设" data-ui-placeholder="Preset" /></label>
+            <label data-ui-text="Cursor"
               >光标<select name="cursorMode">
-                <option value="point">吸附数据点</option>
-                <option value="free">自由读数</option>
-                <option value="off">关闭</option>
+                <option value="point" data-ui-text="Snap to data points">吸附数据点</option>
+                <option value="free" data-ui-text="Free reading">自由读数</option>
+                <option value="off" data-ui-text="Off">关闭</option>
               </select></label
             >
           </div>
-          <p>手填的轴标题只改变文字，换单位请使用上方单位选项。时间轴标题会保留实际显示单位。</p>
+          <p data-ui-text="Custom axis titles only change text. Use the unit selectors above to change units. Time-axis titles retain the actual display unit.">手填的轴标题只改变文字，换单位请使用上方单位选项。时间轴标题会保留实际显示单位。</p>
         </details>
-        <h2>坐标轴</h2>
+        <h2 data-ui-text="Axes">坐标轴</h2>
         <div class="pair">
-          <label
+          <label data-ui-text="X-axis direction"
             >X 轴方向<select name="xOrder">
-              <option value="normal">向右增加</option>
-              <option value="reverse">向左增加</option>
+              <option value="normal" data-ui-text="Increasing to the right">向右增加</option>
+              <option value="reverse" data-ui-text="Increasing to the left">向左增加</option>
             </select></label
-          ><label
+          ><label data-ui-text="Y-axis direction"
             >Y 轴方向<select name="yOrder">
-              <option value="normal">向上增加</option>
-              <option value="reverse">向下增加</option>
+              <option value="normal" data-ui-text="Increasing upward">向上增加</option>
+              <option value="reverse" data-ui-text="Increasing downward">向下增加</option>
             </select></label
           >
         </div>
         <input hidden name="rangeX" /><input hidden name="rangeY" />
         <div id="axes"></div>
-        <p>留空自动选择整齐的刻度。频率轴使用对数刻度；其他轴范围和间隔按图上单位填写。</p>
-        <p id="timeAxisInputHint" hidden>时间 X 轴范围、刻度间隔、分析选区和标注固定按秒 (s) 输入；只改变图中时间显示单位，不影响原始数据。</p>
-        <button id="writePlotProfile" type="button">设为我的默认图形</button>
+        <p data-ui-text="Leave blank for automatic rounded ticks. The frequency axis is logarithmic; enter other axis ranges and intervals in the displayed units.">留空自动选择整齐的刻度。频率轴使用对数刻度；其他轴范围和间隔按图上单位填写。</p>
+        <p id="timeAxisInputHint" hidden data-ui-text="Enter time-axis ranges, tick intervals, analysis selections and annotations in seconds (s). Changing the displayed time unit does not alter raw data.">时间 X 轴范围、刻度间隔、分析选区和标注固定按秒 (s) 输入；只改变图中时间显示单位，不影响原始数据。</p>
+        <button id="writePlotProfile" type="button" data-ui-text="Set as my default figure">设为我的默认图形</button>
         <div class="foot">
-          <button id="readPlotProfile" type="button">使用我的默认</button
-          ><button id="defaults" type="button">恢复期刊预设</button>
+          <button id="readPlotProfile" type="button" data-ui-text="Use my default">使用我的默认</button
+          ><button id="defaults" type="button" data-ui-text="Restore journal preset">恢复期刊预设</button>
         </div>
-        <p>下次启动自动使用个人设置。坐标范围、方向、标题和单条曲线样式只随分析记录保存。</p>
+        <p data-ui-text="Personal settings apply on next launch. Axis ranges, directions, titles and individual curve styles are saved only with analysis records.">下次启动自动使用个人设置。坐标范围、方向、标题和单条曲线样式只随分析记录保存。</p>
       </form>
       <div id="analysisBody">
         <form id="options">
           <div id="modes"></div>
-          <button type="button" hidden id="toQuant">用于标定与定量…</button>
+          <button type="button" hidden id="toQuant" data-ui-text="Use for calibration and quantitation…">用于标定与定量…</button>
           <section id="ftTools" hidden>
-            <label
+            <label data-ui-text="Display component"
               >显示分量
               <select name="ftView" id="ftView">
-                <option value="h1">基频峰值 · 1f</option>
-                <option value="h2">第 2 次谐波峰值</option>
-                <option value="h3">第 3 次谐波峰值</option>
-                <option value="h4">第 4 次谐波峰值</option>
-                <option value="h5">第 5 次谐波峰值</option>
-                <option value="h6">第 6 次谐波峰值</option>
-                <option value="all">全部谐波峰值</option>
-                <option value="dc">直流均值</option>
-                <option value="rms">交流有效值</option>
-                <option value="spectrum">单边频谱</option>
-                <optgroup label="原厂导出对照">
-                  <option value="oldAC">原厂 · 绝对交流</option>
-                  <option value="oldDC">原厂 · 直流</option>
-                  <option value="old1">原厂 · 第 1 次谐波</option>
-                  <option value="old2">原厂 · 第 2 次谐波</option>
-                  <option value="old3">原厂 · 第 3 次谐波</option>
-                  <option value="old4">原厂 · 第 4 次谐波</option>
-                  <option value="old5">原厂 · 第 5 次谐波</option>
-                  <option value="old6">原厂 · 第 6 次谐波</option>
-                  <option value="reopened">原厂重开电位 · 原始电流</option>
+                <option value="h1" data-ui-text="Fundamental peak amplitude · 1f">基频峰值 · 1f</option>
+                <option value="h2" data-ui-text="2nd harmonic peak amplitude">第 2 次谐波峰值</option>
+                <option value="h3" data-ui-text="3rd harmonic peak amplitude">第 3 次谐波峰值</option>
+                <option value="h4" data-ui-text="4th harmonic peak amplitude">第 4 次谐波峰值</option>
+                <option value="h5" data-ui-text="5th harmonic peak amplitude">第 5 次谐波峰值</option>
+                <option value="h6" data-ui-text="6th harmonic peak amplitude">第 6 次谐波峰值</option>
+                <option value="all" data-ui-text="All harmonic peak amplitudes">全部谐波峰值</option>
+                <option value="dc" data-ui-text="DC mean">直流均值</option>
+                <option value="rms" data-ui-text="AC RMS">交流有效值</option>
+                <option value="spectrum" data-ui-text="Single-sided spectrum">单边频谱</option>
+                <optgroup label="原厂导出对照" data-ui-label="CHI export comparison">
+                  <option value="oldAC" data-ui-text="CHI · absolute AC">原厂 · 绝对交流</option>
+                  <option value="oldDC" data-ui-text="CHI · DC">原厂 · 直流</option>
+                  <option value="old1" data-ui-text="CHI · 1st harmonic">原厂 · 第 1 次谐波</option>
+                  <option value="old2" data-ui-text="CHI · 2nd harmonic">原厂 · 第 2 次谐波</option>
+                  <option value="old3" data-ui-text="CHI · 3rd harmonic">原厂 · 第 3 次谐波</option>
+                  <option value="old4" data-ui-text="CHI · 4th harmonic">原厂 · 第 4 次谐波</option>
+                  <option value="old5" data-ui-text="CHI · 5th harmonic">原厂 · 第 5 次谐波</option>
+                  <option value="old6" data-ui-text="CHI · 6th harmonic">原厂 · 第 6 次谐波</option>
+                  <option value="reopened" data-ui-text="CHI reopened potential · raw current">原厂重开电位 · 原始电流</option>
                 </optgroup>
               </select>
             </label>
-            <label id="ftMethodLine"
+            <label id="ftMethodLine" data-ui-text="Calculation method"
               >计算方法
               <select name="ftMethod" id="ftMethod">
-                <option value="fft">逐周期 FFT</option>
-                <option value="joint">漂移与谐波联合拟合</option>
+                <option value="fft" data-ui-text="Cycle-by-cycle FFT">逐周期 FFT</option>
+                <option value="joint" data-ui-text="Joint drift and harmonic fit">漂移与谐波联合拟合</option>
               </select>
             </label>
-            <label id="ftAlignmentLine" hidden
+            <label id="ftAlignmentLine" hidden data-ui-text="Scan reversal"
               >换向处理
               <select name="ftAlignment" id="ftAlignment" disabled>
-                <option value="record">保留原始顺序</option>
-                <option value="aligned">对齐往返两段</option>
+                <option value="record" data-ui-text="Retain original order">保留原始顺序</option>
+                <option value="aligned" data-ui-text="Align forward and reverse scans">对齐往返两段</option>
               </select>
             </label>
-            <div id="ftPicker" role="group" aria-label="快速切换谐波"></div>
+            <div id="ftPicker" role="group" aria-label="快速切换谐波" data-ui-aria-label="Switch harmonics"></div>
             <small id="ftHint"></small>
           </section>
           <section id="cvModelTools" hidden>
-            <button type="button" id="cvReopen">编辑机理与拟合…</button
-            ><label>查看<select name="cvViewMain" id="cvViewMain"></select></label>
+            <button type="button" id="cvReopen" data-ui-text="Edit mechanism and fit…">编辑机理与拟合…</button
+            ><label data-ui-text="View">查看<select name="cvViewMain" id="cvViewMain"></select></label>
           </section>
           <section id="circuitTools" hidden>
-            <button type="button" id="editCircuit">编辑电路与拟合…</button>
-            <label>显示内容<select id="circuitView"></select></label>
+            <button type="button" id="editCircuit" data-ui-text="Edit circuit and fit…">编辑电路与拟合…</button>
+            <label data-ui-text="Display">显示内容<select id="circuitView"></select></label>
           </section>
-          <label
+          <label data-ui-text="Potential scale of imported data"
             >导入数据的电位标度<select name="basis">
-              <option value="raw">参比电位 → RHE</option>
-              <option value="rhe">已是 RHE，不再换算</option>
-              <option value="original" hidden>原始电位，不换算</option>
+              <option value="raw" data-ui-text="Reference potential → RHE">参比电位 → RHE</option>
+              <option value="rhe" data-ui-text="Already RHE; do not convert">已是 RHE，不再换算</option>
+              <option value="original" hidden data-ui-text="Raw potential; do not convert">原始电位，不换算</option>
             </select></label
           >
-          <label id="currentPolarity" hidden
+          <label id="currentPolarity" hidden data-ui-text="Positive raw current represents"
             >原始正电流代表<select name="currentSign">
-              <option value="record">按记录 · 缺失时寻峰按还原为正</option>
-              <option value="cathodic">还原 · E + iR</option>
-              <option value="anodic">氧化 · E − iR</option></select
+              <option value="record" data-ui-text="Use record · for peak finding, assume reduction-positive if missing">按记录 · 缺失时寻峰按还原为正</option>
+              <option value="cathodic" data-ui-text="Reduction · E + iR">还原 · E + iR</option>
+              <option value="anodic" data-ui-text="Oxidation · E − iR">氧化 · E − iR</option></select
             ><small id="currentRule"></small
           ></label>
           <div class="pair">
-            <label>iR 校正 / Ω<input name="r" placeholder="0" /></label
-            ><label>CV 圈号<input name="cycle" placeholder="全部" /></label>
+            <label data-ui-text="iR correction / Ω">iR 校正 / Ω<input name="r" placeholder="0" /></label
+            ><label data-ui-text="CV cycle number">CV 圈号<input name="cycle" placeholder="全部" data-ui-placeholder="All" /></label>
           </div>
-          <label>扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录" /></label
+          <label data-ui-text="Scan rate for integration / mV s⁻¹">扫描积分扫速 / mV s⁻¹<input name="scan" placeholder="留空读取 BIN 记录" data-ui-placeholder="Leave blank to read BIN record" /></label
           ><input type="hidden" name="mode" id="mode" value="raw" />
-          <label id="beReview" hidden
+          <label id="beReview" hidden data-ui-text="Background current / µA"
             >背景电流 / µA
-            <input name="beResidual" inputmode="decimal" placeholder="试读可留空，按预电解末段计算" />
+            <input name="beResidual" inputmode="decimal" placeholder="试读可留空，按预电解末段计算" data-ui-placeholder="Simulation: blank uses the end of pre-electrolysis" />
             <small
+              data-ui-text="Enter the sign from the original record. Net charge is original charge minus background current times the main electrolysis duration. Do not subtract background twice."
               >按原记录的正负号填写。净电量为原电量减去背景电流乘正式电解时间。已扣背景的数据请勿重复扣除。</small
             >
           </label>
-          <label id="ratioReview" hidden
+          <label id="ratioReview" hidden data-ui-text="Mark first crossing below / %"
             >标记首次低于 / %
-            <input name="reviewRatio" inputmode="decimal" placeholder="选填，0 至 100" />
-            <small>按首点电流的绝对值归一。标记不会停止采集。</small>
+            <input name="reviewRatio" inputmode="decimal" placeholder="选填，0 至 100" data-ui-placeholder="Optional, 0 to 100" />
+            <small data-ui-text="Normalized to the absolute current at the first point. The marker does not stop acquisition.">按首点电流的绝对值归一。标记不会停止采集。</small>
           </label>
           <section id="transformOptions" hidden>
-            <label
+            <label data-ui-text="Operation"
               >运算<select name="transform" id="transform">
-                <option value="derivative">求导</option>
-                <option value="integral">积分</option>
-                <option value="semiintegral">半积分</option>
-                <option value="semiderivative">半微分</option>
-                <option value="fft">傅里叶频谱</option>
-                <option value="math">数学运算</option>
+                <option value="derivative" data-ui-text="Differentiate">求导</option>
+                <option value="integral" data-ui-text="Integrate">积分</option>
+                <option value="semiintegral" data-ui-text="Semi-integration">半积分</option>
+                <option value="semiderivative" data-ui-text="Semi-differentiation">半微分</option>
+                <option value="fft" data-ui-text="Fourier spectrum">傅里叶频谱</option>
+                <option value="math" data-ui-text="Arithmetic">数学运算</option>
               </select></label
             >
             <div id="derivParams" class="pair">
-              <label
+              <label data-ui-text="Order"
                 >阶数<select name="derivOrder">
                   <option>1</option>
                   <option>2</option>
@@ -524,182 +529,184 @@
                   <option>5</option>
                 </select></label
               >
-              <label>窗口点数<input name="derivWidth" value="9" /></label>
+              <label data-ui-text="Window points">窗口点数<input name="derivWidth" value="9" /></label>
             </div>
-            <label id="orientWrap"
+            <label id="orientWrap" data-ui-text="Step direction"
               >步长方向<select name="orientation">
-                <option value="path">按采集方向 · 原厂</option>
-                <option value="signed">按横坐标正负</option>
+                <option value="path" data-ui-text="Acquisition direction · CHI">按采集方向 · 原厂</option>
+                <option value="signed" data-ui-text="Signed X increments">按横坐标正负</option>
               </select></label
             >
             <div id="fftParams" hidden>
-              <label
+              <label data-ui-text="Spectrum X-axis"
                 >频谱横轴<select name="spectrumAxis">
-                  <option value="frequency">频率 / Hz</option>
-                  <option value="native">原始横坐标的倒数单位</option>
-                  <option value="index">频率序号</option>
+                  <option value="frequency" data-ui-text="Frequency / Hz">频率 / Hz</option>
+                  <option value="native" data-ui-text="Reciprocal unit of original X-axis">原始横坐标的倒数单位</option>
+                  <option value="index" data-ui-text="Frequency index">频率序号</option>
                 </select></label
               >
-              <label
+              <label data-ui-text="Component"
                 >分量<select name="component">
-                  <option value="abs">模</option>
-                  <option value="real">实部</option>
-                  <option value="imag">虚部</option>
+                  <option value="abs" data-ui-text="Magnitude">模</option>
+                  <option value="real" data-ui-text="Real part">实部</option>
+                  <option value="imag" data-ui-text="Imaginary part">虚部</option>
                 </select></label
               >
             </div>
             <div id="mathParams" hidden>
               <div class="pair">
-                <label
+                <label data-ui-text="Data column"
                   >数据列<select name="mathAxis">
                     <option value="y">Y</option>
                     <option value="x">X</option>
                   </select></label
                 >
-                <label
+                <label data-ui-text="Operation"
                   >操作<select id="mathOp" name="mathOp">
-                    <option value="multiply">乘</option>
-                    <option value="divide">除</option>
-                    <option value="add">加</option>
-                    <option value="subtract">减</option>
-                    <option value="abs">绝对值</option>
-                    <option value="square">平方</option>
-                    <option value="sqrt">开方</option>
-                    <option value="reciprocal">倒数</option>
+                    <option value="multiply" data-ui-text="Multiply">乘</option>
+                    <option value="divide" data-ui-text="Divide">除</option>
+                    <option value="add" data-ui-text="Add">加</option>
+                    <option value="subtract" data-ui-text="Subtract">减</option>
+                    <option value="abs" data-ui-text="Absolute value">绝对值</option>
+                    <option value="square" data-ui-text="Square">平方</option>
+                    <option value="sqrt" data-ui-text="Square root">开方</option>
+                    <option value="reciprocal" data-ui-text="Reciprocal">倒数</option>
                     <option value="ln">ln</option>
                     <option value="log10">log₁₀</option>
-                    <option value="exp">指数</option>
+                    <option value="exp" data-ui-text="Exponential">指数</option>
                   </select></label
                 >
               </div>
-              <label id="mathValueWrap">常数<input name="mathValue" value="1" /></label>
+              <label id="mathValueWrap" data-ui-text="Constant">常数<input name="mathValue" value="1" /></label>
             </div>
             <p id="transformHelp"></p>
           </section>
           <section id="graphTools" hidden>
-            <label
+            <label data-ui-text="Plot type"
               >图型<select name="graphKind" id="graphKind">
-                <optgroup label="扫速与反应峰">
-                  <option value="sqrt">峰电流 － 扫速平方根</option>
-                  <option value="rate">峰电流 － 扫速</option>
-                  <option value="log">峰电位 － 扫速对数</option>
+                <optgroup label="扫速与反应峰" data-ui-label="Scan rate and reaction peaks">
+                  <option value="sqrt" data-ui-text="Peak current vs square root of scan rate">峰电流 － 扫速平方根</option>
+                  <option value="rate" data-ui-text="Peak current vs scan rate">峰电流 － 扫速</option>
+                  <option value="log" data-ui-text="Peak potential vs log scan rate">峰电位 － 扫速对数</option>
                 </optgroup>
-                <optgroup label="旋转电极">
-                  <option value="levich">Levich　|i| 与 √ω</option>
-                  <option value="kl">Koutecký–Levich　双倒数</option>
+                <optgroup label="旋转电极" data-ui-label="Rotating electrode">
+                  <option value="levich" data-ui-text="Levich　|i| vs √ω">Levich　|i| 与 √ω</option>
+                  <option value="kl" data-ui-text="Koutecký–Levich　double reciprocal">Koutecký–Levich　双倒数</option>
                 </optgroup>
-                <optgroup label="单曲线">
-                  <option value="rp">极化电阻　Rp</option>
-                  <option value="wave">S 形波　半对数</option>
+                <optgroup label="单曲线" data-ui-label="Single curve">
+                  <option value="rp" data-ui-text="Polarization resistance　Rp">极化电阻　Rp</option>
+                  <option value="wave" data-ui-text="Sigmoidal wave　semi-log">S 形波　半对数</option>
                 </optgroup>
               </select></label
             >
             <div class="pair">
-              <label>扫描段<input name="graphSegment" type="number" min="1" value="1" step="1" /></label>
-              <label id="graphFitRow"
+              <label data-ui-text="Scan segment">扫描段<input name="graphSegment" type="number" min="1" value="1" step="1" /></label>
+              <label id="graphFitRow" data-ui-text="Linear fit"
                 >线性拟合<select name="graphFit">
-                  <option value="on">拟合</option>
-                  <option value="off">仅散点</option>
+                  <option value="on" data-ui-text="Fit">拟合</option>
+                  <option value="off" data-ui-text="Scatter only">仅散点</option>
                 </select></label
               >
             </div>
             <div class="pair" id="graphPolar" hidden>
-              <label
-                >中心 / V vs RHE<input name="graphCenter" placeholder="电流过零" inputmode="decimal"
+              <label data-ui-text="Center / V vs RHE"
+                >中心 / V vs RHE<input name="graphCenter" placeholder="电流过零" inputmode="decimal" data-ui-placeholder="Current zero crossing"
               /></label>
-              <label>总宽 / mV<input name="graphWidth" value="30" inputmode="decimal" /></label>
+              <label data-ui-text="Total width / mV">总宽 / mV<input name="graphWidth" value="30" inputmode="decimal" /></label>
             </div>
             <div id="graphRot" hidden>
-              <label
+              <label data-ui-text="Current extraction"
                 >电流取法<select name="graphSource" id="graphSource">
-                  <option value="wave">窗口内首个 S 形波</option>
-                  <option value="pair">两个电位的电流差</option>
+                  <option value="wave" data-ui-text="First sigmoidal wave in window">窗口内首个 S 形波</option>
+                  <option value="pair" data-ui-text="Current difference at two potentials">两个电位的电流差</option>
                 </select></label
               >
-              <label>各曲线转速 / rpm<input name="graphRPM" placeholder="例如 400, 900, 1600" /></label>
+              <label data-ui-text="Rotation rate per curve / rpm">各曲线转速 / rpm<input name="graphRPM" placeholder="例如 400, 900, 1600" data-ui-placeholder="e.g. 400, 900, 1600" /></label>
             </div>
-            <label id="graphSpeed"
-              >各曲线扫速 / mV s⁻¹<input name="graphRates" placeholder="留空读取文件记录"
+            <label id="graphSpeed" data-ui-text="Scan rate per curve / mV s⁻¹"
+              >各曲线扫速 / mV s⁻¹<input name="graphRates" placeholder="留空读取文件记录" data-ui-placeholder="Leave blank to read file record"
             /></label>
-            <label id="graphWave" hidden
+            <label id="graphWave" hidden data-ui-text="Points with undefined logarithm"
               >不可取对数的点<select name="graphLog">
-                <option value="clean">排除并列出数量</option>
-                <option value="chi">按 CHI 21.02 代入极小值</option>
+                <option value="clean" data-ui-text="Exclude and report count">排除并列出数量</option>
+                <option value="chi" data-ui-text="Substitute tiny value as in CHI 21.02">按 CHI 21.02 代入极小值</option>
               </select></label
             >
             <div id="graphWindow">
-              <small id="graphWindowLabel">峰位窗口 / V vs RHE</small>
+              <small id="graphWindowLabel" data-ui-text="Peak potential window / V vs RHE">峰位窗口 / V vs RHE</small>
               <div class="pair">
                 <input
                   name="graphLow"
                   aria-label="特征图电位下限"
                   placeholder="全段下限"
                   inputmode="decimal"
+                  data-ui-aria-label="Feature-plot potential lower bound" data-ui-placeholder="Full-segment minimum"
                 />
                 <input
                   name="graphHigh"
                   aria-label="特征图电位上限"
                   placeholder="全段上限"
                   inputmode="decimal"
+                  data-ui-aria-label="Feature-plot potential upper bound" data-ui-placeholder="Full-segment maximum"
                 />
               </div>
             </div>
             <small id="graphGuide"></small>
           </section>
           <section id="autoOptions" hidden>
-            <label
+            <label data-ui-text="Peak shape"
               >峰形<select name="peakShape">
-                <option value="method">按方法选择</option>
-                <option value="diffusion">扩散峰 · 峰前切线</option>
-                <option value="gaussian">高斯峰 · 两侧连线</option>
-                <option value="sigmoid">S 形波 · 双切线</option>
+                <option value="method" data-ui-text="Select by method">按方法选择</option>
+                <option value="diffusion" data-ui-text="Diffusion peak · tangent before peak">扩散峰 · 峰前切线</option>
+                <option value="gaussian" data-ui-text="Gaussian peak · line between sides">高斯峰 · 两侧连线</option>
+                <option value="sigmoid" data-ui-text="Sigmoidal wave · two tangents">S 形波 · 双切线</option>
               </select></label
             >
             <div class="pair">
-              <label>搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal" /></label>
-              <label
+              <label data-ui-text="Search width / V">搜索宽度 / V<input name="searchWidth" value="0.5" inputmode="decimal" /></label>
+              <label data-ui-text="Peak direction"
                 >峰方向<select name="peakSign">
-                  <option value="scan">随扫描方向</option>
-                  <option value="up">向上</option>
-                  <option value="down">向下</option>
+                  <option value="scan" data-ui-text="Follow scan direction">随扫描方向</option>
+                  <option value="up" data-ui-text="Upward">向上</option>
+                  <option value="down" data-ui-text="Downward">向下</option>
                 </select></label
               >
             </div>
           </section>
           <section id="timeOptions" hidden>
             <div class="pair">
-              <label>最小峰宽 / s<input name="minDuration" value="0.1" inputmode="decimal" /></label>
-              <label>最大峰宽 / s<input name="maxDuration" value="10" inputmode="decimal" /></label>
+              <label data-ui-text="Minimum peak width / s">最小峰宽 / s<input name="minDuration" value="0.1" inputmode="decimal" /></label>
+              <label data-ui-text="Maximum peak width / s">最大峰宽 / s<input name="maxDuration" value="10" inputmode="decimal" /></label>
             </div>
             <div class="pair">
-              <label>电流阈值 / µA<input name="minCurrent" value="0" inputmode="decimal" /></label>
-              <label
+              <label data-ui-text="Current threshold / µA">电流阈值 / µA<input name="minCurrent" value="0" inputmode="decimal" /></label>
+              <label data-ui-text="Peak direction"
                 >峰方向<select name="timeSign">
-                  <option value="up">向上</option>
-                  <option value="down">向下</option>
+                  <option value="up" data-ui-text="Upward">向上</option>
+                  <option value="down" data-ui-text="Downward">向下</option>
                 </select></label
               >
             </div>
           </section>
           <section id="peakOptions" hidden>
             <div class="pair">
-              <label
+              <label data-ui-text="Scan segment"
                 >扫描段<input type="number" name="segment" id="segment" min="1" step="1" value="1"
               /></label>
-              <label
+              <label data-ui-text="Peak direction"
                 >峰方向<select name="polarity">
-                  <option value="auto">最大绝对值</option>
-                  <option value="up">向上</option>
-                  <option value="down">向下</option>
+                  <option value="auto" data-ui-text="Maximum absolute value">最大绝对值</option>
+                  <option value="up" data-ui-text="Upward">向上</option>
+                  <option value="down" data-ui-text="Downward">向下</option>
                 </select></label
               >
             </div>
-            <label
+            <label data-ui-text="View"
               >查看<select name="relationship" id="relationship">
-                <option value="curve">原曲线与两点基线</option>
-                <option value="rate">净峰高与扫速</option>
-                <option value="sqrt">净峰高与扫速平方根</option>
-                <option value="log">峰电位与扫速对数</option>
+                <option value="curve" data-ui-text="Original curve with two-point baseline">原曲线与两点基线</option>
+                <option value="rate" data-ui-text="Net peak height vs scan rate">净峰高与扫速</option>
+                <option value="sqrt" data-ui-text="Net peak height vs square root of scan rate">净峰高与扫速平方根</option>
+                <option value="log" data-ui-text="Peak potential vs log scan rate">峰电位与扫速对数</option>
               </select></label
             >
           </section>
@@ -710,15 +717,15 @@
               id="manualCurve"
               value="0"
             />
-            <label>正在标注<select id="handTarget"></select></label>
+            <label data-ui-text="Annotating">正在标注<select id="handTarget"></select></label>
             <div class="pair">
-              <label
+              <label data-ui-text="Peak shape"
                 >峰形<select id="handShape" name="handShape">
-                  <option value="gaussian">高斯峰</option>
-                  <option value="diffusion">扩散峰</option>
-                  <option value="sigmoid">S 形波</option>
+                  <option value="gaussian" data-ui-text="Gaussian peak">高斯峰</option>
+                  <option value="diffusion" data-ui-text="Diffusion peak">扩散峰</option>
+                  <option value="sigmoid" data-ui-text="Sigmoidal wave">S 形波</option>
                 </select></label
-              ><label
+              ><label data-ui-text="Segment number"
                 >段号<input
                   name="manualSegment"
                   id="manualSegment"
@@ -728,96 +735,97 @@
                   value="1"
               /></label>
             </div>
-            <label
+            <label data-ui-text="Curve display"
               >曲线显示<select name="manualFocus">
-                <option value="active">突出当前段</option>
-                <option value="all">全部等深</option>
+                <option value="active" data-ui-text="Highlight current segment">突出当前段</option>
+                <option value="all" data-ui-text="Equal emphasis">全部等深</option>
               </select></label
             >
             <div class="foot">
-              <button id="handUndo" type="button">撤销画线</button
-              ><button id="handEdit" type="button">管理标注</button>
+              <button id="handUndo" type="button" data-ui-text="Undo line">撤销画线</button
+              ><button id="handEdit" type="button" data-ui-text="Manage annotations">管理标注</button>
             </div>
           </section>
           <section class="corrosion" hidden>
             <div class="pair">
-              <label>扫描段<input name="corrSegment" type="number" min="1" step="1" value="1" /></label
-              ><label>宽度 / mV<input name="corrWidth" value="60" /></label>
+              <label data-ui-text="Scan segment">扫描段<input name="corrSegment" type="number" min="1" step="1" value="1" /></label
+              ><label data-ui-text="Width / mV">宽度 / mV<input name="corrWidth" value="60" /></label>
             </div>
-            <label
+            <label data-ui-text="Selection and calculation"
               >选区与计算<select name="corrStyle">
-                <option value="chi">计算 · CHI 21.02</option>
-                <option value="fit">Fit · 自动调整区间</option>
-                <option value="exact">双支 · 使用 ln 10</option>
+                <option value="chi" data-ui-text="Calculate · CHI 21.02">计算 · CHI 21.02</option>
+                <option value="fit" data-ui-text="Fit · automatically adjust range">Fit · 自动调整区间</option>
+                <option value="exact" data-ui-text="Two branches · use ln 10">双支 · 使用 ln 10</option>
               </select></label
             >
             <details id="corrWindows">
-              <summary>手动选区 · V vs RHE</summary>
-              <label>平衡电位<input name="corrEq" placeholder="自动找零点" /></label>
+              <summary data-ui-text="Manual selection · V vs RHE">手动选区 · V vs RHE</summary>
+              <label data-ui-text="Equilibrium potential">平衡电位<input name="corrEq" placeholder="自动找零点" data-ui-placeholder="Find zero crossing automatically" /></label>
               <div class="pair">
-                <label>阴极下限<input name="corrCLow" placeholder="自动" /></label
-                ><label>阴极上限<input name="corrCHigh" placeholder="自动" /></label>
+                <label data-ui-text="Cathodic lower bound">阴极下限<input name="corrCLow" placeholder="自动" data-ui-placeholder="Auto" /></label
+                ><label data-ui-text="Cathodic upper bound">阴极上限<input name="corrCHigh" placeholder="自动" data-ui-placeholder="Auto" /></label>
               </div>
               <div class="pair">
-                <label>阳极下限<input name="corrALow" placeholder="自动" /></label
-                ><label>阳极上限<input name="corrAHigh" placeholder="自动" /></label>
+                <label data-ui-text="Anodic lower bound">阳极下限<input name="corrALow" placeholder="自动" data-ui-placeholder="Auto" /></label
+                ><label data-ui-text="Anodic upper bound">阳极上限<input name="corrAHigh" placeholder="自动" data-ui-placeholder="Auto" /></label>
               </div>
-              <button type="button" id="corrReset">恢复自动选区</button>
+              <button type="button" id="corrReset" data-ui-text="Restore automatic selection">恢复自动选区</button>
             </details>
-            <label
+            <label data-ui-text="Corrosion rate"
               >腐蚀速率<select name="corrRates">
-                <option value="no">仅电流与电阻</option>
-                <option value="yes">输入材料参数</option>
+                <option value="no" data-ui-text="Current and resistance only">仅电流与电阻</option>
+                <option value="yes" data-ui-text="Enter material parameters">输入材料参数</option>
               </select></label
             >
             <div id="corrMaterial" hidden>
               <div class="pair">
-                <label>密度 / g cm⁻³<input name="density" /></label
-                ><label>转移电子数<input name="electronCount" /></label>
+                <label data-ui-text="Density / g cm⁻³">密度 / g cm⁻³<input name="density" /></label
+                ><label data-ui-text="Number of electrons transferred">转移电子数<input name="electronCount" /></label>
               </div>
-              <label>摩尔质量 / g mol⁻¹<input name="molarMass" /></label>
-              <p>使用顶部面积作为暴露面积。</p>
+              <label data-ui-text="Molar mass / g mol⁻¹">摩尔质量 / g mol⁻¹<input name="molarMass" /></label>
+              <p data-ui-text="Use the area at the top as the exposed area.">使用顶部面积作为暴露面积。</p>
             </div>
-            <p>在平衡电位两侧分别拖动选区。输入一侧区间后，Fit 固定该侧。Rp 取平衡点 ±10 mV。</p>
+            <p data-ui-text="Drag a range on each side of the equilibrium potential. Entering a range for one branch fixes that branch in Fit mode. Rp uses equilibrium potential ±10 mV.">在平衡电位两侧分别拖动选区。输入一侧区间后，Fit 固定该侧。Rp 取平衡点 ±10 mV。</p>
           </section>
           <div class="pair tafel" hidden>
-            <label>下限 / V<input name="low" /></label><label>上限 / V<input name="high" /></label>
+            <label data-ui-text="Lower bound / V">下限 / V<input name="low" /></label><label data-ui-text="Upper bound / V">上限 / V<input name="high" /></label>
           </div>
-          <label class="tafel" hidden>平衡电位 / V（与图同标度）<input name="eq" /></label>
-          <label class="cap" hidden
-            >各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40"
+          <label class="tafel" hidden data-ui-text="Equilibrium potential / V (same scale as plot)">平衡电位 / V（与图同标度）<input name="eq" /></label>
+          <label class="cap" hidden data-ui-text="Scan rate per file / mV s⁻¹"
+            >各文件扫速 / mV s⁻¹<input name="rates" placeholder="BIN 自动识别或填 10,20,40" data-ui-placeholder="Auto-detect from BIN or enter 10,20,40"
           /></label>
           <div class="pair cap" hidden>
-            <label>目标 / V（与图同标度）<input name="target" /></label
+            <label data-ui-text="Target / V (same scale as plot)">目标 / V（与图同标度）<input name="target" /></label
             ><label>Cs / μF cm⁻²<input name="cs" /></label>
           </div>
         </form>
         <details id="conditionNotes" hidden></details>
         <div id="measureNote" hidden></div>
         <div id="resultsHead">
-          <h2 id="resultTitle">电位对照</h2>
-          <button id="showValues" title="放大查看、复制分析结果">查看全部</button>
+          <h2 id="resultTitle" data-ui-text="Potential comparison">电位对照</h2>
+          <button id="showValues" title="放大查看、复制分析结果" data-ui-title="Expand and copy analysis results" data-ui-text="View all">查看全部</button>
         </div>
-        <label id="stageTools" hidden
+        <label id="stageTools" hidden data-ui-text="Sampling at end of step"
           >阶跃末尾取样
           <select id="stageTail" name="stageTail" form="options">
-            <option value="10">末 10%</option>
-            <option value="20" selected>末 20%</option>
-            <option value="50">末 50%</option>
-            <option value="100">整段</option>
+            <option value="10" data-ui-text="Last 10%">末 10%</option>
+            <option value="20" selected data-ui-text="Last 20%">末 20%</option>
+            <option value="50" data-ui-text="Last 50%">末 50%</option>
+            <option value="100" data-ui-text="Entire step">整段</option>
           </select>
         </label>
         <div id="notes"></div>
       </div>
       <div id="export">
-        <button id="snapshot" class="primary">保存分析到历史记录</button>
-        <button id="preferredExport" disabled title="按工作台设置的格式导出当前图">按设置导出…</button>
+        <button id="snapshot" class="primary" data-ui-text="Save analysis to history">保存分析到历史记录</button>
+        <button id="preferredExport" disabled title="按工作台设置的格式导出当前图" data-ui-title="Export current figure in workbench default formats" data-ui-text="Export defaults…">按设置导出…</button>
         <div class="foot">
           <button id="xlsx">Excel</button><button id="png">PNG</button
-          ><button id="svg" title="矢量图，可在绘图软件中编辑">SVG</button><button id="pdf">PDF</button
+          ><button id="svg" title="矢量图，可在绘图软件中编辑" data-ui-title="Vector image, editable in illustration software">SVG</button><button id="pdf">PDF</button
           ><button
             id="vlt"
             title="保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。"
+            data-ui-title="Save selected curves, raw points and analysis settings. To preserve all annotations, save the entire record from History."
           >
             VLT
           </button>
@@ -825,32 +833,33 @@
       </div>
       <div id="hint"></div>
       <div id="next">
-        <button id="benchStart" type="button" class="primary" hidden>USB 空载采集…</button>
-        <button id="bring" title="导入 BIN、TXT、CSV、DTA、TMP 等文件">导入数据…</button>
-        <button id="demo" title="试用三组 CV 示例">查看 CV 示例</button>
+        <button id="benchStart" type="button" class="primary" hidden data-ui-text="USB open-input acquisition…">USB 空载采集…</button>
+        <button id="bring" title="导入 BIN、TXT、CSV、DTA、TMP 等文件" data-ui-title="Import BIN, TXT, CSV, DTA, TMP and other files" data-ui-text="Import data…">导入数据…</button>
+        <button id="demo" title="试用三组 CV 示例" data-ui-title="Try three sample CV datasets" data-ui-text="CV examples">查看 CV 示例</button>
       </div>
     </aside>
   </main>
   <footer>
-    <span id="status">就绪</span><span class="spacer"></span>
-    <small id="languagePreview" hidden>English navigation preview · 安全与分析提示仍为中文</small><span id="live">未开始采集</span>
-    <button id="helpOpen" title="查看当前操作的帮助与公式">帮助 <kbd>F1</kbd></button>
+    <span id="status" data-ui-text="Ready">就绪</span><span class="spacer"></span>
+    <small id="languagePreview" hidden>English interface preview · 部分动态内容仍为中文</small><span id="live" data-ui-text="Acquisition not started">未开始采集</span>
+    <button id="helpOpen" title="查看当前操作的帮助与公式" data-ui-title="Help and formulas for the current operation" data-ui-text="Help">帮助 <kbd>F1</kbd></button>
   </footer>
   <dialog id="helpWindow" aria-labelledby="helpLabel">
     <div class="guideTop">
-      <strong id="helpLabel">使用帮助与方程</strong>
+      <strong id="helpLabel" data-ui-text="Help and equations">使用帮助与方程</strong>
       <span class="spacer"></span>
-      <button id="helpCurrent">当前操作</button>
-      <button id="helpAbout">关于 VoltLab</button>
-      <button id="helpClose" aria-label="关闭帮助">×</button>
+      <button id="helpCurrent" data-ui-text="Current operation">当前操作</button>
+      <button id="helpAbout" data-ui-text="About VoltLab">关于 VoltLab</button>
+      <button id="helpClose" aria-label="关闭帮助" data-ui-aria-label="Close help">×</button>
     </div>
     <div class="guideLayout">
-      <nav aria-label="离线帮助目录">
+      <nav aria-label="离线帮助目录" data-ui-aria-label="Offline help contents">
         <input
           type="search"
           id="helpSearch"
           aria-label="查找方法、操作或公式"
           placeholder="搜索方法、操作或公式"
+          data-ui-aria-label="Find a method, operation or formula" data-ui-placeholder="Search methods, operations or formulas"
         />
         <div id="helpCategories"></div>
         <div id="helpList"></div>
@@ -864,114 +873,114 @@
     <div id="body"></div>
     <p id="feedback"></p>
   </dialog>
-  <dialog id="cvBox" aria-label="CV 模拟与拟合">
+  <dialog id="cvBox" aria-label="CV 模拟与拟合" data-ui-aria-label="CV simulation and fitting">
     <div class="cvBar cvTop">
-      <strong>CV 模拟与拟合</strong>
-      <select id="cvData" aria-label="实验数据"></select>
-      <button id="cvLoad">读取设置</button><button id="cvSave">保存设置</button
-      ><button id="cvLegacy">另存 SIM</button> <span class="spacer"></span
-      ><button id="cvExit" aria-label="离开模拟">×</button>
+      <strong data-ui-text="CV simulation and fitting">CV 模拟与拟合</strong>
+      <select id="cvData" aria-label="实验数据" data-ui-aria-label="Experimental data"></select>
+      <button id="cvLoad" data-ui-text="Load settings">读取设置</button><button id="cvSave" data-ui-text="Save settings">保存设置</button
+      ><button id="cvLegacy" data-ui-text="Save SIM as…">另存 SIM</button> <span class="spacer"></span
+      ><button id="cvExit" aria-label="离开模拟" data-ui-aria-label="Exit simulation">×</button>
     </div>
     <div id="cvSplit">
       <section id="cvLeft">
         <div class="cvBar" id="cvTabs">
-          <button data-pane="model">反应与条件</button><button data-pane="fit">拟合参数</button
-          ><button data-pane="result">结果</button>
+          <button data-pane="model" data-ui-text="Reaction and conditions">反应与条件</button><button data-pane="fit" data-ui-text="Fit parameters">拟合参数</button
+          ><button data-pane="result" data-ui-text="Results">结果</button>
         </div>
         <div id="cvEntry">
           <div id="cvModelPage">
             <div class="cvBar">
-              <select id="cvSystem" aria-label="体系">
-                <option value="diffusion">平面扩散</option>
-                <option value="surface">固定吸附层</option>
+              <select id="cvSystem" aria-label="体系" data-ui-aria-label="System">
+                <option value="diffusion" data-ui-text="Planar diffusion">平面扩散</option>
+                <option value="surface" data-ui-text="Immobilized adsorbed layer">固定吸附层</option>
               </select>
-              <select id="cvPreset" aria-label="反应机理"></select>
-              <button id="cvEdit">编辑反应式</button>
+              <select id="cvPreset" aria-label="反应机理" data-ui-aria-label="Reaction mechanism"></select>
+              <button id="cvEdit" data-ui-text="Edit reaction equations">编辑反应式</button>
             </div>
             <div id="cvCustom" hidden>
-              <textarea id="cvText" rows="4" spellcheck="false" aria-label="反应方程式"></textarea>
+              <textarea id="cvText" rows="4" spellcheck="false" aria-label="反应方程式" data-ui-aria-label="Reaction equations"></textarea>
               <div class="cvBar">
-                <p>每行一步，如 A+e=B 或 B+C=D。</p>
-                <span class="spacer"></span><button id="cvParse">更新物种与步骤</button>
+                <p data-ui-text="One step per line, e.g. A+e=B or B+C=D.">每行一步，如 A+e=B 或 B+C=D。</p>
+                <span class="spacer"></span><button id="cvParse" data-ui-text="Update species and steps">更新物种与步骤</button>
               </div>
             </div>
             <div class="cvBar cvOver">
-              <h3>反应动力学</h3>
+              <h3 data-ui-text="Reaction kinetics">反应动力学</h3>
               <span class="spacer"></span>
-              <label
-                >电位标度<select id="cvScale" aria-label="电位标度">
+              <label data-ui-text="Potential scale"
+                >电位标度<select id="cvScale" aria-label="电位标度" data-ui-aria-label="Potential scale">
                   <option value="rhe">RHE</option>
-                  <option value="raw">参比</option>
+                  <option value="raw" data-ui-text="Reference">参比</option>
                 </select></label
               >
             </div>
             <div id="cvKinetics"></div>
             <p id="cvKUnit"></p>
             <div class="cvBar cvOver">
-              <h3>物种与初态</h3>
-              <span class="spacer"></span><button id="cvEquil">查看平衡浓度</button>
+              <h3 data-ui-text="Species and initial state">物种与初态</h3>
+              <span class="spacer"></span><button id="cvEquil" data-ui-text="View equilibrium concentrations">查看平衡浓度</button>
             </div>
             <div id="cvSpecies"></div>
             <div class="cvChecks">
-              <label><input type="checkbox" id="cvEq" />先求平衡浓度</label
-              ><label><input type="checkbox" id="cvResolve" />推算闭合回路中的相关参数</label>
+              <label data-ui-text="Calculate equilibrium concentrations first"><input type="checkbox" id="cvEq" />先求平衡浓度</label
+              ><label data-ui-text="Derive dependent parameters in closed cycles"><input type="checkbox" id="cvResolve" />推算闭合回路中的相关参数</label>
             </div>
             <div id="cvEqList" hidden></div>
-            <h3>实验条件</h3>
+            <h3 data-ui-text="Experiment conditions">实验条件</h3>
             <div class="cvGrid" id="cvWave"></div>
             <div class="cvGrid" id="cvVars"></div>
             <div class="cvBar cvOptions">
-              <select id="cvSign" aria-label="正电流方向">
-                <option value="cathodic">还原为正</option>
-                <option value="anodic">氧化为正</option>
+              <select id="cvSign" aria-label="正电流方向" data-ui-aria-label="Positive-current convention">
+                <option value="cathodic" data-ui-text="Reduction-positive">还原为正</option>
+                <option value="anodic" data-ui-text="Oxidation-positive">氧化为正</option>
               </select>
-              <select id="cvGrid" aria-label="网格">
-                <option value="fast">粗网格</option>
-                <option value="normal">标准网格</option>
-                <option value="fine">细网格</option>
+              <select id="cvGrid" aria-label="网格" data-ui-aria-label="Mesh">
+                <option value="fast" data-ui-text="Coarse mesh">粗网格</option>
+                <option value="normal" data-ui-text="Standard mesh">标准网格</option>
+                <option value="fine" data-ui-text="Fine mesh">细网格</option>
               </select>
-              <label><input type="checkbox" id="cvDim" />无量纲</label>
+              <label data-ui-text="Dimensionless"><input type="checkbox" id="cvDim" />无量纲</label>
             </div>
             <p id="cvRef"></p>
           </div>
           <div id="cvFitPage" hidden>
             <div class="cvBar">
-              <h3>纳入拟合的点</h3>
-              <span class="spacer"></span><button id="cvSuggest">按两峰估计范围和 E°′</button>
+              <h3 data-ui-text="Points included in fit">纳入拟合的点</h3>
+              <span class="spacer"></span><button id="cvSuggest" data-ui-text="Estimate range and E°′ from two peaks">按两峰估计范围和 E°′</button>
             </div>
             <div class="cvGrid" id="cvBounds"></div>
-            <p id="cvFitInfo">完整扫描参与模拟。仅选区内的取样点参与误差计算。多条曲线共用反应参数。</p>
+            <p id="cvFitInfo" data-ui-text="The entire scan is simulated. Only samples within the selected range enter the error calculation. Curves share reaction parameters.">完整扫描参与模拟。仅选区内的取样点参与误差计算。多条曲线共用反应参数。</p>
             <div class="cvBar cvOver">
-              <h3>勾选要调整的量</h3>
-              <span class="spacer"></span><button id="cvFixAll">全部固定</button>
+              <h3 data-ui-text="Select parameters to vary">勾选要调整的量</h3>
+              <span class="spacer"></span><button id="cvFixAll" data-ui-text="Fix all">全部固定</button>
             </div>
             <div id="cvParams"></div>
-            <p>未勾选项保持固定。速率和浓度使用对数变化，初值必须大于零。留空使用内置上下限。</p>
+            <p data-ui-text="Unselected parameters stay fixed. Rates and concentrations vary logarithmically; initial values must be positive. Leave blank for built-in bounds.">未勾选项保持固定。速率和浓度使用对数变化，初值必须大于零。留空使用内置上下限。</p>
           </div>
           <div id="cvResults" hidden></div>
         </div>
       </section>
       <section id="cvRight">
         <div class="cvBar">
-          <select id="cvView" aria-label="曲线视图">
-            <option value="current">循环伏安图</option>
-            <option value="components">法拉第与充电电流</option>
-            <option value="surface">电极表面浓度</option>
-            <option value="profile">扩散层浓度分布</option>
-            <option value="potential">施加与界面电位</option>
-            <option value="residual">电流残差</option>
+          <select id="cvView" aria-label="曲线视图" data-ui-aria-label="Curve view">
+            <option value="current" data-ui-text="Cyclic voltammogram">循环伏安图</option>
+            <option value="components" data-ui-text="Faradaic and charging currents">法拉第与充电电流</option>
+            <option value="surface" data-ui-text="Electrode surface concentration">电极表面浓度</option>
+            <option value="profile" data-ui-text="Diffusion-layer concentration profile">扩散层浓度分布</option>
+            <option value="potential" data-ui-text="Applied and interfacial potential">施加与界面电位</option>
+            <option value="residual" data-ui-text="Current residual">电流残差</option>
           </select>
-          <select id="cvFocus" hidden aria-label="查看扫描"></select>
+          <select id="cvFocus" hidden aria-label="查看扫描" data-ui-aria-label="View scan"></select>
           <span class="spacer"></span><button id="cvExcel">Excel</button><button id="cvPdf">PDF</button
           ><button id="cvSvg">SVG</button>
         </div>
         <div id="cvChart">
-          <img alt="CV 数值结果" id="cvImage" hidden />
-          <p id="cvEmpty">还没有计算结果</p>
+          <img alt="CV 数值结果" id="cvImage" hidden data-ui-alt="CV numerical result" />
+          <p id="cvEmpty" data-ui-text="No calculation results yet">还没有计算结果</p>
         </div>
         <div id="cvTime" class="cvBar" hidden>
-          <button id="cvAnimate">播放</button
-          ><input type="range" id="cvSlide" min="0" max="120" value="60" aria-label="时刻" /><output
+          <button id="cvAnimate" data-ui-text="Play">播放</button
+          ><input type="range" id="cvSlide" min="0" max="120" value="60" aria-label="时刻" data-ui-aria-label="Time" /><output
             id="cvClock"
           ></output>
         </div>
@@ -980,25 +989,25 @@
     </div>
     <div id="cvFoot" class="cvBar">
       <div id="cvStatus" role="status"></div>
-      <span class="spacer"></span> <button id="cvCancel" hidden>停止</button
-      ><button id="cvCompute">计算</button><button id="cvFit">开始拟合</button>
-      <button id="cvUse" class="primary">加入数据分析</button>
+      <span class="spacer"></span> <button id="cvCancel" hidden data-ui-text="Stop">停止</button
+      ><button id="cvCompute" data-ui-text="Calculate">计算</button><button id="cvFit" data-ui-text="Start fit">开始拟合</button>
+      <button id="cvUse" class="primary" data-ui-text="Add to data analysis">加入数据分析</button>
     </div>
   </dialog>
-  <dialog id="quantBox" aria-label="定量分析">
+  <dialog id="quantBox" aria-label="定量分析" data-ui-aria-label="Quantitation">
     <div class="qTop">
-      <strong>定量分析</strong>
-      <select id="qMethod" aria-label="定量方式">
-        <option value="external">外标法</option>
-        <option value="addition">标准加入法</option>
-        <option value="volume">加标 · 体积校正</option>
-        <option value="report">多组分报告</option>
-        <option value="time">时间趋势</option>
-        <option value="xy">自定 X–Y</option>
+      <strong data-ui-text="Quantitation">定量分析</strong>
+      <select id="qMethod" aria-label="定量方式" data-ui-aria-label="Quantitation method">
+        <option value="external" data-ui-text="External calibration">外标法</option>
+        <option value="addition" data-ui-text="Standard addition">标准加入法</option>
+        <option value="volume" data-ui-text="Spike · volume correction">加标 · 体积校正</option>
+        <option value="report" data-ui-text="Multicomponent report">多组分报告</option>
+        <option value="time" data-ui-text="Time trend">时间趋势</option>
+        <option value="xy" data-ui-text="Custom X–Y">自定 X–Y</option>
       </select>
-      <button id="qLoad">读取</button><button id="qSave">保存设置与数据</button
-      ><button id="qChi">另存 CHI</button> <span class="spacer"></span
-      ><button id="qClose" aria-label="返回">×</button>
+      <button id="qLoad" data-ui-text="Load">读取</button><button id="qSave" data-ui-text="Save settings and data">保存设置与数据</button
+      ><button id="qChi" data-ui-text="Save CHI as…">另存 CHI</button> <span class="spacer"></span
+      ><button id="qClose" aria-label="返回" data-ui-aria-label="Back">×</button>
     </div>
     <div class="qPane">
       <div class="qLeft">
@@ -1008,129 +1017,129 @@
         <div class="qBar" id="qPaging" hidden></div>
         <div class="qInfo" id="qExplain"></div>
         <details id="qLabels">
-          <summary>标题、单位与实验备注</summary>
+          <summary data-ui-text="Title, units and experimental notes">标题、单位与实验备注</summary>
           <div class="qMenu" id="qLabelFields"></div>
         </details>
       </div>
       <div class="qRight">
-        <div id="qChart"><img id="qImage" hidden alt="定量曲线" /><span id="qEmpty"></span></div>
+        <div id="qChart"><img id="qImage" hidden alt="定量曲线" data-ui-alt="Quantitation curve" /><span id="qEmpty"></span></div>
         <div id="qResults"></div>
       </div>
     </div>
     <div class="qFoot">
       <span id="qStatus" role="status"></span><span class="spacer"></span>
-      <select id="qFormat" aria-label="导出格式">
-        <option value="xlsx">Excel 工作簿</option>
-        <option value="csv">CSV 数据</option>
-        <option value="txt">制表符文本</option>
-        <option value="svg">SVG 矢量图</option>
-        <option value="pdf">PDF 图</option>
-        <option value="png">PNG 图</option>
+      <select id="qFormat" aria-label="导出格式" data-ui-aria-label="Export format">
+        <option value="xlsx" data-ui-text="Excel workbook">Excel 工作簿</option>
+        <option value="csv" data-ui-text="CSV data">CSV 数据</option>
+        <option value="txt" data-ui-text="Tab-delimited text">制表符文本</option>
+        <option value="svg" data-ui-text="SVG vector image">SVG 矢量图</option>
+        <option value="pdf" data-ui-text="PDF figure">PDF 图</option>
+        <option value="png" data-ui-text="PNG figure">PNG 图</option>
       </select>
-      <button id="qExport">导出</button><button class="primary" id="qUse">用于多组分报告</button>
+      <button id="qExport" data-ui-text="Export">导出</button><button class="primary" id="qUse" data-ui-text="Use for multicomponent report">用于多组分报告</button>
     </div>
   </dialog>
   <dialog id="eisBox" aria-labelledby="eisTitle">
     <div class="ezTop">
-      <strong id="eisTitle">等效电路</strong>
-      <select id="ezPreset" aria-label="电路预设"></select>
-      <button id="ezOpen">打开电路</button>
-      <button id="ezSave" title="保留自定范围、公式和锁定状态">保存 JSON</button>
-      <button id="ezImp" title="旧格式不保留自定范围，CD 按旧版计算">另存 IMP</button>
+      <strong id="eisTitle" data-ui-text="Circuits">等效电路</strong>
+      <select id="ezPreset" aria-label="电路预设" data-ui-aria-label="Circuit preset"></select>
+      <button id="ezOpen" data-ui-text="Open circuit">打开电路</button>
+      <button id="ezSave" title="保留自定范围、公式和锁定状态" data-ui-title="Preserve custom ranges, equations and locked state" data-ui-text="Save JSON">保存 JSON</button>
+      <button id="ezImp" title="旧格式不保留自定范围，CD 按旧版计算" data-ui-title="Legacy format omits custom ranges and calculates CD using the old convention" data-ui-text="Save IMP as…">另存 IMP</button>
       <span class="spacer"></span>
-      <div id="ezMove" role="group" aria-label="整组平移">
-        <span>平移</span>
-        <button data-move="left" title="整组左移 · Alt + ←" aria-label="整组左移">←</button>
-        <button data-move="right" title="整组右移 · Alt + →" aria-label="整组右移">→</button>
-        <button data-move="up" title="整组上移 · Alt + ↑" aria-label="整组上移">↑</button>
-        <button data-move="down" title="整组下移 · Alt + ↓" aria-label="整组下移">↓</button>
+      <div id="ezMove" role="group" aria-label="整组平移" data-ui-aria-label="Move whole circuit">
+        <span data-ui-text="Pan">平移</span>
+        <button data-move="left" title="整组左移 · Alt + ←" aria-label="整组左移" data-ui-title="Move left · Alt + ←" data-ui-aria-label="Move left">←</button>
+        <button data-move="right" title="整组右移 · Alt + →" aria-label="整组右移" data-ui-title="Move right · Alt + →" data-ui-aria-label="Move right">→</button>
+        <button data-move="up" title="整组上移 · Alt + ↑" aria-label="整组上移" data-ui-title="Move up · Alt + ↑" data-ui-aria-label="Move up">↑</button>
+        <button data-move="down" title="整组下移 · Alt + ↓" aria-label="整组下移" data-ui-title="Move down · Alt + ↓" data-ui-aria-label="Move down">↓</button>
       </div>
-      <button id="ezClose" aria-label="返回" title="关闭">×</button>
+      <button id="ezClose" aria-label="返回" title="关闭" data-ui-aria-label="Back" data-ui-title="Off">×</button>
     </div>
     <div class="ezMain">
       <div class="ezLeft">
         <div class="ezBar" id="ezActions">
-          <select id="ezNew" aria-label="添加元件"></select>
-          <button id="ezSeries">＋ 串联</button><button id="ezParallel">＋ 并联</button>
-          <button id="ezRemove">删除</button><span class="spacer"></span
-          ><select id="ezLayout" title="自动排列元件和连线，不改变电路参数" aria-label="自动排列电路">
-            <option value="" disabled selected>自动排列</option>
-            <option value="auto">自适应</option>
-            <option value="1">排列 1</option>
-            <option value="2">排列 2</option>
-            <option value="3">排列 3</option>
-            <option value="4">排列 4</option>
+          <select id="ezNew" aria-label="添加元件" data-ui-aria-label="Add element"></select>
+          <button id="ezSeries" data-ui-text="＋ Series">＋ 串联</button><button id="ezParallel" data-ui-text="＋ Parallel">＋ 并联</button>
+          <button id="ezRemove" data-ui-text="Delete">删除</button><span class="spacer"></span
+          ><select id="ezLayout" title="自动排列元件和连线，不改变电路参数" aria-label="自动排列电路" data-ui-title="Arrange elements and wiring without changing circuit parameters" data-ui-aria-label="Auto-arrange circuit">
+            <option value="" disabled selected data-ui-text="Auto-arrange">自动排列</option>
+            <option value="auto" data-ui-text="Adaptive">自适应</option>
+            <option value="1" data-ui-text="Layout 1">排列 1</option>
+            <option value="2" data-ui-text="Layout 2">排列 2</option>
+            <option value="3" data-ui-text="Layout 3">排列 3</option>
+            <option value="4" data-ui-text="Layout 4">排列 4</option>
           </select>
-          <button id="ezUndo" title="撤销">↶</button><button id="ezRedo" title="重做">↷</button>
+          <button id="ezUndo" title="撤销" data-ui-title="Undo">↶</button><button id="ezRedo" title="重做" data-ui-title="Redo">↷</button>
         </div>
         <div id="ezPane">
           <svg
             id="ezDiagram"
             viewBox="0 0 840 320"
             xmlns="http://www.w3.org/2000/svg"
-            aria-label="电路拓扑"
+            aria-label="电路拓扑" data-ui-aria-label="Circuit topology"
           ></svg>
         </div>
         <div class="ezFields">
-          <label>名称<input id="ezName" maxlength="24" /></label>
-          <label>元件<select id="ezType"></select></label>
-          <label>节点 A<input id="ezA" type="number" min="0" max="99" /></label>
-          <label>节点 B<input id="ezB" type="number" min="0" max="99" /></label>
+          <label data-ui-text="Name">名称<input id="ezName" maxlength="24" /></label>
+          <label data-ui-text="Element">元件<select id="ezType"></select></label>
+          <label data-ui-text="Node A">节点 A<input id="ezA" type="number" min="0" max="99" /></label>
+          <label data-ui-text="Node B">节点 B<input id="ezB" type="number" min="0" max="99" /></label>
         </div>
         <div class="ezBar ezCaption">
-          <strong>元件参数</strong><span class="spacer"></span>
-          <select id="ezLaw" aria-label="数值约定"></select
-          ><button id="ezEstimate">估计初值</button>
+          <strong data-ui-text="Element parameters">元件参数</strong><span class="spacer"></span>
+          <select id="ezLaw" aria-label="数值约定" data-ui-aria-label="Numerical convention"></select
+          ><button id="ezEstimate" data-ui-text="Estimate initial values">估计初值</button>
         </div>
         <div id="ezTable">
           <table>
             <thead>
               <tr>
-                <th>元件</th>
-                <th>参数</th>
-                <th>数值</th>
-                <th>固定</th>
-                <th>下限</th>
-                <th>上限</th>
-                <th>标准误</th>
+                <th data-ui-text="Element">元件</th>
+                <th data-ui-text="Parameter">参数</th>
+                <th data-ui-text="Value">数值</th>
+                <th data-ui-text="Fixed">固定</th>
+                <th data-ui-text="Lower bound">下限</th>
+                <th data-ui-text="Upper bound">上限</th>
+                <th data-ui-text="Standard error">标准误</th>
               </tr>
             </thead>
             <tbody id="ezPars"></tbody>
           </table>
         </div>
-        <div id="ezTip">拖动元件整理位置。点击两个引脚接线，同编号为同一节点。</div>
+        <div id="ezTip" data-ui-text="Drag elements to arrange. Click two terminals to wire; identical numbers indicate the same node.">拖动元件整理位置。点击两个引脚接线，同编号为同一节点。</div>
       </div>
       <div class="ezRight">
         <div class="ezBar">
-          <select id="ezData" aria-label="阻抗数据"></select
-          ><select id="ezView" aria-label="阻抗视图"></select>
+          <select id="ezData" aria-label="阻抗数据" data-ui-aria-label="Impedance data"></select
+          ><select id="ezView" aria-label="阻抗视图" data-ui-aria-label="Impedance view"></select>
         </div>
         <div id="ezPlot">
-          <img alt="阻抗曲线" id="ezPlotImage" hidden /><span id="ezEmpty">正在计算…</span>
+          <img alt="阻抗曲线" id="ezPlotImage" hidden data-ui-alt="Impedance curve" /><span id="ezEmpty" data-ui-text="Calculating…">正在计算…</span>
         </div>
         <div id="ezInfo"></div>
         <div class="ezSettings">
           <div class="ezFields" id="ezGrid">
-            <label>最高 / Hz<input id="ezMax" value="100000" /></label
-            ><label>最低 / Hz<input id="ezMin" value="0.01" /></label
-            ><label>点数 / 十倍频程<input id="ezDensity" value="12" /></label>
+            <label data-ui-text="Maximum / Hz">最高 / Hz<input id="ezMax" value="100000" /></label
+            ><label data-ui-text="Minimum / Hz">最低 / Hz<input id="ezMin" value="0.01" /></label
+            ><label data-ui-text="Points per decade">点数 / 十倍频程<input id="ezDensity" value="12" /></label>
           </div>
           <div id="ezFitPanel">
             <div class="ezFields">
-              <label>最低 / Hz<input id="ezLow" placeholder="全范围" /></label
-              ><label>最高 / Hz<input id="ezHigh" placeholder="全范围" /></label
-              ><label>排除点号<input id="ezSkip" placeholder="如 1, 3-5" /></label>
+              <label data-ui-text="Minimum / Hz">最低 / Hz<input id="ezLow" placeholder="全范围" data-ui-placeholder="Full range" /></label
+              ><label data-ui-text="Maximum / Hz">最高 / Hz<input id="ezHigh" placeholder="全范围" data-ui-placeholder="Full range" /></label
+              ><label data-ui-text="Excluded point indices">排除点号<input id="ezSkip" placeholder="如 1, 3-5" data-ui-placeholder="e.g. 1, 3-5" /></label>
             </div>
             <div class="ezFields">
-              <label>权重<select id="ezWeight"></select></label
-              ><label
+              <label data-ui-text="Weighting">权重<select id="ezWeight"></select></label
+              ><label data-ui-text="Number of initial guesses"
                 >初值组数<select id="ezStarts">
                   <option>1</option>
                   <option>3</option>
                   <option>5</option>
                   <option>8</option>
                 </select></label
-              ><label>每组求值上限<input id="ezLimit" value="350" /></label>
+              ><label data-ui-text="Evaluation limit per guess">每组求值上限<input id="ezLimit" value="350" /></label>
             </div>
           </div>
         </div>
@@ -1138,8 +1147,8 @@
     </div>
     <div id="ezFoot">
       <span id="ezStatus" role="status"></span><span class="spacer"></span>
-      <button id="ezFit">拟合数据</button><button id="ezStop" hidden>停止拟合</button>
-      <button class="primary" id="ezApply">应用至分析</button>
+      <button id="ezFit" data-ui-text="Fit data">拟合数据</button><button id="ezStop" hidden data-ui-text="Stop fitting">停止拟合</button>
+      <button class="primary" id="ezApply" data-ui-text="Apply to analysis">应用至分析</button>
     </div>
   </dialog>
   <script src="scripts/shell/controls.js"></script>

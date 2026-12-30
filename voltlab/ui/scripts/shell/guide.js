@@ -1,5 +1,8 @@
 'use strict'
 
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const guideLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
 const helpDesk = (() => {
   let topics, byId
   let category = '',
@@ -10,6 +13,22 @@ const helpDesk = (() => {
   const drafts = new Map()
   const categories = ['使用帮助', '实验方法', '公式试算']
   const labels = ['使用', '方法', '试算']
+  const englishCategories = ['Help', 'Methods', 'Calculations']
+  const categoryLabel = key => guideLabel(key, englishCategories[categories.indexOf(key)] || key)
+  const extraSearch = {
+    reference: 'reference electrode calomel hydrogen electrode pH potential shift resistance signs',
+    peaks: 'peak height peak area diffusion half peak potential',
+    projects: 'workspace save project multiple windows draft',
+    record: 'history pause save archive recovery marks',
+    tables: 'data table condition comparison conversion current range channel',
+    capture: 'reception monitor USB workstation connection acquisition',
+    simulation: 'simulation models scan rate mechanism',
+    impedance: 'impedance fit equivalent circuit magnitude phase',
+    plots: 'figure axes labels legend annotation compare',
+    processing: 'edit points baseline processing crop',
+    batch: 'batch macro sequence playback',
+    about: 'version shortcuts',
+  }
   const phrases = {
     reference: 'SCE Ag/AgCl 甘汞 氯化银 SHE 标准氢电极 可逆氢电极 总偏移 电阻 正负号',
     peaks: '峰高 峰面积 Ep ip 波高 高斯 扩散 半峰电位 计时',
@@ -55,12 +74,12 @@ const helpDesk = (() => {
     if (!$('projectMenu').hidden || document.activeElement === $('project')) return 'projects'
     if ($('box').open) {
       const title = $('title').textContent
-      if (/数据表|条件对照|转换|原厂设置/.test(title)) return 'tables'
-      if (/接收|监测/.test(title)) return 'capture'
-      if (/标记|恢复|历史/.test(title)) return 'record'
-      if (/批量|宏|序列|配对/.test(title)) return 'batch'
-      if (/图形|坐标|标注|比较|图例/.test(title)) return 'plots'
-      if (/改点|处理|基线|采样点|裁剪/.test(title)) return 'processing'
+      if (/数据表|条件对照|转换|原厂设置|data table|conditions|conversion|CHI settings/i.test(title)) return 'tables'
+      if (/接收|监测|reception|monitor/i.test(title)) return 'capture'
+      if (/标记|恢复|历史|marks|recover|history/i.test(title)) return 'record'
+      if (/批量|宏|序列|配对|batch|macro|sequence|match/i.test(title)) return 'batch'
+      if (/图形|坐标|标注|比较|图例|figure|axis|axes|annotation|compare|legend/i.test(title)) return 'plots'
+      if (/改点|处理|基线|采样点|裁剪|edit points|processing|baseline|sample points|crop/i.test(title)) return 'processing'
     }
     if ($('cvBox').open) return 'simulation'
     if ($('eisBox').open) return 'impedance'
@@ -98,7 +117,7 @@ const helpDesk = (() => {
     const output = el('div', '')
     output.id = 'estimateResult'
     output.setAttribute('aria-live', 'polite')
-    const hint = el('p', '试算使用下方数值，与实验参数、曲线和保存记录相互独立。')
+    const hint = el('p', guideLabel('试算使用下方数值，与实验参数、曲线和保存记录相互独立。', "The calculation uses the values below, independently of experiment parameters, curves and saved records."))
     const refs = []
     for (const field of rule.fields) {
       const label = el('label', '')
@@ -117,7 +136,7 @@ const helpDesk = (() => {
       clearTimeout(timer)
       const ticket = ++request
       output.classList.remove('invalid')
-      output.textContent = '计算中…'
+      output.textContent = guideLabel('计算中…', "Calculating…")
       timer = setTimeout(async () => {
         if (!fields.isConnected) return
         const values = Object.fromEntries(refs.map((input) => [input.name, input.value]))
@@ -127,7 +146,7 @@ const helpDesk = (() => {
           const sample = refs.every((field, i) => field.value === rule.fields[i].example)
           const value = Number(result.value.toPrecision(7)) + ' ' + result.unit
           output.replaceChildren(
-            el('span', (sample ? '示例 · ' : '试算 · ') + result.label),
+            el('span', (sample ? guideLabel('示例 · ', "Example · ") : guideLabel('试算 · ', "Calculation · ")) + result.label),
             el('strong', value),
           )
           if (result.note) output.append(el('small', result.note))
@@ -142,7 +161,7 @@ const helpDesk = (() => {
       drafts.set(rule.key, Object.fromEntries(refs.map((input) => [input.name, input.value])))
       scheduleEstimate()
     }
-    const reset = btn('恢复示例', () => {
+    const reset = btn(guideLabel('恢复示例', "Restore example"), () => {
       drafts.delete(rule.key)
       refs.forEach((node, i) => {
         node.value = rule.fields[i].example
@@ -152,7 +171,7 @@ const helpDesk = (() => {
     reset.id = 'estimateReset'
     const header = el('div', '')
     header.className = 'estimateHeader'
-    header.append(el('h3', '输入与单位'), reset)
+    header.append(el('h3', guideLabel('输入与单位', "Inputs and units")), reset)
     main.append(header, hint, fields, output)
     scheduleEstimate(0)
   }
@@ -162,13 +181,13 @@ const helpDesk = (() => {
     if (view === 'wave' && page.id === 'method-' + tech) {
       const contextBox = el('div', '')
       contextBox.className = 'guideSetting'
-      contextBox.append(el('h3', '当前方案预览'))
+      contextBox.append(el('h3', guideLabel('当前方案预览', "Current plan preview")))
       main.append(contextBox)
       try {
         const info = await api('guideSetting', row())
         if (ticket !== revision || !contextBox.isConnected) return
-        const count = info.samples == null ? '点数待定' : info.samples.toLocaleString() + ' 点'
-        const duration = info.duration == null ? '用时待定' : time(info.duration)
+        const count = info.samples == null ? guideLabel('点数待定', "Point count pending") : info.samples.toLocaleString() + guideLabel(' 点', " points")
+        const duration = info.duration == null ? guideLabel('用时待定', "Duration pending") : time(info.duration)
         contextBox.append(el('strong', [duration, count, info.note].filter(Boolean).join('　')))
         for (const n of [...info.notes, ...info.warnings]) contextBox.append(el('p', n))
       } catch (e) {
@@ -186,8 +205,8 @@ const helpDesk = (() => {
     active = id
     const main = $('helpArticle')
     const label = page.page
-      ? [page.group, 'CHI600E 手册第 ' + page.page + ' 页'].join('　·　')
-      : page.category
+      ? [page.group, guideLabel('CHI600E 手册第 ', "CHI600E manual, page ") + page.page + guideLabel(' 页', "")].join('　·　')
+      : categoryLabel(page.category)
     main.replaceChildren(el('small', label), el('h2', page.title))
     main.dataset.topic = id
     const row = document.createElement('div')
@@ -199,7 +218,7 @@ const helpDesk = (() => {
       const links = el('div', '')
       links.className = 'guideLinks'
       for (const key of page.related) links.append(btn(byId.get(key).title, () => navigate(key)))
-      main.append(el('h3', page.relation ? '相关试算' : '相关内容'), links)
+      main.append(el('h3', page.relation ? guideLabel('相关试算', "Related calculations") : guideLabel('相关内容', "Related topics")), links)
     }
     main.scrollTop = 0
     for (const node of $('helpList').querySelectorAll('button')) {
@@ -223,7 +242,7 @@ const helpDesk = (() => {
     let section
     for (const topic of rows) {
       const group = query ? topic.category : topic.group
-      if (group && group !== section) list.append(el('small', group))
+      if (group && group !== section) list.append(el('small', categoryLabel(group)))
       section = group
       const b = btn(topic.title, () => show(topic.id))
       b.dataset.topic = topic.id
@@ -231,9 +250,9 @@ const helpDesk = (() => {
     }
     if (!rows.length) {
       ++revision
-      list.append(el('p', '没有匹配内容'))
+      list.append(el('p', guideLabel('没有匹配内容', "No matching topics")))
       $('helpArticle').replaceChildren(
-        el('p', '试试方法缩写，如 SWV，或输入“标记”“参比”“扩散”等关键词。'),
+        el('p', guideLabel('试试方法缩写，如 SWV，或输入“标记”“参比”“扩散”等关键词。', "Try a method abbreviation such as SWV, or search for a topic such as marks, reference or diffusion.")),
       )
       $('helpArticle').dataset.topic = ''
       return
@@ -259,6 +278,7 @@ const helpDesk = (() => {
         [
           topic.title,
           phrases[topic.id],
+          extraSearch[topic.id],
           topic.group,
           topic.code,
           topic.note,
@@ -278,6 +298,12 @@ const helpDesk = (() => {
       $('helpCategories').append(tab)
     })
   }
+  function refreshCategories() {
+    for (const [i, tab] of Array.from($('helpCategories').children).entries()) {
+      tab.textContent = guideLabel(labels[i], englishCategories[i])
+      tab.title = categoryLabel(categories[i])
+    }
+  }
   async function open(id) {
     if ($('helpWindow').open) return
     const from = context()
@@ -287,6 +313,7 @@ const helpDesk = (() => {
         throw e
       })
     await loading
+    refreshCategories()
     if ($('helpWindow').open) return
     current = byId.has(from) ? from : 'start'
     $('helpWindow').showModal()

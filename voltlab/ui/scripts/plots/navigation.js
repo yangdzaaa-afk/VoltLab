@@ -1,4 +1,7 @@
 'use strict'
+
+const navText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 // Coordinates are normalized to the *axes*, not the full SVG, including on log scales.
 const plotNav = (() => {
   const fields = ['xmin', 'xmax', 'xstep', 'ymin', 'ymax', 'ystep']
@@ -132,7 +135,7 @@ const plotNav = (() => {
         (axes.log && name === 'x' && (lo <= 0 || hi / lo > 1e20)) ||
         hi - lo < 1e-9 * Math.max(Math.abs(lo), Math.abs(hi))
       ) {
-        status('已到可显示的缩放范围', true)
+        status(navText('已到可显示的缩放范围', 'Zoom limit reached'), true)
         return
       }
       values[name + 'min'] = lo
@@ -219,6 +222,10 @@ const plotNav = (() => {
       bufferTime = now
     }
   }
+  function refreshLanguage() {
+    $('fullRange').title = navText('恢复全图 · 双击绘图区（图例与坐标轴除外）',
+      'Reset view · Double-click the plotting area (except legend and axes)')
+  }
   function attach() {
     bind('fullRange', () => {
       if (hasRange()) {
@@ -240,7 +247,7 @@ const plotNav = (() => {
     canvas.addEventListener('pointerup', up, true)
     for (const name of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(name, cancel)
     canvas.addEventListener('wheel', scroll, { passive: false })
-    $('fullRange').title = '恢复全图 · 双击绘图区（图例与坐标轴除外）'
+    refreshLanguage()
     canvas.addEventListener('dblclick', (e) => {
       if (action === 'annotate' || e.button !== 0) return
       const r = frame(e)
@@ -302,6 +309,7 @@ const plotNav = (() => {
   }
   return {
     attach,
+    refreshLanguage,
     restore,
     frame,
     before,

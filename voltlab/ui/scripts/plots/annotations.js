@@ -1,4 +1,7 @@
 'use strict'
+
+const noteText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 // Each layer belongs to one selection, analysis and reference calibration.
 // Store display coordinates and a fractional label offset, never screen pixels.
 const chartNotes = (() => {
@@ -45,7 +48,7 @@ const chartNotes = (() => {
   }
   function refresh() {
     const total = items().length
-    text('noteManager', '图中标注' + (total ? ' · ' + total : ''))
+    text('noteManager', noteText('图中标注', 'Annotations') + (total ? ' · ' + total : ''))
     $('noteManager').disabled = !context
   }
   function apply(next, remember = true) {
@@ -77,27 +80,27 @@ const chartNotes = (() => {
     incoming = value || null
   }
   function valid() {
-    if (!usable()) throw Error('请等曲线更新完成')
-    if (axes.annotationsHidden) throw Error('当前坐标单位与标注不同，请恢复原单位或清除标注')
+    if (!usable()) throw Error(noteText('请等曲线更新完成', 'Wait for the curve to update'))
+    if (axes.annotationsHidden) throw Error(noteText('当前坐标单位与标注不同，请恢复原单位或清除标注', 'The current axis units differ from the annotations. Restore the original units or clear annotations'))
   }
   function edit(mark, index, source = '') {
     valid()
     const owner = context,
       isNew = index === items().length
-    if (isNew && index >= 32) throw Error('每幅图最多标注 32 处')
+    if (isNew && index >= 32) throw Error(noteText('每幅图最多标注 32 处', 'At most 32 annotations per figure'))
     const field = el('input', ''),
       color = el('input', ''),
       size = el('input', '')
     const x = el('input', ''),
       y = el('input', '')
-    field.setAttribute('aria-label', '标注文字')
-    color.setAttribute('aria-label', '标注颜色')
-    size.setAttribute('aria-label', '字号')
+    field.setAttribute('aria-label', noteText('标注文字', 'Annotation text'))
+    color.setAttribute('aria-label', noteText('标注颜色', 'Annotation color'))
+    size.setAttribute('aria-label', noteText('字号', 'Font size'))
     x.setAttribute('aria-label', axes.labels[0])
     y.setAttribute('aria-label', axes.labels[1])
     field.id = 'noteText'
     field.maxLength = 60
-    field.placeholder = '例如  氧化峰  ·  0.73 V'
+    field.placeholder = noteText('例如  氧化峰  ·  0.73 V', 'e.g. Oxidation peak · 0.73 V')
     field.value = mark.text || ''
     color.type = 'color'
     color.value = mark.color || '#233849'
@@ -123,24 +126,24 @@ const chartNotes = (() => {
     pair.append(line(axes.labels[0], x), line(axes.labels[1], y))
     const style = el('div', '')
     style.className = 'noteFields'
-    style.append(line('字号 / pt', size), line('文字和箭头颜色', color))
+    style.append(line(noteText('字号 / pt', 'Font size / pt'), size), line(noteText('文字和箭头颜色', 'Text and arrow color'), color))
     const lead = el('input', '')
     lead.type = 'checkbox'
     lead.id = 'noteLeader'
     lead.checked = !!(mark.dx || mark.dy)
     const label = el('label', '')
-    label.append(lead, document.createTextNode(' 用箭头指向坐标'))
+    label.append(lead, document.createTextNode(noteText(' 用箭头指向坐标', ' Point to coordinates with an arrow')))
     const tools = el('div', '')
     tools.className = 'noteActions'
     function check() {
-      if (owner !== context) throw Error('曲线已更换，请重新选择标注')
+      if (owner !== context) throw Error(noteText('曲线已更换，请重新选择标注', 'The curve changed; select the annotation again'))
       valid()
     }
-    const save = btn(isNew ? '添加标注' : '保存修改', () => {
+    const save = btn(isNew ? noteText('添加标注', 'Add annotation') : noteText('保存修改', 'Save changes'), () => {
       check()
-      if (!field.value.trim()) throw Error('请填写标注文字')
+      if (!field.value.trim()) throw Error(noteText('请填写标注文字', 'Enter annotation text'))
       if (!size.value || +size.value < 10 || +size.value > 32 || !size.checkValidity())
-        throw Error('请输入 10–32 的整数字号')
+        throw Error(noteText('请输入 10–32 的整数字号', 'Enter an integer font size of 10–32'))
       for (const input of [x, y]) {
         const v = Number(input.value)
         if (
@@ -149,7 +152,7 @@ const chartNotes = (() => {
           Math.abs(v) > 1e100 ||
           (input === x && axes.log && v <= 0)
         )
-          throw Error('请核对标注坐标')
+          throw Error(noteText('请核对标注坐标', 'Check annotation coordinates'))
       }
       const value = (node, n) => (node.value === String(number(n)) ? n : +node.value)
       const offset = mark.dx || mark.dy ? [mark.dx, mark.dy] : [0.15, 0.16]
@@ -170,7 +173,7 @@ const chartNotes = (() => {
     save.id = 'noteSave'
     save.className = 'primary'
     if (!isNew) {
-      const remove = btn('删除标注', () => {
+      const remove = btn(noteText('删除标注', 'Delete annotation'), () => {
         check()
         $('box').close()
         change(index, null)
@@ -179,12 +182,12 @@ const chartNotes = (() => {
       tools.append(remove)
     }
     tools.append(
-      btn('取消', () => $('box').close()),
+      btn(noteText('取消', 'Cancel'), () => $('box').close()),
       save,
     )
     head.append(field, pair, style, label, tools)
-    dialog(isNew ? '添加图中标注' : '编辑图中标注', [
-      el('p', source || '坐标按当前图中的单位填写。缩放时标注会跟随该位置。'),
+    dialog(isNew ? noteText('添加图中标注', 'Add plot annotation') : noteText('编辑图中标注', 'Edit plot annotation'), [
+      el('p', source || noteText('坐标按当前图中的单位填写。缩放时标注会跟随该位置。', 'Enter coordinates in current axis units. Annotations follow their data positions when zooming.')),
       head,
     ])
     field.onkeydown = (e) => {
@@ -197,7 +200,7 @@ const chartNotes = (() => {
     field.select()
   }
   function manage() {
-    if (!usable()) throw Error('请先在数据分析中选择曲线')
+    if (!usable()) throw Error(noteText('请先在数据分析中选择曲线', 'Select a curve in Data Analysis first'))
     const owner = context
     const body = el('div', '')
     body.id = 'noteList'
@@ -220,15 +223,15 @@ const chartNotes = (() => {
             (visible.has(index)
               ? ''
               : axes.waitingMarks?.includes(index)
-                ? ' · 采样点未匹配'
-                : ' · 范围外'),
+                ? noteText(' · 采样点未匹配', ' · Sampling point unmatched')
+                : noteText(' · 范围外', ' · Out of range')),
         ),
       )
       body.append(row)
     }
     const tools = el('div', '')
     tools.className = 'noteActions'
-    const add = btn('在图中添加', () => {
+    const add = btn(noteText('在图中添加', 'Add on plot'), () => {
       valid()
       $('box').close()
       plotNav.tool('annotate')
@@ -238,7 +241,7 @@ const chartNotes = (() => {
     add.disabled = !!hidden || items().length >= 32
     if (items().length)
       tools.append(
-        btn('清空本图', () => {
+        btn(noteText('清空本图', 'Clear this plot'), () => {
           if (owner === context) {
             $('box').close()
             apply(null)
@@ -247,30 +250,30 @@ const chartNotes = (() => {
       )
     if (undo.length)
       tools.append(
-        btn('撤销标注操作', () => {
+        btn(noteText('撤销标注操作', 'Undo annotation'), () => {
           if (owner === context) {
             $('box').close()
             apply(undo.pop(), false)
           }
         }),
       )
-    const direct = btn('按坐标添加', () => edit(coords(axes, 0.5, 0.5), items().length))
+    const direct = btn(noteText('按坐标添加', 'Add by coordinates'), () => edit(coords(axes, 0.5, 0.5), items().length))
     direct.id = 'noteDirect'
     direct.disabled = add.disabled
     tools.append(direct, add)
-    dialog('图中标注', [
+    dialog(noteText('图中标注', 'Annotations'), [
       el(
         'p',
         hidden
-          ? '当前单位已经改变，原坐标的标注已隐藏。'
-          : '点图中位置添加文字，从数据点拖向空白处可添加箭头。选择下方一项可修改或删除。',
+          ? noteText('当前单位已经改变，原坐标的标注已隐藏。', 'The units changed; previous annotations are hidden.')
+          : noteText('点图中位置添加文字，从数据点拖向空白处可添加箭头。选择下方一项可修改或删除。', 'Click to add text or drag from a data point to add an arrow. Select an item below to edit or delete it.'),
       ),
       body,
       tools,
     ])
   }
   function hint() {
-    status('标注工具 · 单击添加文字，拖动添加箭头。点已有标注编辑，Esc 退出。')
+    status(noteText('标注工具 · 单击添加文字，拖动添加箭头。点已有标注编辑，Esc 退出。', 'Annotation tool · Click for text, drag for an arrow. Click an annotation to edit; Esc exits.'))
   }
   function cancel() {
     if (!drag) return
@@ -286,7 +289,7 @@ const chartNotes = (() => {
     e.preventDefault()
     e.stopImmediatePropagation()
     if (axes.annotationsHidden) {
-      status('单位已变化，原标注已隐藏，请打开图中标注核对', true)
+      status(noteText('单位已变化，原标注已隐藏，请打开图中标注核对', 'Units changed; previous annotations are hidden. Open annotations to review.'), true)
       return
     }
     const hit = [...(axes.markBoxes || [])]
@@ -322,7 +325,7 @@ const chartNotes = (() => {
     line.style.visibility = mark && !mark.dx && !mark.dy ? 'hidden' : 'visible'
     label.setAttribute('x', x0 + u * w)
     label.setAttribute('y', y0 + (1 - v) * h)
-    label.textContent = mark?.text || '文字'
+    label.textContent = mark?.text || noteText('文字', 'Text')
   }
   function coords(geom, u, v) {
     const [a, b] = geom.x,
@@ -362,7 +365,7 @@ const chartNotes = (() => {
         mark = { x: pt[3], y: pt[4], point: [pt[1], pt[2]] }
         a = pt[5]
         b = pt[6]
-        source = '已吸附曲线 ' + pt[1] + ' 的第 ' + pt[2] + ' 个点。坐标按图中单位保存。'
+        source = noteText(`已吸附曲线 ${pt[1]} 的第 ${pt[2]} 个点。坐标按图中单位保存。`, `Snapped to curve ${pt[1]}, point ${pt[2]}. Coordinates are saved in plot units.`)
       }
     }
     if (moved)
@@ -382,7 +385,7 @@ const chartNotes = (() => {
     bind('annotate', () => {
       if (canvas.dataset.tool === 'annotate') {
         plotNav.tool('')
-        status('已退出标注')
+        status(noteText('已退出标注', 'Annotation tool closed'))
         return
       }
       valid()
@@ -404,6 +407,7 @@ const chartNotes = (() => {
     project: () => [...entries],
     loadProject,
     sync,
+    refreshLanguage: refresh,
     settings,
     restore,
     clear,

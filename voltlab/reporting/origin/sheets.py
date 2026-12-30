@@ -36,6 +36,8 @@ def _axis(axis, key):
     lo, hi = axis["limits"]
     labels = axis["tickLabels"]
     decimals = max((len(label.partition(".")[2]) for label in labels), default=0)
+    if not axis["logarithmic"] and decimals > 14:
+        raise ValueError("当前坐标精度超出 OPJU 刻度验证范围，请换用合适的显示单位或选择 PNG、SVG、PDF")
     ticks = {"in": 5, "out": 10, "inout": 15}[axis["tickDirection"]]
     values = dict(
         min=min(lo, hi),

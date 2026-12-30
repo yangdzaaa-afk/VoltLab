@@ -1,3 +1,19 @@
+// Translate program-owned presentation labels only. The metric keys and
+// matching predicates below remain the backend protocol, not translated text.
+const inspectionText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+const metricLabels = {
+  峰电位: 'Peak potential', 净峰高: 'Net peak height', 基线: 'Baseline', 净电量: 'Net charge',
+  记录电量: 'Recorded charge', 背景电流: 'Background current', 背景来源: 'Background source',
+  扣除电量: 'Subtracted charge', 区间电量: 'Interval charge', 时间均值: 'Time-weighted mean',
+  变化量: 'Change', 斜率: 'Slope', 截距: 'Intercept', 最小: 'Minimum', 最大: 'Maximum',
+  对应电位: 'Corresponding potential', 电量: 'Charge', 原表电量: 'Original table charge',
+  接收累积电量: 'Received cumulative charge', 氧化为正电量: 'Charge (oxidation positive)',
+  方向设置前电量: 'Charge before sign selection', 首末点间梯形积分: 'Trapezoidal integral between endpoints',
+  积分: 'Integral', 初始电流: 'Initial current', 末点: 'Last point', 对应时间: 'Corresponding time',
+  首个读数: 'First reading',
+}
+const metricLabel = key => inspectionText(key, metricLabels[key] || key)
 const paper = () => ({ ...Object.fromEntries(new FormData($('styleForm'))), ...chartNotes.settings() })
 let playing = false,
   paused = false,
@@ -19,9 +35,9 @@ function quickValues(row, m) {
     }
   }
   field('Ep', 'Ep')
-  field('净峰高', '净峰高')
-  field('时间均值', '均值')
-  field('变化量', '变化量')
+  field('净峰高', metricLabel('净峰高'))
+  field('时间均值', inspectionText('均值', 'Mean'))
+  field('变化量', metricLabel('变化量'))
   row.querySelector('button').append(values)
 }
 function renderChecks(checks = []) {
@@ -35,18 +51,18 @@ function renderChecks(checks = []) {
   const stopped = checks.some((x) => x.includes('接收中断'))
   const weak = checks.some((x) => x.includes('建议复测这一频点'))
   const heading = overflow
-    ? '量程溢出'
+    ? inspectionText('量程溢出', 'Range overflow')
     : stopped
-      ? '接收中断'
+      ? inspectionText('接收中断', 'Reception interrupted')
       : hit
-        ? '首次达限'
+        ? inspectionText('首次达限', 'First limit reached')
         : weak
-          ? '信号偏弱，建议复测'
+          ? inspectionText('信号偏弱，建议复测', 'Weak signal; repeat recommended')
           : mismatch
-            ? '条件有差异'
-            : '数据与条件'
+            ? inspectionText('条件有差异', 'Conditions differ')
+            : inspectionText('数据与条件', 'Data and conditions')
   box.classList.toggle('attention', mismatch || hit || overflow || stopped || weak)
-  box.append(el('summary', heading + ' · ' + checks.length + ' 项'))
+  box.append(el('summary', heading + ' · ' + inspectionText(checks.length + ' 项', checks.length + (checks.length === 1 ? ' item' : ' items'))))
   for (const message of checks) box.append(el('p', message))
 }
 function renderHarmonics(s, colors) {
@@ -367,14 +383,14 @@ function display([img, notes, names, last, labels, geometry]) {
   text(
     'resultTitle',
     geometry.stages
-      ? '分段响应'
+      ? inspectionText('分段响应', 'Segment response')
       : geometry.drive
-        ? '恒流程序 · 电位响应'
+        ? inspectionText('恒流程序 · 电位响应', 'Current program · potential response')
         : geometry.noise
-          ? 'ECN 噪声统计'
+          ? inspectionText('ECN 噪声统计', 'ECN noise statistics')
           : $('mode').value === 'window'
-            ? '区间结果'
-            : '分析结果',
+            ? inspectionText('区间结果', 'Interval results')
+            : inspectionText('分析结果', 'Analysis results'),
   )
   showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
@@ -383,25 +399,25 @@ function display([img, notes, names, last, labels, geometry]) {
   clearMetrics(!!geometry.stages)
   const measuring = $('mode').value === 'window'
   if (activeKind === 'Z') {
-    const title = { raw: 'Nyquist', bode: 'Bode 幅值', phase: 'Bode 相位', negative: 'Bode 负相位' }[
+    const title = { raw: 'Nyquist', bode: inspectionText('Bode 幅值', 'Bode magnitude'), phase: inspectionText('Bode 相位', 'Bode phase'), negative: inspectionText('Bode 负相位', 'Bode negative phase') }[
       $('mode').value
     ]
     if (title) text('plotName', title)
   }
-  if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
-  if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
+  if ($('mode').value === 'ssfSweep') text('plotName', inspectionText('扫描段 · 电流–电位', 'Sweep segment · current–potential'))
+  if ($('mode').value === 'ssfHold') text('plotName', inspectionText('阶跃段 · 电流–时间', 'Step segment · current–time'))
   if (geometry.ftView) {
     const shown = Array.from($('ftView').options).find((v) => v.value === geometry.ftView)
     text(
       'plotName',
-      (geometry.ftMethod === 'joint' ? '联合拟合 · ' : 'FTACV · ') + (shown?.textContent || '谐波与频谱'),
+      (geometry.ftMethod === 'joint' ? inspectionText('联合拟合 · ', 'Joint fit · ') : 'FTACV · ') + (shown?.textContent || inspectionText('谐波与频谱', 'Harmonics and spectrum')),
     )
   }
-  if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
-  if ($('mode').value === 'netCharge') text('plotName', '原电量与净电量')
-  if ($('mode').value === 'pulseCharge') text('plotName', '采样窗积分与整周期折算')
-  if ($('mode').value === 'pulsePairs') text('plotName', '双差分脉冲电流')
-  if ($('mode').value === 'currentRatio') text('plotName', '时间–电流比')
+  if ($('mode').value === 'chargeTime') text('plotName', inspectionText('时间–电量', 'Time–charge'))
+  if ($('mode').value === 'netCharge') text('plotName', inspectionText('原电量与净电量', 'Raw and net charge'))
+  if ($('mode').value === 'pulseCharge') text('plotName', inspectionText('采样窗积分与整周期折算', 'Sampling-window integral and full-cycle conversion'))
+  if ($('mode').value === 'pulsePairs') text('plotName', inspectionText('双差分脉冲电流', 'Double differential pulse current'))
+  if ($('mode').value === 'currentRatio') text('plotName', inspectionText('时间–电流比', 'Time–current ratio'))
   if ($('mode').value === 'transform') {
     text('plotName', $('transform').selectedOptions[0].textContent)
   }
@@ -413,23 +429,23 @@ function display([img, notes, names, last, labels, geometry]) {
   if (measuring) {
     const measuredCharge = geometry.metrics?.some((m) => m['有符号净电量 / C'] != null)
     const peakHelp =
-      '虚线连接两端，竖线为净峰高。' + (measuredCharge ? '净电量保留正负号。' : '当前通道不推算电量。')
+      inspectionText('虚线连接两端，竖线为净峰高。', 'The dashed line joins the endpoints; the vertical line is the net peak height.') + (measuredCharge ? inspectionText('净电量保留正负号。', ' Net charge retains its sign.') : inspectionText('当前通道不推算电量。', ' Charge is not inferred for this channel.'))
     text(
       'measureNote',
       geometry.warning ||
         (geometry.fit
-          ? '等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。'
+          ? inspectionText('等权线性拟合，X、Y 单位见图。切回原曲线可重新选区。', 'Equally weighted linear fit; see the axes for units. Return to the original curve to select another interval.')
           : scan
             ? peakHelp
-            : '阴影为选定区间，端点线性插值。'),
+            : inspectionText('阴影为选定区间，端点线性插值。', 'Shading marks the selected interval; endpoints are linearly interpolated.')),
     )
     text(
       'plotName',
       geometry.fit
-        ? '扫速关系'
+        ? inspectionText('扫速关系', 'Scan-rate relationship')
         : scan
-          ? '两点基线 · 第 ' + $('segment').value + ' 段 / ' + geometry.segments
-          : '区间统计',
+          ? inspectionText(`两点基线 · 第 ${$('segment').value} 段 / ${geometry.segments}`, `Two-point baseline · Segment ${$('segment').value} / ${geometry.segments}`)
+          : inspectionText('区间统计', 'Interval statistics'),
     )
     $('measureNote').classList.toggle('pending', !!geometry.warning)
     $('play').disabled = false
@@ -476,7 +492,7 @@ function display([img, notes, names, last, labels, geometry]) {
       }
       const entry = (key, value) => {
         const r = el('div', '')
-        r.append(el('small', key), el('strong', value))
+        r.append(el('small', metricLabel(key)), el('strong', value))
         article.append(r)
       }
       if (pair[1] === '最小' && pair[2].includes(' / 最大 ')) {
@@ -493,24 +509,24 @@ function display([img, notes, names, last, labels, geometry]) {
     text(
       'readout',
       geometry.warning
-        ? '拖选区间后显示结果'
+        ? inspectionText('拖选区间后显示结果', 'Drag to select an interval and view results')
         : geometry.fit
-          ? '峰参数拟合 · ' + checked().length + ' 条曲线'
+          ? inspectionText(`峰参数拟合 · ${checked().length} 条曲线`, `Peak parameter fit · ${checked().length} curves`)
           : scan
-            ? '按采集顺序分段　·　拖动可重新选择两端'
-            : '时间加权均值　·　拖动可重新选择区间',
+            ? inspectionText('按采集顺序分段　·　拖动可重新选择两端', 'Segmented in acquisition order · drag to select new endpoints')
+            : inspectionText('时间加权均值　·　拖动可重新选择区间', 'Time-weighted mean · drag to select another interval'),
     )
     return
   }
   const pairNames = {
-    netCharge: ['原电量', '净电量'],
+    netCharge: [inspectionText('原电量', 'Raw charge'), inspectionText('净电量', 'Net charge')],
     pulsePairs: ['1−2', '3−4'],
-    pulseCharge: ['积分窗', '整周期'],
+    pulseCharge: [inspectionText('积分窗', 'Integration window'), inspectionText('整周期', 'Full cycle')],
   }[$('mode').value]
   if (pairNames && last.length === 2) {
     const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || ''
     $('readout').append(
-      el('span', '末点'),
+      el('span', inspectionText('末点', 'Last point')),
       el('b', geometry.timeAxis ? shownTime(last[0][0], geometry, 5) : fmt(last[0][0]) + ' s'),
     )
     last.forEach((point, i) =>
@@ -518,7 +534,7 @@ function display([img, notes, names, last, labels, geometry]) {
     )
     return
   }
-  $('readout').append(el('span', last.length > 1 ? '首条曲线末点' : '末点'))
+  $('readout').append(el('span', last.length > 1 ? inspectionText('首条曲线末点', 'Last point of first curve') : inspectionText('末点', 'Last point')))
   last[0].forEach((v, i) => {
     const unit = labels[i].match(/\(([^()]*)\)$/)?.[1] || labels[i].split(' / ')[1] || ''
     const potential = i === 0 && ['E', 'ZE', 'Q'].includes(activeKind) && /^V\b/.test(unit)
@@ -570,7 +586,7 @@ function inspectPoints() {
         ? axes.x[0] * (axes.x[1] / axes.x[0]) ** x
         : axes.x[0] + x * (axes.x[1] - axes.x[0])
       const v = axes.y[0] + y * (axes.y[1] - axes.y[0])
-      dot.dataset.value = '坐标  ( ' + shownTime(u, axes) + ', ' + +v.toPrecision(6) + ' )'
+      dot.dataset.value = inspectionText('坐标  ( ', 'Coordinates  ( ') + shownTime(u, axes) + ', ' + +v.toPrecision(6) + ' )'
       return
     }
     const token = ++seq,
@@ -585,11 +601,7 @@ function inspectPoints() {
       dot.style.top = y0 + (1 - pt[6]) * h + 'px'
       dot.classList.toggle('flip', pt[5] > 0.5)
       dot.dataset.value =
-        '曲线 ' +
-        pt[1] +
-        ' · 第 ' +
-        pt[2] +
-        ' 点  ( ' +
+        inspectionText(`曲线 ${pt[1]} · 第 ${pt[2]} 点  ( `, `Curve ${pt[1]} · Point ${pt[2]}  ( `) +
         shownTime(pt[3], axes) +
         ', ' +
         +pt[4].toPrecision(6) +
@@ -629,13 +641,13 @@ function setupStudio() {
   for (const key of ['x', 'y']) {
     const row = el('div', '')
     for (const [f, title] of [
-      ['min', '下限'],
-      ['max', '上限'],
-      ['step', '间隔'],
+      ['min', inspectionText('下限', 'Minimum')],
+      ['max', inspectionText('上限', 'Maximum')],
+      ['step', inspectionText('间隔', 'Interval')],
     ]) {
       const node = el('input', '')
       node.name = key + f
-      node.placeholder = '自动'
+      node.placeholder = inspectionText('自动', 'Auto')
       const label = el('label', key.toUpperCase() + ' ' + title)
       label.append(node)
       row.append(label)
@@ -653,7 +665,7 @@ function setupStudio() {
   bind('analysisTab', () => panel(false))
   bind('paperTab', () => panel(true))
   bind('focus', () => {
-    text('focus', document.body.classList.toggle('focus') ? '收起' : '展开')
+    text('focus', document.body.classList.toggle('focus') ? inspectionText('收起', 'Collapse') : inspectionText('展开', 'Expand'))
     desk.decorate($('focus'))
   })
   bind('snapshot', async () => {
@@ -661,7 +673,7 @@ function setupStudio() {
     $('snapshot').disabled = true
     try {
       await api('snapshot', payload())
-      text('live', '分析已保存 · 可从历史记录重新打开')
+      text('live', inspectionText('分析已保存 · 可从历史记录重新打开', 'Analysis saved · reopen it from history'))
     } finally {
       $('snapshot').disabled = false
     }
@@ -676,7 +688,7 @@ function setupStudio() {
     resetAnalysis()
     drawFiles(all, ids, [])
     const generated = all[ids[0]]?.[0].startsWith('模拟 CV')
-    text('live', generated ? '独立模拟 CV · 非仪器采集' : '本机 CV 示例 · 参比条件为界面设定')
+    text('live', generated ? inspectionText('独立模拟 CV · 非仪器采集', 'Simulated CV · not instrument-acquired') : inspectionText('本机 CV 示例 · 参比条件为界面设定', 'Local CV example · reference conditions are from interface settings'))
   })
 }
 
@@ -741,7 +753,7 @@ function setupInterval() {
     const { range, pixels } = bounds(e)
     clear()
     if (pixels < 4) {
-      text('readout', '请横向拖动选择区间')
+      text('readout', inspectionText('请横向拖动选择区间', 'Drag horizontally to select an interval'))
       return
     }
     if ($('mode').value === 'corrosion') return corrosion.pick(axes.corrosion, range)
@@ -753,34 +765,42 @@ function setupInterval() {
   box.addEventListener('pointercancel', clear)
 }
 
+// Backend classifications have fixed meanings; unknown classifications stay verbatim.
+function peakClass(value) {
+  const known = {
+    升电位: 'Increasing potential', 降电位: 'Decreasing potential', 向上: 'Upward', 向下: 'Downward',
+    计时峰: 'Time-domain peak', 高斯峰: 'Gaussian peak', 扩散峰: 'Diffusion peak', 'S 形波': 'Sigmoidal wave',
+  }
+  return inspectionText(value, known[value] || value)
+}
 function autoResults(metrics, names, colors) {
   const potentialScale = internalSelection()
-    ? '内置电阻设定电位'
+    ? inspectionText('内置电阻设定电位', 'internal-resistor set potential')
     : $('options').elements.basis.value === 'original'
-      ? '原始电位'
+      ? inspectionText('原始电位', 'original potential')
       : 'RHE'
   const partial = playing || +$('limit').value < 100
   const timed = files[checked()[0]]?.[1] === 't'
   const waves = metrics.some((m) => m['Ew / V'] != null)
-  text('plotName', waves ? '波位与波高' : '自动寻峰')
+  text('plotName', waves ? inspectionText('波位与波高', 'Wave position and height') : inspectionText('自动寻峰', 'Automatic peak detection'))
   text(
     'readout',
-    (signalInput.active ? '接收中暂算 · ' : partial ? '回放暂算 · ' : '') +
+    (signalInput.active ? inspectionText('接收中暂算 · ', 'Provisional during acquisition · ') : partial ? inspectionText('回放暂算 · ', 'Provisional during playback · ') : '') +
       names.length +
-      ' 条曲线　' +
+      inspectionText(' 条曲线　', ' curves　') +
       metrics.length +
-      (waves ? ' 处结果　·　波高取两条切线之差' : ' 个峰　·　虚线为基线，竖线为净峰高'),
+      (waves ? inspectionText(' 处结果　·　波高取两条切线之差', ' results · wave height is the difference between two tangents') : inspectionText(' 个峰　·　虚线为基线，竖线为净峰高', ' peaks · dashed baseline, vertical net peak height')),
   )
-  text('resultTitle', waves ? '自动测量' : '峰参数')
+  text('resultTitle', waves ? inspectionText('自动测量', 'Automatic measurement') : inspectionText('峰参数', 'Peak parameters'))
   text(
     'measureNote',
     partial
-      ? '当前段尚未结束，峰和基线会随新数据变化。'
+      ? inspectionText('当前段尚未结束，峰和基线会随新数据变化。', 'The current segment is incomplete; peaks and baselines may change as new data arrive.')
       : timed
-        ? '按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。'
+        ? inspectionText('按时间寻找峰顶。积分区间取两侧基线点，只累计峰方向的残差。', 'Find peak maxima by time. Integrate between the baseline points on either side, accumulating only residuals in the peak direction.')
         : waves
-          ? 'Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为' + potentialScale + '。'
-          : '按原始电位寻峰，Ep 和 Eh 显示为' + potentialScale + '。扩散峰只积至峰顶。',
+          ? inspectionText(`Ew 取两条切线之间的半波位置，iw 为该处两线之差。波位显示为${potentialScale}。`, `Ew is the half-wave position between two tangents; iw is their difference there. Wave potential is shown as ${potentialScale}.`)
+          : inspectionText(`按原始电位寻峰，Ep 和 Eh 显示为${potentialScale}。扩散峰只积至峰顶。`, `Detect peaks on original potentials. Ep and Eh are displayed as ${potentialScale}. Diffusion peaks are integrated only up to their maximum.`),
   )
   $('measureNote').classList.remove('pending')
   names.forEach((name, i) => {
@@ -788,7 +808,7 @@ function autoResults(metrics, names, colors) {
     const section = el('article', '')
     section.style.setProperty('--series', colors[i])
     section.append(el('b', name))
-    if (!results.length) section.append(el('p', '未检出峰。请检查段长、峰方向和搜索宽度。'))
+    if (!results.length) section.append(el('p', inspectionText('未检出峰。请检查段长、峰方向和搜索宽度。', 'No peak detected. Check segment length, peak direction and search width.')))
     const row = $('files').children[checked()[i]]
     const quick = el('div', '')
     quick.className = 'quickValues peakQuick'
@@ -804,9 +824,9 @@ function autoResults(metrics, names, colors) {
       heading.append(
         el(
           'small',
-          (timed ? '第 ' + m['峰序号'] + ' 峰' : '第 ' + m['扫描段'] + ' 段') + ' · ' + m['方向'],
+          (timed ? inspectionText('第 ' + m['峰序号'] + ' 峰', 'Peak ' + m['峰序号']) : inspectionText('第 ' + m['扫描段'] + ' 段', 'Segment ' + m['扫描段'])) + ' · ' + peakClass(m['方向']),
         ),
-        el('small', m['峰形']),
+        el('small', peakClass(m['峰形'])),
       )
       section.append(heading)
       const entry = (key, value) => {
@@ -815,23 +835,23 @@ function autoResults(metrics, names, colors) {
         section.append(r)
       }
       if (wave) {
-        entry('波电位 Ew', ep)
-        entry(unit.includes('cm') ? '净波电流密度' : '波电流 iw', height)
-        if (unit.includes('cm')) entry('波电流 iw', fmt(m['iw / A'] * 1e6) + ' µA')
+        entry(inspectionText('波电位 Ew', 'Wave potential Ew'), ep)
+        entry(unit.includes('cm') ? inspectionText('净波电流密度', 'Net wave current density') : inspectionText('波电流 iw', 'Wave current iw'), height)
+        if (unit.includes('cm')) entry(inspectionText('波电流 iw', 'Wave current iw'), fmt(m['iw / A'] * 1e6) + ' µA')
       } else {
         if (timed) {
-          entry('峰时间 tp', ep)
-          entry('半高宽', fmt(m['半高宽 / s']) + ' s')
+          entry(inspectionText('峰时间 tp', 'Peak time tp'), ep)
+          entry(inspectionText('半高宽', 'FWHM'), fmt(m['半高宽 / s']) + ' s')
         } else {
-          entry('峰电位 Ep', ep)
-          entry('半峰电位 Eh', fmt(m['Eh / V']) + ' V')
-          if (m['半高宽 / V'] != null) entry('半高宽', fmt(m['半高宽 / V'] * 1000) + ' mV')
+          entry(inspectionText('峰电位 Ep', 'Peak potential Ep'), ep)
+          entry(inspectionText('半峰电位 Eh', 'Half-peak potential Eh'), fmt(m['Eh / V']) + ' V')
+          if (m['半高宽 / V'] != null) entry(inspectionText('半高宽', 'FWHM'), fmt(m['半高宽 / V'] * 1000) + ' mV')
         }
-        entry(unit.includes('cm') ? '净峰电流密度' : '峰电流 ip', height)
-        if (unit.includes('cm')) entry('峰电流 ip', fmt(m['ip / A'] * 1e6) + ' µA')
+        entry(unit.includes('cm') ? inspectionText('净峰电流密度', 'Net peak current density') : inspectionText('峰电流 ip', 'Peak current ip'), height)
+        if (unit.includes('cm')) entry(inspectionText('峰电流 ip', 'Peak current ip'), fmt(m['ip / A'] * 1e6) + ' µA')
         const q = m['电量 / C']
         const kind = m['峰面积类型']
-        if (q == null) entry(kind + ' 面积', fmt(m['面积 / (V A)']) + ' V·A')
+        if (q == null) entry(kind + inspectionText(' 面积', ' area'), fmt(m['面积 / (V A)']) + ' V·A')
         else {
           const [scale, label] = [
             [1, 'C'],
@@ -840,10 +860,10 @@ function autoResults(metrics, names, colors) {
             [1e9, 'nC'],
             [1e12, 'pC'],
           ].find(([f]) => Math.abs(q) * f >= 1 || f === 1e12)
-          entry(kind + ' 电量', fmt(q * scale) + ' ' + label)
+          entry(kind + inspectionText(' 电量', ' charge'), fmt(q * scale) + ' ' + label)
         }
       }
-      const item = el('span', m['方向'] + '　' + ep + '　')
+      const item = el('span', peakClass(m['方向']) + '　' + ep + '　')
       item.append(el('b', height))
       quick.append(item)
     }

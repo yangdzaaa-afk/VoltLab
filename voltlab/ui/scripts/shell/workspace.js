@@ -1,4 +1,7 @@
 'use strict'
+
+// Explicit presentation strings only; isolated controller tests default to Chinese.
+const workspaceLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 const desk = (() => {
   const icons = {
     copyChart: 'M9 9h12v12H9zM5 16H3V3h13v2M11 17l3-4 2 2 3-3',
@@ -65,7 +68,7 @@ const desk = (() => {
     const box = $('inputs'),
       extra = el('details', '')
     extra.id = 'extraSettings'
-    const summary = el('summary', '更多采集参数')
+    const summary = el('summary', workspaceLabel('更多采集参数', "More acquisition parameters"))
     extra.append(summary)
     const captions = []
     for (const k of keys) {
@@ -139,8 +142,8 @@ const desk = (() => {
       for (const n of copy.querySelectorAll('button')) n.remove()
       list.append(copy)
     }
-    if (!items.length) list.append(el('p', $('notes').innerText || '当前还没有可显示的结果'))
-    const copy = btn(paged ? '复制本页' : '复制结果', async () => {
+    if (!items.length) list.append(el('p', $('notes').innerText || workspaceLabel('当前还没有可显示的结果', "No results available")))
+    const copy = btn(paged ? workspaceLabel('复制本页', "Copy this page") : workspaceLabel('复制结果', "Copy results"), async () => {
       const data = list.innerText.trim()
       try {
         await navigator.clipboard.writeText(data)
@@ -151,16 +154,16 @@ const desk = (() => {
         area.select()
         const ok = document.execCommand('copy')
         area.remove()
-        if (!ok) throw Error('复制失败，请选中文本后按 Ctrl+C')
+        if (!ok) throw Error(workspaceLabel('复制失败，请选中文本后按 Ctrl+C', "Copy failed; select the text and press Ctrl+C"))
       }
-      text('feedback', '已复制')
+      text('feedback', workspaceLabel('已复制', "Copied"))
     })
     if (paged) {
       const page = stagePanel.pages(axes.stages, list, copy)
-      dialog('分段响应', [page.nav, list, copy])
+      dialog(workspaceLabel('分段响应', "Segmented response"), [page.nav, list, copy])
       return page.load()
     }
-    dialog($('resultTitle').textContent || '分析结果', [list, copy])
+    dialog($('resultTitle').textContent || workspaceLabel('分析结果', "Analysis results"), [list, copy])
   }
   function catalog() {
     const input = el('input', '')
