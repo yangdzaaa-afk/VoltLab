@@ -186,7 +186,7 @@ function schedule(ms = 220, retain = false) {
         planReport(d)
         const duration =
           d.duration != null
-            ? time(d.duration)
+            ? (d.stopCondition?.timeLimitS != null ? '≤ ' : '') + time(d.duration)
             : tech === 'cp'
               ? '时长随电位变化'
               : tech === 'psa'

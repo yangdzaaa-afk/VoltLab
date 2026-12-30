@@ -30,7 +30,8 @@ function table(rows, info) {
   }
   rows.forEach((r, i) => {
     const tr = $('queue').insertRow()
-    for (const t of [r.name, code(r.tech), info[i].note, time(info[i].duration)])
+    for (const t of [r.name, code(r.tech), info[i].note,
+      (info[i].stopCondition?.timeLimitS != null ? '≤ ' : '') + time(info[i].duration)])
       tr.insertCell().textContent = t
     const ops = tr.insertCell()
     ops.append(

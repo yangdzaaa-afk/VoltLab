@@ -27,6 +27,8 @@ MAX_EXTRA = 128
 # capture receipts, raw frame arrays and full experiment state belong in VLT.
 CONTEXT = (
     "通道",
+    "来源",
+    "设备结束",
     "实验时间",
     "开始时间",
     "采样间隔 / s",

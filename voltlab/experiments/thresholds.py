@@ -17,12 +17,14 @@ def charge_series(name, d):
     if k == "C":
         return y, "记录电量"
     source = getattr(name, "source", None) or {}
-    received = source.get("接收累积电量 / C")
-    if received is not None and len(received) >= len(x):
-        return received[: len(x)], "接收累积电量"
-    printed = source.get("原表电量 / C")
-    if printed is not None and len(printed) >= len(x):
-        return printed[: len(x)], "原表电量"
+    for key, title in (("接收累积电量 / C", "接收累积电量"), ("原表电量 / C", "原表电量")):
+        if key in source:
+            try:
+                values = np.asarray(source[key])
+            except (TypeError, ValueError):
+                continue
+            if values.ndim == 1 and len(values) >= len(x):
+                return values[: len(x)], title
     if k != "t" or getattr(name, "technique", None) not in ("i-t", "BE", "CA", "STEP"):
         return None, None
     if len(x) < 2 or min(np.diff(x)) <= 0:
@@ -33,6 +35,107 @@ def charge_series(name, d):
     if not np.isclose(x[0], dt[0], rtol=1e-5) or not np.allclose(dt, dt[0], rtol=1e-5):
         return None, None
     return np.cumsum(y) * dt[0], "由原始电流估算"
+
+
+def _overflow_before(name, count):
+    """A later clipped point does not invalidate an earlier comparison."""
+    source = getattr(name, "source", None) or {}
+    flags = source.get("溢出标志")
+    if flags is not None:
+        try:
+            flags = np.asarray(flags)
+            if flags.ndim == 1 and len(flags) >= count:
+                return bool(np.any(flags[:count]))
+        except (TypeError, ValueError):
+            return True
+    # If only aggregate quality metadata is available, the occurrence
+    # cannot safely be located in an earlier prefix.
+    meta = getattr(name, "metadata", None) or {}
+    try:
+        return float(meta.get("溢出点数", 0)) > 0
+    except (TypeError, ValueError):
+        return True
+
+
+def charge_limit(name, d, plan, threshold):
+    """Classify the available evidence; never infer actual device termination.
+
+    The original comparison is |Q| >= threshold, including equality. Use
+    original cumulative charge before any derived display processing, and
+    distinguish absent/malformed evidence from a valid value below the limit.
+    """
+    from voltlab.experiments.methods import CODES
+
+    if not np.isfinite(threshold) or threshold < 0:
+        raise ValueError("累计电量限值应为有限非负值")
+    desc = f"|Q| ≥ {threshold:g} C"
+    common = dict(test=desc, unit="C", threshold=threshold, hardwareStopConfirmed=False)
+
+    def unavailable(reason):
+        return dict(
+            **common,
+            status="unavailable",
+            source="不可核对",
+            text=f"{desc} · 无法核对：{reason}。不判断达限或停机。",
+        )
+
+    k, x, y, _ = d
+    method = plan.get("tech")
+    actual = getattr(name, "technique", None)
+    if method and actual and actual != CODES.get(method, method.upper()):
+        return unavailable("记录方法与设定条件不一致")
+    signal, source = charge_series(name, d)
+    if signal is None:
+        return unavailable("缺少累计电量列，且原始电流记录不满足从首间隔起的等间隔估算")
+    try:
+        signal = np.asarray(signal, dtype=float)
+        x = np.asarray(x, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        return unavailable("累计电量或原始坐标不能解析成有效数值")
+    if (
+        signal.ndim != 1
+        or len(signal) != len(x)
+        or not len(signal)
+        or not np.isfinite(signal).all()
+        or not np.isfinite(x).all()
+    ):
+        return unavailable("累计电量与原始坐标的点数或数值不完整")
+    indices = np.flatnonzero(crosses(signal, threshold, "charge"))
+    i = int(indices[0]) if len(indices) else len(signal) - 1
+    clipped = _overflow_before(name, i + 1)
+    quality = "clipped" if clipped else "estimated" if source == "由原始电流估算" else "recorded"
+    caveat = (
+        "；此前有量程溢出，真实电量不确定"
+        if clipped
+        else "；仅为原始电流估算"
+        if quality == "estimated"
+        else ""
+    )
+    evidence = dict(
+        **common,
+        source=source,
+        quality=quality,
+        status="reached" if len(indices) else "not_reached",
+    )
+    if not len(indices):
+        evidence["lastValue"] = float(signal[-1])
+        evidence["text"] = (
+            f"{desc} · 当前记录值未达限，末点 {source} {signal[-1]:.6g} C{caveat}；不代表仪器已自动停止。"
+        )
+        return evidence
+    coordinate = float(x[i])
+    evidence.update(point=i + 1, value=float(signal[i]))
+    if k == "E":
+        evidence["potential"] = coordinate
+        where = f"原始电位 {coordinate:.8g} V"
+    else:
+        evidence["time"] = coordinate
+        where = f"{coordinate:.8g} s"
+    evidence["text"] = (
+        f"{desc} · 记录值首次达限 {where}（第 {i + 1} 点） · {source} {signal[i]:.6g} C"
+        f"{caveat}；不代表仪器已自动停止。"
+    )
+    return evidence
 
 
 def current_ratios(current, *, name=None):
@@ -112,8 +215,14 @@ def check_limit(name, d, plan):
         return potential_limit(d, plan)
     limit = (plan.get("macro") or {}).get("limit")
     value = plan.get("fields", {}).get("charge")
-    if str(value or "").strip():
-        limit = {"mode": "charge", "value": float(value)}
+    if value is not None and str(value).strip():
+        # A directly entered zero is not a blank/disabled field.
+        if isinstance(value, bool):
+            raise ValueError("累计电量截止需要有效数字，留空不设限")
+        threshold = float(value)
+        if not np.isfinite(threshold) or not 0 < threshold <= 100000:
+            raise ValueError("累计电量截止需大于 0 且不超过 100000 C，留空不设限")
+        limit = {"mode": "charge", "value": threshold}
     elif limit and limit["mode"] == "charge" and "charge" in plan.get("fields", {}):
         return None
     if not limit:
@@ -130,11 +239,8 @@ def check_limit(name, d, plan):
         return None
     k, x, y, _ = d
     if mode == "charge":
-        signal, source = charge_series(name, d)
-        if signal is None:
-            return None
-        unit = "C"
-    elif k in ("t", "E"):
+        return charge_limit(name, d, plan, threshold)
+    if k in ("t", "E"):
         signal, source = y, "原始电流"
         unit = "A"
     else:

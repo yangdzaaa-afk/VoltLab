@@ -166,7 +166,9 @@ function planReport(d) {
     extra.append(
       el(
         'strong',
-        '预计记录 ' + d.samples.toLocaleString('zh-CN') + (d.recording.length ? ' 点' : ' 点 / 通道'),
+        (d.stopCondition?.timeLimitS != null ? '最多预览记录 ' : '预计记录 ') +
+          d.samples.toLocaleString('zh-CN') +
+          (d.recording.length ? ' 点' : ' 点 / 通道'),
       ),
     )
   if (d.phases.length) {

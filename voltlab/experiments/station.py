@@ -24,7 +24,27 @@ def reference_offset(row):
     required = (
         ("offset",) if kind == "total" else ("temp", "ph", "offset") if kind == "she" else ("temp", "ph")
     )
-    missing = not kind or any(ref.get(k) is None or not str(ref[k]).strip() for k in required)
+    missing = not kind
+    if kind:
+        limits = {
+            "offset": (-10, 10),
+            "temp": (0, 60) if kind in TABLES else (-273.14, 500),
+            "ph": (-5, 20),
+        }
+        # Missing metadata permits an explicitly raw plan. Present but
+        # invalid metadata is different: don't hide a typo behind another
+        # missing field or accept True as an offset of 1 V.
+        for key in required:
+            entered = ref.get(key)
+            if entered is None or not str(entered).strip():
+                missing = True
+                continue
+            if isinstance(entered, bool):
+                raise ValueError(f"参比条件 {key} 需要有效数字")
+            try:
+                value(ref, key, *limits[key])
+            except OverflowError:
+                raise ValueError(f"参比条件 {key} 需要有限数字") from None
     if missing:
         if basis == "raw":
             return None
@@ -149,9 +169,10 @@ def validate(rows):
         if str(row.get("area", "")).strip() and value(row, "area") <= 0:
             raise ValueError("请填写正的电极面积")
         data = program(row, summary=True)
-        summaries.append(
-            {k: data[k] for k in ("values", "shift", "note", "duration", "warnings", "samples")}
-        )
+        summary = {k: data[k] for k in ("values", "shift", "note", "duration", "warnings", "samples")}
+        if "stopCondition" in data:
+            summary["stopCondition"] = data["stopCondition"]
+        summaries.append(summary)
     return summaries
 
 

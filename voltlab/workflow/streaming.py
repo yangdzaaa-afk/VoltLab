@@ -5,6 +5,7 @@ from copy import deepcopy
 from math import ceil
 
 from voltlab.data import TraceName, phases
+from voltlab.workflow.incoming import attach_measurement, measurement
 from voltlab.workflow.sessions import Recorder, Recording, describe_items
 
 
@@ -49,8 +50,10 @@ class Stream(Recording):
             raise ValueError("跟随阶段只适用于未处理的分时试读曲线")
         if self.phased:
             self.context.update(phased=True, followPhase=follow_phase and len(source.items) > 1)
-        meta = describe_items(source.items, planned=source.lengths if self.phased else source.planned)
-        super().__init__(source.items, dict(settings, capture=self.context), meta, folder)
+        self.measurement = measurement(source)
+        items = attach_measurement(source.items, self.measurement)
+        meta = describe_items(items, planned=source.lengths if self.phased else source.planned)
+        super().__init__(items, dict(settings, capture=self.context), meta, folder)
         self.total = source.planned
 
     @property
@@ -161,7 +164,7 @@ class Stream(Recording):
             return items[self.channel : self.channel + 1], info, items, options
 
     def _write(self, rec, capture, state):
-        items = capture.traces(TraceName)
+        items = attach_measurement(capture.traces(TraceName), self.measurement)
         meta = describe_items(items, planned=self.source.lengths if self.phased else self.source.planned)
         counts = capture.counts if self.phased else [capture.count] * len(items)
         self._commit(rec, counts, state, items=items, meta=meta)

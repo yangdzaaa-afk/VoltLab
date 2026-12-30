@@ -24,6 +24,8 @@ def verify_background(rows):
 
 
 def _potential(kind, options):
+    if options.get("basis") == "original":
+        return "V vs. Ref.", 0.0
     if kind == "V":
         offset = options.get("shift")
         return ("V vs. RHE", float(offset)) if offset not in ("", None) else ("V vs. Ref.", 0.0)
