@@ -276,4 +276,7 @@ def test_short_phase_window_keeps_valid_prefix_without_confirming_exit(api, monk
     assert meta["端口关闭"] is True and meta["退出序列"] == "未确认"
     assert meta["拒绝的阻抗原码"] == dict(index=2, slot=53, partial=True,
         expected_bytes=50, raw=frames[1].hex())
-    assert "退出未确认" in meta["恢复提示"]
+    assert "退出未确认，请保持模拟电解池接线并现场核实工作站状态" in meta["恢复提示"]
+    assert "请保持断开" not in meta["恢复提示"]
+    status = call(api, "poll")
+    assert "保持模拟电解池接线" in status["capture"]["issue"]

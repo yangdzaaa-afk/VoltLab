@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from copy import deepcopy
 
 import pytest
 
@@ -246,3 +247,48 @@ def test_bench_proof_matches_actual_fake_transport_trace(bench, method):
     assert all(item["slot"] != 2 for item in log["steps"])
     assert any(item["slot"] == audit["slot"] for item in log["steps"])
     assert result["externalRequestSequence"] is None and not result["hardwareReady"]
+
+
+@pytest.mark.parametrize(
+    "dt,count,divider",
+    [("0.5", 172800, 240000), ("1", 86400, 489999), ("2", 43200, 989999), ("10", 8640, 4990000)],
+)
+def test_24h_native_request_evidence_never_authorizes_acquisition(dt, count, divider):
+    from voltlab.experiments.station import program
+
+    row = raw_plan("it", ei="0.005", dt=dt, duration="86400", charge="")
+    expected = program(row)["nativeLongItAudit"]
+    result = compile_sample_plan(row)
+    assert result["nativeLongItAudit"] == expected
+    assert expected["plannedCount"] == count and expected["adcDivider"] == divider
+    assert expected["adcWordBytes"] == expected["mode"] == 5
+    assert expected["exactPrimarySettingsCaptured"] and expected["externalRouteObserved"]
+    assert expected["exceedsObservedCapacityField"] == (count > 60000)
+    assert not expected["dispatchable"] and not expected["hardwareReady"]
+    assert not expected["adcPayloadVerified"] and not expected["fullLengthStorageVerified"]
+    assert result["benchPrimaryAudit"] is None and result["externalRequestSequence"] is None
+    assert not result["dispatchable"] and not result["hardwareReady"]
+    row["fields"]["charge"] = "965"
+    audit = compile_sample_plan(row)["nativeLongItAudit"]
+    assert audit["chargeRequested"] and not audit["exactPrimarySettingsCaptured"]
+    assert not audit["nativeChargeStopVerified"] and not audit["dispatchable"]
+    for field, value in [("ei", "0.004"), ("duration", "86398"), ("dt", "5"), ("sens", "0.001")]:
+        other = deepcopy(row)
+        other["fields"][field] = value
+        assert "nativeLongItAudit" not in program(other)
+
+
+def test_24h_native_evidence_reaches_production_wave_preview_but_review_rejects():
+    from voltlab.desktop.app import Api
+
+    row = raw_plan("it", ei="0.005", dt="2", duration="86400", charge="965")
+    api = Api()
+    try:
+        result = api.call("wave", dict(row, paper={"font": "DejaVu Sans"}))
+        assert result["ok"] and result["value"]["nativeLongItAudit"]["chargeRequested"]
+        assert not result["value"]["nativeLongItAudit"]["dispatchable"]
+        for target in ("internal-resistor-only", "external-we1-only"):
+            result = api.call("instrumentPlanReview", {"scope": target, "row": row})
+            assert not result["ok"]
+    finally:
+        api._shutdown()

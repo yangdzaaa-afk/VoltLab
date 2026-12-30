@@ -245,7 +245,11 @@ def compile_sample_plan(row):
         unresolved.append("该灵敏度不是已核对的十二个十进固定档位之一")
     if row.get("macro") or row.get("legacyFields") is not None:
         unresolved.append("含宏或旧版参数，须复核其完整语义，未编译为设备动作")
-    if plan is None:
+    if info.get("nativeLongItAudit"):
+        unresolved.append("24 小时原厂证据仅到主请求边界，未验证实收、完整存储或停止")
+        if info["nativeLongItAudit"]["exceedsObservedCapacityField"]:
+            unresolved.append("名义点数超过原厂观察到的 60000 容量字段，不能推定完整输出")
+    elif plan is None:
         unresolved.append("未与既有受限台架完整回放条件精确匹配，不能生成主请求证据")
     return dict(
         inputPlan=row,
@@ -258,6 +262,7 @@ def compile_sample_plan(row):
         hostInputEvidence=host,
         candidateRequestLayouts=[dict(slot=slot, wordCount=WORDS[slot]) for slot in SITES[method]],
         benchPrimaryAudit=_bench_audit(plan) if plan is not None else None,
+        **({"nativeLongItAudit": info["nativeLongItAudit"]} if info.get("nativeLongItAudit") else {}),
         warnings=info["warnings"],
         unresolved=unresolved,
         externalRequestSequence=None,

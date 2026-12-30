@@ -797,9 +797,11 @@ class InstrumentStream(Stream):
             sent = self.trace.get("exit_sequence") == "sent"
             state = self.trace.get("series", {}).get("state")
             if self.trace.get("exit_sequence") == "pending" or self.trace.get("closed") is False:
-                problem = (
-                    problem + "。 " if problem else ""
-                ) + "退出未确认，请保持断开并现场核实仪器状态"
+                advice = (
+                    "退出未确认，请保持模拟电解池接线并现场核实工作站状态"
+                    if self.external_impedance else "退出未确认，请保持断开并现场核实仪器状态"
+                )
+                problem = (problem + "。 " if problem else "") + advice
             timed_series = self.trace.get("series", {}) if self.timed_impedance else {}
             timed_done = (
                 self.timed_impedance and timed_series.get("timed_end") == "native-stored-time"

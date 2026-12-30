@@ -65,6 +65,12 @@ def program(row, summary=False):
     if row.get("basis") not in ("raw", "rhe"):
         raise ValueError("未知电位标度")
     data = Profile(row, reference_offset(row), summary).render()
+    if row["tech"] == "it":
+        from voltlab.experiments.long_it_evidence import audit
+
+        native = audit(row, rebase(row, "raw"), data["samples"])
+        if native is not None:
+            data["nativeLongItAudit"] = native
     if row.get("macro"):
         m = row["macro"]
         data["notes"].insert(0, f"宏 {m['file']} · 第 {m['line']} 行 · 仅导入条件")
@@ -183,8 +189,9 @@ def validate(rows):
         waiting = wait_before(row)
         data = program(row, summary=True)
         summary = {k: data[k] for k in ("values", "shift", "note", "duration", "warnings", "samples")}
-        if "stopCondition" in data:
-            summary["stopCondition"] = data["stopCondition"]
+        for key in ("stopCondition", "nativeLongItAudit"):
+            if key in data:
+                summary[key] = data[key]
         if waiting:
             summary["waitBefore"] = waiting
         summaries.append(summary)
