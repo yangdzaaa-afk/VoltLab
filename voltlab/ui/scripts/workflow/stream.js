@@ -394,7 +394,9 @@ const signalInput = (() => {
         s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
         s.waiting && s.remaining != null && !paused ? '等待上限还剩 ' + s.remaining + ' 秒' : '',
         s.overflows ? '溢出 ' + s.overflows + ' 点' : '',
-        info.saved ? info.saved + ' 次变更或标记' : '',
+        info.saved ? info.saved + ' 次已保存分析标记' : '',
+        info.draft ? '分析草稿未保存' : '',
+        info.savePending ? '标记正在落盘' : '',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -448,7 +450,11 @@ const signalInput = (() => {
     if (we1Saved || (data || single) && !info.error) appendRecordCopy(info.record)
     const label = we1 ? 'WE1 台架检查' : internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
-    const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
+    const saved = info?.draft
+      ? '原始数据已保存 · 当前分析为未归档草稿，可手动保存分析'
+      : device
+        ? label + '已结束 · 可在历史记录中查看原码和到达时间'
+        : '各通道已保存，可在历史记录中查看显式保存的标记'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : we1Saved ? '检查记录已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
     status(problem || detail || (data ? saved : empty), !!problem)
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

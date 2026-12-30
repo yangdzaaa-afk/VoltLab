@@ -2,6 +2,7 @@
 let livePending = false,
   liveIssue = '',
   livePointCount = 0,
+  liveSaveTarget = 0,
   liveShown = { points: -1, revision: -1 }
 let stageSnapshotReady = false,
   stageSnapshotPending = false
@@ -58,6 +59,7 @@ function freeze(on) {
   $('play').textContent = on ? 'Ⅱ　暂停' : '▶　回放'
   livePending = false
   liveIssue = ''
+  liveSaveTarget = 0
   if (!on) {
     clearTimeout(timer)
     $('limit').value = 100
@@ -82,7 +84,7 @@ function configureLive(delay) {
       else if (state.shift != null)
         text('shift', p.o.basis === 'raw' ? 'RHE = E参比 ' + signed(+state.shift) + ' V' : '数据已是 RHE')
       $('snapshot').disabled = false
-      status('分析条件已更新 · 原始记录继续写入')
+      status('临时分析已更新 · 未写入历史，请手动保存标记 · 原始记录继续写入')
     } catch (e) {
       if (id === revision && playing) {
         liveIssue = e.message
@@ -131,6 +133,10 @@ async function poll(token) {
         liveShown = { points: info.points, revision: info.revision }
       }
       livePointCount = info.points
+      if (liveSaveTarget && info.saved >= liveSaveTarget) {
+        status('标记已落盘 · 可在历史记录恢复 · 原始记录继续写入')
+        liveSaveTarget = 0
+      }
       if (info.capture) updateStageSnapshot(info)
       const pct = info.total > 0 ? Math.floor((info.points / info.total) * 100) : null
       $('limit').value = pct == null ? 1 : Math.max(1, pct)
@@ -146,7 +152,9 @@ async function poll(token) {
             info.total.toLocaleString() +
             ' 点 · ' +
             info.saved +
-            ' 次修改或标记',
+            ' 次已保存分析标记' +
+            (info.draft ? ' · 分析草稿未保存' : '') +
+            (info.savePending ? ' · 标记正在落盘' : ''),
         )
       }
       if (info.state !== 'running') {
@@ -155,7 +163,11 @@ async function poll(token) {
         schedule(0)
         text('live', '回放已存档 · 未连接仪器')
         if (!info.error) appendRecordCopy(info.record)
-        status('已保存原始点和分析变更，可在历史记录中按时间查看')
+        status(
+          info.draft
+            ? '原始点已保存 · 当前分析草稿未归档，可继续修改或手动保存分析'
+            : '原始点与显式保存的分析标记已保留，可在历史记录查看',
+        )
         return
       }
       await new Promise((r) => setTimeout(r, 135))
@@ -247,7 +259,7 @@ function startPlayback(name) {
     text('live', signalInput.device ? '正在核对固件与标定' : '离线接收 · 未连接仪器')
   } else {
     status('按文件点数等比例回放 · ' + name)
-    text('hint', '可在回放中修改分析或标记时刻。原始数据独立保存。')
+    text('hint', '回放中修改仅为临时分析。保存标记才归档修改，原始数据独立保存。')
   }
   $('plot').removeAttribute('src')
   text('notes', '')
@@ -280,16 +292,23 @@ async function finishReplay() {
     schedule(0)
     return
   }
-  await restoreRecord(info.record)
+  await restoreRecord(info.record, null, info.draftOptions)
   text('live', '已结束 · 保留 ' + info.points.toLocaleString() + ' 个已保存点')
   appendRecordCopy(info.record)
-  status('当前显示中止时的数据，原文件仍在左侧列表')
+  status(
+    info.draft
+      ? '中止时的原始数据已保存；当前分析仍为草稿，可手动保存'
+      : '当前显示中止时的数据，原文件仍在左侧列表',
+  )
 }
 function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
+      const token = serial
       const mark = await api('pin', { note: signalInput.we1 ? 'WE1 采集标记' : signalInput.internal ? '内置电阻检查标记' : signalInput.noise ? '断夹电流标记' : '空载采集标记' })
-      status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
+      if (!playing || token !== serial) return
+      liveSaveTarget = Math.max(liveSaveTarget, mark)
+      status('已请求保存标记 ' + mark + ' · 采集继续，落盘后可从历史记录恢复')
     })
   }
   const field = el('input', '')
@@ -311,12 +330,13 @@ function pinLive() {
     const save = btn('保存标记', async () => {
       save.disabled = true
       try {
-        await api('pin', { note: field.value.trim() })
-        if (!field.isConnected) return
+        const mark = await api('pin', { note: field.value.trim() })
+        if (!field.isConnected || !playing || token !== serial) return
+        liveSaveTarget = Math.max(liveSaveTarget, mark)
         $('box').close()
         // WebView2 may defer a dialog's close event when the window is hidden.
         await leave()
-        status('已标记当前数据和分析条件，可从历史记录恢复')
+        status('当前数据和分析标记保存请求已提交 · 落盘后可恢复')
       } finally {
         save.disabled = false
       }
@@ -401,12 +421,13 @@ function recordState(item) {
   if (item.finish === '异常中断') return '异常中断'
   return '未完成'
 }
-async function restoreRecord(config = null, item = null) {
+async function restoreRecord(config = null, item = null, draftOptions = null) {
   await stop()
   const data = await api(config ? 'restore' : 'importRecord', config)
   if (!data) return
-  if (data.record) showVlt(data.record, data.item)
-  else showVlt(data, item)
+  const record = data.record || data
+  if (draftOptions && Array.isArray(record)) record[1] = draftOptions
+  showVlt(record, data.record ? data.item : item)
 }
 function showVlt(data, item) {
   if (data.single) {

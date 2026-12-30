@@ -58,11 +58,12 @@ class Stream(Recording):
 
     @property
     def channel(self):
-        # The preview, title, and selected row must always belong to the
-        # same committed revision, including a switch just before stopping.
+        # The preview, title and selected row share one draft context, applied
+        # only to committed raw points. Changing the displayed channel does
+        # not change those raw points or the last saved analysis revision.
         if self.phased:
-            return phases.selected(self.items, self.published["capture"])
-        return self.published["capture"]["channel"]
+            return phases.selected(self.items, self.settings["capture"])
+        return self.settings["capture"]["channel"]
 
     def _received(self):
         return max(self.counts) if self.phased else super()._received()
@@ -80,11 +81,11 @@ class Stream(Recording):
             )
         )
 
-    def change(self, settings, note="", *, channel=None):
+    def change(self, settings, note="", *, channel=None, persist=True):
         current = self.channel if self.phased else self.settings["capture"]["channel"]
         if self.phased:
             if note and channel is None and settings is self.settings:
-                return super().change(settings, note)
+                return super().change(settings, note, persist=persist)
             auto = self.settings["capture"]["followPhase"] if channel is None else channel == -1
             if auto and (settings.get("mode", "raw") != "raw" or settings.get("recipe")):
                 if channel == -1:
@@ -113,14 +114,14 @@ class Stream(Recording):
         context = dict(self.context, channel=channel)
         if self.phased:
             context["followPhase"] = auto
-        return super().change(dict(settings, capture=context), note)
+        return super().change(dict(settings, capture=context), note, persist=persist)
 
     def snapshot(self):
         selected, info, _, _ = self.view()
         return selected, info
 
     def view(self):
-        """One consistent revision for the display, all channels and their settings."""
+        """One consistent draft and all committed raw channels under the same lock."""
         with self.lock:
             items, info = self._snapshot()
             current = self.items[self.channel][0]
@@ -129,7 +130,6 @@ class Stream(Recording):
             # Multiple Y columns describe the same sample window.
             info.update(
                 points=count,
-                revision=self.saved_revision,
                 capture=dict(
                     channel=self.channel,
                     channels=len(self.items),
@@ -145,7 +145,7 @@ class Stream(Recording):
                     sampleBytes=self.source.sample_bytes,
                 ),
             )
-            options = deepcopy(self.published)
+            options = deepcopy(self.settings)
             if self.phased:
                 info["points"] = sum(self.counts)
                 info["capture"].update(

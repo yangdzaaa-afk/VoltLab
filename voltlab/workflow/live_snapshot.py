@@ -56,7 +56,7 @@ class Snapshot:
 
 
 def capture(run, record, *, source_kind):
-    """Latch the last published commit; later points and drafts cannot leak in."""
+    """Latch the committed raw prefix and visible channel; numerical drafts cannot leak in."""
     if source_kind not in ("capture", "instrument") or record != run.path.name:
         raise ValueError("当前采集记录已变化，请重新导出阶段快照")
     with run.lock:
@@ -72,11 +72,15 @@ def capture(run, record, *, source_kind):
         items = tuple(run.items)
         meta = deepcopy(run.meta)
         initial = json.loads(run.initial)
-        context = deepcopy(run.published["capture"])
+        # Selecting a channel is a transient view choice. The explicitly
+        # saved stage file should open the channel currently on screen, but
+        # never inherit the draft's numerical transformations or conditions.
+        context = deepcopy(run.settings["capture"])
+        context["channel"] = run.channel
         stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
     # This is a deliberately saved raw prefix, not another revision of live
     # analysis. Use the initial measurement conditions, retaining the chosen
-    # committed channel, but omit subsequent transient analysis options.
+    # visible channel among the committed points, but omit transient analysis options.
     options = raw_view(initial)
     options["capture"] = context
     rows = []

@@ -97,7 +97,8 @@ def test_live_revision_and_all_channels_keep_frozen_measurement(tmp_path, monkey
         cfg = deepcopy(first["options"])
         cfg.update(basis="original", shift="", area=99, ref=dict(kind="total", offset=3))
         seq = call(api, "configureLive", dict(ids=first["ids"], o=cfg))["revision"]
-        wait(api, lambda i: i["saved"] == seq)
+        draft = wait(api, lambda i: i["revision"] == seq and i["draft"])
+        assert draft["saved"] == 0
         marked = call(api, "pin", dict(note="before end"))
         wait(api, lambda i: i["saved"] == marked)
         prefix, prefix_settings, state = sessions.load(api._session.path, marked, cut=True)

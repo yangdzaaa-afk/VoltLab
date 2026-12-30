@@ -424,7 +424,7 @@ def revise(api, cmd, p):
             or type(p.get("channel")) is not int
         ):
             raise ValueError("本次接收已结束或通道无效")
-        return run.change(run.settings, channel=p["channel"])
+        return run.change(run.settings, channel=p["channel"], persist=False)
     if cmd == "pin":
         note = str(p.get("note", "")).strip()
         return run.change(run.settings, note or "数据标记")
@@ -451,7 +451,7 @@ def revise(api, cmd, p):
         # Playback has a known end, so lock bounds to the whole experiment.
         result = prepare(run.items, o, preview=True)
         bounds = get_bounds(result, o.get("paper"))
-    seq = run.change(o)
+    seq = run.change(o, persist=False)
     api._bounds = bounds
     return dict(revision=seq, shift=o.get("shift"))
 
@@ -480,6 +480,8 @@ def playback(api, cmd, p):
             info["library"] = api._capture.publish(api, all_items, channel, options)
     else:
         items, info = run.snapshot()
+        if info["state"] != "running" and info["draft"]:
+            info["draftOptions"] = deepcopy(run.settings)
     info["record"] = run.path.name
     known = p if isinstance(p, dict) else dict(points=p, revision=0)
     changed = info["points"] != known.get("points") or info["revision"] != known.get("revision")
