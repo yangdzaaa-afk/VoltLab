@@ -355,7 +355,10 @@ def execute(
         launched = True
         link.port.timeout = 0.05
         started = perf_counter()
-        deadline = started + (8 if method == "HMV" else 4)
+        long_pilot = it_endpoint.mode5_pilot(it_profile)
+        # Only the fixed mode-5 pilot gets a longer total deadline. Still
+        # abort a stalled individual word promptly rather than wait 12 s.
+        deadline = started + (spec.length * spec.interval + 2 if long_pilot else 8 if method == "HMV" else 4)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
         tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
@@ -374,7 +377,8 @@ def execute(
                 raw = first + _read(link.port, spec.size - 1, deadline, report, cancel)
                 report["pending_tag_hex"] = ""
             else:
-                raw = _read(link.port, spec.size, deadline, report, cancel)
+                word_deadline = min(deadline, perf_counter() + 2 * spec.interval + 0.55) if long_pilot else deadline
+                raw = _read(link.port, spec.size, word_deadline, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
             if tagged:
                 row["tag"] = raw[0]

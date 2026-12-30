@@ -148,6 +148,8 @@ def compile_step(api, row, scope, *, group=None):
     t = offer.pop("token")
     if offer["scope"] != scope:
         raise ValueError("未核实目标台架")
+    if row["tech"] == "it" and offer.get("maximumDurationS", 0) > 2:
+        raise ValueError("10 秒模式 5 无源台架资格检查须单项进行，待实际验证后再进入队列")
     _budget_points(offer)
     return t, offer
 

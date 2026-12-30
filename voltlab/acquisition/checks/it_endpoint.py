@@ -23,6 +23,18 @@ def has_charge(profile):
     return extended(profile) and bool(profile["charge_pc"])
 
 
+def mode5_pilot(profile):
+    """One bounded passive-load qualification, not unrestricted electrolysis.
+
+    The original host's +5 mV / 500 ms mode-5 request and raw receive
+    were independently replayed. A 10 s run changes only the point count;
+    keep a mandatory charge limit within the previous 0.0002 C budget.
+    """
+    return (extended(profile) and all(type(v) is int for v in profile.values())
+            and profile["ms"] == 500 and profile["count"] == 20
+            and profile["mv"] == 5 and 0 < profile["charge_pc"] <= LIMIT_CHARGE_PC)
+
+
 def bounds(profile):
     if (
         not extended(profile)
@@ -30,10 +42,10 @@ def bounds(profile):
         or profile["mv"] not in LEVELS_MV
         or profile["ms"] not in INTERVALS_MS
         or not 2 <= profile["count"] <= MAX_COUNT
-        or profile["count"] * profile["ms"] > MAX_DURATION_MS
+        or (profile["count"] * profile["ms"] > MAX_DURATION_MS and not mode5_pilot(profile))
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
-        raise ValueError("i-t WE1 限原始 −5/0/+5 mV、已核对间隔、2–100 点、不超过 2 s 与 0.0002 C")
+        raise ValueError("i-t WE1 限原始 −5/0/+5 mV、已核对间隔、2–100 点、不超过 2 s 与 0.0002 C；另允许 +5 mV、500 ms、10 s 且必须设电量截止的无源台架待验方案")
 
 
 class Endpoint:

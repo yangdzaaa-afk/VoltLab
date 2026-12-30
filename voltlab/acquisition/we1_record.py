@@ -96,8 +96,12 @@ def _sample(spec, row, index, prior):
     _require(type(data) is str and re.fullmatch(f"[0-9a-f]{{{2 * spec.size}}}", data), "采样原码长度异常")
     raw = bytes.fromhex(data)
     _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
+    # The spec is reconstructed from the canonical, charge-limited passive
+    # pilot program. Keep every older timing bound unchanged.
+    pilot = spec.method == "i-t" and spec.mode == 5 and spec.length == 20 and spec.interval == 0.5
+    time_bound = 13 if pilot else 9 if spec.method == "HMV" else 5
     _require(
-        _number(arrival) and 0 <= arrival < (9 if spec.method == "HMV" else 5) and arrival > prior,
+        _number(arrival) and 0 <= arrival < time_bound and arrival > prior,
         "主机接收时间不连续",
     )
     value = we1_check._guard(spec, raw, index)

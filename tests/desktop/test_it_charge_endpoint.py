@@ -170,3 +170,88 @@ def test_bounds_and_legacy_identity(api, monkeypatch):
     assert not api.call("instrumentPlanStart", dict(token=q["token"], port="COM3", confirmed=True,
                        scope=SCOPE, paper={}))["ok"]
     assert not api.call("instrumentPlanReview", {"row": design(charge=".00001"),"scope":"internal-resistor-only"})["ok"]
+
+
+def test_mode5_10s_pilot_native_request_proof_and_bounds(api):
+    from hashlib import sha256
+    from voltlab.acquisition.ocpt import Timing
+    from voltlab.acquisition.ocpt_run import _series
+    from voltlab.experiments.long_it_evidence import OBSERVED
+    from voltlab.acquisition.decoders.adc import single
+
+    # Independently captured vendor 24h primary body is exactly the model
+    # using the same clock, ADC mode and excitation, with only the count changed.
+    n, reload, prescale, factor, divider, digest = OBSERVED[0.5]
+    timing = Timing(single(0.5), n, 5, reload, prescale, factor, divider % 65536, divider // 65536)
+    assert sha256(_series(timing, dac=32818, range_code=4)).hexdigest() == digest
+    q = review(api, design(dt='.5', duration='10', charge='.0002'))
+    assert q['maximumSamples'] == 20 and q['maximumDurationS'] == 10
+    p = we1_check.program('i-t', profile=dict(ms=500, count=20, mv=5, charge_pc=200000000))
+    assert p.timing.mode == 5 and p.count == 20
+    restored = bytearray(p.request)
+    # Count words in the native packet are at indices 17 and 18, after
+    # the slot and argument-count header. Restoring the original count
+    # must reproduce the exact captured packet, not only its timing fields.
+    import struct
+    struct.pack_into('<I', restored, 34, n)
+    assert sha256(restored).hexdigest() == digest
+    for delta in (dict(duration='11'), dict(charge=''), dict(voltage='-.005'), dict(dt='1'), dict(charge='.00021')):
+        fields = dict(dt='.5', duration='10', charge='.0002')
+        fields.update(delta)
+        assert not api.call('instrumentPlanReview', {'row': design(**fields), 'scope': SCOPE})['ok']
+
+
+@pytest.mark.parametrize('charge,values,reasons', [
+    ('.0002', [1e-6] * 20, ['time']),
+    ('.000005', [2e-6] * 5, ['charge']),
+])
+def test_mode5_10s_pilot_files(api, monkeypatch, tmp_path, charge, values, reasons):
+    d = design(dt='.5', duration='10', charge=charge)
+    wire, plan = wirepoints(monkeypatch, d, values)
+    assert plan.timing.mode == 5 and plan.channel(COEFF).size == 5
+    # Feed each five-byte word over half a second of simulated elapsed
+    # time, so the old four-second global limit would abort the 10s run.
+    clock = [0.0]
+    read = wire.read
+    def paced(n):
+        chunk = read(n)
+        if wire.started:
+            clock[0] += 0.1 * len(chunk)
+        return chunk
+    monkeypatch.setattr(wire, 'read', paced)
+    monkeypatch.setattr(we1_check, 'perf_counter', lambda: clock[0])
+    r = start(api, review(api, d))
+    api._session.thread.join(5)
+    st = call(api, 'poll')
+    assert st['state'] == 'complete', (st.get('error'), api._session.error, api._session.trace)
+    [(name, (_, x, _, _))], settings, state = sessions.load(tmp_path / r['record'])
+    assert state == 'complete' and x[-1] == len(values) * .5
+    assert name.metadata['截止证据']['reasons'] == reasons
+    assert wire.stops == 2 and not wire.steps
+    assert settings['plannedDeviceCheck']['row'] == d
+    trace = name.metadata['WE1 原始记录']
+    assert verify(trace).summary()['expected_points'] is None
+    assert trace['series']['readings'][-1]['elapsed_s'] >= len(values)*.5 - .2
+
+
+def test_mode5_10s_pilot_not_queued_and_stall_is_bounded(api, monkeypatch, tmp_path):
+    d = design(dt='.5', duration='10', charge='.0002')
+    q = api.call('deviceQueueReview', dict(port='COM3', title='pilot', steps=[dict(row=d, scope=SCOPE)]))
+    assert not q['ok']
+    wire, _ = wirepoints(monkeypatch, d, [1e-6] * 3, fault='short')
+    clock = [0.0]
+    read = wire.read
+    def paced(n):
+        chunk = read(n)
+        if wire.started:
+            clock[0] += 0.1 * max(1, len(chunk))
+        return chunk
+    monkeypatch.setattr(wire, 'read', paced)
+    monkeypatch.setattr(we1_check, 'perf_counter', lambda: clock[0])
+    r = start(api, review(api, d))
+    api._session.thread.join(5)
+    st = call(api, 'poll')
+    assert st['state'] == 'error' and '超时' in api._session.error
+    [(name, (_,x,_,_))], _, state = sessions.load(tmp_path/r['record'], single_input=True)
+    assert state == 'incomplete' and len(x) == 3 and clock[0] < 5
+    assert wire.stops == 2
