@@ -202,6 +202,17 @@ CASES.update(
 )
 
 
+CASES.update(
+    {
+        "pulse-acv": ("acv", {"ei": "-0.02", "ef": "0.02", "si": "2", "freq": "25", "period": "0.2"}),
+        "pulse-shacv": ("shacv", {"ei": "0.01", "ef": "-0.01", "si": "2", "freq": "50", "period": "0.2"}),
+        "pulse-fast": ("ftacv", {"ei": "0", "ef": "-0.012", "freq": "10", "points": "128"}),
+        "pulse-ftacv": ("ftacv", {"ei": "0", "ef": "0.012", "freq": "5", "points": "128"}),
+        "pulse-hmv": ("hmv", {"ei": "0", "ef": "0.012", "rpm": "0", "modulation": "0"}),
+    }
+)
+
+
 def call(api, command, **payload):
     response = api.call(command, payload)
     if not response["ok"]:
@@ -219,7 +230,7 @@ def design(case):
 
 
 def scope_for(case):
-    return "we1-dummy-only" if CASES[case][0] in ("cpcr", "istep") else SCOPE
+    return "we1-dummy-only" if CASES[case][0] in ("cpcr", "istep", "hmv") else SCOPE
 
 
 def review(api, case):
@@ -322,6 +333,7 @@ def measure(api, case, port, stop, folder):
         port=port,
         paper={},
         acceptNativeFrequencyGrid=offer["row"]["tech"] == "eis",
+        acceptRdeDisconnected=offer["row"]["tech"] == "hmv",
         acceptVariableEndpoint=offer["program"]["points"] is None,
     )
     return observe(api, case, port, stop, folder, started)
@@ -560,7 +572,10 @@ def main(argv=None):
     parser.add_argument("--port", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--we1-connected", action="store_true", required=True)
+    parser.add_argument("--rde-disconnected", action="store_true")
     args = parser.parse_args(argv)
+    if args.case == "pulse-hmv" and not args.rde_disconnected:
+        parser.error("零转速测试需明确核实工作站背面两个 RDE 口均空置")
     if (
         not re.fullmatch(r"COM[1-9][0-9]{0,2}", args.port)
         or not args.output.is_absolute()

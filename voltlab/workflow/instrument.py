@@ -606,6 +606,11 @@ class InstrumentStream(Stream):
                     raise ValueError("外接 WE1 没有本次接线切换或启动检查证据")
                 if self.external_program:
                     series = self.trace["series"]
+                    if self.method in passive_program.WAVE:
+                        self.info["外接交流设置"] = deepcopy(self.trace["dac"])
+                        self.info["交流波形核对"] = deepcopy(self.trace["wave"])
+                        if self.method == "FTACV":
+                            self.info["外接标定字"] = self.trace["dac_words"]
                     self.info["外接主请求"] = series["request_hex"]
                     self.info["启动原码"] = series["startup_raw_hex"]
                 self.info["外接切换证据"] = route
@@ -614,7 +619,7 @@ class InstrumentStream(Stream):
                     wave = self.trace.get("wave")
                     dummy.frequency.validate_wave(wave)
                     self.info["交流波形核对"] = dict(wave)
-            if self.method in ("FTACV", "HMV") and evidence.get("kind") != "internal-1k":
+            if not self.external_program and self.method in ("FTACV", "HMV") and evidence.get("kind") != "internal-1k":
                 raise ValueError(f"{self.method} 缺少本次内阻核对原码")
             if evidence.get("kind") == "internal-1k":
                 verified = dummy.resistor.recheck(evidence, self.spec)

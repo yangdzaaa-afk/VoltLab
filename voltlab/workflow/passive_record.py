@@ -21,6 +21,21 @@ def verify(items, settings, state, *, prefix=False):
     cfg = audit["program"]
     p = passive_program.resolve(cfg["externalProgram"], cfg["interval"], cfg["points"])
     meta = items[0][0].metadata
+    if p.method == "FTACV":
+        p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
+        dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))
+    elif p.method in dummy.alternating.WAVE_COUNTS:
+        ratio = meta["设备参考系数"]
+        p = dummy.alternating.calibrated(p, ratio)
+        wave = meta["交流波形核对"]
+        key = dummy.alternating.identifier(p)
+        if (
+            meta.get("外接交流设置") != dummy.alternating.verification(p, ratio)
+            or wave.get("selected") != key
+            or wave.get("verified", wave.get("previous")) != key
+            or len(wave["replies"]) != (0 if wave["previous"] == key else 2)
+        ):
+            raise ValueError("外接交流波形核对失败")
     n = len(items[0][1][1])
     if (
         audit["scope"] != "external-we1-only"
@@ -36,11 +51,16 @@ def verify(items, settings, state, *, prefix=False):
         raise ValueError("WE1 记录与外接程序不符")
     if not prefix and state in ("complete", "stopped"):
         stop = meta.get("停止通信", {})
+        receipt = passive_program.trailer.inspect(stop)
+        if receipt.excess and not (
+            state == "complete" and passive_program.ft_exit(p, meta["固件"], n, stop)
+        ):
+            raise ValueError("WE1 收尾字节未核实")
         if (
             meta.get("端口关闭") is not True
             or meta.get("退出序列") != "已发送"
             or state == "complete"
-            and (n != p.count or stop.get("excess_bytes") != 0)
+            and n != p.count
             or stop.get("sent")
             != (2 if state == "stopped" or p.method in passive_program.HOST_END else 0)
         ):

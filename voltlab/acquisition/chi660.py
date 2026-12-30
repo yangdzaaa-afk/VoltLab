@@ -191,7 +191,13 @@ class Link:
                     raise IOError("需先发送退出请求")
                 self._resume()
             else:
-                self._exchange(step, record_echo=psa_monitor or impedance)
+                ft_exit = (
+                    slot == 1
+                    and "stop" in self.trace
+                    and series.get("spec", {}).get("method") == "FTACV"
+                    and series.get("internal") is False
+                )
+                self._exchange(step, record_echo=psa_monitor or impedance or ft_exit)
             if impedance:
                 step["body_started"] = True
             if (

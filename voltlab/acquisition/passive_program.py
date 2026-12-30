@@ -5,9 +5,9 @@ packets, mode switches, alternate transports, holds or implicit retries.
 """
 
 from dataclasses import asdict
-from time import perf_counter
+from time import perf_counter, sleep
 
-from . import dummy, ocpt_run
+from . import dummy, ocpt_run, trailer
 from .chi660 import isolated
 from .ocpt_run import _packet
 
@@ -26,9 +26,13 @@ SLOTS = dict(
     TPA=71,
     IPAD=85,
     SSF=81,
+    ACV=24,
+    SHACV=24,
+    FTACV=21,
 )
 EXTRA_DAC = {"STEP", "DNPV", "DPA", "DDPA", "TPA", "IPAD", "SSF"}
-HOST_END = {"TAFEL", "DNPV", "DPA", "DDPA", "TPA", "IPAD"}
+WAVE = {"ACV", "SHACV", "FTACV"}
+HOST_END = {*WAVE, "TAFEL", "DNPV", "DPA", "DDPA", "TPA", "IPAD"}
 METHODS = frozenset(m.lower() for m in SLOTS)
 BASELINE = (_packet(1), _packet(93, 0), _packet(94, 0), _packet(95, 0), _packet(92, 1), _packet(91, 1))
 
@@ -36,6 +40,9 @@ BASELINE = (_packet(1), _packet(93, 0), _packet(94, 0), _packet(95, 0), _packet(
 def external_setup(plan):
     slots = tuple(int.from_bytes(p[:2], "little") for p, _ in plan.setup)
     expected = (34, 3, 4, 6, 6) if plan.method in EXTRA_DAC else (34, 6, 6)
+    if plan.method in WAVE:
+        pair = (3, 4) if plan.method == "FTACV" else ()
+        expected = (34, 74, 67, *pair, 6, 6, 63, 120, 117)
     if (
         plan.method not in SLOTS
         or slots[16:] != expected
@@ -47,14 +54,17 @@ def external_setup(plan):
     ):
         raise ValueError("外接选择、启动检查或主请求不符合原厂时序")
     # Native 21.02 waits one extra ms on both sides of slot 2.
-    p, ms = plan.setup[-3]
-    return (*plan.setup[:-3], (p, ms + 1), (_packet(2), 18), *plan.setup[-2:])
+    at = -5 if plan.method in WAVE else -2
+    p, ms = plan.setup[at - 1]
+    return (*plan.setup[: at - 1], (p, ms + 1), (_packet(2), 18), *plan.setup[at:])
 
 
 def resolve(config, interval=None, points=None):
     if type(config) is not dict or config.get("method") not in SLOTS:
         raise ValueError("未确认该方法的 WE1 外接流程")
     plan = dummy.resolve(config, interval, points)
+    if plan.method == "FTACV" and plan.segments != 1:
+        raise ValueError("外接 FTACV 仅已核对单段，双段转折的原码尾部未验")
     external_setup(plan)
     if plan.range_code != 4 or plan.count < 2 or plan.width > 20 or abs(plan.mv) > 20:
         raise ValueError("WE1 量程或输出条件不符")
@@ -65,8 +75,47 @@ def limit(plan):
     # Conservative reversal between opposite extrema through the 100 ohm
     # fast path. The ADC is fixed at 100 uA/V for this family. Pulses can
     # extend past the last staircase potential. Do not use averaged net Y.
-    mv = max(plan.width, 10) + {"DPV": 5, "SWV": 5, "DNPV": 5}.get(plan.method, 0)
+    mv = (
+        max(plan.width, 10)
+        + (5 if plan.method in WAVE else 0)
+        + {"DPV": 5, "SWV": 5, "DNPV": 5}.get(plan.method, 0)
+    )
     return 1.25 * 2 * mv / 1000 / 100
+
+
+# Observed independently after complete single-leg FTACV on firmware
+# 22.02, for both sweep directions. Never trim a partial record or change
+# the generic 11-byte ESC parser. The raw trailer stays in the VLT.
+FT_EXIT = "55" + "e0" * 15 + "5555"
+
+
+def ft_exit(plan, version, count, stop):
+    if (
+        plan.method != "FTACV"
+        or version != "22.02"
+        or plan.segments != 1
+        or count != plan.count
+        or count != 8192
+        or plan.native.points != 128
+        or plan.width != 12
+        or plan.frequency not in (5, 10)
+        or stop.get("format") != 1
+        or stop.get("sent") != 2
+        or stop.get("tail_hex") != FT_EXIT
+        or stop.get("excess_bytes") != 18
+        or not 400 <= stop.get("quiet_ms", 0) <= 3500
+        or trailer.inspect(stop).interrupted
+    ):
+        return False
+    echo = stop.get("ft_exit_echo")
+    return (
+        isinstance(echo, list)
+        and len(echo) == 2
+        and all(
+            isinstance(x, dict) and x.get("tx") == x.get("rx") == token and 0 <= x.get("ms", -1) <= 110
+            for x, token in zip(echo, ("55", "AA"), strict=True)
+        )
+    )
 
 
 def accept(plan, point):
@@ -86,6 +135,13 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
         trace["ratio"] = ratio
         if link.profile() != 0:
             raise ValueError("硬件配置与外接 WE1 采集条件不符")
+        if plan.method == "FTACV":
+            trace["dac_words"] = link.calibration["words"]
+            plan = dummy.ft_resistor.calibrated(plan, ratio, trace["dac_words"])
+            trace["dac"] = dummy.ft_resistor.verification(plan)
+        elif plan.method in dummy.alternating.WAVE_COUNTS:
+            plan = dummy.alternating.calibrated(plan, ratio)
+            trace["dac"] = dummy.alternating.verification(plan, ratio)
         _execute(link, plan, rows[0], ready, received, cancel)
 
 
@@ -125,7 +181,17 @@ def _execute(link, plan, coeff, ready, received, cancel):
                 return
             if perf_counter() - started > 8:
                 raise TimeoutError("外接 WE1 初始化超时")
-            if pkt == dummy.CHECK:
+            if pkt == dummy.alternating.WAVE_QUERY:
+                if plan.method == "FTACV":
+                    dummy.ft_resistor.prepare(link, plan)
+                else:
+                    dummy.alternating.prepare(link, plan)
+                if ms:
+                    sleep(ms / 1000)
+            elif pkt == dummy.alternating.PROFILE:
+                if link.profile() != 0:
+                    raise IOError("外接交流波形预检时硬件配置发生变化")
+            elif pkt == dummy.CHECK:
                 raw = link.request(pkt, size=4, timeout=0.55)
                 series["startup_raw_hex"] = raw.hex()
                 check = trace["connection_check"] = dummy.preflight(raw, coeff, plan.mv)
@@ -142,6 +208,12 @@ def _execute(link, plan, coeff, ready, received, cancel):
         launched = True
         series["state"] = "receiving"
         done = ocpt_run._collect(link, spec, sample, cancel)
+        if (
+            done
+            and plan.method in dummy.alternating.WAVE_COUNTS
+            and series.get("acknowledged") != plan.count
+        ):
+            raise IOError("交流确认字节不完整")
     except BaseException:
         series["state"] = "interrupted"
         raise
@@ -149,10 +221,15 @@ def _execute(link, plan, coeff, ready, received, cancel):
         if link.aligned:
             if launched:
                 ocpt_run._stop(link, abort=not done or plan.method in HOST_END)
-            for pkt, ms in plan.finish:
+            for i, (pkt, ms) in enumerate(plan.finish):
                 link.request(pkt, wait_ms=ms)
+                if launched and i == 0 and plan.method == "FTACV" and pkt == _packet(1):
+                    if echo := trace["steps"][-1].get("echo"):
+                        trace["stop"]["ft_exit_echo"] = echo
             trace["exit_sequence"] = "sent"
-    if trace["stop"]["excess_bytes"]:
+    if trace["stop"]["excess_bytes"] and not (
+        done and ft_exit(plan, trace["firmware"]["version"], series["received"], trace["stop"])
+    ):
         series["state"] = "review"
         raise IOError("WE1 停止后有未解释的原码，已保留尾部")
     series["state"] = "complete" if done else "cancelled"

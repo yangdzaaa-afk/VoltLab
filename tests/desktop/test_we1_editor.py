@@ -22,7 +22,7 @@ api = fixture_api
 
 @pytest.mark.parametrize("case", we1_editor.CASES)
 def test_checked_design(api, case):
-    scope = "we1-dummy-only" if case in ("ramp", "steps") else we1_editor.SCOPE
+    scope = "we1-dummy-only" if case in ("ramp", "steps", "pulse-hmv") else we1_editor.SCOPE
     assert we1_editor.review(api, case)["scope"] == scope
 
 

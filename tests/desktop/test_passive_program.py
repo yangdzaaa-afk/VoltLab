@@ -21,6 +21,8 @@ def frame(spec, i, high=False):
     f = spec.at(i)[0] if spec.method == "SSF" else spec
     widths = getattr(f, "widths", (f.size,))
     divisors = getattr(f, "divisors", ()) or (f.divider,) * len(widths)
+    if spec.method in ("ACV", "SHACV"):
+        divisors = (spec.divider * (spec.cycles >> 2),) * 4 + (1, 1)
     if spec.method == "IPAD":
         divisors = (1, 1, f.divider)
     return b"".join(
@@ -40,13 +42,56 @@ def run(api, monkeypatch, t, fault=""):
     wire = fixture.Wire(fixture.dummy.sweep_check("CV", 10, 20, True), fault)
     del wire.steps[10:]
     hdr = b"\x55\xaa"
+    ac = fixture.dummy.alternating
+    if t == "ftacv":
+        from tests.acquisition.test_calibration import full_record
+        from tests.acquisition.test_ft_resistor import words
+
+        wire.steps[1] = (wire.steps[1][0], full_record()[:4])
+        wire.steps[2] = (wire.steps[2][0], full_record())
+        p = fixture.dummy.ft_resistor.calibrated(p, 1.0, words())
+    writes = []
+    original = wire.write
+    wire.write_timeout = 1
+
+    def write(v):
+        if v == b"\x00" and t in ("acv", "shacv"):
+            writes.append(1)
+            return 1
+        if wire.phase == 0 and len(v) >= 4 and writes and isinstance(writes[0], bytes):
+            assert writes.pop(0) == v
+            return len(v)
+        if t == "ftacv" and v == b"\x1b":
+            wire.stops += 1
+            wire.started = False
+            if wire.stops == 2:
+                wire.rx += bytes.fromhex("55" + "e0" * 15 + "5555")
+            return 1
+        return original(v)
+
+    wire.write = write
     packets = [k for k, d in p.setup]
     packets.insert(
-        19 if t in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad", "ssf") else 17, b"\x02\0\0\0"
+        21
+        if t == "ftacv"
+        else 19
+        if t in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad", "ssf", "acv", "shacv")
+        else 17,
+        b"\x02\0\0\0",
     )
     for pkt in packets:
         pre = (32768 * 50000).to_bytes(4, "little")
-        wire.steps.append((hdr + pkt, pre if pkt == fixture.dummy.CHECK else b""))
+        if pkt == ac.WAVE_QUERY:
+            wire.steps.append((hdr + pkt, bytes(2)))
+            for request, table in p.native.tables if t == "ftacv" else ac.tables(p):
+                wire.steps.append((hdr + request, b"\x01"))
+                writes.append(table)
+            key = p.native.key if t == "ftacv" else ac.identifier(p)
+            wire.steps.append((hdr + pkt, key.to_bytes(2, "little")))
+        elif pkt == ac.PROFILE:
+            wire.steps.append((hdr + pkt, bytes(1)))
+        else:
+            wire.steps.append((hdr + pkt, pre if pkt == fixture.dummy.CHECK else b""))
     wire.launch = p.request
     data = b"".join(
         frame(spec, i) for i in range(4 if fault in ("guard", "short", "stop") else spec.length)
@@ -85,6 +130,8 @@ def run(api, monkeypatch, t, fault=""):
         session.error
     )
     assert not api.call("instrumentPlanStart", launch)["ok"]
+    if t in ("acv", "shacv"):
+        assert writes == [1] * p.count, session.error
     return session, wire
 
 
@@ -92,7 +139,9 @@ def run(api, monkeypatch, t, fault=""):
 def test_external(api, monkeypatch, method):
     session, wire = run(api, monkeypatch, method)
     assert not session.error, session.error
-    assert wire.stops == (2 if method in ("tafel", "dnpv", "dpa", "ddpa", "tpa", "ipad") else 0)
+    assert wire.stops == (
+        2 if method in ("tafel", "dnpv", "dpa", "ddpa", "tpa", "ipad", "acv", "shacv", "ftacv") else 0
+    )
     items, settings, state = sessions.load(session.path)
     assert state == "complete"
     assert settings["capture"]["origin"] == "we1-program"
@@ -105,6 +154,18 @@ def test_external(api, monkeypatch, method):
     verify(cut, settings, "bookmark", prefix=True)
     assert "外接原码 SHA256" not in cut[0][0].metadata
     name = items[-1][0]
+    if method == "ftacv":
+        stop = name.metadata["停止通信"]
+        assert adapter.ft_exit(session.check, "22.02", 8192, stop)
+        for bad in [
+            dict(stop, quiet_ms=399),
+            dict(stop, tail_hex=stop["tail_hex"][:-2] + "56"),
+            dict(stop, ft_exit_echo=[]),
+            dict(stop, sent=1),
+            dict(stop, partial_hex="01", partial_bytes=1),
+        ]:
+            assert not adapter.ft_exit(session.check, "22.02", 8192, bad)
+        assert not adapter.ft_exit(session.check, "22.02", 8191, stop)
     key = next(k for k in name.source if k.startswith("原码"))
     name.source[key] = name.source[key] + 1
     with pytest.raises(ValueError):
