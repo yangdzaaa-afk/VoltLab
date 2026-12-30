@@ -363,6 +363,19 @@ def check_complete(result, *, stopped=False):
         if stopped:
             a.metadata["已记录点数"] = len(ax)
         stored = n.metadata
+        # Before grouped scans (562e4b4) revision 8 used a different
+        # human-readable status. Match only that literal and those profiles
+        # in the comparison copy; never rewrite archived evidence.
+        if (
+            isinstance(record.plan, we1_scan.Scan)
+            and trace.get("driver_revision") == 8
+            and trace["configuration"]["profile"].keys() in (
+                we1_scan.PROFILE_KEYS,
+                we1_scan.PROFILE_KEYS | {"range_code"},
+            )
+            and stored.get("验证范围") == "原厂完整报文/坐标内存回放及合成USB，外接实机待验"
+        ):
+            stored = {**stored, "验证范围": a.metadata["验证范围"]}
         if restored and len(result) == 1:
             stored = {**stored, "WE1 原始记录": trace}
         if (

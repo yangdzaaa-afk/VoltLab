@@ -65,6 +65,20 @@ def test_asymmetric_original_coordinates_and_vlt(api,monkeypatch,tmp_path,index,
     assert verify(trace).spec.length==case["count"] and trace["closed"]
     assert wire.stops==2 and not wire.steps and waits==[.001,.001]
     assert call(api,"restore",r["record"])[2]=="complete"
+    from voltlab.workflow import we1_data
+
+    legacy, _, _ = sessions.load(tmp_path / r["record"])
+    old = legacy[0][0].metadata
+    old["验证范围"] = "原厂完整报文/坐标内存回放及合成USB，外接实机待验"
+    we1_data.check_complete(legacy)
+    assert old["验证范围"].endswith("外接实机待验")
+    old["扫描段数"] += 1
+    with pytest.raises(ValueError, match="原码复算"):
+        we1_data.check_complete(legacy)
+    old["扫描段数"] -= 1
+    old["验证范围"] = "其他状态"
+    with pytest.raises(ValueError, match="原码复算"):
+        we1_data.check_complete(legacy)
     bad=deepcopy(trace); bad["configuration"]["profile"]["low_mv"]-=1
     with pytest.raises((ValueError,OSError)):
         verify(bad)
