@@ -192,7 +192,7 @@ class SweepHost(SpectralHost):
         assert self.get(OBJ + 0x1340) == n == len(self.original) == len(self.frames_in)
         assert (
             self.start_V
-            == dummy.preflight(check, dict(channel=1, span=10.0, **current), 0)["potential_V"]
+            == dummy.preflight(check, dict(channel=1, span=10.0, **current), plan.mv)["potential_V"]
         )
         expected = [
             *plan.setup(ratio),
@@ -217,6 +217,29 @@ class SweepHost(SpectralHost):
         return n
 
 
+def verify_dc(exe):
+    """External relay, calibrated nonzero DC, fractional steps and native endpoint decisions."""
+    from voltlab.acquisition.checks.spectral import Check
+
+    plans = (
+        fr.Sweep(100, 1000, 5, mv=6),
+        fr.Sweep(1, 1000, 5, mv=-6.234567),
+        Check("IMPE", 2000, 5, 3, False, start_mv=8, target_mv=-4, amplitude_mv=2),
+        Check("IMPE", 2000, 21, 1, True, start_mv=-10, target_mv=10, amplitude_mv=2),
+        Check("IMPE", 2000, 7, 1.75, True, start_mv=-6.345, target_mv=5, amplitude_mv=2),
+        # Protocol windows only. Elapsed time decisions use a separate timed replay.
+        Check("IMPT", 2000, 5, 0, True, amplitude_mv=2, start_mv=6),
+    )
+    total = 0
+    for p in plans:
+        host = (SweepHost if p.method == "IMP" else SpectralHost)(exe)
+        check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+        total += host.verify(
+            p, internal=False, check=check, current=dict(zero=0.0, gain=1.0), ratio=single(1.005)
+        )
+    return len(plans), total
+
+
 def verify(exe):
     host = SweepHost(exe)
     points = 0
@@ -236,4 +259,9 @@ if __name__ == "__main__":
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print("扫频核查 %d 组、%d 点，未连接仪器。" % verify(parser.parse_args().exe))
+    parser.add_argument("--dc", action="store_true", help="仅核对非零电位和 IMPE 电位网格")
+    args = parser.parse_args()
+    if args.dc:
+        print("外接阻抗直流电位核查 %d 组、%d 点，未连接仪器。" % verify_dc(args.exe))
+    else:
+        print("扫频核查 %d 组、%d 点，未连接仪器。" % verify(args.exe))

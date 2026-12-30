@@ -183,7 +183,7 @@ class Sweep:
     density: int
     method = "IMP"
     interval = 1.0
-    mv = 0
+    mv: float = 0
     sensitivity = SENSITIVITY
     range_code = 4
     pulse = False
@@ -226,6 +226,7 @@ class Sweep:
     def setup(self, ratio):
         base = list(_setup(1, 32768, 0))
         base[2] = (_packet(0, 3), 18)
+        base[10] = (_packet(4, dac.bias(self.mv / 1000, ratio)[0]), 2)
         first = self.tones[0]
         bw = 1 if first.high else 3 if first.interleaved else 2
         extra = ()
@@ -259,7 +260,9 @@ class Sweep:
         if tone.integrated:
             if self.high > 10 and index and self.tones[index - 1].frequency == 10:
                 yield from lockin.FILTERS
-            yield from tone.steps(self.tones[index - 1] if index else None)
+            yield from tone.steps(
+                self.tones[index - 1] if index else None, dac.bias(self.mv / 1000, ratio)[0]
+            )
             return
         if index and self.tones[index - 1].high != tone.high:
             yield from LOW
@@ -269,7 +272,7 @@ class Sweep:
         bw = 1 if tone.frequency >= 1000 else 2 if tone.frequency >= 100 else 3
         yield _packet(117, bw), 115
         yield from MID_FILTERS if tone.interleaved else FILTERS
-        yield _packet(5, 32768, 1), 2
+        yield _packet(5, dac.bias(self.mv / 1000, ratio)[0], 1), 2
         yield _packet(123, 0, 1, int(not tone.high)), 5
         yield tone.request(), 0
 
@@ -292,7 +295,7 @@ class Sweep:
         dac.scale(ratio)
         data = dict(
             ratio=ratio,
-            dc=[[32768, 32768] for _ in self.tones],
+            dc=[[dac.bias(self.mv / 1000, ratio)[0]] * 2 for _ in self.tones],
             clocks=[[t.word, t.ticks] for t in self.tones],
         )
         if any(t.interleaved for t in self.tones):

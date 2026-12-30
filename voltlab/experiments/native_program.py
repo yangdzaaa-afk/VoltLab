@@ -4,8 +4,17 @@ from decimal import Decimal
 from hashlib import sha256
 
 from voltlab.acquisition import dummy, ocpt_run
-from voltlab.acquisition.checks import current_ramp, electrolysis, frequency, native_adc, noise, spectral
+from voltlab.acquisition.checks import (
+    current_ramp,
+    dac,
+    electrolysis,
+    frequency,
+    native_adc,
+    noise,
+    spectral,
+)
 from voltlab.acquisition.requests import SITES, WORDS
+from voltlab.data.impedance_program import legacy_biases
 
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
@@ -196,8 +205,15 @@ def compile_requests(audit, *, coeff=None):
                 out.update(primary(method, [p.request(coeff) if callable(p.request) else p.request]))
         elif tech in ("eis", "impe", "impt"):
             if f.get("auto", "off") != "off" or number(f["sens"]) != Decimal(".0001"):
-                raise ValueError("auto / sens 尚无对应的阻抗变档方案")
+                raise ValueError("阻抗自动量程依赖试读反馈，尚未核对变档指令。当前仅核对固定 1e-4 A/V")
             cfg = impedance(tech, f, external=True)
+            dc = [float(f["ei"])]
+            if tech == "impe":
+                dc = legacy_biases(dc[0], float(f["ef"]), cfg["step_mv"] / 1000).tolist()
+                out.update(points=len(dc), finalPotentialV=dc[-1], stepMV=cfg["step_mv"])
+            out.update(initialPotentialV=dc[0], amplitudeMV=float(f["amp"]), currentBias=False)
+            if coeff is not None and "ratio" in coeff:
+                out["dcWords"] = [dac.bias(x, coeff["ratio"])[0] for x in dc]
             if tech == "eis":
                 tones = frequency.tones(cfg["low"], cfg["high"], cfg["density"])
                 packets = [t.request() for t in tones]
@@ -211,15 +227,15 @@ def compile_requests(audit, *, coeff=None):
             else:
                 if cfg["frequency"] not in spectral.CLOCKS:
                     raise ValueError("尚未核对此频率的阻抗时钟")
-                if tech == "impe" and cfg["step_mv"] not in spectral.STEPS:
-                    raise ValueError("尚未核对此电位步长的阻抗窗口")
+                out["frequencyHz"] = [cfg["frequency"]]
                 packets = [
                     spectral._window_command(cfg["frequency"], rec, cfg.get("amplitude_mv", 5))
                     for rec in (False, True)
                 ]
                 out.update(primary(method, packets))
                 out["notes"].append("列出单窗试读和完整读取，存点取决于窗口和时序")
-            out["notes"].append("偏置字及收数换算仍需本次连接的标定")
+            if "dcWords" not in out:
+                out["notes"].append("直流电位字及收数换算仍需本次连接的标定")
         elif tech == "ocp":
             ms = _whole(f, "dt", 1000)
             if ms / 1000 not in ocpt_run.FILTER:

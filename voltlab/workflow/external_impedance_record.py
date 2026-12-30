@@ -11,6 +11,8 @@ import numpy as np
 from voltlab.acquisition import dummy, external_impedance
 from voltlab.acquisition.checks import frequency as frequency_check
 from voltlab.acquisition.checks import impt_clock, spectral
+from voltlab.experiments.bench_impedance import impedance
+from voltlab.experiments.operating_plan import compile_operating_plan
 
 
 def _pair(md, name):
@@ -110,7 +112,26 @@ def verify(items, settings, state, *, prefix=False):
             raise ValueError("外接阻抗审核幅值无效") from exc
         if not requested.is_finite() or requested != amplitude:
             raise ValueError("外接阻抗激励幅值与原始输入不符")
+        # Older records did not retain the coordinate audit. A custom DC
+        # program must always reconstruct its submitted and physical scales.
+        if "coordinateAudit" in saved or {"dc_mv", "start_mv"} & md["检查设置"].keys():
+            audit = compile_operating_plan(saved["row"])
+            row = audit["operationalPlan"]
+            if (not _same(saved["coordinateAudit"], audit) or saved["raw"] != row["fields"]
+                    or not _same(impedance(row["tech"], row["fields"], external=True), md["检查设置"])):
+                raise ValueError("外接阻抗原始参比电位与输入方案不符")
+        words = plan.verification(md["设备参考系数"])
+        for name, _ in items:
+            channel = name.metadata
+            if (not _same(channel["直流电位字"], words["dc"])
+                    or channel["设备参考系数"] != words["ratio"]
+                    or channel.get("起始直流电位 / mV", plan.mv) != plan.mv
+                    or channel["检查设置"] != md["检查设置"]):
+                raise ValueError("外接阻抗直流电位字或通道设置与标定复算不符")
         if plan.method == "IMP":
+            if (not _same(md["合成器字与采样时钟"], words["clocks"])
+                    or "synthesizedHz" in saved and saved["synthesizedHz"] != [t.synthesized for t in plan.tones]):
+                raise ValueError("外接阻抗合成频率或时钟不符")
             spec = plan.channel(*[_pair(md, label + " 档") for label in
                                     ("第一通道 10 V", "第二通道 10 V", "第一通道 2.5 V", "第二通道 2.5 V")],
                                 external=True)

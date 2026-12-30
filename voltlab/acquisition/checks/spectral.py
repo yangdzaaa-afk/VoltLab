@@ -70,9 +70,11 @@ class Check:
     method: str
     frequency: int
     count: int
-    step_mv: int
+    step_mv: float
     up: bool
     amplitude_mv: int = field(default=5, kw_only=True)
+    start_mv: float | None = field(default=None, kw_only=True)
+    target_mv: float | None = field(default=None, kw_only=True)
     interval = 1.0
     sensitivity = SENSITIVITY
     range_code = 4
@@ -81,7 +83,13 @@ class Check:
 
     @property
     def mv(self):
+        if self.start_mv is not None:
+            return self.start_mv
         return (-10 if self.up else 10) if self.method == "IMPE" else 0
+
+    @property
+    def end_mv(self):
+        return self.mv + (self.count - 1) * (self.step_mv if self.up else -self.step_mv)
 
     def from_adc(self, rows, *, external=False):
         return self.channel(rows[0], rows[2], external=external)
@@ -167,7 +175,7 @@ class Timed(Check):
             or type(self.step_mv) is not int or self.up is not True
             or (self.method, self.frequency, self.count, self.step_mv) != ("IMPT", 2000, impt_clock.MAX_ATTEMPTS, 0)
         ):
-            raise ValueError("IMPT 定时入口仅支持已核对零偏置 2 kHz 固定路径")
+            raise ValueError("IMPT 定时入口仅支持已核对的 2 kHz 固定路径")
 
     def channel(self, current, voltage, *, external=False):
         if external is not True:
@@ -283,7 +291,8 @@ class Input(WindowInput):
         if self.method not in METHODS or type(self.frequency) is not int or self.frequency not in CLOCKS:
             raise ValueError("阻抗检查的接收设置异常")
         self.check_calibration()
-        if type(self.length) is not int or self.length not in (5, 10, 11):
+        allowed = range(2, 22) if self.external and self.method == "IMPE" else (5,10,11)
+        if type(self.length) is not int or self.length not in allowed:
             raise ValueError("阻抗采样计划与窗数不符")
 
     def window(self, index=1):
@@ -379,6 +388,9 @@ def external_setup(plan, ratio):
             or plan.method == "IMPT" and type(plan) is not Timed)
             or not isinstance(plan, Check) and plan.method != "IMP"):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
+    if not -10 <= plan.mv <= 10 or (isinstance(plan, Check) and (
+            not -10.000001 <= plan.end_mv <= 10.000001 or not 0 <= plan.step_mv <= 10)):
+        raise ValueError("外接模拟池阻抗直流电位或步长超出保护范围")
     setup = plan.setup(ratio)
     if isinstance(plan, Check):
         index, before = 19, (3, 4)
@@ -404,6 +416,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("2 mV 仅允许外接 WE1 的 2000 Hz 定频阻抗")
     if type(plan) is Timed and not external:
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
+    if not external and (getattr(plan, "start_mv", None) is not None or getattr(plan, "target_mv", None) is not None or (plan.method=="IMP" and plan.mv)):
+        raise ValueError("内阻路径未核对自定义阻抗起点")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
     spec = plan.from_adc(rows, external=external)
     link.trace["dac"] = plan.verification(ratio)

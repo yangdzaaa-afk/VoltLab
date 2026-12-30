@@ -63,6 +63,9 @@ CASES = {
     "it-counter": ("it", dict(ei="-.30", dt=".012", duration="792", sens=".001", charge="")),
     "it-coulomb": ("it", dict(ei="-.35", dt=".333", duration="16.65", sens=".001", charge=".001")),
     "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
+    "mid-rhe": ("eis", dict(ei=".306", low="100", high="1000", ppd="5")),
+    "bias-rhe": ("impe", dict(ei=".308", ef=".296", freq="2000", si="3", amp="2")),
+    "time-rhe": ("impt", dict(ei=".306", freq="2000", zdt="1", duration="5", amp="2")),
     "mid": ("eis", dict(ei="0", low="100", high="1000", ppd="5")),
     "mixed": ("eis", dict(ei="0", low="100", high="5000", ppd="5")),
     "low": ("eis", dict(ei="0", low="1", high="1000", ppd="5")),
@@ -280,6 +283,8 @@ def design(case):
         fields["qt"] = "0"
     fields.update(overrides)
     row = dict(name="WE1 " + case, version=2, tech=tech, fields=fields, basis="raw", area="", ref={})
+    if case in ("mid-rhe", "bias-rhe", "time-rhe"):
+        row.update(basis="rhe", ref=dict(kind="total", offset=".3"))
     if case == "density":
         row.update(currentBasis="density", area="2", basis="rhe", ref=dict(kind="total", offset=".3"))
     return row

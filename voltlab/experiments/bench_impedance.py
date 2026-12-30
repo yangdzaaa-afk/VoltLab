@@ -46,6 +46,11 @@ def symmetric(a, b, allowed):
     return int(abs(a) * 1000)
 
 
+def numeric_mv(value):
+    """Keep fractional mV from RHE conversion until the native float32 operation."""
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
 def impedance(method, raw, *, external=False):
     amplitude = number(raw["amp"])
     reduced = (
@@ -53,16 +58,20 @@ def impedance(method, raw, *, external=False):
     )
     if raw["bias"] != "off" or (amplitude != 5 and not reduced):
         if external and method in ("impe", "impt"):
-            raise ValueError("外接定频阻抗要求关闭直流偏置附件，2000 Hz 可选 2 或 5 mV")
-        raise ValueError("阻抗要求关闭直流偏置附件、5 mV 正弦激励")
+            raise ValueError("外接定频阻抗要求关闭直流电流偏置，2000 Hz 可选 2 或 5 mV")
+        raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=2) if reduced else {}
+    start = numeric_mv(number(raw["ei"]) * 1000)
+    if method in ("eis", "impt") and start:
+        if not external:
+            raise ValueError("内阻路径仅核对了 0 V 起点")
+        options["dc_mv"] = start
     if method == "eis":
         if (
-            number(raw["ei"]) != 0
-            or raw["impedance"] != "ft"
+            raw["impedance"] != "ft"
             or any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5"))
         ):
-            raise ValueError("IMP 内阻仅支持 0 V、原厂傅里叶高频路径及已核对的平均数/低频周期默认值")
+            raise ValueError("IMP 仅核对了傅里叶高频路径及单次平均、单周期设置")
         high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
         if (low, high, ppd) not in dummy.frequency.BANDS and (
             float(low),
@@ -74,23 +83,28 @@ def impedance(method, raw, *, external=False):
             method="IMP",
             low=float(low) if low == Decimal("0.1") else integer(low, "低频"),
             high=integer(high, "高频"),
-            density=ppd,
+            density=ppd, **options,
         )
     if method == "impt":
-        if number(raw["ei"]) != 0 or number(raw["freq"]) != 2000 or number(raw["zcycles"]) != 1:
-            raise ValueError("IMPT WE1 定时仅支持原始 0 V、2000 Hz、单周期固定 FFT 路径")
+        if number(raw["freq"]) != 2000 or number(raw["zcycles"]) != 1:
+            raise ValueError("IMPT 定时仅核对了 2000 Hz、单周期固定 FFT 路径")
         spacing, duration = number(raw["zdt"]) * 1000, number(raw["duration"]) * 1000
         if spacing != spacing.to_integral_value() or duration != duration.to_integral_value():
             raise ValueError("IMPT 定时参数精度超出已核对域")
         return dict(method="IMPT", frequency=2000, spacing_ms=int(spacing), duration_ms=int(duration), **options)
     a, b = number(raw["ei"]), number(raw["ef"])
-    symmetric(a, b, (10,))
+    step = numeric_mv(number(raw["si"]))
+    if not external:
+        symmetric(a, b, (10,))
+        step = integer(step, "电位间隔")
+    elif a != -b or abs(start) != 10 or step not in dummy.spectral.STEPS:
+        options.update(start_mv=start, end_mv=numeric_mv(b * 1000))
     if number(raw["zcycles"]) != 1:
-        raise ValueError("IMPE 内阻仅支持已核对的单窗路径")
+        raise ValueError("IMPE 仅核对了单周期路径")
     return dict(
         method="IMPE",
         frequency=integer(raw["freq"], "频率"),
-        step_mv=integer(raw["si"], "电位间隔"),
+        step_mv=step,
         up=a < b,
         **options,
     )

@@ -2,19 +2,34 @@
 
 from dataclasses import replace
 
+from voltlab.data.impedance_program import legacy_biases
+
 from . import dummy
 from .checks import frequency, impt_clock, spectral
 from .chi660 import isolated
 
 
+def _dc(value):
+    if type(value) not in (float, int) or not -10 <= value <= 10:
+        raise ValueError("当前 WE1 无源模拟池的阻抗直流电位限 ±10 mV（实际参比）")
+    return value
+
+
 def require_plan(plan):
+    _dc(plan.mv)
     if (type(plan) is frequency.Sweep and
             (plan.low, plan.high, plan.density) in frequency.BANDS and
             (plan.low >= 100 or (plan.low, plan.high, plan.density) in frequency.EXTERNAL_LOW_BANDS)):
         return plan
     if (type(plan) is spectral.Check and plan.method == "IMPE" and plan.frequency == 2000
-            and type(plan.step_mv) is int and plan.step_mv in spectral.STEPS
-            and type(plan.up) is bool and plan.count == 1 + 20 // plan.step_mv):
+            and type(plan.step_mv) in (float, int) and 1 <= plan.step_mv <= 10
+            and type(plan.up) is bool and type(plan.count) is int and 2 <= plan.count <= 21):
+        target = _dc(plan.target_mv if plan.target_mv is not None else -plan.mv)
+        if plan.up != (target > plan.mv):
+            raise ValueError("IMPE 方向和终点不一致")
+        grid = legacy_biases(plan.mv / 1000, target / 1000, plan.step_mv / 1000)
+        if tuple(plan.positions()) != tuple(grid) or max(map(abs, grid)) > 0.01000001:
+            raise ValueError("IMPE 逐步电位与原厂窗口不一致或超出模拟池范围")
         return plan
     if type(plan) is spectral.Timed:
         impt_clock.bounds(plan.spacing_ms, plan.duration_ms)
@@ -33,6 +48,23 @@ def resolve(config, interval=None, points=None):
         ):
             raise ValueError("外接阻抗的低幅激励仅支持 2 mV、2000 Hz 的 IMPE 或 IMPT")
         return replace(resolve(base, interval, points), amplitude_mv=mv)
+    if type(config) is dict and "dc_mv" in config:
+        base = config.copy()
+        dc = _dc(base.pop("dc_mv"))
+        if not dc or base.get("method") not in ("IMP", "IMPT"):
+            raise ValueError("自定义直流电位仅适用于非零起点的 IMP / IMPT")
+        plan = resolve(base, interval, points)
+        return require_plan(replace(plan, **({"mv": dc} if plan.method == "IMP" else {"start_mv": dc})))
+    if type(config) is dict and set(config) == {"method", "frequency", "start_mv", "end_mv", "step_mv", "up"}:
+        a, b, step = _dc(config["start_mv"]), _dc(config["end_mv"]), config["step_mv"]
+        if (config["method"] != "IMPE" or type(config["frequency"]) is not int or config["frequency"] != 2000
+                or type(step) not in (int, float) or not 1 <= step <= 10):
+            raise ValueError("WE1 外接 IMPE 仅核对 2000 Hz，模拟池步长范围 1 至 10 mV")
+        n = len(legacy_biases(a / 1000, b / 1000, step / 1000))
+        if (interval is not None and (type(interval) not in (int, float) or interval != 1.0)
+                or points is not None and (type(points) is not int or points != n)):
+            raise ValueError("IMPE 窗数或间隔不一致")
+        return require_plan(spectral.Check("IMPE", 2000, n, step, config["up"], start_mv=a, target_mv=b))
     if type(config) is dict and set(config) == {"method", "frequency", "spacing_ms", "duration_ms"}:
         if config["method"] != "IMPT" or type(config["frequency"]) is not int or config["frequency"] != 2000:
             raise ValueError("IMPT 定时仅支持 2000 Hz")

@@ -88,7 +88,7 @@ class Integration:
             SHORT if self.n == LONG else 0,
         )
 
-    def steps(self, previous):
+    def steps(self, previous, dc_word=32768):
         if previous and previous.interleaved:
             yield _packet(98, 0, 0, previous.prescale, previous.word, 0, 0, 0), 0
             yield _packet(9, 1, 1), 5
@@ -99,7 +99,7 @@ class Integration:
         yield _packet(117, 3 if self.frequency > 10 else 4 if self.frequency > 1 else 5), 115
         if self.n == SHORT:
             yield from FILTERS
-        yield _packet(5, 32768, 1), 2
+        yield _packet(5, dc_word, 1), 2
         yield _packet(123, 0, 1, 1), 5
         yield self.request(), 0
 

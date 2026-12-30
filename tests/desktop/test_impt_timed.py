@@ -141,7 +141,10 @@ def test_attempt_guard_not_complete(api, monkeypatch, tmp_path):
 
 def test_plan_scope_guards_and_dual_confirmation(api, monkeypatch):
     monkeypatch.setattr(capture, "candidates", lambda: pytest.fail("no enumeration before review"))
-    for fields in (dict(zdt="2"), dict(duration="90"), dict(duration="1"), dict(ei=".01"),
+    edge = design()
+    edge["fields"]["ei"] = ".01"
+    assert review(api, edge)["program"]["externalImpedance"]["dc_mv"] == 10
+    for fields in (dict(zdt="2"), dict(duration="90"), dict(duration="1"), dict(ei=".010001"),
                    dict(freq="3000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on")):
         d = design()
         d["fields"].update(fields)

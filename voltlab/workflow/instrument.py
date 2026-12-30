@@ -258,6 +258,7 @@ class InstrumentStream(Stream):
                         "坐标来源": "电位为计划值，时间为 USB 实际收到完整采样窗的时间。",
                     }
                 )
+                self.info["起始直流电位 / mV"] = p.mv
                 if p.method == "IMP":
                     sizes = self.compound.sizes
                     variable = len(set(sizes)) > 1
@@ -282,7 +283,8 @@ class InstrumentStream(Stream):
                 if p.method == "IMPE":
                     self.info.update(
                         {
-                            "扫描范围 / mV": "±10",
+                            "扫描范围 / mV": "±10" if p.start_mv is None else f"{p.mv:g} → {p.end_mv:g}",
+                            "计划末点 / V": tuple(p.positions())[-1],
                             "初始方向": "正向" if p.up else "负向",
                             "电位增量 / mV": p.step_mv,
                         }

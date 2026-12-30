@@ -31,8 +31,9 @@ def test_checked_design(api, case):
 
 
 @pytest.mark.parametrize("stop", [True, False])
-def test_measured_editor(api, monkeypatch, tmp_path, stop):
-    offer = we1_editor.review(api, "mid")
+@pytest.mark.parametrize("case", ["mid", "mid-rhe"])
+def test_measured_editor(api, monkeypatch, tmp_path, stop, case):
+    offer = we1_editor.review(api, case)
     c = external_impedance.resolve(offer["program"]["externalImpedance"])
     spec = c.from_adc(CAL, external=True)
     wire = setup_peer(
@@ -66,7 +67,7 @@ def test_measured_editor(api, monkeypatch, tmp_path, stop):
     wire.read = read
     monkeypatch.setattr(we1_editor.link660, "candidates", lambda: [PORT])
     monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
-    result = we1_editor.measure(api, "mid", PORT, stop, tmp_path)
+    result = we1_editor.measure(api, case, PORT, stop, tmp_path)
     assert result["state"] == ("stopped" if stop else "complete")
     assert result["marked"] == 2 and result["frames"]
     assert result["points"] < 6 if stop else result["points"] == 6
@@ -359,7 +360,7 @@ def test_charge_cutoff_acceptance_tool_uses_live_marks_and_complete_raw_record(
     assert 2 <= result["marked"] < count and not wire.steps
 
 
-@pytest.mark.parametrize("case", ["bias-2mv", "time-2mv", "spaced-2mv"])
+@pytest.mark.parametrize("case", ["bias-2mv", "time-2mv", "spaced-2mv", "bias-rhe", "time-rhe"])
 def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypatch, case):
     from copy import deepcopy
 
@@ -370,11 +371,13 @@ def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypa
     config = q["program"]["externalImpedance"]
     c = external_impedance.resolve(config)
     assert c.amplitude_mv == config["amplitude_mv"] == 2
-    if case == "bias-2mv":
+    if case in ("bias-2mv", "bias-rhe"):
         wire = setup_peer(monkeypatch, c, [point(c, 0.06) for _ in range(c.count)])
         start(api, q)
     else:
-        times = [2917, 5548, 8179] if case == "time-2mv" else [2917, 5546, 8177, 10806, 13435]
+        times = (
+            [2917, 5548, 8179] if case in ("time-2mv", "time-rhe") else [2917, 5546, 8177, 10806, 13435]
+        )
         wire, _ = clock.peer(monkeypatch, q, times)
         clock.start(api, q)
     run = api._session
@@ -385,12 +388,53 @@ def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypa
     items, settings, state = sessions.load(run.path)
     assert len(items) == 3 and all(n.metadata["交流幅值 / mV"] == 2 for n, _ in items)
     bad = deepcopy(items)
+    if case.endswith("-rhe"):
+        assert c.mv == (8 if case == "bias-rhe" else 6)
+        assert settings["plannedDeviceCheck"]["coordinateAudit"]["referenceOffsetV"] == 0.3
+        if case == "bias-rhe":
+            assert list(items[2][1][1]) == list(c.positions())
+        bad[1][0].metadata["直流电位字"][0][0] += 1
+        with pytest.raises(ValueError, match="直流电位字"):
+            external_impedance_record.verify(bad, settings, state)
+        bad = deepcopy(items)
     bad[2][0].metadata["交流幅值 / mV"] = 5
     with pytest.raises(ValueError, match="幅值"):
         external_impedance_record.verify(bad, settings, state)
     spec = run.spec
     with pytest.raises(IOError, match="峰峰值"):
         spec.pilot(bytes.fromhex("2389ff76b1cf0004"))
+
+
+def test_physical_bias_grid_is_independent_of_fixture_and_keeps_fractional_mv(api):
+    from voltlab.acquisition.checks import dac
+    from voltlab.experiments.native_program import describe
+
+    row = we1_editor.design("bias-rhe")
+    row["fields"].update(ei=".293655", ef=".305", si="1.75")
+    q = we1_editor.call(api, "instrumentPlanReview", row=row, scope=we1_editor.SCOPE)
+    cfg = q["program"]["externalImpedance"]
+    c = external_impedance.resolve(cfg)
+    assert c.mv == -6.345 and c.step_mv == 1.75 and c.count == 7
+    preview = describe(row, coeff=dict(ratio=1.0))
+    assert preview["dcWords"] == [dac.bias(v, 1.0)[0] for v in c.positions()]
+    assert preview["points"] == c.count and preview["dispatchable"] is False
+    for changes in (
+        dict(up=False),
+        dict(step_mv=True),
+        dict(end_mv=10.001),
+        dict(start_mv=float("nan")),
+        dict(start_mv=False),
+        dict(step_mv=11),
+    ):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(dict(cfg, **changes))
+    with pytest.raises(ValueError):
+        external_impedance.resolve(cfg, 1, 6)
+    row["fields"].update(ei=".1", ef=".6", si="10")
+    assert describe(row)["points"] == 51
+    assert not api.call("instrumentPlanReview", dict(row=row, scope=we1_editor.SCOPE))["ok"]
+    row["fields"]["auto"] = "on"
+    assert describe(row)["encoding"] == "unmapped"
 
 
 def test_reduced_amplitude_is_opt_in_for_fixed_frequency_we1_only(api):

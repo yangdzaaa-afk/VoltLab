@@ -72,7 +72,7 @@ class SpectralHost(InternalHost):
             self.put(OBJ + offset, val)
         self.floats(
             {
-                0x15D8: -p.mv / 1000,
+                0x15D8: (p.target_mv if p.target_mv is not None else -p.mv) / 1000,
                 0x15DC: 0.02,
                 0x15E0: -0.02,
                 0x15EC: p.step_mv / 1000,
@@ -153,7 +153,11 @@ class SpectralHost(InternalHost):
         self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
         current = current or dict(zero=single(0.007), gain=single(0.993))
         self.voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
-        self.spec = plan.channel(current, self.voltage)
+        self.spec = (
+            plan.channel(current, self.voltage, external=True)
+            if plan.method == "IMPE" and plan.start_mv is not None and not internal
+            else plan.channel(current, self.voltage)
+        )
         self.simulate = frames is None
         self.frames_in = [] if self.simulate else list(frames)
         self.original = []
@@ -194,7 +198,7 @@ class SpectralHost(InternalHost):
 
 
 class _GridTrial(sp.Check):
-    """Only the emulator accepts arbitrary spacings. Keep the instrument cases fixed."""
+    """Check the native endpoint rule independently of the external load limits."""
 
     def channel(self, current, voltage):
         # Same independent decoder for each window, up to our 11-window test bound.

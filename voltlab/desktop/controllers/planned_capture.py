@@ -226,8 +226,12 @@ def _details(row, checked):
     if row["tech"] == "psa":
         return remaining_capture.psa_details(row)
     if row["tech"] == "eis":
-        p = dummy.resolve(checked.get("externalImpedance", checked.get("internal")),
-                          checked["interval"], checked["points"])
+        if "externalImpedance" in checked:
+            from voltlab.acquisition import external_impedance
+
+            p = external_impedance.resolve(checked["externalImpedance"], checked["interval"], checked["points"])
+        else:
+            p = dummy.resolve(checked["internal"], checked["interval"], checked["points"])
         return dict(
             nominalPoints=validate([row])[0]["samples"],
             frequencyHz=list(p.positions()),

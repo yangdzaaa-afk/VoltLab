@@ -928,8 +928,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('strong', heading))
   if (we1 && impedance) {
     const sweep = program.externalImpedance
+    const dcTitle = instrumentLabel('实际参比下的直流电位', 'DC potential vs. reference')
+    const dc = label === 'IMPE' ? `${reviewed.raw.ei} → ${reviewed.raw.ef} V · ${sweep.step_mv} mV` : `${reviewed.raw.ei} V`
+    box.append(el('p', `${dcTitle}  ${dc}`))
     if (label === 'IMP') {
-      const band = sweep?.density === 5 ? sweep.high + '/' + sweep.low : ''
+      const band = sweep?.density === 5 && !sweep.dc_mv ? sweep.high + '/' + sweep.low : ''
       const evidence = band === '1000/100'
         ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
         : band === '1000/1'
