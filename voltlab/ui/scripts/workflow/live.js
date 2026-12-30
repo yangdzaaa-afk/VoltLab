@@ -29,7 +29,7 @@ function freeze(on) {
   ])
     $(id).inert = on
   $('archive').title = on ? '在独立窗口浏览历史记录，当前记录保持原状态' : '浏览已保存的实验与分析记录'
-  for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt']) $(id).disabled = on
+  for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt', 'preferredExport']) $(id).disabled = on
   stageSnapshotReady = false
   text('vlt', on && signalInput.active ? '阶段 VLT' : 'VLT')
   $('vlt').title =

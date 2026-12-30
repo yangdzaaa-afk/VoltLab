@@ -113,7 +113,7 @@ function schedule(ms = 220, retain = false) {
   if (playing) return configureLive(ms)
   clearTimeout(timer)
   const r = ++revision
-  for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt']) $(id).disabled = true
+  for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt', 'preferredExport']) $(id).disabled = true
   if (retain) $('plot').classList.add('pending')
   else {
     $('plot').removeAttribute('src')
@@ -225,7 +225,7 @@ function schedule(ms = 220, retain = false) {
             (axes.fit ? p.ids.length + ' 组数据' : names.length + ' 条曲线'),
         )
 
-        for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt'])
+        for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt', 'preferredExport'])
           $(id).disabled = +p.o.limit < 100 || !!axes.warning
         if (axes.warning) {
           status(axes.warning)

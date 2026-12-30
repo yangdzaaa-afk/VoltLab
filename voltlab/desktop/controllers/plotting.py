@@ -13,6 +13,7 @@ from voltlab.reporting import appearance, panels, time_axis
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame, stage_limits
 from voltlab.reporting.workbook import book
+from voltlab.workflow import export_preferences
 from voltlab.workflow.pipeline import portion, potential_shift, prepare
 from voltlab.workflow.stages import PAGE_SIZE
 
@@ -192,7 +193,15 @@ def render(api, cmd, p):
     )
 
 
+def export_settings(_api, cmd, p):
+    if cmd == "readExportPreferences":
+        return export_preferences.read()
+    return export_preferences.confirm(p)
+
+
 COMMANDS = {
+    "readExportPreferences": export_settings,
+    "setExportPreferences": export_settings,
     "panels": panel_layout,
     "plotClipboard": copy_plot,
     "readPlotStyle": plot_style,

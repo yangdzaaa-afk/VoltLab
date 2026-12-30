@@ -270,6 +270,7 @@ async function recordRetentionSettings() {
 function tools() {
   dialog('工作台设置', [
     btn('记录与恢复设置…', recordRetentionSettings),
+    btn('默认导出格式…', exportPreferenceSettings),
     btn('图形与坐标轴', () => {
       $('box').close()
       panel(true)
