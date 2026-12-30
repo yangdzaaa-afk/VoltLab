@@ -3,6 +3,7 @@
 import numpy as np
 
 from voltlab.acquisition import external_impedance
+from voltlab.acquisition.checks import frequency as frequency_check
 from voltlab.acquisition.checks import spectral
 
 
@@ -39,6 +40,8 @@ def verify(items, settings, state, *, prefix=False):
                                 external=True)
             if saved.get("frequencyHz") != list(plan.positions()):
                 raise ValueError("外接阻抗原厂频率格记录不符")
+            if plan.low < 100:
+                frequency_check.validate_wave(md.get("交流波形核对"))
         else:
             spec = plan.channel(_pair(md, "ADC "), _pair(md, "第二通道"), external=True)
         frames = items[0][0].frames

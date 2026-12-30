@@ -571,6 +571,10 @@ class InstrumentStream(Stream):
                     raise ValueError("外接阻抗没有本次接线切换或启动检查证据")
                 self.info["外接切换证据"] = route
                 self.info["启动检查"] = evidence
+                if self.method == "IMP" and self.check.low < 100:
+                    wave = self.trace.get("wave")
+                    dummy.frequency.validate_wave(wave)
+                    self.info["交流波形核对"] = dict(wave)
             if self.method in ("FTACV", "HMV") and evidence.get("kind") != "internal-1k":
                 raise ValueError(f"{self.method} 缺少本次内阻核对原码")
             if evidence.get("kind") == "internal-1k":
@@ -703,6 +707,8 @@ class InstrumentStream(Stream):
             details["外接阻抗设置" if self.external_impedance else "内置电阻设置"] = self.internal
         if self.external_impedance and (rejected := trace.get("series", {}).get("rejected")):
             details["拒绝的阻抗原码"] = rejected
+        if self.external_impedance and trace.get("wave"):
+            details["交流波形核对"] = trace["wave"]
         if check and check.get("kind") == "internal-1k":
             details["失败环节"] = {
                 "offset": "自检零偏超限",

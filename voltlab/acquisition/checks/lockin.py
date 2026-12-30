@@ -178,7 +178,7 @@ def components(values):
     return single(a + b - c - d), single(a - b - c + d)
 
 
-def validate(raw, tone, calibration):
+def validate(raw, tone, calibration, *, external=False):
     q = counts(raw, tone)
     _, z1, g1, z2, g2 = calibration
     i = reading(q[:4], tone, g1)
@@ -194,15 +194,26 @@ def validate(raw, tone, calibration):
     peak_i = peak(q[:4], z1, g1)
     peak_v = peak(q[4:], z2, g2)
     if raw[48] < raw[49] or max(abs(x - 128) for x in raw[48:]) > 12 or peak_i >= 1.0 or peak_v >= 9.8:
-        raise IOError("内置电阻相位采样超出预期，已中止")
+        raise IOError("外接 WE1 相位采样超出 ADC/电流检查窗，已中止"
+                      if external else "内置电阻相位采样超出预期，已中止")
+    if external:
+        # Existing WE1 limits: 100 µA and 0.05 V. Four ADC accumulators
+        # contain phase averages, not instantaneous peak samples; retain
+        # the original raw extrema guard and also bound the reconstructed
+        # fundamental per cycle, rather than incorrectly using accumulated
+        # (multi-cycle) amplitude as a physical instantaneous voltage.
+        i_amplitude = math.hypot(*components(i)) * SENSITIVITY / tone.cycles
+        v_amplitude = math.hypot(*components(v)) / (100 * tone.cycles)
+        if peak_v >= 5.0 or i_amplitude >= 100e-6 or v_amplitude >= 0.05:
+            raise IOError("外接 WE1 相位采样超出 100 µA 或 0.05 V 检查窗")
     return q, i, v, peak_i, peak_v
 
 
-def sample(raw, index, tone, calibration):
+def sample(raw, index, tone, calibration, *, external=False):
     from ..decoders.fft_adc import impedance
     from ..decoders.pulse_adc import Packet
 
-    q, i, v, peak_i, peak_v = validate(raw, tone, calibration)
+    q, i, v, peak_i, peak_v = validate(raw, tone, calibration, external=external)
     current = tuple(single(-x * SENSITIVITY) for x in components(i))
     voltage = tuple(single(x / 100) for x in components(v))
     re, im, factor, phase, mag = impedance((0, *current), (0, *voltage), False, tone.frequency, False)

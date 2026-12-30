@@ -921,6 +921,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
   if (we1 && impedance) box.append(el('p', instrumentLabel('外接阻抗仅经原厂离线协议和模拟字节核对，实机待验；100 µA、0.05 V 检查窗。', 'External impedance: vendor offline protocol and simulated byte checks only; hardware pending. 100 µA / 0.05 V check window.')))
+  if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
   const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
   const variableEndpoint = psaEndpoint || beEndpoint

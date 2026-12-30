@@ -219,6 +219,11 @@ class Link:
                 if psa_monitor:
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:
+                    if slot == 53 and self.trace.get("series", {}).get("external") is True:
+                        # The external low-frequency decoder cannot publish an
+                        # incomplete accumulation as a point, but the wire prefix
+                        # is useful on an interrupted run. Keep it diagnostic-only.
+                        step["partial_hex"] = data.hex()
                     raise TimeoutError(f"读数超时，收到 {len(data)} / {size} 字节")
             else:
                 data = b""

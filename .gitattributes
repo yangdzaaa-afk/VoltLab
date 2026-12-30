@@ -15,3 +15,6 @@
 *.opju binary
 *.ogs text eol=lf
 voltlab/reporting/origin/standalone_assets/*.manifest.json text eol=lf
+
+# Preserve the exact Windows CRLF bytes of the native offline replay evidence.
+tests/fixtures/chi660e_external_low_frequency_replay.jsonl.txt binary

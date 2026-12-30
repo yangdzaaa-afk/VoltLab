@@ -7,13 +7,14 @@ from .chi660 import isolated
 
 def require_plan(plan):
     if (type(plan) is frequency.Sweep and
-            (plan.low, plan.high, plan.density) in frequency.BANDS and plan.low >= 100):
+            (plan.low, plan.high, plan.density) in frequency.BANDS and
+            (plan.low >= 100 or (plan.low, plan.high, plan.density) in frequency.EXTERNAL_LOW_BANDS)):
         return plan
     if (type(plan) is spectral.Check and plan.method == "IMPE" and plan.frequency == 2000
             and type(plan.step_mv) is int and plan.step_mv in spectral.STEPS
             and type(plan.up) is bool and plan.count == 1 + 20 // plan.step_mv):
         return plan
-    raise ValueError("外接 WE1 仅支持已核对的 ≥100 Hz FFT 扫频，以及 2000 Hz、±0.010 V 的 IMPE；不支持 IMPT 时长或低频相位累加")
+    raise ValueError("外接 WE1 支持已核对的 ≥100 Hz FFT 扫频及 0.1–100、1–1000、1–80000 Hz（每十倍频程5点），或 2000 Hz、±0.010 V 的 IMPE；其他低频或 IMPT 时长尚未核对")
 
 
 def resolve(config, interval=None, points=None):

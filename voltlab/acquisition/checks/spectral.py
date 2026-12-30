@@ -331,18 +331,24 @@ def external_setup(plan, ratio):
     """Insert the external relay only at the proved native prefix.
 
     Actual 21.02 replay: fixed-frequency record index 19 after slots 3/4;
-    FFT sweep index 21 after slots 120/117. Do not generalize to the
-    unverified low-frequency integrated branch.
+    FFT sweep index 21 after slots 120/117. The independently replayed
+    low-frequency sweeps insert at setup index 24; the two table uploads
+    expand the on-wire index in a cache miss without changing this prefix.
     """
     # The acquisition factory validates the concrete canonical class first.
     # Do not import the higher-level driver here (it owns this codec).
     if (isinstance(plan, Check) and (plan.method != "IMPE" or plan.frequency != 2000)
-            or not isinstance(plan, Check) and (plan.method != "IMP" or plan.low < 100)):
-        raise ValueError("外接阻抗切换仅适用于已核对的有限 FFT 路径")
+            or not isinstance(plan, Check) and plan.method != "IMP"):
+        raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
     setup = plan.setup(ratio)
-    index, before = (19, (3, 4)) if isinstance(plan, Check) else (21, (120, 117))
+    if isinstance(plan, Check):
+        index, before = 19, (3, 4)
+    elif plan.low < 100:
+        index, before = 24, (34, 11, 74, 67, 3, 4, 120, 117)
+    else:
+        index, before = 21, (120, 117)
     slots = tuple(int.from_bytes(p[:2], "little") for p, _ in setup[:index + 2])
-    if slots[index-2:index] != before or slots[index:index+2] != (6, 6):
+    if slots[index-len(before):index] != before or slots[index:index+2] != (6, 6):
         raise ValueError("外接阻抗原厂切换位置不符")
     if any(int.from_bytes(p[:2], "little") == 2 for p, _ in setup):
         raise ValueError("外接阻抗设置已含不明接通指令")
@@ -412,11 +418,24 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     tone = plan.tones[i]
                     if not tone.integrated or packet != tone.request():
                         raise ValueError("低频采集指令与计划不符")
-                    raw = link.request(packet, size=lockin.LENGTH, timeout=tone.timeout)
+                    try:
+                        raw = link.request(packet, size=lockin.LENGTH, timeout=tone.timeout)
+                    except IOError:
+                        if external and link.steps:
+                            step = link.steps[-1]
+                            if step.get("slot") == 53 and "partial_hex" in step:
+                                series["rejected"] = {
+                                    "index": i + 1, "slot": 53, "partial": True,
+                                    "expected_bytes": lockin.LENGTH, "raw": step["partial_hex"],
+                                }
+                        raise
                     last = i + 1
                     elapsed = perf_counter() - start
                     try:
-                        spec.validate(raw, i + 1)
+                        if external:
+                            spec.sample(raw, i + 1)
+                        else:
+                            spec.validate(raw, i + 1)
                     except (ValueError, IOError):
                         # Diagnostic evidence only. Never count or plot a rejected response.
                         series["rejected"] = {"index": i + 1, "slot": 53, "raw": raw.hex()}

@@ -206,7 +206,7 @@ def test_real_editor_external_impedance_byte_path(api, monkeypatch, tmp_path, me
 def test_external_impedance_guards_before_open(api, monkeypatch):
     monkeypatch.setattr(capture, "candidates", lambda: pytest.fail("must not enumerate"))
     row = plan("eis")
-    for changes in (dict(low="0.1", high="100"), dict(amp="10"), dict(ei="0.1")):
+    for changes in (dict(low="0.1", high="1"), dict(amp="10"), dict(ei="0.1")):
         row["fields"] = dict(plan("eis")["fields"], **changes)
         assert not api.call("instrumentPlanReview", {"row": row, "scope": SCOPE})["ok"]
     offered = review(api, "eis", low="100", high="1000", ppd="5")

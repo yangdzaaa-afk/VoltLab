@@ -32,6 +32,9 @@ BANDS = (
     (100, 80000, 10),
     *lockin.BANDS,
 )
+# Independently replayed external 21.02 low-frequency sweeps (cache hit/miss).
+# Internal-resistor BANDS remain unchanged; do not extrapolate density or endpoints.
+EXTERNAL_LOW_BANDS = ((0.1, 100, 5), (1, 1000, 5), (1, 80000, 5))
 CLOCK = 50_000_000
 MODULUS = 1 << 28
 FILTERS = ((_packet(116, 6), 5), (_packet(118, 0), 100))
@@ -359,7 +362,7 @@ class Input(spectral.WindowInput):
         self._check_index(index)
         tone = self.tone(index)
         if tone.integrated:
-            lockin.validate(raw, tone, self.calibration(index))
+            lockin.validate(raw, tone, self.calibration(index), external=self.external)
             return ()
         return super().validate(raw, index)
 
@@ -367,7 +370,7 @@ class Input(spectral.WindowInput):
         self._check_index(index)
         tone = self.tone(index)
         if tone.integrated:
-            return lockin.sample(raw, index, tone, self.calibration(index))
+            return lockin.sample(raw, index, tone, self.calibration(index), external=self.external)
         return super().sample(raw, index)
 
     def unpack(self, raw, index):
@@ -381,7 +384,9 @@ class Input(spectral.WindowInput):
 
     def __post_init__(self):
         p = resolve(dict(method=self.method, low=self.low, high=self.high, density=self.density))
-        if type(self.external) is not bool or self.external and p.low < 100:
+        if type(self.external) is not bool or (
+            self.external and p.low < 100 and (p.low, p.high, p.density) not in EXTERNAL_LOW_BANDS
+        ):
             raise ValueError("未核对该外接阻抗采样路径")
         if type(self.length) is not int or self.length != p.count:
             raise ValueError("扫频点数不符")
