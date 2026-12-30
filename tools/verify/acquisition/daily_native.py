@@ -71,6 +71,10 @@ def main():
         ("CV",0,-2,2,3,False,20),("LSV",-8,-8,4,1,True,20),
         ("LSV",4,-8,4,1,False,50),("LSV",0,0,7,1,True,100),
         ("LSV",5,0,5,1,False,10),
+        ("CV",0,-5,5,2,True,20),("CV",0,-4,5,2,True,20),
+        ("CV",-9,-10,1,2,False,50),("CV",9,-1,10,2,True,50),
+        ("LSV",-5,-5,5,1,True,10),("LSV",-4,-4,5,1,True,20),
+        ("LSV",0,0,10,1,True,100),("LSV",5,-5,5,1,False,10),
     ]:
         try:
             result = scan.measure(*args)

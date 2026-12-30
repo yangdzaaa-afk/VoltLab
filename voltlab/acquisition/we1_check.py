@@ -10,7 +10,16 @@ from datetime import datetime
 from time import perf_counter, sleep
 
 from . import dummy, ocpt_run
-from .checks import be_endpoint, dac, electrolysis, galvanostatic, hmv_resistor, it_endpoint, stripping
+from .checks import (
+    be_endpoint,
+    dac,
+    electrolysis,
+    galvanostatic,
+    hmv_resistor,
+    it_endpoint,
+    stripping,
+    we1_scan,
+)
 from .checks import chronopotentiometry as cp
 from .checks import current_ramp as cr
 from .checks.common import CHECK
@@ -54,6 +63,8 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
     if profile is not None or method in SCANS:
         if type(profile) is not dict or not all(type(x) is int for x in profile.values()):
             raise ValueError("WE1 计划缺少有效的采样参数")
+        if method in SCANS and we1_scan.extended(profile):
+            return we1_scan.build(method, profile, up=not reverse)
         if method in SCANS and profile.keys() == {"rate"} and profile["rate"] in SCAN_RATES[method]:
             return dummy.sweep_check(method, 10, profile["rate"], not reverse)
         if method == "BE":

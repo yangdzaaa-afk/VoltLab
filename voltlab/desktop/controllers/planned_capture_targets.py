@@ -58,6 +58,14 @@ def review(api, row):
     checked = dict(
         we1=dict(method=response["method"]), points=response["samples"], interval=response["intervalS"]
     )
+    if row["tech"] in ("cv", "lsv") and "nativeScan" in response:
+        scan = response["nativeScan"]
+        if (type(scan) is not dict or scan.get("hardwareVerified") is not False
+                or scan.get("scope") != "vendor-replay-and-synthetic-usb"
+                or any(type(scan.get(k)) is not int for k in ("firstLegPoints", "fullLegPoints", "legs"))
+                or response["samples"] != scan["firstLegPoints"] + scan["fullLegPoints"] * (scan["legs"] - 1)):
+            raise ValueError("WE1 扫描分段审核不符")
+        checked["nativeScan"] = deepcopy(scan)
     if row["tech"] == "be":
         if response.get("ending") != "host-be-threshold" or response.get("endpointGuardPoints") != 20:
             raise ValueError("BE 截止审核响应不完整")

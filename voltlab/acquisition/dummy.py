@@ -263,8 +263,12 @@ def coordinates(plan, spec):
         for i in range(plan.count):
             yield single((i + 1) * spec.interval)
     elif plan.method in ("CV", "LSV"):
-        a = plan.width / 1000
-        yield from sweep(spec, plan.mv / 1000, -a, a, plan.up)
+        from .checks import we1_scan
+        if isinstance(plan, we1_scan.Scan):
+            yield from plan.coordinates(spec)
+        else:
+            a = plan.width / 1000
+            yield from sweep(spec, plan.mv / 1000, -a, a, plan.up)
     else:
         pos = single(plan.mv / 1000)
         step = single(0.004 if plan.method == "SCV" else 0.001)

@@ -5,7 +5,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import we1_check
-from voltlab.acquisition.checks import be_endpoint, it_endpoint
+from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_scan
 
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
@@ -125,22 +125,40 @@ def resolve(row):
         else:
             cv = tech == "cv"
             up = f["pn"] == "p" if cv else f["ei"] < f["ef"]
-            values = (
-                dict(ei=0, el=-0.01, eh=0.01, cl=2)
-                if cv
-                else dict(ei=-0.01 if up else 0.01, ef=0.01 if up else -0.01)
-            )
             rate = int(f["v"])
-            values.update(si=1, v=rate)
+            def mv_value(key):
+                value = Decimal(str(fields[key])) * 1000
+                if not value.is_finite() or value != value.to_integral_value():
+                    raise ValueError("WE1 原始电位须为整数毫伏")
+                return int(value)
+            start_mv = mv_value("ei")
+            if cv:
+                lo, hi, legs = mv_value("el"), mv_value("eh"), int(f["cl"])
+                if not _exact(fields, "cl", legs) or str(fields["endE"]).strip():
+                    raise ValueError("WE1 CV 不指定末段终点，只支持完整扫描段")
+            else:
+                end = mv_value("ef")
+                lo, hi, legs = min(start_mv, end), max(start_mv, end), 1
             if (
-                not all(_exact(fields, k, v) for k, v in values.items())
-                or not audit["benchPrimaryAudit"]
+                not _exact(fields, "v", rate)
+                or not _exact(fields, "si", 1)
                 or rate not in we1_check.SCAN_RATES[TECH[tech]]
+                or f["auto"] != "off"
             ):
-                raise ValueError(
-                    "WE1 扫描限 ±10 mV，1 mV 采样，固定档。CV 从 0 开始两段、末点留空，20/50/100 mV/s。LSV 从一端扫到另一端，另可选 10 mV/s"
-                )
-            config = we1_check.selection(TECH[tech], reverse=not up, profile=dict(rate=rate))
+                raise ValueError("WE1 扫描限 1 mV 采样、已核对扫速、关闭自动量程")
+            legacy = (
+                lo == -10 and hi == 10
+                and (start_mv == 0 and legs == 2 if cv else start_mv == (-10 if up else 10))
+            )
+            if legacy:
+                # Old exact profile identity is used when reopening older VLTs.
+                if not audit["benchPrimaryAudit"]:
+                    raise ValueError("旧 WE1 扫描与原厂核对参数不符")
+                profile = dict(rate=rate)
+            else:
+                profile = dict(start_mv=start_mv, low_mv=lo, high_mv=hi, legs=legs, rate=rate)
+                we1_scan.build(TECH[tech], profile, up=up)
+            config = we1_check.selection(TECH[tech], reverse=not up, profile=profile)
     plan = we1_check.program(**we1_check.configuration(config))
     spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
     if count != spec.length:
@@ -153,6 +171,9 @@ def resolve(row):
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,
+        **(dict(nativeScan=dict(firstLegPoints=plan.first, fullLegPoints=plan.high_mv-plan.low_mv,
+                               legs=plan.segments, scope="vendor-replay-and-synthetic-usb", hardwareVerified=False))
+           if isinstance(plan, we1_scan.Scan) else {}),
         **(dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold") if tech == "be" else
            dict(ending="host-it-charge-or-time", maximumSamples=count,
                 maximumDurationS=round(spec.interval, 6) * count, chargeLimitC=config["profile"]["charge_pc"] / it_endpoint.CHARGE_SCALE)

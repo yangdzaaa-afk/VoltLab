@@ -7,7 +7,7 @@ from itertools import islice
 import numpy as np
 
 from voltlab.acquisition import dummy, we1_check
-from voltlab.acquisition.checks import it_endpoint
+from voltlab.acquisition.checks import it_endpoint, we1_scan
 from voltlab.acquisition.current_stream import Drive, drive_axis
 from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
 from voltlab.acquisition.we1_record import verify, verify_stopped
@@ -159,6 +159,15 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         x = np.fromiter(islice(dummy.coordinates(record.plan, spec), len(p)), dtype=float)
         if method == "i-t":
             info["坐标来源"] = "仪器间隔按原厂 float32 逐点累加。主机收到时间另列。"
+        elif isinstance(record.plan, we1_scan.Scan):
+            plan = record.plan
+            name.source["扫描段号"] = np.array([plan.segment(i) for i in range(len(p))], dtype=float)
+            info.update({"扫描起点 / V vs. Ref.": plan.mv / 1000,
+                         "扫描低限 / V vs. Ref.": plan.low_mv / 1000,
+                         "扫描高限 / V vs. Ref.": plan.high_mv / 1000,
+                         "扫描段数": plan.segments, "扫速 / (mV/s)": plan.rate,
+                         "电位步长 / V": 0.001,
+                         "验证范围": "原厂完整报文/坐标内存回放及合成USB，外接实机待验"})
         else:
             name.source["扫描段号"] = (
                 np.where(np.arange(len(p)) < record.plan.width, 1.0, 2.0)

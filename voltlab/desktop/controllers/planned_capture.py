@@ -428,6 +428,8 @@ def resolve(row):
 
 
 def details(row, checked):
+    if row["tech"] in ("cv", "lsv") and "nativeScan" in checked:
+        return dict(nativeScan=checked["nativeScan"])
     if row["tech"] == "be":
         return dict(ending=checked["ending"], endpointGuardPoints=checked["endpointGuardPoints"],
                     endpointGuardSeconds=checked["endpointGuardSeconds"])
