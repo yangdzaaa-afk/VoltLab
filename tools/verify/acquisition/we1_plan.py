@@ -11,8 +11,8 @@ import re
 from pathlib import Path
 from time import monotonic, sleep
 
-from voltlab.acquisition import device_gate, link660, trailer, we1_check
-from voltlab.acquisition.we1_record import verify
+from voltlab.acquisition import device_gate, link660, we1_check
+from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.experiments.we1_plan import resolve
 from voltlab.workflow import sessions
 from voltlab.workflow.we1_live import We1Stream
@@ -117,15 +117,7 @@ def measure(port, row, config, folder, *, stop):
     ):
         raise ValueError("实时分析标记与重开原始前缀不一致")
     if stop:
-        termination = trailer.inspect(trace["stop"])
-        if (
-            not trace.get("operator_stop")
-            or not 2 <= len(x) < run.total
-            or trace["stop"]["sent"] != 2
-            or termination.excess
-            or termination.missing
-        ):
-            raise ValueError("提前停止缺少完整证据，需复核")
+        verify_stopped(trace)
     else:
         verify(trace)
     return dict(
@@ -142,6 +134,7 @@ def measure(port, row, config, folder, *, stop):
         minimum=float(min(y)),
         maximum=float(max(y)),
         stop_bytes=trace["stop"]["sent"],
+        drain_bytes=trace["stop"]["excess_bytes"],
         exit_sent=True,
         closed=True,
         lock_released=True,

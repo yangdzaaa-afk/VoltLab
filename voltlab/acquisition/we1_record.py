@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass
 from math import isfinite
 
-from . import dummy, ocpt_run, we1_check
+from . import dummy, ocpt_run, trailer, we1_check
 from .calibration import checked_record
 from .checks import current_ramp, dac, hmv_resistor, stripping
 from .decoders.adc import single
@@ -175,8 +175,8 @@ class LiveEvidence:
         else:
             raise ValueError("采样阶段与固定程序不符")
 
-    def verify(self, trace):
-        record = verify(trace)
+    def verify(self, trace, *, stopped=False):
+        record = verify_stopped(trace) if stopped else verify(trace)
         cfg = we1_check.configuration(self.config)
         _require(
             _same(trace["configuration"], cfg)
@@ -198,8 +198,17 @@ def verify(trace):
     Program, ADC coefficients and CP polarity order are rebuilt independently
     of the copied spec, received count and state strings.
     """
+    return _checked(trace, stopped=False)
+
+
+def verify_stopped(trace):
+    """Require a real prefix, an explicit operator stop and the entire release sequence."""
+    return _checked(trace, stopped=True)
+
+
+def _checked(trace, *, stopped):
     try:
-        return _verify(json.loads(json.dumps(trace, allow_nan=False)))
+        return _verify(json.loads(json.dumps(trace, allow_nan=False)), stopped=stopped)
     except (
         TypeError,
         KeyError,
@@ -212,7 +221,22 @@ def verify(trace):
         raise ValueError("WE1 记录缺项或结构无效") from exc
 
 
-def _verify(trace):
+def _undelivered_cp(series, plan, spec, received, extra):
+    # An ESC may land between the tag and payload. This evidence is never
+    # appended to the accepted points and has no host arrival timestamp.
+    tag = series.get("pending_tag_hex", "")
+    prefix = series.get("partial_hex", "")
+    if not tag and not prefix and not extra:
+        return
+    _require(plan.method == "CP" and received < spec.length, "停止边界有无法解释的额外字节")
+    _require(tag == f"{we1_check.cp_tags(plan)[received]:02x}", "停止时 CP 未交付点极性不符")
+    _require(type(prefix) is str and re.fullmatch("[0-9a-f]*", prefix), "CP 片段编码不符")
+    raw = bytes.fromhex(tag + prefix) + extra
+    _require(extra and len(raw) == spec.size, "CP 停止片段与尾部无法对应一个完整读数")
+    we1_check._guard(spec, raw, received + 1)
+
+
+def _verify(trace, *, stopped):
     _require(type(trace) is dict, "WE1 记录必须是对象")
     method, reverse = trace["method"], trace["reverse"]
     _require(method in we1_check.RECORDED_METHODS and type(reverse) is bool, "WE1 方法或方向无效")
@@ -230,17 +254,40 @@ def _verify(trace):
     series = trace["series"]
     _require(series.get("external") is True and series.get("internal") is False, "外接负载标记不符")
     _require(_same(series["load"], we1_check.LOAD), "WE1 网络参数不符")
-    _require(series.get("state") == "complete", "采集未完整结束")
-    _require(not series.get("partial_hex") and not series.get("pending_tag_hex"), "留有不完整采样字节")
+    if stopped:
+        _require(
+            method in (*we1_check.ADC_METHODS, "CP")
+            and "schema" in trace
+            and trace.get("operator_stop") is True
+            and series.get("state") == "interrupted"
+            and "terminal_hex" not in series,
+            "缺少有效的操作员提前停止记录",
+        )
+    else:
+        _require(series.get("state") == "complete" and not trace.get("operator_stop"), "采集未完整结束")
+        _require(
+            not series.get("partial_hex") and not series.get("pending_tag_hex"), "留有不完整采样字节"
+        )
     steps = trace["steps"]
     _require(bool(steps) and all(s.get("complete") is True for s in steps), "有未确认的命令交换")
     stop = trace["stop"]
     tail = bytes.fromhex(stop.get("tail_hex", ""))
-    _require(stop.get("excess_bytes") == 0, "停止后存在额外字节")
     _require(stop.get("trailing_bytes") == len(tail), "停止尾部字节数不符")
+    if stopped:
+        receipt = trailer.inspect(stop)
+        _require(
+            stop.get("format") == 1
+            and receipt.marker == len(trailer.MARKER)
+            and not receipt.interrupted
+            and not receipt.missing,
+            "提前停止未确认完整结束标记",
+        )
+        tail = tail[receipt.excess :]
+    else:
+        _require(stop.get("excess_bytes") == 0, "停止后存在额外字节")
     _require(type(stop.get("sent")) is int, "停止状态未记录")
     _require(
-        stop["sent"] == (2 if method in (*we1_check.ADC_METHODS, "CPCR", "BE") else 0),
+        stop["sent"] == (2 if stopped or method in (*we1_check.ADC_METHODS, "CPCR", "BE") else 0),
         "停止方式与方法不符",
     )
     _require(tail in ((b"", ocpt_run.MARKER) if stop["sent"] else (b"",)), "停止尾部包含采样或异常数据")
@@ -285,13 +332,17 @@ def _verify(trace):
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" else spec.length
     _require(series.get("expected_points") == expected, "计划点数记录不符")
-    _require(expected is None or len(rows) == expected, "实收点数不足或超过完整计划段数")
+    if stopped:
+        _require(len(rows) < expected, "操作员提前停止应只保留已收前缀")
+        _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess])
+    else:
+        _require(expected is None or len(rows) == expected, "实收点数不足或超过完整计划段数")
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
     if method == "CP":
         _require(series.get("factory_request_hex") == request.hex(), "CP 原厂请求证据不符")
         request = request[:34] + segments.to_bytes(2, "little") + request[36:]
         _require(series.get("cp_segment_field") == 15, "CP 段数字段修正未确认")
-        _require([r["tag"] for r in rows] == we1_check.cp_tags(plan), "CP 各段极性状态不符")
+        _require([r["tag"] for r in rows] == we1_check.cp_tags(plan)[: len(rows)], "CP 各段极性状态不符")
     _require(series["request_hex"] == request.hex(), "采集请求与程序不符")
     if "schema" in trace:
         setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
@@ -311,7 +362,7 @@ def _verify(trace):
             + [int.from_bytes(p[:2], "little") for p, _ in plan.finish]
         )
         _require([s["slot"] for s in steps] == expected_slots, "完整命令序列与固定程序不符")
-    if method in ("CP", "PSA"):
+    if method in ("CP", "PSA") and not stopped:
         _require(series.get("terminal_hex") == "63", "缺少包边界结束标记")
     if method == "HMV":
         _require(

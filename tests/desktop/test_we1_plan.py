@@ -15,7 +15,7 @@ from tests.fixtures.we1 import COEFF, word
 from tools.verify.acquisition.replies import Replies
 from voltlab.acquisition import chi660, dummy, ocpt_run
 from voltlab.acquisition import we1_check as w
-from voltlab.acquisition.we1_record import verify
+from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.desktop.controllers import capture
 from voltlab.experiments import we1_plan
 from voltlab.workflow import sessions
@@ -103,6 +103,9 @@ class Wire(Replies):
                 packet = plan.request(COEFF)
                 self.launch = packet[:34] + plan.segments.to_bytes(2, "little") + packet[36:]
                 data = b"".join(bytes([tag]) + word(spec)[1:] for tag in w.cp_tags(plan)) + b"\x63"
+                if fault == "cp-split":
+                    data = data[: 6 * spec.size + 1]
+                    self.late = bytes.fromhex("f25a0015")
             else:
                 self.launch = plan.request
                 data = b"".join(word(spec, ((i % 9) - 4) * 1e-6) for i in range(spec.length))
@@ -123,6 +126,7 @@ class Wire(Replies):
             self.stops += 1
             self.started = False
             if self.stops == 2:
+                self.rx += getattr(self, "late", b"")
                 self.rx += ocpt_run.MARKER
             return 1
         if self.fault == "exit" and self.stops == 2 and value == b"\x55":
@@ -132,7 +136,7 @@ class Wire(Replies):
         return super().write(value)
 
     def read(self, n):
-        if self.started and not self.rx and self.fault == "stop":
+        if self.started and not self.rx and self.fault in ("stop", "cp-split"):
             self.gate.set()
             sleep(0.005)
         return super().read(1 if self.started else n)
@@ -233,6 +237,37 @@ def test_interrupted(api, monkeypatch, tmp_path, tech, fault):
         assert data[0][0].metadata["实验方案"] == row
     with pytest.raises(ValueError):
         verify(run.trace)
+
+
+def test_stop_after_cp_tag_does_not_add_a_point(api, monkeypatch, tmp_path):
+    row = design("cp")
+    wire, _, _ = substitute(monkeypatch, row, "cp-split")
+    request = call(api, START, reviewed(api, row))
+    assert wire.gate.wait(4)
+    result = call(api, "end", dict(record=request["record"]))
+    assert result["state"] == "stopped", result.get("error")
+    data, _, status = sessions.load(tmp_path / request["record"])
+    name, (_, x, _, _) = data[0]
+    assert status == "stopped" and len(x) == 6
+    trace = name.metadata["WE1 原始记录"]
+    assert trace["stop"]["excess_bytes"] == 4 and trace["series"]["pending_tag_hex"] == "00"
+    assert len(verify_stopped(trace).samples) == 6
+    with pytest.raises(ValueError):
+        verify(trace)
+    for key, field, bad in [
+        ("series", "pending_tag_hex", "01"),
+        ("series", "pending_tag_hex", ""),
+        ("series", "partial_hex", "01"),
+        ("stop", "replies", ["00", "aa"]),
+        ("stop", "tail_hex", "ffffffff" + ocpt_run.MARKER.hex()),
+        ("stop", "sent", 1),
+        ("stop", "excess_bytes", 3),
+        ("series", "terminal_hex", "63"),
+    ]:
+        corrupted = deepcopy(trace)
+        corrupted[key][field] = bad
+        with pytest.raises((ValueError, OSError)):
+            verify_stopped(corrupted)
 
 
 def test_refuse_before_discovery(api, monkeypatch):

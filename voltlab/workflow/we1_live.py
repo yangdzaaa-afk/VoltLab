@@ -301,6 +301,12 @@ class We1Stream(Stream):
             if self.trace.get("operator_stop"):
                 if not (self.stop.is_set() and _stop_checked(self.trace)):
                     raise IOError("WE1 停止或串口关闭未确认")
+                if (
+                    "design" in self.base.trace
+                    and self.evidence is not None
+                    and len(self.evidence.points) >= 2
+                ):
+                    self.evidence.verify(self.trace, stopped=True)
                 status = "stopped"
             elif self.evidence is None:
                 raise IOError("没有建立采样通道")

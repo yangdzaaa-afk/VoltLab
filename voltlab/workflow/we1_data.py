@@ -9,7 +9,7 @@ import numpy as np
 from voltlab.acquisition import dummy, we1_check
 from voltlab.acquisition.current_stream import Drive, drive_axis
 from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
-from voltlab.acquisition.we1_record import verify
+from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.data import TraceName
 from voltlab.experiments import we1_plan
 
@@ -205,16 +205,20 @@ def independent(context, rows, source):
     return True
 
 
-def check_complete(result):
+def check_complete(result, *, stopped=False):
     meta = result[0][0].metadata
     trace = meta.get("WE1 原始记录")
     hashed = digest(trace)
-    record = verify(trace)
+    record = verify_stopped(trace) if stopped else verify(trace)
     location = meta.get("连接位置")
     if location not in ("本机 USB", "实验电脑 USB"):
         raise ValueError("WE1 连接位置缺失或异常")
-    original = items(record, digest=hashed, live=True, location=location)
+    original = items(
+        record, digest=hashed, live=True, location=location, status="已停止" if stopped else "已完成"
+    )
     for (n, (kind, x, y, _)), (a, (k, ax, ay, _)) in zip(result, original, strict=True):
+        if stopped:
+            a.metadata["已记录点数"] = len(ax)
         if (
             n.metadata != a.metadata
             or n.metadata.get("原始 JSON SHA-256") != hashed
