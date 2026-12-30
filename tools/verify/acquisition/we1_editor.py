@@ -18,6 +18,32 @@ from voltlab.workflow import sessions
 SCOPE = "external-we1-only"
 # The interval in a sweep review is not a hardware clock. Use the real FFT grid.
 CASES = {
+    "ramp": ("cpcr", dict(current="-.2", final=".3", rate=".1", el="-.5", eh=".5", dt=".01")),
+    "steps": (
+        "istep",
+        dict(
+            currents=".3:.4,-.2:.6,0:.2", cycles="3", el="-.5", eh=".5", dt=".01", controlRange="shared"
+        ),
+    ),
+    "phases": (
+        "cp",
+        dict(
+            current="-.3",
+            anodic=".2",
+            cathTime=".6",
+            anTime=".4",
+            segments="8",
+            dt=".01",
+            el="-.5",
+            eh=".5",
+            initial="c",
+            lowT="0",
+            highT="0",
+            switch="time",
+            controlRange="shared",
+            aux="off",
+        ),
+    ),
     "cv-volt": ("cv", dict(ei="0", el="-1", eh="1", pn="p", cl="2", v="100", si="1", sens=".001")),
     "lsv-volt": ("lsv", dict(ei="0", ef="-1.1", v="100", si="1", sens=".001")),
     "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
@@ -88,11 +114,15 @@ def design(case):
     return dict(name="WE1 " + case, version=2, tech=tech, fields=fields, basis="raw", area="", ref={})
 
 
+def scope_for(case):
+    return "we1-dummy-only" if CASES[case][0] in ("cpcr", "istep") else SCOPE
+
+
 def review(api, case):
     row = design(case)
-    offer = call(api, "instrumentPlanReview", row=row, scope=SCOPE)
+    offer = call(api, "instrumentPlanReview", row=row, scope=scope_for(case))
     if (
-        offer["scope"] != SCOPE
+        offer["scope"] != scope_for(case)
         or offer["row"] != row
         or offer["coordinateAudit"]["operationalPlan"]["basis"] != "raw"
     ):
@@ -106,7 +136,7 @@ def check_record(path, case, stop, mark):
     if (
         state != ("stopped" if stop else "complete")
         or plan["row"] != design(case)
-        or plan["scope"] != SCOPE
+        or plan["scope"] != scope_for(case)
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
     if stop and case in STOP_AT:
@@ -184,7 +214,7 @@ def measure(api, case, port, stop, folder):
         "instrumentPlanStart",
         token=offer["token"],
         confirmed=True,
-        scope=SCOPE,
+        scope=scope_for(case),
         port=port,
         paper={},
         acceptNativeFrequencyGrid=offer["row"]["tech"] == "eis",
@@ -194,7 +224,15 @@ def measure(api, case, port, stop, folder):
 
 
 # Include the first reversal or segment switch in the retained prefix.
-STOP_AT = {"asymmetric": 11, "linear": 9, "timed-cp": 24, "cv-volt": 1050}
+STOP_AT = {
+    "asymmetric": 11,
+    "linear": 9,
+    "timed-cp": 24,
+    "cv-volt": 1050,
+    "steps": 125,
+    "phases": 70,
+    "ramp": 220,
+}
 
 
 def observe(api, case, port, stop, folder, started, *, log="trace.json"):

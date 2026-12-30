@@ -19,6 +19,7 @@ from .checks import (
     it_endpoint,
     stripping,
     we1_cp,
+    we1_current,
     we1_range,
     we1_scan,
 )
@@ -57,6 +58,10 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
     """Fixed values only. Do not accept a user-supplied plan or wire command."""
     if method not in RECORDED_METHODS or type(reverse) is not bool:
         raise ValueError("请选择已核对的 WE1 低幅检查")
+    if method in we1_current.METHODS and type(profile) is dict and "sample_us" in profile:
+        if method != "CP" and cp_segments != 2:
+            raise ValueError("段数仅用于 CP")
+        return we1_current.build(method, profile, reverse=reverse, segments=cp_segments)
     if type(cp_segments) is not int or cp_segments not in (1, 2, 3, 4):
         raise ValueError("CP 固定边界探针仅支持 1 至 4 段")
     if method != "CP" and cp_segments != 2:
@@ -177,6 +182,10 @@ def _guard(spec, raw, index, *, plan=None):
     if we1_range.active(plan):
         limit = we1_range.current_limit(plan, index)
     value = point.value if spec.method in ADC_METHODS else point.values[0]
+    if spec.method in we1_current.METHODS and plan is not None:
+        if point.overflow or not plan.low <= value <= plan.high:
+            raise IOError(f"WE1 第 {index} 点电位 {value:.6g} V 超出计划保护窗口，已保留异常原码")
+        return value
     if point.overflow or abs(value) > limit:
         if we1_range.active(plan):
             raise IOError(f"WE1 第 {index} 点溢出或超出 ±{limit * 1000:.4g} mA，已保留异常原码")
@@ -243,11 +252,11 @@ def execute(
             raise ValueError("HMV 要求背面两个 RDE 孔空置且使用固定零转速程序")
         report.update(rde_disconnected=True, rde=hmv_resistor.verification(plan))
         setup = (*setup[:18], (ocpt_run._packet(2), 17), *setup[18:])
+    if method in we1_current.METHODS and link.trace.get("driver_revision") == PLAN_REVISION:
+        config = link.trace["configuration"]
+        if program(**config) != plan:
+            raise ValueError("WE1 恒流方案与实际采集程序不符")
     if method == "CP":
-        if link.trace.get("driver_revision") == PLAN_REVISION:
-            config = link.trace["configuration"]
-            if program(**config) != plan:
-                raise ValueError("WE1 CP 方案与实际采集程序不符")
         # The supplied 21.02 host hardcodes payload word 15 to one.
         # On the verified 22.02 bench that executes only the first segment,
         # even if word 24 is three. Word 15 equal to two returns both phases.
@@ -365,29 +374,30 @@ def execute(
         link.port.timeout = 0.05
         started = perf_counter()
         deadline = started + (8 if method == "HMV" else 4)
-        if it_stop is not None or we1_range.active(plan):
+        timed = it_stop is not None or we1_range.active(plan) or method in we1_current.METHODS
+        if timed:
             deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
-        count = MAX_STRIP if tagged else spec.length
+        count = MAX_STRIP if method == "PSA" else spec.length + int(method == "CP")
         tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
         prior_charge = 0.0
         for i in range(count):
             if cancel():
                 raise InterruptedError("外接检查已停止")
+            until = deadline
+            if timed:
+                until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
             if tagged:
-                first = _read(link.port, 1, deadline, report, cancel)
+                first = _read(link.port, 1, until, report, cancel)
                 if first == b"\x63":
                     report["terminal_hex"] = "63"
                     complete = True
                     break
                 # Preserve the tag even when the remaining word is short.
                 report["pending_tag_hex"] = first.hex()
-                raw = first + _read(link.port, spec.size - 1, deadline, report, cancel)
+                raw = first + _read(link.port, spec.size - 1, until, report, cancel)
                 report["pending_tag_hex"] = ""
             else:
-                until = deadline
-                if it_stop is not None or we1_range.active(plan):
-                    until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
                 raw = _read(link.port, spec.size, until, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
             if tagged:

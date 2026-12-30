@@ -946,6 +946,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
   if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
+  if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
+    const f = reviewed.raw
+    box.append(el('p', instrumentLabel(
+      `WE1 电位保护窗口为 ${f.el} 至 ${f.eh} V（实际参比）。实测电位越限时中止，电流列保留设定值。`,
+      `WE1 potential window ${f.el} to ${f.eh} V vs. reference. Out-of-window readings stop the run. Current is the setpoint.`
+    )))
+  }
   if (reviewed.nativeCP) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
   }

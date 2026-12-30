@@ -84,7 +84,8 @@ class Wire(Replies):
             (echo + ocpt_run._packet(slot, *args), b"")
             for slot, *args in [(1,), (93, 0), (94, 0), (95, 0), (92, 1), (91, 1)]
         )
-        spec = plan.channel(COEFF)
+        coeff = dict(COEFF, span=getattr(plan, "span", 10.0))
+        spec = plan.channel(coeff)
         self.fault = fault
         self.stops = 0
         self.gate = Event()
@@ -100,14 +101,14 @@ class Wire(Replies):
                 break
         else:
             if plan.method == "CP":
-                packet = plan.request(COEFF)
+                packet = plan.request(coeff)
                 self.launch = packet[:34] + plan.segments.to_bytes(2, "little") + packet[36:]
                 data = b"".join(bytes([tag]) + word(spec)[1:] for tag in w.cp_tags(plan)) + b"\x63"
                 if fault == "cp-split":
                     data = data[: 6 * spec.size + 1]
                     self.late = bytes.fromhex("f25a0015")
             else:
-                self.launch = plan.request
+                self.launch = plan.request(coeff) if plan.method == "CPCR" else plan.request
                 data = b"".join(word(spec, ((i % 9) - 4) * 1e-6) for i in range(spec.length))
                 if fault in ("stop", "short", "guard"):
                     data = data[: 4 * spec.size]

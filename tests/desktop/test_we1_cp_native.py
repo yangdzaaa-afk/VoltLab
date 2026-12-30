@@ -98,10 +98,10 @@ def test_native_cp_early_stop_keeps_prefix(api, monkeypatch, tmp_path):
 
 
 def test_invalid_parameters_never_open_device(api):
-    for bad in [dict(current="-.004"),dict(anodic=".021"),dict(current="-.0101"),
-                dict(anodic="-.01"),dict(cathTime=".21"),dict(cathTime=".02"),
-                dict(dt=".1"),dict(segments="5"),dict(cathTime="1.5",anTime="1.5"),
-                dict(el="-.04"),dict(highT=".1"),dict(switch="potential"),dict(controlRange="separate")]:
+    for bad in [dict(current="-.1"), dict(anodic=".051"), dict(current="-.0100001"),
+                dict(anodic="-.01"), dict(cathTime=".21"), dict(cathTime=".02"),
+                dict(dt=".15"), dict(segments="500"), dict(cathTime="90", anTime="90"),
+                dict(el="-.004"), dict(highT=".1"), dict(switch="potential"), dict(controlRange="unknown")]:
         row = test_we1_plan.design("cp",**bad)
         assert not api.call("instrumentPlanReview",{"row":row,"scope":SCOPE})["ok"],bad
     assert api._session is None

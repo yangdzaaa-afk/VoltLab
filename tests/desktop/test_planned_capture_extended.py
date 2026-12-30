@@ -277,8 +277,8 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
         ("ipad", {"peak": "0.011"}),
         ("ssf", {"sequence": "-0.01:0.009:20:0.005:0.15"}),
         ("ftacv", {"total": "16384"}),
-        ("cpcr", {"final": "0.02"}),
-        ("istep", {"cycles": "2"}),
+        ("cpcr", {"final": "0.06"}),
+        ("istep", {"cycles": "200"}),
         ("hmv", {"rpm": "100"}),
     ],
 )

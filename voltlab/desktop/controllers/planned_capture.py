@@ -12,12 +12,11 @@ from uuid import uuid4
 from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
-from voltlab.experiments import remaining_capture
+from voltlab.experiments import remaining_capture, we1_plan
 from voltlab.experiments.bench_impedance import fixed_common, impedance, integer, number, symmetric
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import (
-    resolve_drive,
     resolve_modulation,
     resolve_phases,
     validate,
@@ -278,42 +277,11 @@ def we1_extra(method, row, raw, summary):
             raise ValueError("HMV 方案与已有零转速程序不一致")
         config = we1_check.selection("HMV", reverse=reverse, rde_disconnected=True)
         return dict(we1=config, interval=native.interval, points=native.count)
-    if (
-        number(raw["el"]) != Decimal("-0.05")
-        or number(raw["eh"]) != Decimal("0.05")
-        or number(raw["dt"]) != Decimal("0.02")
-    ):
-        raise ValueError("WE1 恒流检查只支持 ±50 mV 限位、20 ms 采样")
-    if method == "cpcr":
-        end = number(raw["final"])
-        if (
-            number(raw["current"]) != 0
-            or abs(end) != Decimal("0.01")
-            or number(raw["rate"]) != Decimal("0.005")
-        ):
-            raise ValueError("CPCR 只支持 0 至 ±10 µA、5 µA/s 的已有 WE1 固定程序")
-        reverse = end < 0
-    else:
-        text = str(raw["currents"]).strip().replace("，", ",").replace("：", ":").replace("\n", ",")
-        rows = [tuple(number(v) for v in part.split(":")) for part in text.split(",")]
-        first = rows[0][0]
-        if (
-            abs(first) != Decimal("0.01")
-            or rows != [(first, Decimal("0.5")), (-first, Decimal("0.5")), (Decimal(0), Decimal("0.5"))]
-            or number(raw["cycles"]) != 1
-            or raw["controlRange"] != "shared"
-        ):
-            raise ValueError("ISTEP 只支持 ±10µA、反向、零，各0.5s、共用量程的一轮 WE1 固定序列")
-        reverse = first < 0
-    native = we1_check.program(method.upper(), reverse=reverse)
-    ideal = resolve_drive(row)
-    # In CPCR the existing WE1 device boundary deliberately translates the
-    # signed planner current with anodic=False; compare count and semantic
-    # values rather than incorrectly equating the opposite polarity packets.
-    if native.count != ideal.count or native.count != summary["samples"]:
-        raise ValueError("恒流计划时序与已核对 WE1 固定程序不一致")
-    config = we1_check.selection(method.upper(), reverse=reverse)
-    return dict(we1=config, interval=0.02, points=native.count)
+    actual = compile_operating_plan(row)["operationalPlan"]
+    config, offer = we1_plan.resolve(actual)
+    if offer["samples"] != summary["samples"]:
+        raise ValueError("恒流计划时序与原始方案不一致")
+    return dict(we1=config, interval=offer["intervalS"], points=offer["samples"])
 
 
 def resolve(row):
@@ -589,6 +557,11 @@ def _start(api, p):
         return targets.start(api, row, backend_token, p["port"], p["paper"], plan_context=context)
     if expected == "we1-dummy-only":
         cfg = checked["we1"]
+        if cfg["method"] in ("ISTEP", "CPCR") and "profile" in cfg:
+            return capture._start_we1(
+                api, dict(target="local", port=p["port"], we1Connected=True, options={"paper": p["paper"]}),
+                cfg, design=context["coordinateAudit"]["operationalPlan"], plan_context=context,
+            )
         return capture.we1(
             api,
             "instrumentWe1Start",

@@ -22,7 +22,8 @@ api = fixture_api
 
 @pytest.mark.parametrize("case", we1_editor.CASES)
 def test_checked_design(api, case):
-    assert we1_editor.review(api, case)["scope"] == we1_editor.SCOPE
+    scope = "we1-dummy-only" if case in ("ramp", "steps") else we1_editor.SCOPE
+    assert we1_editor.review(api, case)["scope"] == scope
 
 
 @pytest.mark.parametrize("stop", [True, False])
@@ -521,9 +522,9 @@ def test_operator_stop_after_first_transition(api, monkeypatch, tmp_path, case):
     monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
     monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
     plan = compile_operating_plan(we1_editor.design(case))["operationalPlan"]
-    wire, _, _ = test_we1_plan.substitute(monkeypatch, plan)
+    wire, _, checked = test_we1_plan.substitute(monkeypatch, plan)
     n = we1_editor.STOP_AT[case]
-    size = 5 if case == "timed-cp" else 4
+    size = checked.channel(dict(test_we1_plan.COEFF, span=getattr(checked, "span", 10))).size
     idx = next(i for i, (pkt, _) in enumerate(wire.steps) if pkt[2:] == wire.launch)
     packet, data = wire.steps[idx]
     wire.steps[idx] = packet, data[: size * n]

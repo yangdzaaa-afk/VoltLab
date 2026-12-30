@@ -7,7 +7,16 @@ from math import isfinite
 
 from . import dummy, ocpt_run, trailer, we1_check
 from .calibration import checked_record
-from .checks import be_endpoint, current_ramp, dac, hmv_resistor, it_endpoint, stripping, we1_range
+from .checks import (
+    be_endpoint,
+    current_ramp,
+    dac,
+    hmv_resistor,
+    it_endpoint,
+    stripping,
+    we1_current,
+    we1_range,
+)
 from .decoders.adc import single
 
 
@@ -97,7 +106,7 @@ def _sample(spec, row, index, prior, plan):
     raw = bytes.fromhex(data)
     _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
     latest = 9 if spec.method == "HMV" else 5
-    if spec.method == "i-t" or we1_range.active(plan):
+    if spec.method in ("i-t", *we1_current.METHODS) or we1_range.active(plan):
         latest = it_endpoint.receive_budget(spec.interval, spec.length) + 1
     _require(
         _number(arrival) and 0 <= arrival < latest and arrival > prior,
@@ -244,7 +253,7 @@ def _undelivered_cp(series, plan, spec, received, extra):
     _require(type(prefix) is str and re.fullmatch("[0-9a-f]*", prefix), "CP 片段编码不符")
     raw = bytes.fromhex(tag + prefix) + extra
     _require(extra and len(raw) == spec.size, "CP 停止片段与尾部无法对应一个完整读数")
-    we1_check._guard(spec, raw, received + 1)
+    we1_check._guard(spec, raw, received + 1, plan=plan)
 
 
 def _verify(trace, *, stopped):
@@ -271,7 +280,7 @@ def _verify(trace, *, stopped):
     _require(_same(series["load"], we1_check.LOAD), "WE1 网络参数不符")
     if stopped:
         _require(
-            (method in (*we1_check.ADC_METHODS, "CP") or be_planned)
+            (method in (*we1_check.ADC_METHODS, "CP") or planned and method in we1_current.METHODS or be_planned)
             and "schema" in trace
             and trace.get("operator_stop") is True
             and series.get("state") == "interrupted"
@@ -351,7 +360,7 @@ def _verify(trace, *, stopped):
         _require(_same(series.get("load_limits"), we1_range.limits(plan)), "WE1 负载保护与量程不符")
     else:
         _require("load_limits" not in series, "旧量程记录带有额外保护参数")
-    row_limit = spec.length if it_extended or we1_range.active(plan) else we1_check.MAX_STRIP
+    row_limit = spec.length if it_extended or we1_range.active(plan) or method in we1_current.METHODS else we1_check.MAX_STRIP
     _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" or be_planned or it_variable else spec.length

@@ -7,11 +7,12 @@ from decimal import Decimal, InvalidOperation
 from voltlab.acquisition import we1_check
 from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_cp, we1_range, we1_scan
 
+from . import we1_current
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
 from .station import resolve_trial, validate
 
-TECH = {"cv": "CV", "lsv": "LSV", "it": "i-t", "cp": "CP", "be": "BE"}
+TECH = {"cv": "CV", "lsv": "LSV", "it": "i-t", "cp": "CP", "be": "BE", "cpcr": "CPCR", "istep": "ISTEP"}
 KEYS = {"version", "name", "tech", "ref", "area", "fields", "basis", "currentBasis"}
 
 
@@ -29,7 +30,7 @@ def _exact(fields, key, value):
 def resolve(row):
     """Freeze explicit raw inputs. Never infer a passive load from the potential."""
     if type(row) is not dict or type(row.get("tech")) is not str or row["tech"] not in TECH:
-        raise ValueError("WE1 参数采集支持 CV、LSV、i-t、定时 CP 与限定 BE 截止")
+        raise ValueError("WE1 参数采集支持 CV、LSV、i-t、定时 CP、CPCR、ISTEP 与限定 BE 截止")
     if row.keys() - KEYS or row.get("version", 2) != 2:
         raise ValueError("WE1 只接收单条当前方案，不接收宏、等待、旧版或附加操作")
     if (
@@ -67,30 +68,10 @@ def resolve(row):
         be_endpoint.thresholds(profile)
         config = we1_check.selection("BE", reverse=f["ei"] < 0, profile=profile)
         count = be_endpoint.MAX_POINTS
-    elif tech == "cp":
-        validate([row])
-        f, count = resolve_trial(row, TECH)
-        def scaled_cp(key, factor):
-            value = Decimal(str(fields[key])) * factor
-            if not value.is_finite() or value != value.to_integral_value():
-                raise ValueError("WE1 CP 电流与时间须为整数微安和整数毫秒")
-            return int(value)
-        segments = int(f["segments"])
-        if (
-            not all(_exact(fields, k, v) for k, v in dict(el=-.05, eh=.05, lowT=0, highT=0).items())
-            or not _exact(fields, "segments", segments)
-            or f["switch"] != "time" or f["aux"] != "off" or f["controlRange"] != "shared"
-        ):
-            raise ValueError("WE1 CP 要求定时 1–4 段、±50 mV 限位、共用量程、无保持和辅助输入")
-        profile = dict(cath_ua=-scaled_cp("current", 1000), an_ua=scaled_cp("anodic", 1000),
-                       cath_ms=scaled_cp("cathTime", 1000), an_ms=scaled_cp("anTime", 1000),
-                       sample_ms=scaled_cp("dt", 1000))
-        reverse = f["initial"] == "a"
-        we1_cp.build(profile, reverse=reverse, segments=segments)
-        # Historical fixed CP VLT identities remain unchanged.
-        if profile == dict(cath_ua=10, an_ua=10, cath_ms=500, an_ms=500, sample_ms=20):
-            profile = None
-        config = we1_check.selection("CP", reverse=reverse, cp_segments=segments, profile=profile)
+    elif tech in ("cp", "cpcr", "istep"):
+        count = validate([row])[0]["samples"]
+        config = we1_current.resolve(tech, fields)
+        f = resolve_trial(row, TECH)[0] if tech == "cp" else fields.copy()
     else:
         audit = compile_sample_plan(row)
         f = audit["rawFields"]

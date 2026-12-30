@@ -156,11 +156,11 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         name.source.update(drive.columns(len(p)))
         info["电位下限 / V vs. Ref."] = drive.low
         info["电位上限 / V vs. Ref."] = drive.high
-        info["电流列说明"] = "按固定程序计算的设定值，氧化为正，未独立测量输出电流。"
+        info["电流列说明"] = "按采集方案计算的设定值，氧化为正，未独立测量输出电流。"
         if record.plan.method == "CPCR":
             if record.trace.get("driver_revision", 1) == 1:
                 name.source["设定电流 / mA"] *= -1
-            info["斜坡起点 / mA"] = 0
+            info["斜坡起点 / mA"] = record.plan.start_ma
             info["原厂电流方向映射"] = "CPCR 驱动字段转换为氧化正约定，与 ISTEP 保持一致。"
     k = "t" if method in ("i-t", "BE") else "E" if method in ("HMV", *SCANS) else "V"
     if method in SCANS or (method == "i-t" and trace.get("driver_revision") == we1_check.PLAN_REVISION):
