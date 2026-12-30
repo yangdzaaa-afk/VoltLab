@@ -77,7 +77,7 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             it_endpoint.bounds(profile)
             if reverse is not (profile["mv"] < 0):
                 raise ValueError("i-t 原始电位方向与方案不一致")
-            return dummy.amperometry(profile["mv"], profile["ms"] / 1000, profile["count"])
+            return it_endpoint.program(profile)
         if method == "i-t" and profile.keys() == {"ms", "count"}:
             if (profile["ms"], profile["count"]) in IT_CLOCKS:
                 return dummy.amperometry(sign * 5, profile["ms"] / 1000, profile["count"])
@@ -355,10 +355,9 @@ def execute(
         launched = True
         link.port.timeout = 0.05
         started = perf_counter()
-        long_pilot = it_endpoint.mode5_pilot(it_profile)
-        # Only the fixed mode-5 pilot gets a longer total deadline. Still
-        # abort a stalled individual word promptly rather than wait 12 s.
-        deadline = started + (spec.length * spec.interval + 2 if long_pilot else 8 if method == "HMV" else 4)
+        deadline = started + (8 if method == "HMV" else 4)
+        if it_stop is not None:
+            deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
         tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
@@ -377,8 +376,10 @@ def execute(
                 raw = first + _read(link.port, spec.size - 1, deadline, report, cancel)
                 report["pending_tag_hex"] = ""
             else:
-                word_deadline = min(deadline, perf_counter() + 2 * spec.interval + 0.55) if long_pilot else deadline
-                raw = _read(link.port, spec.size, word_deadline, report, cancel)
+                until = deadline
+                if it_stop is not None:
+                    until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
+                raw = _read(link.port, spec.size, until, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
             if tagged:
                 row["tag"] = raw[0]

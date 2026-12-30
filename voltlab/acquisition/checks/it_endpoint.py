@@ -4,15 +4,21 @@ Original 21.02 ADC integrates I*dt, not |I|*dt. Its macro abortq compares
 the absolute accumulated charge with a non-negative limit, inclusive.
 """
 
-from ..decoders.adc import single
+from dataclasses import replace
 
-INTERVALS_MS = (20, 50, 100, 125, 200, 250, 500)
-LEVELS_MV = (-5, 0, 5)
+from .. import ocpt_run
+from ..decoders.adc import single
+from .common import RANGE, Internal, _finish, _setup
+
+INTERVALS_MS = (20, 50, 100, 125, 200, 250, 500, 1000, 2000)
+LEVELS_MV = (-10, -5, 0, 5, 10)
 PROFILE_KEYS = {"ms", "count", "mv", "charge_pc"}
 CHARGE_SCALE = 10**12
-MAX_DURATION_MS = 2000
-MAX_COUNT = 100
-LIMIT_CHARGE_PC = 200_000_000  # 100 µA * 2 s, fixture protection envelope
+# Full 21.02 external transcript and ADC replay at every clock, through 3000 points.
+# The internal-resistor and open-circuit limits are independent.
+MAX_COUNT = 3000
+MAX_DURATION_MS = MAX_COUNT * max(INTERVALS_MS)
+LIMIT_CHARGE_PC = 200_000_000  # Original optional charge trip, not an output control.
 
 
 def extended(profile):
@@ -23,18 +29,6 @@ def has_charge(profile):
     return extended(profile) and bool(profile["charge_pc"])
 
 
-def mode5_pilot(profile):
-    """One bounded passive-load qualification, not unrestricted electrolysis.
-
-    The original host's +5 mV / 500 ms mode-5 request and raw receive
-    were independently replayed. A 10 s run changes only the point count;
-    keep a mandatory charge limit within the previous 0.0002 C budget.
-    """
-    return (extended(profile) and all(type(v) is int for v in profile.values())
-            and profile["ms"] == 500 and profile["count"] == 20
-            and profile["mv"] == 5 and 0 < profile["charge_pc"] <= LIMIT_CHARGE_PC)
-
-
 def bounds(profile):
     if (
         not extended(profile)
@@ -42,10 +36,47 @@ def bounds(profile):
         or profile["mv"] not in LEVELS_MV
         or profile["ms"] not in INTERVALS_MS
         or not 2 <= profile["count"] <= MAX_COUNT
-        or (profile["count"] * profile["ms"] > MAX_DURATION_MS and not mode5_pilot(profile))
+        or profile["count"] * profile["ms"] > MAX_DURATION_MS
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
-        raise ValueError("i-t WE1 限原始 −5/0/+5 mV、已核对间隔、2–100 点、不超过 2 s 与 0.0002 C；另允许 +5 mV、500 ms、10 s 且必须设电量截止的无源台架待验方案")
+        raise ValueError(
+            "i-t WE1 支持 0、±5、±10 mV，20/50/100/125/200/250/500/1000/2000 ms，2–3000 点，选填电量截止至 0.0002 C"
+        )
+
+
+def program(profile):
+    """The timer word depends on interval alone for this fixed integration path."""
+    bounds(profile)
+    mv, count = profile["mv"], profile["count"]
+    interval = profile["ms"] / 1000
+    # OCPT's public check is duration limited. Use the same validated timer
+    # fields without broadening its dispatch domain. Slot 26 has a separate count.
+    timer = replace(ocpt_run.plan(interval, 2), count=count)
+    dac = 32768 + 10 * mv
+    return Internal(
+        "i-t",
+        mv,
+        interval,
+        count,
+        timer,
+        _setup(ocpt_run.FILTER[interval], dac, 5 if interval == 0.02 else 6),
+        ocpt_run._series(timer, dac=dac, range_code=RANGE, direction=int(mv < 0)),
+        _finish(),
+    )
+
+
+def receive_budget(interval, count):
+    # Keep the existing 4 s timeout for short runs. Never use a long
+    # plan's overall deadline as the timeout for a missing next sample.
+    dt = round(interval, 6)
+    duration = dt * count
+    return (duration + dt) * 1.01 + 2.0 if duration > 2 else 4.0
+
+
+def word_budget(interval, index):
+    # Firmware 22.02 delivered the first 2 s sample at 3.988 s. The initial
+    # integration adds one interval, but later words use the normal period.
+    return max(4.0, (2 if index == 0 else 1) * interval + 2.0)
 
 
 class Endpoint:

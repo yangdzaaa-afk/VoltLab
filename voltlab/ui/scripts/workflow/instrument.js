@@ -951,8 +951,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const imptEndpoint = label === 'IMPT' && reviewed.ending === 'native-timed-window'
   const itEndpoint = label === 'i-t' && reviewed.ending === 'host-it-charge-or-time'
   const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint
+  if (we1 && label === 'i-t' && Number(reviewed.raw.duration) > 180) box.append(el('p', instrumentLabel('3 分钟模拟池连续采集已完成；更长计划只有启动和提前停止证据，还没有完整长测实证。仅限已确认的无源模拟池。', 'A 3 minute dummy-cell run completed. Longer runs have start and early-stop evidence only, not full-duration hardware qualification. Use only the confirmed passive dummy cell.')))
+  if (we1 && label === 'i-t' && Number(reviewed.raw.dt) >= 1) {
+    box.append(el('p', instrumentLabel('首点可能需要约两个采样间隔。曲线使用仪器采样时间，记录另存实际接收时间。', 'Allow about two intervals for the first reading. The curve uses instrument time. Arrival times are stored separately.')))
+  }
   if (itEndpoint) {
-    if (reviewed.maximumDurationS > 2) box.append(el('p', instrumentLabel('10 秒模式 5 无源模拟池资格检查：原厂离线报文与合成收数通过，真实设备待验。不得用于实际样品。', '10 s mode-5 dummy-cell qualification: offline native packet and synthetic receive checked; hardware validation pending. Not for actual samples.')))
     box.append(el('p', reviewed.row.name + ' · i-t · ' + instrumentLabel('累计电量截止 |Q| ≥ ', 'Accumulated charge cutoff |Q| ≥ ') + reviewed.chargeLimitC + ' C · ' + instrumentLabel('最长时长 ', 'Maximum duration ') + reviewed.maximumDurationS + ' s'))
     box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。记录中保留实际截止原因。', ' readings. The record retains the observed stop reason.')))
   } else if (imptEndpoint) {

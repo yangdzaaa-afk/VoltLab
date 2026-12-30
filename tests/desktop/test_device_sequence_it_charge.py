@@ -121,7 +121,7 @@ def test_two_variable_endpoint_approvals_are_independent(api, monkeypatch, tmp_p
     p=ok(api,"deviceQueueConfirm",dict(args,acceptChargeEndpoint=True,acceptTimedEndpoint=True))
     out=ok(api,"deviceQueueStop",dict(p,record=None))
     assert out["state"] == "stopped" and not list(tmp_path.glob("*.vlt"))
-    for scope,d in [(I,row),(E,design(charge=".001")),(E,design(duration="2.1",charge=".00001"))]:
+    for scope,d in [(I,row),(E,design(charge=".001")),(E,design(duration="300.1",charge=".00001"))]:
         assert not api.call("deviceQueueReview",dict(port="COM3",title="bad",steps=[dict(row=d,scope=scope)]))["ok"]
 
 
