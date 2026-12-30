@@ -51,6 +51,21 @@ function liveMeasurementText(readout) {
   return { text: values.join(' · '), detail: details.join('；') }
 }
 
+// The terminal status uses the same persisted evidence as history, not just
+// the session lifecycle or the currently selected analysis channel.
+function terminalMeasurementText(info) {
+  if (!info?.recordSummary)
+    return {
+      text: info?.state === 'complete' ? '流程已结束 · 完整性待核对' : '保留片段 · 完整性待核对',
+      detail: info?.recordSummaryIssue || '暂无记录完整性证据',
+      review: info?.state === 'complete',
+    }
+  const row = info.recordSummary
+  const text = [recordBrowser.badgeText(row), recordBrowser.pointCount(row), recordBrowser.warning(row)]
+    .filter(Boolean).join(' · ')
+  return { text, detail: recordBrowser.deviceQuality(row), review: recordBrowser.statusOf(row) === '待核对' }
+}
+
 // Channel previews exist only while reading. Python publishes the complete library
 // once the last transaction finishes, including any unselected channels.
 const signalInput = (() => {
@@ -490,11 +505,9 @@ const signalInput = (() => {
     const count = info?.points?.toLocaleString() || '0'
     const single = device && !data && info?.points === 1 && !info?.error
     const we1Saved = we1 && info?.savedFile
+    const terminal = terminalMeasurementText(info)
     const summary = data
-      ? (info.state === 'complete' ? '已收齐' : '保留片段') +
-        ' · ' +
-        count +
-        (info.capture.phased || info.capture.independent ? ' 点 · ' + phaseSummary(info.capture) : ' 点 × ' + info.capture.channels + ' 路')
+      ? terminal.text
       : single ? '已保存单个读数' : we1Saved ? '已保存检查记录' : '未生成记录'
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
@@ -506,14 +519,14 @@ const signalInput = (() => {
     text('live', info?.error ? (we1Saved ? '采集需核对 · 已保留检查记录' : '记录异常 · 请核对状态') : summary + warning)
     if (we1Saved || (data || single) && !info.error) appendRecordCopy(info.record)
     const label = we1 ? 'WE1 台架检查' : internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
-    $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
+    $('live').title = [problem, data ? terminal.text : '', terminal.detail, device ? label + '已写入历史记录' : '离线接收记录已保存到历史'].filter(Boolean).join('；')
     const saved = info?.draft
       ? '原始数据已保存 · 当前分析为未归档草稿，可手动保存分析'
       : device
         ? label + '已结束 · 可在历史记录中查看原码和到达时间'
         : '各通道已保存，可在历史记录中查看显式保存的标记'
     const empty = single ? '单点读数已保存到历史，未形成曲线' : we1Saved ? '检查记录已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
-    status(problem || detail || (data ? saved : empty), !!problem)
+    status(problem || detail || (data && terminal.review ? terminal.text : data ? saved : empty), !!problem || (data && terminal.review))
     if (device && problem && !info?.points && info?.capture?.diagnostic) {
       const d = info.capture.diagnostic
       const headline = el('p', problem)
