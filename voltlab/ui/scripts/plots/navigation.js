@@ -236,8 +236,25 @@ const plotNav = (() => {
     canvas.addEventListener('pointerup', up, true)
     for (const name of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(name, cancel)
     canvas.addEventListener('wheel', scroll, { passive: false })
+    $('fullRange').title = '恢复全图 · 双击绘图区（图例除外）'
     canvas.addEventListener('dblclick', (e) => {
-      if (action !== 'annotate' && e.button === 0 && frame(e)?.inside) {
+      if (action === 'annotate' || e.button !== 0) return
+      const r = frame(e)
+      if (!r) return
+      const legend = axes.legendBox
+      if (legend &&
+          r.x >= legend[0] && r.x <= legend[0] + legend[2] &&
+          r.y >= legend[1] && r.y <= legend[1] + legend[3]) {
+        // Legend is inside the axes on ordinary research plots. Its own
+        // editing gesture must not clear either axis's manual view.
+        if (!axes.managed && !$('plot').classList.contains('pending') && !$('curveAppearance').disabled &&
+            !hand.busy() && $('selection').hidden) {
+          tool('')
+          $('curveAppearance').click()
+        }
+        return
+      }
+      if (r.inside) {
         tool('')
         $('fullRange').click()
       }
