@@ -50,6 +50,8 @@ def window(api, cmd, p):
         return host.open_selected(path)._name
     if cmd == "projectNew":
         return host.create()._name
+    if cmd == "projectHistory":
+        return host.open_history(api)
     if cmd == "projectWindows":
         return host.listing(api)
     if cmd == "projectCycle":
@@ -69,6 +71,7 @@ COMMANDS = {
     "projectChanged": report,
     "projectSave": save,
     "projectNew": window,
+    "projectHistory": window,
     "projectOpen": window,
     "projectWindows": window,
     "projectSwitch": window,

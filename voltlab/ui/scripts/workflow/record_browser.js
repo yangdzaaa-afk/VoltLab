@@ -295,6 +295,15 @@ const recordBrowser = (() => {
   return { open, warning, stamp }
 })()
 
-function historyList() {
-  return recordBrowser.open()
+let openingHistory = false
+async function historyList() {
+  if (!playing) return recordBrowser.open()
+  if (openingHistory) return
+  openingHistory = true
+  try {
+    await api('projectHistory')
+    status('已打开独立历史分析窗口，当前记录保持原状态')
+  } finally {
+    openingHistory = false
+  }
 }

@@ -119,3 +119,9 @@ header #project {
     padding-inline: 8px;
   }
 }
+
+/* The device commands are also refused by the history window's Python API. */
+body.historyAnalysis #ports,
+body.historyAnalysis #benchStart {
+  display: none !important;
+}

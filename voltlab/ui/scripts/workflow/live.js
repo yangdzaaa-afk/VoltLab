@@ -16,7 +16,6 @@ function freeze(on) {
     'watch',
     'load',
     'save',
-    'archive',
     'more',
     'quant',
     'circuits',
@@ -26,6 +25,9 @@ function freeze(on) {
     'demo',
   ])
     $(id).inert = on
+  $('archive').title = on
+    ? '在独立窗口浏览历史记录，当前记录保持原状态'
+    : '浏览已保存的实验与分析记录'
   for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt']) $(id).disabled = on
   $('snapshot').disabled = false
   text('snapshot', on ? '标记当前时刻' : '保存分析到历史记录')
@@ -356,7 +358,7 @@ function presentRecord(all, ids, o) {
   reflayout()
   mode(o.mode || 'raw')
   chartNotes.restore(o.paper?.annotations)
-  drawFiles(all, ids, [], true)
+  drawFiles(all, ids, [], true, o)
   panel(false)
 }
 function historyRef(item) {
