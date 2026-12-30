@@ -221,6 +221,10 @@ def read_channels(
                 and meta.get("保护点数") == n
                 and meta.get("计划点数") is None
             ) or (
+                name.technique == "i-t" and separate
+                and meta.get("结束方式") == "累计电量或最长时长截止"
+                and meta.get("最长采样点数") == n and meta.get("计划点数") is None
+            ) or (
                 name.technique == "IMPT" and meta.get("外接阻抗") is True
                 and meta.get("定时策略") == "native-timed-window"
                 and meta.get("保护窗数") == n and meta.get("计划点数") is None

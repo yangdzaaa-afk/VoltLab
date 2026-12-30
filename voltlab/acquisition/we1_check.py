@@ -10,7 +10,7 @@ from datetime import datetime
 from time import perf_counter, sleep
 
 from . import dummy, ocpt_run
-from .checks import be_endpoint, dac, electrolysis, galvanostatic, hmv_resistor, stripping
+from .checks import be_endpoint, dac, electrolysis, galvanostatic, hmv_resistor, it_endpoint, stripping
 from .checks import chronopotentiometry as cp
 from .checks import current_ramp as cr
 from .checks.common import CHECK
@@ -59,6 +59,11 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
         if method == "BE":
             be_endpoint.thresholds(profile)
             return electrolysis.build(sign * 5, be_endpoint.INTERVAL, be_endpoint.MAX_POINTS, ratio=ratio)
+        if method == "i-t" and it_endpoint.extended(profile):
+            it_endpoint.bounds(profile)
+            if reverse is not (profile["mv"] < 0):
+                raise ValueError("i-t 原始电位方向与方案不一致")
+            return dummy.amperometry(profile["mv"], profile["ms"] / 1000, profile["count"])
         if method == "i-t" and profile.keys() == {"ms", "count"}:
             if (profile["ms"], profile["count"]) in IT_CLOCKS:
                 return dummy.amperometry(sign * 5, profile["ms"] / 1000, profile["count"])
@@ -198,6 +203,16 @@ def execute(
         ):
             raise ValueError("BE 截止方案与已核对程序不一致")
         report.update(expected_points=None, endpoint_limit=spec.length)
+    it_profile = link.trace.get("configuration", {}).get("profile") if method == "i-t" else None
+    it_stop = it_endpoint.Endpoint(it_profile) if it_endpoint.extended(it_profile) else None
+    if it_stop is not None:
+        if (
+            link.trace.get("driver_revision") != PLAN_REVISION
+            or link.trace["configuration"] != configuration(selection(method, reverse=plan.mv < 0, profile=it_profile))
+            or plan != program(method, reverse=plan.mv < 0, profile=it_profile)
+        ):
+            raise ValueError("i-t 电量/时长截止方案与实际采集程序不符")
+        report.update(expected_points=None if it_stop.limit else spec.length, endpoint_limit=spec.length)
     setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
     if method == "HMV":
@@ -325,6 +340,7 @@ def execute(
         deadline = started + (8 if method == "HMV" else 4)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
+        prior_charge = 0.0
         for i in range(count):
             if cancel():
                 raise InterruptedError("外接检查已停止")
@@ -348,14 +364,25 @@ def execute(
             row["value"] = _guard(spec, raw, i + 1)
             if endpoint is not None:
                 endpoint.feed(row["value"])
+            if it_stop is not None:
+                charge = it_stop.feed(row["value"])
+                # Compare the independently decoded native charge from the same
+                # raw word and previous accumulator, never processed data.
+                if charge != spec.sample(raw, i, prior_charge).charge:
+                    raise IOError("i-t 累计原始电量复算不符")
+                prior_charge = charge
             if on_point is not None:
                 on_point(row.copy())
             if endpoint is not None and endpoint.result is not None:
                 report["endpoint"] = endpoint.result
                 complete = True
                 break
+            if it_stop is not None and it_stop.result is not None:
+                report["endpoint"] = it_stop.result
+                complete = True
+                break
         else:
-            complete = not tagged and endpoint is None
+            complete = not tagged and endpoint is None and it_stop is None
         if endpoint is not None and not complete:
             raise IOError("BE 台架达到 20 点保护上限但截止条件未满足；保留不完整记录")
         if not complete:
@@ -373,14 +400,14 @@ def execute(
     if link.trace.get("stop", {}).get("excess_bytes"):
         report["state"] = "review"
         raise IOError("WE1 结束后有额外字节，需复核")
-    if endpoint is not None:
+    if endpoint is not None or it_stop is not None:
         stop = link.trace.get("stop", {})
         if stop.get("marker_bytes") != len(ocpt_run.MARKER) or stop.get("format") != 1:
             report["state"] = "review"
-            raise IOError("BE 截止后未确认完整停止标记；保留不完整记录")
+            raise IOError(f"{method} 截止后未确认完整停止标记；保留不完整记录")
         if report["received"] < 2:
             report["state"] = "review"
-            raise IOError("BE 首点已经达到截止，保留单点记录但不能作为完整曲线")
+            raise IOError(f"{method} 首点已经达到截止，保留单点记录但不能作为完整曲线")
     if method == "CP" and report["received"] != spec.length:
         report["state"] = "review"
         raise IOError("CP 已结束，但实收点数与计划段数不一致，不能作为通过记录")

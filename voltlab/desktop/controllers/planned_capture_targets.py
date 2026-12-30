@@ -63,6 +63,20 @@ def review(api, row):
             raise ValueError("BE 截止审核响应不完整")
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
                        endpointGuardSeconds=response["endpointGuardSeconds"], points=None)
+    it_charge = row["tech"] == "it" and bool(str(raw_row["fields"].get("charge", "")).strip())
+    if it_charge != (response.get("ending") == "host-it-charge-or-time"):
+        raise ValueError("i-t 电量截止审核入口不匹配")
+    if it_charge:
+        if (
+            response.get("maximumSamples") != response["samples"]
+            or response.get("maximumDurationS") != response.get("durationS")
+            or type(response.get("chargeLimitC")) not in (int, float)
+            or response["chargeLimitC"] <= 0
+            or response["chargeLimitC"] != float(raw_row["fields"]["charge"])
+        ):
+            raise ValueError("i-t 库仑量截止审核响应不符")
+        checked.update(points=None, **{k: response[k] for k in
+                       ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC")})
     if row["tech"] in ("eis", "impe", "impt"):
         from voltlab.acquisition import external_impedance
 
@@ -98,7 +112,8 @@ def start(api, row, token, port, paper, *, plan_context=None):
             port=port,
             we1Connected=True,
             options={"paper": paper},
-            **({"acceptVariableEndpoint": True} if row["tech"] in ("be", "impt") else {}),
+            **({"acceptVariableEndpoint": True} if row["tech"] in ("be", "impt") or
+               plan_context is not None and plan_context.get("ending") == "host-it-charge-or-time" else {}),
             **({"acceptNativeFrequencyGrid": True} if row["tech"] == "eis" else {}),
         ),
         plan_context=plan_context,

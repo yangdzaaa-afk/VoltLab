@@ -925,8 +925,12 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
   const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
   const imptEndpoint = label === 'IMPT' && reviewed.ending === 'native-timed-window'
-  const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint
-  if (imptEndpoint) {
+  const itEndpoint = label === 'i-t' && reviewed.ending === 'host-it-charge-or-time'
+  const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint
+  if (itEndpoint) {
+    box.append(el('p', reviewed.row.name + ' · i-t · ' + instrumentLabel('累计电量截止 |Q| ≥ ', 'Accumulated charge cutoff |Q| ≥ ') + reviewed.chargeLimitC + ' C · ' + instrumentLabel('最长时长 ', 'Maximum duration ') + reviewed.maximumDurationS + ' s'))
+    box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。真实外接自动截止待实机复核。', ' readings. Hardware verification of the external automatic cutoff is pending.')))
+  } else if (imptEndpoint) {
     box.append(el('p', reviewed.row.name + ' · IMPT · ' + instrumentLabel('设定存点间隔 ', 'Requested storage interval ') + reviewed.spacingSeconds + ' s · ' + instrumentLabel('原厂逻辑时长 ', 'Native logical duration ') + reviewed.durationSeconds + ' s'))
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。20 窗/30 s 是保护，不是计划点数。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. 20 windows / 30 s are guards, not an expected count.')))
   } else if (beEndpoint) {
@@ -974,7 +978,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const endpoint = variableEndpoint ? el('input', '') : null
   if (endpoint) {
     endpoint.type = 'checkbox'
-    box.append(line(imptEndpoint ? instrumentLabel('接受按完整窗定时存点与保护界限；实际时长/点数可变。', 'Accept timed storage of complete windows and guard limits; actual duration/count may vary.') : beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
+    box.append(line(itEndpoint ? instrumentLabel('接受累计电量/最长时长先达截止，实收点数可变。', 'Accept the first charge/duration endpoint; actual sample count may vary.') : imptEndpoint ? instrumentLabel('接受按完整窗定时存点与保护界限；实际时长/点数可变。', 'Accept timed storage of complete windows and guard limits; actual duration/count may vary.') : beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
   }
   const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
     go.disabled = true

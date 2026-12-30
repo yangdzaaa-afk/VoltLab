@@ -5,7 +5,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import we1_check
-from voltlab.acquisition.checks import be_endpoint
+from voltlab.acquisition.checks import be_endpoint, it_endpoint
 
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
@@ -104,17 +104,24 @@ def resolve(row):
             raise ValueError("WE1 要求固定 100 µA/V、静置 0 s、关闭辅助输入")
         if tech == "it":
             ms = round(f["dt"] * 1000)
+            mv = round(f["ei"] * 1000)
+            charge = Decimal(str(fields["charge"])) if str(fields.get("charge", "")).strip() else Decimal(0)
+            charge_pc = charge * it_endpoint.CHARGE_SCALE
             if (
-                not _exact(fields, "ei", -0.005 if f["ei"] < 0 else 0.005)
-                or not _exact(fields, "duration", ms * count / 1000)
-                or not _exact(fields, "dt", ms / 1000)
-                or not audit["benchPrimaryAudit"]
-                or (ms, count) not in we1_check.IT_CLOCKS
+                not _exact(fields, "ei", Decimal(mv) / 1000)
+                or not _exact(fields, "duration", Decimal(ms * count) / 1000)
+                or not _exact(fields, "dt", Decimal(ms) / 1000)
+                or f["scales"] != "1"
+                or not charge_pc.is_finite() or charge_pc != charge_pc.to_integral_value()
             ):
-                raise ValueError(
-                    "WE1 i-t 要求 ±5 mV，单标度、无电量截止。间隔 ms × 点数为 20×100、50×35、100×10、200×10 或 500×3"
-                )
-            config = we1_check.selection("i-t", reverse=f["ei"] < 0, profile=dict(ms=ms, count=count))
+                raise ValueError("i-t WE1 要求原始低幅电位、完整整数采样周期、单标度与明确电量")
+            profile = dict(ms=ms, count=count, mv=mv, charge_pc=int(charge_pc))
+            it_endpoint.bounds(profile)
+            # Preserve the exact configuration identity of older VLTs.
+            # Only the new legal parameter/cutoff profiles use the new schema.
+            if mv in (-5, 5) and not charge_pc and (ms, count) in we1_check.IT_CLOCKS:
+                profile = dict(ms=ms, count=count)
+            config = we1_check.selection("i-t", reverse=mv < 0, profile=profile)
         else:
             cv = tech == "cv"
             up = f["pn"] == "p" if cv else f["ei"] < f["ef"]
@@ -138,6 +145,7 @@ def resolve(row):
     spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
     if count != spec.length:
         raise ValueError("方案点数与 WE1 驱动不符")
+    it_variable = tech == "it" and it_endpoint.has_charge(config.get("profile"))
     return config, dict(
         inputPlan=row,
         method=plan.method,
@@ -145,7 +153,10 @@ def resolve(row):
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,
-        **(dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold") if tech == "be" else {}),
+        **(dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold") if tech == "be" else
+           dict(ending="host-it-charge-or-time", maximumSamples=count,
+                maximumDurationS=round(spec.interval, 6) * count, chargeLimitC=config["profile"]["charge_pc"] / it_endpoint.CHARGE_SCALE)
+           if it_variable else {}),
         load="WE1",
         target="local",
         sampleAllowed=False,

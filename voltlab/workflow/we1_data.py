@@ -7,6 +7,7 @@ from itertools import islice
 import numpy as np
 
 from voltlab.acquisition import dummy, we1_check
+from voltlab.acquisition.checks import it_endpoint
 from voltlab.acquisition.current_stream import Drive, drive_axis
 from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
 from voltlab.acquisition.we1_record import verify, verify_stopped
@@ -24,6 +25,9 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     finished = status == "已完成"
     method = record.plan.method
     endpoint_profile = trace.get("configuration", {}).get("profile") if method == "BE" else None
+    it_profile = trace.get("configuration", {}).get("profile") if method == "i-t" else None
+    it_extended = it_endpoint.extended(it_profile)
+    it_variable = it_endpoint.has_charge(it_profile)
     info = {
         "格式": "VoltLab USB",
         "来源": "CHI660E · 外接 WE1 模拟电解池",
@@ -35,8 +39,8 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         "采样间隔 / s": spec.interval,
         "接收状态": status,
         "有效点数": len(record.samples),
-        "计划点数": len(record.samples) if finished else spec.length if method != "PSA" and endpoint_profile is None else None,
-        "结束方式": "实测电流比/累计电量截止" if endpoint_profile is not None else "包边界终止标记" if record.plan.method == "PSA" else "固定程序点数",
+        "计划点数": len(record.samples) if finished else spec.length if method != "PSA" and endpoint_profile is None and not it_variable else None,
+        "结束方式": "累计电量或最长时长截止" if it_variable else "最长时长截止" if it_extended else "实测电流比/累计电量截止" if endpoint_profile is not None else "包边界终止标记" if record.plan.method == "PSA" else "固定程序点数",
         "固件": trace.get("firmware", {}).get("version", "未读取"),
         "退出序列": "已发送" if trace.get("exit_sequence") == "sent" else "未确认",
         "端口关闭": trace.get("closed") is True,
@@ -54,6 +58,13 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     }
     if endpoint_profile is not None:
         info["保护点数"] = spec.length
+        if trace.get("series", {}).get("endpoint") is not None:
+            info["截止证据"] = trace["series"]["endpoint"]
+    if it_extended:
+        info["最长采样点数"] = spec.length
+        info["最长采集时长 / s"] = it_profile["ms"] * spec.length / 1000
+        info["累计电量截止 / C"] = it_profile["charge_pc"] / it_endpoint.CHARGE_SCALE if it_variable else None
+        info["电量说明"] = "有符号原始电流乘采样间隔逐点按 float32 累积；截止比较累计电量绝对值，含等于阈值。"
         if trace.get("series", {}).get("endpoint") is not None:
             info["截止证据"] = trace["series"]["endpoint"]
     if retain:
@@ -105,6 +116,13 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         # A zero baseline has no finite ratio. Store an explicit validity
         # mask and leave the ratio column absent rather than inventing zero.
         name.source["电流比有效"] = np.array([m.ratio is not None for m in metrics], dtype=float)
+    if it_extended:
+        charge = 0.0
+        history = []
+        for s in p:
+            charge = spec.sample(s.raw, s.index - 1, charge).charge
+            history.append(charge)
+        name.source["接收累积电量 / C"] = np.array(history, dtype=float)
     if record.plan.method == "HMV":
         packets = [spec.sample(s.raw, s.index, 0.0) for s in p]
         for j in (0, 1):

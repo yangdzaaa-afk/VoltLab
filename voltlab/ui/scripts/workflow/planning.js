@@ -494,7 +494,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   }
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
-    ? planLabel('时长和累计电量截止可同时设置。当前仅离线达限核对，硬件自动截止尚未验收。', 'Duration and accumulated charge cutoff can both be set. Only offline cutoff verification is supported; automatic hardware stopping has not been validated.')
+    ? planLabel('时长和累计电量截止可同时设置。受限 WE1 台架支持按原始实收电量自动请求截止；实际样品及外接自动截止仍待实机验收。', 'Duration and accumulated charge cutoff can both be set. The bounded WE1 fixture can request stop from measured raw charge; real samples and hardware cutoff are not yet validated.')
     : planLabel('累计电量截止选填；本地仅核对，与预电解及终止电流比独立。', 'Accumulated charge cutoff is optional, checked offline only, and independent of pre-electrolysis and current cutoff ratio.')
   const current = $('currentBasis')
   if (current) {

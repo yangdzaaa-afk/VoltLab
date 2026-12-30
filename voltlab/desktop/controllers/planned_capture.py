@@ -431,6 +431,8 @@ def details(row, checked):
     if row["tech"] == "be":
         return dict(ending=checked["ending"], endpointGuardPoints=checked["endpointGuardPoints"],
                     endpointGuardSeconds=checked["endpointGuardSeconds"])
+    if row["tech"] == "it" and checked.get("ending") == "host-it-charge-or-time":
+        return {k: checked[k] for k in ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC")}
     if row["tech"] == "impt":
         return {k: checked[k] for k in ("ending", "endpointGuardPoints", "endpointGuardSeconds",
                                       "durationSeconds", "spacingSeconds", "nominalPoints")}
@@ -567,9 +569,9 @@ def _start(api, p):
         p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
         or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
         or p.get("acceptRdeDisconnected", False) is not (row["tech"] == "hmv")
-        or p.get("acceptVariableEndpoint", False) is not (row["tech"] in ("psa", "be", "impt"))
+        or p.get("acceptVariableEndpoint", False) is not (row["tech"] in ("psa", "be", "impt") or checked.get("ending") == "host-it-charge-or-time")
     ):
-        raise ValueError("请核对本方法专属确认：频率格、开路限值提醒、RDE 空置或 PSA 设备可变终点")
+        raise ValueError("请核对本方法专属确认：频率格、开路限值提醒、RDE 空置或可变终点")
     context = dict(row=row, raw=raw, program=checked, scope=expected,
                    coordinateAudit=compile_operating_plan(row), **details(row, checked))
     if expected == targets.EXTERNAL:

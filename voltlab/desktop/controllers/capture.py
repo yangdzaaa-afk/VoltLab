@@ -573,7 +573,7 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     ):
         raise ValueError("请重新核对 WE1 方案、本机 USB 和无源模拟电解池接线")
     config, review = _resolve_we1_plan(p.get("row"))
-    if p.get("acceptVariableEndpoint", False) is not (review["method"] in ("BE", "IMPT")):
+    if p.get("acceptVariableEndpoint", False) is not (review["method"] in ("BE", "IMPT") or review.get("ending") == "host-it-charge-or-time"):
         raise ValueError("请明确核对可变截止与台架保护界限")
     if we1_plan.fingerprint(review) != saved[1]:
         raise ValueError("实验条件已更改，请重新核对 WE1 方案")
