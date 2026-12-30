@@ -7,7 +7,12 @@ import uuid
 from pathlib import Path
 from tempfile import mkdtemp
 
+from voltlab.data import phases
+from voltlab.workflow import record_quality, we1_data
+
 from . import archive_identity as archive
+from . import waveforms
+from .channels import read_channels
 from .publish import publish, staging
 from .recovery import record_reader
 
@@ -181,6 +186,183 @@ def _normal_metadata(source, state, rows):
     return True
 
 
+def _normal_integrity(db, source, state, rows, options):
+    """A normal workflow outcome is not proof of complete, recoverable data."""
+    if not isinstance(options, dict) or options.get("batch"):
+        return None
+    summary = record_quality.summarize(db, source, state, rows, options)
+    quality = summary["integrity"]
+    if quality["storage"] != "contiguous" or quality["metadata"] != "consistent":
+        return None
+    if source == "instrument" and quality["device"] != {"port": "closed", "exit": "sent"}:
+        return None
+    channels = quality["channels"]
+    if any(c["recorded"] is None or c["reported"] != c["recorded"] for c in channels):
+        # The integrity view deliberately calls missing metadata unknown, not
+        # corrupt. For destructive cleanup, absence of affirmation means keep.
+        return None
+    counts = [c["recorded"] for c in channels]
+    if not any(counts):
+        return None
+    context = options.get("capture")
+    context = context if isinstance(context, dict) else {}
+    psa = (
+        source == "instrument"
+        and context.get("origin") == we1_data.LIVE
+        and context.get("method") == "PSA"
+        and we1_data.independent(context, rows, source)
+        and all(row[6].get("结束方式") == record_quality.VARIABLE_END for row in rows)
+    )
+    phased = (
+        source == "capture"
+        and context.get("phased") is True
+        and context.get("method") in ("CP", "PSA", "BE")
+        and all(
+            row[5] == context["method"]
+            and row[6].get("格式") == phases.FORMAT
+            and row[6].get("来源") == "合成自检"
+            for row in rows
+        )
+    )
+    if quality["independent"]:
+        if not (psa or phased):
+            return None
+    elif summary["points"] is None:
+        # Synchronous channels should have received the same samples.
+        return None
+    plan = quality["plan"]
+    if plan == "variable":
+        # Known WE1 PSA boundary termination has no fixed planned point count.
+        # Other missing/variable targets are retained, not treated as normal.
+        if not psa:
+            return None
+    elif plan != "matched" and not (state == "stopped" and plan == "short"):
+        return None
+    # The caller has already verified explicit normal-stop metadata. A short
+    # manually ended prefix is therefore permissible, never a short complete.
+    return counts
+
+
+def _normal_wave_index(db, rows, counts):
+    # Raw frame tables are optional, but an undeclared/orphan frame is also
+    # acquisition data that a normal curve reopen would silently skip.
+    tables = {
+        row[0]
+        for row in db.execute(
+            "select name from sqlite_master where type='table' and name in ('wave_data','wave_index')"
+        )
+    }
+    expected = [
+        n if waveforms.width(row[6]) is not None else 0 for row, n in zip(rows, counts, strict=True)
+    ]
+    if not tables:
+        return not any(expected)
+    if tables != {"wave_data", "wave_index"}:
+        return False
+    seen = [0] * len(expected)
+    for series, pos, key in db.execute("select series,pos,hash from wave_index order by series,pos"):
+        if (
+            type(series) is not int
+            or not 0 <= series < len(expected)
+            or type(pos) is not int
+            or pos != seen[series]
+            or pos >= expected[series]
+            or type(key) is not bytes
+            or len(key) != 32
+        ):
+            return False
+        seen[series] += 1
+    if seen != expected:
+        return False
+    # Set differences avoid quadratic scans of repeated raw-frame hashes.
+    return (
+        db.execute("select hash from wave_data except select hash from wave_index limit 1").fetchone()
+        is None
+        and db.execute("select hash from wave_index except select hash from wave_data limit 1").fetchone()
+        is None
+    )
+
+
+def _normal_revisions(db, options, counts):
+    # All temporary-owned files are the current transactional record format.
+    # A corrupted/missing historical mark is another reason to keep recovery.
+    if db.execute("pragma user_version").fetchone()[0] < 2:
+        return False
+    previous, last, sequence = [0] * len(counts), None, -1
+    for seq, stamp, raw, note, settings in db.execute(
+        "select seq,stamp,counts,note,settings from revisions order by seq"
+    ):
+        points, last = json.loads(raw), json.loads(settings)
+        if (
+            type(seq) is not int
+            or seq <= sequence
+            or (sequence == -1 and seq != 0)
+            or not isinstance(stamp, str)
+            or not isinstance(note, str)
+            or not isinstance(points, list)
+            or len(points) != len(counts)
+            or any(
+                type(n) is not int or not low <= n <= high
+                for n, low, high in zip(points, previous, counts, strict=True)
+            )
+            or not isinstance(last, dict)
+        ):
+            return False
+        # Reject malformed non-finite JSON constants, even when SQLite can read them.
+        json.dumps(last, allow_nan=False)
+        previous, sequence = points, seq
+    return last is not None and last == options
+
+
+def _full_readback(path):
+    """Final lower-layer CRC, numeric and acquisition-specific verification.
+
+    The desktop preflight also performs sessions.load. This independent final
+    gate keeps the destructive service safe if a caller skips that preflight,
+    without a storage-to-sessions import cycle.
+    """
+    try:
+        with record_reader(path) as db:
+            source, state, settings, meta = db.execute(
+                "select source,state,settings,meta from run"
+            ).fetchone()
+            options, rows = json.loads(settings), json.loads(meta)
+            if not _normal_metadata(source, state, rows):
+                return False
+            counts = _normal_integrity(db, source, state, rows, options)
+            if (
+                counts is None
+                or not _normal_revisions(db, options, counts)
+                or not _normal_wave_index(db, rows, counts)
+            ):
+                return False
+            context = options.get("capture")
+            independent = we1_data.independent(context, rows, source)
+            split = source == "capture" and isinstance(context, dict) and context.get("phased") is True
+            result = read_channels(
+                db,
+                rows,
+                complete=state == "complete",
+                current=True,
+                recording=True,
+                single_input=source == "instrument",
+                split=split,
+                independent=independent,
+            )
+            if independent and state == "complete":
+                we1_data.check_complete(result)
+            if split:
+                from voltlab.workflow.phase_report import verify_background
+
+                phases.validate(result)
+                verify_background(result)
+                phases.available(result, options)
+        return True
+    except Exception:
+        # A failed validation (including resource limitations) always keeps data.
+        return False
+
+
 def candidate(path, root, key):
     """Return the exact file identity eligible for explicit discard, else None."""
     path, root = Path(path).absolute(), Path(root).absolute()
@@ -192,11 +374,30 @@ def candidate(path, root, key):
         with record_reader(path) as db:
             if _owned_marker(db, path, root) != (key, path.name):
                 return None
-            source, state, meta = db.execute("select source,state,meta from run").fetchone()
-            if not _normal_metadata(source, state, json.loads(meta)):
+            source, state, settings, meta = db.execute(
+                "select source,state,settings,meta from run"
+            ).fetchone()
+            options, rows = json.loads(settings), json.loads(meta)
+            if not _normal_metadata(source, state, rows):
+                return None
+            counts = _normal_integrity(db, source, state, rows, options)
+            if (
+                counts is None
+                or not _normal_revisions(db, options, counts)
+                or not _normal_wave_index(db, rows, counts)
+            ):
                 return None
         return stamp if archive._check_unchanged(path, stamp) else None
-    except (OSError, ValueError, TypeError, IndexError, sqlite3.DatabaseError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        IndexError,
+        KeyError,
+        OverflowError,
+        RecursionError,
+        sqlite3.DatabaseError,
+    ):
         return None
 
 
@@ -212,7 +413,11 @@ def discard_owned(path, root, key, expected):
     folder = quarantine = None
     try:
         digest = archive._digest(path)
-        if candidate(path, root, key) != expected:
+        if (
+            candidate(path, root, key) != expected
+            or not _full_readback(path)
+            or not archive._check_unchanged(path, expected)
+        ):
             return False
         folder = Path(mkdtemp(dir=root, prefix=".voltlab-discard-"))
         quarantine = folder / path.name
