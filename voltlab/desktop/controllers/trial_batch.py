@@ -5,9 +5,11 @@ plan, channel layout and selected analysis, never paths to executable inputs.
 """
 
 from copy import deepcopy
+from datetime import datetime
+from uuid import uuid4
 
 from voltlab.desktop.controllers import capture, trials
-from voltlab.experiments.station import validate
+from voltlab.experiments.station import validate, wait_before
 from voltlab.workflow import coulometry, fourier, pulse_review, worklist
 from voltlab.workflow.incoming import can_find_peaks
 from voltlab.workflow.streaming import Stream
@@ -156,13 +158,91 @@ def confirm(batch, p):
     batch.start(p)
 
 
+def _waiting_gate(group, step, position, ack):
+    """No trial is started until this exact pending row is explicitly confirmed.
+
+    The persisted gate contains a random token unique to this group and row.
+    A resume creates a new group, so even identical row text cannot reuse it.
+    """
+    note = wait_before(step["plan"])
+    gate = group.get("waitingGate")
+    if ack is not None:
+        if (
+            not note
+            or gate is None
+            or not isinstance(ack, dict)
+            or set(ack) != {"index", "token"}
+            or type(ack["index"]) is not int
+            or ack["index"] != position
+            or gate["key"] != group["key"]
+            or gate["index"] != position
+            or gate["instruction"] != note
+            or gate["sample"] != step["sample"]
+            or ack["token"] != gate["token"]
+        ):
+            raise ValueError("人工等待确认已过期或不属于当前步骤，请重新核对")
+        # Persist consumption before allocating a new source, so this token
+        # can't be replayed even if subsequent source preparation fails.
+        previous = step.get("waitConfirmed")
+        step["waitConfirmed"] = dict(
+            key=group["key"],
+            index=position,
+            instruction=note,
+            time=datetime.now().isoformat(timespec="seconds"),
+        )
+        del group["waitingGate"]
+        try:
+            worklist.save(group)
+        except Exception:
+            group["waitingGate"] = gate
+            if previous is None:
+                step.pop("waitConfirmed", None)
+            else:
+                step["waitConfirmed"] = previous
+            raise
+        return None
+
+    if not note:
+        if gate is not None:
+            raise ValueError("人工等待状态与当前步骤不一致，请重新核对")
+        return None
+    if gate is None:
+        gate = dict(
+            key=group["key"],
+            index=position,
+            token=uuid4().hex,
+            instruction=note,
+            sample=step["sample"],
+        )
+        group["waitingGate"] = gate
+        try:
+            worklist.save(group)
+        except Exception:
+            del group["waitingGate"]
+            raise
+    elif (
+        gate["key"] != group["key"]
+        or gate["index"] != position
+        or gate["instruction"] != note
+        or gate["sample"] != step["sample"]
+    ):
+        raise ValueError("人工等待状态与当前步骤不一致，请重新核对")
+    return dict(index=position, waiting=gate.copy())
+
+
 def begin(api, p):
     capture._idle(api)
     batch = api._batch
     group = batch.expect(p["key"])
     if not group.get("trial") or group["state"] != "running" or batch.current is not None:
         raise ValueError("当前不能开始下一项试读")
+    if not 0 <= batch.position < len(group["steps"]):
+        raise ValueError("序列没有待开始的试读")
     step = group["steps"][batch.position]
+    if step["state"] != "pending":
+        raise ValueError("当前试读已变化，请重新核对")
+    if (waiting := _waiting_gate(group, step, batch.position, p.get("waitAck"))) is not None:
+        return waiting
     source = _source(step["plan"])
     settings = deepcopy(step["settings"])
     if (

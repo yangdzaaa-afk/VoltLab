@@ -418,7 +418,11 @@ def details(group):
             dict(
                 sample=step["sample"],
                 **(
-                    {k: step[k] for k in ("choices", "channels", "lengths", "labels")}
+                    dict(
+                        **{k: step[k] for k in ("choices", "channels", "lengths", "labels")},
+                        waitBefore=(step.get("plan") or {}).get("waitBefore", ""),
+                        waitConfirmed=step.get("waitConfirmed"),
+                    )
                     if group.get("trial")
                     else {}
                 ),
@@ -679,6 +683,10 @@ class Workspace:
             group["state"] = "complete"
         elif stop:
             group["state"] = "stopped"
+        if group.get("trial"):
+            # Stopping an unstarted, waiting row leaves it pending for a
+            # future resume. The old confirmation token must not survive.
+            group.pop("waitingGate", None)
         save(group)
         return dict(
             key=key,

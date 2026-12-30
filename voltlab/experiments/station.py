@@ -157,6 +157,18 @@ def upgrade_plan(row):
     return dict(row, version=2, legacyFields=old, fields=fields)
 
 
+def wait_before(row):
+    """Optional human instruction before an offline trial, never a command."""
+    instruction = row.get("waitBefore", "")
+    if (
+        not isinstance(instruction, str)
+        or len(instruction) > 160
+        or any(ord(c) < 32 for c in instruction)
+    ):
+        raise ValueError("人工等待说明须为不超过 160 个字的单行文本")
+    return instruction.strip()
+
+
 def validate(rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
         raise ValueError("请选择 1 到 500 项实验")
@@ -168,10 +180,13 @@ def validate(rows):
             raise ValueError("请填写实验名称")
         if str(row.get("area", "")).strip() and value(row, "area") <= 0:
             raise ValueError("请填写正的电极面积")
+        waiting = wait_before(row)
         data = program(row, summary=True)
         summary = {k: data[k] for k in ("values", "shift", "note", "duration", "warnings", "samples")}
         if "stopCondition" in data:
             summary["stopCondition"] = data["stopCondition"]
+        if waiting:
+            summary["waitBefore"] = waiting
         summaries.append(summary)
     return summaries
 

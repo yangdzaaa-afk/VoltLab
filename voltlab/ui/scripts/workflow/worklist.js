@@ -516,6 +516,11 @@ const batches = (() => {
       )
       if (s.file && ['complete', 'stopped', 'incomplete'].includes(s.state))
         row.append(btn('打开分析', () => restoreRecord(s.file)))
+      if (group.trial && s.waitBefore) {
+        const confirmed = s.waitConfirmed?.time
+        row.append(el('p', '运行前人工等待：' + s.waitBefore +
+          (confirmed ? ' · 确认记录 ' + confirmed.replace('T', ' ') : '')))
+      }
       if (s.error) row.append(el('p', s.error))
       if (s.check?.text) row.append(el('p', s.check.text))
       if (s.note || s.warnings?.length) {
