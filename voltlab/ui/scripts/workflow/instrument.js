@@ -993,12 +993,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', phases.join(' → ') + ' · ' + pulse.cycles + instrumentLabel(' 周期', ' cycles')))
     box.append(el('p', instrumentLabel('逐段时钟已核对原厂回放，新增参数组合尚未实测。', 'Per-phase timing checked by native replay. New combinations await device verification.')))
   }
-  if (['DPV', 'NPV', 'SWV'].includes(label) && pulse?.start_mv !== undefined) {
+  if (['DPV', 'NPV', 'SWV', 'DNPV'].includes(label) && pulse?.start_mv !== undefined) {
     const step = instrumentLabel('步长', 'Step')
     const amp = label === 'NPV' ? '' : ' · ' + instrumentLabel('幅度', 'Amplitude') + ' ' + pulse.amplitude_mv + ' mV'
+    const width = label === 'DNPV' ? [pulse.width_ms, pulse.second_ms].join(' + ') : pulse.width_ms
     const timing = label === 'SWV' ? pulse.frequency + ' Hz'
       : instrumentLabel('脉宽 / 采样窗 / 周期', 'Width / sample window / period') + ' ' +
-        [pulse.width_ms, pulse.sample_us / 1000, pulse.period_ms].join(' / ') + ' ms'
+        [width, pulse.sample_us / 1000, pulse.period_ms].join(' / ') + ' ms'
     box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + step + ' ' + pulse.step_mv + ' mV' + amp + ' · ' + timing))
     box.append(el('p', instrumentLabel('可调脉冲已核对原厂请求和离线读数，新增参数组合尚未实测。', 'Variable pulses checked by native replay. New combinations await device verification.')))
   }

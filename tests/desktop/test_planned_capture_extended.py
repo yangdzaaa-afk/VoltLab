@@ -155,6 +155,7 @@ def words(checked, spec, n):
     [(m, {}) for m in sorted(set(CASES) - {"cpcr", "istep", "hmv"})]
     + [
         ("dpv", dict(amp="25", si="2")),
+        ("dnpv", dict(amp="10", si="2", width1="0.04", width2="0.06")),
         ("npv", dict(width="0.04", sample="0.0079")),
         ("swv", dict(freq="15")),
         ("dpa", dict(cleanT="0.1", t1="0.077", t2="0.13", repeat="11")),
@@ -278,7 +279,9 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
     [
         ("dpv", {"amp": "45"}),
         ("npv", {"sample": "0.01995"}),
-        ("dnpv", {"width1": "0.049"}),
+        ("dnpv", {"width1": "0.0495"}),
+        ("dnpv", {"width2": "0.11", "period": "0.3"}),
+        ("dnpv", {"width1": "0.10", "width2": "0.099"}),
         ("dnpv", {"open1": "on"}),
         ("swv", {"freq": "15.5"}),
         ("acv", {"bias": "on"}),

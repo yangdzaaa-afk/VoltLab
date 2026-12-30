@@ -1,4 +1,4 @@
-"""Native 21.02 four-byte DPV, NPV and SWV scans. No load selection."""
+"""Native 21.02 four-byte DPV, NPV, DNPV and SWV scans. No load selection."""
 
 from dataclasses import asdict, dataclass
 
@@ -24,6 +24,7 @@ class Scan(Internal):
     step_mv: int = 1
     amplitude_mv: int = 0
     sample_us: int = 0
+    second_ms: int = 0
 
     def channel(self, coeff):
         fields = asdict(super().channel(coeff))
@@ -49,6 +50,8 @@ class Scan(Internal):
             data["频率 / Hz"] = self.frequency
         else:
             data.update({"脉宽 / ms": self.hold_ms, "采样宽度 / ms": self.sample_us / 1000})
+        if self.method == "DNPV":
+            data["第二脉宽 / ms"] = self.second_ms
         return data
 
 
@@ -60,14 +63,38 @@ def delta(v):
     return code & 65535, (code >> 16) & 65535
 
 
+def _double(cfg, dac, sign, inc, period, divider):
+    first, second = cfg["width_ms"], cfg["second_ms"]
+    if (
+        not 2 <= second <= min(100, cfg["period_ms"] // 2)
+        or cfg["sample_us"] > 500 * second
+        or cfg["period_ms"] - first - second < 10
+    ):
+        raise ValueError("双脉冲须各自容纳采样窗，第二脉宽 2–100 ms 且不超过半周期，周期余量至少 10 ms")
+    a, b, window = single(first / 1000), single(second / 1000), single(cfg["sample_us"] / 1e6)
+    clk = clock(single(period) - a - b)
+    args = [0] * 37
+    args[:6] = [dac, dac, dac + sign * 10 * cfg["amplitude_mv"], *delta(sign * inc), RANGE]
+    args[8:11] = clk
+    # 21.02 reuses the last timer factor when a short interval switches
+    # to an unscaled clock. Preserve even the ignored wire word.
+    for offset, duration in ((12, a - window), (16, b - window), (20, window)):
+        ticks = clock(duration)
+        args[offset : offset + 3] = [ticks[0], ticks[1], ticks[2] or args[offset - 2]]
+    args[24] = divider
+    return args, clk
+
+
 def resolve(cfg):
     k = cfg["method"]
     keys = {"method", "start_mv", "end_mv", "step_mv"}
     keys |= {"frequency"} if k == "SWV" else {"width_ms", "period_ms", "sample_us"}
     if k != "NPV":
         keys.add("amplitude_mv")
+    if k == "DNPV":
+        keys.add("second_ms")
     if (
-        k not in ("DPV", "NPV", "SWV")
+        k not in ("DPV", "NPV", "SWV", "DNPV")
         or set(cfg) != keys
         or any(type(cfg[key]) is not int for key in keys - {"method"})
     ):
@@ -77,7 +104,7 @@ def resolve(cfg):
     if (
         not 1 <= step <= 50
         or max(abs(start), abs(end)) + abs(amp) > 3276
-        or k == "DPV"
+        or k in ("DPV", "DNPV")
         and not 1 <= abs(amp) <= 500
         or k == "SWV"
         and not 1 <= amp <= 500
@@ -110,40 +137,51 @@ def resolve(cfg):
         filters = (5, 6, 5) if hz <= 8 else (3, 5, 4) if hz <= 83 else (3, 4, 3)
     else:
         ms, width, sample = (cfg[key] for key in ("period_ms", "width_ms", "sample_us"))
+        minimum_period, minimum_width = (50, 2) if k == "DNPV" else (100, 10)
         if (
-            not 100 <= ms <= 500
-            or not 10 <= width <= min(ms // 2, 100)
+            not minimum_period <= ms <= 500
+            or not minimum_width <= width <= min(ms // 2, 100)
             or not 1000 <= sample <= min(20000, 500 * width)
             or sample % 100
         ):
             raise ValueError(
-                "四字节脉冲支持 100–500 ms 周期、10–100 ms 脉宽、1–20 ms 采样窗（0.1 ms 间隔），各时间须符合半周期和半脉宽条件"
+                f"{k} 支持 {minimum_period}–500 ms 周期、{minimum_width}–100 ms 脉宽、1–20 ms 采样窗（0.1 ms 间隔），各时间须符合半周期和半脉宽条件"
             )
-        slot = 19
         period = ms / 1000
-        if k == "DPV":
-            args[0] += sign * 10 * step
-            args[2:6] = [*delta(sign * (inc - amplitude)), *delta(sign * amplitude)]
-        else:
-            args[2:6] = [*delta(sign * inc)] * 2
-        args[6] = RANGE
-        clk = clock(single(period) - single(width / 1000))
-        args[8:11] = clk
-        args[12:15] = clock(width / 1000)
-        args[16] = n
-        args[20] = int(k == "NPV")
+        if k != "DNPV":
+            slot = 19
+            if k == "DPV":
+                args[0] += sign * 10 * step
+                args[2:6] = [*delta(sign * (inc - amplitude)), *delta(sign * amplitude)]
+            else:
+                args[2:6] = [*delta(sign * inc)] * 2
+            args[6] = RANGE
+            clk = clock(single(period) - single(width / 1000))
+            args[8:11] = clk
+            args[12:15] = clock(width / 1000)
+            args[16] = n
+            args[20] = int(k == "NPV")
         divider = int(single(single(sample / 1_000_000) / single(2e-6)))
         filters = (5, 6, 5) if width * 1000 - sample >= 30000 else (3, 5, 4)
-    args[21] = divider
+    if k == "DNPV":
+        if width * 1000 - sample < 3000:
+            filters = (3, 4, 3)
+        slot = 72
+        args, clk = _double(cfg, dac, sign, inc, period, divider)
+    else:
+        args[21] = divider
     t = Timing(single(period), n, 4, *clk, divider, 0)
     first, band, second = filters
+    setup = _setup(first, dac, band, second_filter=second)
+    if k == "DNPV":
+        setup = (*setup[:17], *setup[9:11], *setup[17:])
     return Scan(
         k,
         start,
         period,
         n,
         t,
-        _setup(first, dac, band, second_filter=second),
+        setup,
         _packet(slot, *args),
         _finish(),
         width=max(abs(start), abs(end)),
@@ -155,4 +193,5 @@ def resolve(cfg):
         step_mv=step,
         amplitude_mv=amp,
         sample_us=cfg.get("sample_us", 0),
+        second_ms=cfg.get("second_ms", 0),
     )

@@ -75,6 +75,13 @@ def test_ladder_sampling_windows_and_reversal():
     np.testing.assert_allclose(plan("dpv", ef=0.18, qt=0, si=10, amp=-5)["y"][1:5:2], [0.19, 0.195])
 
 
+def test_double_pulse_pair_uses_both_widths_and_discloses_extended_preview():
+    p = plan("dnpv", qt=0, width1=0.04, width2=0.06, period=0.2, sample=0.01)
+    np.testing.assert_allclose(p["windows"][:2], [[0.13, 0.14], [0.19, 0.20]])
+    assert any("20 ms" in note for note in p["warnings"])
+    assert not any("20 ms" in note for note in plan("dnpv")["warnings"])
+
+
 def test_pulse_time_and_integral():
     a = plan("ddpa", repeat=10, cleanT=0.2, cleanT2=0.3, open1="on")
     assert a["samples"] == 10 and a["duration"] == pytest.approx(11)
@@ -128,7 +135,8 @@ def test_multistep_and_stop_rules():
         ("cc", dict(fast=2)),
         ("dpv", dict(amp=0)),
         ("dpv", dict(sample=0.045)),
-        ("dnpv", dict(width2=0.1)),
+        ("dnpv", dict(width2=0.1, period=0.18)),
+        ("dnpv", dict(width2=10.001, period=25)),
         ("scv", dict(period=0.2, sample=0.15)),
         ("swv", dict(freq=0)),
         ("tafel", dict(slow=11)),

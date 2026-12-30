@@ -458,7 +458,7 @@ def resolve(settings, interval=None, points=None):
         p = frequency.resolve(settings)
     elif settings.get("method") in spectral.METHODS and "frequency" in settings:
         p = spectral.resolve(settings)
-    elif settings.get("method") in ("DPV", "NPV", "SWV") and "start_mv" in settings:
+    elif settings.get("method") in ("DPV", "NPV", "SWV", "DNPV") and "start_mv" in settings:
         p = pulse_scan.resolve(settings)
         if p.width > 15 or p.width + abs(p.amplitude_mv) > 50:
             raise ValueError("当前电阻夹具要求起止电位在 ±15 mV 内，含脉冲不超过 ±50 mV")

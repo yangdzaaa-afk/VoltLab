@@ -93,22 +93,8 @@ def pulse_scan(method, raw):
         ):
             raise ValueError("交流内阻仅支持 2 mV 步长、5 mV 正弦和 200 ms 周期，无直流偏置附件")
         return dict(method=method.upper(), width=width, frequency=integer(raw["freq"], "频率"), up=up)
-    if method == "dnpv":
-        width = symmetric(a, b, dummy.pulses.LIMITS)
-        if (
-            number(raw["si"]) != 1
-            or number(raw["amp"]) != 5
-            or any(number(raw[k]) != Decimal("0.05") for k in ("width1", "width2"))
-            or number(raw["sample"]) != Decimal("0.0167")
-            or raw["open1"] != "off"
-        ):
-            raise ValueError(
-                "DNPV 仅支持 1 mV 步长、5 mV 激励、双 50 ms 脉冲、16.7 ms 采样窗，首段不开放电极"
-            )
-        return dict(
-            method="DNPV", width=width, period_ms=integer(number(raw["period"]) * 1000, "周期 ms"), up=up
-        )
-
+    if method == "dnpv" and raw["open1"] != "off":
+        raise ValueError("DNPV 首段开路尚未映射")
     cfg = dict(
         method=method.upper(),
         start_mv=integer(a * 1000, "起点 mV"),
@@ -123,9 +109,17 @@ def pulse_scan(method, raw):
         period_ms = 1000 // hz if legacy else None
     else:
         period_ms = cfg["period_ms"] = integer(number(raw["period"]) * 1000, "周期 ms")
-        cfg["width_ms"] = integer(number(raw["width"]) * 1000, "脉宽 ms")
+        cfg["width_ms"] = integer(
+            number(raw["width1" if method == "dnpv" else "width"]) * 1000, "脉宽 ms"
+        )
+        if method == "dnpv":
+            cfg["second_ms"] = integer(number(raw["width2"]) * 1000, "第二脉宽 ms")
         cfg["sample_us"] = integer(number(raw["sample"]) * 1_000_000, "采样窗 µs")
-        legacy = cfg["width_ms"] == 50 and cfg["sample_us"] == 16700 and period_ms in (100, 200)
+        legacy = (
+            cfg["width_ms"] == cfg.get("second_ms", 50) == 50
+            and cfg["sample_us"] == 16700
+            and period_ms in dummy.pulses.PERIODS[cfg["method"]]
+        )
     # Keep existing signed program identities and historical VLT replay stable.
     width = abs(cfg["start_mv"])
     if (

@@ -175,9 +175,16 @@ def test_external(api, monkeypatch, method):
 
 
 @pytest.mark.parametrize("fault", ["short", "guard", "extra", "stop"])
-@pytest.mark.parametrize("fields", [None, dict(amp="25", si="2")])
-def test_partial(api, monkeypatch, fault, fields):
-    session, wire = run(api, monkeypatch, "dpv", fault, fields=fields)
+@pytest.mark.parametrize(
+    "method,fields",
+    [
+        ("dpv", None),
+        ("dpv", dict(amp="25", si="2")),
+        ("dnpv", dict(amp="10", si="2", width1=".04", width2=".06")),
+    ],
+)
+def test_partial(api, monkeypatch, fault, method, fields):
+    session, wire = run(api, monkeypatch, method, fault, fields=fields)
     if fault == "stop":
         assert session.trace["stop"]["partial_hex"] == "71" and wire.stops == 2
         assert sessions.load(session.path)[2] == "stopped"
@@ -192,6 +199,9 @@ def test_partial(api, monkeypatch, fault, fields):
 @pytest.mark.parametrize(
     "tech,fields,key,value",
     [
+        ("dnpv", dict(width1=".004", width2=".02", sample=".0011", period=".05"), "脉宽 / ms", 4),
+        ("dnpv", dict(amp="10", si="2", width1="0.04", width2="0.06"), "第二脉宽 / ms", 60),
+        ("dnpv", dict(ei=".015", ef="-.015", si="3", sample=".0079"), "采样宽度 / ms", 7.9),
         ("dpv", dict(amp="25", si="2"), "脉冲幅度 / mV", 25),
         ("dpv", dict(amp="-25", ei="0.015", ef="-0.015"), "脉冲幅度 / mV", -25),
         ("npv", dict(width="0.04", sample="0.0079", period="0.15"), "脉宽 / ms", 40),
@@ -200,7 +210,7 @@ def test_partial(api, monkeypatch, fault, fields):
 )
 def test_variable_pulses(api, monkeypatch, tech, fields, key, value):
     session, wire = run(api, monkeypatch, tech, fields=fields)
-    assert not session.error and not wire.stops
+    assert not session.error and wire.stops == (2 if tech == "dnpv" else 0)
     items, settings, state = sessions.load(session.path)
     assert state == "complete"
     verify(items, settings, state)
@@ -257,6 +267,18 @@ def test_variable_scan_preview_independent_of_load():
     assert result["bodySha256"] == "c4a5c93f670911914c029a402396f29ff18b03d64bf248044200e4d9e909dfa3"
     with pytest.raises(ValueError, match="夹具"):
         adapter.resolve(configuration("dpv", row["fields"]))
+    row = design("pulse-dnpv")
+    row["fields"].update(
+        ei="-0.12", ef="0.08", si="10", amp="40", width1=".01", width2=".011", sample=".005", period=".1"
+    )
+    result = compile_requests(compile_operating_plan(row))
+    assert result["primarySlots"] == [72] and result["points"] == 20
+    assert result["dispatchable"] is False
+    with pytest.raises(ValueError, match="夹具"):
+        adapter.resolve(configuration("dnpv", row["fields"]))
+    row["fields"].update(ei="-.015", ef=".015", amp="11")
+    with pytest.raises(ValueError, match="电流保护"):
+        adapter.resolve(configuration("dnpv", row["fields"]))
     row = design("pulse-swv")
     row["fields"].update(freq="15", amp="25")
     with pytest.raises(ValueError, match="电流保护"):

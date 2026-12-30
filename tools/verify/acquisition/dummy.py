@@ -193,6 +193,7 @@ class InternalHost(Host):
                         0x15EC: p.step_mv / 1000,
                         0x1628: p.amplitude_mv / 1000,
                         0x1614: p.hold_ms / 1000,
+                        0x1618: p.second_ms / 1000,
                         0x161C: p.sample_us / 1_000_000,
                         0x162C: p.frequency,
                     }
@@ -320,9 +321,10 @@ class InternalHost(Host):
             "DPV",
             "NPV",
             "SWV",
+            "DNPV",
             *dummy.amperometric.MEASURED,
         )
-        switch = 19 if plan.method in dummy.amperometric.MEASURED else 17
+        switch = 19 if plan.method in (*dummy.amperometric.MEASURED, "DNPV") else 17
         if external_adc:
             # Check the independent host transcript, including the two
             # separate 1 ms sleeps around the external switch.

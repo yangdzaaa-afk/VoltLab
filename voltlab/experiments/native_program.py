@@ -324,7 +324,7 @@ def compile_requests(audit, *, coeff=None):
             ):
                 raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
             cfg = configuration(tech, f)
-            if tech in ("dpv", "npv", "swv") and "start_mv" in cfg:
+            if tech in ("dpv", "npv", "swv", "dnpv") and "start_mv" in cfg:
                 plan = dummy.pulse_scan.resolve(cfg)
             elif tech in ("dpa", "ddpa", "tpa") and "times_ms" in cfg:
                 plan = dummy.amperometric.sequence(cfg)

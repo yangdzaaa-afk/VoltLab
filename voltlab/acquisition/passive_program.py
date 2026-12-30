@@ -68,8 +68,8 @@ def resolve(config, interval=None, points=None):
         # voltage transition against the 100 ohm fast path before switching.
         amp = abs(plan.amplitude_mv)
         jump = max(plan.width + amp, (2 if plan.method == "SWV" else 1) * amp + plan.step_mv)
-        if plan.method == "NPV":
-            jump = abs(plan.end_mv - plan.mv)
+        if plan.method in ("NPV", "DNPV"):
+            jump = max(jump, abs(plan.end_mv - plan.mv) + amp)
         if jump > 2 * (max(plan.width, 10) + (0 if plan.method == "NPV" else 5)):
             raise ValueError("脉冲跳变超出 WE1 模拟池当前电流保护范围")
     if plan.method == "FTACV" and plan.segments != 1:
