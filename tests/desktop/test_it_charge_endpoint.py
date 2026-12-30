@@ -161,8 +161,8 @@ def test_no_false_completion_for_stop_or_partial(api, monkeypatch, tmp_path, fau
 def test_bounds_and_legacy_identity(api, monkeypatch):
     old = test_we1_plan.design("it")
     assert we1_check.configuration(we1_plan.resolve(old)[0])["profile"] == {"ms":20,"count":100}
-    for vals in (dict(voltage=".01"),dict(voltage=".0051"),dict(dt=".03"),
-                 dict(duration="2.1"),dict(charge=".001"),dict(charge=".0000000000001")):
+    for vals in (dict(voltage=".011"),dict(voltage=".0051"),dict(dt=".03"),
+                 dict(duration="300.1"),dict(charge=".001"),dict(charge=".0000000000001")):
         d = design(**vals)
         assert not api.call("instrumentPlanReview", {"row": d, "scope": SCOPE})["ok"]
     q = review(api, design(charge=".00001"))
@@ -170,3 +170,47 @@ def test_bounds_and_legacy_identity(api, monkeypatch):
     assert not api.call("instrumentPlanStart", dict(token=q["token"], port="COM3", confirmed=True,
                        scope=SCOPE, paper={}))["ok"]
     assert not api.call("instrumentPlanReview", {"row": design(charge=".00001"),"scope":"internal-resistor-only"})["ok"]
+
+
+@pytest.mark.parametrize("dt,seconds,n", [(".1","2.1",21),(".5","180",360),("2","6000",3000)])
+def test_we1_long_clock_roundtrip(api, monkeypatch, tmp_path, dt, seconds, n):
+    d = design(voltage=".01", dt=dt, duration=seconds)
+    wire, plan = wirepoints(monkeypatch, d, [4e-6] * n)
+    r = start(api, review(api, d))
+    api._session.thread.join(15)
+    done = call(api, "poll")
+    assert done["state"] == "complete", done.get("error")
+    [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / r["record"])
+    assert state == "complete" and len(x) == n and x[-1] == pytest.approx(float(seconds))
+    trace = deepcopy(name.metadata["WE1 原始记录"])
+    assert trace["series"]["endpoint"]["reasons"] == ["time"]
+    for j, row in enumerate(trace["series"]["readings"], 1):
+        row["elapsed_s"] = float(dt) * j
+    assert len(verify(trace).samples) == n
+    trace["series"]["readings"][-1]["elapsed_s"] += 120
+    with pytest.raises(ValueError, match="接收时间"):
+        verify(trace)
+    assert plan.count == n and wire.stops == 2 and not wire.steps
+
+
+
+def test_long_it_has_an_independent_stall_deadline(monkeypatch):
+    # Waiting for the first two-second reading may take nearly four seconds.
+    # An absent reading must not block until the requested hour ends.
+    budget = it_endpoint.receive_budget(2, 1800)
+    assert 3604 <= budget < 3650
+    assert it_endpoint.receive_budget(.02, 100) == 4
+    assert it_endpoint.word_budget(2, 0) == 6
+    assert it_endpoint.word_budget(2, 1) == 4
+    assert it_endpoint.word_budget(.5, 0) == 4
+
+    class Stalled:
+        def read(self, n):
+            return b""
+
+    counter = iter([0.0, 3.988, 6.001])
+    monkeypatch.setattr(we1_check, "perf_counter", lambda: next(counter))
+    partial = {}
+    with pytest.raises(TimeoutError, match="收数超时"):
+        we1_check._read(Stalled(), 5, it_endpoint.word_budget(2, 0), partial, lambda: False)
+    assert partial == {"partial_hex": "", "expected_bytes": 5}

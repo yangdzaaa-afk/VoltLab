@@ -77,7 +77,7 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             it_endpoint.bounds(profile)
             if reverse is not (profile["mv"] < 0):
                 raise ValueError("i-t 原始电位方向与方案不一致")
-            return dummy.amperometry(profile["mv"], profile["ms"] / 1000, profile["count"])
+            return it_endpoint.program(profile)
         if method == "i-t" and profile.keys() == {"ms", "count"}:
             if (profile["ms"], profile["count"]) in IT_CLOCKS:
                 return dummy.amperometry(sign * 5, profile["ms"] / 1000, profile["count"])
@@ -356,6 +356,8 @@ def execute(
         link.port.timeout = 0.05
         started = perf_counter()
         deadline = started + (8 if method == "HMV" else 4)
+        if it_stop is not None:
+            deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
         tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
@@ -374,7 +376,10 @@ def execute(
                 raw = first + _read(link.port, spec.size - 1, deadline, report, cancel)
                 report["pending_tag_hex"] = ""
             else:
-                raw = _read(link.port, spec.size, deadline, report, cancel)
+                until = deadline
+                if it_stop is not None:
+                    until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
+                raw = _read(link.port, spec.size, until, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
             if tagged:
                 row["tag"] = raw[0]

@@ -45,6 +45,9 @@ CASES = {
         dict(ei="-.005", pre="0", preTime="0", dt=".1", duration="2", ratio="0", charge=".000005"),
     ),
     "charge": ("it", dict(ei=".005", dt=".05", duration="2", charge=".000005")),
+    "it-mode5": ("it", dict(ei="-.010", dt="1", duration="10", charge=".00006")),
+    "it-extended": ("it", dict(ei=".010", dt=".5", duration="180", charge="")),
+    "it-hour": ("it", dict(ei="-.010", dt="2", duration="3600", charge=".0001")),
     "negative-charge": ("it", dict(ei="-.005", dt=".125", duration="1.875", charge=".000005")),
     "zero-time": ("it", dict(ei="0", dt=".25", duration="1.5", charge=".000005")),
     "asymmetric": ("cv", dict(ei=".002", el="-.008", eh=".010", pn="p", cl="3", v="50")),
@@ -195,7 +198,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     run = api._session
     mark, frames = None, []
     terminal_only = case == "be-ratio" and not stop
-    deadline = monotonic() + (75 if case == "low" else 40)
+    deadline = monotonic() + (225 if case == "it-extended" else 75 if case == "low" else 40)
     try:
         while run.thread.is_alive():
             if monotonic() > deadline:
@@ -419,6 +422,8 @@ def main(argv=None):
         or args.output.exists()
     ):
         parser.error("须指定有效端口与未使用的绝对路径")
+    if args.case == "it-hour" and not args.stop:
+        parser.error("长计划前缀核查须指定提前停止")
     if args.case in ("it-queue", "be-guard-queue", "be-ratio") and args.stop:
         parser.error("本项核查需要观察自动截止，不能指定提前停止")
     args.output.mkdir()

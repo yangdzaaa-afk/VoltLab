@@ -96,8 +96,11 @@ def _sample(spec, row, index, prior):
     _require(type(data) is str and re.fullmatch(f"[0-9a-f]{{{2 * spec.size}}}", data), "采样原码长度异常")
     raw = bytes.fromhex(data)
     _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
+    latest = 9 if spec.method == "HMV" else 5
+    if spec.method == "i-t":
+        latest = it_endpoint.receive_budget(spec.interval, spec.length) + 1
     _require(
-        _number(arrival) and 0 <= arrival < (9 if spec.method == "HMV" else 5) and arrival > prior,
+        _number(arrival) and 0 <= arrival < latest and arrival > prior,
         "主机接收时间不连续",
     )
     value = we1_check._guard(spec, raw, index)
@@ -344,7 +347,8 @@ def _verify(trace, *, stopped):
     rows = series["readings"]
     if not stopped and method == "PSA" and trace.get("driver_revision") == 7 and type(rows) is list:
         _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
-    _require(type(rows) is list and 2 <= len(rows) <= we1_check.MAX_STRIP, "有效采样点数不符")
+    row_limit = spec.length if it_extended else we1_check.MAX_STRIP
+    _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" or be_planned or it_variable else spec.length
     if be_planned or it_extended:
