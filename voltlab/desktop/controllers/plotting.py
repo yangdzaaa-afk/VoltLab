@@ -8,6 +8,7 @@ from voltlab.analysis.processing import derive
 from voltlab.data import bench
 from voltlab.data.tables import choose, delimited, page, table_of
 from voltlab.desktop import dialogs
+from voltlab.formats.portable_csv import encode as raw_csv
 from voltlab.reporting import appearance, panels
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame, stage_limits
@@ -66,11 +67,16 @@ def data_table(api, cmd, p):
     if cmd == "dataTable":
         return page(tables, index, int(p.get("start", 0)), int(p.get("size", 100)))
     label = ("结果" if result else "原始") + "-" + str(index + 1)
-    if p.get("live") or int(p["o"].get("limit") or 100) < 100:
+    partial = p.get("live") or int(p["o"].get("limit") or 100) < 100
+    if partial:
         label += "-片段"
-    return dialogs.save_as(
-        "VoltLab-" + label + "." + cmd, delimited(choose(tables, index), "\t" if cmd == "tsv" else ",")
+    table = choose(tables, index)
+    data = (
+        raw_csv(items[index], partial=bool(partial))
+        if cmd == "csv" and result is None
+        else delimited(table, "\t" if cmd == "tsv" else ",")
     )
+    return dialogs.save_as("VoltLab-" + label + "." + cmd, data)
 
 
 def check_recipe(api, cmd, p):
