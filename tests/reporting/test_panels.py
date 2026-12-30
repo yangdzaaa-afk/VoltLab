@@ -84,3 +84,38 @@ def test_original_potential_and_rhe_have_different_labels():
     assert out[1].data[0][0] == "Potential (V vs. RHE)"
     assert out[0].bounds[0] != out[1].bounds[0]
     assert out[1].data[1][0][1][0] == 0.2
+
+
+@pytest.mark.parametrize("shared", ["x", "y", "both"])
+def test_shared_nyquist_ranges_are_preserved_by_the_equal_aspect_renderer(shared):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    f = np.array([1000.0, 100.0, 10.0])
+    short = np.array([1.0, 2.0, 3.0])
+    tall = np.array([0.0, 10.0, 50.0])
+    if shared == "y":
+        inputs = [("a", ("Z", short, short, f)), ("b", ("Z", tall, short, f))]
+    else:
+        inputs = [("a", ("Z", short, short, f)), ("b", ("Z", short, tall, f))]
+    data = panels.panel_data(dict(entries=[dict(id=0), dict(id=1)], share=shared), inputs, prepare)
+    fig = panels.draw(data, 2, 1)
+    FigureCanvasAgg(fig).draw()
+    for axis in "xy":
+        if shared not in (axis, "both"):
+            continue
+        j = "xy".index(axis)
+        for entry, rendered in zip(data, fig.axes, strict=True):
+            assert axis in entry.fixed_axes
+            assert getattr(rendered, "get_" + axis + "lim")() == pytest.approx(entry.bounds[j][:2])
+        assert getattr(fig.axes[0], "get_" + axis + "lim")() == pytest.approx(
+            getattr(fig.axes[1], "get_" + axis + "lim")()
+        )
+    for ax in fig.axes:
+        assert ax.get_aspect() == 1.0
+        # Equal physical length per ohm, not equally sized plots with false scales.
+        assert ax.bbox.width / np.ptp(ax.get_xlim()) == pytest.approx(
+            ax.bbox.height / np.ptp(ax.get_ylim())
+        )
+    for entry, (name, (_, x, y, _)) in zip(data, inputs, strict=True):
+        np.testing.assert_array_equal(entry.data[1][0][1], x)
+        np.testing.assert_array_equal(entry.data[1][0][2], y)
