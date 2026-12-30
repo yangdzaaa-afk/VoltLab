@@ -48,8 +48,15 @@ def build(method, profile, *, up):
     span = hi - lo
     first = hi - start if up else start - lo
     count = first + span * (legs - 1)
+    # The native internal 20 mV standard scan is already encoded and
+    # independently replayed. Only its exact symmetric shape qualifies
+    # for the next passive WE1 diagnostic (not arbitrary wider limits).
+    wider = (lo, hi) == (-20, 20) and (
+        method == "CV" and start == 0 and legs == 2 and rate in (50, 100)
+        or method == "LSV" and start == (-20 if up else 20) and legs == 1 and rate in (20, 50, 100)
+    )
     if (
-        not -10 <= lo <= start <= hi <= 10
+        not (-10 <= lo <= start <= hi <= 10 or wider)
         or span <= 10  # smaller/equal spans failed the native input branch
         or first < 1
         or not 1 <= legs <= 4
@@ -57,7 +64,7 @@ def build(method, profile, *, up):
         or count > 100 or count > 2 * rate
         or method == "LSV" and (legs != 1 or first != span)
     ):
-        raise ValueError("WE1 扫描限原始 ±10 mV、跨度大于10 mV、1 mV采样、最多4段和2秒，LSV为单向整跨度")
+        raise ValueError("WE1 扫描限原始 ±10 mV、跨度大于10 mV、1 mV采样、最多4段和2秒；另有固定对称 ±20 mV 的 CV/LSV 无源台架待验方案，LSV为单向整跨度")
     period = 1 / rate
     reload, prescale, factor = _clock(single(period / 10))
     dac = 32768 + 10 * start

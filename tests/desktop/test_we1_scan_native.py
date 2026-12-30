@@ -126,3 +126,22 @@ def test_generalized_legal_parameters_not_fixed_examples(api,monkeypatch,tmp_pat
     assert state=="complete" and not wire.steps
     assert np.allclose(x,np.asarray(axis_mV)/1000,atol=2e-9,rtol=0)
     assert name.metadata["扫描段数"]==legs
+
+
+@pytest.mark.parametrize('method,rate,up', [('CV',50,True),('LSV',20,False)])
+def test_twenty_mv_fixture_roundtrip_and_single_only(api, monkeypatch, tmp_path, method, rate, up):
+    from voltlab.acquisition import dummy
+    ref = dummy.sweep_check(method,20,rate,up)
+    case=dict(method=method,rate_mv_s=rate,start_mv=0 if method=='CV' else (-20 if up else 20),low_mv=-20,high_mv=20,legs=2 if method=='CV' else 1,up=up)
+    d=design(case)
+    wire,_,p=test_we1_plan.substitute(monkeypatch,d)
+    assert not api.call('deviceQueueReview',dict(port='COM3',title='pilot',steps=[dict(row=d,scope=SCOPE)]))['ok']
+    offer=review(api,d)
+    assert offer['nativeScan']['hardwareVerified'] is False and offer['program']['points']==ref.count
+    r=start(api,offer)
+    api._session.thread.join(5)
+    assert call(api,'poll')['state']=='complete'
+    [(name,(_,x,y,_))],_,state=sessions.load(tmp_path/r['record'])
+    assert state=='complete' and not wire.steps and wire.stops==2
+    assert list(x)==list(dummy.coordinates(ref,ref.channel(dict(zero=0,gain=1))))
+    assert verify(name.metadata['WE1 原始记录']).spec.length==ref.count

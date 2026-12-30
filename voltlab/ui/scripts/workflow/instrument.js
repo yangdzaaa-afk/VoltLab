@@ -944,6 +944,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
   }
   if (reviewed.nativeScan) {
+    if (reviewed.nativeScan.fullLegPoints === 40) box.append(el('p', instrumentLabel('±20 mV 对称无源模拟池资格检查：原厂已核对的同类扫描报文，外接实机待验。不得用于实际样品。', '±20 mV symmetric dummy-cell qualification: native reference scan checked, external hardware pending. Not for actual samples.')))
     box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。请核对扫描方向与各段点数。', '. Check the direction and count for each leg.')))
   }
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'

@@ -148,6 +148,8 @@ def compile_step(api, row, scope, *, group=None):
     t = offer.pop("token")
     if offer["scope"] != scope:
         raise ValueError("未核实目标台架")
+    if offer.get("nativeScan", {}).get("fullLegPoints") == 40:
+        raise ValueError("±20 mV 无源台架资格检查须单项进行，待实机验证后再进入连续队列")
     _budget_points(offer)
     return t, offer
 

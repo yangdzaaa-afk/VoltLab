@@ -49,3 +49,17 @@ def test_interpolation_is_formula_not_fixed_examples():
     q = we1_scan.build("CV",dict(start_mv=-1,low_mv=-7,high_mv=6,legs=2,rate=50),up=False)
     assert p.count == 5+13 and q.count == 6+13
     assert p.request != q.request
+
+
+@pytest.mark.parametrize('method,rate', [('CV',50),('CV',100),('LSV',20),('LSV',50),('LSV',100)])
+@pytest.mark.parametrize('up', [True, False])
+def test_twenty_mv_symmetric_native_reference_match(method, rate, up):
+    reference = dummy.sweep_check(method, 20, rate, up)
+    start = 0 if method == 'CV' else (-20 if up else 20)
+    p = we1_scan.build(method, dict(start_mv=start, low_mv=-20, high_mv=20,
+                                   legs=2 if method == 'CV' else 1, rate=rate), up=up)
+    # Existing independently replayed native reference; identical packet,
+    # timing, filter settings and exit, not an extrapolated larger DAC word.
+    assert (p.request, p.setup, p.finish, p.timing) == (reference.request, reference.setup, reference.finish, reference.timing)
+    coeff = dict(zero=0., gain=1.)
+    assert list(dummy.coordinates(p,p.channel(coeff))) == list(dummy.coordinates(reference,reference.channel(coeff)))
