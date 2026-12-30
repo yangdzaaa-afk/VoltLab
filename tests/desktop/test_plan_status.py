@@ -37,7 +37,7 @@ def test_method_evidence_is_explicit_and_scope_is_not_inferred(monkeypatch):
     monkeypatch.setattr(planning, "probe", forbidden)
     monkeypatch.setattr(planned_capture, "review", forbidden)
     monkeypatch.setattr(capture, "_idle", forbidden)
-    assert len(EDITOR_WE1) == 28
+    assert len(EDITOR_WE1) == 29 and "hmv" in EDITOR_WE1
     assert set(METHODS) == EDITOR_WE1 | FIXED.keys()
     rows = [design(k) for k in CASES] + [plan("ocp"), plan("ecn")]
     assert {row["tech"] for row in rows} == set(METHODS)

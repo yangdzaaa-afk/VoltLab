@@ -12,9 +12,9 @@ from . import planned_capture_targets as targets
 # method, NOT a validation of this particular set of inputs or attached load.
 EDITOR_WE1 = frozenset(
     "cv lsv scv tafel ca cc dpv npv dnpv swv acv shacv ftacv it dpa ddpa tpa ipad "
-    "be ssf step eis impt impe cp cpcr istep psa".split()
+    "be hmv ssf step eis impt impe cp cpcr istep psa".split()
 )
-FIXED = {"hmv": "fixed-we1", "ocp": "fixed-detached", "ecn": "fixed-detached"}
+FIXED = {"ocp": "fixed-detached", "ecn": "fixed-detached"}
 
 
 def _route(row, scope):

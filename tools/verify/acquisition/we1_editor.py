@@ -217,6 +217,7 @@ CASES.update(
             dict(ei=".010", ef="-.010", current=".010", deposit=".5", duration="3", dt=".020"),
         ),
         "pulse-hmv": ("hmv", {"ei": "0", "ef": "0.012", "rpm": "0", "modulation": "0"}),
+        "pulse-hmv-reverse": ("hmv", {"ei": "0", "ef": "-0.012", "rpm": "0", "modulation": "0"}),
     }
 )
 
@@ -262,6 +263,25 @@ def check_record(path, case, stop, mark):
         or plan["scope"] != scope_for(case)
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    if CASES[case][0] == "hmv":
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items)
+        [(name, (_, x, _, _))] = items
+        tr = name.metadata["WE1 原始记录"]
+        slots = [s["slot"] for s in tr["steps"]]
+        sign = 1 if float(plan["row"]["fields"]["ef"]) > 0 else -1
+        if (
+            len(x) != 12
+            or not np.allclose(x, sign * np.arange(1, 13) / 1000, rtol=0, atol=2e-9)
+            or tr["configuration"]["reverse"] is not (sign < 0)
+            or not slots.index(50) < slots.index(2) < slots.index(51) < slots.index(84)
+            or any(
+                len(r["raw_hex"]) != 22 or not r["raw_hex"].endswith("00")
+                for r in tr["series"]["readings"]
+            )
+        ):
+            raise ValueError("HMV 方向、两路原码、状态或零转速退出顺序有误")
     if case == "strip":
         from voltlab.acquisition.we1_record import verify
         from voltlab.workflow import we1_data
@@ -620,7 +640,10 @@ def main(argv=None):
     parser.add_argument("--we1-connected", action="store_true", required=True)
     parser.add_argument("--rde-disconnected", action="store_true")
     args = parser.parse_args(argv)
-    if args.case == "pulse-hmv" and not args.rde_disconnected:
+    hmv = args.case in CASES and CASES[args.case][0] == "hmv"
+    if hmv and args.stop:
+        parser.error("HMV 零转速验收仅核对完整的 12 个采样点")
+    if hmv and not args.rde_disconnected:
         parser.error("零转速测试需明确核实工作站背面两个 RDE 口均空置")
     if (
         not re.fullmatch(r"COM[1-9][0-9]{0,2}", args.port)

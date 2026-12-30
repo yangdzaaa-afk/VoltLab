@@ -22,7 +22,11 @@ api = fixture_api
 
 @pytest.mark.parametrize("case", we1_editor.CASES)
 def test_checked_design(api, case):
-    scope = "we1-dummy-only" if case in ("ramp", "steps", "pulse-hmv", "strip") else we1_editor.SCOPE
+    scope = (
+        "we1-dummy-only"
+        if case in ("ramp", "steps", "pulse-hmv", "pulse-hmv-reverse", "strip")
+        else we1_editor.SCOPE
+    )
     assert we1_editor.review(api, case)["scope"] == scope
 
 
@@ -557,3 +561,12 @@ def test_psa_phase_bookmark(api, monkeypatch, tmp_path):
     result = we1_editor.measure(api, "strip", PORT, False, tmp_path)
     assert result["monitor"] == len(evidence["series"]["monitor"]) and result["points"] == 8
     assert result["marked"] and result["planned"] is None
+
+
+@pytest.mark.parametrize("case", ["pulse-hmv", "pulse-hmv-reverse"])
+def test_hmv_requires_unused_rde_and_complete_run_before_io(case, tmp_path):
+    args = ["--case", case, "--port", "COM3", "--we1-connected", "--output", str(tmp_path / "unused")]
+    for extra in ([], ["--rde-disconnected", "--stop"]):
+        with pytest.raises(SystemExit) as e:
+            we1_editor.main(args + extra)
+        assert e.value.code == 2 and not (tmp_path / "unused").exists()

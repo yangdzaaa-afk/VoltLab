@@ -370,8 +370,9 @@ function planAcquisitionInfo(program) {
   add(planLabel('原厂主请求', 'Primary request'), encoding)
   add(planLabel('采集与存档', 'Capture and save'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
   const evidence = {
-    'editor-we1': planLabel('WE1 方案采集及重开', 'WE1 editor run and reopen'),
-    'fixed-we1': planLabel('仅固定 WE1 检查', 'Fixed WE1 test only'),
+    'editor-we1': program.method === 'HMV'
+      ? planLabel('WE1 零转速正反向及重开', 'WE1 both directions at 0 rpm and reopen')
+      : planLabel('WE1 方案采集及重开', 'WE1 editor run and reopen'),
     'fixed-detached': planLabel('仅断夹检查', 'Detached test only'),
   }
   add(planLabel('本方法实测', 'Method tested'), evidence[program.methodEvidence] || planLabel('待验证', 'Pending'))
