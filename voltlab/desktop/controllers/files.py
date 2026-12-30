@@ -82,7 +82,7 @@ def preferences(_api, _cmd, _p):
     return [file.name, settings]
 
 
-DATA_TYPES = (".bin", ".txt", ".csv", ".tmp", ".vlrx")
+DATA_TYPES = (".bin", ".txt", ".csv", ".tmp", ".vlrx", ".dta")
 DATA_FILTER = ";".join("*" + kind for kind in DATA_TYPES)
 
 
@@ -104,7 +104,7 @@ def read_signals(paths, *, noise=None):
 
 
 def open_data(api, cmd, p):
-    kinds = f"CHI ({DATA_FILTER})" if cmd == "open" else "CHI Retrieve (*.tmp)"
+    kinds = f"电化学数据 ({DATA_FILTER})" if cmd == "open" else "CHI Retrieve (*.tmp)"
     paths = dialogs.open_files((kinds,), multiple=True)
     items, errors = read_signals(paths or (), noise=(p or {}).get("noise") if cmd == "retrieve" else None)
     api._items.extend(items)

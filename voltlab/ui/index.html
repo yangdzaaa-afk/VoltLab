@@ -811,6 +811,7 @@
       </div>
       <div id="export">
         <button id="snapshot" class="primary">保存分析到历史记录</button>
+        <button id="preferredExport" disabled title="按工作台设置的格式导出当前图">按设置导出…</button>
         <div class="foot">
           <button id="xlsx">Excel</button><button id="png">PNG</button
           ><button id="svg" title="矢量图，可在绘图软件中编辑">SVG</button><button id="pdf">PDF</button
@@ -825,7 +826,7 @@
       <div id="hint"></div>
       <div id="next">
         <button id="benchStart" type="button" class="primary" hidden>USB 空载采集…</button>
-        <button id="bring" title="导入 BIN、TXT、CSV、TMP 等文件">导入数据…</button>
+        <button id="bring" title="导入 BIN、TXT、CSV、DTA、TMP 等文件">导入数据…</button>
         <button id="demo" title="试用三组 CV 示例">查看 CV 示例</button>
       </div>
     </aside>
@@ -1147,6 +1148,7 @@
   <script src="scripts/shell/library_filter.js"></script>
   <script src="scripts/shell/library.js"></script>
   <script src="scripts/shell/tools.js"></script>
+  <script src="scripts/shell/export_preferences.js"></script>
   <script src="scripts/shell/guide.js"></script>
   <script src="scripts/projects/snapshot.js"></script>
   <script src="scripts/projects/menu.js"></script>
