@@ -465,6 +465,11 @@ def details(group):
                     "recordedPoints": step.get("points")}
                    if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "host-be-threshold"
                    else {}),
+                **({"timedWindow": True, "guardWindows": step["count"],
+                    "guardSeconds": step["frozen"]["endpointGuardSeconds"],
+                    "recordedPoints": step.get("points")}
+                   if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "native-timed-window"
+                   else {}),
                 mode=step.get("mode", o["mode"]),
                 state=step["state"],
                 file=step["file"],

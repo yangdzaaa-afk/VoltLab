@@ -14,7 +14,7 @@ const deviceQueue = (() => {
       if(!queue.length||queue.length>32)throw Error(t('连续台架需要1–32项方案','Choose 1–32 bench steps'))
       const rows=JSON.parse(JSON.stringify(queue)), selectors=[], nodes=[]
       for(const row of rows){
-        if(!['cv','lsv','it','cp','be','eis'].includes(row.tech))throw Error(t('连续台架仅支持已核对的 CV/LSV/i–t/CP/BE/EIS','Only reviewed bounded CV/LSV/i–t/CP/BE/EIS bench schedules are supported'))
+        if(!['cv','lsv','it','cp','be','eis','impt'].includes(row.tech))throw Error(t('连续台架仅支持已核对的 CV/LSV/i–t/CP/BE/EIS/IMPT','Only reviewed bounded CV/LSV/i–t/CP/BE/EIS/IMPT bench schedules are supported'))
         const scopes=(await api('instrumentPlanTargets',{method:row.tech})).filter(s=>['external-we1-only','internal-resistor-only'].includes(s))
         const menu=select([['',t('选择实际接线','Choose actual wiring')],...scopes.map(s=>[s,wiring(s)])]);selectors.push(menu);nodes.push(line(row.name,menu))
       }
@@ -32,25 +32,30 @@ const deviceQueue = (() => {
     const g=await api('deviceQueueReview',request), first=g.steps.find(s=>s.state==='pending')
     const details=g.steps.map((s,i)=>{
       const d=el('details','');d.open=true
-      const cutoff=s.plan.ending==='host-be-threshold'
-      const extent=cutoff?t('实测截止（保护最多20点/4秒）','Measured endpoint (20-point/4-s guard)'):s.plan.program.points+t(' 点',' points')
+      const cutoff=s.plan.ending==='host-be-threshold',timed=s.plan.ending==='native-timed-window'
+      const extent=cutoff?t('实测截止（保护最多20点/4秒）','Measured endpoint (20-point/4-s guard)')
+        :timed?t('原厂定时（保护最多20窗/30秒）','Native timed endpoint (20-window/30-s guard)')
+        :s.plan.program.points+t(' 点',' points')
       d.append(el('summary',(i+1)+'. '+s.plan.row.name+' · '+wiring(s.scope)+' · '+extent),el('pre',JSON.stringify({input:s.plan.row.fields,basis:s.plan.row.basis,raw:s.plan.raw,program:s.plan.program},null,2)))
       if(cutoff)d.append(el('p',t('BE 仅在实测电流比或累计电量达到截止且原始记录核对通过后推进。20点/4秒保护、停止或通信异常会停止整个序列。','BE advances only after a verified measured current-ratio or cumulative-charge endpoint. The 20-point/4-s guard, stop, or communication failure stops the whole sequence.')))
+      if(timed)d.append(el('p',t('IMPT 存点间隔 ', 'IMPT storage interval ')+s.plan.spacingSeconds+' s'+t(' · 逻辑时长 ', ' · logical duration ')+s.plan.durationSeconds+' s'+t('。点数随完整实收窗而变；仅原厂定时截止及三路原始窗复算通过后推进。20窗/30秒保护、人工停止或失联均停止整个序列。','; stored point count depends on complete received windows. Advance only after native timed completion and verified original windows for all three channels. The 20-window/30-s guard, operator stop or lost communication stops the sequence.')))
       if(s.plan.frequencyHz){d.append(el('p',t('实际原厂频率格 / Hz（已核对点数，而非理想预览）：','Checked native frequency grid / Hz (not the ideal preview):')+s.plan.frequencyHz.join(', ')));if(s.plan.frequencyHz.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))}
       if(s.wait)d.append(el('p',s.wait));return d
     })
-    const [approve,a]=check(t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints and EIS native frequency grids, this port and the first fixture, and authorize consecutive steps on that fixture.'))
+    const [approve,a]=check(t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids and IMPT native timed endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
+    const hasTimed=g.steps.some(s=>s.state==='pending'&&s.plan.ending==='native-timed-window')
+    const [timedApproval,timedRow]=hasTimed?check(t('我接受 IMPT 的实际原厂定时存点，点数随完整窗变化；20窗/30秒是保护，不是正常截止。','I explicitly accept native IMPT timed storage with variable point counts. The 20-window/30-s guard is not a normal endpoint.')):[null,null]
     const [retry,z]=g.parent?check(t('已确认先前实验不再运行。仅重新核对未完成项，不清除设备保护。','I verified the previous run is no longer active; re-review unfinished steps only, without resetting the device guard.')):[null,null]
     const go=btn(t('开始已核对的台架序列','Start approved bench sequence'),async()=>{
       if(run||go.disabled||!go.isConnected||!$('box').open)return;go.disabled=true
-      const p=await api('deviceQueueConfirm',{key:g.key,port:g.port,firstScope:first.scope,confirmed:approve.checked,recoveryConfirmed:!!retry?.checked})
+      const p=await api('deviceQueueConfirm',{key:g.key,port:g.port,firstScope:first.scope,confirmed:approve.checked,recoveryConfirmed:!!retry?.checked,...(timedApproval?{acceptTimedEndpoint:timedApproval.checked}:{})})
       run={...p,steps:g.steps,record:null,port:g.port}
       if(!go.isConnected||!$('box').open)return await abort()
       await advance()
     })
-    const refresh=()=>{go.disabled=!approve.checked||!!(retry&&!retry.checked)}
-    approve.onchange=refresh;if(retry)retry.onchange=refresh;refresh()
-    dialog(t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...details,a,...(z?[z]:[]),go])
+    const refresh=()=>{go.disabled=!approve.checked||!!(retry&&!retry.checked)||!!(timedApproval&&!timedApproval.checked)}
+    approve.onchange=refresh;if(retry)retry.onchange=refresh;if(timedApproval)timedApproval.onchange=refresh;refresh()
+    dialog(t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...details,a,...(timedRow?[timedRow]:[]),...(z?[z]:[]),go])
   }
   async function abort(){
     const a=run;if(!a)return

@@ -95,7 +95,13 @@ def summarize(db, source, state, rows, options):
         or any(_count(d.get("分时总点数")) is not None for d in details)
         or (context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA")
     )
-    variable = any(d.get("结束方式") == VARIABLE_END for d in details) or (
+    timed_impedance = (
+        source == "instrument" and context.get("origin") == "we1-impedance"
+        and context.get("method") == "IMPT" and len(details) == 3
+        and all(d.get("定时策略") == "native-timed-window" and d.get("保护窗数") == 20
+                and d.get("计划点数") is None for d in details)
+    )
+    variable = timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
         context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA"
     )
     # A variable-termination record may write its final observed count to

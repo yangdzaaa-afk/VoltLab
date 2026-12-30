@@ -11,7 +11,7 @@ from voltlab.workflow import sequence_plan, sequence_receipt, worklist
 INTERNAL, EXTERNAL = "internal-resistor-only", "external-we1-only"
 METHODS = {
     INTERNAL: frozenset(("it", "cv", "lsv", "eis")),
-    EXTERNAL: frozenset(("it", "cv", "lsv", "cp", "be", "eis")),
+    EXTERNAL: frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impt")),
 }
 _owner = None
 
@@ -69,7 +69,7 @@ def clear_tokens(api):
 
 
 def _budget_points(offer):
-    """Fixed points or the BE read guard, never a guessed endpoint count."""
+    """Fixed points or a bounded read/window budget, never a guessed endpoint count."""
     program = offer["program"]
     if offer["row"]["tech"] == "be":
         if (offer["scope"] != EXTERNAL or program.get("points") is not None
@@ -82,6 +82,23 @@ def _budget_points(offer):
                 or offer.get("endpointGuardSeconds") != 4):
             raise ValueError("BE 必须有已核对的可变截止与保护范围")
         return 20  # budget only; no completion criterion
+    if offer["row"]["tech"] == "impt":
+        from voltlab.acquisition.checks import impt_clock
+
+        config = program.get("externalImpedance", {})
+        impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
+        if (offer["scope"] != EXTERNAL or program.get("points") is not None
+                or program.get("we1", {}).get("method") != "IMPT"
+                or config.get("method") != "IMPT" or config.get("frequency") != 2000
+                or program.get("ending") != "native-timed-window"
+                or program.get("endpointGuardPoints") != impt_clock.MAX_ATTEMPTS
+                or program.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000
+                or program.get("spacingSeconds") != config["spacing_ms"] / 1000
+                or program.get("durationSeconds") != config["duration_ms"] / 1000
+                or any(offer.get(k) != program[k] for k in ("ending", "endpointGuardPoints",
+                    "endpointGuardSeconds", "spacingSeconds", "durationSeconds", "nominalPoints"))):
+            raise ValueError("IMPT 必须核对原厂定时、存点间隔及窗口保护范围")
+        return impt_clock.MAX_ATTEMPTS  # maximum attempted complete windows, not plotted points
     points = program.get("points")
     if type(points) is not int or not 2 <= points <= sequence_plan.MAX_POINTS:
         raise ValueError("未核实目标台架或点数")
@@ -101,7 +118,7 @@ def compile_step(api, row, scope, *, group=None):
         or not isinstance(scope, str) or scope not in METHODS
         or not isinstance(row.get("tech"), str) or row["tech"] not in METHODS[scope]
     ):
-        raise ValueError("连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS 或内阻 CV/LSV/i–t/EIS；不替代执行")
+        raise ValueError("连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS/IMPT 或内阻 CV/LSV/i–t/EIS；不替代执行")
     wait_before(row)
     row.pop("waitBefore", None)
     offer = planned_capture.review(
@@ -175,7 +192,7 @@ def review(api, p):
                 count=_budget_points(f),
                 source=port + " · " + scope,
                 type=method,
-                kind="t" if method in ("i-t", "BE") else "V" if method == "CP" else "Z" if method == "IMP" else "E",
+                kind="t" if method in ("i-t", "BE") else "V" if method == "CP" else "Z" if method == "IMP" else "ZT" if method == "IMPT" else "E",
                 sample=row["name"],
                 settings={"mode": "raw"},
                 warnings=[],
@@ -231,10 +248,18 @@ def confirm(api, p):
     b = api._batch
     g = b.expect(p.get("key") if isinstance(p, dict) else None)
     capture._idle(api)
+    timed = g.get("deviceQueue") and any(
+        s["state"] == "pending" and s.get("frozen", {}).get("ending") == "native-timed-window"
+        for s in g["steps"]
+    )
+    fields = {"key", "port", "firstScope", "confirmed", "recoveryConfirmed"}
+    if timed:
+        fields.add("acceptTimedEndpoint")
     if (
         not g.get("deviceQueue")
         or g["state"] != "ready"
-        or p.keys() != {"key", "port", "firstScope", "confirmed", "recoveryConfirmed"}
+        or p.keys() != fields
+        or timed and p.get("acceptTimedEndpoint") is not True
         or p["confirmed"] is not True
         or p["recoveryConfirmed"] is not bool(g.get("parent"))
         or p["port"] != g["port"]
@@ -249,7 +274,7 @@ def confirm(api, p):
         raise ValueError(capture.device_gate.BLOCKED)
     b.start({"key": g["key"]})
     _owner = ref(api)
-    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"])
+    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"], timedAccepted=bool(timed))
     return dict(key=g["key"], index=b.position, permit=b.queue_authority["permit"])
 
 
@@ -292,6 +317,8 @@ def advance(api, p):
     try:
         capture._idle(api)
         token, f = compile_step(api, s["plan"], s["scope"], group=g)
+        if f.get("ending") == "native-timed-window" and a.get("timedAccepted") is not True:
+            raise ValueError("未单独确认 IMPT 原厂定时，未启动")
         if f != s["frozen"] or _budget_points(f) != s["count"]:
             raise ValueError("审核程序已变化，请停止并重建序列")
 
@@ -308,7 +335,7 @@ def advance(api, p):
             api,
             "instrumentPlanStart",
             dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={},
-                 **({"acceptVariableEndpoint": True} if f.get("ending") == "host-be-threshold" else {}),
+                 **({"acceptVariableEndpoint": True} if f.get("ending") in ("host-be-threshold", "native-timed-window") else {}),
                  **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {})),
         )
         if b.run is not api._session or out["record"] != s["file"]:
@@ -358,6 +385,12 @@ def finish(api, p, *, stop=False):
                 stop = True
     except Exception as exc:
         s.update(state="error", error=str(exc))
+        stop = True
+    # An operator can stop while the last complete IMPT window is in flight.
+    # The native timer may legitimately reach its endpoint on that window;
+    # the resulting file stays valid, but a stop request never authorizes
+    # the next sequence item even if a final poll races the stop button.
+    if s["type"] == "IMPT" and b.run.stop.is_set():
         stop = True
     b.run = b.current = None
     b.position = next((i for i, s in enumerate(g["steps"]) if s["state"] == "pending"), len(g["steps"]))

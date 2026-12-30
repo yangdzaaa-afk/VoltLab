@@ -93,3 +93,49 @@ const jq=()=>vm.runInContext('deviceQueue',ctx),button=t=>elements.find(x=>x.tag
 })().catch(e=>{console.error(e);process.exitCode=1})
 """
     subprocess.run([node, "-e", js, str(script)], check=True, timeout=12)
+
+
+def test_impt_queue_needs_separate_timed_approval_before_auto_advance():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required for actual foreground script")
+    script = Path(__file__).resolve().parents[2] / "voltlab/ui/scripts/workflow/device_queue.js"
+    js = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict')
+const calls=[],seen=[],errors=[],elements=[];const box={open:true,addEventListener(){},removeEventListener(){}}
+const make=(tag,textContent='')=>{let o={tag,textContent,isConnected:true,children:[],append(...v){this.children.push(...v)}};elements.push(o);return o}
+const scope='external-we1-only',key='impt',timed={name:'timed',tech:'impt'},next={name:'next',tech:'it'},last={name:'last',tech:'it'}
+const timedPlan={row:timed,raw:{zdt:'3',duration:'5'},program:{points:null,ending:'native-timed-window',endpointGuardPoints:20,endpointGuardSeconds:30},ending:'native-timed-window',spacingSeconds:3,durationSeconds:5,nominalPoints:2}
+const simple=row=>({row,raw:{},program:{points:4}})
+const ctx={queue:[timed,next,last],playing:false,watching:false,files:[],view:'wave',el:make,btn:(t,f)=>{const b=make('button',t);b.click=f;return b},
+ line:(t,v)=>{const o=make('line',t);o.control=v;return o},select:(rows)=>Object.assign(make('select'),{value:rows[1][0]}),
+ dialog:(title,parts)=>{box.open=true;box.parts=parts;box.title=title},$:()=>box,payload:()=>({}),status:()=>{},text:()=>{},issue:x=>errors.push(''+x),
+ guard:f=>f(),MutationObserver:class{observe(){} disconnect(){}},signalInput:{present:async v=>seen.push(v.record),finish:()=>{}},
+ api:async(cmd,p)=>{
+ calls.push([cmd,p])
+ if(cmd==='instrumentPlanTargets')return [scope]
+ if(cmd==='instrumentInfo')return {ports:['COM3'],blockedPorts:[]}
+ if(cmd==='deviceQueueReview')return {key,port:'COM3',steps:[timedPlan,simple(next),simple(last)].map(plan=>({scope,state:'pending',plan}))}
+ if(cmd==='deviceQueueConfirm'){assert(p.confirmed&&p.acceptTimedEndpoint===true);return {key,index:0,permit:'p0'}}
+ if(cmd==='deviceQueueAdvance'){assert([0,1].includes(p.index));return {record:p.index?'next.vlt':'impt.vlt'}}
+ if(cmd==='deviceQueueFinish'){assert(p.record==='impt.vlt');return {state:'running',index:1,permit:'p1',done:1}}
+ if(cmd==='deviceQueueStop'){assert(p.record==='next.vlt');return {state:'stopped',done:1}}
+ throw Error(cmd)}}
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),ctx)
+const jq=()=>vm.runInContext('deviceQueue',ctx),button=t=>elements.find(x=>x.tag==='button'&&x.textContent===t)
+;(async()=>{await jq().open();await button('核对全部步骤，不启动').click()
+ assert(elements.some(x=>x.textContent.includes('原厂定时（保护最多20窗/30秒）')))
+ assert(elements.some(x=>x.textContent.includes('存点间隔 3 s')&&x.textContent.includes('逻辑时长 5 s')))
+ assert(!elements.some(x=>x.textContent.includes('null 点')))
+ const start=button('开始已核对的台架序列');assert(start.disabled)
+ const checks=elements.filter(x=>x.type==='checkbox');assert.equal(checks.length,2)
+ checks[0].checked=true;checks[0].onchange();assert(start.disabled);await start.click()
+ assert(!calls.some(([k])=>k==='deviceQueueConfirm'))
+ checks[1].checked=true;checks[1].onchange();assert(!start.disabled);await start.click()
+ assert.deepEqual(seen,['impt.vlt'])
+ await jq().finish({state:'complete'});assert.deepEqual(seen,['impt.vlt','next.vlt'])
+ await jq().finish({state:'error',error:'stop'});assert.equal(jq().active,false)
+ assert(!calls.some(([cmd,p])=>cmd==='deviceQueueAdvance'&&p.index===2));assert.equal(errors.length,0)
+})().catch(e=>{console.error(e);process.exitCode=1})
+"""
+    subprocess.run([node, "-e", js, str(script)], check=True, timeout=12)

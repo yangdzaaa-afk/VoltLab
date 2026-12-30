@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from voltlab.acquisition.checks import frequency
+from voltlab.acquisition.checks import frequency, impt_clock
 from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.workflow import sessions
 
@@ -55,11 +55,51 @@ def inspect(group, step, path):
     program = step["frozen"]["program"]
     context = settings.get("capture", {})
     be_endpoint = step["type"] == "BE" and program.get("ending") == "host-be-threshold"
-    external_impedance = step["type"] == "IMP" and "externalImpedance" in program
+    timed_impedance = step["type"] == "IMPT"
+    external_impedance = step["type"] in ("IMP", "IMPT") and "externalImpedance" in program
     if be_endpoint and (step["scope"] != "external-we1-only" or program.get("points") is not None
             or program.get("endpointGuardPoints") != 20 or step["count"] != 20
             or meta.get("结束方式") != "实测电流比/累计电量截止" or meta.get("保护点数") != 20):
         raise ValueError("BE 截止与已审核的保护范围不符")
+    if timed_impedance:
+        config = program.get("externalImpedance", {})
+        impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
+        events = meta.get("定时窗核查")
+        if (
+            not external_impedance or step["scope"] != "external-we1-only"
+            or program.get("points") is not None or program.get("ending") != "native-timed-window"
+            or step["count"] != impt_clock.MAX_ATTEMPTS
+            or program.get("endpointGuardPoints") != step["count"]
+            or program.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000
+            or len(items) != 3 or type(events) is not list or not 1 <= len(events) <= step["count"]
+            or sum(event.get("stored") is True for event in events) != size
+            or any(
+                n.metadata.get("计划点数") is not None
+                or n.metadata.get("外接阻抗") is not True
+                or n.metadata.get("内置电阻") is not False
+                or n.metadata.get("端口") != group["port"]
+                or n.metadata.get("连接位置") != "本机 USB"
+                or n.metadata.get("检查设置") != config
+                or n.metadata.get("保护窗数") != step["count"]
+                or n.metadata.get("定时策略") != "native-timed-window"
+                or n.metadata.get("设定逻辑时长 / s") != config["duration_ms"] / 1000
+                or n.metadata.get("设定存点间隔 / s") != config["spacing_ms"] / 1000
+                or n.metadata.get("定时窗核查") != events
+                or d[0] != "ZT" or len(d[1]) != size
+                for n, d in items
+            )
+        ):
+            raise ValueError("IMPT 定时窗、同步记录或冻结保护范围不符")
+        # sessions.load recomputes the actual original timing from every
+        # retained selected and non-selected window (not the nominal grid).
+        if state == "complete" and (
+            meta.get("定时结束") != "native-stored-time"
+            or events[-1].get("ending") is not True
+            or any(n.metadata.get("定时结束") != "native-stored-time" for n, _ in items)
+            or meta.get("定时未完成窗") or meta.get("定时异常原码")
+            or not 2 <= size <= len(events)
+        ):
+            raise ValueError("IMPT 未达到已复算的原厂实际定时截止")
     if step["type"] == "IMP":
         if (data[0] != "Z" or getattr(name, "frames", None) is None or len(name.frames) != size
                 or data[3] is None or step["frozen"].get("frequencyHz", [])[:size] != data[3].tolist()
@@ -89,7 +129,7 @@ def inspect(group, step, path):
             if (context.get("origin") != "we1-impedance" or meta.get("外接阻抗") is not True
                     or meta.get("内置电阻") is not False or meta.get("端口") != group["port"]
                     or meta.get("核对的实验方案") != step["frozen"]):
-                raise ValueError("外接 EIS 未核对本机接线、原始窗或方案")
+                raise ValueError("外接阻抗未核对本机接线、原始窗或方案")
         else:
             evidence = meta.get("WE1 原始记录")
             if state == "complete":
@@ -111,8 +151,8 @@ def inspect(group, step, path):
     if state == "complete":
         integrity = summary["integrity"]
         if (
-            (not 2 <= size <= step["count"] if be_endpoint else size != step["count"])
-            or len(items) != 1
+            (not 2 <= size <= step["count"] if be_endpoint or timed_impedance else size != step["count"])
+            or len(items) != (3 if timed_impedance else 1)
             or summary["points"] != size
             or summary["closed"] is not True
             or summary["exitSent"] is not True
@@ -122,8 +162,10 @@ def inspect(group, step, path):
             # It is not a fixed acquisition count; normal endpoint above is
             # independently verified. Accept explicit future variable status
             # too, but never accept short/excess/unknown evidence.
-            or integrity["plan"] not in (("matched", "variable") if be_endpoint else ("matched",))
-            or meta.get("溢出点数", 0)
+            or integrity["plan"] not in (("variable",) if timed_impedance else
+                ("matched", "variable") if be_endpoint else ("matched",))
+            or timed_impedance and summary["expected"] is not None
+            or any((n.metadata or {}).get("溢出点数", 0) for n, _ in items)
         ):
             raise ValueError("本段点数、退出、关闭、溢出或文件证据不符，不能运行下一项")
     return items, settings, state
