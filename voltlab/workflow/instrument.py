@@ -238,7 +238,7 @@ class InstrumentStream(Stream):
                 self.info.pop("采样间隔 / s")
                 self.info.update(
                     {
-                        "交流幅值 / mV": 5,
+                        "交流幅值 / mV": getattr(p, "amplitude_mv", 5),
                         "每路窗长": dummy.spectral.N,
                         waveforms.FIELD: self.compound.size,
                         "每点读取次数": 2 * dummy.spectral.N,
@@ -394,7 +394,7 @@ class InstrumentStream(Stream):
                 "外接模拟电解池": "原科思特 WE1",
                 "外接阻抗": True,
                 "电位说明": "仅无源 WE1，不是样品。不做 RHE 或面积换算。",
-                "验证范围": "原厂离线回放及受限协议；外接实机待验，不代表精度认证。",
+                "验证范围": "原 WE1 无源模拟电解池限定参数，未验证真实样品或端子精度。",
             })
             self.info["电流检查上限 / A"] = 100e-6
             self.info["电位检查上限 / V"] = 0.05

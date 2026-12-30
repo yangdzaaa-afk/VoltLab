@@ -46,9 +46,16 @@ def symmetric(a, b, allowed):
     return int(abs(a) * 1000)
 
 
-def impedance(method, raw):
-    if raw["bias"] != "off" or number(raw["amp"]) != 5:
-        raise ValueError("内阻阻抗仅支持关闭直流偏置附件、5 mV 正弦激励")
+def impedance(method, raw, *, external=False):
+    amplitude = number(raw["amp"])
+    reduced = (
+        external and method in ("impe", "impt") and number(raw["freq"]) == 2000 and amplitude == 2
+    )
+    if raw["bias"] != "off" or (amplitude != 5 and not reduced):
+        if external and method in ("impe", "impt"):
+            raise ValueError("外接定频阻抗要求关闭直流偏置附件，2000 Hz 可选 2 或 5 mV")
+        raise ValueError("阻抗要求关闭直流偏置附件、5 mV 正弦激励")
+    options = dict(amplitude_mv=2) if reduced else {}
     if method == "eis":
         if (
             number(raw["ei"]) != 0
@@ -75,7 +82,7 @@ def impedance(method, raw):
         spacing, duration = number(raw["zdt"]) * 1000, number(raw["duration"]) * 1000
         if spacing != spacing.to_integral_value() or duration != duration.to_integral_value():
             raise ValueError("IMPT 定时参数精度超出已核对域")
-        return dict(method="IMPT", frequency=2000, spacing_ms=int(spacing), duration_ms=int(duration))
+        return dict(method="IMPT", frequency=2000, spacing_ms=int(spacing), duration_ms=int(duration), **options)
     a, b = number(raw["ei"]), number(raw["ef"])
     symmetric(a, b, (10,))
     if number(raw["zcycles"]) != 1:
@@ -85,6 +92,7 @@ def impedance(method, raw):
         frequency=integer(raw["freq"], "频率"),
         step_mv=integer(raw["si"], "电位间隔"),
         up=a < b,
+        **options,
     )
 
 
@@ -108,7 +116,7 @@ def resolve_external(row):
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     fixed_common(raw)
-    config = impedance(method, raw)
+    config = impedance(method, raw, external=True)
     plan = external_impedance.resolve(config)
     if method == "impe" and plan.count != summary["samples"]:
         raise ValueError("外接阻抗方案点数与已核对采集不符")

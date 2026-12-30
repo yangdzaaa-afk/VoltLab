@@ -1,18 +1,83 @@
 """Read-only comparison of saved internal or WE1 impedance records and 21.02."""
 
 import argparse
+import struct
 from pathlib import Path
 
 import numpy as np
 
 from tools.verify.acquisition.frequency import SweepHost
-from tools.verify.acquisition.spectral import SpectralHost
+from tools.verify.acquisition.spectral import OBJ, SITES, SpectralHost, X, Y
 from voltlab.acquisition import dummy, external_impedance
 from voltlab.workflow import sessions
 
 
 def calibration(md, channel):
     return dict(zero=md[channel + "零点 / V"], gain=md[channel + "增益"])
+
+
+class TimedHost(SpectralHost):
+    """Feed real complete windows and measured decision times, never the desired X axis."""
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        self.floats({0x1604: self.plan.spacing_ms / 1000, 0x1620: self.plan.duration_ms / 1000})
+
+    def output(self, em, addr, *args):
+        if addr == SITES[0] and not self.original:
+            self.epoch = self.get(OBJ + 0x1F3C)
+        super().output(em, addr, *args)
+        if addr == SITES[0]:
+            # The next emulated GetTickCount advances by one millisecond.
+            self.ticks = self.epoch + self.events[len(self.original) - 1]["decision_ms"] - 1
+
+    def verify_timed(self, plan, items, md, state):
+        self.events = md["定时窗核查"]
+        name, (_, x, mag, _) = items[0]
+        raw = iter(name.frames)
+        self.frames_in = [
+            next(raw) if event["stored"] else bytes.fromhex(event["raw_hex"]) for event in self.events
+        ]
+        assert next(raw, None) is None
+        self.simulate = False
+        self.original = []
+        ratio = md["设备参考系数"]
+        self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
+        current = calibration(md, "ADC ")
+        self.voltage = calibration(md, "第二通道")
+        self.spec = plan.channel(current, self.voltage, external=True)
+        self.replay(
+            plan,
+            check=md["启动检查"]["raw"].to_bytes(4, "little"),
+            internal=False,
+            partial=state != "complete",
+            **current,
+        )
+        assert self.cursor == len(self.rx) and len(self.original) == len(self.frames_in)
+        expected = list(plan.setup(ratio))
+        for i in range(len(self.original)):
+            expected.extend(plan.steps(i, 0, ratio))
+        if not self.partial:
+            expected.extend(plan.finish())
+        self.check_transactions(expected, 19)
+        n = self.get(OBJ + 0x1340)
+        assert n == len(x)
+        selected = [event for event in self.events if event["stored"]]
+        assert self.series(X, n) == tuple(e["native_seconds"] for e in selected)
+        assert np.array_equal(x, [e["received_s"] for e in selected])
+        assert np.array_equal(x, name.source["主机收到时间 / s"])
+        offset = self.get(OBJ + 0x1348) // 2 if self.partial else n
+        assert np.array_equal(self.series(Y, n), items[1][1][2])
+        assert np.array_equal(self.series(Y + 4 * offset, n), items[2][1][2])
+        observed = []
+        for i, (frame, output) in enumerate(zip(self.frames_in, self.original, strict=True)):
+            pkt, _ = self.spec.sample(frame, i + 1)
+            assert (*pkt.values, pkt.auxiliary[14]) == output
+            if self.events[i]["stored"]:
+                observed.append(output)
+        assert np.array_equal(np.array(observed).T, [items[1][1][2], items[2][1][2], mag])
+        print(f"IMPT · {state} · 完整窗 {len(self.frames_in)} · 存点 {n}")
+        return n
 
 
 def check(host, sweep, items, md, state):
@@ -25,12 +90,16 @@ def compare_windows(host, sweep, items, md, state, *, external=False):
     if external:
         assert md["外接阻抗"] is True and md["外接切换证据"] == {"slot": 2, "wait_ms": 17}
         plan = external_impedance.resolve(md["检查设置"])
-        assert plan.method in ("IMP", "IMPE"), "定时存点需独立回放时钟和未存窗口"
+        assert plan.method in ("IMP", "IMPE", "IMPT")
     else:
         plan = dummy.resolve(md["检查设置"])
     name, (kind, x, y, f) = items[0]
     n = len(x)
-    if external and state == "incomplete":
+    timed = external and plan.method == "IMPT"
+    if timed:
+        assert state in ("complete", "stopped") and 2 <= n <= plan.count
+        assert md["端口关闭"] is True and md["退出序列"] == "已发送"
+    elif external and state == "incomplete":
         assert md.get("恢复提示")
     else:
         assert state in ("complete", "stopped") and (state == "stopped" or n == plan.count)
@@ -56,6 +125,8 @@ def compare_windows(host, sweep, items, md, state, *, external=False):
         assert all(
             label.frames == name.frames and np.array_equal(d[1], x) and d[0] == kind for label, d in items
         )
+        if timed:
+            return host.verify_timed(plan, items, md, state)
         args.update(current=calibration(md, "ADC "), voltage=calibration(md, "第二通道"))
     assert em.verify(plan, **args) == n
     if plan.method == "IMP":
@@ -74,13 +145,17 @@ def compare_windows(host, sweep, items, md, state, *, external=False):
 
 def compare(exe, paths, *, external=False):
     host = SpectralHost(exe)
+    clock = None
     sweep = SweepHost(exe)
     total = 0
     for path in paths:
         items, _, state = sessions.load(path, single_input=True)
         md = items[0][0].metadata
         if external:
-            total += compare_windows(host, sweep, items, md, state, external=True)
+            if md["方法"] == "IMPT" and clock is None:
+                clock = TimedHost(exe)
+            replay = clock if md["方法"] == "IMPT" else host
+            total += compare_windows(replay, sweep, items, md, state, external=True)
             print(f"退出序列{md['退出序列']}，端口关闭 {md['端口关闭']}。仅比对已接收的完整窗。")
         else:
             total += check(host, sweep, items, md, state)
@@ -94,6 +169,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("records", nargs="+", type=Path)
-    parser.add_argument("--we1", action="store_true", help="外接 IMP/IMPE，允许比较异常中断前的完整窗")
+    parser.add_argument(
+        "--we1", action="store_true", help="外接 IMP/IMPE（含中断前完整窗）或 IMPT（正常结束或主动停止）"
+    )
     args = parser.parse_args()
     compare(args.exe, args.records, external=args.we1)

@@ -922,18 +922,29 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('strong', heading))
   if (we1 && impedance) {
     const sweep = program.externalImpedance
-    const verified = label === 'IMP' && sweep?.low === 100 && sweep.high === 1000 && sweep.density === 5
-    const evidence = verified
-      ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
-      : instrumentLabel('该参数组合尚未通过实机验收。', 'This configuration is pending hardware verification.')
-    box.append(el('p', evidence + instrumentLabel('跨频段曾出现通信中断。退出未确认时请保持模拟池接线并现场核实。检查窗为 100 µA、0.05 V。', ' Cross-band sweeps have encountered communication faults. If exit is unconfirmed, keep the dummy connected and check the instrument on site. Check limits are 100 µA and 0.05 V.')))
+    if (label === 'IMP') {
+      const band = sweep?.density === 5 ? sweep.high + '/' + sweep.low : ''
+      const evidence = band === '1000/100'
+        ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
+        : band === '1000/1'
+          ? instrumentLabel('此频段在 WE1 模拟池收齐 16 点。', 'All 16 points were acquired on the WE1 dummy cell.')
+          : band === '5000/100'
+            ? instrumentLabel('此频段此前中断两次，调整绘图时序后一次收齐 9 点。', 'Two previous interruptions. One 9-point run completed with revised preview timing.')
+            : instrumentLabel('该参数组合尚未通过实机验收。', 'This configuration is pending hardware verification.')
+      box.append(el('p', evidence))
+    } else {
+      const amp = sweep?.amplitude_mv ?? 5
+      box.append(el('p', instrumentLabel('交流幅值 ', 'AC amplitude ') + amp + ' mV · ' + sweep.frequency + ' Hz'))
+      if (amp === 5) box.append(el('p', instrumentLabel('此模拟池在 2 kHz、5 mV 试读时曾超过 100 µA 峰峰值。可返回方案选择 2 mV。', 'At 2 kHz and 5 mV this dummy cell previously exceeded 100 µA peak-to-peak during the pilot. To use 2 mV, edit the plan.')))
+    }
+    box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
   if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
   if (reviewed.nativeCP) {
-    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。新增参数仅原厂报文/坐标回放及合成USB核对，外接实机待验；电流为设定值。', '. New parameters have vendor packet/axis replay and simulated USB verification only; external hardware pending. Current is setpoint, not measured.')))
+    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
   }
   if (reviewed.nativeScan) {
-    box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。新增非对称扫描经原厂完整报文与坐标回放、模拟 USB 核对，外接实机待验。', '. Non-symmetric scans have native packet/axis replay and memory USB evidence; external hardware verification is pending.')))
+    box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。请核对扫描方向与各段点数。', '. Check the direction and count for each leg.')))
   }
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
   const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
@@ -942,7 +953,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint
   if (itEndpoint) {
     box.append(el('p', reviewed.row.name + ' · i-t · ' + instrumentLabel('累计电量截止 |Q| ≥ ', 'Accumulated charge cutoff |Q| ≥ ') + reviewed.chargeLimitC + ' C · ' + instrumentLabel('最长时长 ', 'Maximum duration ') + reviewed.maximumDurationS + ' s'))
-    box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。真实外接自动截止待实机复核。', ' readings. Hardware verification of the external automatic cutoff is pending.')))
+    box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。记录中保留实际截止原因。', ' readings. The record retains the observed stop reason.')))
   } else if (imptEndpoint) {
     box.append(el('p', reviewed.row.name + ' · IMPT · ' + instrumentLabel('设定存点间隔 ', 'Requested storage interval ') + reviewed.spacingSeconds + ' s · ' + instrumentLabel('原厂逻辑时长 ', 'Native logical duration ') + reviewed.durationSeconds + ' s'))
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。20 窗/30 s 是保护，不是计划点数。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. 20 windows / 30 s are guards, not an expected count.')))

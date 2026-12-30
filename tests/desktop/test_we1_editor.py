@@ -352,3 +352,99 @@ def test_charge_cutoff_acceptance_tool_uses_live_marks_and_complete_raw_record(
     result = we1_editor.measure(api, case, "COM3", False, tmp_path)
     assert result["state"] == "complete" and result["points"] == count
     assert 2 <= result["marked"] < count and not wire.steps
+
+
+@pytest.mark.parametrize("case", ["bias-2mv", "time-2mv", "spaced-2mv"])
+def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypatch, case):
+    from copy import deepcopy
+
+    from tests.desktop import test_impt_timed as clock
+    from voltlab.workflow import external_impedance_record
+
+    q = we1_editor.review(api, case)
+    config = q["program"]["externalImpedance"]
+    c = external_impedance.resolve(config)
+    assert c.amplitude_mv == config["amplitude_mv"] == 2
+    if case == "bias-2mv":
+        wire = setup_peer(monkeypatch, c, [point(c, 0.06) for _ in range(c.count)])
+        start(api, q)
+    else:
+        times = [2917, 5548, 8179] if case == "time-2mv" else [2917, 5546, 8177, 10806, 13435]
+        wire, _ = clock.peer(monkeypatch, q, times)
+        clock.start(api, q)
+    run = api._session
+    run.thread.join(6)
+    assert run.state == "complete", run.error
+    requests = [packet for packet in wire.sent if packet[:2] == b"\x63\x00"]
+    assert requests and all(packet[14:16] == b"\x73\x00" for packet in requests)
+    items, settings, state = sessions.load(run.path)
+    assert len(items) == 3 and all(n.metadata["交流幅值 / mV"] == 2 for n, _ in items)
+    bad = deepcopy(items)
+    bad[2][0].metadata["交流幅值 / mV"] = 5
+    with pytest.raises(ValueError, match="幅值"):
+        external_impedance_record.verify(bad, settings, state)
+    spec = run.spec
+    with pytest.raises(IOError, match="峰峰值"):
+        spec.pilot(bytes.fromhex("2389ff76b1cf0004"))
+
+
+def test_reduced_amplitude_is_opt_in_for_fixed_frequency_we1_only(api):
+    from voltlab.acquisition import dummy
+
+    q = we1_editor.review(api, "bias")
+    old = q["program"]["externalImpedance"]
+    assert "amplitude_mv" not in old
+    c = external_impedance.resolve(old)
+    assert c.amplitude_mv == 5
+    assert [data[14:16] for data, _ in c.steps(0, -0.01, 1.0) if data[0] == 99] == [b"\x21\x01"] * 2
+    small = dict(old, amplitude_mv=2)
+    with pytest.raises(ValueError):
+        dummy.resolve(small)
+    for bad in (
+        dict(small, amplitude_mv=True),
+        dict(small, amplitude_mv=3),
+        dict(small, frequency=5000),
+        dict(method="IMP", high=1000, low=100, density=5, amplitude_mv=2),
+    ):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(bad)
+
+
+@pytest.mark.parametrize("ratio_hit", [True, False])
+def test_ratio_before_live_frame_requires_raw_endpoint(api, monkeypatch, tmp_path, ratio_hit):
+    from tests.desktop import test_be_endpoint
+    from voltlab.desktop.controllers import capture
+
+    case = "be-ratio"
+    currents = [5e-6, 4e-6] if ratio_hit else [4.5e-6] * 12
+    wire, _ = test_be_endpoint.wirepoints(monkeypatch, we1_editor.design(case), currents)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    if not ratio_hit:
+        with pytest.raises(ValueError, match="电流比未独立触发"):
+            we1_editor.measure(api, case, "COM3", False, tmp_path)
+        return
+    result = we1_editor.measure(api, case, "COM3", False, tmp_path)
+    assert result["state"] == "complete" and result["points"] == 2
+    assert result["mark"] is result["marked"] is None and not result["frames"]
+    assert 79 < result["ratio_pct"] < 81 and not wire.steps
+
+
+
+@pytest.mark.parametrize("case", ["bias", "bias-2mv"])
+def test_pilot_limit_does_not_automatically_reduce_amplitude(api, monkeypatch, case):
+    q = we1_editor.review(api, case)
+    plan = external_impedance.resolve(q["program"]["externalImpedance"])
+    pilot = bytes.fromhex("2389ff76b1cf0004")
+    wire = setup_peer(monkeypatch, plan, [pilot], bad_frame=True)
+    pilot_index = next(i for i, (_, raw) in enumerate(wire.steps) if raw == pilot)
+    # No next filter or full capture request is allowed after a rejected pilot.
+    del wire.steps[pilot_index + 1 : -len(plan.finish(0))]
+    start(api, q)
+    run = api._session
+    run.thread.join(6)
+    assert run.count == 0 and "峰峰值" in run.error
+    assert ("选择 2 mV" in run.error) == (case == "bias")
+    assert run.trace["exit_sequence"] == "sent" and not wire.steps
+    assert run.diagnostic["拒绝的阻抗原码"]["pilot"] == pilot.hex()

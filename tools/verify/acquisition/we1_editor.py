@@ -24,6 +24,14 @@ CASES = {
     "bias": ("impe", dict(ei="-.010", ef=".010", freq="2000", si="5")),
     "time": ("impt", dict(ei="0", freq="2000", zdt="1", duration="5")),
     "spaced": ("impt", dict(ei="0", freq="2000", zdt="3", duration="6")),
+    "bias-2mv": ("impe", dict(ei="-.010", ef=".010", freq="2000", si="5", amp="2")),
+    "time-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="5", amp="2")),
+    "spaced-2mv": ("impt", dict(ei="0", freq="2000", zdt="3", duration="9", amp="2")),
+    "longer-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="9", amp="2")),
+    "be-ratio": (
+        "be",
+        dict(ei=".005", pre="0", preTime="0", dt=".1", duration="2", ratio="90", charge=".000005"),
+    ),
     "be": (
         "be",
         dict(ei=".005", pre="0", preTime="0", dt=".1", duration="2", ratio="0", charge=".000005"),
@@ -89,6 +97,35 @@ def check_record(path, case, stop, mark):
         or plan["scope"] != SCOPE
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    # A two-point BE endpoint may precede the first live frame. Require
+    # independent raw verification instead of inventing a live bookmark.
+    if case == "be-ratio" and not stop:
+        from voltlab.acquisition.we1_record import verify
+
+        [(name, (_, x, y, _))] = items
+        endpoint = verify(name.metadata["WE1 原始记录"]).trace["series"]["endpoint"]
+        if (
+            endpoint != name.metadata["截止证据"]
+            or endpoint["reasons"] != ["ratio"]
+            or endpoint["index"] != len(x)
+            or len(x) != len(y)
+            or len(x) < 2
+            or not np.isfinite([x, y]).all()
+            or not 0 <= endpoint["ratio_pct"] < 90
+            or abs(endpoint["charge_C"]) >= 5e-6
+            or mark is not None
+        ):
+            raise ValueError("BE 电流比未独立触发或原码不符")
+        return dict(
+            file=path.name,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            state=state,
+            points=len(x),
+            marked=None,
+            channels=1,
+            planned=plan["program"]["points"],
+            ratio_pct=endpoint["ratio_pct"],
+        )
     cut, _, label = sessions.load(path, mark, cut=True)
     n, m = len(items[0][1][1]), len(cut[0][1][1])
     if label != "bookmark" or not 2 <= m <= n:
@@ -136,12 +173,18 @@ def measure(api, case, port, stop, folder):
     )
     run = api._session
     mark, frames = None, []
+    terminal_only = case == "be-ratio" and not stop
     deadline = monotonic() + (75 if case == "low" else 40)
     try:
         while run.thread.is_alive():
             if monotonic() > deadline:
                 raise TimeoutError("请求停止，等待在途采样退出")
-            if run.accepting and run.counts[0] >= 2 and (not frames or run.counts[0] > frames[-1]):
+            if (
+                not terminal_only
+                and run.accepting
+                and run.counts[0] >= 2
+                and (not frames or run.counts[0] > frames[-1])
+            ):
                 if mark is None:
                     mark = call(api, "pin", note="WE1 实时核对")
                 status = call(api, "poll")
@@ -159,8 +202,7 @@ def measure(api, case, port, stop, folder):
     if run.error or getattr(run, "message", ""):
         raise ValueError(run.error or run.message)
     if not (
-        frames
-        and mark
+        (terminal_only or (frames and mark))
         and run.path == folder / started["record"]
         and run.trace.get("closed") is True
         and run.trace.get("exit_sequence") == "sent"

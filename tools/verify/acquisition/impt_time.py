@@ -95,13 +95,13 @@ class ClockProbe(SpectralHost):
             self.active = self.cursor, self.cursor + len(raw), False
             self.rx += raw
 
-    def measure(self, spacing, duration, wire_ms, *, internal=True):
+    def measure(self, spacing, duration, wire_ms, *, internal=True, amplitude_mv=5):
         self.spacing, self.duration, self.wire_ms = spacing, duration, wire_ms
         self.events, self.frames_in, self.original = [], [], []
         self.active = None
         self.voltage = dict(zero=single(0.008), gain=single(0.994))
         self.em.mem_write(0xD915E8, struct.pack("<f", 1.0))
-        plan = sp.resolve(dict(method="IMPT", frequency=2000, windows=10))
+        plan = sp.Check("IMPT", 2000, 10, 0, True, amplitude_mv=amplitude_mv)
         current = dict(zero=single(0.007), gain=single(0.993))
         self.spec = plan.channel(current, self.voltage)
         error = None

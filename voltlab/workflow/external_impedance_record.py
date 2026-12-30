@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import asdict
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 
 import numpy as np
@@ -100,6 +101,15 @@ def verify(items, settings, state, *, prefix=False):
             or md.get("外接阻抗") is not True
         ):
             raise ValueError("外接阻抗切换记录或采集配置不符")
+        amplitude = getattr(plan, "amplitude_mv", 5)
+        if any(n.metadata.get("交流幅值 / mV") != amplitude for n, _ in items):
+            raise ValueError("外接阻抗各通道的激励幅值与方案不符")
+        try:
+            requested = Decimal(str(saved["row"]["fields"]["amp"]))
+        except InvalidOperation as exc:
+            raise ValueError("外接阻抗审核幅值无效") from exc
+        if not requested.is_finite() or requested != amplitude:
+            raise ValueError("外接阻抗激励幅值与原始输入不符")
         if plan.method == "IMP":
             spec = plan.channel(*[_pair(md, label + " 档") for label in
                                     ("第一通道 10 V", "第二通道 10 V", "第一通道 2.5 V", "第二通道 2.5 V")],

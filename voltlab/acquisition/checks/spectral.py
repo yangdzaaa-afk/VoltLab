@@ -1,11 +1,10 @@
-"""Two 24-bit FFT windows on the internal resistor, fixed 5 mV excitation.
+"""One pilot and one full two-channel capture per fixed-frequency point.
 
-No automatic range, external output, custom frames or acquisition replay.
-One small pilot and one full two-channel capture form a complete saved point.
+The original 5 mV route is shared. The lower 2 mV route is WE1 only.
 """
 
 import struct
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from time import perf_counter, sleep
 
 from ..decoders.adc import single
@@ -36,7 +35,13 @@ def level(potential, ratio):
     return dac.bias(potential, ratio)[0]
 
 
-def _window_command(frequency, record):
+def _window_command(frequency, record, amplitude_mv=5):
+    # Exact slot 99 words from the original 21.02 host at 2 kHz.
+    # No interpolation and no silent reduction of the user's amplitude.
+    if type(amplitude_mv) is not int or not (
+        amplitude_mv == 5 or (amplitude_mv == 2 and frequency == 2000)
+    ):
+        raise ValueError("阻抗激励与已核对的频率、幅值不符")
     lo, hi, ticks = CLOCKS[frequency]
     return _packet(
         99,
@@ -45,7 +50,7 @@ def _window_command(frequency, record):
         1,
         lo,
         hi,
-        289,
+        115 if amplitude_mv == 2 else 289,
         0,
         N,
         65516,
@@ -67,6 +72,7 @@ class Check:
     count: int
     step_mv: int
     up: bool
+    amplitude_mv: int = field(default=5, kw_only=True)
     interval = 1.0
     sensitivity = SENSITIVITY
     range_code = 4
@@ -128,11 +134,11 @@ class Check:
         yield offset, 2
         yield MUX, 5
         yield FILTER, 100
-        yield _window_command(self.frequency, False), 0
+        yield _window_command(self.frequency, False, self.amplitude_mv), 0
         yield FILTER, 100
         yield offset, 2
         yield MUX, 5
-        yield _window_command(self.frequency, True), 0
+        yield _window_command(self.frequency, True, self.amplitude_mv), 0
 
     def finish(self, last=None):
         exit_steps = _finish()
@@ -391,6 +397,11 @@ def external_setup(plan, ratio):
 def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check, external=False):
     if type(external) is not bool:
         raise ValueError("阻抗接线类型无效")
+    if isinstance(plan, Check) and (
+        type(plan.amplitude_mv) is not int
+        or not (plan.amplitude_mv == 5 or external and plan.frequency == 2000 and plan.amplitude_mv == 2)
+    ):
+        raise ValueError("2 mV 仅允许外接 WE1 的 2000 Hz 定频阻抗")
     if type(plan) is Timed and not external:
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
@@ -521,9 +532,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                         series["timed_pending_pilot"] = pilot.hex()
                     try:
                         spec.pilot(pilot)
-                    except (ValueError, IOError):
+                    except (ValueError, IOError) as exc:
                         if external:
                             series["rejected"] = {"index": i+1, "slot": 99, "pilot": pilot.hex()}
+                            if isinstance(exc, IOError) and plan.amplitude_mv == 5:
+                                raise IOError(f"{exc}。请核对原 WE1 接线，2 kHz 可在方案中选择 2 mV") from exc
                         raise
                 else:
                     # The finite block takes just over 1 s at 115200 baud.

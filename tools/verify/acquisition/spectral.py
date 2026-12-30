@@ -78,7 +78,7 @@ class SpectralHost(InternalHost):
                 0x15EC: p.step_mv / 1000,
                 0x1604: 1.0,
                 0x1620: p.count,
-                0x1628: 0.005,
+                0x1628: p.amplitude_mv / 1000,
                 0x162C: p.frequency,
             }
         )
@@ -129,8 +129,9 @@ class SpectralHost(InternalHost):
     def synthesize(self, i):
         center = self.get(OBJ + 0x136C)
         p = 2 * np.pi * center * np.arange(sp.N) / sp.N
-        u = 0.005 * np.sin(p)
-        cur = -0.005 / (1000 + i * 3) * np.sin(p - 0.1 - 0.01 * i)
+        amplitude = self.plan.amplitude_mv / 1000
+        u = amplitude * np.sin(p)
+        cur = -amplitude / (1000 + i * 3) * np.sin(p - 0.1 - 0.01 * i)
         raw = struct.pack("<HHI", 32960, 32576, 32768 * sp.N)
         raw += vector(
             (32768 + (cur / self.f(0x1E5C) * self.f(0x1828) + self.f(0x1820)) * 32768 / 10) * 63

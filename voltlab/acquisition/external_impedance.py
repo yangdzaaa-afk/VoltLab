@@ -1,5 +1,7 @@
 """Provisional, bounded external WE1 impedance driver; no real sample mode."""
 
+from dataclasses import replace
+
 from . import dummy
 from .checks import frequency, impt_clock, spectral
 from .chi660 import isolated
@@ -21,6 +23,16 @@ def require_plan(plan):
 
 
 def resolve(config, interval=None, points=None):
+    if type(config) is dict and "amplitude_mv" in config:
+        base = config.copy()
+        mv = base.pop("amplitude_mv")
+        if (
+            type(mv) is not int or mv != 2
+            or base.get("method") not in ("IMPE", "IMPT")
+            or base.get("frequency") != 2000
+        ):
+            raise ValueError("外接阻抗的低幅激励仅支持 2 mV、2000 Hz 的 IMPE 或 IMPT")
+        return replace(resolve(base, interval, points), amplitude_mv=mv)
     if type(config) is dict and set(config) == {"method", "frequency", "spacing_ms", "duration_ms"}:
         if config["method"] != "IMPT" or type(config["frequency"]) is not int or config["frequency"] != 2000:
             raise ValueError("IMPT 定时仅支持 2000 Hz")
