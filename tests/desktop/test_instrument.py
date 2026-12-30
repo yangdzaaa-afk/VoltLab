@@ -623,8 +623,9 @@ def test_amperometric_switch_mark_and_interruption(bench, monkeypatch, method, e
                 assert not api.call("channelLive", dict(choice, **invalid))["ok"]
             assert call(api, "channelLive", choice) == 1
             preview, info, _, settings = run.view()
-            assert info["capture"]["channel"] == settings["capture"]["channel"] == 0
-            assert preview[0][0].metadata["通道"] == spec.labels[0]
+            assert info["capture"]["channel"] == settings["capture"]["channel"] == channel
+            assert preview[0][0].metadata["通道"] == spec.labels[channel]
+            assert info["draft"] and info["saved"] == 0
         else:
             assert not api.call("channelLive", choice)["ok"]
         mark = call(api, "pin", {"note": "保留当前位置"})

@@ -34,7 +34,9 @@ def test_live_fixed_time_and_manual_view_survive_new_amplitude(tmp_path, monkeyp
         return wait(
             api,
             lambda s: (
-                s["points"] == points and "frame" in s and (revision is None or s["saved"] == revision)
+                s["points"] == points
+                and "frame" in s
+                and (revision is None or s["revision"] == revision and s["saved"] == 0)
             ),
         )["frame"]
 
