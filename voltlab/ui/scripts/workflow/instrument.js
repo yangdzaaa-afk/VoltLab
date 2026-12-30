@@ -994,6 +994,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (itEndpoint) {
     box.append(el('p', reviewed.row.name + ' · i-t · ' + instrumentLabel('累计电量截止 |Q| ≥ ', 'Accumulated charge cutoff |Q| ≥ ') + reviewed.chargeLimitC + ' C · ' + instrumentLabel('最长时长 ', 'Maximum duration ') + reviewed.maximumDurationS + ' s'))
     box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。记录中保留实际截止原因。', ' readings. The record retains the observed stop reason.')))
+    if (Number.isFinite(reviewed.guardChargeEstimateC)) {
+      const cap = Number(reviewed.guardChargeEstimateC.toPrecision(6))
+      box.append(el('p', instrumentLabel(
+        `所设电量超过当前 WE1 负载条件。按最大保护电流持续到结束也只有约 ${cap} C。请核对电量单位和时长，若继续，预计将按时长截止。`,
+        `The charge limit exceeds this WE1 setup. Even at the peak current guard, the run could deliver only about ${cap} C. Check the units and duration. The time limit is expected to end the run.`
+      )))
+    }
   } else if (imptEndpoint) {
     box.append(el('p', reviewed.row.name + ' · IMPT · ' + instrumentLabel('设定存点间隔 ', 'Requested storage interval ') + reviewed.spacingSeconds + ' s · ' + instrumentLabel('原厂逻辑时长 ', 'Native logical duration ') + reviewed.durationSeconds + ' s'))
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。20 窗/30 s 是保护，不是计划点数。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. 20 windows / 30 s are guards, not an expected count.')))

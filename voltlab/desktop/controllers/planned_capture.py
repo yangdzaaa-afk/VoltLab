@@ -210,7 +210,16 @@ def _details(row, checked):
         return dict(ending=checked["ending"], endpointGuardPoints=checked["endpointGuardPoints"],
                     endpointGuardSeconds=checked["endpointGuardSeconds"])
     if row["tech"] == "it" and checked.get("ending") == "host-it-charge-or-time":
-        return {k: checked[k] for k in ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC")}
+        review = {k: checked[k] for k in ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC")}
+        # Even sustained operation at the largest transient limit cannot
+        # deliver a higher physical charge within this time. Do not alter
+        # the user's cutoff or turn an OR endpoint into a mandatory one.
+        limits = checked.get("loadLimits")
+        peak = max(limits["initialA"], limits["steadyA"]) if limits else we1_check.LIMIT_A
+        maximum = peak * review["maximumDurationS"]
+        if review["chargeLimitC"] > maximum:
+            review["guardChargeEstimateC"] = maximum
+        return review
     if row["tech"] == "impt":
         return {k: checked[k] for k in ("ending", "endpointGuardPoints", "endpointGuardSeconds",
                                       "durationSeconds", "spacingSeconds", "nominalPoints")}

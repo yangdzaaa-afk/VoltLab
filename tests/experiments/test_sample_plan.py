@@ -283,7 +283,7 @@ def test_24h_native_request_evidence_never_authorizes_acquisition(dt, count, div
         assert "nativeLongItAudit" not in program(other)
 
 
-def test_24h_native_evidence_reaches_production_wave_preview_but_review_rejects():
+def test_24h_preview_and_we1_time_limit_do_not_promise_unreachable_charge():
     from voltlab.desktop.app import Api
 
     row = raw_plan("it", ei="0.005", dt="2", duration="86400", charge="965")
@@ -292,8 +292,19 @@ def test_24h_native_evidence_reaches_production_wave_preview_but_review_rejects(
         result = api.call("wave", dict(row, paper={"font": "DejaVu Sans"}))
         assert result["ok"] and result["value"]["nativeLongItAudit"]["chargeRequested"]
         assert not result["value"]["nativeLongItAudit"]["dispatchable"]
-        for target in ("internal-resistor-only", "external-we1-only"):
-            result = api.call("instrumentPlanReview", {"scope": target, "row": row})
-            assert not result["ok"]
+        result = api.call("instrumentPlanReview", {"scope": "internal-resistor-only", "row": row})
+        assert not result["ok"]
+        result = api.call("instrumentPlanReview", {"scope": "external-we1-only", "row": row})
+        assert result["ok"] and api._session is None
+        review = result["value"]
+        assert review["scope"] == "external-we1-only"
+        assert review["ending"] == "host-it-charge-or-time"
+        assert review["maximumDurationS"] == 86400 and review["maximumSamples"] == 43200
+        assert review["program"]["interval"] == 2 and review["program"]["points"] is None
+        assert review["chargeLimitC"] == 965
+        assert review["guardChargeEstimateC"] == pytest.approx(8.64)
+        row["fields"]["charge"] = ".1"
+        result = api.call("instrumentPlanReview", {"scope": "external-we1-only", "row": row})
+        assert result["ok"] and "guardChargeEstimateC" not in result["value"]
     finally:
         api._shutdown()
