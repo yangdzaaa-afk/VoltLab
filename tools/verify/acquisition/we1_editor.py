@@ -48,6 +48,11 @@ CASES = {
             aux="off",
         ),
     ),
+    "cv-automatic": (
+        "cv",
+        dict(ei="0", el="-.1", eh=".1", pn="p", cl="2", v="10", si="2", sens=".001", auto="on"),
+    ),
+    "lsv-automatic": ("lsv", dict(ei="-.05", ef=".05", v="10", si="1", sens=".001", auto="on")),
     "cv-volt": ("cv", dict(ei="0", el="-1", eh="1", pn="p", cl="2", v="100", si="1", sens=".001")),
     "lsv-volt": ("lsv", dict(ei="0", ef="-1.1", v="100", si="1", sens=".001")),
     "it-continuous": ("it", dict(ei=".30", dt=".101", duration="484.8", sens=".001")),
@@ -417,7 +422,12 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     run = api._session
     mark, frames = None, []
     terminal_only = case == "be-ratio" and not stop
-    deadline = monotonic() + {"it-extended": 225, "it-continuous": 540, "low": 75}.get(case, 40)
+    deadline = monotonic() + {
+        "it-extended": 225,
+        "it-continuous": 540,
+        "low": 75,
+        "cv-automatic": 60,
+    }.get(case, 40)
     try:
         while run.thread.is_alive():
             if monotonic() > deadline:

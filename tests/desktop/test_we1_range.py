@@ -331,3 +331,68 @@ def test_grouped_stop_within_word(api, monkeypatch, tmp_path, length):
         altered[group][key] = value
         with pytest.raises(ValueError):
             verify_stopped(altered)
+
+
+@pytest.mark.parametrize("case", ["cv-automatic", "lsv-automatic"])
+def test_tagged_auto_range_is_recorded_and_checked(api, monkeypatch, tmp_path, case):
+    from tools.verify.acquisition.we1_editor import design as example
+
+    row = example(case)
+    n = 150 if case == "cv-automatic" else 100
+    wire, plan = simulate(monkeypatch, row, [0] * n)
+    spec = plan.channel(COEFF)
+    assert spec.mode == 14 and spec.size == 3 * spec.reads
+    packets = [bytes([i % 3 + 3]) + (32788).to_bytes(2, "little") for i in range(n * spec.reads)]
+    for j, (packet, _) in enumerate(wire.steps):
+        if packet == b"\x55\xaa" + plan.request:
+            wire.steps[j] = packet, b"".join(packets)
+            break
+    q = endpoint.review(api, row)
+    assert q["loadLimits"]["automatic"] and q["loadLimits"]["initialRangeCode"] == 3
+    started = endpoint.start(api, q)
+    api._session.thread.join(10)
+    status = endpoint.call(api, "poll")
+    assert status["state"] == "complete", status.get("error")
+    assert wire.stops == 2 and not wire.steps
+    [(name, (_, x, y, _))], settings, state = sessions.load(tmp_path / started["record"])
+    assert state == "complete" and len(x) == n
+    trace = name.metadata["WE1 原始记录"]
+    record = verify(trace)
+    assert b"".join(p.raw for p in record.samples) == b"".join(packets)
+    tags = [p[0] for p in packets[spec.reads - 1 :: spec.reads]]
+    assert name.source["量程码"].tolist() == tags
+    assert name.source["实际灵敏度 / (A/V)"] == pytest.approx([10.0**-c for c in tags])
+    assert y == pytest.approx([20 * 10 / 32768 * 10.0**-c for c in tags])
+    for invalid in (b"\xff\0\x80", b"\x01\0\x90"):
+        raw = invalid + packets[0] * (spec.reads - 1)
+        with pytest.raises((OSError, ValueError)):
+            we1_check._guard(spec, raw, 1, plan=plan)
+
+
+@pytest.mark.parametrize("late", [b"\x03", b"\x04", b"\x03\x00", b"\x03\x00\x80"])
+def test_auto_range_tag_between_esc(api, monkeypatch, tmp_path, late):
+    from tools.verify.acquisition.we1_editor import design as example
+
+    row = example("cv-automatic")
+    wire, _ = simulate(monkeypatch, row, [0] * 150)
+    write = wire.write
+
+    def inject(data):
+        result = write(data)
+        if data == b"\x1b" and wire.stops == 1:
+            wire.rx += late
+        return result
+
+    wire.write = inject
+    started = endpoint.start(api, endpoint.review(api, row))
+    api._session.thread.join(5)
+    trace = api._session.trace
+    assert trace["closed"] and trace["stop"]["tail_hex"].startswith(late.hex())
+    if late != b"\x03":
+        assert trace["series"]["state"] == "review"
+        with pytest.raises(ValueError):
+            verify(trace)
+        return
+    [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
+    assert state == "complete" and len(x) == 150 and "排空 1 字节" in name.metadata["结束方式"]
+    assert len(verify(name.metadata["WE1 原始记录"]).samples) == 150

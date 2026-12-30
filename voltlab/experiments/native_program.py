@@ -30,7 +30,10 @@ def adc(row):
     """Use raw setpoints after coordinate conversion. Never round a DAC input."""
     f = row["fields"]
     tech = row["tech"]
-    if f.get("auto", "off") != "off" or f.get("aux", "off") != "off":
+    if (
+        f.get("auto", "off") not in (("on", "off") if tech in ("cv", "lsv") else ("off",))
+        or f.get("aux", "off") != "off"
+    ):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
     a = _whole(f, "ei", 1000)
@@ -48,7 +51,18 @@ def adc(row):
         end = _whole(f, "ef", 1000)
         lo, hi, legs = min(a, end), max(a, end), 1
         up = a < end
-    return native_adc.sweep(tech.upper(), a, lo, hi, legs, up, _whole(f, "v"), _whole(f, "si"), code)
+    return native_adc.sweep(
+        tech.upper(),
+        a,
+        lo,
+        hi,
+        legs,
+        up,
+        _whole(f, "v"),
+        _whole(f, "si"),
+        code,
+        automatic=f["auto"] == "on",
+    )
 
 
 def current(row):
@@ -157,6 +171,10 @@ def compile_requests(audit, *, coeff=None):
                 reads=p.reads,
                 setupSha256=sha256(b"".join(pkt for pkt, _ in p.setup)).hexdigest(),
             )
+            if p.timing.mode == 14:
+                out["notes"].append(
+                    f"自动量程，启动档位码 {int.from_bytes(p.request[18:20], 'little')}，实收逐字读取量程码"
+                )
             if tech == "it" and str(f.get("charge") or "").strip():
                 out["notes"].append("charge 由主机逐点积分判定，点数仅为上限")
         elif tech in ("cp", "istep", "cpcr", "psa"):

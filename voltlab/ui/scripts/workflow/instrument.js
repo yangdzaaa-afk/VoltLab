@@ -967,8 +967,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const b = reviewed.loadLimits
     const ma = value => Number((value * 1000).toPrecision(4))
     box.append(el('p', instrumentLabel(
-      `WE1 灵敏度 ${ma(b.sensitivityAV)} mA/V。按采样点检查电流，前 ${b.transientS * 1000} ms 阈值为 ±${ma(b.initialA)} mA，随后为 ±${ma(b.steadyA)} mA。启动电位与设定值允许相差 50 mV。仅限原无源模拟池。`,
-      `WE1 sensitivity ${ma(b.sensitivityAV)} mA/V. Sampled current trip ±${ma(b.initialA)} mA for the first ${b.transientS * 1000} ms, then ±${ma(b.steadyA)} mA. Startup tolerance 50 mV from setpoint. Original passive dummy cell only.`
+      `WE1 ${b.automatic ? '自动量程，起始灵敏度' : '灵敏度'} ${ma(b.sensitivityAV)} mA/V。按采样点检查电流，前 ${b.transientS * 1000} ms 阈值为 ±${ma(b.initialA)} mA，随后为 ±${ma(b.steadyA)} mA。启动电位与设定值允许相差 50 mV。仅限原无源模拟池。`,
+      `WE1 ${b.automatic ? 'auto range, starting sensitivity' : 'sensitivity'} ${ma(b.sensitivityAV)} mA/V. Sampled current trip ±${ma(b.initialA)} mA for the first ${b.transientS * 1000} ms, then ±${ma(b.steadyA)} mA. Startup tolerance 50 mV from setpoint. Original passive dummy cell only.`
     )))
   }
   if (reviewed.nativeScan) {

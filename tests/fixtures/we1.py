@@ -14,6 +14,8 @@ COEFF = dict(channel=1, span=10.0, zero=0.0, gain=1.0, hold_gain=1.02564)
 
 def word(spec, value=0.0):
     scale = getattr(spec, "amplification", 1)
+    if spec.method in w.SCANS and spec.mode == 14:
+        return (bytes([3]) + round(32768 + value * 32768 / 0.01).to_bytes(2, "little")) * spec.reads
     if spec.method in w.ADC_METHODS:
         v = value / spec.sensitivity
     else:

@@ -95,7 +95,7 @@ class Internal:
             single(10 * single(0.98)),
             t.interval,
             divider=t.low + 65536 * t.high,
-            sensitivity=self.sensitivity,
+            sensitivity=None if t.mode == 14 else self.sensitivity,
             positive="anodic",
             step=self.scan_step if self.method in ("CV", "LSV") else None,
             rate=self.rate / 1000 if self.method in ("CV", "LSV") else None,

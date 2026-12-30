@@ -59,7 +59,9 @@ def review(api, row):
         we1=dict(method=response["method"]), points=response["samples"], interval=response["intervalS"]
     )
     if "loadLimits" in response or (
-        row["tech"] in ("it", "cv", "lsv") and float(raw_row["fields"]["sens"]) in (0.001, 0.01)
+        row["tech"] in ("it", "cv", "lsv") and (
+            float(raw_row["fields"]["sens"]) in (0.001, 0.01) or raw_row["fields"].get("auto") == "on"
+        )
     ):
         from voltlab.experiments import we1_plan
 

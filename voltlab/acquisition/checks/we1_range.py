@@ -28,7 +28,11 @@ def limits(plan):
     if start > START_MV / 1000 or peak > PEAK_MV / 1000 or initial > 9 * float(CODES[plan.range_code]):
         raise ValueError("WE1 无源负载要求起点在 ±1 V 内、扫描在 ±1.1 V 内，起始电流须留出量程余量")
     return dict(
-        sensitivityAV=float(CODES[plan.range_code]), initialA=initial, steadyA=steady, transientS=0.05
+        sensitivityAV=float(CODES[plan.range_code]),
+        initialA=initial,
+        steadyA=steady,
+        transientS=0.05,
+        **(dict(automatic=True, initialRangeCode=plan.range_code) if plan.timing.mode == 14 else {}),
     )
 
 
@@ -59,6 +63,13 @@ class Ranged(Internal):
         if self.range_code == RANGE:
             super().__post_init__()
             return
+        auto = self.timing.mode == 14
+        expected = input_setup(self.range_code, self.setup)
+        if auto:
+            if self.method not in ("CV", "LSV") or len(expected) != 20:
+                raise ValueError("自动量程仅适用于已核对的扫描")
+            expected[6] = (_packet(145, 1), 0)
+            expected[-1] = (_packet(6, int.from_bytes(expected[0][0][4:6], "little"), 4, 5), 100)
         if (
             type(self.range_code) is not int
             or not active(self)
@@ -66,9 +77,10 @@ class Ranged(Internal):
             or self.sensitivity != single(float(CODES[self.range_code]))
             or self.request[18:20] != self.range_code.to_bytes(2, "little")
             or self.request[4:6] != (32768 + self.mv * 10).to_bytes(2, "little")
-            or len(self.setup) != 19
+            or len(self.setup) != 19 + int(auto)
+            or (self.request[42:44] == bytes((14, 0))) != auto
             or self.setup[9][0] != _packet(3, 32768 + self.mv * 10)
-            or tuple(input_setup(self.range_code, self.setup)) != self.setup
+            or tuple(expected) != self.setup
             or any(packet[:2] == b"\x02\x00" for packet, _ in self.setup)
             or self.finish != _finish()
         ):

@@ -206,7 +206,7 @@ def _guard(spec, raw, index, *, plan=None):
         word=_subchannel(spec)
         for j in range(spec.reads):
             _guard(word,raw[j*word.size:(j+1)*word.size],index-1+(j+1)/spec.reads,plan=plan)
-    width = max(2, spec.mode)
+    width = 2 if spec.mode == 14 else max(2, spec.mode)
     if spec.method == "PSA" and raw[0] not in (0, 1):
         raise ValueError("PSA 状态与电位通道不一致")
     if int.from_bytes(raw[-width:], "little") > 65535 * spec.divider:

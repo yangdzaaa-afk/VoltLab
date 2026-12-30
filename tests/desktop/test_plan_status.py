@@ -103,7 +103,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
 @pytest.mark.parametrize(
     "key,fields",
     [
-        ("cv-rate", dict(auto="on")),
+        ("lsv-automatic", dict(v="11")),
         ("cv-rate", dict(cl="6")),
         ("cv-rate", dict(v="201")),
         ("bias", dict(freq="2500")),

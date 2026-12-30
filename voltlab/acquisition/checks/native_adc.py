@@ -32,7 +32,7 @@ def _range(mv, code):
     return 32768 + 10 * mv, min(code, 9)
 
 
-def sweep(method, start, lo, hi, legs, up, rate, step, code):
+def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False):
     if (
         method not in ("CV", "LSV")
         or type(up) is not bool
@@ -43,7 +43,13 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code):
         or not 1 <= step <= min(hi - lo, 65535)
     ):
         raise ValueError("当前已核对整数毫伏、1–200 mV/s 整数扫速及有效方向和段数")
+    if type(automatic) is not bool or automatic and method == "LSV" and rate > 10:
+        raise ValueError("LSV 自动量程要求扫速不超过 10 mV/s")
     dac, relay = _range(start, code)
+    # 21.02 always starts slow auto scans on relay 3. This is independent
+    # of the last manual selection in the editor.
+    if automatic and rate <= 10:
+        code = relay = 3
     first = hi - start if up else start - lo
     span = hi - lo
     if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span):
@@ -63,11 +69,29 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code):
     words[15] = count
     words[17:22] = [first, span, mode, 10, 50000 // rate]
     words[24:26] = [legs, int(up)]
-    timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, 10 * words[21], 0)
+
     k = 7 if rate <= 5 else 6 if rate <= 50 else 5
     pole = 7 if rate == 1 else 6 if rate <= 10 else 5 if rate <= 100 else 3
     band = min(6, (12 if rate == 1 else 11 if rate <= 10 else 10 if rate <= 100 else 9) - relay)
     setup = input_setup(code, _setup(k, dac, band, pole))
+    if automatic:
+        mode = 14
+        power = 15 - sum(rate >= edge for edge in (2, 3, 6, 12, 22, 52))
+        words[19], words[21], words[22] = mode, 1 << power, power
+        if rate <= 10:
+            setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
+        setup[6] = (ocpt_run._packet(145, 1), 0)
+        setup.append((ocpt_run._packet(6, pole, 4, 5), 100))
+    timing = Timing(
+        single(step / rate),
+        count,
+        mode,
+        clock,
+        prescale,
+        factor or 0,
+        1 if automatic else 10 * words[21],
+        0,
+    )
     if rate == 1:
         setup[14] = (setup[14][0], 1000)
     return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step)

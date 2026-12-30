@@ -118,7 +118,7 @@ def test_wrong_scope_and_stale_inner_tokens_never_open(api, monkeypatch):
         dict(row, basis="rhe"),
         test_we1_plan.design("cv", cl="3"),
         test_we1_plan.design("cv", endE="0"),
-        test_we1_plan.design("it", charge=".02"),
+        test_we1_plan.design("it", charge="100001"),
     ]:
         assert not api.call("instrumentPlanReview", {"row": invalid, "scope": TARGET})["ok"]
     offer = review(api, row)

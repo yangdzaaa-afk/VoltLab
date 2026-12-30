@@ -74,7 +74,7 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         info["结束方式"] += f"（停止后排空 {n} 字节）"
     if method in SCANS and "window_prefix_hex" in trace.get("series", {}):
         series = trace["series"]
-        n = len(series["window_prefix_hex"]) // (2 * spec.mode)
+        n = len(series["window_prefix_hex"]) // (2 * (spec.size // spec.reads))
         partial=series.get("partial_bytes",0)
         info["收尾说明"]=f"最后采样窗未满，另存 {n} 次原始读数及 {partial} 字节片段，未计入曲线。"
     if retain:
@@ -126,7 +126,12 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         # A zero baseline has no finite ratio. Store an explicit validity
         # mask and leave the ratio column absent rather than inventing zero.
         name.source["电流比有效"] = np.array([m.ratio is not None for m in metrics], dtype=float)
-    if it_extended or getattr(spec,"reads",1)>1:
+    automatic = method in ("CV", "LSV") and spec.mode == 14
+    if automatic:
+        info["量程"] = "自动，每次转换带档位码，窗口末次读数为图点"
+        name.source["量程码"] = np.array([s.raw[-3] for s in p], dtype=float)
+        name.source["实际灵敏度 / (A/V)"] = np.array([spec.sample(s.raw, s.index, 0).sensitivity for s in p], dtype=float)
+    if it_extended or automatic or getattr(spec,"reads",1)>1:
         charge = 0.0
         history = []
         for s in p:

@@ -244,18 +244,19 @@ def _checked(trace, *, stopped):
 def _undelivered_window(series, plan, spec, received, stop, receipt):
     # One incomplete software average is admissible only on operator
     # cancellation. No extra byte after the first ESC is admissible here.
+    width = spec.size // spec.reads
     prefix = series["window_prefix_hex"]
     partial = receipt.interrupted
     _require(
         type(prefix) is str
         and len(prefix) < 2 * spec.size
-        and len(prefix) % (2 * spec.mode) == 0
+        and len(prefix) % (2 * width) == 0
         and re.fullmatch("[0-9a-f]*", prefix)
         and not series.get("pending_tag_hex")
-        and len(partial) < spec.mode
+        and len(partial) < width
         and series.get("partial_hex") == partial.hex()
         and series.get("partial_bytes") == len(partial)
-        and series.get("expected_bytes") == spec.mode
+        and series.get("expected_bytes") == width
         and not receipt.excess
         and stop.get("before_esc") == 0
         and stop.get("after_esc") == [0, len(trailer.MARKER)]

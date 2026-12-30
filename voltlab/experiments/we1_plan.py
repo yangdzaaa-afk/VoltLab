@@ -105,6 +105,12 @@ def resolve(row):
             up = f["pn"] == "p" if cv else f["ei"] < f["ef"]
             rate = int(f["v"])
             step = int(f["si"])
+            if f["auto"] == "on":
+                if rate <= 10:
+                    extra = dict(range_code=3)
+                if not extra:
+                    raise ValueError("此扫速的自动量程启动档需 1 或 10 mA/V")
+                extra["auto"] = 1
             def mv_value(key):
                 value = Decimal(str(fields[key])) * 1000
                 if not value.is_finite() or value != value.to_integral_value():
@@ -123,9 +129,9 @@ def resolve(row):
                 or not _exact(fields, "si", step)
                 or (not extra and step != 1)
                 or (not 1 <= rate <= 200 if extra else rate not in we1_check.SCAN_RATES[TECH[tech]])
-                or f["auto"] != "off"
+                or f["auto"] not in ("off", "on")
             ):
-                raise ValueError("WE1 需整数毫伏采样、已核对扫速，关闭自动量程。原低幅档仅限 1 mV")
+                raise ValueError("WE1 需整数毫伏采样、已核对扫速。原低幅档仅限 1 mV")
             legacy = not extra and (
                 lo == -10 and hi == 10
                 and (start_mv == 0 and legs == 2 if cv else start_mv == (-10 if up else 10))
@@ -151,6 +157,7 @@ def resolve(row):
         method=plan.method,
         rawFields=f,
         **(dict(loadLimits=we1_range.limits(plan)) if we1_range.active(plan) else {}),
+        **(dict(automaticRange=True, initialRangeCode=plan.range_code) if spec.mode == 14 else {}),
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,

@@ -97,6 +97,11 @@ class InternalHost(Host):
         assert index + 1 == self.plan.range_code and value == self.plan.sensitivity
         self.put(OBJ + 0x12FC, index)
         self.put(OBJ + 0xF18, 0)  # positive anodic convention
+        if (
+            self.plan.method in ("CV", "LSV")
+            and getattr(getattr(self.plan, "timing", None), "mode", None) == 14
+        ):
+            self.put(OBJ + 0xFF0, 1)
         self.floats({0x1608: value, 0x15CC: self.plan.mv / 1000})
         if self.plan.method == "STEP":
             p = self.plan
@@ -223,7 +228,15 @@ class InternalHost(Host):
             parts = getattr(self.plan, "step_mv", 1)
             assert 1 <= parts <= 20
         assert 2 <= n <= (60000 if self.plan.method == "i-t" else 4000)
-        assert size in (4, 5) and divider > 0
+        if size == 14:
+            assert self.plan.method in ("CV", "LSV") and self.plan.timing.mode == 14
+            size = 3
+            if self.raw is None:
+                self.raw = b"".join(
+                    bytes([i % 12 + 1]) + (32780 + i % 10).to_bytes(2, "little") for i in range(n * parts)
+                )
+        else:
+            assert size in (4, 5) and divider > 0
         if self.raw is None:
             self.raw = b"".join(
                 (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)
@@ -261,7 +274,12 @@ class InternalHost(Host):
         assert self.get(OBJ + 0x1340) == count and self.cursor == len(self.rx)
         if self.partial:
             assert self.halted == "end of recorded prefix"
-        assert self.f(0x1E5C) == plan.sensitivity
+        if plan.method in ("CV", "LSV") and plan.timing.mode == 14:
+            from voltlab.acquisition.decoders.adc import range_value
+
+            assert self.f(0x1E5C) == range_value(self.raw[-3])
+        else:
+            assert self.f(0x1E5C) == plan.sensitivity
         expected = [*plan.setup, (plan.request, 0)]
         if not self.partial:
             expected.extend(plan.finish)
