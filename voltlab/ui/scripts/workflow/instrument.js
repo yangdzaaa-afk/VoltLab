@@ -890,10 +890,28 @@ function showCalibration(box, result) {
 // backend freezes the checked parameters and rejects unsupported fields.
 async function plannedInstrumentDialog() {
   if (playing || watching || pendingScale || view !== 'wave') throw Error(instrumentLabel('请先结束采集并回到实验设计', 'Finish acquisition and return to experiment design'))
-  const reviewed = await api('instrumentPlanReview', { row: row() })
+  const draft = row()
+  const scopes = await api('instrumentPlanTargets', { method: draft.tech })
+  if (scopes.length > 1) {
+    const chooser = el('div', '')
+    chooser.append(el('p', instrumentLabel('请选择实际接线。内阻与外接 WE1 有不同的已核对参数域，不自动切换。', 'Choose actual wiring. The internal resistor and external WE1 have different checked ranges; never switch automatically.')))
+    for (const scope of scopes) {
+      const targetLabel = scope === 'external-we1-only' ? instrumentLabel('外接原 WE1 模拟电解池', 'Original external WE1 dummy cell') : instrumentLabel('内置 1 kΩ 电阻（全部外夹断开）', 'Internal 1 kΩ resistor (all external clips disconnected)')
+      chooser.append(btn(targetLabel, () => reviewPlannedInstrument(draft, scope, chooser)))
+    }
+    dialog(instrumentLabel('选择本次台架接线', 'Choose bench wiring'), [chooser])
+    return
+  }
+  if (scopes.length !== 1) throw Error(instrumentLabel('没有已核对的采集入口', 'No checked acquisition entry'))
+  await reviewPlannedInstrument(draft, scopes[0])
+}
+
+async function reviewPlannedInstrument(draft, scope, owner = null) {
+  const reviewed = await api('instrumentPlanReview', { row: draft, scope })
+  if (owner && (!owner.isConnected || !$('box').open)) return
   const box = el('div', '')
   const program = reviewed.program
-  const we1 = reviewed.scope === 'we1-dummy-only'
+  const we1 = ['we1-dummy-only', 'external-we1-only'].includes(reviewed.scope)
   const detached = reviewed.scope === 'detached-input-only'
   const label = program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
   const impedance = ['IMP', 'IMPE'].includes(label)

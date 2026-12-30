@@ -93,6 +93,10 @@ def load(path, revision=None, cut=False, *, single_input=False):
         )
         if independent and state == "complete" and counts is None:
             we1_data.check_complete(result)
+        if independent and state == "stopped" and counts is None and result and len(result[0][1][1]) >= 2:
+            meta = result[0][0].metadata
+            if "实验方案" in meta or "design" in (meta.get("WE1 原始记录") or {}):
+                we1_data.check_complete(result, stopped=True)
         if split:
             from voltlab.workflow.phase_report import verify_background
 

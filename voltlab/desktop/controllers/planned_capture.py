@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
 from voltlab.desktop.controllers import capture
+from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.station import (
     rebase,
@@ -415,8 +416,8 @@ def resolve(row):
         segments = integer(raw["segments"], "恒流段数")
         reverse = raw["initial"] == "a"
         if (
-            number(raw["current"]) != Decimal("0.01")
-            or number(raw["anodic"]) != Decimal("-0.01")
+            number(raw["current"]) != Decimal("-0.01")
+            or number(raw["anodic"]) != Decimal("0.01")
             or any(number(raw[k]) != Decimal("0.5") for k in ("cathTime", "anTime"))
             or number(raw["dt"]) != Decimal("0.02")
             or number(raw["el"]) != Decimal("-0.05")
@@ -427,11 +428,16 @@ def resolve(row):
             or raw["controlRange"] != "shared"
         ):
             raise ValueError(
-                "CP 仅支持已有 WE1 ±10 µA、每段 0.5 s、20 ms、±50 mV 限位、无保持的共用量程时间优先程序"
+                "CP 仅支持已有 WE1 阴极 −10 µA、阳极 +10 µA、每段 0.5 s、20 ms、±50 mV 限位、无保持的共用量程时间优先程序"
             )
         config = we1_check.selection("CP", reverse=reverse, cp_segments=segments)
         native = we1_check.program("CP", reverse=reverse, cp_segments=segments)
-        ideal, n = resolve_phases(row)
+        # The public design is oxidation-positive. The original 22.02
+        # driver's legacy CP field sign is the opposite physical polarity.
+        # Compare only with the translated wire-facing model; the original
+        # record and user-facing audit retain the signed physical currents.
+        driver_row = dict(row, basis="raw", fields=dict(raw, current="0.01", anodic="-0.01"))
+        ideal, n = resolve_phases(driver_row)
         if ideal != native or n != native.voltage_count or n != summary["samples"]:
             raise ValueError("CP 参数与已核对的 WE1 固定时序不符")
         return dict(we1=config, interval=0.02, points=n), raw
@@ -497,31 +503,66 @@ def details(row, checked):
     return {}
 
 
+def acquisition_targets(_api, _cmd, p):
+    if not isinstance(p, dict) or set(p) != {"method"} or p["method"] not in SUPPORTED:
+        raise ValueError("当前方法尚未接入按方案采集")
+    method = p["method"]
+    existing = scope(method)
+    if not targets.available(method):
+        return [existing]
+    # The updated fixed CP path uses the physical signed input; use its
+    # independently checked WE1 driver when present, not a duplicate legacy
+    # resolver. CV/LSV/i-t can use either fixture, chosen explicitly.
+    return [targets.EXTERNAL] if method == "cp" else [existing, targets.EXTERNAL]
+
+
 def review(api, _cmd, p):
     api._capture.plan_offer = None
     capture._idle(api)
     api._batch.ensure_idle()
     if api._capture.pending or api._history_of is not None:
         raise ValueError("请在空闲采集窗口核对方案")
-    if not isinstance(p, dict) or set(p) != {"row"}:
+    if not isinstance(p, dict) or set(p) - {"row", "scope"} or "row" not in p:
         raise ValueError("请选择一个实验方案")
     row = deepcopy(p["row"])
-    checked, raw = resolve(row)
+    if not isinstance(row, dict):
+        raise ValueError("请选择一个实验方案")
+    choices = acquisition_targets(api, None, {"method": row.get("tech")})
+    selected = p.get("scope", choices[0])
+    if selected not in choices:
+        raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
     token = uuid4().hex
-    api._capture.plan_offer = token, row, checked, raw
+    if selected == targets.EXTERNAL:
+        checked, raw, backend_token = targets.review(api, row)
+        # Store the inner one-use token separately and never expose it to
+        # the browser. The actual driver revalidates its own reviewed row.
+        api._capture.plan_offer = token, row, checked, raw, selected, backend_token
+        return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected))
+    checked, raw = resolve(row)
+    api._capture.plan_offer = token, row, checked, raw, selected, None
     return deepcopy(
         dict(
             token=token,
             row=row,
             raw=raw,
             program=checked,
-            scope=scope(row["tech"]),
+            scope=selected,
             **details(row, checked),
         )
     )
 
 
 def start(api, _cmd, p):
+    try:
+        return _start(api, p)
+    finally:
+        # Even a rejected bridge start consumes both the outer and hidden
+        # Windows tokens. Never leave a second path to the reviewed request.
+        if hasattr(api._capture, "we1_review"):
+            api._capture.we1_review = None
+
+
+def _start(api, p):
     offer, api._capture.plan_offer = api._capture.plan_offer, None
     if (
         not isinstance(p, dict)
@@ -543,18 +584,21 @@ def start(api, _cmd, p):
         or not isinstance(p["paper"], dict)
     ):
         raise ValueError("请重新核对方案、端口和接线条件")
-    _, row, checked, raw = offer
-    expected = scope(row["tech"])
+    _, row, checked, raw, expected, backend_token = offer
     # Keep the original internal-only callers compatible, but never infer
     # external/detached confirmation from a missing or mismatched scope.
-    if p.get("scope", "internal-resistor-only") != expected or resolve(row) != (checked, raw):
+    if p.get("scope", "internal-resistor-only") != expected:
         raise ValueError("方案、采集程序或接线确认已变化，请重新核对")
+    if expected != targets.EXTERNAL and resolve(row) != (checked, raw):
+        raise ValueError("方案与采集程序已变化，请重新核对")
     if (
         p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
         or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
         or p.get("acceptRdeDisconnected", False) is not (row["tech"] == "hmv")
     ):
         raise ValueError("请明确确认实际阻抗频率格、开路限值仅提醒或 RDE 接口空置；禁止替代控制")
+    if expected == targets.EXTERNAL:
+        return targets.start(api, row, backend_token, p["port"], p["paper"])
     context = dict(row=row, raw=raw, program=checked, scope=expected, **details(row, checked))
     if expected == "we1-dummy-only":
         cfg = checked["we1"]
@@ -581,4 +625,8 @@ def start(api, _cmd, p):
     )
 
 
-COMMANDS = {"instrumentPlanReview": review, "instrumentPlanStart": start}
+COMMANDS = {
+    "instrumentPlanTargets": acquisition_targets,
+    "instrumentPlanReview": review,
+    "instrumentPlanStart": start,
+}

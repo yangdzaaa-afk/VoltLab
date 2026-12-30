@@ -221,16 +221,44 @@ def test_recovery_only_sends_native_idle_sequence(simulated, monkeypatch, capsys
         trace["closed"] = True
 
     monkeypatch.setattr(w, "isolated", isolated)
-    assert w.main(["--recover", "--we1-connected"]) == 0
+    assert w.main(["--recover-after-power-cycle", "--port", "COM3", "--we1-connected"]) == 0
     assert [p for p, _ in requests] == [p for p, _ in w.galvanostatic.finish()]
     assert '"exit_sequence": "sent"' in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("extra", [[], ["--method", "CP"], ["--reverse"]])
-def test_recovery_rejects_missing_confirmation_or_measurement(extra, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--recover", "--we1-connected", "--port", "COM3"],
+        ["--recover-after-power-cycle", "--port", "COM3"],
+        ["--recover-after-power-cycle", "--we1-connected"],
+        ["--recover-after-power-cycle", "--we1-connected", "--port", "COM0"],
+        *(
+            ["--recover-after-power-cycle", "--port", "COM3", "--we1-connected", *extra]
+            for extra in (
+                ["--method", "CP"],
+                ["--reverse"],
+                ["--cp-segments", "2"],
+                ["--suite"],
+                ["--firmware"],
+                ["--rde-disconnected"],
+            )
+        ),
+    ],
+)
+def test_recovery_rejects_missing_confirmation_or_measurement(args, monkeypatch, capsys):
     monkeypatch.setattr(w, "recover", lambda *a, **kw: pytest.fail("device opened"))
-    assert w.main(["--recover", *extra]) == 1
+    monkeypatch.setattr(w, "acquire", lambda *a, **kw: pytest.fail("measurement"))
+    monkeypatch.setattr(w, "probe", lambda *a, **kw: pytest.fail("probe"))
+    assert w.main(args) == 1
     assert '"opened": false' in capsys.readouterr().out
+
+
+def test_recovery_requires_full_flags(monkeypatch):
+    monkeypatch.setattr(w, "recover", lambda *a, **kw: pytest.fail("device opened"))
+    with pytest.raises(SystemExit) as exc:
+        w.main(["--rec", "--we1", "--port", "COM3"])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("method", w.METHODS)

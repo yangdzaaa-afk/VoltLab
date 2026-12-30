@@ -26,6 +26,7 @@ function status(s, error = false) {
 // notice is a safety guard. Never parse or alter filenames, data, or API state.
 const runtimeNotices = new Map([
   ['工作站正在使用，或上次退出未确认。请现场核对仪器状态后恢复空闲。', 'The workstation is in use or the previous exit was unconfirmed. Check the instrument on site and restore its idle state.'],
+  ['未确认端口仍需恢复，未打开串口。请重新检测并核对状态记录。', 'The port has no confirmed pending recovery. The serial port was not opened. Detect again and check the state record.'],
   ['串口名称无效', 'Invalid serial port name'],
   ['无法更新工作站状态，已取消连接', 'Could not update workstation state; connection cancelled'],
   ['请先停止 USB 采集', 'Stop USB acquisition first'],

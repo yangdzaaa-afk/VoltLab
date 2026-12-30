@@ -39,6 +39,31 @@ def test_previous_unconfirmed_exit_is_not_lost_by_name_change(monkeypatch, tmp_p
         pass
     assert not gate.blocked(PORT)
     assert state_path.read_bytes() == b"0" and legacy.read_bytes() == b"1"
+    with pytest.raises(OSError, match="未打开串口"), gate.hold(PORT, {}, recover=True):
+        pytest.fail("old marker overrode the successful recovery")
+    assert state_path.read_bytes() == b"0" and legacy.read_bytes() == b"1"
+
+
+def test_recovery_rechecks_under_lock_after_another_window_finishes(state_path):
+    with gate.hold(PORT, dict(closed=True, exit_sequence="pending")):
+        pass
+    assert gate.blocked(PORT)  # Both windows saw the pending shutdown.
+    with gate.hold(PORT, dict(closed=True, exit_sequence="sent"), recover=True):
+        pass
+    with pytest.raises(OSError, match="未打开串口"), gate.hold(PORT, {}, recover=True):
+        pytest.fail("a stale request obtained a second recovery lease")
+    assert state_path.read_bytes() == b"0"
+
+
+@pytest.mark.parametrize("marker", [b"", b"0", b"?", b"11"])
+def test_recovery_requires_a_pending_marker(state_path, marker):
+    state_path.parent.mkdir(parents=True)
+    state_path.write_bytes(marker)
+    with pytest.raises(OSError, match="未打开串口"), gate.hold(PORT, {}, recover=True):
+        pytest.fail("no confirmed pending state")
+    assert state_path.read_bytes() == marker
+    if marker not in (b"", b"0"):
+        assert gate.blocked(PORT)
 
 
 def test_success_releases_and_concurrent_open_is_rejected(state_path):

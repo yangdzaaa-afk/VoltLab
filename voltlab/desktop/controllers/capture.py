@@ -12,6 +12,7 @@ from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import bench_methods, trials
+from voltlab.experiments import we1_plan
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, offline_profile, profile
@@ -24,6 +25,7 @@ DEVICE_COMMANDS = {
     "instrumentStart",
     "instrumentPlanStart",
     "instrumentWe1Start",
+    "instrumentWe1PlanStart",
     "instrumentWe1Recover",
     "instrumentSpot",
     "instrumentOffsets",
@@ -37,6 +39,7 @@ DEVICE_COMMANDS = {
 # the session before the sequence advances or is explicitly stopped.
 SEQUENCE_CONFLICTS = DEVICE_COMMANDS | {
     "instrumentPlanReview",
+    "instrumentWe1PlanReview",
     "instrumentInfo",
     "ports",
     "captureInspect",
@@ -55,6 +58,7 @@ def check_sequence(api, command):
 # channels. Leaving the actual library unchanged makes even a zero-point abort safe.
 MUTATIONS = {
     "instrumentPlanReview",
+    "instrumentWe1PlanReview",
     *DEVICE_COMMANDS,
     "captureInspect",
     "captureStart",
@@ -84,6 +88,7 @@ class Workspace:
     def __init__(self):
         self.station = None
         self.plan_offer = None
+        self.we1_review = None
         self.token = None
         self.instrument = False
         self.source = None
@@ -91,6 +96,11 @@ class Workspace:
         self.ids = []
 
     def check(self, command):
+        if command in MUTATIONS:
+            if command not in ("instrumentWe1PlanStart", "instrumentPlanStart"):
+                self.we1_review = None
+            if command != "instrumentPlanStart":
+                self.plan_offer = None
         if self.pending and command in MUTATIONS:
             raise ValueError("请先停止 USB 采集" if self.instrument else "请先结束离线接收")
 
@@ -340,6 +350,7 @@ def _start_record(api, run):
     api._stage_sheet = api._current_stages = None
     work.pending, work.source, work.token = True, None, None
     work.plan_offer = None
+    work.we1_review = None
     work.ids = []
     work.instrument = isinstance(run, DEVICE_STREAMS)
     return dict(
@@ -504,6 +515,42 @@ def we1(api, _cmd, p, *, plan_context=None):
         cp_segments=p.get("cpSegments", 2),
         rde_disconnected=p.get("rdeDisconnected", False),
     )
+    return _start_we1(api, p, config, plan_context=plan_context)
+
+
+def review_we1(api, _cmd, p):
+    """No enumeration, SSH or port access when reviewing an editor row."""
+    api._capture.we1_review = None
+    _idle(api)
+    if api._history_of is not None:
+        raise ValueError("请在采集窗口核对 WE1 方案")
+    if type(p) is not dict or p.keys() != {"row"}:
+        raise ValueError("请复核一条 WE1 实验方案")
+    _, review = we1_plan.resolve(p["row"])
+    token = uuid4().hex
+    api._capture.we1_review = token, we1_plan.fingerprint(review)
+    return dict(review, token=token, scope="external-we1-only")
+
+
+def start_we1_plan(api, _cmd, p):
+    saved, api._capture.we1_review = api._capture.we1_review, None
+    _idle(api)
+    if (
+        type(p) is not dict
+        or p.keys() - {"row", "token", "port", "we1Connected", "options", "target"}
+        or p.get("target") != "local"
+        or p.get("we1Connected") is not True
+        or not saved
+        or p.get("token") != saved[0]
+    ):
+        raise ValueError("请重新核对 WE1 方案、本机 USB 和无源模拟电解池接线")
+    config, review = we1_plan.resolve(p.get("row"))
+    if we1_plan.fingerprint(review) != saved[1]:
+        raise ValueError("实验条件已更改，请重新核对 WE1 方案")
+    return _start_we1(api, p, config, design=review["inputPlan"])
+
+
+def _start_we1(api, p, config, *, design=None, plan_context=None):
     location = p.get("target", "local")
     remote = api._capture.station if location == "remote" else None
     if location != "local" and remote is None:
@@ -528,6 +575,7 @@ def we1(api, _cmd, p, *, plan_context=None):
             confirmed=True,
             settings=settings,
             driver=remote.acquire_we1 if remote else None,
+            design=design,
         ),
     )
 
@@ -556,5 +604,7 @@ COMMANDS = {
     "instrumentCalibration": bench,
     "instrumentStart": bench,
     "instrumentWe1Start": we1,
+    "instrumentWe1PlanReview": review_we1,
+    "instrumentWe1PlanStart": start_we1_plan,
     "instrumentWe1Recover": we1_recover,
 }

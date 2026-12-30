@@ -33,6 +33,8 @@ def _hello(port, config):
 
 def serve(port, config, *, control, emit):
     config = we1_check.selection(**config)
+    if "profile" in config:
+        raise ValueError("WE1 参数计划仅限本机 USB")
     trace = dict(opened=False)
     armed = False
     count = dict(point=0, monitor=0)

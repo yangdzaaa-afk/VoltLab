@@ -34,14 +34,20 @@ def _legacy(path, port):
     return Path("\\\\?\\" + previous)
 
 
-def _unsafe_state(path):
+def _read_state(path):
     try:
         with path.open("rb") as f:
-            return f.read(2) not in (b"", b"0")
+            return f.read(2)
     except FileNotFoundError:
-        return False
+        return b""
     except OSError:
-        return True
+        return None
+
+
+def _effective_state(path, port, current):
+    # An explicit release in the new file supersedes an old pending marker.
+    # Unreadable or damaged data cannot authorize a start or an idle command.
+    return _read_state(_legacy(path, port)) if current == b"" else current
 
 
 def blocked(port):
@@ -49,19 +55,14 @@ def blocked(port):
     if sys.platform != "win32":
         return False
     path = _path(port)
-    try:
-        with path.open("rb") as f:
-            prior = f.read(2)
-    except FileNotFoundError:
-        prior = b""
-    except OSError:
-        return True
-    return _unsafe_state(_legacy(path, port)) if not prior else prior != b"0"
+    return _effective_state(path, port, _read_state(path)) not in (b"", b"0")
 
 
 @contextmanager
 def hold(port, trace, *, recover=False):
     if sys.platform != "win32":
+        if recover:
+            raise OSError("无法核对 Windows 工作站状态，未打开串口")
         yield
         return
     target = _path(port)
@@ -82,10 +83,13 @@ def hold(port, trace, *, recover=False):
 
         try:
             f.seek(0)
-            prior = f.read(2)
-            if recover is not True and (
-                prior not in (b"", b"0") or (not prior and _unsafe_state(_legacy(target, port)))
-            ):
+            # The window may have observed a pending state before another
+            # process finished. Recheck under the lease before opening USB.
+            prior = _effective_state(target, port, f.read(2))
+            if recover is True:
+                if prior != b"1":
+                    raise OSError("未确认端口仍需恢复，未打开串口。请重新检测并核对状态记录。")
+            elif prior not in (b"", b"0"):
                 raise IOError(BLOCKED)
             write(b"1")
             try:

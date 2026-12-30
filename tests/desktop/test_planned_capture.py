@@ -36,8 +36,8 @@ def plan(method="it"):
             "ocp": dict(duration="1.2", dt="0.1", el="0.001", eh="0.002"),
             "ecn": dict(duration="10", dt="0.25", signal="i"),
             "cp": dict(
-                current="0.01",
-                anodic="-0.01",
+                current="-0.01",
+                anodic="0.01",
                 cathTime="0.5",
                 anTime="0.5",
                 el="-0.05",
@@ -205,6 +205,7 @@ const sandbox={
   document:{createTextNode:t=>t},$:()=>({open:true}),
   api:async(cmd,p)=>{
     calls.push([cmd,p]);
+    if(cmd==='instrumentPlanTargets')return ['internal-resistor-only'];
     if(cmd==='instrumentPlanReview')return {token:'frozen',row:editor,raw:{ei:'0.005'},program:{internal:{method:'i-t'},points:12,interval:0.1},scope:'internal-resistor-only'};
     if(cmd==='instrumentInfo')return {ports:['COM8'],blockedPorts:[]};
     if(cmd==='instrumentPlanStart')return {record:'r.vlt'};
@@ -214,11 +215,11 @@ const sandbox={
 vm.createContext(sandbox);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),sandbox);
 (async()=>{
  await vm.runInContext('plannedInstrumentDialog()',sandbox);
- assert.deepEqual(calls.map(x=>x[0]),['instrumentPlanReview','instrumentInfo']);
+ assert.deepEqual(calls.map(x=>x[0]),['instrumentPlanTargets','instrumentPlanReview','instrumentInfo']);
  const box=children[0], go=box.children.find(x=>x.tag==='button'), confirm=box.children.find(x=>x.tag==='label').children[0];
  assert.equal(go.disabled,true);confirm.checked=true;confirm.onchange();assert.equal(go.disabled,false);
- await go.run(); assert.deepEqual(calls.map(x=>x[0]),['instrumentPlanReview','instrumentInfo','instrumentPlanStart','present']);
- assert.equal(calls[2][1].token,'frozen');assert.equal(calls[2][1].confirmed,true);assert.equal('row' in calls[2][1],false);
+ await go.run(); assert.deepEqual(calls.map(x=>x[0]),['instrumentPlanTargets','instrumentPlanReview','instrumentInfo','instrumentPlanStart','present']);
+ assert.equal(calls[3][1].token,'frozen');assert.equal(calls[3][1].confirmed,true);assert.equal('row' in calls[3][1],false);
 })().catch(e=>{console.error(e);process.exitCode=1})
 """
     subprocess.run([node, "-e", replay, str(script)], check=True, timeout=10)
@@ -390,6 +391,10 @@ def test_editor_cp_we1_scope_complete_and_reopen(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions, "home", lambda: tmp_path)
     monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
     monkeypatch.setattr(capture.device_gate, "blocked", lambda _: False)
+    # Exercise the retained fallback only when the new Windows plan routes
+    # are absent. The merged common external path is verified separately.
+    monkeypatch.delitem(capture.COMMANDS, "instrumentWe1PlanReview", raising=False)
+    monkeypatch.delitem(capture.COMMANDS, "instrumentWe1PlanStart", raising=False)
     row = plan("cp")
     original = synthetic(simulate(monkeypatch), "CP", True)
     monkeypatch.setattr(we1_check, "acquire", saved_driver(original))

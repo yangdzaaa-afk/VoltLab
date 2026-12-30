@@ -181,6 +181,18 @@ def test_firmware_probe_cannot_bypass_pending_exit(adapter):
     assert device_gate.blocked("COM8")
 
 
+@pytest.mark.skipif(link660.os.name != "nt", reason="Windows port lease")
+def test_stale_we1_recovery_never_opens_or_writes(adapter, monkeypatch):
+    from voltlab.acquisition import chi660, we1_check
+
+    monkeypatch.setattr(chi660, "require_idle", lambda: None)
+    monkeypatch.setattr(type(adapter.return_value), "__enter__", lambda self: pytest.fail("opened"))
+    trace = {"opened": False}
+    with pytest.raises(OSError, match="未打开串口"):
+        we1_check.recover("COM8", trace=trace)
+    assert trace == {"opened": False} and not adapter.return_value.sent
+
+
 @pytest.mark.parametrize(
     "queue,rx,written,count",
     [

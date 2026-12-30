@@ -42,6 +42,8 @@ def main(argv=None):
             "tests/acquisition",
             "tests/desktop/test_instrument.py",
             "tests/desktop/test_we1_live.py",
+            "tests/desktop/test_we1_plan.py",
+            "tests/experiments/test_sample_plan.py",
             "tests/desktop/test_we1_history.py",
             "tests/desktop/test_legacy_potential.py",
             "tests/desktop/test_package.py",

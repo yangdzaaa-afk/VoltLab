@@ -2,13 +2,16 @@
 
 import hashlib
 import json
+from itertools import islice
 
 import numpy as np
 
+from voltlab.acquisition import dummy, we1_check
 from voltlab.acquisition.current_stream import Drive, drive_axis
-from voltlab.acquisition.we1_check import LOAD, METHODS
-from voltlab.acquisition.we1_record import verify
+from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
+from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.data import TraceName
+from voltlab.experiments import we1_plan
 
 LIVE = "we1-live"
 
@@ -44,7 +47,7 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         "ADC 增益": spec.adc_gain,
         "累积除数": spec.divider,
         "坐标来源": "原厂float32电位扫轴，主机收到时间另列。"
-        if record.plan.method == "HMV"
+        if method in ("HMV", *SCANS)
         else "采样序号乘仪器间隔，按原厂 float32 保存。主机收到时间另列。",
     }
     if retain:
@@ -64,6 +67,15 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         info["开始时间"] = trace["started_at"]
     reverse = trace.get("reverse", trace.get("configuration", {}).get("reverse")) is True
     name = TraceName(f"{record.plan.method} · WE1" + (" · 反向" if reverse else ""))
+    if "design" in trace:
+        config, review = we1_plan.resolve(trace["design"])
+        if we1_check.configuration(config) != trace.get("configuration") or review["method"] != method:
+            raise ValueError("WE1 保存方案与实际采集设置不符")
+        info["实验方案"] = review["inputPlan"]
+        info["原始参比计划参数"] = review["rawFields"]
+        name = TraceName(f"{review['inputPlan']['name']} · {method} · WE1")
+    elif live and trace.get("driver_revision") == we1_check.PLAN_REVISION:
+        raise ValueError("WE1 记录缺少实验方案")
     name.technique = record.plan.method
     name.metadata = info
     p = record.samples
@@ -104,23 +116,20 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
                 name.source["设定电流 / mA"] *= -1
             info["斜坡起点 / mA"] = 0
             info["原厂电流方向映射"] = "CPCR 驱动字段转换为氧化正约定，与 ISTEP 保持一致。"
-    k = "t" if record.plan.method in ("i-t", "BE") else "E" if record.plan.method == "HMV" else "V"
-    result = [
-        (
-            name,
-            (
-                k,
-                np.array(
-                    [
-                        record.plan.native.coordinate(s.index) if record.plan.method == "HMV" else s.time
-                        for s in p
-                    ]
-                ),
-                np.array([s.value for s in p]),
-                None,
-            ),
-        )
-    ]
+    k = "t" if method in ("i-t", "BE") else "E" if method in ("HMV", *SCANS) else "V"
+    if method in SCANS or (method == "i-t" and trace.get("driver_revision") == we1_check.PLAN_REVISION):
+        x = np.fromiter(islice(dummy.coordinates(record.plan, spec), len(p)), dtype=float)
+        if method == "i-t":
+            info["坐标来源"] = "仪器间隔按原厂 float32 逐点累加。主机收到时间另列。"
+        else:
+            name.source["扫描段号"] = (
+                np.where(np.arange(len(p)) < record.plan.width, 1.0, 2.0)
+                if method == "CV"
+                else np.ones(len(p))
+            )
+    else:
+        x = np.array([record.plan.native.coordinate(s.index) if method == "HMV" else s.time for s in p])
+    result = [(name, (k, x, np.array([s.value for s in p]), None))]
     if record.monitor or (live and method == "PSA"):
         monitor = TraceName("PSA · WE1 · 沉积监测")
         monitor.technique = "PSA"
@@ -171,11 +180,11 @@ def independent(context, rows, source):
     kinds = (
         ["V", "t"]
         if method == "PSA"
-        else ["E" if method == "HMV" else "t" if method in ("i-t", "BE") else "V"]
+        else ["E" if method in ("HMV", *SCANS) else "t" if method in ("i-t", "BE") else "V"]
     )
     if (
         source != "instrument"
-        or method not in METHODS
+        or method not in RECORDED_METHODS
         or len(rows) != len(kinds)
         or type(context.get("channel")) is not int
         or not 0 <= context["channel"] < len(rows)
@@ -196,16 +205,20 @@ def independent(context, rows, source):
     return True
 
 
-def check_complete(result):
+def check_complete(result, *, stopped=False):
     meta = result[0][0].metadata
     trace = meta.get("WE1 原始记录")
     hashed = digest(trace)
-    record = verify(trace)
+    record = verify_stopped(trace) if stopped else verify(trace)
     location = meta.get("连接位置")
     if location not in ("本机 USB", "实验电脑 USB"):
         raise ValueError("WE1 连接位置缺失或异常")
-    original = items(record, digest=hashed, live=True, location=location)
+    original = items(
+        record, digest=hashed, live=True, location=location, status="已停止" if stopped else "已完成"
+    )
     for (n, (kind, x, y, _)), (a, (k, ax, ay, _)) in zip(result, original, strict=True):
+        if stopped:
+            a.metadata["已记录点数"] = len(ax)
         if (
             n.metadata != a.metadata
             or n.metadata.get("原始 JSON SHA-256") != hashed
