@@ -12,7 +12,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
 from voltlab.data.units import charge_unit, voltage_unit
-from voltlab.reporting import appearance
+from voltlab.reporting import appearance, time_axis
 from voltlab.reporting.paper import (
     PRESET,
     STYLE,
@@ -139,7 +139,14 @@ def panel_data(config, items, prepare):
         sample = np.array([lo, hi], float)
         temp = [[None, np.array([1.0, 2.0]), np.array([1.0, 2.0]), None]]
         temp[0][idx + 1] = sample
-        limits = get_bounds((output[ids[0]].data[0], temp, []))[idx]
+        common = (output[ids[0]].data[0], temp, [])
+        style = None
+        if idx == 0 and label == time_axis.TIME_LABEL:
+            axis = time_axis.choose(common, output[ids[0]].style)
+            style = dict(timeUnit=axis.unit)
+            for i in ids:
+                output[i].style.update(style)
+        limits = get_bounds(common, style)[idx]
         for i in ids:
             output[i].bounds[idx] = limits
             # The Nyquist renderer may enlarge an otherwise too-flat axis.

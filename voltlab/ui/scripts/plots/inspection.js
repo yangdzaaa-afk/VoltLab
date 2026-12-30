@@ -357,6 +357,12 @@ function showResistorStats(s) {
     value.textContent = s.target || ''
   }
 }
+// The geometry and selection APIs stay in seconds. Only visible readouts
+// follow the plotted time unit, including snapped and free cursors.
+function shownTime(n, geometry, digits = 6) {
+  const axis = geometry?.timeAxis
+  return axis ? +(n / axis.divisor).toPrecision(digits) + ' ' + axis.unit : String(+n.toPrecision(digits))
+}
 function display([img, notes, names, last, labels, geometry]) {
   text(
     'resultTitle',
@@ -503,7 +509,10 @@ function display([img, notes, names, last, labels, geometry]) {
   }[$('mode').value]
   if (pairNames && last.length === 2) {
     const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || ''
-    $('readout').append(el('span', '末点'), el('b', fmt(last[0][0]) + ' s'))
+    $('readout').append(
+      el('span', '末点'),
+      el('b', geometry.timeAxis ? shownTime(last[0][0], geometry, 5) : fmt(last[0][0]) + ' s'),
+    )
     last.forEach((point, i) =>
       $('readout').append(el('span', pairNames[i]), el('b', fmt(point[1]) + ' ' + unit)),
     )
@@ -514,8 +523,8 @@ function display([img, notes, names, last, labels, geometry]) {
     const unit = labels[i].match(/\(([^()]*)\)$/)?.[1] || labels[i].split(' / ')[1] || ''
     const potential = i === 0 && ['E', 'ZE', 'Q'].includes(activeKind) && /^V\b/.test(unit)
     const value = potential ? Number(v.toFixed(6)) : fmt(v)
-    const label = el('b', value + ' ' + unit)
-    if (potential) label.title = v + ' ' + unit
+    const label = el('b', i === 0 && geometry.timeAxis ? shownTime(v, geometry, 5) : value + ' ' + unit)
+    if (potential || (i === 0 && geometry.timeAxis)) label.title = v + ' ' + unit
     $('readout').append(label)
   })
 }
@@ -561,7 +570,7 @@ function inspectPoints() {
         ? axes.x[0] * (axes.x[1] / axes.x[0]) ** x
         : axes.x[0] + x * (axes.x[1] - axes.x[0])
       const v = axes.y[0] + y * (axes.y[1] - axes.y[0])
-      dot.dataset.value = '坐标  ( ' + +u.toPrecision(6) + ', ' + +v.toPrecision(6) + ' )'
+      dot.dataset.value = '坐标  ( ' + shownTime(u, axes) + ', ' + +v.toPrecision(6) + ' )'
       return
     }
     const token = ++seq,
@@ -581,7 +590,7 @@ function inspectPoints() {
         ' · 第 ' +
         pt[2] +
         ' 点  ( ' +
-        +pt[3].toPrecision(6) +
+        shownTime(pt[3], axes) +
         ', ' +
         +pt[4].toPrecision(6) +
         ' )'

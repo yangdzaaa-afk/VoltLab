@@ -9,7 +9,7 @@ from voltlab.data import bench
 from voltlab.data.tables import choose, delimited, page, table_of
 from voltlab.desktop import dialogs
 from voltlab.formats.portable_csv import encode as raw_csv
-from voltlab.reporting import appearance, panels
+from voltlab.reporting import appearance, panels, time_axis
 from voltlab.reporting.paper import chart
 from voltlab.reporting.preview import frame, stage_limits
 from voltlab.reporting.workbook import book
@@ -62,6 +62,20 @@ def data_table(api, cmd, p):
     if not items:
         raise ValueError("尚无可用数据")
     result = prepare(items, p["o"], preview=True) if p.get("derived") else None
+    if result is not None:
+        settings = p["o"].get("paper") or {}
+        shown = None
+        # During a replay/capture, match the actual rendered time label even
+        # if another committed chunk arrived while the table was being requested.
+        if (
+            p.get("live")
+            and result[0][0] == time_axis.TIME_LABEL
+            and settings.get("timeUnit", "auto") == "auto"
+        ):
+            current = api._chart[1].get("timeAxis") if api._chart else None
+            if current:
+                shown = time_axis.Axis(current["unit"])
+        result = time_axis.display_table(result, settings, axis=shown)
     tables = table_of(items, result)
     index = int(p.get("index", 0))
     if cmd == "dataTable":

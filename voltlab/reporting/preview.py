@@ -5,6 +5,7 @@ import base64
 import numpy as np
 
 from voltlab.experiments.station import program
+from voltlab.reporting import time_axis
 from voltlab.reporting.paper import chart, flat_margin, get_bounds, limits, nice_step, range_config
 
 
@@ -51,35 +52,12 @@ def capture_bounds(result, o):
     cfg = range_config(labels, o.get("paper"))
     if any(cfg.get(key) not in (None, "") for key in ("xmin", "xmax")):
         return None
-    name, x, _, _ = rows[0]
-    meta = getattr(name, "metadata", None) or {}
-    if meta.get("格式") not in ("VoltLab USB", "VoltLab 接收记录 VLRX/1"):
+    end = time_axis.fixed_time_end(result)
+    if end is None:
         return None
-    if meta.get("方法") not in ("i-t", "OCPT", "ECN"):
-        return None
-    points, dt = meta.get("计划点数"), meta.get("采样间隔 / s")
-    if (
-        type(points) is not int
-        or not len(x) <= points <= 5_000_000
-        or type(dt) not in (float, int)
-        or not np.isfinite(dt)
-        or dt <= 0
-        or meta.get("有效点数") != len(x)
-        or len(x) < 2
-    ):
-        return None
-    end = points * dt
-    # The original receiver emits one-based time coordinates, often float32.
-    # If an imported or derived axis disagrees with the plan, fall back to
-    # real coordinates rather than hiding any measured points.
-    if (
-        not np.isfinite(end)
-        or not np.isclose(x[0], dt, rtol=1e-5, atol=0)
-        or not np.isclose(x[-1], len(x) * dt, rtol=1e-3, atol=0)
-        or x[-1] > end
-    ):
-        return None
-    return [(0.0, end, nice_step(0.0, end)), get_bounds(result, cfg)[1]]
+    display = time_axis.choose(result, cfg, extent=end)
+    step = nice_step(0.0, end / display.divisor) * display.divisor
+    return [(0.0, end, step), get_bounds(result, cfg)[1]]
 
 
 def frame(result, o, bounds=None):
