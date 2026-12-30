@@ -956,7 +956,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
-  if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
+  if (we1 && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
   if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
     const f = reviewed.raw
     box.append(el('p', instrumentLabel(
@@ -1031,6 +1031,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]
     const high = Number(reviewed.raw?.high)
     const low = Number(reviewed.raw?.low)
+    if (we1 && low > 100 && high <= 1000) box.append(el('p', instrumentLabel(
+      '下一个合成器频率低于设定下限时，VoltLab 将结束扫频。原厂 21.02 会继续扫到本频段末端。',
+      'VoltLab ends the sweep before the synthesized frequency falls below your limit. CHI 21.02 continues to the end of this band.'
+    )))
     if (Number.isFinite(high) && Number.isFinite(low)) {
       const actual = Number(first.toPrecision(7)) + ' → ' + Number(last.toPrecision(7)) + ' Hz'
       box.append(el('p', instrumentLabel('设定 ', 'Requested ') + high + ' → ' + low + ' Hz · ' + instrumentLabel('原厂频点 ', 'Native grid ') + actual))

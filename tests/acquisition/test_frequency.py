@@ -240,6 +240,32 @@ def test_remote_crossing(band):
         receive(rows, **args)
 
 
+def test_custom_mid_honors_synthesized_floor_and_original_tail():
+    from voltlab.acquisition import external_impedance
+
+    cfg = settings((250, 850, 7))
+    with pytest.raises(ValueError):
+        dummy.resolve(cfg)
+    plan = external_impedance.resolve(dict(cfg, amplitude_mv=2))
+    assert list(plan.positions()) == [717.7734375, 517.578125, 371.09375, 268.5546875]
+    native = fr.Sweep(100, 850, 7)
+    assert plan.tones == native.tones[:4]
+    assert plan.finish() == native.finish(4)
+    assert native.tones[4].synthesized < plan.low
+    assert all(t.interleaved and t.size == 6144 for t in plan.tones)
+    # Bin 128 is plotted at 625 Hz but the synthesizer is slightly below that.
+    edge = fr.Sweep(100, 1000, 69).tones[14]
+    assert edge.frequency == 625 and edge.synthesized < 625
+    assert fr.Sweep(625, 1000, 69).count == 14
+    for density, bins in fr.MID_BINS.items():
+        assert list(fr.Sweep(100, 1000, density).positions()) == [k * 5000 / 1024 for k in bins]
+    dense = list(fr.Sweep(100, 230, 100).positions())
+    assert len(dense) == 37 > len(set(dense))
+    for patch in (dict(low=700), dict(automatic=True), dict(low=250.0), dict(density=101)):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(dict(cfg, **patch))
+
+
 def test_custom_split_preserves_native_endpoint_and_internal_scope():
     from voltlab.acquisition import external_impedance
 

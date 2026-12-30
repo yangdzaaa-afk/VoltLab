@@ -132,6 +132,7 @@ def start(api, offer):
     ("eis", dict(low="100", high="1000", ppd="5"), None),
     ("eis", dict(low="100", high="1000", ppd="10"), 1),
     ("eis", dict(low="8000", high="13000", ppd="10"), None),
+    ("eis", dict(low="250", high="850", ppd="7", amp="2"), None),
     ("eis", dict(low="1680", high="7350", ppd="7", amp="2"), None),
     ("eis", dict(low="4200", high="9800", ppd="15", amp="2"), 2),
     ("eis", dict(low="68000", high="73000", ppd="100"), None),

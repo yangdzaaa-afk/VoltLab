@@ -216,6 +216,11 @@ def compile_requests(audit, *, coeff=None):
                 out["dcWords"] = [dac.bias(x, coeff["ratio"])[0] for x in dc]
             if tech == "eis":
                 tones = frequency.tones(cfg["low"], cfg["high"], cfg["density"])
+                if 100 < cfg["low"] < cfg["high"] <= 1000:
+                    out["hostFrequencyCutoffHz"] = cfg["low"]
+                    out["notes"].append(
+                        "交织采样在合成器频率低于下限前收尾。原厂 21.02 会继续扫到该频段末端。"
+                    )
                 packets = [t.request(2) if cfg.get("amplitude_mv") == 2 else t.request() for t in tones]
                 if cfg.get("automatic"):
                     out.update(automatic=True, pilotBytes=8, scoutBytes=tones[0].size)

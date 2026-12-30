@@ -189,7 +189,7 @@ class SweepHost(SpectralHost):
             voltage,
             narrow_i,
             narrow_v,
-            external=not internal and fr.fft_clock.split_band(plan.low, plan.high, plan.density),
+            external=not internal and fr.fft_clock.custom_band(plan.low, plan.high, plan.density),
         )
         self.simulate = frames is None
         self.frames_in = [] if self.simulate else list(frames)
@@ -249,6 +249,45 @@ def verify_dc(exe):
     return len(plans), total
 
 
+class NativeMidHost(SweepHost):
+    """Decode the full native band while supplying the requested interior floor."""
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        self.floats({0x1644: self.requested_low})
+
+    def verify_mid(self, plan, **kwargs):
+        from dataclasses import replace
+
+        self.requested_low = plan.low
+        full = replace(plan, low=100)
+        assert plan.tones == full.tones[: plan.count]
+        assert plan.finish() == full.finish(plan.count)
+        n = self.verify(full, internal=False, **kwargs)
+        if "frames" in kwargs:
+            assert n <= plan.count
+            return n
+        assert n == full.count
+        # Exercise the 21.02 epilogue at the VoltLab boundary with the same raw input.
+        assert self.verify(full, frames=self.frames_in[: plan.count], internal=False) == plan.count
+        return n
+
+
+def verify_mid(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    host = NativeMidHost(exe)
+    bands = ((250, 850, 7), (200, 700, 7), (350, 850, 10), (100, 310, 13), (100, 230, 100))
+    points = native = 0
+    for band in bands:
+        p = fr.Sweep(*band, amplitude_mv=2)
+        native += host.verify_mid(p)
+        points += p.count
+    assert native > points
+    return len(bands), native, points
+
+
 def verify_split(exe):
     from tools.verify.acquisition.daily_native import forbid_serial
 
@@ -290,8 +329,11 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--dc", action="store_true", help="仅核对非零电位和 IMPE 电位网格")
     parser.add_argument("--split", action="store_true", help="仅核对外接单频段的可变扫频")
+    parser.add_argument("--mid", action="store_true", help="核对交织 FFT 原厂完整范围与主机截止")
     args = parser.parse_args()
-    if args.split:
+    if args.mid:
+        print("交织 FFT %d 组，原厂 %d 点，应用下限后 %d 点，未连接仪器。" % verify_mid(args.exe))
+    elif args.split:
         print("分路 FFT 自定义频率格 %d 组、%d 点，未连接仪器。" % verify_split(args.exe))
     elif args.dc:
         print("外接阻抗直流电位核查 %d 组、%d 点，未连接仪器。" % verify_dc(args.exe))

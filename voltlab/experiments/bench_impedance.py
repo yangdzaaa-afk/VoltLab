@@ -65,14 +65,14 @@ def impedance(method, raw, *, external=False):
         hz = integer(raw["freq"], "频率")
         if external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
-    split = external and method == "eis" and number(raw["low"]) > 1000 and fft_clock.split_band(
+    custom = external and method == "eis" and number(raw["low"]) >= 100 and fft_clock.custom_band(
         integer(raw["low"], "低频"), integer(raw["high"], "高频"), integer(raw["ppd"], "每十倍频点数")
     )
-    variable_ac = (amplitude == 2 and (interleaved or split)) or (external and fixed and 1 <= amplitude <= 1500)
+    variable_ac = (amplitude == 2 and (interleaved or custom)) or (external and fixed and 1 <= amplitude <= 1500)
     if raw["bias"] != "off" or (amplitude != 5 and not variable_ac):
         if external and method in ("impe", "impt"):
             raise ValueError("外接定频阻抗要求关闭直流电流偏置，交流幅值限 1 至 1500 mV")
-        if interleaved or split:
+        if interleaved or custom:
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=numeric_mv(amplitude)) if amplitude != 5 else {}
@@ -98,7 +98,7 @@ def impedance(method, raw, *, external=False):
         ):
             raise ValueError("IMP 仅核对了傅里叶高频路径及单次平均、单周期设置")
         high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
-        if not split and (low, high, ppd) not in dummy.frequency.BANDS and (
+        if not custom and (low, high, ppd) not in dummy.frequency.BANDS and (
             float(low),
             float(high),
             ppd,

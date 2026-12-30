@@ -138,8 +138,28 @@ class Tone:
         )
 
 
-@lru_cache(maxsize=len(BANDS))
+def mid_tone(bin_):
+    freq = bin_ * 5000 / MID_N
+    word = int(freq * (10 if freq < 100 else 1) * MODULUS / CLOCK)
+    return Tone(freq, word, 10000, False, True)
+
+
+@lru_cache(maxsize=len(BANDS), typed=True)
 def tones(low, high, density):
+    if fft_clock.mid_band(low, high, density):
+        result = []
+        for hz in fft_clock.nominal_grid(100, high, density):
+            ideal = hz * MID_N / 5000
+            tone = mid_tone(int(ideal) + int(ideal - int(ideal) > 0.5))
+            # 21.02 (799C5C) counts down to bin 20 even inside the decade.
+            # Keep the legacy 100 Hz endpoint, but stop before crossing an
+            # interior floor, including any rounding down by the synthesizer.
+            if low > 100 and tone.synthesized < low:
+                break
+            result.append(tone)
+        if len(result) < 3:
+            raise ValueError("下限以上不足三个交织频点，请增大频率范围或每十倍频点数")
+        return tuple(result)
     if fft_clock.split_band(low, high, density):
         result = []
         for target in fft_clock.split_grid(low, high, density):
@@ -168,11 +188,10 @@ def tones(low, high, density):
         # In the interleaved branch the host plots the target FFT grid. Do
         # not silently substitute the DDS frequency of the preceding branch.
         for bin_ in MID_BINS[density]:
-            freq = bin_ * 5000 / MID_N
-            if (result and bin_ == 205) or freq > high * 1.01:
+            tone = mid_tone(bin_)
+            if (result and bin_ == 205) or tone.frequency > high * 1.01:
                 continue
-            word = int(freq * (10 if freq < 100 else 1) * MODULUS / CLOCK)
-            result.append(Tone(freq, word, 10000, False, True))
+            result.append(tone)
     if low < 100:
         result.extend(lockin.tones(low, high, density))
     return tuple(result)
@@ -330,7 +349,7 @@ def resolve(settings, *, external=False):
         raise ValueError("请核对内置电阻扫频参数")
     p = Sweep(settings["low"], settings["high"], settings["density"])
     if (p.low, p.high, p.density) not in BANDS and not (
-        external and fft_clock.split_band(p.low, p.high, p.density)
+        external and fft_clock.custom_band(p.low, p.high, p.density)
     ):
         raise ValueError("请核对已验证的阻抗频段和密度")
     if not 3 <= p.count <= (101 if external else 60):

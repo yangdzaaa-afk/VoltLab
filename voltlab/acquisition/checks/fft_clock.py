@@ -34,17 +34,32 @@ def split_band(low, high, density):
     )
 
 
+def mid_band(low, high, density):
+    return (
+        all(type(x) is int for x in (low, high, density))
+        and 1 <= density <= 100
+        and 100 <= low < high <= 1000
+    )
+
+
+def custom_band(low, high, density):
+    return mid_band(low, high, density) or split_band(low, high, density)
+
+
+def nominal_grid(scale, high, density):
+    # 795432 / 796D8D / 798749 search by absolute Hz error, lower index on ties.
+    nominal = [single(scale * single(10 ** (j / density))) for j in range(density + 1)]
+    first = min(range(len(nominal)), key=lambda j: abs(single(nominal[j] - high)))
+    return reversed(nominal[: first + 1])
+
+
 def split_grid(low, high, density):
     if not split_band(low, high, density):
         raise ValueError("该参数不属于单一分路 FFT 频段")
     scale = 1000 if high < 10_000 else 10_000
-    # 795432 / 796D8D select the *nearest* nominal frequency by absolute
-    # Hz error, preserving the lower index on ties. Do not clip at high.
-    nominal = [single(scale * single(10 ** (j / density))) for j in range(density + 1)]
-    first = min(range(len(nominal)), key=lambda j: abs(single(nominal[j] - high)))
-    for j in range(first, -1, -1):
+    for hz in nominal_grid(scale, high, density):
         # Second nearest-neighbour search over bins 0..2047, not 2048.
-        ideal = nominal[j] * N / (10 * scale)
+        ideal = hz * N / (10 * scale)
         k = min(N - 1, int(ideal) + int(ideal - int(ideal) > 0.5))
         if k == (1003 if scale == 1000 else 2001):
             k += 1

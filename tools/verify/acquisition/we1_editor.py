@@ -64,6 +64,7 @@ CASES = {
     "it-coulomb": ("it", dict(ei="-.35", dt=".333", duration="16.65", sens=".001", charge=".001")),
     "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
     "upper-split": ("eis", dict(ei="0", low="11010", high="23120", ppd="11", amp="2")),
+    "custom-mid": ("eis", dict(ei="0", low="250", high="850", ppd="7", amp="2")),
     "custom-split": ("eis", dict(ei="0", low="1680", high="7350", ppd="7", amp="2")),
     "mid-auto": ("eis", dict(ei="0", low="100", high="1000", ppd="5", amp="2", auto="on")),
     "mid-rhe": ("eis", dict(ei=".306", low="100", high="1000", ppd="5")),
