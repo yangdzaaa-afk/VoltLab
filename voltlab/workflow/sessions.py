@@ -19,10 +19,10 @@ from voltlab.workflow.storage.channels import (
     encode,
     iter_blocks,
     read_channels,
-    reader,
     write_chunks,
 )
 from voltlab.workflow.storage.publish import publish, staging
+from voltlab.workflow.storage.recovery import record_reader
 
 
 def home():
@@ -34,7 +34,7 @@ def versioned(db):
 
 
 def load(path, revision=None, cut=False, *, single_input=False):
-    with closing(reader(path)) as db:
+    with record_reader(path) as db:
         source, state, settings, meta = db.execute(
             "select source,state,settings,meta from run"
         ).fetchone()
@@ -134,7 +134,7 @@ def _acquisition_label(details):
 
 
 def describe(path):
-    with closing(reader(path)) as db:
+    with record_reader(path) as db:
         source, state, settings, meta = db.execute("select * from run").fetchone()
         o = json.loads(settings)
         rows = json.loads(meta)
@@ -169,7 +169,7 @@ def describe(path):
 
 
 def timeline(path):
-    with closing(reader(path)) as db:
+    with record_reader(path) as db:
         if not versioned(db):
             return []
         rows = []
@@ -206,7 +206,7 @@ def copy_record(path, destination):
         raise ValueError("请选择 VLT 记录")
     with staging(destination) as temp:
         try:
-            with closing(reader(path)) as source, closing(sqlite3.connect(temp)) as target:
+            with record_reader(path) as source, closing(sqlite3.connect(temp)) as target:
                 # The read transaction includes all committed pages, even with an active WAL.
                 source.execute("select state from run").fetchone()
                 source.backup(target)

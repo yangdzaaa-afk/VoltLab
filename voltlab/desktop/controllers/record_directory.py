@@ -8,15 +8,17 @@ from voltlab.workflow import sessions
 
 def identity(path):
     stat = path.stat()
-    # An open WAL can hold new samples while the primary database stays unchanged.
-    wal = None
-    try:
-        side = path.with_name(path.name + "-wal").stat()
-        if side.st_size:
-            wal = (side.st_ino, side.st_size, side.st_mtime_ns)
-    except FileNotFoundError:
-        pass
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, wal
+    # A WAL or hot rollback journal can change the readable snapshot even
+    # when the primary database bytes and timestamps have not changed.
+    sidecars = []
+    for suffix in ("-wal", "-journal"):
+        try:
+            side = path.with_name(path.name + suffix).lstat()
+            if side.st_size:
+                sidecars.append((suffix, side.st_dev, side.st_ino, side.st_size, side.st_mtime_ns))
+        except FileNotFoundError:
+            pass
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, tuple(sidecars)
 
 
 def linked(path):
