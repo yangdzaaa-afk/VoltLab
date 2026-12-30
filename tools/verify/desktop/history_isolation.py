@@ -44,6 +44,11 @@ def exercise(host, active, source, initial_bytes, stage_file, release):
     until("$('benchPlan').textContent.includes('80 点') && !$('benchBegin').disabled", "模拟采集设定")
     click("#benchBegin")
     until(loaded + " && playing && signalInput.device && livePointCount===4", "模拟 USB 首批点")
+    until(
+        "$('live').textContent.includes('t已记录') && $('live').textContent.includes('E原始')"
+        " && !$('live').textContent.includes('I原始') && !$('live').textContent.includes('Q接收累计')",
+        "OCPT 状态栏仅显示已记录时间与原始电位",
+    )
     first = evaluate("JSON.stringify([signalInput.record,checked(),livePointCount])")
     original = active._session
     committed = original.path.read_bytes()
