@@ -153,6 +153,8 @@ python -X utf8 -m tools.build_windows D:\Builds\VoltLab
 
 `tools.check` 与 `tools.check_desktop` 均使用模拟输入。另有显式实机验收入口 `python -m tools.verify.desktop.bench --isolated --port <已核实端口> <已有记录目录>`，会运行真实的 6 秒空载 OCPT 并在中途添加标记。可选 `--spot` 先读取单次空载输入，`--stop` 在标记后提前停止。只有已断开电极夹且仪器空闲时才能使用。
 
+从实验电脑运行已安装的桌面成品时，优先用[本机台架验收](lab-installation.md#安装后的台架验收)。`--local-bench` 覆盖 OCPT、ECN 两种断夹输入及 23 种内置电阻方法。需要明确的断夹确认和新日志。`--method OCPT --stop` 单独检查收到数据后提前停止。整组采用既有低幅台架设置，末项 IMP 覆盖 80 kHz 至 0.1 Hz。需要继续独立复算时，将同一批 VLT 交给 `tools.verify.acquisition.recorded_suite`。记录重开和独立复算分开统计。
+
 若需要单独复核内置电阻的零电位启动检查，可在工作站空闲、外部电极夹全部断开的条件下执行 `python -m tools.verify.acquisition.link_check --isolated --port <已核对端口> --baud 115200 --imp-check`。该选项切换仪器至检查路径，核对固件、配置、标定和一次 0 mV 启动读数，随即退出。不会装入波形或扫频。若读数超限，保留原始诊断，核对退出和关闭状态，先检查仪器与接线。
 
 可另选 `--internal` 加 CV、i-t、CA、CC、DPV、NPV、SWV、DNPV、DPA、DDPA、TPA、ACV、SHACV、IMP、IMPE 或 IMPT 做内置电阻实机验收，不能与 `--spot` 合用。程序检查运行中标记、停止后端口状态、从记录重开到标记位置、数据来源和界面统计。默认不访问工作站的原厂比对可运行 `python -X utf8 -m tools.verify.acquisition.dummy <21.02主程序>`。交流方法另运行 `python -X utf8 -m tools.verify.acquisition.alternating <21.02主程序>`，覆盖波形表、主机计时、三路结果和退出。定频阻抗用 `python -X utf8 -m tools.verify.acquisition.spectral <21.02主程序>` 核对两路 ADC、频率选择、正反向设定、通信次序和复阻抗结果。扫频阻抗用 `python -X utf8 -m tools.verify.acquisition.frequency <21.02主程序>` 对照 29 组频段和密度组合、截断和外接选择，同时核对两张低频正弦表。`--internal IMP` 默认跑 80 kHz 至 0.1 Hz 的 60 点，`--stop` 在 1 Hz 至 0.1 Hz 的低频段验证中断与重开。详见[实测条件与异常记录](verification/接收核查.md#定频阻抗)。

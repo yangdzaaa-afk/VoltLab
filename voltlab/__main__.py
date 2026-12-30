@@ -10,10 +10,14 @@ from voltlab.desktop.assets import validate_resources
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "--local-we1":
+    if argv and argv[0] in ("--local-we1", "--local-bench"):
         import matplotlib
 
         matplotlib.use("Agg")
+        if argv[0] == "--local-bench":
+            from voltlab.desktop.local_bench import local_bench
+
+            return local_bench(argv[1:])
         from voltlab.desktop.local_we1 import local_we1
 
         return local_we1(argv[1:])
