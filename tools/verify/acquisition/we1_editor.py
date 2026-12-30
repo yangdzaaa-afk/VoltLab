@@ -53,6 +53,10 @@ CASES = {
         dict(ei="0", el="-.1", eh=".1", pn="p", cl="2", v="10", si="2", sens=".001", auto="on"),
     ),
     "lsv-automatic": ("lsv", dict(ei="-.05", ef=".05", v="10", si="1", sens=".001", auto="on")),
+    "cv-tail": (
+        "cv",
+        dict(ei="0", el="-.2", eh=".2", pn="p", cl="4", v="200", si="1", sens=".001", auto="off"),
+    ),
     "cv-cycles": (
         "cv",
         dict(ei="0", el="-.2", eh=".2", pn="p", cl="20", v="200", si="1", sens=".001", auto="off"),

@@ -167,6 +167,30 @@ def test_wide_review_missing_guard_or_queued(api, monkeypatch):
     assert not result["ok"] and "负载保护" in result["error"]
 
 
+def test_final_cv_notifications_follow_stop_and_preserve_raw_order(api, monkeypatch, tmp_path):
+    from tools.verify.acquisition.we1_editor import design as bench_design
+    from voltlab.acquisition.we1_record import LiveEvidence
+
+    d = bench_design("cv-tail")
+    wire, plan = simulate(monkeypatch, d, [30e-6] * 1400)
+    seen = []
+    accept = LiveEvidence.accept
+
+    def observe(self, channel, row):
+        seen.append((row["index"], wire.stops))
+        return accept(self, channel, row)
+
+    monkeypatch.setattr(LiveEvidence, "accept", observe)
+    started = endpoint.start(api, endpoint.review(api, d))
+    api._session.thread.join(6)
+    assert api._session.state == "complete", api._session.error
+    assert seen[-5:] == [(1396, 0), (1397, 2), (1398, 2), (1399, 2), (1400, 2)]
+    [(name, _)], _, state = sessions.load(tmp_path / started["record"])
+    trace = name.metadata["WE1 原始记录"]
+    assert state == "complete" and len(verify(trace).samples) == plan.count == 1400
+    assert trace["series"]["last_read_to_stop_ms"] >= 0 and trace["stop"]["first_esc_write_ms"] >= 0
+
+
 @pytest.mark.parametrize("where", ["before", "during", "whole", "between-esc"])
 @pytest.mark.parametrize("step", [1, 10])
 def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, step):
@@ -199,6 +223,7 @@ def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, ste
             [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
             assert state == "incomplete" and len(x) == 100 // step
             assert "6 个额外字节" in name.metadata["恢复提示"]
+            assert "1 个完整转换另余 2 字节" in name.metadata["恢复提示"]
             trace = name.metadata["WE1 原始记录"]
             assert trace["stop"]["tail_hex"].startswith("3c14cb04b97755")
             with pytest.raises(ValueError):

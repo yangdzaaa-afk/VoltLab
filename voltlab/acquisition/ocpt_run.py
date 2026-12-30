@@ -150,11 +150,14 @@ def _stop(link, *, abort=True):
             return None
 
     if observe_scan and abort:
+        stop_clock = perf_counter()
         stop["before_esc"] = pending()
     for _ in range(2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
         stop["sent"] += 1
+        if observe_scan and stop["sent"] == 1:
+            stop["first_esc_write_ms"] = round((perf_counter() - stop_clock) * 1000, 3)
         sleep(0.1)
         if observe_scan:
             # Record Windows queue depth after each ESC, without consuming

@@ -336,7 +336,12 @@ def execute(
     if on_ready is not None and (cancel() or not on_ready(spec) or cancel()):
         report["state"] = "cancelled"
         raise InterruptedError("记录未就绪，未设置工作站输出")
-    last_scan_point = None
+    deferred_scan = []
+    # Hold only notifications in the final 15 ms, at most four points.
+    # Raw bytes, current guards, deadlines and cancellation stay synchronous.
+    defer_from = spec.length
+    if method in SCANS and spec.mode == 4 and we1_range.active(plan):
+        defer_from = max(2, spec.length - min(3, int(0.015 / spec.interval)))
     launched = complete = False
     link.trace["exit_sequence"] = "pending"
     prepared = perf_counter()
@@ -466,10 +471,8 @@ def execute(
                     raise IOError("i-t 累计原始电量复算不符")
                 prior_charge = charge
             if on_point is not None:
-                if method in SCANS and i+1==spec.length:
-                    # The guard and raw capture above are synchronous. Do not
-                    # wait on the desktop's evidence lock before sending ESC.
-                    last_scan_point=row.copy()
+                if method in SCANS and i + 1 >= defer_from:
+                    deferred_scan.append(row.copy())
                 else:
                     on_point(row.copy())
             if endpoint is not None and endpoint.result is not None:
@@ -493,13 +496,16 @@ def execute(
         if link.aligned:
             try:
                 if launched:
+                    if complete and method in SCANS:
+                        last = report["readings"][-1]["elapsed_s"]
+                        report["last_read_to_stop_ms"] = round((perf_counter() - started - last) * 1000, 3)
                     ocpt_run._stop(link, abort=not complete or method in (*ADC_METHODS, "CPCR", "BE"))
                 for packet, delay in plan.finish:
                     link.request(packet, wait_ms=delay)
                 link.trace["exit_sequence"] = "sent"
             finally:
-                if last_scan_point is not None:
-                    on_point(last_scan_point)
+                for pending in deferred_scan:
+                    on_point(pending)
     if link.trace.get("stop", {}).get("excess_bytes"):
         if complete and we1_scan.post_stop_fragment(link.trace,plan,spec):
             report["post_stop_bytes"]=link.trace["stop"]["excess_bytes"]
@@ -507,8 +513,11 @@ def execute(
             report["state"] = "review"
             if complete and method in SCANS and report["received"] == spec.length:
                 extra = link.trace["stop"]["excess_bytes"]
+                width = spec.size // spec.reads
+                words, remainder = divmod(extra, width)
                 raise IOError(
                     f"{method} 已收齐 {spec.length} 个计划点。停止时有 {extra} 个额外字节，"
+                    f"长度相当于 {words} 个完整转换另余 {remainder} 字节。"
                     "原码已保留，未计入曲线，记录需核对"
                 )
             raise IOError("WE1 结束后有额外字节，需复核")
