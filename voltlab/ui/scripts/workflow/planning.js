@@ -356,6 +356,26 @@ function planReport(d) {
       old.append(el('p', (planCatalogLabel(defs[key]?.[0] || key)) + '　' + value))
     extra.append(old)
   }
+  if (d.coordinateAudit) {
+    const audit = d.coordinateAudit
+    const summary = el('details', '')
+    summary.append(el('summary', planLabel('实际设定与默认显示标度（仅预览）', 'Physical setpoints and default display scales (preview only)')))
+    summary.append(el('p', audit.referenceOffsetV == null
+      ? planLabel('参比条件未完整：原始电位，不推断 RHE。', 'Reference incomplete: original volts, no inferred RHE.')
+      : planLabel('E_RHE = E_raw + ', 'E_RHE = E_raw + ') + audit.referenceOffsetV.toPrecision(8) + ' V'))
+    summary.append(el('p', (audit.displayCurrentBasis === 'density'
+      ? planLabel('默认按记录的面积显示电流密度。', 'Default display uses the recorded area for current density.')
+      : planLabel('没有面积：默认绝对电流。', 'No area: default absolute current.')) +
+      planLabel(' 以下为原始参比及绝对电流设定，不代表已获真实样品采集授权。', ' Below are raw-reference and absolute-current setpoints, not authorization for sample acquisition.')))
+    const resolved = el('dl', '')
+    resolved.className = 'planRecording'
+    for (const [key, value] of Object.entries(audit.operationalPlan.fields)) {
+      if (String(value).trim() === '') continue
+      resolved.append(el('dt', planCatalogLabel(defs[key]?.[0] || key)), el('dd', String(value)))
+    }
+    summary.append(resolved)
+    extra.append(summary)
+  }
   if (d.recording.length) {
     const details = el('dl', '')
     details.className = 'planRecording'

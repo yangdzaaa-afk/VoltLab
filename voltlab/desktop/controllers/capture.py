@@ -532,7 +532,7 @@ def review_we1(api, _cmd, p):
     return dict(review, token=token, scope="external-we1-only")
 
 
-def start_we1_plan(api, _cmd, p):
+def start_we1_plan(api, _cmd, p, *, plan_context=None):
     saved, api._capture.we1_review = api._capture.we1_review, None
     _idle(api)
     if (
@@ -547,7 +547,7 @@ def start_we1_plan(api, _cmd, p):
     config, review = we1_plan.resolve(p.get("row"))
     if we1_plan.fingerprint(review) != saved[1]:
         raise ValueError("实验条件已更改，请重新核对 WE1 方案")
-    return _start_we1(api, p, config, design=review["inputPlan"])
+    return _start_we1(api, p, config, design=review["inputPlan"], plan_context=plan_context)
 
 
 def _start_we1(api, p, config, *, design=None, plan_context=None):

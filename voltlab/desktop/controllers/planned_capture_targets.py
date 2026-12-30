@@ -9,6 +9,7 @@ back to the resistor path if a WE1 request fails.
 from copy import deepcopy
 
 from voltlab.desktop.controllers import capture
+from voltlab.experiments.operating_plan import compile_operating_plan
 
 EXTERNAL = "external-we1-only"
 EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp"))
@@ -22,11 +23,20 @@ def available(method):
     )
 
 
+def operational(row):
+    # A passive fixture has no electrode area or sample reference. Only
+    # rehearse exact physical raw setpoints calculated from a design.
+    if str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute":
+        raise ValueError("无源 WE1 不能使用样品面积或电流密度")
+    return compile_operating_plan(row)["operationalPlan"]
+
+
 def review(api, row):
     if not available(row.get("tech")):
         raise ValueError("尚未接入此方法的外接 WE1 参数采集驱动，未启动其他检查")
+    raw_row = operational(row)
     response = capture.COMMANDS["instrumentWe1PlanReview"](
-        api, "instrumentWe1PlanReview", {"row": deepcopy(row)}
+        api, "instrumentWe1PlanReview", {"row": raw_row}
     )
     if (
         not isinstance(response, dict)
@@ -34,7 +44,7 @@ def review(api, row):
         or response.get("load") != "WE1"
         or response.get("target") != "local"
         or response.get("sampleAllowed") is not False
-        or response.get("inputPlan") != row
+        or response.get("inputPlan") != raw_row
         or response.get("method") != METHOD_LABEL[row["tech"]]
         or not isinstance(response.get("token"), str)
         or not response["token"]
@@ -51,18 +61,20 @@ def review(api, row):
     return checked, deepcopy(response["rawFields"]), response["token"]
 
 
-def start(api, row, token, port, paper):
+def start(api, row, token, port, paper, *, plan_context=None):
     if not available(row.get("tech")):
         raise ValueError("外接 WE1 计划驱动不可用，未启动其他检查")
+    raw_row = operational(row)
     return capture.COMMANDS["instrumentWe1PlanStart"](
         api,
         "instrumentWe1PlanStart",
         dict(
-            row=deepcopy(row),
+            row=raw_row,
             token=token,
             target="local",
             port=port,
             we1Connected=True,
             options={"paper": paper},
         ),
+        plan_context=plan_context,
     )

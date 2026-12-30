@@ -933,6 +933,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   if (varying) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))
   if (label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
+  if (reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
+    box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
+      reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + instrumentLabel(' V。扫速、相对幅度和时间不变。此台架仍只显示和保存实际原始值；RHE 条件仅保留为设计审核依据。', ' V. Scan rate, relative amplitudes and timing do not change. The bench still displays and saves actual raw values; RHE conditions are design audit only.')))
+  }
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
     if (key === 'charge' && val === '') continue

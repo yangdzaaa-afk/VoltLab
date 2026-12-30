@@ -11,6 +11,7 @@ from hashlib import sha256
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.requests import SITES, WORDS, check_method_slot, inspect_request
 from voltlab.experiments.methods import METHODS
+from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import resolve_trial, validate
 from voltlab.formats.chi_archive import NUMBER
 
@@ -184,6 +185,7 @@ def compile_sample_plan(row):
     if row["tech"] == "it" and fields.get("charge") is None:
         normalized["fields"]["charge"] = ""
     info = validate([normalized])[0]
+    coordinates = compile_operating_plan(normalized)
     f, samples = resolve_trial(normalized, SUPPORTED)
     method = SUPPORTED[row["tech"]]
     nominal = dict(
@@ -247,6 +249,7 @@ def compile_sample_plan(row):
         unresolved.append("未与既有受限台架完整回放条件精确匹配，不能生成主请求证据")
     return dict(
         inputPlan=row,
+        coordinateAudit=coordinates,
         method=method,
         rawFields=f,
         referenceOffsetV=info["shift"],

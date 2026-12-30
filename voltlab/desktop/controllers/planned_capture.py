@@ -14,8 +14,8 @@ from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments import remaining_capture
 from voltlab.experiments.methods import METHODS
+from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import (
-    rebase,
     resolve_drive,
     resolve_modulation,
     resolve_phases,
@@ -415,7 +415,7 @@ def resolve(row):
     if not isinstance(fields, dict) or set(fields) != set(METHODS[method][1]):
         raise ValueError("方案参数不完整或含额外参数，请重新核对")
     summary = validate([row])[0]
-    raw = rebase(row, "raw")
+    raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     fixed_common(raw)
     if method == "psa":
         return remaining_capture.psa(row, raw), raw
@@ -556,7 +556,8 @@ def review(api, _cmd, p):
         # Store the inner one-use token separately and never expose it to
         # the browser. The actual driver revalidates its own reviewed row.
         api._capture.plan_offer = token, row, checked, raw, selected, backend_token
-        return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected))
+        return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected,
+                             coordinateAudit=compile_operating_plan(row)))
     checked, raw = resolve(row)
     api._capture.plan_offer = token, row, checked, raw, selected, None
     return deepcopy(
@@ -566,6 +567,7 @@ def review(api, _cmd, p):
             raw=raw,
             program=checked,
             scope=selected,
+            coordinateAudit=compile_operating_plan(row),
             **details(row, checked),
         )
     )
@@ -618,9 +620,10 @@ def _start(api, p):
         or p.get("acceptVariableEndpoint", False) is not (row["tech"] == "psa")
     ):
         raise ValueError("请核对本方法专属确认：频率格、开路限值提醒、RDE 空置或 PSA 设备可变终点")
+    context = dict(row=row, raw=raw, program=checked, scope=expected,
+                   coordinateAudit=compile_operating_plan(row), **details(row, checked))
     if expected == targets.EXTERNAL:
-        return targets.start(api, row, backend_token, p["port"], p["paper"])
-    context = dict(row=row, raw=raw, program=checked, scope=expected, **details(row, checked))
+        return targets.start(api, row, backend_token, p["port"], p["paper"], plan_context=context)
     if expected == "we1-dummy-only":
         cfg = checked["we1"]
         return capture.we1(

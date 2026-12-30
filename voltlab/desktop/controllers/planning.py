@@ -11,6 +11,7 @@ from voltlab.desktop.controllers import bench_methods
 from voltlab.experiments.current_units import current_rebase
 from voltlab.experiments.macro_import import parse_macro
 from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS
+from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import rebase, reference_offset, upgrade_plan, validate
 from voltlab.experiments.thresholds import differences
 from voltlab.reporting.preview import waveform
@@ -40,7 +41,9 @@ def probe_port(_api, _cmd, p):
 
 
 def preview_wave(_api, _cmd, p):
-    return waveform(p)
+    report = waveform(p)
+    report["coordinateAudit"] = compile_operating_plan({k: v for k, v in p.items() if k != "paper"})
+    return report
 
 
 def calculate_reference(_api, _cmd, p):

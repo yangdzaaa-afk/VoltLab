@@ -12,6 +12,7 @@ from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
 from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.data import TraceName
 from voltlab.experiments import we1_plan
+from voltlab.experiments.operating_plan import compile_operating_plan
 
 LIVE = "we1-live"
 
@@ -73,6 +74,12 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             raise ValueError("WE1 保存方案与实际采集设置不符")
         info["实验方案"] = review["inputPlan"]
         info["原始参比计划参数"] = review["rawFields"]
+        if "designCoordinates" in trace:
+            coordinates = trace["designCoordinates"]
+            if (compile_operating_plan(coordinates["inputPlan"]) != coordinates
+                    or coordinates["operationalPlan"] != review["inputPlan"]):
+                raise ValueError("WE1 保存的输入标度与原始参比计划不一致")
+            info["输入方案标度审核（非样品校正）"] = coordinates
         name = TraceName(f"{review['inputPlan']['name']} · {method} · WE1")
     elif live and trace.get("driver_revision") == we1_check.PLAN_REVISION:
         raise ValueError("WE1 记录缺少实验方案")

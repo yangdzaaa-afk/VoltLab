@@ -1,5 +1,6 @@
 """Desktop recording of a fixed WE1 program, from calibration to durable history."""
 
+from copy import deepcopy
 from dataclasses import asdict
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -61,6 +62,10 @@ class We1Stream(Stream):
             if driver is not None or resolved != config:
                 raise ValueError("WE1 方案与本机 USB 采集设置不一致")
             design = review["inputPlan"]
+        context = settings.get("plannedDeviceCheck", {})
+        coordinates = context.get("coordinateAudit") if context.get("scope") == "external-we1-only" else None
+        if coordinates is not None and coordinates.get("operationalPlan") != design:
+            raise ValueError("原始参比编译与 WE1 方案不一致")
         params = we1_check.configuration(config)
         plan = we1_check.program(**params)
         spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
@@ -75,6 +80,7 @@ class We1Stream(Stream):
                 else we1_check.DRIVER_REVISION,
                 configuration=params,
                 **({"design": design} if design is not None else {}),
+                **({"designCoordinates": deepcopy(coordinates)} if coordinates is not None else {}),
             ),
             plan,
             spec,
@@ -84,6 +90,8 @@ class We1Stream(Stream):
         self.variable = plan.method == "PSA"
         if design is not None:
             self.trace.update(design=design, configuration=params)
+            if coordinates is not None:
+                self.trace["designCoordinates"] = deepcopy(coordinates)
         self.limits = (
             (we1_check.MAX_STRIP - 1, int(plan.duration * 1000)) if self.variable else (spec.length,)
         )
