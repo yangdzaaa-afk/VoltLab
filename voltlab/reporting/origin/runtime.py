@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from voltlab.reporting.origin import sheets, transfer
+from voltlab.reporting.origin import multicolumn, multicolumn_runtime, sheets, transfer
 
 
 def unavailable():
@@ -52,18 +52,31 @@ def validate(spec):
     No worker, disk output or user script is involved. encode() independently
     maps the same frozen spec again at its trust boundary; neither step redraws.
     """
-    sheets.sheets(spec)
+    _workbook(spec)
+
+
+def _workbook(spec):
+    if multicolumn.requested(spec):
+        workbook = multicolumn.workbook(spec)
+        multicolumn_runtime.template_bytes()
+        return workbook, "voltlab.reporting.origin.multicolumn_worker"
+    return sheets.sheets(spec), "voltlab.reporting.origin.worker"
 
 
 def encode(spec):
     if reason := unavailable():
         raise ValueError(reason)
+    return _encode_workbook(*_workbook(spec))
+
+
+def _encode_workbook(workbook, worker_module):
+    """Shared isolated subprocess and output checks for pinned native templates."""
     with TemporaryDirectory(prefix="voltlab-opju-") as tmp:
         folder = Path(tmp)
-        transfer.write(folder, sheets.sheets(spec))
+        transfer.write(folder, workbook)
         try:
             completed = subprocess.run(
-                [sys.executable, "-X", "utf8", "-m", "voltlab.reporting.origin.worker", tmp],
+                [sys.executable, "-X", "utf8", "-m", worker_module, tmp],
                 check=False,
                 capture_output=True,
                 text=True,

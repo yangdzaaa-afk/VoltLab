@@ -23,6 +23,8 @@ TRIAL = {"HMV", "PSA", "TPA", "CPCR", "STEP", "ISTEP", "IPAD", "ECN", "FTACV"}
 MULTI = {"IMP": 4, "IMPT": 4, "IMPE": 4, "ACV": 3, "SHACV": 3, "SWV": 3, "DPA": 2, "DDPA": 4, "BE": 2}
 WIDTHS = {name: MULTI.get(name, 1) for name in NUMBER}
 Z = {"IMP", "IMPT", "IMPE"}
+# Verified native 21.02 TXT import/Save As sample, not a general import flag.
+IMP_TEXT_FREQ_SHA256 = "b81db04a797057959fad80756b438a846e245d8cea2fa185a0c5e67e4dceb04c"
 
 
 def prefix(raw):
@@ -236,6 +238,36 @@ def compact_lsv(raw):
     )
 
 
+def imp_text_import_signature(key, fields, u, raw, pos, n):
+    """Match only the observed single IMP 60-point native TXT-import layout.
+
+    The validation slot is zero in the actual native imported file. Do not
+    treat that as a universal missing count sentinel: the observed header
+    signature, exact payload length and independent frequency coordinates
+    must all agree. No guessed field semantics or inferred sampling axes.
+    """
+    if (
+        key != "IMP"
+        or n != 60
+        or u[97] != 0
+        or u[98] != 0
+        or fields[1] != b"A.C. Impedance"
+        or fields[9] != b""
+        or any(u[i] for i in (48, 49, 84, 124, 125, 126, 127))
+        or u[183] != 1
+        or u[326] != 0x3F800000
+        or u[73] != 1
+    ):
+        return False
+    start = pos + NWORDS * 4
+    if len(raw) != start + 60 * 4 * 4:
+        return False
+    data = np.frombuffer(raw, "<f4", count=60 * 4, offset=start).reshape(60, 4)
+    if not np.isfinite(data).all() or not np.array_equal(data[:, 0], data[:, 1]):
+        return False
+    return hashlib.sha256(data[:, 0].astype("<f4").tobytes()).hexdigest() == IMP_TEXT_FREQ_SHA256
+
+
 def unpack(raw):
     key, fields, pos = prefix(raw)
     if key == "LSV" and not fields[1] and pos == 83:
@@ -247,8 +279,11 @@ def unpack(raw):
     if int(u[91]) != NUMBER[key]:
         raise ValueError("方法名与 BIN 内部方法编号不匹配")
     n = int(u[96])
+    imported_imp = False
     if n < 2 or u[97] != 0 or u[98] != n:
-        raise ValueError("BIN 点数不一致或有附加记录")
+        imported_imp = imp_text_import_signature(key, fields, u, raw, pos, n)
+        if not imported_imp:
+            raise ValueError("BIN 点数不一致或有附加记录")
     # Separate potential/time columns appear before the dependent channels.
     if any(u[i] for i in (2, 32, 42, 45, 77, 86)) or (u[27] and key != "DDPA"):
         raise ValueError("包含尚未核验的附加通道或拟合记录")
@@ -283,6 +318,9 @@ def unpack(raw):
             raise ValueError("不同通道的显式坐标不一致")
         data = data[:, width // 2 :]
     info = details(key, fields, u, a, p, raw, n, tail, explicit)
+    if imported_imp:
+        info["原厂点数校验槽"] = 0
+        info["核验范围"] = "原厂 TXT 导入另存的 60 点 IMP 数值布局 · 采集参数未证，不视为原始仪器采集"
     source = None
     if key == "FTACV":
         data = data[:, -1:]

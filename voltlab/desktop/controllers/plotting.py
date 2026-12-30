@@ -203,7 +203,7 @@ def render(api, cmd, p):
 
 
 def export_settings(_api, cmd, p):
-    from voltlab.reporting.origin import runtime
+    from voltlab.reporting.origin import pair_runtime, runtime
 
     profile = (
         export_preferences.read() if cmd == "readExportPreferences" else export_preferences.confirm(p)
@@ -217,6 +217,10 @@ def export_settings(_api, cmd, p):
         profile["notes"] = [
             "首次用 Origin 打开文件需允许工程事件生成原生图；若事件禁用，只能读取工作表。"
         ]
+    related_reason = pair_runtime.unavailable()
+    profile["relatedOpju"] = dict(
+        available=not bool(related_reason), reason=related_reason, modes=pair_runtime.MODES
+    )
     return profile
 
 

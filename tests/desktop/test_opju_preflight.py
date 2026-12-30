@@ -41,7 +41,9 @@ def test_incompatible_real_view_never_opens_picker_or_worker(monkeypatch, case, 
     options = dict(mode="raw", basis="rhe", paper={"legend": "on", "unit": "A"})
     items = [trace("sample")]
     if case == "many-curves":
-        items = [trace(f"curve{i}") for i in range(8)]
+        # Four columns remain unsupported even after the separate 2/3-column
+        # product gate is pinned. The unpinned 2-column gate has its own test.
+        items = [trace(f"curve{i}") for i in range(22)]
     elif case == "narrow-log":
         items = [
             trace(

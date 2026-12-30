@@ -26,6 +26,8 @@ namespaces = false
 [tool.setuptools.package-data]
 voltlab = [
     "reporting/origin/empty.opju",
+    "reporting/origin/pair.opju",
+    "reporting/origin/multicolumn.opju",
     "ui/index.html",
     "ui/styles/*.css",
     "ui/styles/*/*.css",

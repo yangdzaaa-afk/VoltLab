@@ -210,6 +210,7 @@ def chart(
     editing=False,
     fixed_axes=(),
     native=None,
+    native_multicolumn=False,
 ):
     labels, rows, _ = result
     cfg = range_config(labels, settings, geometry)
@@ -614,5 +615,11 @@ def chart(
         if native is not None:
             from voltlab.reporting.native_figure import capture
 
-            native.update(capture(ax, time_display.divisor if time_display else 1.0))
+            native.update(
+                capture(
+                    ax,
+                    time_display.divisor if time_display else 1.0,
+                    allow_multicolumn=native_multicolumn,
+                )
+            )
     return buf.getvalue()

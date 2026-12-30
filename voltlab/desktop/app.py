@@ -62,6 +62,7 @@ EXPORT_ROUTES = {
     "opju": (origin_export.freeze, origin_export.export),
     # Read-only candidate; no public button and never writes an OPJU.
     "previewOriginPair": (origin_export.freeze, origin_export.preview_pair),
+    "exportRelatedOpju": (origin_export.freeze, origin_export.export_pair),
     "exportStageFigure": (live_figure.freeze, live_figure.export),
 }
 COMMANDS = _routes()

@@ -75,7 +75,38 @@ def fixture():
 
 def check(op, path, workbook, *, changed=False, deleted=False):
     assert list(path.parent.iterdir()) == [path]
-    assert op.open(str(path)) and Path(op.path("p")).resolve() == path.parent.resolve()
+    info = f"{path} ({path.stat().st_size} bytes, SHA256 {hashlib.sha256(path.read_bytes()).hexdigest()})"
+    print(f"Opening native pair: {info}", flush=True)
+    try:
+        opened = op.open(str(path))
+    except BaseException as error:
+        error.add_note(f"Native Load raised for {info}")
+        raise
+    # Keep Load's result and the reported directory distinct. An unopened
+    # project must never be accepted just because the directory matches.
+    try:
+        actual = op.path("p")
+    except Exception as error:
+        actual = None
+        print(f"Origin project path query failed: {error}", flush=True)
+    try:
+        project_name = op.get_lt_str("%G")
+    except Exception as error:
+        project_name = None
+        print(f"Origin project name query failed: {error}", flush=True)
+    print(
+        f"Origin Load={opened!r}; actual path={actual!r}; project={project_name!r}; "
+        f"expected directory={str(path.parent)!r}",
+        flush=True,
+    )
+    if not opened:
+        raise RuntimeError(
+            f"Origin Load returned false: {info}; actual path={actual!r}; project={project_name!r}"
+        )
+    if not actual or Path(actual).resolve() != path.parent.resolve():
+        raise RuntimeError(
+            f"Origin opened an unexpected project directory: actual={actual!r}; expected={path.parent}"
+        )
     graphs = list(op.pages("g"))
     states = {}
     for name in ("View", "View2"):
@@ -110,10 +141,13 @@ def check(op, path, workbook, *, changed=False, deleted=False):
         if slot == 0 and deleted:
             continue
         chart_title = workbook["Text" + suff][0][3][3]
-        matches = [graph for graph in graphs if graph[0].label("VoltLabTitle").text == chart_title]
+        expected_graph = "VLSource" if slot == 0 else "EditedFit" if changed else "VLFit"
+        matches = [graph for graph in graphs if graph.name == expected_graph]
         assert len(matches) == 1
         graph = matches[0]
-        assert graph.name == ("VLSource" if slot == 0 else "EditedFit" if changed else "VLFit")
+        # The product source view may intentionally have no title.
+        if chart_title:
+            assert graph[0].label("VoltLabTitle").text == chart_title
         layer = graph[0]
         layer.activate()
         assert len(layer.plot_list()) == view[2]

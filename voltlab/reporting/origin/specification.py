@@ -13,7 +13,7 @@ from voltlab.reporting.origin import schema
 from voltlab.reporting.paper import chart
 
 
-def build(result, items, options, *, bounds=None, partial=False):
+def build(result, items, options, *, bounds=None, partial=False, single_multicolumn=False):
     """Freeze a stable input/result snapshot, with no mutable aliases after return.
 
     The caller must keep the provided acquisition/result stable during this call.
@@ -21,7 +21,9 @@ def build(result, items, options, *, bounds=None, partial=False):
     """
     native = {}
     cfg = options.get("paper")
-    preview = chart(result, "png", cfg, bounds=bounds, native=native)
+    preview = chart(
+        result, "png", cfg, bounds=bounds, native=native, native_multicolumn=single_multicolumn
+    )
     if len(native["lines"]) > 2000:
         raise ValueError("单个原生 OPJU 图最多支持 2000 条曲线")
     styles = [schema.curve_style(line, i) for i, line in enumerate(native["lines"])]

@@ -39,6 +39,9 @@ async function exportPreferenceSettings() {
       'OPJU 导出依赖本机具备可用的 Orglab；首次在 Origin 打开需要允许工程事件，才能生成原生图形。请以实际导出和重开验证为准。',
       'OPJU export requires an available local Orglab component. Origin must permit project events when first opening the file to create native graphs. Confirm support by actual export and reopening.')),
     ...exportNotes(settings),
+    ...(settings.relatedOpju && !settings.relatedOpju.available ? [
+      el('p', exportLabel('关联原图 OPJU：', 'Related source OPJU: ') + settings.relatedOpju.reason),
+    ] : []),
     el('p', exportLabel('OPJU 为默认选择，PNG 不默认勾选。暂未接入的格式可以保留为偏好，但不会自动替换为其他格式。', "OPJU is selected by default; PNG is not. Unavailable formats may remain preferences, but are never silently replaced with other formats.")),
   ]
   for (const [format, reason] of Object.entries(settings.unavailable))
@@ -72,13 +75,19 @@ function exportChoiceDialog(title, nodes, formats, available, action) {
   dialog(title, nodes)
 }
 
-function opjuPreflightDialog(reason, formats, available, completed, snapshot) {
+function opjuPreflightDialog(reason, formats, available, completed, snapshot, related = false) {
   const nodes = [
     el('p', exportLabel('OPJU 未写入，也未打开保存位置选择。', 'No OPJU file was written and no save location was requested.')),
     el('p', exportLabel(reason, 'Details: ' + reason)),
     el('p', exportLabel('可以返回当前图调整图例、坐标或其他不受支持的图形设置，再尝试 OPJU；也可以明确选择其他格式。', 'You can return to the figure, adjust unsupported legend, axes or other figure settings, and retry OPJU; or explicitly choose another format.')),
   ]
   if (completed.length) nodes.push(el('p', exportLabel('此前已保存：', 'Previously saved: ') + completed.join('；')))
+  if (related && available.includes('opju')) {
+    nodes.push(btn(exportLabel('仅导出当前图 OPJU…', 'Export current figure OPJU only…'), async () => {
+      $('box').close()
+      await exportChosenFormats(['opju', ...formats.filter(fmt => fmt !== 'opju')], available, snapshot)
+    }))
+  }
   exportChoiceDialog(
     exportLabel('OPJU 当前图兼容性', 'OPJU compatibility for current figure'),
     nodes,
@@ -91,7 +100,7 @@ function opjuPreflightDialog(reason, formats, available, completed, snapshot) {
   )
 }
 
-async function exportChosenFormats(formats, available = formats, expectedSnapshot = null) {
+async function exportChosenFormats(formats, available = formats, expectedSnapshot = null, related = false) {
   if (exportInProgress) return
   exportInProgress = true
   const completed = []
@@ -105,7 +114,7 @@ async function exportChosenFormats(formats, available = formats, expectedSnapsho
       throw Error(exportLabel('当前图已变化，请确认图形后重新导出。', 'The current figure changed. Confirm the figure and export again.'))
     for (const format of formats) {
       current = format
-      const reply = await api(format, p)
+      const reply = await api(format === "opju" && related ? "exportRelatedOpju" : format, p)
       if (reply === '已取消') {
         status((completed.length ? completed.join('；') + '；' : '') + exportLabel('已取消后续导出', "Remaining exports cancelled"))
         return
@@ -119,7 +128,7 @@ async function exportChosenFormats(formats, available = formats, expectedSnapsho
     // picker was opened. Do not present COM or disk failures as compatibility.
     if (current === 'opju' && typeof e.message === 'string' && e.message.startsWith(opjuPreflightPrefix)) {
       const remaining = formats.slice(formats.indexOf(current) + 1)
-      opjuPreflightDialog(e.message.slice(opjuPreflightPrefix.length), remaining, available, completed, JSON.stringify(p))
+      opjuPreflightDialog(e.message.slice(opjuPreflightPrefix.length), remaining, available, completed, JSON.stringify(p), related)
     }
   } finally {
     exportInProgress = false
@@ -150,6 +159,26 @@ async function preferredExport() {
         await exportChosenFormats(choices, settings.available)
       },
     )
+    return
+  }
+  // The current figure is still the default, including all other formats.
+  // Offer related native graphs only for supported analysis modes and only
+  // after the separately verified backend capability is explicitly available.
+  const related = settings.relatedOpju
+  if (formats.includes('opju') && related?.available && related.modes.includes($('mode').value)) {
+    const snapshot = JSON.stringify(payload())
+    const choose = async includeSource => {
+      $('box').close()
+      await exportChosenFormats(formats, settings.available, snapshot, includeSource)
+    }
+    const current = btn(exportLabel('仅当前图（默认）', 'Current figure only (default)'), () => choose(false))
+    current.className = 'primary'
+    dialog(exportLabel('导出 Origin 工程', 'Export Origin project'), [
+      el('p', exportLabel('当前图默认单独导出。也可选择将关联原图和拟合图保存在同一个 OPJU；其他已选格式仅导出当前图。', 'Export the current figure by default. Optionally include the related source and fit as two native graphs in one OPJU; other selected formats export only the current figure.')),
+      current,
+      btn(exportLabel('包含关联原图', 'Include related source figure'), () => choose(true)),
+      btn(exportLabel('返回当前图', 'Back to current figure'), () => $('box').close()),
+    ])
     return
   }
   await exportChosenFormats(formats, settings.available)

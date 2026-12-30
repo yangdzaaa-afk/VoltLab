@@ -1,14 +1,15 @@
-"""Candidate workbook for a source view and associated fit, not a production export.
+"""Workbook for a source view and associated fit.
 
 Both independently rendered specs must already satisfy the established single
 graph contract. Graphs have separate raw/results provenance and plotted columns;
 the second graph never relies on the first graph's active worksheet or layer.
-No candidate data is routed through the verified single-graph runtime.
+A separately gated pair template is required; never pass this workbook to the single-graph worker.
 """
 
 from voltlab.reporting.origin import sheets
 
 SHEETS = sheets.SHEETS + tuple(name + "2" for name in sheets.SHEETS)
+MODES = ("tafel", "cap")
 
 
 def workbook(source, fit):
@@ -31,7 +32,7 @@ def prepare_views(items, options, *, partial=False):
     from voltlab.reporting.origin import specification
     from voltlab.workflow.pipeline import prepare, raw_view
 
-    if options.get("mode") not in ("tafel", "cap"):
+    if options.get("mode") not in MODES:
         raise ValueError("双图窗候选只支持有明确原始曲线关联的 Tafel 或 Cdl 拟合")
     fit_options = deepcopy(options)
     source_options = raw_view(deepcopy(options))
