@@ -440,7 +440,7 @@ def test_editor_cp_we1_scope_complete_and_reopen(monkeypatch, tmp_path):
         ("ecn", {"signal": "both"}),
         ("ecn", {"gain": "10"}),
         ("cp", {"current": "0.02"}),
-        ("cp", {"lowT": "0.1"}),
+        ("cp", {"lowT": "0.100001"}),
         ("cp", {"switch": "potential"}),
         ("step", {"steps": "0.0051:0.1,-0.005:0.15"}),
         ("step", {"electrode": "off"}),

@@ -165,6 +165,8 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     if record.plan.method == "CP":
         phases = tuple(islice(we1_cp.phases(record.plan), len(p)))
         name.source["恒流段号"] = np.array([phase for phase, _, _ in phases])
+        if record.plan.current_count:
+            return _hold_items(name, record, phases, finished)
         name.source["设定电流 / mA"] = np.array([ma for _, _, ma in phases])
         info["电流列说明"] = "按原厂驱动极性映射的设定电流，氧化为正；不是独立电流实测。"
         info["电位下限 / V vs. Ref."] = record.plan.low
@@ -256,6 +258,42 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     return result
 
 
+def _hold_items(template, record, phases, finished):
+    """Keep V and A separate. The raw receive index spans both channels."""
+    plan = record.plan
+    source = template.source
+    audit = record.trace.get("designCoordinates")
+    area = float(audit["inputPlan"]["area"]) if audit and audit.get("displayCurrentBasis") == "density" else None
+    results = []
+    for held, kind, label, limit in (
+        (False, "V", "恒流段电位", plan.voltage_count),
+        (True, "t", "保持段电流", plan.current_count),
+    ):
+        indices = [i for i, s in enumerate(record.samples) if (s.tag >= 2) == held]
+        selected = [record.samples[i] for i in indices]
+        name = TraceName(f"{template} · {label}")
+        name.technique = "CP"
+        name.metadata = dict(template.metadata, 通道=label, 有效点数=len(selected),
+            计划点数=len(selected) if finished else limit, 恒流段数=plan.segments,
+            坐标来源="各通道独立采样时钟，接收序号和仪器采样时间跨通道连续")
+        name.source = {key: values[indices] for key, values in source.items()}
+        y = np.array([s.value for s in selected], dtype=float)
+        if held:
+            name.source["保持设定电位 / V vs. Ref."] = np.array(
+                [plan.low if s.tag == 3 else plan.high for s in selected])
+            name.source["量程码"] = np.array([plan.codes[3 - s.tag] for s in selected])
+            if area:
+                name.source["方案折算电流密度 / (mA/cm²)"] = y * 1000 / area
+        else:
+            ma = np.array([phases[i][2] for i in indices], dtype=float)
+            name.source["设定电流 / mA"] = ma
+            if area:
+                name.source["方案设定电流密度 / (mA/cm²)"] = ma / area
+        x = np.arange(1, len(selected) + 1) * record.spec.interval
+        results.append((name, (kind, x.astype(np.float32).astype(float), y, None)))
+    return results
+
+
 def digest(trace):
     raw = json.dumps(trace, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("ascii")).hexdigest()
@@ -275,7 +313,9 @@ def independent(context, rows, source):
     method = context.get("method")
     kinds = (
         ["V", "t"]
-        if method == "PSA"
+        if method == "PSA" or (method == "CP" and len(rows) == 2 and
+            all(len(row) > 6 and isinstance(row[6], dict) and row[6].get("通道") == label
+                for row, label in zip(rows, ("恒流段电位", "保持段电流"), strict=True)))
         else ["E" if method in ("HMV", *SCANS) else "t" if method in ("i-t", "BE") else "V"]
     )
     if (

@@ -149,6 +149,8 @@ def resolve(row):
             config = we1_check.selection(TECH[tech], reverse=not up, profile=profile)
     plan = we1_check.program(**we1_check.configuration(config))
     spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
+    if tech == "cp" and plan.current_count and count is None:
+        count = plan.voltage_count + plan.current_count
     if count != spec.length:
         raise ValueError("方案点数与 WE1 驱动不符")
     it_variable = tech == "it" and it_endpoint.has_charge(config.get("profile"))

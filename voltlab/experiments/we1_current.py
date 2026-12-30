@@ -41,13 +41,11 @@ def resolve(tech, fields):
             reverse = p["na0"] < 0
         elif tech == "cp":
             if (
-                read("lowT")
-                or read("highT")
-                or fields["switch"] != "time"
+                fields["switch"] != "time"
                 or fields["aux"] != "off"
                 or fields["initial"] not in ("a", "c")
             ):
-                raise ValueError("WE1 CP 仅支持定时切换，不接入电位保持电流通道或辅助输入")
+                raise ValueError("WE1 CP 仅支持时间优先，须关闭辅助输入")
             segments = read("segments", 1)
             reverse = fields["initial"] == "a"
             p.update(
@@ -56,11 +54,15 @@ def resolve(tech, fields):
                 cath_us=read("cathTime"),
                 an_us=read("anTime"),
             )
+            if read("lowT") or read("highT"):
+                p.update(low_hold_us=read("lowT"), high_hold_us=read("highT"))
             # Preserve the original VLT identity only when the old compiler
             # represents the very same signed values, timings and limits.
             keys = ("cath_na", "an_na", "cath_us", "an_us", "sample_us")
-            if (p["low_uv"], p["high_uv"], p["shared"]) == (-50000, 50000, 1) and not any(
-                p[k] % 1000 for k in keys
+            if (
+                "low_hold_us" not in p
+                and (p["low_uv"], p["high_uv"], p["shared"]) == (-50000, 50000, 1)
+                and not any(p[k] % 1000 for k in keys)
             ):
                 old = dict(
                     zip(

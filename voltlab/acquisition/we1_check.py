@@ -45,13 +45,14 @@ MAX_STRIP = 300
 
 
 def cp_tags(plan):
-    """Expected wire order for the finite, timed CP program without holds."""
-    first = int(plan.first == "a")
-    return [
-        tag
-        for segment in range(plan.segments)
-        for tag in [first ^ (segment % 2)] * plan.counts[first ^ (segment % 2)]
-    ]
+    """Expected wire order including independently measured hold currents."""
+    return [tag for _, tag, _ in we1_cp.phases(plan)]
+
+
+def cp_channel(spec, plan, raw):
+    if spec.method == "CP" and raw[0] in (2, 3) and plan is not None and plan.current_count:
+        return replace(spec, channel="I", positive=plan.positive, codes=plan.codes[::-1])
+    return spec
 
 
 def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
@@ -211,7 +212,12 @@ def _guard(spec, raw, index, *, plan=None):
         raise ValueError("PSA 状态与电位通道不一致")
     if int.from_bytes(raw[-width:], "little") > 65535 * spec.divider:
         raise ValueError("外接检查的 ADC 原码超出累加范围")
-    point = spec.sample(raw, index, 0.0)
+    source = cp_channel(spec, plan, raw)
+    point = source.sample(raw, index, 0.0)
+    if source is not spec:
+        if point.overflow or abs(point.volts[0]) >= 9.8 or abs(point.values[0]) > we1_current.MAX_NA * 1e-9:
+            raise IOError("CP 保持电流溢出或超过 WE1 保护限值，保留原码")
+        return point.values[0]
     limit = LIMIT_A if spec.method in (*ADC_METHODS, "BE") else LIMIT_V
     if we1_range.active(plan):
         limit = we1_range.current_limit(plan, index)
@@ -295,10 +301,12 @@ def execute(
         # On the verified 22.02 bench that executes only the first segment,
         # even if word 24 is three. Word 15 equal to two returns both phases.
         # Keep the original request as evidence, and scope the correction to
-        # this finite timed/no-hold diagnostic on the pinned firmware.
+        # this finite timed program on the pinned firmware.
         report["factory_request_hex"] = request.hex()
-        request = request[:34] + plan.segments.to_bytes(2, "little") + request[36:]
+        request = we1_cp.wire_request(plan, request)
         report["cp_segment_field"] = 15
+        if plan.current_count:
+            report["cp_hold_fields"] = {"high": 13, "low": 14}
     report["request_hex"] = request.hex()
     # 21.02's external ADC branch inserts slot 2 after slot 34, before
     # the final filter pair. Current control and BE use their own routes.

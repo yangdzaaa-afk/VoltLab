@@ -101,9 +101,25 @@ class Wire(Replies):
                 break
         else:
             if plan.method == "CP":
-                packet = plan.request(coeff)
-                self.launch = packet[:34] + plan.segments.to_bytes(2, "little") + packet[36:]
-                data = b"".join(bytes([tag]) + word(spec)[1:] for tag in w.cp_tags(plan)) + b"\x63"
+                from voltlab.acquisition.checks import dac
+
+                packet = plan.request(dict(coeff, hold_gain=dac.scale(1.0)))
+                self.launch = (
+                    packet[:30]
+                    + plan.counts[3].to_bytes(2, "little")
+                    + plan.counts[2].to_bytes(2, "little")
+                    + plan.segments.to_bytes(2, "little")
+                    + packet[36:]
+                )
+                data = (
+                    b"".join(
+                        bytes([tag]) + word(spec, {2: -0.05, 3: 0.05}.get(tag, 0))[1:]
+                        for tag in w.cp_tags(plan)
+                    )
+                    + b"\x63"
+                )
+                if fault == "stop":
+                    data = data[: (55 if plan.current_count else 4) * spec.size]
                 if fault == "cp-split":
                     data = data[: 6 * spec.size + 1]
                     self.late = bytes.fromhex("f25a0015")

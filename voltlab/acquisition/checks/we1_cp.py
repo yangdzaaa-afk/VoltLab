@@ -30,6 +30,15 @@ def build(profile, *, reverse, segments):
     return p
 
 
+def wire_request(plan, packet):
+    """Timed CP on the pinned 22.02 firmware, preserving the 21.02 packet separately."""
+    # Word 15 selects the segment count. Hold duration words follow the
+    # high/low DAC order, whereas the plan stores low/high.
+    if plan.current_count:
+        packet = packet[:30] + packet[32:34] + packet[30:32] + packet[34:]
+    return packet[:34] + plan.segments.to_bytes(2, "little") + packet[36:]
+
+
 def phases(plan):
     """Segment sequence and physical signed current (setpoint, not measured)."""
     first = int(plan.first == "a")
@@ -37,8 +46,14 @@ def phases(plan):
         tag = first ^ (phase % 2)
         for _ in range(plan.counts[tag]):
             yield phase + 1, tag, -(plan.cathodic, plan.anodic)[tag]
+        for _ in range(plan.counts[tag + 2]):
+            # Firmware 22.02 uses tag 3 (word 29) for cathodic low
+            # hold, tag 2 (word 30) for anodic high hold.
+            yield phase + 1, 3 - tag, None
 
 
 def summary(plan):
-    return dict(cathodicPoints=plan.counts[0], anodicPoints=plan.counts[1], segments=plan.segments,
+    hold = dict(holdPoints=plan.current_count, voltagePoints=plan.voltage_count,
+                lowHoldPoints=plan.counts[2], highHoldPoints=plan.counts[3]) if plan.current_count else {}
+    return dict(**hold, cathodicPoints=plan.counts[0], anodicPoints=plan.counts[1], segments=plan.segments,
                 initial=plan.first, scope="vendor-replay-and-synthetic-usb", hardwareVerified=False)

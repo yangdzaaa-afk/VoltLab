@@ -236,6 +236,22 @@ def call(api, command, **payload):
     return response["value"]
 
 
+CASES["hold"] = (
+    "cp",
+    dict(
+        CASES["phases"][1],
+        current="-.04",
+        anodic=".04",
+        el="-.05",
+        eh=".05",
+        segments="2",
+        lowT=".1",
+        highT=".15",
+        cathTime=".4",
+        anTime=".3",
+    ),
+)
+CASES["hold-reverse"] = ("cp", dict(CASES["hold"][1], initial="a", highT="1", segments="3"))
 CASES["density"] = ("cp", dict(CASES["phases"][1], current="-.15", anodic=".1", el="-.2", eh=".8"))
 
 
@@ -295,6 +311,47 @@ def check_record(path, case, stop, mark):
             )
         ):
             raise ValueError("HMV 方向、两路原码、状态或零转速退出顺序有误")
+    if case in ("hold", "hold-reverse"):
+        from voltlab.acquisition.we1_record import verify, verify_stopped
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items, stopped=stop)
+        [(v, (_, x, _, _)), (i, (_, t, amps, _))] = items
+        trace = v.metadata["WE1 原始记录"]
+        record = verify_stopped(trace) if stop else verify(trace)
+        complete = (
+            len(x) == record.plan.voltage_count
+            and len(t) == record.plan.current_count
+            and trace["series"].get("terminal_hex") == "63"
+        )
+        if stop:
+            if not (
+                case == "hold-reverse"
+                and len(x) == 30
+                and 2 <= len(t) < 100
+                and np.all(i.source["状态字节"] == 2)
+            ):
+                raise ValueError("未在首段高位保持期间停止")
+        if not (
+            (stop or complete)
+            and np.all(amps * i.source["保持设定电位 / V vs. Ref."] > 0)
+            and sorted(np.concatenate([v.source["接收序号"], i.source["接收序号"]]))
+            == list(range(1, len(x) + len(t) + 1))
+        ):
+            raise ValueError("CP 保持通道或跨段接收序号不符")
+        cut, _, label = sessions.load(path, mark, cut=True)
+        if label != "bookmark" or not cut:
+            raise ValueError("CP 实时阶段标记无法恢复")
+        return dict(
+            file=path.name,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            state=state,
+            points=len(x),
+            monitor=len(t),
+            marked=len(cut[0][1][1]),
+            channels=2,
+            planned=plan["program"]["points"],
+        )
     if case == "strip":
         from voltlab.acquisition.we1_record import verify
         from voltlab.workflow import we1_data
@@ -420,6 +477,7 @@ STOP_AT = {
     "cv-volt": 1050,
     "steps": 125,
     "phases": 70,
+    "hold-reverse": 52,
     "ramp": 220,
 }
 
@@ -442,7 +500,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
                 not terminal_only
                 and run.accepting
                 and max(run.counts) >= 2
-                and (not frames or max(run.counts) > frames[-1])
+                and (not frames or sum(run.counts) > frames[-1])
             ):
                 if mark is None:
                     mark = call(api, "pin", note="WE1 实时核对")
@@ -475,12 +533,12 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     ):
         raise ValueError("实收帧、退出、记录或端口释放未确认")
     checked = check_record(run.path, case, stop, mark)
-    if case == "strip":
+    if case in ("strip", "hold", "hold-reverse"):
         if (
             terminal["capture"]["counts"] != [checked["points"], checked["monitor"]]
-            or terminal["state"] != "complete"
+            or terminal["state"] != checked["state"]
         ):
-            raise ValueError("PSA 两个时间轴与重开不符")
+            raise ValueError("双通道时间轴与重开不符")
     elif terminal["points"] != checked["points"] or terminal["state"] != checked["state"]:
         raise ValueError("实时终态与重开不符")
     return dict(**checked, frames=frames, mark=mark, closed=True, exit_sent=True, lock_released=True)
@@ -659,6 +717,8 @@ def main(argv=None):
     parser.add_argument("--rde-disconnected", action="store_true")
     args = parser.parse_args(argv)
     hmv = args.case in CASES and CASES[args.case][0] == "hmv"
+    if args.case in ("hold", "hold-reverse") and args.stop != (args.case == "hold-reverse"):
+        parser.error("hold is a full run, hold-reverse requires --stop")
     if hmv and args.stop:
         parser.error("HMV 零转速验收仅核对完整的 12 个采样点")
     if hmv and not args.rde_disconnected:

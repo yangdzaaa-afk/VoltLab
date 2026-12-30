@@ -954,6 +954,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     )))
   }
   if (reviewed.nativeCP) {
+    if (reviewed.nativeCP.holdPoints) {
+      const c = reviewed.nativeCP
+      box.append(el('p', instrumentLabel(
+        `恒流段电位 ${c.voltagePoints} 点，保持段电流 ${c.holdPoints} 点。两路独立显示，保留跨段接收顺序。`,
+        `Potential during current control: ${c.voltagePoints} points. Hold current: ${c.holdPoints} points. Separate channels retain receive order.`
+      )))
+    }
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
   }
   if (program.externalProgram) {

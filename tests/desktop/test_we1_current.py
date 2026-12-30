@@ -171,3 +171,50 @@ def test_guard_respects_actual_plan_limits(api, monkeypatch, row, n):
     accepted, rejected = trace["series"]["readings"]
     assert accepted["value"] == pytest.approx(0.3, abs=1e-5)
     assert "value" not in rejected and rejected["raw_hex"]
+
+
+def test_timed_hold_stream(api, monkeypatch, tmp_path):
+    from tests.desktop.test_planned_capture_we1_bridge import review, start
+    from tools.verify.acquisition.we1_editor import design as example
+
+    d = example("hold")
+    wire, _, program = lab.substitute(monkeypatch, d)
+    offer = review(api, d)
+    assert offer["nativeCP"]["holdPoints"] == 25
+    reply = start(api, offer)
+    api._session.thread.join(6)
+    status = call(api, "poll")
+    assert status["state"] == "complete", (status.get("error"), api._session.message)
+    assert not wire.steps
+    [(v, (k, x, y, _)), (i, (k2, t, current, _))], _, state = sessions.load(tmp_path / reply["record"])
+    assert (k, k2, len(x), len(t), state) == ("V", "t", 70, 25, "complete")
+    assert set(v.source["状态字节"]) == {0, 1}
+    assert i.source["状态字节"].tolist() == [3] * 10 + [2] * 15
+    assert i.source["保持设定电位 / V vs. Ref."] == pytest.approx([-0.05] * 10 + [0.05] * 15)
+    assert np.array_equal(np.sort(np.r_[v.source["接收序号"], i.source["接收序号"]]), np.arange(1, 96))
+    trace = v.metadata["WE1 原始记录"]
+    assert len(we1_record.verify(trace).samples) == 95
+    assert bytes.fromhex(trace["series"]["request_hex"])[30:36] == bytes([15, 0, 10, 0, 2, 0])
+    bad = deepcopy(trace)
+    bad["series"]["cp_hold_fields"]["high"] = 14
+    with pytest.raises(ValueError):
+        we1_record.verify(bad)
+    assert call(api, "restore", reply["record"])[2] == "complete"
+
+
+def test_stop_during_anodic_hold(api, monkeypatch, tmp_path):
+    from tests.desktop.test_planned_capture_we1_bridge import review, start
+    from tools.verify.acquisition.we1_editor import design as example
+
+    d = example("hold-reverse")
+    wire, _, _ = lab.substitute(monkeypatch, d, "stop")
+    reply = start(api, review(api, d))
+    assert wire.gate.wait(5)
+    state = call(api, "end", dict(record=reply["record"]))
+    assert state["state"] == "stopped", state.get("error")
+    items, _, state = sessions.load(tmp_path / reply["record"])
+    assert state == "stopped"
+    [(v, (_, x, _, _)), (i, (_, t, _, _))] = items
+    assert (len(x), len(t)) == (30, 25)
+    assert i.source["状态字节"].tolist() == [2] * 25
+    assert len(we1_record.verify_stopped(v.metadata["WE1 原始记录"]).samples) == 55

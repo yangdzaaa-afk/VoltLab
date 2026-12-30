@@ -534,7 +534,11 @@ def test_operator_stop_after_first_transition(api, monkeypatch, tmp_path, case):
     wire.steps[idx] = packet, data[: size * n]
     wire.fault = "stop"
     result = we1_editor.measure(api, case, "COM3", True, tmp_path)
-    assert result["state"] == "stopped" and result["points"] == n
+    assert result["state"] == "stopped"
+    if case == "hold-reverse":
+        assert (result["points"], result["monitor"]) == (30, n - 30)
+    else:
+        assert result["points"] == n
     assert wire.stops == 2 and not wire.steps
 
 

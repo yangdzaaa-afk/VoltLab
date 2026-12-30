@@ -65,7 +65,7 @@ def build(method, profile, *, reverse, segments=2):
         p = galvanostatic.sequence(rows, dt, profile["cycles"], shared=bool(profile["shared"]), **limits)
         if [s.count for s in p.steps] != [t // dt for t in times]:
             raise ValueError("阶跃时钟会改变每段点数，请调整采样间隔")
-    elif method == "CP" and profile.keys() == CP:
+    elif method == "CP" and profile.keys() in (CP, CP | {"low_hold_us", "high_hold_us"}):
         a, b = profile["cath_na"], profile["an_na"]
         ct, at = profile["cath_us"], profile["an_us"]
         limits = validate(profile, [-a, b])
@@ -76,6 +76,18 @@ def build(method, profile, *, reverse, segments=2):
             or any(t < 2 * dt or t % dt for t in (ct, at))
         ):
             raise ValueError("CP 须明确正负电流与量程，每段至少两个整采样周期")
+        low = profile.get("low_hold_us", 0)
+        high = profile.get("high_hold_us", 0)
+        if "low_hold_us" in profile:
+            # Bound even a polarity reversal across the 100 ohm branch
+            # using the largest preceding charge on the parallel RC.
+            limit = max(abs(profile["low_uv"]), abs(profile["high_uv"]))
+            if (
+                not (low or high)
+                or any(t and (t < 2 * dt or t % dt) for t in (low, high))
+                or limit + max(limit, a, b) > 100_000
+            ):
+                raise ValueError("WE1 电位保持段需完整采样窗，换向瞬态按 100 Ω 限制在 1 mA 内")
         p = chronopotentiometry.cp(
             a / 1e6,
             -b / 1e6,
@@ -84,10 +96,14 @@ def build(method, profile, *, reverse, segments=2):
             segments,
             dt,
             first="a" if reverse else "c",
+            low_hold=low / 1e6,
+            high_hold=high / 1e6,
             shared=bool(profile["shared"]),
             **limits,
         )
-        if p.counts != (ct // dt, at // dt, 0, 0):
+        if (low or high) and not p.current_count:
+            raise ValueError("所选起始方向及段数未包含保持段")
+        if p.counts != (ct // dt, at // dt, low // dt, high // dt):
             raise ValueError("CP 时序与段点数不符")
     else:
         raise ValueError("恒流计划含无效参数")

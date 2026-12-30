@@ -92,6 +92,7 @@ class We1Stream(Stream):
             (),
             (),
         )
+        self.holds = plan.method == "CP" and bool(plan.current_count)
         self.variable = plan.method == "PSA"
         self.be_endpoint = plan.method == "BE" and "profile" in params
         self.it_endpoint = plan.method == "i-t" and it_endpoint.has_charge(params.get("profile"))
@@ -102,6 +103,7 @@ class We1Stream(Stream):
         self.limits = (
             (we1_check.MAX_STRIP - 1, int(plan.duration * 1000)) if self.variable else (spec.length,)
         )
+        self.record_limits = (plan.voltage_count, plan.current_count) if self.holds else self.limits
         items = self._items(self.base, "等待连接")
         self.context = dict(
             method=plan.method, origin=we1_data.LIVE, channel=0, followPhase=self.variable
@@ -142,7 +144,7 @@ class We1Stream(Stream):
         )
 
     def _meta(self, items):
-        return describe_items(items, planned=self.limits)
+        return describe_items(items, planned=self.record_limits)
 
     @property
     def channel(self):
@@ -187,7 +189,7 @@ class We1Stream(Stream):
                 capture=dict(
                     channel=channel,
                     channels=len(self.items),
-                    independent=self.variable,
+                    independent=self.variable or self.holds,
                     counts=self.counts.copy(),
                     labels=[n.metadata["通道"] for n, _ in self.items],
                     origin=we1_data.LIVE,
@@ -324,7 +326,7 @@ class We1Stream(Stream):
                     [len(record.samples), len(record.monitor)] if self.variable else [len(record.samples)]
                 )
                 with self.lock:
-                    changed = counts != self.counts or bool(self.pending)
+                    changed = (sum(counts) != sum(self.counts) if self.holds else counts != self.counts) or bool(self.pending)
                 if changed:
                     persist(record, "正在接收")
                     last = monotonic()

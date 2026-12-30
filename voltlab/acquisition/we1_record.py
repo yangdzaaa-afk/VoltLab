@@ -64,14 +64,17 @@ class Verified:
     monitor: tuple[Monitor, ...]
 
     def summary(self):
+        values = self.samples
+        if self.plan.method == "CP" and self.plan.current_count:
+            values = [s for s in self.samples if s.tag in (0, 1)]
         return dict(
             method=self.plan.method,
             reverse=self.trace["reverse"],
             points=len(self.samples),
             expected_points=None if self.plan.method == "PSA" or (self.plan.method == "BE" and self.trace.get("configuration", {}).get("profile")) or (self.plan.method == "i-t" and it_endpoint.has_charge(self.trace.get("configuration", {}).get("profile"))) else self.spec.length,
             monitor_points=len(self.monitor),
-            minimum=min(p.value for p in self.samples),
-            maximum=max(p.value for p in self.samples),
+            minimum=min(p.value for p in values),
+            maximum=max(p.value for p in values),
             unit="A" if self.plan.method in (*we1_check.ADC_METHODS, "BE", "HMV") else "V",
             legacy="schema" not in self.trace,
             closed=True,
@@ -114,7 +117,7 @@ def _sample(spec, row, index, prior, plan):
     )
     value = we1_check._guard(spec, raw, index, plan=plan)
     _require(_number(row["value"]) and row["value"] == value, f"第 {index} 点数值与原码不符")
-    packet = spec.sample(raw, index, 0.0)
+    packet = we1_check.cp_channel(spec, plan, raw).sample(raw, index, 0.0)
     voltage = packet.volts if spec.method in we1_check.ADC_METHODS else packet.volts[0]
     tag = raw[0] if tag_on_wire else raw[-1] if spec.method == "HMV" else None
     if tag_on_wire:
@@ -424,7 +427,9 @@ def _verify(trace, *, stopped):
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
     if method == "CP":
         _require(series.get("factory_request_hex") == request.hex(), "CP 原厂请求证据不符")
-        request = request[:34] + segments.to_bytes(2, "little") + request[36:]
+        request = we1_check.we1_cp.wire_request(plan, request)
+        if plan.current_count:
+            _require(series.get("cp_hold_fields") == {"high": 13, "low": 14}, "CP 保持时长字段不符")
         _require(series.get("cp_segment_field") == 15, "CP 段数字段修正未确认")
         _require([r["tag"] for r in rows] == we1_check.cp_tags(plan)[: len(rows)], "CP 各段极性状态不符")
     _require(series["request_hex"] == request.hex(), "采集请求与程序不符")
