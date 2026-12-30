@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import math
+import re
 
 import numpy as np
 
@@ -28,6 +29,7 @@ MAX_EXTRA = 128
 CONTEXT = (
     "通道",
     "来源",
+    "原始来源 SHA-256",
     "设备结束",
     "实验时间",
     "开始时间",
@@ -111,11 +113,34 @@ def descriptor(value):
         or not isinstance(value["context"], dict)
         or set(value["context"]) - set(CONTEXT)
         or not all(scalar(v) for v in value["context"].values())
+        or (
+            "原始来源 SHA-256" in value["context"]
+            and not valid_digest(value["context"]["原始来源 SHA-256"])
+        )
     ):
         raise fail()
     if "conditions" in value:
         measurement(value["conditions"])
     return value
+
+
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
+
+
+def provenance(name, info):
+    context = {key: info[key] for key in CONTEXT if key in info and scalar(info[key])}
+    # A checksum of the current CSV is not the checksum of the source file
+    # from which its curve was originally imported.
+    origin = info.get("原始来源 SHA-256")
+    if origin is None and info.get("格式") != "VoltLab 原始 CSV/1":
+        origin = info.get("SHA-256")
+    if valid_digest(origin):
+        context["原始来源 SHA-256"] = origin
+    else:
+        context.pop("原始来源 SHA-256", None)
+    curve = info.get("原始曲线名称")
+    return (curve if isinstance(curve, str) and curve else str(name)), context
 
 
 def header_cell(label):
@@ -134,15 +159,16 @@ def encode(item, *, partial=False):
     if not all(np.isfinite(a).all() for a in arrays) or (f is not None and np.any(f <= 0)):
         raise ValueError("表中存在无效数字或频率")
     scan = getattr(name, "scan", None)
+    curve, context = provenance(name, info)
     meta = dict(
         kind=kind,
-        curve=str(name),
+        curve=curve,
         technique=getattr(name, "technique", None),
         scan=float(scan) if scan else None,
         points=len(x),
         scope="prefix" if partial else "all",
         extra=list(getattr(name, "source", None) or {}),
-        context={key: info[key] for key in CONTEXT if key in info and scalar(info[key])},
+        context=context,
     )
     if "测量条件" in info:
         meta["conditions"] = measurement(info["测量条件"])

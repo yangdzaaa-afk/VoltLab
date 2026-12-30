@@ -280,8 +280,19 @@ def restore(api, cmd, p):
         raise ValueError("找不到实验记录")
     if cmd == "timeline":
         return sessions.timeline(path)
-    data = _read(api, path, options)
+    # A bare-name restore is a supported bridge entry too. Register its
+    # actual source before adding curves so another window cannot discard
+    # this record merely because no history-list token was supplied.
     key = options.get("opened")
+    if key is None:
+        source = path.resolve(strict=True)
+        entry = (source, _identity(source))
+    data = _read(api, path, options)
+    if key is None:
+        key = next((token for token, old in api._opened_records.items() if old == entry), None)
+        if key is None:
+            key = uuid4().hex
+            api._opened_records[key] = entry
     if key in api._record_directory.entries:
         # Keep timelines accessible after browsing another folder.
         entry = api._record_directory.entries[key]

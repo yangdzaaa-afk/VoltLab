@@ -87,14 +87,18 @@ const plotNav = (() => {
     const W = scale * img.naturalWidth,
       H = scale * img.naturalHeight
     const [u, v, du, dv] = axes.box
-    const x0 = (width - W) / 2 + u * W,
-      y0 = (height - H) / 2 + (1 - v - dv) * H,
+    const ix = (width - W) / 2, iy = (height - H) / 2
+    const x0 = ix + u * W,
+      y0 = iy + (1 - v - dv) * H,
       w = du * W,
       h = dv * H
     if (w < 1 || h < 1) return
-    const x = (e.clientX - left - x0) / w,
-      y = 1 - (e.clientY - top - y0) / h
-    return { left, top, x0, y0, w, h, x, y, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 }
+    const px = e.clientX - left, py = e.clientY - top
+    const x = (px - x0) / w,
+      y = 1 - (py - y0) / h
+    return { left, top, x0, y0, w, h, x, y,
+      inImage: px >= ix && px <= ix + W && py >= iy && py <= iy + H,
+      inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 }
   }
   function remember() {
     stacks[view].push(read())
@@ -236,21 +240,44 @@ const plotNav = (() => {
     canvas.addEventListener('pointerup', up, true)
     for (const name of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(name, cancel)
     canvas.addEventListener('wheel', scroll, { passive: false })
-    $('fullRange').title = '恢复全图 · 双击绘图区（图例除外）'
+    $('fullRange').title = '恢复全图 · 双击绘图区（图例与坐标轴除外）'
     canvas.addEventListener('dblclick', (e) => {
       if (action === 'annotate' || e.button !== 0) return
       const r = frame(e)
-      if (!r) return
-      const legend = axes.legendBox
-      if (legend &&
-          r.x >= legend[0] && r.x <= legend[0] + legend[2] &&
-          r.y >= legend[1] && r.y <= legend[1] + legend[3]) {
+      if (!r?.inImage) return
+      const contains = (box) => box &&
+        r.x >= box[0] && r.x <= box[0] + box[2] &&
+        r.y >= box[1] && r.y <= box[1] + box[3]
+      const editable = () => !drag && !chartNotes.dragging() && !hand.busy() &&
+        !$('plot').classList.contains('pending') && $('selection').hidden
+      if (contains(axes.legendBox)) {
         // Legend is inside the axes on ordinary research plots. Its own
         // editing gesture must not clear either axis's manual view.
-        if (!axes.managed && !$('plot').classList.contains('pending') && !$('curveAppearance').disabled &&
-            !hand.busy() && $('selection').hidden) {
+        if (!axes.managed && !$('curveAppearance').disabled && editable()) {
           tool('')
           $('curveAppearance').click()
+        }
+        return
+      }
+      const axisTargets = []
+      for (const [axis, hit] of Object.entries(axes.axisHits || {})) {
+        // Axis strokes are infinitesimal in normalized coordinates; only
+        // a narrow CSS-pixel tolerance across the actual bottom/left line.
+        const line = hit.line, xAxis = axis === 'x'
+        const lineHit = line && (xAxis
+          ? r.x >= line[0] - 3 / r.w && r.x <= line[0] + line[2] + 3 / r.w &&
+            Math.abs(r.y - line[1]) * r.h <= 3
+          : r.y >= line[1] - 3 / r.h && r.y <= line[1] + line[3] + 3 / r.h &&
+            Math.abs(r.x - line[0]) * r.w <= 3)
+        const title = contains(hit.title)
+        if (title || hit.ticks.some(contains) || lineHit) axisTargets.push({ axis, title })
+      }
+      if (axisTargets.length) {
+        // At the intersection of both axes, do not guess which the user wants.
+        if (axisTargets.length === 1 && editable()) {
+          tool('')
+          const target = axisTargets[0]
+          appearanceUI.editAxis(target.axis, target.title)
         }
         return
       }

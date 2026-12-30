@@ -41,7 +41,8 @@ const conditionScope = (() => {
     serial = 0,
     recordedArea = false,
     areaAvailable = false,
-    refAvailable = false
+    refAvailable = false,
+    fitScale = null
   const read = () => ({ ref: ref(), area: $('area').value })
   const area = () => (view === 'curve' && recordedArea ? 'recorded' : $('area').value)
   const individual = () =>
@@ -55,6 +56,31 @@ const conditionScope = (() => {
     refAvailable,
   })
   const key = (ids) => [...ids].sort((a, b) => a - b).join(',')
+  function potentialSignature() {
+    const basis = $('options').elements.basis.value
+    if (basis !== 'raw') return basis
+    const values = ref()
+    // Only the reference fields used by the conversion define its scale.
+    const number = (v) => v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : v
+    const keys = values.kind === 'total' ? ['offset']
+      : values.kind === 'she' ? ['offset', 'temp', 'ph'] : ['temp', 'ph']
+    return JSON.stringify([basis, values.kind, ...keys.map(k => number(values[k]))])
+  }
+  function retargetFit() {
+    const next = potentialSignature()
+    if (fitScale !== null && fitScale !== next && files[checked()[0]]?.[1] === 'E') {
+      const fields = $('options').elements
+      for (const key of ['low', 'high', 'eq', 'target']) {
+        if (fields[key]?.value) {
+          // Never infer how a user intends to reinterpret an old absolute
+          // voltage. These coordinates require explicit input in the new scale.
+          fields[key].value = ''
+          fields[key].placeholder = '电位标度已改变，请重新填写'
+        }
+      }
+    }
+    fitScale = next
+  }
   function blank() {
     return { ref: { kind: '', offset: '', temp: '', ph: '' }, area: '' }
   }
@@ -94,6 +120,7 @@ const conditionScope = (() => {
     refAvailable = r.basis === 'recorded' || r.refAvailable === true
     kind = r.conditionMode ?? 'recorded'
     displayModes()
+    fitScale = potentialSignature()
   }
   function remember() {
     if (active && kind !== 'recorded') groups.set(active, entry())
@@ -103,6 +130,7 @@ const conditionScope = (() => {
     ++serial
     if (event?.target === $('area')) recordedArea = false
     kind = 'confirmed'
+    retargetFit()
     displayModes()
     remember()
   }
@@ -183,6 +211,7 @@ const conditionScope = (() => {
     groups.clear()
     active = null
     kind = 'recorded'
+    fitScale = null
     recordedArea = areaAvailable = refAvailable = false
     displayModes(false)
   }

@@ -112,6 +112,17 @@ const appearanceUI = (() => {
       apply,
     ])
   }
+  function editAxis(axis, title = false) {
+    if (!['x', 'y'].includes(axis) || !$('plot').hasAttribute('src')) return
+    const control = field(axis + (title ? 'Label' : 'min'))
+    if (!control) return
+    if (document.body.classList.contains('focus')) $('focus').click()
+    panel(true)
+    if (title) $('typeSettings').open = true
+    control.focus()
+    control.select()
+    control.scrollIntoView({ block: 'nearest' })
+  }
   async function copy(image = $('plot')) {
     if (!image.src || !image.naturalWidth || image.classList.contains('pending'))
       throw Error('请等待当前图形生成')
@@ -175,5 +186,5 @@ const appearanceUI = (() => {
       }
     })
   }
-  return { show, attach, copy }
+  return { show, attach, copy, editAxis }
 })()

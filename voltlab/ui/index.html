@@ -105,7 +105,7 @@
   <main>
     <aside id="library">
       <div class="head">
-        <h2>数据与通道</h2>
+        <h2 id="dataHeading">数据与通道</h2>
         <button id="compareConditions" hidden title="并排检查原始采集条件">条件对照</button>
         <button id="clear">清空</button>
       </div>
@@ -136,7 +136,7 @@
     </aside>
     <aside id="set">
       <div class="head">
-        <h2>实验设置</h2>
+        <h2 id="experimentHeading">实验设置</h2>
         <button id="all" title="全部实验方法  Ctrl+K">全部方法</button>
       </div>
       <div id="methods"></div>
@@ -249,7 +249,7 @@
       </div>
       <div id="lower">
         <div class="bar">
-          <strong>实验序列</strong><small id="total"></small><span class="spacer"></span
+          <strong id="sequenceHeading">实验序列</strong><small id="total"></small><span class="spacer"></span
           ><button id="batchHistory">序列记录</button><button id="importMacro">导入宏</button
           ><button id="save">保存方案</button><button id="matchQueue">配对回放</button
           ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析">
@@ -832,7 +832,8 @@
     </aside>
   </main>
   <footer>
-    <span id="status">就绪</span><span class="spacer"></span><span id="live">未开始采集</span>
+    <span id="status">就绪</span><span class="spacer"></span>
+    <small id="languagePreview" hidden>English navigation preview · 安全与分析提示仍为中文</small><span id="live">未开始采集</span>
     <button id="helpOpen" title="查看当前操作的帮助与公式">帮助 <kbd>F1</kbd></button>
   </footer>
   <dialog id="helpWindow" aria-labelledby="helpLabel">
@@ -1142,6 +1143,7 @@
     </div>
   </dialog>
   <script src="scripts/shell/controls.js"></script>
+  <script src="scripts/shell/localization.js"></script>
   <script src="scripts/shell/state.js"></script>
   <script src="scripts/shell/preview.js"></script>
   <script src="scripts/workflow/sequence.js"></script>

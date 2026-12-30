@@ -2,6 +2,7 @@
 
 async function init() {
   ;[groups, methods, defs, codes, choices, labelsByMethod, resistorChecks, benchLimits] = await api('catalog')
+  await uiLanguage.load()
   $('limit').oninput = () => {
     text('pct', $('limit').value + '%')
     schedule(90)

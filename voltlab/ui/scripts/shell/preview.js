@@ -16,7 +16,7 @@ function switchView(v) {
   view = v
   document.body.classList.toggle('planView', v === 'wave')
   for (const id of ['wave', 'curve']) $(id).classList.toggle('selected', v === id)
-  text('analysisTab', v === 'wave' ? '实验条件' : '分析')
+  text('analysisTab', v === 'wave' ? uiLanguage.label('实验条件', 'Conditions') : uiLanguage.label('分析', 'Analysis'))
   $('resultTab').hidden = v !== 'curve'
   desk.decorate($('focus'))
   $('windowBar').hidden = v !== 'curve' || $('mode').value !== 'window'
