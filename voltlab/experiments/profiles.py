@@ -58,7 +58,7 @@ class Profile:
         for key in self.opts:
             field = self.d.get(key)
             if field is None or not str(field).strip():
-                if key in ("charge", "endE"):
+                if key in ("charge", "endE", "beGuard"):
                     continue
                 raise ValueError("请填写" + self.label(key))
             if key in VOLTAGES:
@@ -668,6 +668,11 @@ class Profile:
             if pre:
                 self.level(0, pre, self.volts("pre"))
                 self.phase("预电解", pre, f"{self.volts('pre'):g} V")
+            if str(self.d.get("beGuard", "")).strip():
+                guard = self.num("beGuard", 2 * dt, 500000)
+                if abs(round(guard / dt) * dt - guard) > 1e-9:
+                    raise ValueError("保护时长须为完整采样间隔的整数倍")
+                self.notes.append(f"实测截止优先。{guard:g} s 的计划点数用尽仍未达限时，保留不完整记录。")
             ratio = self.num("ratio", 0, 100)
             self.level(pre, duration, u)
             self.phase("电解", None, f"终止电流比 {ratio:g}%")

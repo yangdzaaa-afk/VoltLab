@@ -108,7 +108,7 @@ def test_guard_tail_and_single_point_not_complete(api, monkeypatch, tmp_path, fa
 
 def test_domain_guards_and_explicit_confirmation(api):
     d = row()
-    for field, value in [("preTime", "0.1"), ("ei", ".01"), ("dt", ".125"), ("ratio", "0.0001"),
+    for field, value in [("preTime", "0.1"), ("ei", ".011"), ("dt", ".1251"), ("ratio", "0.0001"),
                          ("charge", "0.001"), ("ratio", "0")]:
         bad = deepcopy(d)
         bad["fields"][field] = value
@@ -152,3 +152,35 @@ def test_operator_stop_before_threshold_does_not_claim_cutoff(api, monkeypatch, 
     assert wire.stops == 2 and not wire.steps
     from voltlab.acquisition.we1_record import verify_stopped
     assert len(verify_stopped(name.metadata["WE1 原始记录"]).samples) == 3
+
+
+def test_be_native_clock_and_non_preview_guard(api,monkeypatch,tmp_path):
+    from hashlib import sha256
+
+    from tools.verify.acquisition.we1_editor import design
+    from voltlab.experiments.native_program import describe
+
+    d=design("be-timed-charge")
+    d.update(basis="rhe",ref={"kind":"total","offset":".3"},area="2")
+    d["fields"]["ei"]=".292"
+    assert not api.call("instrumentPlanReview", {"row":dict(d,fields=dict(d["fields"],beGuard=".667"))})["ok"]
+    legacy=row()
+    legacy["fields"].pop("beGuard",None)
+    assert call(api,"instrumentPlanReview",{"row":legacy})["endpointGuardPoints"]==20
+    review=call(api,"instrumentPlanReview",{"row":d})
+    assert review["program"]["points"] is None
+    assert review["endpointGuardPoints"]==60
+    assert review["endpointGuardSeconds"]>19.98
+    wire,spec=wirepoints(monkeypatch,d,[-7.3e-6]*25)
+    assert spec.mode == 5 and spec.length==60
+    r=call(api,"instrumentPlanStart",dict(token=review["token"], port="COM3",confirmed=True,paper={},scope=review["scope"],acceptVariableEndpoint=True))
+    api._session.thread.join(5)
+    assert api._session.state=="complete",api._session.message
+    assert wire.stops==2 and not wire.steps
+    [(name,(_,x,y,_))],_,state=sessions.load(tmp_path/r["record"])
+    trace=name.metadata["WE1 原始记录"]
+    end=trace["series"]["endpoint"]
+    assert name.source["方案折算电流密度 / (mA/cm²)"]==pytest.approx(y*500)
+    assert state=="complete" and len(x)==len(y)==25 and x[-1]==pytest.approx(.333*25)
+    assert end["reasons"]==["charge"] and end["charge_C"]<=-.00006
+    assert describe(d,coeff={"ratio":trace["ratio"]})["bodySha256"]==sha256(bytes.fromhex(trace["series"]["request_hex"])).hexdigest()

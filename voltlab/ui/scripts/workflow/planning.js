@@ -21,6 +21,7 @@ const planCatalogLabels = Object.freeze({
   "时长 / s": "Duration / s",
   "采样周期 / s": "Sampling interval / s",
   "累计电量截止 / C": "Charge cutoff / C",
+  "未达截止时保护时长 / s（空白为 20 点）": "Guard duration / s (blank for 20 readings)",
   "高频 / Hz": "High frequency / Hz",
   "低频 / Hz": "Low frequency / Hz",
   "点数 / 十倍频": "Points / decade",
@@ -523,10 +524,13 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
         }
       }
     }
-    if (['charge', 'endE'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
+    if (['charge', 'endE', 'beGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
+    if (key === 'beGuard') {
+      node.title = planLabel('WE1 保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The WE1 guard stops with an incomplete record if neither threshold is met.')
+    }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
-      node.title = planLabel('累计原始电量绝对值达到所填库仑数即满足截止条件；本版仅核对记录，实际仪器自动停止尚未验收。', 'The cutoff condition is met when the absolute accumulated raw charge reaches this value in coulombs. This version verifies records only; automatic stopping of a real instrument has not been validated.')
+      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。在 WE1 模拟池上核对过，真实样品待验证。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Verified on a WE1 dummy. Real-cell cutoff has not been validated.')
     }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       node.title = planLabel('可直接编辑，或打开表格', 'Edit directly or open the table')
@@ -555,7 +559,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
     ? planLabel('时长和累计电量截止可同时设置。受限 WE1 台架支持按原始实收电量自动请求截止；实际样品及外接自动截止仍待实机验收。', 'Duration and accumulated charge cutoff can both be set. The bounded WE1 fixture can request stop from measured raw charge; real samples and hardware cutoff are not yet validated.')
-    : planLabel('累计电量截止选填；本地仅核对，与预电解及终止电流比独立。', 'Accumulated charge cutoff is optional, checked offline only, and independent of pre-electrolysis and current cutoff ratio.')
+    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，WE1 采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and WE1 guard are separate.')
   const current = $('currentBasis')
   if (current) {
     const label = current.parentElement.querySelector('label')

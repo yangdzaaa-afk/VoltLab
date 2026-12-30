@@ -79,7 +79,11 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             return we1_cp.build(profile, reverse=reverse, segments=cp_segments)
         if method == "BE":
             be_endpoint.thresholds(profile)
-            return electrolysis.build(sign * 5, be_endpoint.INTERVAL, be_endpoint.MAX_POINTS, ratio=ratio)
+            ms, budget = be_endpoint.settings(profile)
+            mv = profile.get("mv", sign * 5)
+            if reverse != (mv < 0):
+                raise ValueError("BE 电位极性与采集方案不符")
+            return electrolysis.continuous(mv, ms, budget, ratio=ratio)
         if method == "i-t" and it_endpoint.extended(profile):
             it_endpoint.bounds(profile)
             if reverse is not (profile["mv"] < 0):
@@ -417,7 +421,7 @@ def execute(
         link.port.timeout = 0.05
         started = perf_counter()
         deadline = started + (8 if method == "HMV" else 4)
-        timed = it_stop is not None or we1_range.active(plan) or method in we1_current.METHODS
+        timed = endpoint is not None or it_stop is not None or we1_range.active(plan) or method in we1_current.METHODS
         if timed:
             deadline = started + it_endpoint.receive_budget(spec.interval, spec.length)
         tagged = method in ("CP", "PSA")
@@ -479,7 +483,7 @@ def execute(
         else:
             complete = not tagged and endpoint is None and it_stop is None
         if endpoint is not None and not complete:
-            raise IOError("BE 台架达到 20 点保护上限但截止条件未满足；保留不完整记录")
+            raise IOError(f"BE 台架达到 {spec.length} 点保护上限但截止条件未满足；保留不完整记录")
         if not complete:
             raise IOError("WE1 检查未收到完整结束条件")
     except BaseException:

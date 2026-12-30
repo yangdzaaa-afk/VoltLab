@@ -153,7 +153,10 @@ def compile_requests(audit, *, coeff=None):
             or row.get("version", 2) != 2
         ):
             raise ValueError("方案包含未映射的附加设置或版本")
-        if set(row["fields"]) != set(METHODS[tech][1]) or set(f) != set(METHODS[tech][1]):
+        required = set(METHODS[tech][1])
+        if tech == "be" and "beGuard" not in row["fields"]:
+            required.remove("beGuard")
+        if set(row["fields"]) != required or set(f) != required:
             raise ValueError("参数不完整，不能推定缺失设置")
         if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
             raise ValueError("宏、旧版附加字段或人工等待需要另行核对")
@@ -238,14 +241,16 @@ def compile_requests(audit, *, coeff=None):
         elif tech == "be":
             if number(f["preTime"]) != 0:
                 raise ValueError("BE 预电解时序尚未映射")
-            dt = number(f["dt"])
-            n = integer(number(f["duration"]) / dt, "duration / dt")
-            mv = _whole(f, "ei", 1000)
-            if dt != Decimal(str(float(dt))):
-                raise ValueError("BE 时钟无法无损映射")
-            electrolysis.validate(mv, float(dt), n)
-            out.update(encoding="calibration", required="DAC 参考系数", points=n, intervalS=float(dt))
-            out["notes"].append("电流比、目标电量和时长由主机逐点核对")
+            ms, mv = _whole(f, "dt", 1000), _whole(f, "ei", 1000)
+            electrolysis.validate_clock(mv, ms)
+            out.update(points=None, intervalS=ms / 1000)
+            if coeff is None or "ratio" not in coeff:
+                out.update(encoding="calibration", required="DAC 参考系数")
+            else:
+                out.update(primary(method, [electrolysis.stream_request(mv, ms, ratio=coeff["ratio"])]))
+            out["notes"].append(
+                "电流比、目标电量由主机逐点核对。预览时长不控制截止，保护点数用尽仍未达限时保留不完整记录"
+            )
         elif tech in ("hmv", "ftacv"):
             wave = resolve_modulation(raw)
             if not wave or wave.count != audit["nominalPoints"]:

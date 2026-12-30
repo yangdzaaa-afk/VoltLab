@@ -88,7 +88,10 @@ def review(api, row):
             raise ValueError("WE1 扫描分段审核不符")
         checked["nativeScan"] = deepcopy(scan)
     if row["tech"] == "be":
-        if response.get("ending") != "host-be-threshold" or response.get("endpointGuardPoints") != 20:
+        from voltlab.experiments import we1_plan
+        _, local = we1_plan.resolve(raw_row)
+        if (response.get("ending") != "host-be-threshold"
+                or any(response.get(k)!=local[k] for k in ("endpointGuardPoints", "endpointGuardSeconds","samples","intervalS"))):
             raise ValueError("BE 截止审核响应不完整")
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
                        endpointGuardSeconds=response["endpointGuardSeconds"], points=None)

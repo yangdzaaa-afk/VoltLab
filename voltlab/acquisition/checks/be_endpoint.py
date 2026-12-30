@@ -1,7 +1,7 @@
 """Finite, host-side BE endpoint evaluation, using original ADC coordinates.
 
-Only the existing WE1 20-read, 100 ms, fixed range, no-pre-electrolysis
-diagnostic is represented. A guard is not a completed experiment.
+The count protects the passive WE1 stream. Neither reaching it nor the
+editor's independent preview duration constitutes an endpoint.
 """
 
 from ..decoders.adc import single
@@ -13,23 +13,37 @@ MAX_POINTS = 20
 INTERVAL = 0.1
 
 
+KEYS = {"ratio_milli_pct", "charge_pc"}
+EXTENDED = KEYS | {"mv", "ms", "count"}
+
+
+def settings(profile):
+    if (type(profile) is not dict or profile.keys() not in (KEYS, EXTENDED)
+            or any(type(v) is not int for v in profile.values())):
+        raise ValueError("BE 计划格式无效")
+    ms, n = profile.get("ms",100), profile.get("count",MAX_POINTS)
+    # 100 ohm minimum series impedance, with the existing 100 µA read guard.
+    if (abs(profile.get("mv",5)) > 10 or not 100 <= ms <= 100000
+            or not 2 <= n <= 4000 or n*ms>500000000):
+        raise ValueError("BE 无源 WE1 按 100 Ω 及 100 µA 保护，固定量程限 ±10 mV，100–100000 ms，2–4000 点")
+    return ms,n
+
+
 def thresholds(profile):
+    ms,n = settings(profile)
     if (
-        type(profile) is not dict
-        or profile.keys() != {"ratio_milli_pct", "charge_pc"}
-        or any(type(v) is not int for v in profile.values())
-        or not 0 <= profile["ratio_milli_pct"] <= 100 * RATIO_SCALE
-        or not 0 <= profile["charge_pc"] <= 200_000_000
-        or not any(profile.values())
+        not 0 <= profile["ratio_milli_pct"] <= 100 * RATIO_SCALE
+        or not 0 <= profile["charge_pc"] <= ms * n * 100000
+        or not (profile["ratio_milli_pct"] or profile["charge_pc"])
     ):
-        raise ValueError("BE 台架需明确截止条件：电流比 0–100% 或累计电量不超过 0.0002 C")
+        raise ValueError("BE 需有效电流比或电量截止，电量不能超出保护点数与 100 µA 限值可达到的范围")
     return single(profile["ratio_milli_pct"] / RATIO_SCALE), single(profile["charge_pc"] / CHARGE_SCALE)
 
 
 class Endpoint:
     def __init__(self, profile):
         self.ratio, self.charge = thresholds(profile)
-        self.storage = Storage(clock(INTERVAL, automatic=False))
+        self.storage = Storage(clock(settings(profile)[0] / 1000, automatic=False))
         self.result = None
 
     def feed(self, current):

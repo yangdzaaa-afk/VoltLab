@@ -999,7 +999,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。20 窗/30 s 是保护，不是计划点数。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. 20 windows / 30 s are guards, not an expected count.')))
   } else if (beEndpoint) {
     box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
-    box.append(el('p', instrumentLabel('仅无预电解、原始 ±5 mV、100 ms、固定量程。20 点/4 s 是保护界限，不是正常结束，也不是预览时长。未达限保留不完整记录。', 'No pre-electrolysis, raw ±5 mV, 100 ms, fixed range only. 20 readings/4 s are guards, not successful completion or preview duration. Unreached limits retain an incomplete record.')))
+    const n = reviewed.endpointGuardPoints, seconds = reviewed.program.interval * n
+    box.append(el('p', instrumentLabel(
+      `固定量程，无预电解。最多 ${n} 点（${Number(seconds.toFixed(6))} s）。未达截止时保留不完整记录。预览时长不控制采集。`,
+      `Fixed range, no pre-electrolysis. Up to ${n} points (${Number(seconds.toFixed(6))} s). The record stays incomplete if no threshold is reached. Preview duration does not control acquisition.`
+    )))
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
@@ -1025,7 +1029,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
-    if (key === 'charge' && val === '') continue
+    if ((key === 'charge' || key === 'beGuard') && val === '') continue
     const name = (psaEndpoint || beEndpoint) && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }

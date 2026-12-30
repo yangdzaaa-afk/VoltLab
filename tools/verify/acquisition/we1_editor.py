@@ -68,6 +68,19 @@ CASES = {
     "time-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="5", amp="2")),
     "spaced-2mv": ("impt", dict(ei="0", freq="2000", zdt="3", duration="9", amp="2")),
     "longer-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="9", amp="2")),
+    "be-timed-charge": (
+        "be",
+        dict(
+            ei="-.008",
+            pre="0",
+            preTime="0",
+            dt=".333",
+            duration=".666",
+            ratio="0",
+            charge=".00006",
+            beGuard="19.98",
+        ),
+    ),
     "be-limit": (
         "be",
         dict(ei=".005", pre="0", preTime="0", dt=".1", duration="2", ratio="20", charge=""),

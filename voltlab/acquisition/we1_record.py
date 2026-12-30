@@ -109,7 +109,7 @@ def _sample(spec, row, index, prior, plan):
     raw = bytes.fromhex(data)
     _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
     latest = 9 if spec.method == "HMV" else 5
-    if spec.method in ("i-t", *we1_current.METHODS) or we1_range.active(plan):
+    if spec.method in ("i-t", "BE", *we1_current.METHODS) or we1_range.active(plan):
         latest = it_endpoint.receive_budget(spec.interval, spec.length) + 1
     _require(
         _number(arrival) and 0 <= arrival < latest and arrival > prior,
@@ -406,7 +406,7 @@ def _verify(trace, *, stopped):
     if method in we1_check.SCANS and (stop.get("excess_bytes") or "post_stop_bytes" in series):
         _require(not stopped and planned and we1_check.we1_scan.post_stop_fragment(trace,plan,spec)
                  and series.get("post_stop_bytes")==stop.get("excess_bytes"),"无法核对外接扫描停止后的排空片段")
-    row_limit = spec.length if it_extended or we1_range.active(plan) or method in we1_current.METHODS else we1_check.MAX_STRIP
+    row_limit = spec.length if it_extended or be_planned or we1_range.active(plan) or method in we1_current.METHODS else we1_check.MAX_STRIP
     _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" or be_planned or it_variable else spec.length

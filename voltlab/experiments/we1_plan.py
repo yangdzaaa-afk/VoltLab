@@ -42,19 +42,18 @@ def resolve(row):
     row = deepcopy(row)
     tech = row["tech"]
     fields = row.get("fields")
-    if type(fields) is not dict or fields.keys() != set(METHODS[tech][1]):
+    required = set(METHODS[tech][1])
+    if tech == "be" and type(fields) is dict and "beGuard" not in fields:
+        required.remove("beGuard")
+    if type(fields) is not dict or fields.keys() != required:
         raise ValueError("WE1 方案缺少参数或含未知实验参数")
     if any(type(x) not in (str, int, float) for x in fields.values()):
         raise ValueError("WE1 实验参数格式无效")
     if tech == "be":
         validate([row])
         f, _ = resolve_trial(row, TECH)
-        if (
-            not _exact(fields, "ei", -0.005 if f["ei"] < 0 else 0.005)
-            or not _exact(fields, "dt", 0.1)
-            or not _exact(fields, "preTime", 0)
-        ):
-            raise ValueError("BE WE1 截止仅支持原始 ±5 mV、100 ms、无预电解；不替代运行")
+        if not _exact(fields, "preTime", 0):
+            raise ValueError("BE WE1 预电解尚未核对，不替代运行")
         def scaled(key, scale):
             raw = str(fields.get(key, "")).strip()
             value = Decimal(raw) * scale if raw else Decimal(0)
@@ -65,9 +64,16 @@ def resolve(row):
             ratio_milli_pct=scaled("ratio", be_endpoint.RATIO_SCALE),
             charge_pc=scaled("charge", be_endpoint.CHARGE_SCALE),
         )
-        be_endpoint.thresholds(profile)
-        config = we1_check.selection("BE", reverse=f["ei"] < 0, profile=profile)
+        mv,ms=scaled("ei",1000),scaled("dt",1000)
         count = be_endpoint.MAX_POINTS
+        if str(fields.get("beGuard","")).strip():
+            count,remainder=divmod(scaled("beGuard",1000),ms)
+            if remainder:
+                raise ValueError("BE 保护时长必须为完整采样间隔的整数倍")
+        if (abs(mv),ms,count) != (5,100,be_endpoint.MAX_POINTS):
+            profile.update(mv=mv,ms=ms,count=count)
+        be_endpoint.thresholds(profile)
+        config = we1_check.selection("BE", reverse=mv < 0, profile=profile)
     elif tech in ("cp", "cpcr", "istep"):
         count = validate([row])[0]["samples"]
         config = we1_current.resolve(tech, fields)
@@ -178,7 +184,7 @@ def resolve(row):
             else {}
         ),
         **(
-            dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold")
+            dict(endpointGuardPoints=count, endpointGuardSeconds=it_endpoint.receive_budget(spec.interval,count), ending="host-be-threshold")
             if tech == "be"
             else dict(
                 ending="host-it-charge-or-time",

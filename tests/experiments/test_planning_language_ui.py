@@ -123,6 +123,7 @@ for(const [k,[name,keys]] of Object.entries(methods)){
   if(k==='cp')assert(document.querySelector('label[for="field_current"]').textContent.includes('Cathodic current / mA cm⁻²'))
   if(k==='be')assert.equal(document.querySelector('label[for="field_ei"]').textContent,'Electrolysis potential / V')
   if(k==='it')assert($('field_charge').title.includes('has not been validated'))
+  if(k==='be')assert($('field_beGuard').title.includes('whole number of intervals'))
   if(k==='ftacv'){
     const explicit=$('field_total').options.find(o=>o.value==='12288')
     assert.equal(explicit.textContent,'12288 · Review required')

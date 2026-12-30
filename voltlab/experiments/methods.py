@@ -19,7 +19,7 @@ GROUPS = {
         ("it", "恒电位 i-t", "ei duration dt charge qt sens scales aux"),
         ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux"),
         ("cc", "计时电量", "ei ef count pulse fast qt sens"),
-        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge"),
+        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard"),
         ("dpa", "差分脉冲电流", "ei clean cleanT open1 e1 t1 e2 t2 repeat qt sens scales"),
         (
             "ddpa",
@@ -72,6 +72,7 @@ FIELDS = {
     "duration": ("时长 / s", "60"),
     "dt": ("采样周期 / s", "0.1"),
     "charge": ("累计电量截止 / C", ""),
+    "beGuard": ("未达截止时保护时长 / s（空白为 20 点）", ""),
     "high": ("高频 / Hz", "100000"),
     "low": ("低频 / Hz", "0.1"),
     "ppd": ("点数 / 十倍频", "10"),

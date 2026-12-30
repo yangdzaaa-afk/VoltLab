@@ -106,6 +106,58 @@ class CoulometryHost(InternalHost):
         return n
 
 
+def verify_clocks(exe):
+    """Exercise both sides of filter transitions with signed DAC inputs. Memory only."""
+    import random
+
+    host = CoulometryHost(exe)
+    edges = (
+        100,
+        101,
+        110,
+        125,
+        131,
+        132,
+        136,
+        137,
+        199,
+        200,
+        250,
+        299,
+        300,
+        333,
+        499,
+        500,
+        999,
+        1000,
+        2000,
+        2999,
+        3000,
+        9997,
+        9998,
+        10000,
+        33555,
+        33556,
+        33999,
+        49000,
+        87000,
+        99977,
+        99978,
+        100000,
+    )
+    total = 0
+    for intervals in (edges, random.Random(660).sample(range(100, 100001), 250)):
+        for automatic in (False, True):
+            for i, ms in enumerate(intervals):
+                mv = (-3000, -1234, -10, 0, 15, 650, 1198, 3000)[i % 8]
+                ratio = single((0.987, 1.0, 1.011)[i % 3])
+                raw = round((32768 - mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+                p = be.continuous(mv, ms, 6, automatic=automatic, ratio=ratio)
+                host.verify(p, ratio=ratio, internal=False, check=raw, zero=0.0, gain=1.0)
+                total += 1
+    return total
+
+
 def verify(exe):
     host = CoulometryHost(exe)
     count = total = prefixes = short = selectors = 0
@@ -149,7 +201,12 @@ if __name__ == "__main__":
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
+    parser.add_argument("--clocks", action="store_true")
+    args = parser.parse_args()
+    if args.clocks:
+        print("BE 采样时钟和滤波逐字节回放", verify_clocks(args.exe))
+        raise SystemExit(0)
     print(
         "BE 对照 %d 组，完整 %d 点，截断 %d 点，电流比测试 %d 点，两种选择无差异 %d 对。未连接仪器。"
-        % verify(parser.parse_args().exe)
+        % verify(args.exe)
     )
