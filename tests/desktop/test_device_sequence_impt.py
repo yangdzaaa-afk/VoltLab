@@ -109,7 +109,9 @@ def test_impt_guards_and_transport_loss_do_not_advance(api, monkeypatch, tmp_pat
         # Unknown wire boundary: driver must not issue another transaction.
         del wire.steps[index+1:]
     r = next_(api, p)
-    status, out = finished(api, p, r)
+    # The 20-window case does real FFT/recomputation and durable writes;
+    # this is only the test join timeout, not a device protection setting.
+    status, out = finished(api, p, r, timeout=20)
     assert status["state"] == "error" and out["state"] == "stopped" and out["done"] == 0, (status,out)
     assert not wire.steps and not api.call("deviceQueueAdvance", p)["ok"]
     items, cfg, state = sessions.load(tmp_path/r["record"], single_input=True)

@@ -101,7 +101,15 @@ def summarize(db, source, state, rows, options):
         and all(d.get("定时策略") == "native-timed-window" and d.get("保护窗数") == 20
                 and d.get("计划点数") is None for d in details)
     )
-    variable = timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
+    charge_endpoint = (
+        source == "instrument" and context.get("origin") == "we1-live"
+        and context.get("method") == "i-t" and len(details) == 1
+        and details[0].get("结束方式") == "累计电量或最长时长截止"
+        and _count(details[0].get("最长采样点数"), 2) is not None
+        and type(details[0].get("累计电量截止 / C")) in (int, float)
+        and 0 < details[0]["累计电量截止 / C"] <= 0.0002
+    )
+    variable = charge_endpoint or timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
         context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA"
     )
     # A variable-termination record may write its final observed count to

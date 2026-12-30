@@ -99,6 +99,27 @@ def _budget_points(offer):
                     "endpointGuardSeconds", "spacingSeconds", "durationSeconds", "nominalPoints"))):
             raise ValueError("IMPT 必须核对原厂定时、存点间隔及窗口保护范围")
         return impt_clock.MAX_ATTEMPTS  # maximum attempted complete windows, not plotted points
+    if offer["row"]["tech"] == "it" and (
+        program.get("ending") == "host-it-charge-or-time" or offer.get("ending") == "host-it-charge-or-time"
+    ):
+        from voltlab.acquisition.checks import it_endpoint
+
+        n, duration, charge, interval = (program.get(k) for k in
+            ("maximumSamples", "maximumDurationS", "chargeLimitC", "interval"))
+        if (
+            offer["scope"] != EXTERNAL or program.get("points") is not None
+            or program.get("we1", {}).get("method") != "i-t"
+            or program.get("ending") != "host-it-charge-or-time"
+            or type(n) is not int or not 2 <= n <= it_endpoint.MAX_COUNT
+            or type(interval) not in (int, float) or interval not in tuple(x / 1000 for x in it_endpoint.INTERVALS_MS)
+            or type(duration) not in (int, float) or duration != interval * n
+            or not 0 < duration <= it_endpoint.MAX_DURATION_MS / 1000
+            or type(charge) not in (int, float) or not 0 < charge <= it_endpoint.LIMIT_CHARGE_PC / it_endpoint.CHARGE_SCALE
+            or any(offer.get(k) != program[k] for k in ("ending", "maximumSamples", "maximumDurationS", "chargeLimitC"))
+            or charge != float(offer["raw"]["charge"])
+        ):
+            raise ValueError("i-t 必须核对累计电量、最长采样时长及点数")
+        return n  # planned upper bound, not a required actual endpoint count
     points = program.get("points")
     if type(points) is not int or not 2 <= points <= sequence_plan.MAX_POINTS:
         raise ValueError("未核实目标台架或点数")
@@ -252,7 +273,13 @@ def confirm(api, p):
         s["state"] == "pending" and s.get("frozen", {}).get("ending") == "native-timed-window"
         for s in g["steps"]
     )
+    charge = g.get("deviceQueue") and any(
+        s["state"] == "pending" and s.get("frozen", {}).get("ending") == "host-it-charge-or-time"
+        for s in g["steps"]
+    )
     fields = {"key", "port", "firstScope", "confirmed", "recoveryConfirmed"}
+    if charge:
+        fields.add("acceptChargeEndpoint")
     if timed:
         fields.add("acceptTimedEndpoint")
     if (
@@ -260,6 +287,7 @@ def confirm(api, p):
         or g["state"] != "ready"
         or p.keys() != fields
         or timed and p.get("acceptTimedEndpoint") is not True
+        or charge and p.get("acceptChargeEndpoint") is not True
         or p["confirmed"] is not True
         or p["recoveryConfirmed"] is not bool(g.get("parent"))
         or p["port"] != g["port"]
@@ -274,7 +302,7 @@ def confirm(api, p):
         raise ValueError(capture.device_gate.BLOCKED)
     b.start({"key": g["key"]})
     _owner = ref(api)
-    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"], timedAccepted=bool(timed))
+    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"], timedAccepted=bool(timed), chargeAccepted=bool(charge))
     return dict(key=g["key"], index=b.position, permit=b.queue_authority["permit"])
 
 
@@ -319,6 +347,8 @@ def advance(api, p):
         token, f = compile_step(api, s["plan"], s["scope"], group=g)
         if f.get("ending") == "native-timed-window" and a.get("timedAccepted") is not True:
             raise ValueError("未单独确认 IMPT 原厂定时，未启动")
+        if f.get("ending") == "host-it-charge-or-time" and a.get("chargeAccepted") is not True:
+            raise ValueError("未单独确认 i-t 实测累计电量或最长时长截止，未启动")
         if f != s["frozen"] or _budget_points(f) != s["count"]:
             raise ValueError("审核程序已变化，请停止并重建序列")
 
@@ -335,7 +365,7 @@ def advance(api, p):
             api,
             "instrumentPlanStart",
             dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={},
-                 **({"acceptVariableEndpoint": True} if f.get("ending") in ("host-be-threshold", "native-timed-window") else {}),
+                 **({"acceptVariableEndpoint": True} if f.get("ending") in ("host-be-threshold", "native-timed-window", "host-it-charge-or-time") else {}),
                  **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {})),
         )
         if b.run is not api._session or out["record"] != s["file"]:
@@ -390,7 +420,7 @@ def finish(api, p, *, stop=False):
     # The native timer may legitimately reach its endpoint on that window;
     # the resulting file stays valid, but a stop request never authorizes
     # the next sequence item even if a final poll races the stop button.
-    if s["type"] == "IMPT" and b.run.stop.is_set():
+    if (s["type"] == "IMPT" or s["frozen"].get("ending") == "host-it-charge-or-time") and b.run.stop.is_set():
         stop = True
     b.run = b.current = None
     b.position = next((i for i, s in enumerate(g["steps"]) if s["state"] == "pending"), len(g["steps"]))

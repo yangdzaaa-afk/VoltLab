@@ -470,6 +470,11 @@ def details(group):
                     "recordedPoints": step.get("points")}
                    if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "native-timed-window"
                    else {}),
+                **({"chargeEndpoint": True, "maximumSamples": step["count"],
+                    "maximumDurationS": step["frozen"]["maximumDurationS"],
+                    "chargeLimitC": step["frozen"]["chargeLimitC"], "recordedPoints": step.get("points")}
+                   if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "host-it-charge-or-time"
+                   else {}),
                 mode=step.get("mode", o["mode"]),
                 state=step["state"],
                 file=step["file"],

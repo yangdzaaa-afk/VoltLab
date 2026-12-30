@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from voltlab.acquisition.checks import frequency, impt_clock
+from voltlab.acquisition.checks import frequency, impt_clock, it_endpoint
 from voltlab.acquisition.we1_record import verify, verify_stopped
 from voltlab.workflow import sessions
 
@@ -55,6 +55,27 @@ def inspect(group, step, path):
     program = step["frozen"]["program"]
     context = settings.get("capture", {})
     be_endpoint = step["type"] == "BE" and program.get("ending") == "host-be-threshold"
+    charge_endpoint = step["type"] == "i-t" and program.get("ending") == "host-it-charge-or-time"
+    if charge_endpoint:
+        evidence = meta.get("WE1 原始记录") or {}
+        profile = evidence.get("configuration", {}).get("profile")
+        it_endpoint.bounds(profile)
+        if (
+            step["scope"] != "external-we1-only" or program.get("points") is not None
+            or not it_endpoint.has_charge(profile) or len(items) != 1
+            or program.get("we1", {}).get("method") != "i-t"
+            or context.get("origin") != "we1-live" or context.get("method") != "i-t"
+            or step["count"] != profile["count"] or not 1 <= size <= step["count"]
+            or program.get("maximumSamples") != profile["count"]
+            or program.get("interval") != profile["ms"] / 1000
+            or program.get("maximumDurationS") != (profile["ms"] / 1000) * profile["count"]
+            or program.get("chargeLimitC") != profile["charge_pc"] / it_endpoint.CHARGE_SCALE
+            or meta.get("结束方式") != "累计电量或最长时长截止"
+            or meta.get("最长采样点数") != profile["count"]
+            or meta.get("最长采集时长 / s") != profile["ms"] * profile["count"] / 1000
+            or meta.get("累计电量截止 / C") != program["chargeLimitC"]
+        ):
+            raise ValueError("i-t 电量截止、原始程序与最长采集范围不符")
     timed_impedance = step["type"] == "IMPT"
     external_impedance = step["type"] in ("IMP", "IMPT") and "externalImpedance" in program
     if be_endpoint and (step["scope"] != "external-we1-only" or program.get("points") is not None
@@ -142,6 +163,17 @@ def inspect(group, step, path):
                         or meta["截止证据"].get("index") != size
                         or evidence.get("operator_stop") is True):
                     raise ValueError("BE 未达到经原码复算的正常截止")
+                if charge_endpoint:
+                    endpoint = checked.trace["series"].get("endpoint")
+                    if (
+                        not 2 <= size <= step["count"]
+                        or not isinstance(endpoint, dict) or endpoint != meta.get("截止证据")
+                        or endpoint.get("index") != size
+                        or endpoint.get("reasons") not in (["charge"], ["time"], ["charge", "time"])
+                        or ("time" in endpoint["reasons"]) != (size == step["count"])
+                        or evidence.get("operator_stop") is True
+                    ):
+                        raise ValueError("i-t 未达到经原码复算的正常电量或时长截止")
             elif state == "stopped" and evidence and evidence.get("operator_stop") is True and size >= 2:
                 verify_stopped(evidence)
     elif settings.get("plannedDeviceCheck") != step["frozen"]:
@@ -151,7 +183,7 @@ def inspect(group, step, path):
     if state == "complete":
         integrity = summary["integrity"]
         if (
-            (not 2 <= size <= step["count"] if be_endpoint or timed_impedance else size != step["count"])
+            (not 2 <= size <= step["count"] if be_endpoint or timed_impedance or charge_endpoint else size != step["count"])
             or len(items) != (3 if timed_impedance else 1)
             or summary["points"] != size
             or summary["closed"] is not True
@@ -162,9 +194,9 @@ def inspect(group, step, path):
             # It is not a fixed acquisition count; normal endpoint above is
             # independently verified. Accept explicit future variable status
             # too, but never accept short/excess/unknown evidence.
-            or integrity["plan"] not in (("variable",) if timed_impedance else
+            or integrity["plan"] not in (("variable",) if timed_impedance or charge_endpoint else
                 ("matched", "variable") if be_endpoint else ("matched",))
-            or timed_impedance and summary["expected"] is not None
+            or (timed_impedance or charge_endpoint) and summary["expected"] is not None
             or any((n.metadata or {}).get("溢出点数", 0) for n, _ in items)
         ):
             raise ValueError("本段点数、退出、关闭、溢出或文件证据不符，不能运行下一项")

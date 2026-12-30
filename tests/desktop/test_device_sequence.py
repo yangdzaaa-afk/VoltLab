@@ -85,8 +85,8 @@ def next_(a, p, **extra):
     return ok(a, "deviceQueueAdvance", dict(p, **extra))
 
 
-def finished(a, p, r, *, stop=False):
-    a._session.thread.join(7)
+def finished(a, p, r, *, stop=False, timeout=7):
+    a._session.thread.join(timeout)
     assert not a._session.thread.is_alive()
     v = ok(a, "poll", {})
     ans = ok(a, "deviceQueueStop" if stop else "deviceQueueFinish", dict(p, record=r["record"]))
