@@ -1,5 +1,56 @@
 'use strict'
 
+// The readout follows the latest committed measurements, not the cursor or
+// selected/processed graph. All charge quantities use C and potentials use V.
+function liveMeasurementText(readout) {
+  if (!readout) return { text: '', detail: '' }
+  const values = [], details = []
+  const fmt = (n) => Number(n.toPrecision(5)).toString()
+  const seconds = (s) =>
+    s >= 3600
+      ? Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min ' + (s % 60).toFixed(1) + ' s'
+      : s >= 60
+        ? Math.floor(s / 60) + ' min ' + (s % 60).toFixed(1) + ' s'
+        : fmt(s) + ' s'
+  if (readout.phase) values.push(readout.phase)
+  if (readout.elapsed) {
+    const { value, source } = readout.elapsed
+    if (Number.isFinite(value)) {
+      const label = source.startsWith('主机') ? 't接收' : source.startsWith('按记录') ? 't估算' : 't已记录'
+      values.push(label + ' ' + seconds(value))
+      details.push(source + '：' + seconds(value))
+    }
+  }
+  if (readout.current && Number.isFinite(readout.current.value)) {
+    const { value, source, sign, overload } = readout.current
+    const magnitude = Math.abs(value)
+    const [scale, unit] =
+      magnitude >= 1 || !magnitude ? [1, 'A']
+        : magnitude >= 1e-3 ? [1e3, 'mA']
+          : magnitude >= 1e-6 ? [1e6, 'µA']
+            : magnitude >= 1e-9 ? [1e9, 'nA'] : [1e12, 'pA']
+    const current = fmt(value * scale) + ' ' + unit
+    values.push('I原始 ' + current + (overload ? '（溢出）' : ''))
+    details.push(source + '：' + current + '（' + sign + '）')
+  }
+  if (readout.potential && Number.isFinite(readout.potential.value)) {
+    const { value, source, setpoint } = readout.potential
+    values.push((setpoint ? 'E设定 ' : 'E原始 ') + fmt(value) + ' V')
+    details.push(source + '：' + fmt(value) + ' V')
+  }
+  if (readout.charge && Number.isFinite(readout.charge.value)) {
+    const { value, kind, source, caution } = readout.charge
+    const label = {
+      receiver: 'Q接收累计', native_model: 'Q原厂算法复算', integral: 'Q首末积分', recorded: 'Q记录',
+    }[kind] || 'Q记录'
+    values.push(label + ' ' + fmt(value) + ' C')
+    details.push(source + '：' + fmt(value) + ' C')
+    if (caution) details.push(caution)
+  }
+  if (Number.isFinite(readout.frequency)) values.push('f ' + fmt(readout.frequency) + ' Hz')
+  return { text: values.join(' · '), detail: details.join('；') }
+}
+
 // Channel previews exist only while reading. Python publishes the complete library
 // once the last transaction finishes, including any unselected channels.
 const signalInput = (() => {
@@ -380,6 +431,7 @@ const signalInput = (() => {
   function progress(info) {
     const s = info.capture
     const count = info.points.toLocaleString()
+    const measurement = liveMeasurementText(info.readout)
     const action = active.device
       ? s.waiting || (active.we1 ? 'WE1 台架采集' : active.internal ? '内置电阻' : active.noise ? '断夹电流' : 'USB 空载采集')
       : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
@@ -389,6 +441,7 @@ const signalInput = (() => {
     text(
       'live',
       [
+        measurement.text,
         '已存 ' + count + (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') + ' 点',
         separate ? phaseSummary(s) : s.channels + ' 路',
         s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
@@ -401,7 +454,11 @@ const signalInput = (() => {
         .filter(Boolean)
         .join(' · '),
     )
-    $('live').title = s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
+    $('live').title = [
+      measurement.detail,
+      info.readoutIssue,
+      s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块'),
+    ].filter(Boolean).join('；')
     $('snapshot').disabled = info.points < 2 || livePending || !!liveIssue || !!active.pending || !!active.until
     for (let i = active.offset; i < files.length; ++i) {
       files[i][2] = s.counts?.[i - active.offset] ?? info.points

@@ -751,6 +751,10 @@ footer {
 }
 #live {
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
 }
 @media (max-height: 805px) {
   :root {

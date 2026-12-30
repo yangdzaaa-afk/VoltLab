@@ -14,7 +14,7 @@ from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import capture_bounds
-from voltlab.workflow import sessions, we1_data, we1_import
+from voltlab.workflow import live_readout, sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
@@ -476,6 +476,16 @@ def playback(api, cmd, p):
     streaming = isinstance(run, Stream)
     if streaming:
         items, info, all_items, options = run.view()
+        if cmd == "poll" and info["state"] == "running":
+            try:
+                readout = getattr(api, "_live_readout", None)
+                if readout is None or readout.record != run.path.name:
+                    api._live_readout = readout = live_readout.LiveReadout(run.path.name)
+                info["readout"] = readout.values(all_items, info["capture"])
+            except Exception:
+                # Readout is optional presentation, never a reason to stop a
+                # recording. The normal poll retains its own error handling.
+                info["readoutIssue"] = "实时读数暂不可用，原始记录继续保存"
         if info["state"] != "running":
             channel = (
                 options["capture"]["channel"] if run.phased or isinstance(run, We1Stream) else run.channel
