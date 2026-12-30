@@ -122,7 +122,14 @@ def measured(info):
     ref = source.get("ref")
     if basis == "raw" and isinstance(ref, dict):
         try:
-            if not all(type(v) in (str, int, float) for v in ref.values()):
+            required = (
+                ("offset",)
+                if ref.get("kind") == "total"
+                else ("temp", "ph", "offset")
+                if ref.get("kind") == "she"
+                else ("temp", "ph")
+            )
+            if not all(type(ref.get(k)) in (str, int, float) for k in required):
                 raise ValueError("无效参比")
             offset = reference(ref)
             potential = dict(basis="raw", ref=dict(ref))

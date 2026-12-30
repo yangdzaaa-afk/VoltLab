@@ -173,3 +173,17 @@ def test_project_roundtrip_keeps_analysis_separate_from_measurement_draft(tmp_pa
     broken["analysisConditions"][0][0] = "0,2"
     with pytest.raises(ValueError, match="曲线"):
         projects.review(items, broken)
+
+
+def test_total_offset_does_not_require_unused_ph_or_temperature():
+    item = curve(
+        "recorded total offset",
+        dict(basis="raw", area="0.5", ref={"kind": "total", "offset": 0.8, "ph": None, "temp": None}),
+    )
+    defaults = analysis_defaults([item])
+    assert defaults["settings"]["basis"] == "raw"
+    assert defaults["settings"]["ref"]["offset"] == 0.8
+    assert not defaults["warnings"]
+    labels, rows, _ = prepare([item], settings())
+    assert labels[0] == "Potential (V vs. RHE)"
+    np.testing.assert_allclose(rows[0][1], item[1][1] + 0.8)
