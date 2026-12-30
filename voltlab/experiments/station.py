@@ -1,7 +1,35 @@
 """Offline potential programs. No serial I/O. SI except where units are explicit."""
 
-from voltlab.data.reference import reference, shifted, value
+from voltlab.data.reference import TABLES, reference, shifted, value
 from voltlab.experiments.methods import METHODS
+
+
+def reference_offset(row):
+    """Return a known offset, or None for an explicitly raw incomplete plan.
+
+    Unknown offset is not the same as a measured zero offset. Never infer one
+    from partial metadata, and never reinterpret RHE setpoints as raw.
+    """
+    basis = row.get("basis")
+    ref = row.get("ref")
+    if basis not in ("raw", "rhe"):
+        raise ValueError("未知电位标度")
+    if ref is None:
+        ref = {}
+    if not isinstance(ref, dict):
+        raise ValueError("请核对参比条件")
+    kind = ref.get("kind")
+    if kind not in (None, "", "total", "she", *TABLES):
+        raise ValueError("未知参比类型")
+    required = (
+        ("offset",) if kind == "total" else ("temp", "ph", "offset") if kind == "she" else ("temp", "ph")
+    )
+    missing = not kind or any(ref.get(k) is None or not str(ref[k]).strip() for k in required)
+    if missing:
+        if basis == "raw":
+            return None
+        raise ValueError("RHE 输入需要完整参比换算条件；请补齐或明确改用原始参比输入")
+    return reference(ref)
 
 
 def program(row, summary=False):
@@ -16,9 +44,7 @@ def program(row, summary=False):
         raise ValueError("请检查方法和参数表")
     if row.get("basis") not in ("raw", "rhe"):
         raise ValueError("未知电位标度")
-    if not isinstance(row.get("ref"), dict):
-        raise ValueError("缺少参比条件")
-    data = Profile(row, reference(row["ref"]), summary).render()
+    data = Profile(row, reference_offset(row), summary).render()
     if row.get("macro"):
         m = row["macro"]
         data["notes"].insert(0, f"宏 {m['file']} · 第 {m['line']} 行 · 仅导入条件")
@@ -45,7 +71,8 @@ def rebase(row, target):
     data = dict(row["fields"])
     if target == row["basis"]:
         return data
-    shift = reference(row["ref"]) * (-1 if target == "raw" else 1)
+    # A changed input scale is a conversion, never a silent relabelling.
+    shift = reference_offset(dict(row, basis="rhe")) * (-1 if target == "raw" else 1)
 
     def converted(a):
         return shifted(a, shift)
@@ -139,10 +166,9 @@ def resolve_drive(row):
         or row.get("tech") not in ("istep", "cpcr")
         or row.get("basis") not in ("rhe", "raw")
         or not isinstance(row.get("fields"), dict)
-        or not isinstance(row.get("ref"), dict)
     ):
         raise ValueError("请先填写多电流阶跃或电流斜坡方案")
-    form = Profile(row, reference(row["ref"]), True)
+    form = Profile(row, reference_offset(row), True)
     form.render()
     if not form.current_plan:
         raise ValueError("无法按当前条件试读。" + "。".join(form.warnings))
@@ -160,10 +186,9 @@ def resolve_modulation(row):
         or row.get("tech") not in ("ftacv", "hmv")
         or row.get("basis") not in ("rhe", "raw")
         or not isinstance(row.get("fields"), dict)
-        or not isinstance(row.get("ref"), dict)
     ):
         raise ValueError("请先填写 FTACV 或 HMV 方案")
-    form = Profile(row, reference(row["ref"]), True)
+    form = Profile(row, reference_offset(row), True)
     form.render()
     return form.signal_plan
 
@@ -179,10 +204,9 @@ def resolve_stages(row):
         or row.get("tech") not in ("ca", "cc", "step", "ssf")
         or row.get("basis") not in ("raw", "rhe")
         or not isinstance(row.get("fields"), dict)
-        or not isinstance(row.get("ref"), dict)
     ):
         raise ValueError("请先填写计时电流、计时电量、多电位阶跃或扫描与阶跃参数")
-    form = Profile(row, reference(row["ref"]), True)
+    form = Profile(row, reference_offset(row), True)
     form.render()
     if form.tech == "step" and not form.is_on("electrode"):
         raise ValueError("工作电极 1 设为断开。要试读阶跃电流，请先把方案中的工作电极 1 设为接通")
@@ -208,10 +232,9 @@ def resolve_phases(row):
         or row.get("tech") not in ("cp", "psa")
         or row.get("basis") not in ("rhe", "raw")
         or not isinstance(row.get("fields"), dict)
-        or not isinstance(row.get("ref"), dict)
     ):
         raise ValueError("请先填写计时电位或电位溶出参数")
-    form = Profile(row, reference(row["ref"]), True)
+    form = Profile(row, reference_offset(row), True)
     form.render()
     plan = form.current_plan
     if not plan:
@@ -229,10 +252,9 @@ def resolve_timed(row):
         or row.get("tech") not in ("it", "be", "ocp", "ecn")
         or row.get("basis") not in ("raw", "rhe")
         or not isinstance(row.get("fields"), dict)
-        or not isinstance(row.get("ref"), dict)
     ):
         raise ValueError("请先填写恒电位、电解、开路或电化学噪声方案")
-    form = Profile(row, reference(row["ref"]), True)
+    form = Profile(row, reference_offset(row), True)
     form.render()
     # Use the very same potential text as the raw-scale editor. Otherwise
     # sub-nanovolt rounding on a scale switch changes synthetic ADC low bits.
@@ -258,12 +280,13 @@ def resolve_timed(row):
 
 def resolve_trial(row, methods):
     """Return validated reference-scale fields shared by local acquisition trials."""
+    from .current_units import current_rebase
     from .methods import OPTIONS
 
     if not isinstance(row, dict) or row.get("tech") not in methods:
         raise ValueError("请选择与试读类型相符的实验方法")
     plan = program(row, summary=True)
-    raw = rebase(row, "raw")
+    raw = current_rebase(dict(row, fields=rebase(row, "raw")), "absolute")
     fields = {
         key: raw[key] if key in OPTIONS else float(raw[key])
         for key in METHODS[row["tech"]][1]

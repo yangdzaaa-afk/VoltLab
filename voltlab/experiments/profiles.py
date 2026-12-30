@@ -12,6 +12,7 @@ from voltlab.data import impedance_program as impedance
 from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
+from voltlab.experiments.current_units import current_rebase
 from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 
 
@@ -34,18 +35,22 @@ class Profile:
     # Segments after the displayed preview are counted analytically.
     def __init__(self, row, shift, summary):
         self.tech = k = row["tech"]
-        self.shift = shift
+        self.reference_shift = shift
+        # Use 0 only internally as an arithmetic identity when drawing a
+        # known raw setpoint. The externally reported unknown stays null.
+        self.shift = 0.0 if shift is None else shift
+        self.potential_unit = "V vs. Ref" if shift is None else "V vs. RHE"
         self.raw = row["basis"] == "raw"
         self.summary = summary
         self.detail = row.get("detail", "full")
         self.x = []
         self.y = []
         self.unit = "Time (s)"
-        self.axis = "Potential (V vs. RHE)"
+        self.axis = f"Potential ({self.potential_unit})"
         self.potentials = {}
         self.stage_rows = []
         self.warnings = []
-        self.notes = []
+        self.notes = ["参比换算条件未填写完整：只预览原始参比电位，不换算 RHE。"] if shift is None else []
         self.windows = []
         self.phases = []
         self.gaps = []
@@ -53,7 +58,14 @@ class Profile:
         self.duration = None
         self.note = ""
         self.recording = []
-        self.d = dict(row["fields"])
+        self.current_density = row.get("currentBasis", "absolute") == "density"
+        self.d = current_rebase(row, "absolute")
+        self.area = float(row["area"]) if self.current_density else None
+        if self.area is not None:
+            self.notes.append(
+                f"电流密度输入；实际电流及变流速率按 {self.area:g} cm² 换算为 mA 与 mA/s。"
+                "面积变化会重新计算实际电流，条件摘要列出实际值。"
+            )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
         self.opts = METHODS[k][1]
@@ -241,7 +253,9 @@ class Profile:
         sign = 1 if b > a else -1
         turn = a + sign * n * step
         if abs(turn - b) > 1e-8:
-            self.warnings.append(f"每段按 {n} 步计，步进边界为 {turn:.7g} V vs. RHE。没有额外补点")
+            self.warnings.append(
+                f"每段按 {n} 步计，步进边界为 {turn:.7g} {self.potential_unit}。没有额外补点"
+            )
         amp = self.num("amp", -500 if k == "dpv" else 1, 500) / 1000 if "amp" in self.opts else 0
         if k == "dpv" and abs(amp) < 0.001:
             raise ValueError("DPV 脉冲振幅绝对值应为 1 至 500 mV")
@@ -368,7 +382,7 @@ class Profile:
                 "可分辨谐波",
                 f"基频至第 {bands} 次 · {bands * f:g} Hz" if bands > 1 else f"仅基频 · {f:g} Hz",
             ),
-            ("末点直流电位", f"{last:.6f} V vs. RHE"),
+            ("末点直流电位", f"{last:.6f} {self.potential_unit}"),
         ]
         if bands < 6:
             self.notes.append("需要第 6 次谐波时，请选择每周期至少 16 点")
@@ -448,7 +462,7 @@ class Profile:
                 self.notes.append("第三脉冲以步进后电位作横轴，从第一步开始记点，重复次数由电位跨度决定")
                 if abs(n * inc - abs(end - start)) > 1e-9:
                     self.warnings.append(
-                        f"止于 {start + math.copysign(n * inc, end - start):.7g} V vs. RHE，不补越过终点的脉冲"
+                        f"止于 {start + math.copysign(n * inc, end - start):.7g} {self.potential_unit}，不补越过终点的脉冲"
                     )
             self.notes.append("只在第三脉冲采样")
         else:
@@ -699,7 +713,7 @@ class Profile:
             self.x = np.arange(1, n + 2)
             if abs(b - self.y[-1]) > 1.1e-9:
                 self.warnings.append(
-                    f"距终点还差 {abs(b - self.y[-1]) * 1000:.5g} mV，不足一个步长。最后一个偏置为 {self.y[-1]:.7g} V vs. RHE，未补点。"
+                    f"距终点还差 {abs(b - self.y[-1]) * 1000:.5g} mV，不足一个步长。最后一个偏置为 {self.y[-1]:.7g} {self.potential_unit}，未补点。"
                 )
             if not self.summary and len(legacy := impedance.legacy_biases(*raw)) != n + 1:
                 self.notes.append(
@@ -761,8 +775,8 @@ class Profile:
         self.recording = [
             ("目标转速", f"{min(signal.speeds):.5g} – {max(signal.speeds):.5g} rpm"),
             ("每步时长", f"{periods / f:.5g} s · {periods} 个周期"),
-            ("首个记录点", f"{signal.coordinate(1) + self.shift:.5f} V vs. RHE"),
-            ("末个记录点", f"{last:.5f} V vs. RHE"),
+            ("首个记录点", f"{signal.coordinate(1) + self.shift:.5f} {self.potential_unit}"),
+            ("末个记录点", f"{last:.5f} {self.potential_unit}"),
         ]
         if abs(last - b) > 2e-6:
             self.warnings.append(f"距终点还差 {abs(last - b) * 1000:.4g} mV，不足一个完整步长，未补点")
@@ -915,9 +929,16 @@ class Profile:
             self.notes.append("浅绿色阴影表示采样或积分时间窗")
         if self.gaps and k != "cp":
             self.notes.append("开路时段不施加指定电位，图中留空")
+        if self.current_density and self.axis in ("Current (mA)", "Current magnitude (mA)"):
+            self.y = np.asarray(self.y) / self.area
+            self.axis = self.axis.replace("(mA)", "(mA cm⁻²)").replace("Current", "Current density")
         return dict(
-            shift=self.shift,
-            values=self.potentials,
+            shift=self.reference_shift,
+            values=(
+                self.potentials
+                if self.reference_shift is not None
+                else {k: [None, v[1]] for k, v in self.potentials.items()}
+            ),
             note=self.note,
             duration=self.duration,
             x=np.asarray(self.x),

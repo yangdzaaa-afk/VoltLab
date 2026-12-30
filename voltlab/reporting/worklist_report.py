@@ -11,6 +11,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from voltlab.data.tables import literal
+from voltlab.experiments.current_units import current_rebase
 from voltlab.experiments.thresholds import check_limit
 from voltlab.reporting.paper import chart
 from voltlab.workflow.worklist import analyze_saved, prior
@@ -242,6 +243,16 @@ def workbook(group, prepare):
             for k, v in o.items()
             if k not in ("batch", "conditionsFrom", "recipe", "ref") and v != ""
         }
+        fields = plan.get("fields")
+        if plan.get("currentBasis") == "density":
+            # Preserve the scale that gives the input values meaning, and
+            # record the exact actual-current fields for standalone readers.
+            fields = dict(
+                currentBasis="density",
+                areaCm2=plan["area"],
+                inputFields=fields,
+                physicalFields=current_rebase(plan, "absolute"),
+            )
         append(
             env,
             [
@@ -254,7 +265,7 @@ def workbook(group, prepare):
                 float(o["shift"]) if is_e and o.get("shift") not in ("", None) else None,
                 o.get("currentSign"),
                 plan.get("basis"),
-                plan.get("fields"),
+                fields,
                 o.get("recipe", []),
                 opts,
             ],

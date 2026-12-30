@@ -10,6 +10,7 @@ from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
 from voltlab.data import be, bench, current_program, noise, phases
+from voltlab.data.conditions import analysis_conditions
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -68,6 +69,17 @@ def prepare(items, o, preview=False):
     if not items:
         raise ValueError("请选择曲线")
     resistor = bench.guard(items, o)
+    warnings, mixed_original = (
+        ([], False)
+        if resistor or any(bench.we1(name) for name, _ in items)
+        else analysis_conditions(items, o)
+    )
+    if (
+        mixed_original
+        and len(items) > 1
+        and o.get("mode") in {"cap", "tafel", "corrosion", "cvmodel", "report", "special"}
+    ):
+        raise ValueError("所选曲线的电位基准不能确认一致，请先确认参比后再做联合分析")
     if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
         o["shift"] = potential_shift(items[0][1][0], o)
     elif items[0][1][0] == "t" and phases.phased(items[0][0]):
@@ -76,7 +88,7 @@ def prepare(items, o, preview=False):
         o.pop("shift", None)
     plan = o.get("conditionsFrom")
     events = [(name, check_limit(name, d, plan), differences(name, plan)) for name, d in items]
-    checks = []
+    checks = list(warnings)
     for (name, data), (_, event, diff) in zip(items, events, strict=True):
         info = getattr(name, "metadata", None) or {}
         checks.extend(quality_notes(name))
@@ -107,6 +119,13 @@ def prepare(items, o, preview=False):
         if event:
             checks.append("离线试算 · " + str(name) + "  ·  " + event["text"])
     result = analyze(items, o, preview)
+    if mixed_original:
+        labels, rows, notes = result
+        labels = tuple(
+            "Potential (V, source scales)" if axis == "Potential (V, raw ref)" else axis
+            for axis in labels
+        )
+        result = labels, rows, notes
     if resistor:
         labels, rows, notes = result
         labels, rows = bench.presentation(labels, rows, o)

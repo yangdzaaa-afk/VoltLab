@@ -29,10 +29,157 @@ function resetAnalysis() {
   mode('raw')
   panel(false)
 }
-function applySettings(r) {
-  for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = r.ref[k] ?? ''
-  $('area').value = r.area ?? ''
-  reflayout()
+// The measurement form and selected analysis curves share controls, not values.
+// Only a file's own conditions or an explicit user edit may initialize an
+// analysis group. IDs are append-only within a workspace; clear the cache if
+// the library is replaced. A later selection never inherits an earlier one.
+const conditionScope = (() => {
+  const groups = new Map()
+  let plan = null,
+    active = null,
+    kind = 'recorded',
+    serial = 0
+  const read = () => ({ ref: ref(), area: $('area').value })
+  const entry = () => ({
+    ...read(),
+    basis: $('options').elements.basis.value,
+    conditionMode: kind,
+  })
+  const key = (ids) => [...ids].sort((a, b) => a - b).join(',')
+  function blank() {
+    return { ref: { kind: '', offset: '', temp: '', ph: '' }, area: '' }
+  }
+  function write(r) {
+    const values = r.ref || {}
+    for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = values[k] ?? ''
+    $('area').value = r.area ?? ''
+    reflayout()
+  }
+  function install(r) {
+    write(r)
+    $('options').elements.basis.value = r.basis ?? 'original'
+    kind = r.conditionMode ?? 'recorded'
+  }
+  function remember() {
+    if (active && kind !== 'recorded') groups.set(active, entry())
+  }
+  function confirm() {
+    if (view !== 'curve' || !active || playing) return
+    ++serial
+    kind = 'confirmed'
+    remember()
+  }
+  function switchTo(target) {
+    if (view === target) return
+    ++serial
+    if (target === 'curve') {
+      plan = read()
+      active = null
+    } else {
+      active = null
+      if (plan) write(plan)
+    }
+  }
+  function select(ids) {
+    const selected = key(ids)
+    if (active === selected || playing) return
+    ++serial
+    active = selected
+    if (groups.has(selected)) return install(groups.get(selected))
+    const type = files[ids[0]]?.[1]
+    // Unknown imports start in original volts and absolute amperes. The
+    // asynchronous read may fill them only for this precise selection.
+    install({ ...blank(), basis: ['E', 'V', 'ZE'].includes(type) ? 'original' : 'raw' })
+    if (!ids.length || internalSelection(ids) || we1Selection(ids)) return
+    const token = serial
+    api('metadata', { ids }).then(
+      (data) => {
+        if (
+          token !== serial ||
+          playing ||
+          view !== 'curve' ||
+          active !== selected ||
+          key(checked()) !== selected
+        )
+          return
+        if (!data?.plot?.settings) return
+        install(data.plot.settings)
+        schedule(0)
+      },
+      // A failed metadata read leaves the safe defaults in place; preview
+      // still obtains the source-bound rules from the Python pipeline.
+      () => {},
+    )
+  }
+  function restored(ids, settings) {
+    ++serial
+    active = null
+    const selected = key(ids)
+    if (!selected || !settings) return
+    if (settings.conditionMode === 'recorded') {
+      groups.delete(selected)
+      return
+    }
+    // Old VLT files may have a stale basis with no saved reference; do not
+    // read a previous group's reference from the form to fill the gap.
+    const shift = settings.shift
+    const legacy =
+      shift !== '' && shift != null && Number.isFinite(Number(shift))
+        ? { ...blank().ref, kind: 'total', offset: String(shift) }
+        : null
+    const source = settings.ref?.kind ? settings.ref : legacy
+    const basis = settings.basis ?? (source ? 'raw' : 'original')
+    const saved = {
+      ref: { ...blank().ref, ...(source || {}) },
+      area: String(settings.area ?? ''),
+      basis: basis === 'raw' && !source ? 'original' : basis,
+      conditionMode: 'saved',
+    }
+    saved.ref = Object.fromEntries(Object.entries(saved.ref).map(([k, v]) => [k, String(v ?? '')]))
+    groups.set(selected, saved)
+  }
+  function reset() {
+    ++serial
+    groups.clear()
+    active = null
+    kind = 'recorded'
+  }
+  function apply(r, target) {
+    if (target === 'wave' && view === 'curve') {
+      plan = { ref: { ...blank().ref, ...r.ref }, area: String(r.area ?? '') }
+      return
+    }
+    write(r)
+    if (view === 'curve') confirm()
+  }
+  function attach() {
+    const current = $('kind').value
+    $('kind').insertBefore(new Option('参比未确认', ''), $('kind').firstChild)
+    $('kind').value = current
+    $('strip').addEventListener('input', confirm, true)
+    $('options').elements.basis.addEventListener('input', confirm, true)
+  }
+  return {
+    select,
+    restored,
+    reset,
+    apply,
+    switch: switchTo,
+    attach,
+    mode: () => kind,
+    plan: () => view === 'wave' || !plan ? read() : structuredClone(plan),
+    save() {
+      remember()
+      return [...groups]
+    },
+    restore(entries = []) {
+      reset()
+      for (const [id, data] of entries) groups.set(id, structuredClone(data))
+    },
+  }
+})()
+function applySettings(r, target = 'current') {
+  conditionScope.apply(r, target)
 }
 function conditions() {
   const options = queue.map((r, i) => [i, code(r.tech) + '　' + r.name])
@@ -83,6 +230,9 @@ function conditions() {
     el('p', '更新工作区的参比、pH、温度和面积。原始数据和扫速保持不变。限值仅用于离线试算。'),
     btn('应用并更新曲线', () => {
       associate(queue[+pick.value])
+      const scale = $('options').elements.basis
+      if (['E', 'V', 'ZE'].includes(activeKind) && scale.value === 'original' && linked.ref?.kind)
+        scale.value = 'raw'
       applySettings(linked)
       text('connect', '条件 · ' + linked.name)
       $('box').close()
@@ -113,6 +263,7 @@ function updateSelection() {
   const resistor = internalSelection(ids),
     passive = resistor || we1Selection(ids)
   showResistor(resistor)
+  conditionScope.select(ids)
   if (we1Selection(ids)) $('options').elements.basis.value = 'original'
   text('selected', '已选 ' + ids.length + ' / ' + files.length + ' 条' + (kind ? '　' + types[kind] : ''))
   text('plotName', kind ? types[kind] : '数据曲线')
@@ -216,9 +367,6 @@ function updateSelection() {
 function selectFiles(ids) {
   if (files[ids[0]]?.[1] !== activeKind) clearIntervalFields()
   const before = checked()
-  const scale = $('options').elements.basis
-  if (ids.some((i) => ['unscaled', 'we1'].includes(files[i][5]))) scale.value = 'original'
-  else if (before.some((i) => ['unscaled', 'we1'].includes(files[i][5]))) scale.value = 'raw'
   if (ids.join() !== before.join()) {
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
@@ -275,9 +423,9 @@ function addTraceLine(item, i, selected) {
   line.append(c, body)
   $('files').append(line)
 }
-function drawFiles(list, ids, errors, restore = false) {
+function drawFiles(list, ids, errors, restore = false, settings = null) {
+  if (list.length < files.length || !list.length) conditionScope.reset()
   if (!restore) {
-    if ($('options').elements.basis.value === 'original') $('options').elements.basis.value = 'raw'
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
     if (list[ids[0]]?.[1] !== activeKind) clearIntervalFields()
@@ -290,11 +438,13 @@ function drawFiles(list, ids, errors, restore = false) {
   if (!list.length) $('files').append(el('p', '导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
   list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))
   text('errors', errors.join('\n'))
+  if (restore) conditionScope.restored(ids, settings)
   switchView('curve')
   $('library').querySelector('.scroll').scrollTop = 0
   if (ids.length && !errors.length) $('files').children[ids[0]].scrollIntoView({ block: 'nearest' })
 }
 function setupLibrary() {
+  conditionScope.attach()
   bind('gridOpen', openGrid)
   bind('compareConditions', showConditions)
   bind('panelsOpen', panelView.open)

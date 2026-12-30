@@ -7,8 +7,8 @@ function openDesign(r, index = -1) {
   macroOrigin = r.macro || null
   edit = index
   planDetails = 'full'
-  method(r.tech, r.fields)
-  applySettings(r)
+  applySettings(r, 'wave')
+  method(r.tech, r.fields, r.currentBasis)
   associate(null)
   setBasis(r.basis)
   $('name').value = r.name

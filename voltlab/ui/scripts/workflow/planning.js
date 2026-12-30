@@ -3,6 +3,75 @@ const drafts = new Map()
 let planDetails = 'full'
 let pendingScale = false
 let currentBasis = 'rhe'
+let currentEntryBasis = 'absolute'
+const currentMethod = k => ['cp', 'cpcr', 'psa', 'istep'].includes(k)
+const currentFields = ['current', 'anodic', 'final', 'rate']
+function canUseRhe(r) {
+  const required = r.kind === 'total' ? ['offset'] : r.kind === 'she'
+    ? ['offset', 'ph', 'temp'] : ['ph', 'temp']
+  return !!r.kind && required.every(k => String(r[k] ?? '').trim())
+}
+// Defaults originate in physical mA. For a brand-new plan with area,
+// initialize density inputs from those defaults, never relabel their numbers.
+function currentDefault(key, value, area) {
+  const show = v => String(Number((Number(v) / area).toPrecision(15)))
+  if (currentFields.includes(key)) return show(value)
+  if (key === 'currents') return value.split(',').map(r => {
+    const [ma, sec] = r.split(':')
+    return show(ma) + ':' + sec
+  }).join(',')
+  return value
+}
+function labelCurrentFields() {
+  const note = $('currentBasisNote')
+  if (note) note.textContent = currentEntryBasis === 'density'
+    ? '设定密度不变；修改面积会重新计算实际电流（mA），请看右侧条件摘要。'
+    : '设定为实际电流（mA）；面积不参与换算。'
+  for (const key of [...currentFields, 'currents']) {
+    const label = document.querySelector('label[for="field_' + key + '"]')
+    if (!label) continue
+    const base = fieldName(tech, key)
+    label.textContent = currentEntryBasis === 'density' ? base.replace('mA', 'mA cm⁻²') : base
+  }
+}
+async function changeCurrentScale() {
+  const chooser = $('currentBasis')
+  const target = chooser.value
+  if (pendingScale || currentEntryBasis === target) {
+    chooser.value = currentEntryBasis
+    return
+  }
+  const request = row()
+  pendingScale = true
+  $('form').inert = true
+  try {
+    const area = Number(request.area)
+    const missing = !Number.isFinite(area) || area <= 0
+    let result
+    if (missing && target === 'absolute' && currentEntryBasis === 'density') {
+      if (!confirm('没有有效面积，不能换算电流密度。是否明确把现有数字作为新的绝对电流（mA）设定？该操作不是换算。'))
+        throw Error('保留电流密度输入，请填写有效面积')
+      result = request.fields
+    } else {
+      result = await api('rebaseCurrent', { row: request, target })
+    }
+    if (tech !== request.tech || currentEntryBasis !== request.currentBasis || planConditions().area !== request.area)
+      throw Error('实验条件已变更，请重新选择电流单位')
+    for (const [key, v] of Object.entries(result)) {
+      const field = $('field_' + key)
+      if (field) field.value = v
+    }
+    currentEntryBasis = target
+    labelCurrentFields()
+    schedule(0)
+  } catch (e) {
+    chooser.value = currentEntryBasis
+    issue(e)
+  } finally {
+    pendingScale = false
+    $('form').inert = false
+  }
+}
 let legacyFields = null
 function fieldName(k, key) {
   return labelsByMethod[k]?.[key] || defs[key][0]
@@ -22,11 +91,21 @@ async function changeScale() {
   pendingScale = true
   inputs.inert = true
   try {
-    const result = await api('rebase', { row: request, target })
+    let result
+    // A raw input is valid without calibration. Unknown previously prevents
+    // even choosing raw from the default RHE state. Require an explicit new
+    // interpretation if no mathematical conversion is available.
+    if (target === 'raw' && await api('planReference', { ...request, basis: 'raw' }) == null) {
+      if (!confirm('参比换算条件未填写完整，无法把 RHE 数值换算为原始参比值。是否明确将现有电位数字作为新的原始参比设定？该操作不是换算。'))
+        throw Error('保留 RHE 输入，请补齐参比换算条件')
+      result = request.fields
+    } else {
+      result = await api('rebase', { row: request, target })
+    }
     if (
       tech !== request.tech ||
       currentBasis !== request.basis ||
-      JSON.stringify(ref()) !== JSON.stringify(request.ref)
+      JSON.stringify(planConditions().ref) !== JSON.stringify(request.ref)
     )
       throw Error('实验条件已更改，请重新选择输入标度')
     for (const [key, value] of Object.entries(result)) {

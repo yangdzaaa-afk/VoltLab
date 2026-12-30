@@ -2,7 +2,7 @@
 let macroOrigin = null
 async function importMacro(template = null) {
   if (pendingScale) return
-  const result = await api('readMacro', { ref: ref(), area: $('area').value, template })
+  const result = await api('readMacro', { ...planConditions(), template })
   if (!result) return
   const main = el('section', ''),
     intro = el('div', ''),
@@ -18,7 +18,7 @@ async function importMacro(template = null) {
     el('span', result.txt + ' 次另存文本'),
   )
   if (result.delay) intro.append(el('span', '等待 ' + time(result.delay)))
-  const notice = el('p', '按参比电位读取，RHE 采用顶部的电极、温度与 pH。仅导入方案，所有命令均不执行。')
+  const notice = el('p', '按原始参比电位读取；完整的实验参比条件用于 RHE 对照，缺失时不换算。仅导入方案，所有命令均不执行。')
   const list = el('div', ''),
     sheet = el('table', ''),
     info = el('div', '')

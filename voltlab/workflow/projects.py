@@ -27,7 +27,8 @@ def _draft(draft):
         or not isinstance(draft.get("area"), str)
         or not _form(draft.get("ref"))
         or not {"kind", "ph", "temp", "offset"} <= draft["ref"].keys()
-        or draft["ref"]["kind"] not in ("ags", "ag3", "sce", "total", "she")
+        or draft["ref"]["kind"] not in ("", "ags", "ag3", "sce", "total", "she")
+        or draft.get("currentBasis", "absolute") not in ("absolute", "density")
         or not _form(draft.get("fields"))
         or (
             set(draft["fields"]) != set(METHODS[draft["tech"]][1])
@@ -92,6 +93,23 @@ def _layers(state, items):
             raise ValueError("手动基线无效")
 
 
+def _analysis_conditions(state, items):
+    for key, condition in _pairs(state.get("analysisConditions", [])):
+        ids = [int(v) for v in key.split(",")]
+        _selection(ids, items)
+        if (
+            not ids
+            or key != ",".join(map(str, ids))
+            or condition.get("basis") not in ("original", "rhe", "raw")
+            or condition.get("conditionMode") not in ("confirmed", "saved")
+            or not isinstance(condition.get("area"), str)
+            or not _form(condition.get("ref"))
+            or not {"kind", "ph", "temp", "offset"} <= condition["ref"].keys()
+            or condition["ref"]["kind"] not in ("", "ags", "ag3", "sce", "total", "she")
+        ):
+            raise ValueError("分析条件必须属于明确选中的曲线和有效标度")
+
+
 def _review(items, state):
     if (
         not isinstance(state, dict)
@@ -130,6 +148,7 @@ def _review(items, state):
     if state["linked"] is not None:
         validate([state["linked"]])
     _layers(state, items)
+    _analysis_conditions(state, items)
     return summary
 
 

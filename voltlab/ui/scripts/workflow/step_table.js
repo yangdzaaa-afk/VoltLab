@@ -5,9 +5,10 @@ function editSequence(key) {
   const input = $('field_' + key)
   const mixed = key === 'sequence'
   const currents = key === 'currents'
+  const currentUnit = currentEntryBasis === 'density' ? 'mA cm⁻²' : 'mA'
   const cols = mixed
     ? ['起点 V', '终点 V', '扫速 mV/s', '阶跃 V', '时长 s']
-    : [currents ? '电流 mA' : '电位 V', '时长 s']
+    : [currents ? '电流 ' + currentUnit : '电位 V', '时长 s']
   const limit = mixed ? 6 : 12
   const initial = input.value.replaceAll('，', ',').replaceAll('：', ':').split(',').map((s) => {
     const values = s.split(':')
@@ -175,7 +176,7 @@ function editSequence(key) {
   const hint = el('p', '可从 Excel 或 Origin 复制数字，选中起始格后按 Ctrl + V 粘贴。' +
     (mixed ? '起止相同跳过扫描，时长填 0 跳过阶跃。' : '回车移到下一行。'))
   const name = mixed ? '扫描与阶跃' : currents ? '多电流阶跃' : '多电位阶跃'
-  const basis = currents ? 'mA' : $('basis').value === 'rhe' ? 'V vs. RHE' : 'V vs. 参比电极'
+  const basis = currents ? currentUnit : $('basis').value === 'rhe' ? 'V vs. RHE' : 'V vs. 参比电极'
   dialog(name + '　·　' + basis, [hint, pane, report, actions, note])
   table.oninput = check
   paint(initial)
