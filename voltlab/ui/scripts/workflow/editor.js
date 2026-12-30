@@ -118,7 +118,9 @@ function signalEditor(initial = 'smooth') {
   panel.append(bench, journal)
   const kind = activeKind
   const unit = { E: 'A', t: 'A', index: 'A', V: 'V', U: 'V', C: 'C', Q: 'Hz', ZE: 'Ω', ZT: 'Ω' }[kind]
-  const xunit = kind === 'E' || kind === 'ZE' ? 'V vs RHE' : kind === 'index' ? '序号' : 's'
+  const xunit = kind === 'E' || kind === 'ZE'
+    ? ($('options').elements.basis.value === 'original' ? 'V（原始参比）' : 'V vs RHE')
+    : kind === 'index' ? '序号' : 's'
   const allowed = Object.entries(operationNames).filter(([k]) => {
     if (kind === 'Z') return ['snip', 'subtract', 'mean'].includes(k)
     if (k === 'segment') return kind === 'E'

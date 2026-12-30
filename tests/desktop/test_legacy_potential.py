@@ -95,6 +95,6 @@ def test_recorded_reference_and_zero_offset_are_distinct(tmp_path):
     assert "RHE" in prepare(items, settings)[0][1] and settings["shift"] == "0.0"
     assert potential_shift("V", dict(basis="rhe")) == "0"
     assert potential_shift("E", dict(basis="original")) == ""
-    for kind in ("ZE",):
-        with pytest.raises(ValueError, match="标度"):
-            potential_shift(kind, dict(basis="original"))
+    assert potential_shift("ZE", dict(basis="original")) == ""
+    with pytest.raises(ValueError, match="标度"):
+        potential_shift("Z", dict(basis="original"))
