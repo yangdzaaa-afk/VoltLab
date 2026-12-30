@@ -22,7 +22,7 @@ api = fixture_api
 
 @pytest.mark.parametrize("case", we1_editor.CASES)
 def test_checked_design(api, case):
-    scope = "we1-dummy-only" if case in ("ramp", "steps", "pulse-hmv") else we1_editor.SCOPE
+    scope = "we1-dummy-only" if case in ("ramp", "steps", "pulse-hmv", "strip") else we1_editor.SCOPE
     assert we1_editor.review(api, case)["scope"] == scope
 
 
@@ -532,3 +532,28 @@ def test_operator_stop_after_first_transition(api, monkeypatch, tmp_path, case):
     result = we1_editor.measure(api, case, "COM3", True, tmp_path)
     assert result["state"] == "stopped" and result["points"] == n
     assert wire.stops == 2 and not wire.steps
+
+
+def test_psa_phase_bookmark(api, monkeypatch, tmp_path):
+    from tests.fixtures.we1 import saved_driver, simulate, synthetic
+    from voltlab.acquisition import we1_check
+
+    evidence = synthetic(simulate(monkeypatch), "PSA", False)
+    ready, proceed = Event(), Event()
+    monkeypatch.setattr(
+        we1_check, "acquire", saved_driver(evidence, waiting=ready, proceed=proceed, target=PORT)
+    )
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: [PORT])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    original = we1_editor.call
+
+    def tracked(api, command, **payload):
+        out = original(api, command, **payload)
+        if command == "poll" and out.get("frame"):
+            proceed.set()
+        return out
+
+    monkeypatch.setattr(we1_editor, "call", tracked)
+    result = we1_editor.measure(api, "strip", PORT, False, tmp_path)
+    assert result["monitor"] == len(evidence["series"]["monitor"]) and result["points"] == 8
+    assert result["marked"] and result["planned"] is None

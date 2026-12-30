@@ -208,6 +208,10 @@ CASES.update(
         "pulse-shacv": ("shacv", {"ei": "0.01", "ef": "-0.01", "si": "2", "freq": "50", "period": "0.2"}),
         "pulse-fast": ("ftacv", {"ei": "0", "ef": "-0.012", "freq": "10", "points": "128"}),
         "pulse-ftacv": ("ftacv", {"ei": "0", "ef": "0.012", "freq": "5", "points": "128"}),
+        "strip": (
+            "psa",
+            dict(ei=".010", ef="-.010", current=".010", deposit=".5", duration="3", dt=".020"),
+        ),
         "pulse-hmv": ("hmv", {"ei": "0", "ef": "0.012", "rpm": "0", "modulation": "0"}),
     }
 )
@@ -230,7 +234,7 @@ def design(case):
 
 
 def scope_for(case):
-    return "we1-dummy-only" if CASES[case][0] in ("cpcr", "istep", "hmv") else SCOPE
+    return "we1-dummy-only" if CASES[case][0] in ("cpcr", "istep", "hmv", "psa") else SCOPE
 
 
 def review(api, case):
@@ -254,6 +258,38 @@ def check_record(path, case, stop, mark):
         or plan["scope"] != scope_for(case)
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    if case == "strip":
+        from voltlab.acquisition.we1_record import verify
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items)
+        record = verify(items[0][0].metadata["WE1 原始记录"])
+        sizes = [len(x[1][1]) for x in items]
+        cut, _, label = sessions.load(path, mark, cut=True)
+        if (
+            plan["ending"] != "device-tagged-end"
+            or plan["program"]["points"] is not None
+            or record.trace["series"]["terminal_hex"] != "63"
+            or sizes != [len(record.samples), len(record.monitor)]
+            or label != "bookmark"
+            or not cut
+        ):
+            raise ValueError("PSA 沉积、溶出或包边界终止证据不符")
+        originals = {name.metadata["通道"]: data for name, data in items}
+        for name, (_, x, y, _) in cut:
+            _, a, b, _ = originals[name.metadata["通道"]]
+            if not (np.array_equal(x, a[: len(x)]) and np.array_equal(y, b[: len(y)])):
+                raise ValueError("PSA 分阶段标记与原始点不符")
+        return dict(
+            file=path.name,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            state=state,
+            points=sizes[0],
+            monitor=sizes[1],
+            marked=max(len(d[1]) for _, d in cut),
+            channels=2,
+            planned=None,
+        )
     if stop and case in STOP_AT:
         from voltlab.acquisition.we1_record import verify_stopped
 
@@ -363,8 +399,8 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
             if (
                 not terminal_only
                 and run.accepting
-                and run.counts[0] >= 2
-                and (not frames or run.counts[0] > frames[-1])
+                and max(run.counts) >= 2
+                and (not frames or max(run.counts) > frames[-1])
             ):
                 if mark is None:
                     mark = call(api, "pin", note="WE1 实时核对")
@@ -397,7 +433,13 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     ):
         raise ValueError("实收帧、退出、记录或端口释放未确认")
     checked = check_record(run.path, case, stop, mark)
-    if terminal["points"] != checked["points"] or terminal["state"] != checked["state"]:
+    if case == "strip":
+        if (
+            terminal["capture"]["counts"] != [checked["points"], checked["monitor"]]
+            or terminal["state"] != "complete"
+        ):
+            raise ValueError("PSA 两个时间轴与重开不符")
+    elif terminal["points"] != checked["points"] or terminal["state"] != checked["state"]:
         raise ValueError("实时终态与重开不符")
     return dict(**checked, frames=frames, mark=mark, closed=True, exit_sent=True, lock_released=True)
 
@@ -584,7 +626,7 @@ def main(argv=None):
         parser.error("须指定有效端口与未使用的绝对路径")
     if args.case == "it-hour" and not args.stop:
         parser.error("长计划前缀核查须指定提前停止")
-    if args.case in ("it-queue", "be-guard-queue", "be-ratio") and args.stop:
+    if args.case in ("it-queue", "be-guard-queue", "be-ratio", "strip") and args.stop:
         parser.error("本项核查需要观察自动截止，不能指定提前停止")
     args.output.mkdir()
     with (
