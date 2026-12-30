@@ -1,4 +1,4 @@
-"""Offline LSV / i-t plan preparation, never a device command generator.
+"""Offline CV / LSV / i-t plan preparation, never a device command generator.
 
 The user-facing planning model freezes physical values. The native 21.02
 host inputs and candidate request layouts below come from the existing
@@ -14,7 +14,7 @@ from voltlab.experiments.methods import METHODS
 from voltlab.experiments.station import resolve_trial, validate
 from voltlab.formats.chi_archive import NUMBER
 
-SUPPORTED = {"lsv": "LSV", "it": "i-t"}
+SUPPORTED = {"cv": "CV", "lsv": "LSV", "it": "i-t"}
 PLAN_FIELDS = {
     "tech",
     "name",
@@ -41,16 +41,19 @@ def _host_inputs(method, f):
     are single precision. These are audit values, not a device packet.
     """
     values = {"0x15CC": f["ei"], "0x1608": f["sens"]}
-    if method == "LSV":
+    if method in ("LSV", "CV"):
+        cv = method == "CV"
+        up = f["pn"] == "p" if cv else f["ef"] > f["ei"]
+        segments = int(f["cl"]) if cv else 1
         values.update(
             {
-                "0x15D8": f["ef"],
-                "0x15DC": max(f["ei"], f["ef"]),
-                "0x15E0": min(f["ei"], f["ef"]),
+                "0x15D8": f["eh" if up else "el"] if cv else f["ef"],
+                "0x15DC": f["eh"] if cv else max(f["ei"], f["ef"]),
+                "0x15E0": f["el"] if cv else min(f["ei"], f["ef"]),
                 "0x15E8": f["v"] / 1000,
-                "0x15F0": int(f["ef"] > f["ei"]),
-                "0x15F4": 1,
-                "0x15F8": 1,
+                "0x15F0": int(up),
+                "0x15F4": segments,
+                "0x15F8": segments,
                 "0x15FC": f["si"] / 1000,
                 "0x1604": f["si"] / 1000,
             }
@@ -89,7 +92,21 @@ def _bench_equivalent(row, f, samples):
     if f["sens"] != 1e-4 or f["qt"] != 0 or f["aux"] != "off":
         return None
     mv = _millivolts(f["ei"])
-    if row["tech"] == "lsv":
+    if row["tech"] == "cv":
+        width = _millivolts(f["eh"])
+        if (
+            mv != 0
+            or width not in dummy.SPANS
+            or _millivolts(f["el"]) != -width
+            or f["cl"] != 2
+            or "endE" in f
+            or f["si"] != 1
+            or f["auto"] != "off"
+            or f["v"] not in dummy.RATES
+        ):
+            return None
+        plan = dummy.sweep_check("CV", width, int(f["v"]), f["pn"] == "p")
+    elif row["tech"] == "lsv":
         end = _millivolts(f["ef"])
         if (
             mv is None
@@ -135,7 +152,7 @@ def _bench_audit(plan):
         rangeCode=plan.range_code,
         # The earlier replay matrix did not exercise every internal count in
         # the external negative control. It used ten i-t points per interval.
-        priorExternalNegativeControlCovered=plan.method == "LSV" or plan.count == 10,
+        priorExternalNegativeControlCovered=plan.method in ("CV", "LSV") or plan.count == 10,
         externalSequenceAvailable=False,
         hardwareReady=False,
     )
@@ -150,7 +167,7 @@ def compile_sample_plan(row):
     no plan produced here authorizes real sample output.
     """
     if not isinstance(row, dict) or row.get("tech") not in SUPPORTED:
-        raise ValueError("离线真实样品计划预编译目前只核对 LSV 和 i-t")
+        raise ValueError("离线真实样品计划预编译目前只核对 CV、LSV 和 i-t")
     row = deepcopy(row)
     extra_plan = row.keys() - PLAN_FIELDS
     if extra_plan:
@@ -176,15 +193,23 @@ def compile_sample_plan(row):
         provenance="offline-nominal-plan",
         actualHardwareCountVerified=False,
     )
-    if method == "LSV":
+    if method in ("CV", "LSV"):
+        if method == "CV":
+            up = f["pn"] == "p"
+            n = int(f["cl"])
+            last = f.get("endE", f["eh" if up == bool(n % 2) else "el"])
+            nominal.update(segments=n, lowV=f["el"], highV=f["eh"])
+        else:
+            last = f["ef"]
+            up = last > f["ei"]
         nominal.update(
             startV=f["ei"],
-            endV=f["ef"],
+            endV=last,
             scanRateVPerS=f["v"] / 1000,
             stepV=f["si"] / 1000,
             intervalS=f["si"] / f["v"],
-            direction="increasing" if f["ef"] > f["ei"] else "decreasing",
-            acquisitionDurationS=abs(f["ef"] - f["ei"]) / (f["v"] / 1000),
+            direction="increasing" if up else "decreasing",
+            acquisitionDurationS=info["duration"] - f["qt"],
         )
     else:
         nominal.update(
@@ -206,6 +231,8 @@ def compile_sample_plan(row):
     ]
     if f["qt"]:
         unresolved.append("非零静置的完整硬件准备路径尚未核验")
+    if "endE" in f:
+        unresolved.append("指定末段终点仅计入名义时序，原厂末段覆盖尚未核验")
     if f.get("auto") == "on":
         unresolved.append("自动量程的实际切换和接收分支尚未核验")
     if f["aux"] == "on":

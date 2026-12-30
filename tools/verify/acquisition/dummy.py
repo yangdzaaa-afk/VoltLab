@@ -261,17 +261,23 @@ class InternalHost(Host):
         expected = [*plan.setup, (plan.request, 0)]
         if not self.partial:
             expected.extend(plan.finish)
-        if not self.internal:
+        external_adc = not self.internal and plan.method in ("CV", "LSV", "i-t")
+        if external_adc:
+            # Check the independent host transcript, including the two
+            # separate 1 ms sleeps around the external switch.
+            assert expected[16][0][:2] == b"\x22\0"
+            expected.insert(17, (b"\x02\0\0\0", 17))
+        elif not self.internal:
             assert [k for k, _ in self.frames].count(2) == 1
             assert len(self.records) == len(expected) + 1
             assert [tx for tx, _ in self.records if tx[2:4] != b"\x02\0"] == [
                 ECHO + tx for tx, _ in expected
             ]
             return plan.count
-        assert not any(slot == 2 for slot, _ in self.frames)
+        assert sum(slot == 2 for slot, _ in self.frames) == int(external_adc)
         waits = []
         launch = (
-            len(plan.setup) + 1
+            len(plan.setup) + 1 + int(external_adc)
             if plan.method not in ("SCV", *dummy.STEPS, "STEP", "NPV", "DPV", "SWV") and not self.partial
             else -1
         )
@@ -279,6 +285,8 @@ class InternalHost(Host):
             assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
             if delay:
                 waits.append((i, delay))
+            if external_adc and i in (17, 18):
+                waits.append((i, 1))
             if i == launch:
                 waits.extend([(i, 100), (i, 100)])
         assert self.waits == waits, (self.waits, waits)

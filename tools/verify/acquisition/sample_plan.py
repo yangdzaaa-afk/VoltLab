@@ -1,4 +1,4 @@
-"""Prepare LSV / i-t JSON row(s) offline; optionally replay exact bench matches.
+"""Prepare CV / LSV / i-t JSON row(s) offline; optionally replay exact bench matches.
 
 The optional executable is loaded by the existing in-memory native-host
 harness; it is neither launched as a program nor used to open a device.
@@ -15,7 +15,7 @@ def compile_rows(rows, native_exe=None):
     if isinstance(rows, dict):
         rows = [rows]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
-        raise ValueError("请选择 1 至 500 个 LSV/i-t 方案")
+        raise ValueError("请选择 1 至 500 个 CV/LSV/i-t 方案")
     output = []
     host = None
     for row in rows:
@@ -29,12 +29,10 @@ def compile_rows(rows, native_exe=None):
 
                 if host is None:
                     host = InternalHost(native_exe)
-                # Both were already covered by the native verification
-                # harness. The external case is a *negative control*,
-                # not an executable production sequence.
+                # Both routes check frames, delays, exit and every X/Y pair.
                 assert host.verify(plan) == plan.count
                 assert host.verify(plan, internal=False) == plan.count
-                result["nativeReplay"] = "bounded-bench-and-external-negative-control-passed"
+                result["nativeReplay"] = "bounded-bench-and-external-xy-replay-passed"
         else:
             result["nativeReplay"] = "not-requested"
         output.append(result)

@@ -36,6 +36,34 @@ def raw_plan(method, **fields):
     return row
 
 
+@pytest.mark.parametrize("up", [True, False])
+@pytest.mark.parametrize("segments", [1, 2, 3, 4])
+def test_cv_vertices_and_final_direction(up, segments):
+    row = setup_row("cv")
+    row["ref"] = {"kind": "total", "offset": 0.8}
+    row["fields"].update(
+        ei=".8", el=".79", eh=".81", v="20", cl=str(segments), pn="p" if up else "n", qt="0"
+    )
+    result = compile_sample_plan(row)
+    nominal = result["nominal"]
+    assert nominal["sampleCount"] == 10 + (segments - 1) * 20
+    assert nominal["endV"] == (0.01 if up == bool(segments % 2) else -0.01)
+    assert nominal["acquisitionDurationS"] == pytest.approx(nominal["sampleCount"] * 0.05)
+    assert result["hostInputEvidence"]["float32"]["0x15D8"] == single(0.01 if up else -0.01)
+    if segments == 2:
+        expected = dummy.sweep_check("CV", 10, 20, up)
+        assert (
+            result["benchPrimaryAudit"]["primaryBodySha256"]
+            == hashlib.sha256(expected.request).hexdigest()
+        )
+    else:
+        assert result["benchPrimaryAudit"] is None
+    row["fields"]["endE"] = ".805" if segments == 1 and up else ".795" if segments == 1 else ".8"
+    partial = compile_sample_plan(row)
+    assert partial["benchPrimaryAudit"] is None and not partial["dispatchable"]
+    assert partial["nominal"]["sampleCount"] == (5 if segments == 1 else nominal["sampleCount"] - 10)
+
+
 def test_rhe_lsv_is_converted_only_once():
     row = setup_row("lsv")
     row["ref"] = {"kind": "total", "offset": 0.8}
