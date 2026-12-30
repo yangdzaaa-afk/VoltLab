@@ -345,6 +345,50 @@ async function changeScale() {
     inputs.inert = false
   }
 }
+function planAcquisitionInfo(program) {
+  const box = el('details', '')
+  const labels = {
+    'internal-resistor-only': planLabel('内置电阻', 'Internal resistor'),
+    'external-we1-only': planLabel('WE1 模拟池', 'WE1 dummy'),
+    'we1-dummy-only': planLabel('WE1 模拟池', 'WE1 dummy'),
+    'detached-input-only': planLabel('断夹输入', 'Detached input'),
+  }
+  const matches = program.routes.filter(route => route.matches).map(route => labels[route.scope])
+  const heading = matches.length
+    ? planLabel('参数匹配 · ', 'Settings match · ') + matches.join(' / ')
+    : planLabel('仅预览 · 查看未匹配原因', 'Preview only · see why')
+  box.append(el('summary', heading))
+  const info = el('dl', '')
+  info.className = 'planRecording'
+  const add = (name, value) => info.append(el('dt', name), el('dd', value))
+  add(planLabel('设计参数', 'Editor'), program.method + ' · ' + program.fieldCount + planLabel(' 项', ' fields'))
+  const encoding = program.encoding === 'primary'
+    ? planLabel('已生成 · 槽位 ', 'Encoded · slot ') + program.primarySlots.join(' / ')
+    : program.encoding === 'calibration'
+      ? planLabel('待本机标定', 'Calibration needed')
+      : planLabel('未映射', 'Unmapped')
+  add(planLabel('原厂主请求', 'Primary request'), encoding)
+  add(planLabel('采集与存档', 'Capture and save'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
+  const evidence = {
+    'editor-we1': planLabel('WE1 方案采集及重开', 'WE1 editor run and reopen'),
+    'fixed-we1': planLabel('仅固定 WE1 检查', 'Fixed WE1 test only'),
+    'fixed-detached': planLabel('仅断夹检查', 'Detached test only'),
+  }
+  add(planLabel('本方法实测', 'Method tested'), evidence[program.methodEvidence] || planLabel('待验证', 'Pending'))
+  box.append(info)
+  for (const message of [program.reason, program.required, program.routeError, ...program.notes]) {
+    if (message) box.append(el('p', message))
+  }
+  for (const route of program.routes) {
+    if (!route.matches) box.append(el('p', labels[route.scope] + ' · ' + route.reason))
+  }
+  box.append(el('p', planLabel(
+    '实测记录仅覆盖部分设置。此处未检查接线，真实样品采集尚未开放。',
+    'Tested on selected settings only. Wiring has not been checked. Sample acquisition is unavailable.',
+  )))
+  return box
+}
+
 function planReport(d) {
   const box = $('notes')
   const extra = el('div', '')
@@ -356,6 +400,7 @@ function planReport(d) {
       old.append(el('p', (planCatalogLabel(defs[key]?.[0] || key)) + '　' + value))
     extra.append(old)
   }
+  if (d.nativeProgram) extra.append(planAcquisitionInfo(d.nativeProgram))
   if (d.coordinateAudit) {
     const audit = d.coordinateAudit
     const summary = el('details', '')

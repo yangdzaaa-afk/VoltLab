@@ -1,0 +1,253 @@
+"""Dry CHI660E physical encoding. No fixture selection, serial access or run authority."""
+
+from decimal import Decimal
+from hashlib import sha256
+
+from voltlab.acquisition import dummy, ocpt_run
+from voltlab.acquisition.checks import current_ramp, electrolysis, frequency, native_adc, noise, spectral
+from voltlab.acquisition.requests import SITES, WORDS
+
+from .bench_impedance import impedance, integer, number
+from .bench_program import configuration
+from .methods import CODES, METHODS
+from .operating_plan import compile_operating_plan
+from .station import resolve_drive, resolve_modulation, resolve_phases
+
+
+def _whole(fields, key, scale=1):
+    return integer(number(fields[key]) * scale, key)
+
+
+def _code(fields):
+    sens = number(fields["sens"])
+    for code in range(1, 13):
+        if sens == Decimal(10) ** -code:
+            return code
+    raise ValueError("sens 尚无对应的固定十进制量程编码")
+
+
+def adc(row):
+    """Use raw setpoints after coordinate conversion. Never round a DAC input."""
+    f = row["fields"]
+    tech = row["tech"]
+    if f.get("auto", "off") != "off" or f.get("aux", "off") != "off":
+        raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
+    code = _code(f)
+    a = _whole(f, "ei", 1000)
+    if tech == "it":
+        if f["scales"] != "1":
+            raise ValueError("scales 多标度尚未映射")
+        ms = _whole(f, "dt", 1000)
+        return native_adc.timed(a, ms, integer(number(f["duration"]) * 1000 / ms, "duration / dt"), code)
+    if tech == "cv":
+        if str(f["endE"]).strip():
+            raise ValueError("endE 自定义终点尚未映射")
+        lo, hi, legs = _whole(f, "el", 1000), _whole(f, "eh", 1000), _whole(f, "cl")
+        up = f["pn"] == "p"
+    else:
+        end = _whole(f, "ef", 1000)
+        lo, hi, legs = min(a, end), max(a, end), 1
+        up = a < end
+    return native_adc.sweep(tech.upper(), a, lo, hi, legs, up, _whole(f, "v"), _whole(f, "si"), code)
+
+
+def current(row):
+    """Physical oxidation-positive input. Translate signs once at the encoder."""
+    f = row["fields"]
+    tech = row["tech"]
+    if tech == "cp":
+        if f["aux"] != "off":
+            raise ValueError("aux 电位保持辅助通道尚未核对")
+        if number(f["current"]) >= 0 or number(f["anodic"]) <= 0:
+            raise ValueError("current 须为负的阴极电流，anodic 须为正的阳极电流")
+        wire = dict(f, current=str(-number(f["current"])), anodic=str(-number(f["anodic"])))
+        return resolve_phases(dict(row, fields=wire))[0]
+    if tech == "psa":
+        return resolve_phases(row)[0]
+    p = resolve_drive(row)
+    if tech == "cpcr":
+        return current_ramp.ramp(
+            p.start_ma, p.end_ma, p.rate, p.sample_us, low=p.low, high=p.high, anodic=False
+        )
+    return p
+
+
+def primary(method, packets):
+    """Summarize exact bodies, without exposing a raw-packet control surface."""
+    slots = []
+    digest = sha256()
+    for pkt in packets:
+        slot = int.from_bytes(pkt[:2], "little")
+        if (
+            slot not in SITES[method]
+            or len(pkt) != 4 + 2 * WORDS[slot]
+            or int.from_bytes(pkt[2:4], "little") != WORDS[slot]
+        ):
+            raise ValueError("主请求槽位或长度与方法不一致")
+        slots.append(slot)
+        digest.update(pkt)
+    if not slots:
+        raise ValueError("未生成主请求")
+    return dict(
+        encoding="primary",
+        primarySlots=sorted(set(slots)),
+        packetCount=len(slots),
+        bodySha256=digest.hexdigest(),
+    )
+
+
+def describe(row, *, coeff=None):
+    return compile_requests(compile_operating_plan(row), coeff=coeff)
+
+
+def compile_requests(audit, *, coeff=None):
+    """Return independent physical coordinates and request status, never a permit.
+
+    Coefficients, if supplied by an in-process verifier, must be from the
+    correct scale. No preview uses nominal calibration to fake exact bytes.
+    """
+    row = audit["inputPlan"]
+    raw = audit["operationalPlan"]
+    tech = raw["tech"]
+    method = CODES.get(tech, tech.upper())
+    f = raw["fields"]
+    out = dict(
+        method=method,
+        editable=True,
+        fieldCount=len(METHODS[tech][1]),
+        encoding="unmapped",
+        dispatchable=False,
+        nominalPoints=audit["nominalPoints"],
+        notes=[],
+    )
+    try:
+        if (
+            set(row)
+            - {
+                "version",
+                "name",
+                "tech",
+                "basis",
+                "ref",
+                "area",
+                "currentBasis",
+                "fields",
+                "waitBefore",
+                "macro",
+                "legacyFields",
+            }
+            or row.get("version", 2) != 2
+        ):
+            raise ValueError("方案包含未映射的附加设置或版本")
+        if set(row["fields"]) != set(METHODS[tech][1]) or set(f) != set(METHODS[tech][1]):
+            raise ValueError("参数不完整，不能推定缺失设置")
+        if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
+            raise ValueError("宏、旧版附加字段或人工等待需要另行核对")
+        if "qt" in f and number(f["qt"]) != 0:
+            out["notes"].append("qt 静置另行计时，不包含在主请求中")
+        if tech in ("cv", "lsv", "it"):
+            p = adc(raw)
+            if p.timing.count != audit["nominalPoints"]:
+                raise ValueError("原厂时钟与计划点数不一致")
+            out.update(
+                primary(method, [p.request]),
+                points=p.timing.count,
+                mode=p.timing.mode,
+                intervalS=p.timing.interval,
+                reads=p.reads,
+                setupSha256=sha256(b"".join(pkt for pkt, _ in p.setup)).hexdigest(),
+            )
+            if tech == "it" and str(f.get("charge") or "").strip():
+                out["notes"].append("charge 由主机逐点积分判定，点数仅为上限")
+        elif tech in ("cp", "istep", "cpcr", "psa"):
+            p = current(raw)
+            out.update(mode=p.timing.mode, intervalS=p.timing.interval)
+            if tech == "cp":
+                out.update(holdSamples=p.current_count, segments=p.segments)
+                out["notes"].append("原厂段数字和 22.02 定时分段修正分开核对")
+            if tech == "psa":
+                out["notes"].append("duration 仅预览，溶出以仪器结束包为准")
+            if callable(p.request) and coeff is None:
+                out.update(encoding="calibration", required="本机电位量程标定")
+                if tech == "cp" and p.current_count:
+                    out["required"] += "及保持电位标定"
+            else:
+                out.update(primary(method, [p.request(coeff) if callable(p.request) else p.request]))
+        elif tech in ("eis", "impe", "impt"):
+            if f.get("auto", "off") != "off" or number(f["sens"]) != Decimal(".0001"):
+                raise ValueError("auto / sens 尚无对应的阻抗变档方案")
+            cfg = impedance(tech, f, external=True)
+            if tech == "eis":
+                tones = frequency.tones(cfg["low"], cfg["high"], cfg["density"])
+                packets = [t.request() for t in tones]
+                out.update(
+                    primary(method, packets),
+                    points=len(tones),
+                    frequencyHz=[t.frequency for t in tones],
+                    synthesizedHz=[t.synthesized for t in tones],
+                    windowBytes=[t.size for t in tones],
+                )
+            else:
+                if cfg["frequency"] not in spectral.CLOCKS:
+                    raise ValueError("尚未核对此频率的阻抗时钟")
+                if tech == "impe" and cfg["step_mv"] not in spectral.STEPS:
+                    raise ValueError("尚未核对此电位步长的阻抗窗口")
+                packets = [
+                    spectral._window_command(cfg["frequency"], rec, cfg.get("amplitude_mv", 5))
+                    for rec in (False, True)
+                ]
+                out.update(primary(method, packets))
+                out["notes"].append("列出单窗试读和完整读取，存点取决于窗口和时序")
+            out["notes"].append("偏置字及收数换算仍需本次连接的标定")
+        elif tech == "ocp":
+            ms = _whole(f, "dt", 1000)
+            t = native_adc.timed(
+                0, ms, integer(number(f["duration"]) * 1000 / ms, "duration / dt"), 1
+            ).timing
+            out.update(primary(method, [ocpt_run._series(t)]), points=t.count, mode=t.mode)
+            out["notes"].append("el / eh 仅为开路电位提醒")
+        elif tech == "ecn":
+            if number(f["sens"]) != Decimal("1e-4"):
+                raise ValueError("ECN 定量程尚限 1e-4 A/V")
+            channel = {"i": "I", "e": "U", "both": "IU"}[f["signal"]]
+            dt = number(f["dt"])
+            n = integer(number(f["duration"]) / dt, "duration / dt")
+            request, interval, _ = noise.primary(channel, float(dt), n, _whole(f, "gain"))
+            out.update(primary(method, [request]), points=n, intervalS=interval)
+            out["notes"].append("采集仍需通道标定，电位通道另需基线读数")
+        elif tech == "be":
+            if number(f["preTime"]) != 0:
+                raise ValueError("BE 预电解时序尚未映射")
+            dt = number(f["dt"])
+            n = integer(number(f["duration"]) / dt, "duration / dt")
+            mv = _whole(f, "ei", 1000)
+            if dt != Decimal(str(float(dt))):
+                raise ValueError("BE 时钟无法无损映射")
+            electrolysis.validate(mv, float(dt), n)
+            out.update(encoding="calibration", required="DAC 参考系数", points=n, intervalS=float(dt))
+            out["notes"].append("电流比、目标电量和时长由主机逐点核对")
+        elif tech in ("hmv", "ftacv"):
+            wave = resolve_modulation(raw)
+            if not wave or wave.count != audit["nominalPoints"]:
+                raise ValueError("调制波形与请求时序不匹配")
+            out.update(encoding="calibration", required="DAC 参考系数及波形表", points=wave.count)
+            if tech == "hmv":
+                out["notes"].append("涉及背面转速控制口，零转速也要确认 RDE 接线")
+        else:
+            if (
+                "sens" in f
+                and number(f["sens"]) != Decimal("1e-4")
+                or any(f.get(k, "off") != "off" for k in ("auto", "aux"))
+            ):
+                raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
+            plan = dummy.resolve(configuration(tech, f), None, None)
+            if plan.count != audit["nominalPoints"]:
+                raise ValueError("主请求与计划点数不一致")
+            out.update(points=plan.count, intervalS=plan.interval)
+            if tech in ("acv", "shacv"):
+                out.update(encoding="calibration", required="交流 DAC 参考系数")
+            else:
+                out.update(primary(method, [plan.request]))
+    except (ValueError, ArithmeticError) as exc:
+        out["reason"] = str(exc)
+    return out

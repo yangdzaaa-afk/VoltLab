@@ -52,7 +52,7 @@ class Electrolysis:
         return (single((i + 1) * self.timing.interval) for i in range(self.count))
 
 
-def build(mv, interval, points, *, automatic=False, ratio=1.0):
+def validate(mv, interval, points, *, automatic=False):
     if (
         type(mv) is not int
         or mv not in LEVELS
@@ -63,6 +63,10 @@ def build(mv, interval, points, *, automatic=False, ratio=1.0):
         raise ValueError("请核对 BE 离线对照的电位、量程模式与采样间隔")
     if type(points) is not int or not 2 <= points <= 300 or interval * points > 30:
         raise ValueError("BE 离线对照需 2 至 300 点，时长不超过 30 秒")
+
+
+def build(mv, interval, points, *, automatic=False, ratio=1.0):
+    validate(mv, interval, points, automatic=automatic)
     hi, lo = bias(mv / 1000, ratio)
     dt = single(interval)
     mode = 4 if interval <= 0.125 else 5

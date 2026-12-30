@@ -65,18 +65,8 @@ def correction(baseline, ratio, amplification, dual):
     return _packet(5, word, 1) if dual else _packet(11, word)
 
 
-def build(
-    channel,
-    interval,
-    points,
-    *,
-    first,
-    second=None,
-    reference=(),
-    amplification=1,
-    positive="anodic",
-    ratio=1.0,
-):
+def primary(channel, interval, points, amplification=1, positive="anodic"):
+    """Slot 30 has no baseline or calibration fields. Those belong to setup and decode."""
     if (
         type(channel) is not str
         or channel not in CHANNELS
@@ -91,9 +81,30 @@ def build(
     ):
         raise ValueError("请核对 ECN 的通道、采样间隔、时长及增益")
     dual = channel == "IU"
+    if channel == "I" and amplification != 1:
+        raise ValueError("ECN 标定、初始读数或电压增益与通道不符")
+    dt = single(interval)
+    div = int(interval * 250000) - 250 if dual else int(interval * 500000) - 550
+    return _primary(channel, dt, div), dt, div
+
+
+def build(
+    channel,
+    interval,
+    points,
+    *,
+    first,
+    second=None,
+    reference=(),
+    amplification=1,
+    positive="anodic",
+    ratio=1.0,
+):
+    packet, dt, div = primary(channel, interval, points, amplification, positive)
+    dual = channel == "IU"
     if (
         dual != (second is not None)
-        or (channel == "I" and (amplification != 1 or reference))
+        or (channel == "I" and reference)
         or not isinstance(reference, (tuple, list))
     ):
         raise ValueError("ECN 标定、初始读数或电压增益与通道不符")
@@ -107,8 +118,6 @@ def build(
             or not 0.95 < c["gain"] < 1.05
         ):
             raise ValueError("ECN 需要对应通道的 10 V 标定")
-    dt = single(interval)
-    div = int(interval * 250000) - 250 if dual else int(interval * 500000) - 550
     spec = Potential(
         "ECN",
         5,
@@ -150,6 +159,10 @@ def build(
         if gain_code:
             before.append((_packet(selector, *([0] * (3 - gain_code) + [1] * gain_code)), 5))
         after.append((_packet(47), 3 if dual else 0))
+    return Noise(spec, tuple(before), packet, (*after, *_finish()), baseline, tuple(reference))
+
+
+def _primary(channel, dt, div):
     words = [0] * 37
     words[0] = words[1] = 32768
     words[7] = RANGE
@@ -157,6 +170,4 @@ def build(
     words[15] = 1
     words[17:23] = [1, 1, 5, CHANNELS.index(channel), div & 65535, div >> 16]
     words[24] = 2
-    return Noise(
-        spec, tuple(before), _packet(30, *words), (*after, *_finish()), baseline, tuple(reference)
-    )
+    return _packet(30, *words)

@@ -41,8 +41,11 @@ def probe_port(_api, _cmd, p):
 
 
 def preview_wave(_api, _cmd, p):
+    from .plan_status import status
+
     report = waveform(p)
     report["coordinateAudit"] = compile_operating_plan({k: v for k, v in p.items() if k != "paper"})
+    report["nativeProgram"] = status(report["coordinateAudit"])
     return report
 
 
