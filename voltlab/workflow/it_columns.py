@@ -102,3 +102,77 @@ class TimedColumns:
         name.metadata = dict(self.template.metadata, 有效点数=end, 分时总点数=end, 接收状态="正在接收")
         name.source = {key: d[key][:end] for key in self.template.source}
         return [(name, ("t", d["x"][:end], d["y"][:end], None))]
+
+
+# Only compact terminal records. Incomplete and older captures may carry
+# partial words, unverified data or fields that aren't in the numeric columns.
+COMPACT_AT = 32_768
+_STORAGE = "it-columns-le-v1"
+
+
+def storage_meta(rows):
+    """Reference existing lossless VLT columns without changing the live trace."""
+    if len(rows) != 1 or rows[0][5] != "i-t":
+        return rows
+    row = rows[0]
+    meta = row[6]
+    trace = meta.get("WE1 原始记录", {})
+    if trace.get("time_axis") != CLOCK or not meta.get("原始 JSON SHA-256"):
+        return rows
+    series = trace["series"]
+    readings = series["readings"]
+    n = len(readings)
+    width = meta["每点字节数"]
+    if n < COMPACT_AT or width not in (4, 5) or n != series["received"]:
+        return rows
+    fields = {"index", "raw_hex", "elapsed_s", "value"}
+    if any(point.keys() != fields for point in readings):
+        return rows
+    marker = dict(storage=_STORAGE, count=n, width=width)
+    data = dict(trace, series=dict(series, readings=marker))
+    return [(*row[:6], {**meta, "WE1 原始记录": data}, *row[7:])]
+
+
+def restore_trace(name, y):
+    """Rebuild original USB words. The caller verifies the original digest and calibration."""
+    meta = name.metadata
+    trace = meta.get("WE1 原始记录")
+    if not isinstance(trace, dict) or not isinstance(trace.get("series"), dict):
+        return trace
+    series = trace["series"]
+    marker = series.get("readings")
+    if not isinstance(marker, dict):
+        return trace
+    width = marker.get("width")
+    n = len(y)
+    if (
+        trace.get("time_axis") != CLOCK
+        or name.technique != "i-t"
+        or type(width) is not int
+        or width not in (4, 5)
+        or type(marker.get("count")) is not int
+        or marker != dict(storage=_STORAGE, count=n, width=width)
+        or meta.get("每点字节数") != width
+        or series.get("received") != n
+    ):
+        raise ValueError("i-t 原码索引、字宽或点数不符")
+    codes = name.source.get(f"原码字节 1–{width} / LE")
+    times = name.source.get("主机收到时间 / s")
+    if (
+        codes is None
+        or times is None
+        or len(codes) != n
+        or len(times) != n
+        or not np.array_equal(name.source.get("接收序号"), np.arange(1, n + 1))
+        or not np.all(np.isfinite(times))
+        or not np.all(np.isfinite(y))
+        or not np.all((codes >= 0) & (codes < 1 << (8 * width)) & (codes == np.floor(codes)))
+    ):
+        raise ValueError("i-t 原码或时间列损坏")
+    readings = [
+        dict(
+            index=i, elapsed_s=float(t), raw_hex=int(code).to_bytes(width, "little").hex(), value=float(v)
+        )
+        for i, (t, code, v) in enumerate(zip(times, codes, y, strict=True), 1)
+    ]
+    return dict(trace, series=dict(series, readings=readings))

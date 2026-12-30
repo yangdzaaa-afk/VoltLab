@@ -349,8 +349,9 @@ def independent(context, rows, source):
 
 def check_complete(result, *, stopped=False):
     meta = result[0][0].metadata
-    trace = meta.get("WE1 原始记录")
+    trace = it_columns.restore_trace(result[0][0], result[0][1][2])
     hashed = digest(trace)
+    restored = trace is not meta.get("WE1 原始记录")
     record = verify_stopped(trace) if stopped else verify(trace)
     location = meta.get("连接位置")
     if location not in ("本机 USB", "实验电脑 USB"):
@@ -361,10 +362,13 @@ def check_complete(result, *, stopped=False):
     for (n, (kind, x, y, _)), (a, (k, ax, ay, _)) in zip(result, original, strict=True):
         if stopped:
             a.metadata["已记录点数"] = len(ax)
+        stored = n.metadata
+        if restored and len(result) == 1:
+            stored = {**stored, "WE1 原始记录": trace}
         if (
-            n.metadata != a.metadata
-            or n.metadata.get("原始 JSON SHA-256") != hashed
-            or digest(n.metadata.get("WE1 原始记录")) != hashed
+            stored != a.metadata
+            or stored.get("原始 JSON SHA-256") != hashed
+            or (stored.get("WE1 原始记录") is not trace and digest(stored.get("WE1 原始记录")) != hashed)
             or str(n) != str(a)
             or n.technique != a.technique
             or kind != k
@@ -374,6 +378,8 @@ def check_complete(result, *, stopped=False):
             or any(not np.array_equal(n.source[key], a.source[key]) for key in a.source)
         ):
             raise ValueError("WE1 保存数据与独立原码复算不符")
+    if restored:
+        result[0][0].metadata = stored
 
 
 def selected(counts, context):

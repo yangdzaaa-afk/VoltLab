@@ -12,7 +12,7 @@ from voltlab.acquisition.we1_record import LiveEvidence, Verified
 from voltlab.experiments import we1_plan
 
 from . import we1_data
-from .it_columns import CLOCK, TimedColumns
+from .it_columns import CLOCK, TimedColumns, storage_meta
 from .sessions import Recorder, Recording, describe_items, load
 from .streaming import Stream
 
@@ -229,7 +229,10 @@ class We1Stream(Stream):
         def persist(record, label, state=None, *, done=False):
             items = self._items(record, label, done=done)
             counts = [len(d[1]) for _, d in items]
-            self._commit(rec, counts, state, items=items, meta=self._meta(items), publish_state=False)
+            meta = self._meta(items)
+            if state in ("complete", "stopped"):
+                meta = storage_meta(meta)
+            self._commit(rec, counts, state, items=items, meta=meta, publish_state=False)
 
         def create(data):
             nonlocal rec
