@@ -279,8 +279,12 @@ def process(items, o):
             + ", ".join(f"{v:g}" for v in rates)
             + "\n"
             + f"Cdl {fit.slope * 1000:.5g} mF · R² {fit.rvalue**2:.5f}"
+            + (f" · Cdl/area {fit.slope * 1000 / area:.5g} mF/cm²" if area else "")
             + (f" · ECSA {fit.slope * 1e6 / cs:.5g} cm²" if cs else ""),
         )
-        out = [("ΔI/2", np.array(rates), np.array(caps) * 1000, None)]
-        labels = ("Scan rate (mV/s)", "ΔI / 2 (mA)")
+        # The regression is on absolute current so Cs always yields total
+        # ECSA (cm²). A confirmed geometric area only changes presentation
+        # and adds the areal capacitance; it must not change that result.
+        out = [("Δj/2" if area else "ΔI/2", np.array(rates), np.array(caps) * 1000 / (area or 1), None)]
+        labels = ("Scan rate (mV/s)", "Δj / 2 (mA cm⁻²)" if area else "ΔI / 2 (mA)")
     return labels, out, notes

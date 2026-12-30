@@ -323,7 +323,7 @@ def chart(
             )
             marker = cfg.get("points") == "on" or (
                 cfg.get("points") != "off"
-                and (f is not None or name == "ΔI/2" or (bode and len(x) <= 150))
+                and (f is not None or name in ("ΔI/2", "Δj/2") or (bode and len(x) <= 150))
             )
             if hasattr(rows, "baseline"):
                 layers.baseline(ax, rows, i, x, y, name)
@@ -473,13 +473,13 @@ def chart(
                     np.insert(np.asarray(x, float), cuts, np.nan),
                     np.insert(np.asarray(y, float), cuts, np.nan),
                 )
-            appearance.draw_line(ax, x, y, traces[i], marker, name == "ΔI/2")
+            appearance.draw_line(ax, x, y, traces[i], marker, name in ("ΔI/2", "Δj/2"))
             if getattr(rows, "focus", None):
                 ax.lines[-1].set_alpha(0.30)
                 if rows.focus[0] == i:
                     sl = rows.focus[1]
                     ax.plot(x[sl], y[sl], color=color, zorder=4)
-            if name == "ΔI/2":
+            if name in ("ΔI/2", "Δj/2"):
                 xx = np.array([min(x), max(x)])
                 ax.plot(xx, np.polyval(np.polyfit(x, y, 1), xx), color=color)
         if hasattr(rows, "ratio_threshold"):
