@@ -5,6 +5,7 @@ import math
 import os
 import re
 import uuid
+from numbers import Real
 
 from matplotlib.colors import to_hex
 
@@ -16,6 +17,7 @@ CHOICES = {
     "chargeUnit": ("auto", "C", "mC", "µC", "nC", "pC"),
     "unit": ("auto", "A", "mA", "µA", "nA", "pA"),
     "legend": ("auto", "off", "on"),
+    "legendLabels": ("file", "rate"),
     "legendPos": (
         "best",
         "upper right",
@@ -124,24 +126,100 @@ def custom(value):
     return styles
 
 
+_FILE_ENDING = re.compile(r"(?i)\.(bin|txt|csv|tsv|dat|tmp|vlrx|vlt)(?=$| · )")
+_UNNAMED = {"", "未命名", "未命名曲线", "untitled", "unnamed"}
+
+
+def _legend_identity(name):
+    """Separate a presentation label from the unchanged source identity."""
+    source = "".join(" " if ord(c) < 32 else c for c in str(name)).strip()
+    method = getattr(name, "technique", None)
+    # Do not infer CV versus LSV from an arbitrary potential trace.
+    if not isinstance(method, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,15}", method):
+        method = "Curve"
+    elif method.casefold() == "i-t":
+        method = "i-t"
+    else:
+        method = method.upper()
+
+    # A real filename is named, even if its stem happens to be "CV" or "untitled".
+    # Preserve channel/revision suffixes used to distinguish one source's traces.
+    matches = list(_FILE_ENDING.finditer(source))
+    if matches:
+        matched = matches[-1]
+        stem = re.split(r"[/\\]", source[: matched.start()])[-1]
+        label = (stem + source[matched.end() :]).strip()
+        return label or None, method
+    if source.casefold() in _UNNAMED or source.casefold() == method.casefold():
+        return None, method
+    return source, method
+
+
+def _unique_labels(bases, methods):
+    """Reserve named files; make automatically generated labels distinct."""
+    reserved = {label for label in bases if label is not None}
+    used = set()
+    counts = {}
+    duplicates = {}
+    labels = []
+    for base, method in zip(bases, methods, strict=True):
+        if base is None:
+            count = counts.get(method, 0) + 1
+            while f"{method}-{count}" in reserved or f"{method}-{count}" in used:
+                count += 1
+            counts[method] = count
+            label = f"{method}-{count}"
+        else:
+            label = base
+            if base in used:
+                count = duplicates.get(base, 1) + 1
+                while f"{base} ({count})" in reserved or f"{base} ({count})" in used:
+                    count += 1
+                duplicates[base] = count
+                label = f"{base} ({count})"
+        used.add(label)
+        labels.append(label)
+    return labels
+
+
+def wrap_label(label, width=38):
+    """Wrap complete long labels, preferring natural filename separators."""
+    lines, start = [], 0
+    while start < len(label):
+        stop, size, split = start, 0, None
+        while stop < len(label):
+            char = label[stop]
+            weight = 2 if ord(char) > 255 else 1
+            if size + weight > width and stop > start:
+                break
+            size += weight
+            stop += 1
+            if char in " -_/·" and size >= width * 0.5:
+                split = stop
+        if stop < len(label) and split is not None:
+            stop = split
+        lines.append(label[start:stop])
+        start = stop
+    return "\n".join(lines)
+
+
 def traces(cfg, rows, colors):
     from voltlab.data.bench import channels, phase_level
 
     short = channels(rows)
     phases = set()
-    edits = custom(cfg.get("series"))
-    counts = {}
-    rates = [getattr(r[0], "scan", None) for r in rows]
-    by_rate = all(rates) and len(set(rates)) == len(rows)
-    details = []
+    bases, methods, line_styles = [], [], []
     for i, (name, *_) in enumerate(rows):
-        source = str(name)
-        which = counts.get(source, 0)
-        counts[source] = which + 1
-        item = edits.get((source, which), {})
-        label = (
-            f"{rates[i]:g} mV/s" if by_rate else re.sub(r"(?i)\.(bin|txt|csv)(?= |$)", "", source)[:24]
-        )
+        label, method = _legend_identity(name)
+        rate = getattr(name, "scan", None)
+        if (
+            cfg.get("legendLabels") == "rate"
+            and isinstance(rate, Real)
+            and not isinstance(rate, bool)
+            and math.isfinite(rate)
+            and rate > 0
+        ):
+            label = f"{rate:g} mV/s"
         automatic = ""
         if short:
             label = short[i]
@@ -151,22 +229,36 @@ def traces(cfg, rows, colors):
                 if mv in phases:
                     automatic = "dashed"
                 phases.add(mv)
-        if not label or label.startswith("_") or "$" in label:
-            label = str(i + 1)
-        if source.endswith(" fit"):
+        if str(name).endswith(" fit"):
             label = "Fit " + str(i // 2 + 1)
+        bases.append(label)
+        methods.append(method)
+        line_styles.append(automatic)
+
+    labels = _unique_labels(bases, methods)
+    edits = custom(cfg.get("series"))
+    counts = {}
+    details = []
+    for i, (name, *_) in enumerate(rows):
+        source = str(name)
+        which = counts.get(source, 0)
+        counts[source] = which + 1
+        item = edits.get((source, which), {})
+        label = labels[i]
         alias = item.get("alias", "")
-        if alias.startswith("_"):
-            alias = "\u200b" + alias
+        shown = alias or label
+        # Matplotlib otherwise drops an underscore-prefixed named file.
+        if shown.startswith("_"):
+            shown = "\u200b" + shown
         details.append(
             dict(
                 name=source,
                 which=which,
                 defaultLabel=label,
-                alias=item.get("alias", ""),
-                label=alias or label,
+                alias=alias,
+                label=shown,
                 line=item.get("line", ""),
-                automatic=automatic,
+                automatic=line_styles[i],
                 marker=item.get("marker", ""),
                 color=item.get("color") or to_hex(colors[i]),
                 defaultColor=to_hex(colors[i]),
@@ -179,14 +271,14 @@ def draw_line(ax, x, y, trace, marker, scatter):
     style = trace["line"] or trace.get("automatic", "")
     line = LINES[style] if style else "none" if scatter else "-"
     point = MARKS[trace["marker"]] if trace["marker"] else "o" if marker or line == "none" else None
-    ax.plot(x, y, color=trace["color"], label=trace["label"], marker=point, linestyle=line)
+    ax.plot(x, y, color=trace["color"], label=wrap_label(trace["label"]), marker=point, linestyle=line)
 
 
 def legend(ax, cfg, count, add):
     handles, labels = ax.get_legend_handles_labels()
     if not labels or cfg.get("legend") == "off" or (count < 2 and cfg.get("legend") != "on"):
         return
-    size = max(sum(2 if ord(c) > 255 else 1 for c in s) for s in labels)
+    size = max(sum(2 if ord(c) > 255 else 1 for c in line) for s in labels for line in s.split("\n"))
     cols = max(1, math.ceil(len(labels) / 7))
     from matplotlib import rcParams
 

@@ -92,8 +92,10 @@ const appearanceUI = (() => {
       schedule(0)
     })
     apply.className = 'primary'
+    const crowded = axes.traces.length > 7 || axes.traces.some((t) => t.label.length > 38)
     dialog('曲线和图例', [
-      el('p', '标签只用于图形。保留原文件名和数值，清空标签后按扫速或文件名显示。'),
+      el('p', '标签只用于图形，不改原文件名和数值。清空标签后使用文件名，未命名曲线按方法与序号标记；可在图形设置中显式选择扫速图例，或逐条填写别名。'),
+      ...(crowded ? [el('p', '长名称会自动分行。若图例覆盖数据，可填写简短别名或调整图例位置。')] : []),
       rows,
       apply,
     ])
@@ -120,6 +122,17 @@ const appearanceUI = (() => {
     else text('feedback', '图形已复制')
   }
   async function attach() {
+    // A reusable plot preference, independent of any individual file name.
+    const mode = select([
+      ['file', '文件名 / 方法编号'],
+      ['rate', '扫速（mV/s）'],
+    ])
+    mode.name = 'legendLabels'
+    mode.id = 'legendLabels'
+    mode.title = '仅用已记录的扫速；缺失时沿用文件名或方法编号'
+    const label = el('label', '图例内容')
+    label.append(mode)
+    $('curveAppearance').before(label)
     try {
       const defaults = await api('readPlotStyle')
       formSet(form, defaults)
@@ -131,7 +144,7 @@ const appearanceUI = (() => {
     bind('copyChart', () => copy())
     bind('readPlotProfile', async () => {
       const defaults = await api('readPlotStyle')
-      formSet(form, defaults)
+      formSet(form, { legendLabels: 'file', ...defaults })
       schedule(0)
     })
     bind('writePlotProfile', async () => {

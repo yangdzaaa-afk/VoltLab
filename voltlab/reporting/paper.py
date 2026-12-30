@@ -312,7 +312,7 @@ def chart(
                 hasattr(rows, n) for n in ("cv", "corrosion", "styles", "tags")
             ) or bool(getattr(rows, "fit", None))
         for i, ((name, x, y, f), color) in enumerate(zip(rows, colors)):
-            label = traces[i]["label"]
+            label = appearance.wrap_label(traces[i]["label"])
             bode = labels[0] == "Frequency (Hz)" and labels[1] in (
                 "|Z| (Ω)",
                 "Phase (°)",
