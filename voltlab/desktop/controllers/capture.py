@@ -456,6 +456,11 @@ def bench(api, cmd, p, *, plan_context=None):
             settings["ftMethod"] = fourier.estimator(
                 p.get("ftMethod", "fft"), view, internal["period_points"]
             )
+    elif plan_context is not None:
+        # The physical input is detached: keep the original volts, never
+        # invent a sample/reference. OCPT thresholds are display-only checks.
+        settings = dict(mode="raw", basis="original", currentSign="record", area="", shift="",
+                        limit=100, paper=preferences(options.get("paper", {})), conditionsFrom=plan_context["row"])
     else:
         settings = profile(dict(options, basis="raw", currentSign="record"))
         settings.update(
@@ -480,7 +485,7 @@ def bench(api, cmd, p, *, plan_context=None):
     )
 
 
-def we1(api, _cmd, p):
+def we1(api, _cmd, p, *, plan_context=None):
     _idle(api)
     if not isinstance(p, dict) or set(p) - {
         "target",
@@ -512,13 +517,16 @@ def we1(api, _cmd, p):
     options = p.get("options", {})
     if not isinstance(options, dict) or options.keys() - {"paper"}:
         raise ValueError("WE1 不使用样品参比、面积或内阻修正")
+    settings = dict(mode="raw", recipe=[], paper=preferences(options.get("paper", {})))
+    if plan_context is not None:
+        settings["plannedDeviceCheck"] = plan_context
     return _start_record(
         api,
         We1Stream(
             port=p["port"],
             config=config,
             confirmed=True,
-            settings=dict(mode="raw", recipe=[], paper=preferences(options.get("paper", {}))),
+            settings=settings,
             driver=remote.acquire_we1 if remote else None,
         ),
     )

@@ -893,9 +893,22 @@ async function plannedInstrumentDialog() {
   const reviewed = await api('instrumentPlanReview', { row: row() })
   const box = el('div', '')
   const program = reviewed.program
-  const label = program.internal.method
-  box.append(el('strong', instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')))
-  box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点 · ', ' points · ') + program.interval + ' s'))
+  const we1 = reviewed.scope === 'we1-dummy-only'
+  const detached = reviewed.scope === 'detached-input-only'
+  const label = program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
+  const impedance = ['IMP', 'IMPE'].includes(label)
+  const heading = we1 ? instrumentLabel('仅外接原 WE1 模拟电解池 · 不是样品', 'Original external WE1 dummy cell only · not a sample')
+    : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
+      : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
+  box.append(el('strong', heading))
+  box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance ? '' : ' · ' + program.interval + ' s')))
+  if (reviewed.frequencyHz) {
+    box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints + instrumentLabel(' 点；已核对原厂频率格实际 ', ' points; checked native grid ') + program.points + instrumentLabel(' 点。原厂图上频点 Hz：', ' points. Native plotted grid, Hz: ')))
+    box.append(el('p', reviewed.frequencyHz.map(f => Number(f.toPrecision(7))).join(', ')))
+    box.append(el('p', instrumentLabel('合成器实际频率 Hz：', 'Synthesized frequencies, Hz: ') + reviewed.synthesizedHz.map(f => Number(f.toPrecision(7))).join(', ')))
+    box.append(el('p', instrumentLabel('阻抗窗接收耗时由工作站决定，不是固定采样间隔。原始记录另存合成器频率。', 'Impedance-window acquisition time is device-dependent, not a fixed sample interval. Synthesizer frequencies are separately retained.')))
+  }
+  if (label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
     if (key === 'charge' && val === '') continue
@@ -913,12 +926,17 @@ async function plannedInstrumentDialog() {
   const isolated = el('input', '')
   isolated.type = 'checkbox'
   const confirmation = el('label', '')
-  confirmation.append(isolated, document.createTextNode(instrumentLabel(' 仪器空闲，已确认端口，所有外部电极夹断开。', ' Instrument idle, correct port confirmed, all external electrode clips disconnected.')))
+  confirmation.append(isolated, document.createTextNode(we1
+    ? instrumentLabel(' 仪器空闲，已确认端口，只接原科思特 WE1 模拟电解池，无其他样品或负载。', ' Instrument idle, port confirmed; only the original Corrtest WE1 dummy cell connected, no other load or sample.')
+    : instrumentLabel(' 仪器空闲，已确认端口，所有外部电极夹断开。', ' Instrument idle, correct port confirmed, all external electrode clips disconnected.')))
+  if (reviewed.frequencyHz) confirmation.append(document.createTextNode(instrumentLabel(' 已确认以上实际频率格，不以理想点数为准。', ' I accept the displayed actual frequency grid rather than the ideal point count.')))
+  if (label === 'OCPT') confirmation.append(document.createTextNode(instrumentLabel(' 已确认电位限值仅作提醒，不会执行停机。', ' I accept that the potential limits are alerts only and do not stop the instrument.')))
   const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
     go.disabled = true
     const last = { files, view, ...payload() }
     try {
-      const reply = await api('instrumentPlanStart', { token: reviewed.token, port: port.value, confirmed: isolated.checked, paper: paper() })
+      const reply = await api('instrumentPlanStart', { token: reviewed.token, port: port.value, confirmed: isolated.checked, paper: paper(), scope: reviewed.scope,
+        acceptNativeFrequencyGrid: !!reviewed.frequencyHz && isolated.checked, acceptAlertOnly: label === 'OCPT' && isolated.checked })
       await signalInput.present(reply, last, true)
     } catch (e) {
       statusLine.textContent = instrumentLabel('未启动；请关闭窗口后重新核对方案。', 'Not started; close and review the plan again.')

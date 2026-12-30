@@ -1,19 +1,21 @@
-"""Bind reviewed editor settings to the existing instrument recording path.
+"""Route editor settings to previously checked acquisition profiles.
 
-This initial adapter has a deliberately finite domain: internal resistor i-t,
-CV and LSV profiles already implemented by the USB driver. It is not sample
-acquisition or a generic packet generator. Reject any setting not represented
-by the checked driver, rather than substitute a nearby fixed program.
+The adapter does not create packets or widen an instrument driver. Every
+parameter must be represented by the existing isolated, resistor or WE1
+program, or explicitly described as a non-controlling analysis threshold.
 """
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from voltlab.acquisition import dummy
+from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.experiments.methods import METHODS
-from voltlab.experiments.station import rebase, validate
+from voltlab.experiments.station import rebase, resolve_phases, validate
+
+SUPPORTED = frozenset(("it", "cv", "lsv", "scv", "tafel", "ca", "cc", "step", "eis", "impe", "ocp", "ecn", "cp"))
+DETACHED = frozenset(("ocp", "ecn"))
 
 
 def number(value):
@@ -26,59 +28,185 @@ def number(value):
     return result
 
 
+def integer(value, name):
+    n = number(value)
+    if n != n.to_integral_value():
+        raise ValueError(f"{name}须为整数，不自动取整")
+    return int(n)
+
+
+def scope(method):
+    if method in DETACHED:
+        return "detached-input-only"
+    if method == "cp":
+        return "we1-dummy-only"
+    return "internal-resistor-only"
+
+
+def timed(raw, summary):
+    duration, interval = number(raw["duration"]), number(raw["dt"])
+    points = summary["samples"]
+    if not isinstance(points, int) or duration != interval * points:
+        raise ValueError("时长必须为采样间隔的整数倍；不自动更改时长")
+    return dict(interval=float(interval), points=points)
+
+
+def fixed_common(raw):
+    if ("qt" in raw and number(raw["qt"]) != 0
+            or "sens" in raw and number(raw["sens"]) != Decimal("0.0001")
+            or "aux" in raw and raw["aux"] != "off"
+            or "auto" in raw and raw["auto"] != "off"):
+        raise ValueError("台架仅支持静置 0 s、固定灵敏度 1e-4 A/V、辅助输入和自动量程关闭")
+
+
+def symmetric(a, b, allowed):
+    if a != -b or abs(a) * 1000 not in allowed:
+        raise ValueError("原始起止电位须对称且在已核对的幅值范围内")
+    return int(abs(a) * 1000)
+
+
+def scan(method, raw):
+    a = number(raw["ei"])
+    if method == "scv":
+        if (number(raw["si"]) != 4 or number(raw["period"]) != Decimal("0.2")
+                or number(raw["sample"]) != Decimal("0.0167") or number(raw["segments"]) != 1):
+            raise ValueError("SCV 内阻仅支持 4 mV、200 ms 周期、16.7 ms 采样窗及单段")
+        rate = 20
+    else:
+        rate = number(raw["slow"] if method == "tafel" else raw["v"])
+        if number(raw["si"]) != 1 or rate not in dummy.RATES:
+            raise ValueError("内阻扫描仅支持 1 mV 步长、10/20/50/100 mV/s")
+        if method == "tafel" and (number(raw["segments"]) != 1 or number(raw["hold"]) != 0):
+            raise ValueError("TAFEL 内阻仅支持单段，不支持折返停留")
+    if method == "cv":
+        lo, hi = number(raw["el"]), number(raw["eh"])
+        up = raw["pn"] == "p"
+        if a != 0 or lo != -hi or number(raw["cl"]) != 2 or str(raw["endE"]).strip():
+            raise ValueError("内置 CV 仅支持从 0 V 开始、对称上下限、2 段、不指定末段终点")
+        width = symmetric(lo, hi, dummy.SPANS)
+    else:
+        b = number(raw["ef"])
+        up, width = a < b, symmetric(a, b, dummy.SPANS)
+    return dict(method=method.upper(), width=width, rate=int(rate), up=up)
+
+
+def chrono(method, raw):
+    if number(raw["ei"]) != 0:
+        raise ValueError("CA/CC 内阻仅支持起始电位 0 V")
+    if method == "ca":
+        width = symmetric(number(raw["el"]), number(raw["eh"]), dummy.STEP_MV["CA"])
+        up = raw["pn"] == "p"
+    else:
+        end = number(raw["ef"]) * 1000
+        if abs(end) not in dummy.STEP_MV["CC"]:
+            raise ValueError("CC 内阻仅支持 ±15 或 ±20 mV")
+        width, up = int(abs(end)), end > 0
+    hold = integer(number(raw["pulse"]) * 1000, "每段毫秒")
+    if hold not in dummy.HOLD_MS or number(raw["pulse"]) != 100 * number(raw["fast"]):
+        raise ValueError("CA/CC 内阻每段仅支持 500、1000、2000 ms 和准确 100 点")
+    return dict(method=method.upper(), width=width, hold_ms=hold,
+                segments=integer(raw["count"], "阶跃次数"), up=up)
+
+
+def step(raw):
+    if number(raw["ei"]) != 0 or raw["electrode"] != "on":
+        raise ValueError("STEP 内阻仅支持从 0 V 开始并接通内部工作电极")
+    rows = str(raw["steps"]).strip().replace("，", ",").replace("：", ":").replace("\n", ",").split(",")
+    parsed = [tuple(number(v) for v in line.split(":")) for line in rows]
+    return dict(method="STEP", levels=[integer(v * 1000, "电位 mV") for v, _ in parsed],
+                durations_ms=[integer(t * 1000, "持续 ms") for _, t in parsed],
+                sample_ms=integer(number(raw["dt"]) * 1000, "采样 ms"), cycles=integer(raw["cycles"], "循环次数"))
+
+
+def impedance(method, raw):
+    if raw["bias"] != "off" or number(raw["amp"]) != 5:
+        raise ValueError("内阻阻抗仅支持关闭直流偏置附件、5 mV 正弦激励")
+    if method == "eis":
+        if (number(raw["ei"]) != 0 or raw["impedance"] != "ft"
+                or any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5"))):
+            raise ValueError("IMP 内阻仅支持 0 V、原厂傅里叶高频路径及已核对的平均数/低频周期默认值")
+        high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
+        if (low, high, ppd) not in dummy.frequency.BANDS and (float(low), float(high), ppd) not in dummy.frequency.BANDS:
+            raise ValueError("请核对已验证的阻抗频段和密度")
+        return dict(method="IMP", low=float(low) if low == Decimal("0.1") else integer(low, "低频"),
+                    high=integer(high, "高频"), density=ppd)
+    a, b = number(raw["ei"]), number(raw["ef"])
+    symmetric(a, b, (10,))
+    if number(raw["zcycles"]) != 1:
+        raise ValueError("IMPE 内阻仅支持已核对的单窗路径")
+    return dict(method="IMPE", frequency=integer(raw["freq"], "频率"),
+                step_mv=integer(raw["si"], "电位间隔"), up=a < b)
+
+
 def resolve(row):
-    if not isinstance(row, dict) or row.get("tech") not in ("it", "cv", "lsv"):
-        raise ValueError("当前按方案采集只支持内置电阻 i-t、CV、LSV；其他方法请勿替代执行")
+    if not isinstance(row, dict) or row.get("tech") not in SUPPORTED:
+        raise ValueError("当前方法尚未接入按方案采集；不会替代运行其他检查")
     if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
         raise ValueError("请先使用已复核的单项实验设计，不运行宏或人工等待序列")
     if set(row) - {"version", "name", "tech", "basis", "ref", "area", "currentBasis", "fields", "waitBefore"}:
         raise ValueError("方案包含当前入口未支持的参数")
     if str(row.get("area", "")).strip() or row.get("currentBasis", "absolute") != "absolute":
-        raise ValueError("内置电阻不是样品，请勿设置电极面积或电流密度")
+        raise ValueError("台架不是样品，请勿设置电极面积或电流密度")
     method = row["tech"]
     fields = row.get("fields")
     if not isinstance(fields, dict) or set(fields) != set(METHODS[method][1]):
         raise ValueError("方案参数不完整或含额外参数，请重新核对")
     summary = validate([row])[0]
     raw = rebase(row, "raw")
-    if number(raw["qt"]) != 0 or number(raw["sens"]) != Decimal("0.0001") or raw["aux"] != "off":
-        raise ValueError("内置电阻仅支持静置 0 s、灵敏度 1e-4 A/V、辅助输入关闭")
+    fixed_common(raw)
+    if method == "cp":
+        segments = integer(raw["segments"], "恒流段数")
+        reverse = raw["initial"] == "a"
+        if (number(raw["current"]) != Decimal("0.01") or number(raw["anodic"]) != Decimal("-0.01")
+                or any(number(raw[k]) != Decimal("0.5") for k in ("cathTime", "anTime"))
+                or number(raw["dt"]) != Decimal("0.02") or number(raw["el"]) != Decimal("-0.05")
+                or number(raw["eh"]) != Decimal("0.05") or number(raw["lowT"]) != 0
+                or number(raw["highT"]) != 0 or raw["switch"] != "time" or raw["controlRange"] != "shared"):
+            raise ValueError("CP 仅支持已有 WE1 ±10 µA、每段 0.5 s、20 ms、±50 mV 限位、无保持的共用量程时间优先程序")
+        config = we1_check.selection("CP", reverse=reverse, cp_segments=segments)
+        native = we1_check.program("CP", reverse=reverse, cp_segments=segments)
+        ideal, n = resolve_phases(row)
+        if ideal != native or n != native.voltage_count or n != summary["samples"]:
+            raise ValueError("CP 参数与已核对的 WE1 固定时序不符")
+        return dict(we1=config, interval=0.02, points=n), raw
+    if method in DETACHED:
+        payload = timed(raw, summary)
+        if method == "ecn":
+            if raw["signal"] != "i" or raw["gain"] != "1":
+                raise ValueError("ECN 断夹仅支持电流通道与单位电位增益，不采电压或双通道")
+            noise_input.resolve(True, None, payload["interval"], payload["points"])
+            payload["noiseCurrent"] = True
+        else:
+            ocpt_run.plan(payload["interval"], payload["points"])
+        return payload, raw
     if method == "it":
         if str(raw["charge"]).strip() or raw["scales"] != "1":
             raise ValueError("内置电阻暂不支持电量截止或多显示量程")
         mv = number(raw["ei"]) * 1000
         if mv not in dummy.LEVELS:
             raise ValueError("内置电阻只支持 -10、-5、0、5、10 mV 原始电位")
-        duration, interval = number(raw["duration"]), number(raw["dt"])
-        points = summary["samples"]
-        if duration != interval * points:
-            raise ValueError("时长必须为采样间隔的整数倍；不自动更改时长")
-        payload = dict(internal=dict(method="i-t", mv=int(mv)), interval=float(interval), points=points)
+        payload = dict(timed(raw, summary), internal=dict(method="i-t", mv=int(mv)))
     else:
-        if raw["auto"] != "off" or number(raw["si"]) != 1:
-            raise ValueError("内置电阻扫描仅支持固定量程和 1 mV 电位间隔")
-        a, rate = number(raw["ei"]), number(raw["v"])
-        if rate not in dummy.RATES:
-            raise ValueError("内置电阻扫描仅支持 10、20、50、100 mV/s")
-        if method == "cv":
-            lo, hi = number(raw["el"]), number(raw["eh"])
-            up = raw["pn"] == "p"
-            if a != 0 or lo != -hi or number(raw["cl"]) != 2 or str(raw["endE"]).strip():
-                raise ValueError("内置 CV 仅支持从 0 V 开始、对称上下限、2 段、不指定末段终点")
-            width = hi * 1000
-        else:
-            b = number(raw["ef"])
-            up = a < b
-            if a != -b:
-                raise ValueError("内置 LSV 仅支持对称起止电位")
-            width = abs(a) * 1000
-        if width not in dummy.SPANS:
-            raise ValueError("内置电阻扫描仅支持 ±10 或 ±20 mV")
-        payload = dict(internal=dict(method=method.upper(), width=int(width), rate=int(rate), up=up))
+        inner = (scan(method, raw) if method in ("cv", "lsv", "scv", "tafel") else
+                 chrono(method, raw) if method in ("ca", "cc") else
+                 step(raw) if method == "step" else impedance(method, raw))
+        payload = dict(internal=inner)
     checked = dummy.resolve(payload["internal"], payload.get("interval"), payload.get("points"))
-    if checked.count != summary["samples"]:
+    # IMP's nominal frequency grid is actually quantized by the existing
+    # frequency synthesizer. The reviewed grid is shown separately, including
+    # its actual point count; unlike an unrepresented control setting this is
+    # a documented implementation detail of the selected exact band.
+    if method != "eis" and checked.count != summary["samples"]:
         raise ValueError("方案点数与已核对的采集程序不一致，未启动")
     return dict(payload, interval=checked.interval, points=checked.count), raw
+
+
+def details(row, checked):
+    if row["tech"] == "eis":
+        p = dummy.resolve(checked["internal"], checked["interval"], checked["points"])
+        return dict(nominalPoints=validate([row])[0]["samples"], frequencyHz=list(p.positions()),
+                    synthesizedHz=[t.synthesized for t in p.tones])
+    return {}
 
 
 def review(api, _cmd, p):
@@ -93,23 +221,36 @@ def review(api, _cmd, p):
     checked, raw = resolve(row)
     token = uuid4().hex
     api._capture.plan_offer = token, row, checked, raw
-    return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope="internal-resistor-only"))
+    return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=scope(row["tech"]), **details(row, checked)))
 
 
 def start(api, _cmd, p):
     offer, api._capture.plan_offer = api._capture.plan_offer, None
     if (
-        not isinstance(p, dict) or set(p) != {"token", "port", "confirmed", "paper"}
+        not isinstance(p, dict) or set(p) - {"token", "port", "confirmed", "paper", "scope", "acceptNativeFrequencyGrid", "acceptAlertOnly"}
+        or not {"token", "port", "confirmed", "paper"} <= p.keys()
         or not offer or p["token"] != offer[0] or p["confirmed"] is not True
         or not isinstance(p["paper"], dict)
     ):
-        raise ValueError("请重新核对方案、端口和断夹条件")
+        raise ValueError("请重新核对方案、端口和接线条件")
     _, row, checked, raw = offer
-    if resolve(row) != (checked, raw):
-        raise ValueError("方案与采集程序已变化，请重新核对")
+    expected = scope(row["tech"])
+    # Keep the original internal-only callers compatible, but never infer
+    # external/detached confirmation from a missing or mismatched scope.
+    if p.get("scope", "internal-resistor-only") != expected or resolve(row) != (checked, raw):
+        raise ValueError("方案、采集程序或接线确认已变化，请重新核对")
+    if (p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
+            or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")):
+        raise ValueError("请明确确认实际阻抗频率格或开路限值仅提醒，禁止替代控制")
+    context = dict(row=row, raw=raw, program=checked, scope=expected, **details(row, checked))
+    if expected == "we1-dummy-only":
+        cfg = checked["we1"]
+        return capture.we1(api, "instrumentWe1Start", dict(target="local", port=p["port"], we1Connected=True,
+            method=cfg["method"], reverse=cfg["reverse"], cpSegments=cfg["cp_segments"],
+            rdeDisconnected=cfg["rde_disconnected"], options={"paper": p["paper"]}), plan_context=context)
     return capture.bench(api, "instrumentStart", dict(
         checked, target="local", port=p["port"], confirmed=True, options={"paper": p["paper"]}
-    ), plan_context=dict(row=row, raw=raw, program=checked, scope="internal-resistor-only"))
+    ), plan_context=context)
 
 
 COMMANDS = {"instrumentPlanReview": review, "instrumentPlanStart": start}

@@ -359,9 +359,14 @@ class InstrumentStream(Stream):
                     }
                 )
         if settings.get("plannedDeviceCheck") is not None:
-            if not self.check:
-                raise ValueError("方案映射只能用于已核对的内部采集")
-            self.info["核对的实验方案"] = settings["plannedDeviceCheck"]
+            mapped = settings["plannedDeviceCheck"]
+            expected_scope = "internal-resistor-only" if self.check else "detached-input-only"
+            if mapped["scope"] != expected_scope:
+                raise ValueError("方案映射与本次台架接线不符")
+            self.info["核对的实验方案"] = mapped
+            if self.method == "OCPT":
+                self.info["未记录参比"] = True
+                self.info["电位说明"] = "空载输入，非样品电位；方案上下限仅作原始电位提醒。"
         if self.batch_size > 1:
             self.info["每批最多点数"] = self.batch_size
         src = SimpleNamespace(
