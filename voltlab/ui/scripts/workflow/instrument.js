@@ -920,6 +920,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
+  if (we1 && impedance) box.append(el('p', instrumentLabel('外接阻抗仅经原厂离线协议和模拟字节核对，实机待验；100 µA、0.05 V 检查窗。', 'External impedance: vendor offline protocol and simulated byte checks only; hardware pending. 100 µA / 0.05 V check window.')))
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
   const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
   const variableEndpoint = psaEndpoint || beEndpoint

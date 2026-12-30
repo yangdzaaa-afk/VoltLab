@@ -12,7 +12,7 @@ from voltlab.acquisition.spot import isolated_spot
 from voltlab.data.reference import reference
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import bench_methods, trials
-from voltlab.experiments import we1_plan
+from voltlab.experiments import bench_impedance, we1_plan
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, offline_profile, profile
@@ -538,6 +538,14 @@ def we1(api, _cmd, p, *, plan_context=None):
     return _start_we1(api, p, config, plan_context=plan_context)
 
 
+def _resolve_we1_plan(row):
+    # Reuse the complete existing editor validation and exact native mapping.
+    # This is a separate impedance backend, not a single-channel WE1 record.
+    if isinstance(row, dict) and row.get("tech") in ("eis", "impe"):
+        return bench_impedance.resolve_external(row)
+    return we1_plan.resolve(row)
+
+
 def review_we1(api, _cmd, p):
     """No enumeration, SSH or port access when reviewing an editor row."""
     api._capture.we1_review = None
@@ -546,7 +554,7 @@ def review_we1(api, _cmd, p):
         raise ValueError("请在采集窗口核对 WE1 方案")
     if type(p) is not dict or p.keys() != {"row"}:
         raise ValueError("请复核一条 WE1 实验方案")
-    _, review = we1_plan.resolve(p["row"])
+    _, review = _resolve_we1_plan(p["row"])
     token = uuid4().hex
     api._capture.we1_review = token, we1_plan.fingerprint(review)
     return dict(review, token=token, scope="external-we1-only")
@@ -557,19 +565,57 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     _idle(api)
     if (
         type(p) is not dict
-        or p.keys() - {"row", "token", "port", "we1Connected", "options", "target", "acceptVariableEndpoint"}
+        or p.keys() - {"row", "token", "port", "we1Connected", "options", "target", "acceptVariableEndpoint", "acceptNativeFrequencyGrid"}
         or p.get("target") != "local"
         or p.get("we1Connected") is not True
         or not saved
         or p.get("token") != saved[0]
     ):
         raise ValueError("请重新核对 WE1 方案、本机 USB 和无源模拟电解池接线")
-    config, review = we1_plan.resolve(p.get("row"))
+    config, review = _resolve_we1_plan(p.get("row"))
     if p.get("acceptVariableEndpoint", False) is not (review["method"] == "BE"):
         raise ValueError("请明确核对 BE 实测截止与台架保护界限")
     if we1_plan.fingerprint(review) != saved[1]:
         raise ValueError("实验条件已更改，请重新核对 WE1 方案")
+    if p.get("acceptNativeFrequencyGrid", False) is not (review["method"] == "IMP"):
+        raise ValueError("请明确接受实际原厂频率格")
+    if "impedanceProgram" in review:
+        return _start_we1_impedance(api, p, config, review, plan_context=plan_context)
     return _start_we1(api, p, config, design=review["inputPlan"], plan_context=plan_context)
+
+
+def _start_we1_impedance(api, p, config, review, *, plan_context=None):
+    from voltlab.experiments.operating_plan import compile_operating_plan
+
+    if (p.get("target") != "local" or p.get("we1Connected") is not True
+            or p.get("port") not in candidates()):
+        raise ValueError("仅支持本机已核对的原 WE1 无源模拟电解池")
+    if device_gate.blocked(p["port"]):
+        raise IOError(device_gate.BLOCKED)
+    options = p.get("options", {})
+    if not isinstance(options, dict) or options.keys() - {"paper"}:
+        raise ValueError("WE1 阻抗不使用样品参比、面积或内阻修正")
+    # Direct backend callers retain the same immutable design audit.
+    row = review["inputPlan"]
+    program = dict(we1=dict(method=review["method"]), externalImpedance=config,
+                   points=review["samples"], interval=review["intervalS"])
+    if plan_context is None:
+        plan_context = dict(row=row, raw=review["rawFields"], program=program,
+                            scope="external-we1-only", coordinateAudit=compile_operating_plan(row),
+                            **{k: review[k] for k in ("nominalPoints", "frequencyHz", "synthesizedHz") if k in review})
+    elif (plan_context.get("program") != program or
+          plan_context.get("coordinateAudit", {}).get("operationalPlan") != row):
+        raise ValueError("本机阻抗方案与外层审核不符")
+    settings = dict(mode="raw", basis="original", currentSign="record", area="", shift="",
+                    limit=100, paper=preferences(options.get("paper", {})),
+                    plannedDeviceCheck=plan_context, conditionsFrom=plan_context["row"])
+    if api._capture.sequence_slot is not None:
+        settings["deviceSequence"] = api._capture.sequence_slot[0]
+    return _start_record(api, InstrumentStream(
+        port=p["port"], confirmed=True, interval=review["intervalS"],
+        points=review["samples"], settings=settings, internal=config,
+        external_we1_impedance=True,
+    ))
 
 
 def _start_we1(api, p, config, *, design=None, plan_context=None):

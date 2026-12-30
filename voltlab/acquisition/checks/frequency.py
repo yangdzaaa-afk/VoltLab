@@ -194,12 +194,12 @@ class Sweep:
     def count(self):
         return len(self.tones)
 
-    def from_adc(self, rows):
+    def from_adc(self, rows, *, external=False):
         if [(r["channel"], r["span"]) for r in rows] != [(1, 10.0), (1, 2.5), (2, 10.0), (2, 2.5)]:
             raise ValueError("阻抗测试需核对两档满量程和两路 ADC 标定")
-        return self.channel(rows[0], rows[2], rows[1], rows[3])
+        return self.channel(rows[0], rows[2], rows[1], rows[3], external=external)
 
-    def channel(self, current, voltage, narrow_i, narrow_v):
+    def channel(self, current, voltage, narrow_i, narrow_v, *, external=False):
         return Input(
             self.method,
             self.count,
@@ -214,6 +214,7 @@ class Sweep:
             narrow_i["gain"],
             narrow_v["zero"],
             narrow_v["gain"],
+            external=external,
         )
 
     def positions(self):
@@ -333,6 +334,7 @@ class Input(spectral.WindowInput):
     narrow_i_gain: float
     narrow_v_zero: float
     narrow_v_gain: float
+    external: bool = False
     has_pilot = False
 
     def tone(self, index):
@@ -379,6 +381,8 @@ class Input(spectral.WindowInput):
 
     def __post_init__(self):
         p = resolve(dict(method=self.method, low=self.low, high=self.high, density=self.density))
+        if type(self.external) is not bool or self.external and p.low < 100:
+            raise ValueError("未核对该外接阻抗采样路径")
         if type(self.length) is not int or self.length != p.count:
             raise ValueError("扫频点数不符")
         self.check_calibration()

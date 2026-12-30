@@ -178,7 +178,9 @@ def read_channels(
                 )
                 or (
                     k in ("E", "t", "C", "ZE", "ZT", "Z")
-                    and (name.metadata or {}).get("内置电阻") is True
+                    and ((name.metadata or {}).get("内置电阻") is True
+                         or (name.metadata or {}).get("外接阻抗") is True
+                         and name.technique in ("IMP", "IMPE"))
                 )
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"

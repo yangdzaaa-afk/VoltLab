@@ -91,6 +91,10 @@ def load(path, revision=None, cut=False, *, single_input=False):
             split=split,
             independent=independent,
         )
+        if isinstance(context, dict) and context.get("origin") == "we1-impedance":
+            from voltlab.workflow.external_impedance_record import verify
+
+            verify(result, settings, state, prefix=counts is not None)
         if independent and state == "complete" and counts is None:
             we1_data.check_complete(result)
         if independent and state == "stopped" and counts is None and result and len(result[0][1][1]) >= 2:

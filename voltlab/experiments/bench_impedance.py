@@ -1,0 +1,114 @@
+"""Shared bounded impedance parameter mapping; no packet encoding or UI."""
+
+from decimal import Decimal, InvalidOperation
+
+from voltlab.acquisition import dummy, external_impedance
+
+from .methods import METHODS
+from .operating_plan import compile_operating_plan
+from .station import validate
+
+
+def number(value):
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise ValueError("台架参数需要有效数字") from None
+    if not result.is_finite():
+        raise ValueError("台架参数需要有限数字")
+    return result
+
+
+def integer(value, name):
+    n = number(value)
+    if n != n.to_integral_value():
+        raise ValueError(f"{name}须为整数，不自动取整")
+    return int(n)
+
+
+def fixed_common(raw):
+    if (
+        "qt" in raw
+        and number(raw["qt"]) != 0
+        or "sens" in raw
+        and number(raw["sens"]) != Decimal("0.0001")
+        or "aux" in raw
+        and raw["aux"] != "off"
+        or "auto" in raw
+        and raw["auto"] != "off"
+    ):
+        raise ValueError("台架仅支持静置 0 s、固定灵敏度 1e-4 A/V、辅助输入和自动量程关闭")
+
+
+def symmetric(a, b, allowed):
+    if a != -b or abs(a) * 1000 not in allowed:
+        raise ValueError("原始起止电位须对称且在已核对的幅值范围内")
+    return int(abs(a) * 1000)
+
+
+def impedance(method, raw):
+    if raw["bias"] != "off" or number(raw["amp"]) != 5:
+        raise ValueError("内阻阻抗仅支持关闭直流偏置附件、5 mV 正弦激励")
+    if method == "eis":
+        if (
+            number(raw["ei"]) != 0
+            or raw["impedance"] != "ft"
+            or any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5"))
+        ):
+            raise ValueError("IMP 内阻仅支持 0 V、原厂傅里叶高频路径及已核对的平均数/低频周期默认值")
+        high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
+        if (low, high, ppd) not in dummy.frequency.BANDS and (
+            float(low),
+            float(high),
+            ppd,
+        ) not in dummy.frequency.BANDS:
+            raise ValueError("请核对已验证的阻抗频段和密度")
+        return dict(
+            method="IMP",
+            low=float(low) if low == Decimal("0.1") else integer(low, "低频"),
+            high=integer(high, "高频"),
+            density=ppd,
+        )
+    a, b = number(raw["ei"]), number(raw["ef"])
+    symmetric(a, b, (10,))
+    if number(raw["zcycles"]) != 1:
+        raise ValueError("IMPE 内阻仅支持已核对的单窗路径")
+    return dict(
+        method="IMPE",
+        frequency=integer(raw["freq"], "频率"),
+        step_mv=integer(raw["si"], "电位间隔"),
+        up=a < b,
+    )
+
+
+def resolve_external(row):
+    """The external backend accepts only the exact raw-reference editor row."""
+    if (
+        type(row) is not dict
+        or row.get("tech") not in ("eis", "impe")
+        or row.get("basis") != "raw"
+        or row.get("version", 2) != 2
+        or row.get("waitBefore")
+        or row.keys() - {"version", "name", "tech", "basis", "ref", "area", "currentBasis", "fields", "waitBefore"}
+        or str(row.get("area", "")).strip()
+        or row.get("currentBasis", "absolute") != "absolute"
+    ):
+        raise ValueError("外接 WE1 阻抗要求单条原始参比计划，无样品面积或等待")
+    method = row["tech"]
+    fields = row.get("fields")
+    if type(fields) is not dict or fields.keys() != set(METHODS[method][1]):
+        raise ValueError("外接阻抗实验参数不完整或含额外参数")
+    summary = validate([row])[0]
+    raw = compile_operating_plan(row)["operationalPlan"]["fields"]
+    fixed_common(raw)
+    config = impedance(method, raw)
+    plan = external_impedance.resolve(config)
+    if method != "eis" and plan.count != summary["samples"]:
+        raise ValueError("外接阻抗方案点数与已核对采集不符")
+    details = (dict(nominalPoints=summary["samples"], frequencyHz=list(plan.positions()),
+                    synthesizedHz=[t.synthesized for t in plan.tones]) if method == "eis" else {})
+    return config, dict(
+        inputPlan=row, method=plan.method, rawFields=raw, samples=plan.count,
+        intervalS=plan.interval, load="WE1", target="local", sampleAllowed=False,
+        impedanceProgram=config, durationS=None, **details,
+    )

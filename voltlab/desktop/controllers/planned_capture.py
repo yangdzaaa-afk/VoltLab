@@ -6,13 +6,14 @@ program, or explicitly described as a non-controlling analysis threshold.
 """
 
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from uuid import uuid4
 
 from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments import remaining_capture
+from voltlab.experiments.bench_impedance import fixed_common, impedance, integer, number, symmetric
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import (
@@ -53,23 +54,6 @@ SUPPORTED = (
 DETACHED = frozenset(("ocp", "ecn"))
 
 
-def number(value):
-    try:
-        result = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        raise ValueError("台架参数需要有效数字") from None
-    if not result.is_finite():
-        raise ValueError("台架参数需要有限数字")
-    return result
-
-
-def integer(value, name):
-    n = number(value)
-    if n != n.to_integral_value():
-        raise ValueError(f"{name}须为整数，不自动取整")
-    return int(n)
-
-
 def scope(method):
     if method in DETACHED:
         return "detached-input-only"
@@ -84,26 +68,6 @@ def timed(raw, summary):
     if not isinstance(points, int) or duration != interval * points:
         raise ValueError("时长必须为采样间隔的整数倍；不自动更改时长")
     return dict(interval=float(interval), points=points)
-
-
-def fixed_common(raw):
-    if (
-        "qt" in raw
-        and number(raw["qt"]) != 0
-        or "sens" in raw
-        and number(raw["sens"]) != Decimal("0.0001")
-        or "aux" in raw
-        and raw["aux"] != "off"
-        or "auto" in raw
-        and raw["auto"] != "off"
-    ):
-        raise ValueError("台架仅支持静置 0 s、固定灵敏度 1e-4 A/V、辅助输入和自动量程关闭")
-
-
-def symmetric(a, b, allowed):
-    if a != -b or abs(a) * 1000 not in allowed:
-        raise ValueError("原始起止电位须对称且在已核对的幅值范围内")
-    return int(abs(a) * 1000)
 
 
 def scan(method, raw):
@@ -351,41 +315,6 @@ def we1_extra(method, row, raw, summary):
     return dict(we1=config, interval=0.02, points=native.count)
 
 
-def impedance(method, raw):
-    if raw["bias"] != "off" or number(raw["amp"]) != 5:
-        raise ValueError("内阻阻抗仅支持关闭直流偏置附件、5 mV 正弦激励")
-    if method == "eis":
-        if (
-            number(raw["ei"]) != 0
-            or raw["impedance"] != "ft"
-            or any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5"))
-        ):
-            raise ValueError("IMP 内阻仅支持 0 V、原厂傅里叶高频路径及已核对的平均数/低频周期默认值")
-        high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
-        if (low, high, ppd) not in dummy.frequency.BANDS and (
-            float(low),
-            float(high),
-            ppd,
-        ) not in dummy.frequency.BANDS:
-            raise ValueError("请核对已验证的阻抗频段和密度")
-        return dict(
-            method="IMP",
-            low=float(low) if low == Decimal("0.1") else integer(low, "低频"),
-            high=integer(high, "高频"),
-            density=ppd,
-        )
-    a, b = number(raw["ei"]), number(raw["ef"])
-    symmetric(a, b, (10,))
-    if number(raw["zcycles"]) != 1:
-        raise ValueError("IMPE 内阻仅支持已核对的单窗路径")
-    return dict(
-        method="IMPE",
-        frequency=integer(raw["freq"], "频率"),
-        step_mv=integer(raw["si"], "电位间隔"),
-        up=a < b,
-    )
-
-
 def resolve(row):
     if (
         isinstance(row, dict)
@@ -504,7 +433,8 @@ def details(row, checked):
     if row["tech"] == "psa":
         return remaining_capture.psa_details(row)
     if row["tech"] == "eis":
-        p = dummy.resolve(checked["internal"], checked["interval"], checked["points"])
+        p = dummy.resolve(checked.get("externalImpedance", checked.get("internal")),
+                          checked["interval"], checked["points"])
         return dict(
             nominalPoints=validate([row])[0]["samples"],
             frequencyHz=list(p.positions()),
@@ -573,8 +503,7 @@ def review(api, _cmd, p, *, queue_owner=None):
         # the browser. The actual driver revalidates its own reviewed row.
         api._capture.plan_offer = token, row, checked, raw, selected, backend_token
         return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected,
-                             coordinateAudit=compile_operating_plan(row),
-                             **(details(row, checked) if row["tech"] == "be" else {})))
+                             coordinateAudit=compile_operating_plan(row), **details(row, checked)))
     checked, raw = resolve(row)
     api._capture.plan_offer = token, row, checked, raw, selected, None
     return deepcopy(

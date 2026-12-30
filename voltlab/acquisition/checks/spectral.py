@@ -6,7 +6,7 @@ One small pilot and one full two-channel capture form a complete saved point.
 
 import struct
 from dataclasses import asdict, dataclass
-from time import perf_counter
+from time import perf_counter, sleep
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
@@ -77,10 +77,10 @@ class Check:
     def mv(self):
         return (-10 if self.up else 10) if self.method == "IMPE" else 0
 
-    def from_adc(self, rows):
-        return self.channel(rows[0], rows[2])
+    def from_adc(self, rows, *, external=False):
+        return self.channel(rows[0], rows[2], external=external)
 
-    def channel(self, current, voltage):
+    def channel(self, current, voltage, *, external=False):
         return Input(
             self.method,
             self.count,
@@ -89,6 +89,7 @@ class Check:
             current["gain"],
             voltage["zero"],
             voltage["gain"],
+            external=external,
         )
 
     def positions(self):
@@ -172,6 +173,7 @@ class WindowInput:
     mode = "fft24"
     divider = DIVISOR
     sensitivity = SENSITIVITY
+    external = False
 
     def coefficients(self):
         return (
@@ -206,9 +208,14 @@ class WindowInput:
         pilot = self.pilot(raw[:PILOT_SIZE]) if self.has_pilot else ()
         data, n, div = self.unpack(raw, index)
         span, z1, g1, z2, g2 = self.calibration(index)
+        # Keep the established WE1 limit of 100 µA; external voltage is
+        # additionally bounded to 50 mV after the real point-specific gain.
+        v_limit = span * 0.98
+        if self.external:
+            v_limit = min(v_limit, 0.05 * self.window(index).settings[0][4])
         for offset, z, g, limit in (
             (0, z1, g1, LIMIT / self.sensitivity),
-            (3 * n, z2, g2, span * 0.98),
+            (3 * n, z2, g2, v_limit),
         ):
             counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * n, 3)]
             if max(counts) > div * 65535:
@@ -239,10 +246,13 @@ class Input(WindowInput):
     adc_gain: float
     second_zero: float
     second_gain: float
+    external: bool = False
     size = SAMPLE_SIZE
     has_pilot = True
 
     def __post_init__(self):
+        if type(self.external) is not bool:
+            raise ValueError("阻抗接线类型无效")
         if self.method not in METHODS or type(self.frequency) is not int or self.frequency not in CLOCKS:
             raise ValueError("阻抗检查的接收设置异常")
         self.check_calibration()
@@ -279,7 +289,7 @@ class Input(WindowInput):
             for k in (upper, lower, single(total) / N)
         )
         if max(map(abs, values)) * self.sensitivity >= LIMIT:
-            raise IOError("阻抗试读电流超过内置电阻检查预期")
+            raise IOError("阻抗试读电流超过 100 µA 检查窗口")
         # A 5 mV probe should not span 100 µA peak-to-peak on 1 kΩ.
         # The other analog routing can be below the absolute bound at zero DC.
         if (values[0] - values[1]) * self.sensitivity >= LIMIT:
@@ -317,12 +327,39 @@ def connection_test(link, plan, ratio, rows, *, preflight, check):
             link.trace["exit_sequence"] = "sent"
 
 
-def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check):
-    spec = plan.from_adc(rows)
+def external_setup(plan, ratio):
+    """Insert the external relay only at the proved native prefix.
+
+    Actual 21.02 replay: fixed-frequency record index 19 after slots 3/4;
+    FFT sweep index 21 after slots 120/117. Do not generalize to the
+    unverified low-frequency integrated branch.
+    """
+    # The acquisition factory validates the concrete canonical class first.
+    # Do not import the higher-level driver here (it owns this codec).
+    if (isinstance(plan, Check) and (plan.method != "IMPE" or plan.frequency != 2000)
+            or not isinstance(plan, Check) and (plan.method != "IMP" or plan.low < 100)):
+        raise ValueError("外接阻抗切换仅适用于已核对的有限 FFT 路径")
+    setup = plan.setup(ratio)
+    index, before = (19, (3, 4)) if isinstance(plan, Check) else (21, (120, 117))
+    slots = tuple(int.from_bytes(p[:2], "little") for p, _ in setup[:index + 2])
+    if slots[index-2:index] != before or slots[index:index+2] != (6, 6):
+        raise ValueError("外接阻抗原厂切换位置不符")
+    if any(int.from_bytes(p[:2], "little") == 2 for p, _ in setup):
+        raise ValueError("外接阻抗设置已含不明接通指令")
+    return (*setup[:index], (_packet(2), 17), *setup[index:])
+
+
+def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check, external=False):
+    if type(external) is not bool:
+        raise ValueError("阻抗接线类型无效")
+    setup = external_setup(plan, ratio) if external else plan.setup(ratio)
+    spec = plan.from_adc(rows, external=external)
     link.trace["dac"] = plan.verification(ratio)
     series = link.trace["series"] = dict(
-        spec=asdict(spec), state="initializing", received=0, internal=True, isolated=True
+        spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
     )
+    if external:
+        series.update(external=True, load="original-we1-passive-dummy", expected_points=plan.count)
     ready(spec)
     if cancel():
         series["state"] = "cancelled"
@@ -330,7 +367,19 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     last = 0
     link.trace["exit_sequence"] = "pending"
     try:
-        for packet, delay in plan.setup(ratio):
+        if external:
+            # Neutralize the same inherited switches as the independently
+            # verified WE1 ADC path before any external output is enabled.
+            series["baseline_slots"] = []
+            for packet, delay in ((_packet(1), 17), (_packet(93, 0), 3),
+                                  (_packet(94, 0), 3), (_packet(95, 0), 3),
+                                  (_packet(92, 1), 3), (_packet(91, 1), 3)):
+                if cancel():
+                    series["state"] = "cancelled"
+                    return
+                link.request(packet, wait_ms=delay)
+                series["baseline_slots"].append(int.from_bytes(packet[:2], "little"))
+        for packet, delay in setup:
             if cancel():
                 series["state"] = "cancelled"
                 return
@@ -338,6 +387,17 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 lockin.prepare(link)
             elif packet == check:
                 check_start(link, rows[0], plan.mv, preflight)
+                if external and abs(link.trace["connection_check"]["potential_V"]) > 0.05:
+                    raise IOError("外接阻抗启动电位超出 WE1 的 0.05 V 窗口")
+            elif external and packet == _packet(2):
+                if link.trace.get("connection_check", {}).get("passed") is not True:
+                    raise IOError("外接阻抗缺少启动检查")
+                # Native replay records 1 ms on both sides of this
+                # complete transaction, independently of the 17 ms settle.
+                sleep(0.001)
+                link.request(packet, wait_ms=delay)
+                series["external_route"] = {"slot": 2, "wait_ms": 17}
+                sleep(0.001)
             else:
                 _initial_packet(link, plan, packet, delay)
         series["state"] = "receiving"
@@ -377,7 +437,12 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
                     series["last_pilot"] = pilot.hex()
-                    spec.pilot(pilot)
+                    try:
+                        spec.pilot(pilot)
+                    except (ValueError, IOError):
+                        if external:
+                            series["rejected"] = {"index": i+1, "slot": 99, "pilot": pilot.hex()}
+                        raise
                 else:
                     # The finite block takes just over 1 s at 115200 baud.
                     # Complete this read before another echo, even on cancel.
@@ -386,7 +451,14 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     last = i + 1
                     elapsed = perf_counter() - start
                     raw = (pilot or b"") + data
-                    spec.validate(raw, i + 1)
+                    try:
+                        spec.validate(raw, i + 1)
+                        if external:
+                            spec.sample(raw, i + 1)  # reject incorrect/absent target bin before publication
+                    except (ValueError, IOError):
+                        if external:
+                            series["rejected"] = {"index": i+1, "slot": int.from_bytes(packet[:2], "little"), "raw": raw.hex()}
+                        raise
                     received(raw, elapsed)
                     series["received"] = i + 1
         series["state"] = "complete"

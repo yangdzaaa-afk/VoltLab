@@ -12,8 +12,8 @@ from voltlab.desktop.controllers import capture
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 EXTERNAL = "external-we1-only"
-EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be"))
-METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP", "be": "BE"}
+EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impe"))
+METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP", "be": "BE", "eis": "IMP", "impe": "IMPE"}
 
 
 def available(method):
@@ -63,6 +63,14 @@ def review(api, row):
             raise ValueError("BE 截止审核响应不完整")
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
                        endpointGuardSeconds=response["endpointGuardSeconds"], points=None)
+    if row["tech"] in ("eis", "impe"):
+        from voltlab.acquisition import external_impedance
+
+        config = response.get("impedanceProgram")
+        plan = external_impedance.resolve(config, checked["interval"], checked["points"])
+        if plan.method != response["method"]:
+            raise ValueError("外接阻抗驱动审核方法不符")
+        checked["externalImpedance"] = deepcopy(config)
     return checked, deepcopy(response["rawFields"]), response["token"]
 
 
@@ -81,6 +89,7 @@ def start(api, row, token, port, paper, *, plan_context=None):
             we1Connected=True,
             options={"paper": paper},
             **({"acceptVariableEndpoint": True} if row["tech"] == "be" else {}),
+            **({"acceptNativeFrequencyGrid": True} if row["tech"] == "eis" else {}),
         ),
         plan_context=plan_context,
     )

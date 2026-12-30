@@ -387,6 +387,7 @@ def _read(api, path, options):
         return dict(
             single=cols,
             **({"frameRehearsal": True} if meta.get("合成采集帧") is True else {}),
+            **({"we1": True} if meta.get("外接阻抗") is True else {}),
             title=str(name),
             warning=meta.get("恢复提示", ""),
             closed=meta.get("端口关闭") is True and meta.get("退出序列") == "已发送",
