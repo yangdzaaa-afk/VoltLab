@@ -63,6 +63,7 @@ CASES = {
     "it-counter": ("it", dict(ei="-.30", dt=".012", duration="792", sens=".001", charge="")),
     "it-coulomb": ("it", dict(ei="-.35", dt=".333", duration="16.65", sens=".001", charge=".001")),
     "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
+    "upper-split": ("eis", dict(ei="0", low="11010", high="23120", ppd="11", amp="2")),
     "custom-split": ("eis", dict(ei="0", low="1680", high="7350", ppd="7", amp="2")),
     "mid-auto": ("eis", dict(ei="0", low="100", high="1000", ppd="5", amp="2", auto="on")),
     "mid-rhe": ("eis", dict(ei=".306", low="100", high="1000", ppd="5")),
@@ -516,6 +517,8 @@ STOP_AT = {
 def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     run = api._session
     mark, frames = None, []
+    low_stop = case == "low" and stop
+    pending = None
     terminal_only = case == "be-ratio" and not stop
     deadline = monotonic() + {
         "it-extended": 225,
@@ -530,6 +533,19 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
         while run.thread.is_alive():
             if monotonic() > deadline:
                 raise TimeoutError("请求停止，等待在途采样退出")
+            if low_stop and frames and run.count >= 7:
+                # Window status opens only after the request body is on the wire.
+                # End while receiving a 50-byte phase sum, never during setup.
+                steps = run.trace.get("steps", ())
+                if (
+                    steps
+                    and steps[-1]["slot"] == 53
+                    and not steps[-1]["complete"]
+                    and monotonic() < run._preview_until
+                ):
+                    pending = dict(step=len(steps), prior=run.count, slot=53)
+                    call(api, "end")
+                    break
             if (
                 not terminal_only
                 and run.accepting
@@ -541,7 +557,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
                 status = call(api, "poll")
                 if status.get("frame") and status["state"] == "running":
                     frames.append(status["points"])
-                    if stop and status["points"] >= STOP_AT.get(case, 2):
+                    if stop and not low_stop and status["points"] >= STOP_AT.get(case, 2):
                         call(api, "end")
                         break
             sleep(0.75 if case == "it-counter" else 0.35 if case == "it-continuous" else 0.012)
@@ -575,6 +591,15 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
             raise ValueError("双通道时间轴与重开不符")
     elif terminal["points"] != checked["points"] or terminal["state"] != checked["state"]:
         raise ValueError("实时终态与重开不符")
+    if low_stop:
+        if pending is None or checked["points"] != pending["prior"] + 1:
+            raise ValueError("提前停止时未能确认在途相位窗已完整保存")
+        steps = run.trace["steps"]
+        if steps[pending["step"] - 1].get("bytes") != 50 or any(
+            step["slot"] in (53, 99, 100) for step in steps[pending["step"] :]
+        ):
+            raise ValueError("低频窗接收长度或提前停止后的请求序列不符")
+        checked["stopWindow"] = pending
     return dict(**checked, frames=frames, mark=mark, closed=True, exit_sent=True, lock_released=True)
 
 

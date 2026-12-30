@@ -280,3 +280,36 @@ def test_short_phase_window_keeps_valid_prefix_without_confirming_exit(api, monk
     assert "请保持断开" not in meta["恢复提示"]
     status = call(api, "poll")
     assert "保持模拟电解池接线" in status["capture"]["issue"]
+
+
+def test_editor_stops_in_second_phase_sum(api, monkeypatch, tmp_path):
+    from tools.verify.acquisition import we1_editor
+
+    offer = we1_editor.review(api, "low")
+    plan = external_impedance.resolve(offer["program"]["externalImpedance"])
+    spec = plan.from_adc(CAL, external=True)
+    frames = [raw_window(spec, k) for k in range(1, 9)]
+    peer = Peer(plan, frames, cached=True, n=8)
+    substitute(monkeypatch, peer)
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: [PORT])
+    polled = Event()
+    original_call, original_read = we1_editor.call, peer.read
+
+    def tracked(obj, key, **payload):
+        result = original_call(obj, key, **payload)
+        if key == "poll" and result.get("frame"):
+            polled.set()
+        return result
+
+    def read(n):
+        if n > 8 and api._session.count == 2:
+            assert polled.wait(4)
+        if n == 50 and api._session.count == 7:
+            assert api._session.stop.wait(4)
+        return original_read(n)
+
+    monkeypatch.setattr(we1_editor, "call", tracked)
+    peer.read = read
+    result = we1_editor.measure(api, "low", PORT, True, tmp_path)
+    assert result["points"] == 8 and result["state"] == "stopped"
+    assert result["stopWindow"]["prior"] == 7 and result["stopWindow"]["slot"] == 53
