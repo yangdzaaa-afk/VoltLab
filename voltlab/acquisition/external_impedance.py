@@ -5,7 +5,7 @@ from dataclasses import replace
 from voltlab.data.impedance_program import legacy_biases
 
 from . import dummy
-from .checks import frequency, imp_range, impt_clock, spectral
+from .checks import fft_clock, frequency, imp_range, impt_clock, spectral
 from .chi660 import isolated
 
 
@@ -24,7 +24,7 @@ def require_plan(plan):
             (plan.low, plan.high, plan.density) in frequency.BANDS and
             (plan.low >= 100 or (plan.low, plan.high, plan.density) in frequency.EXTERNAL_LOW_BANDS)):
         return plan
-    if (type(plan) is spectral.Check and plan.method == "IMPE" and plan.frequency == 2000
+    if (type(plan) is spectral.Check and plan.method == "IMPE" and fft_clock.supported(plan.frequency)
             and type(plan.step_mv) in (float, int) and 1 <= plan.step_mv <= 10
             and type(plan.up) is bool and type(plan.count) is int and 2 <= plan.count <= 21):
         target = _dc(plan.target_mv if plan.target_mv is not None else -plan.mv)
@@ -37,7 +37,7 @@ def require_plan(plan):
     if type(plan) is spectral.Timed:
         impt_clock.bounds(plan.spacing_ms, plan.duration_ms)
         return plan
-    raise ValueError("外接 WE1 支持已核对的 ≥100 Hz FFT 扫频及 0.1–100、1–1000、1–80000 Hz（每十倍频程5点），或 2000 Hz 的 IMPE/IMPT 有限参数；其他低频尚未核对")
+    raise ValueError("外接 WE1 支持已核对的 ≥100 Hz FFT 扫频及 0.1–100、1–1000、1–80000 Hz（每十倍频程5点），或 1001 至 9999 Hz 整数频率的 IMPE/IMPT 有限参数；其他低频尚未核对")
 
 
 def resolve(config, interval=None, points=None):
@@ -55,9 +55,9 @@ def resolve(config, interval=None, points=None):
         if (
             type(mv) is not int or mv != 2
             or base.get("method") not in ("IMPE", "IMPT")
-            or base.get("frequency") != 2000
+            or not fft_clock.supported(base.get("frequency"))
         ):
-            raise ValueError("外接阻抗的低幅激励仅支持 2 mV、2000 Hz 的 IMPE 或 IMPT")
+            raise ValueError("外接阻抗的低幅激励仅支持 2 mV、1001 至 9999 Hz 的 IMPE 或 IMPT")
         return replace(resolve(base, interval, points), amplitude_mv=mv)
     if type(config) is dict and "dc_mv" in config:
         base = config.copy()
@@ -66,26 +66,36 @@ def resolve(config, interval=None, points=None):
             raise ValueError("自定义直流电位仅适用于非零起点的 IMP / IMPT")
         plan = resolve(base, interval, points)
         return require_plan(replace(plan, **({"mv": dc} if plan.method == "IMP" else {"start_mv": dc})))
+    if type(config) is dict and set(config) == {"method", "frequency", "step_mv", "up"}:
+        f, step, up = config["frequency"], config["step_mv"], config["up"]
+        if (config["method"] != "IMPE" or not fft_clock.supported(f) or type(up) is not bool
+                or type(step) is not int or step not in spectral.STEPS):
+            raise ValueError("外接阻抗的频率、方向或电位步长无效")
+        n = 1 + 20 // step
+        if (interval is not None and (type(interval) not in (int, float) or interval != 1.0)
+                or points is not None and (type(points) is not int or points != n)):
+            raise ValueError("IMPE 窗数或间隔不一致")
+        return require_plan(spectral.Check("IMPE", f, n, step, up))
     if type(config) is dict and set(config) == {"method", "frequency", "start_mv", "end_mv", "step_mv", "up"}:
         a, b, step = _dc(config["start_mv"]), _dc(config["end_mv"]), config["step_mv"]
-        if (config["method"] != "IMPE" or type(config["frequency"]) is not int or config["frequency"] != 2000
+        if (config["method"] != "IMPE" or not fft_clock.supported(config["frequency"])
                 or type(step) not in (int, float) or not 1 <= step <= 10):
-            raise ValueError("WE1 外接 IMPE 仅核对 2000 Hz，模拟池步长范围 1 至 10 mV")
+            raise ValueError("WE1 外接 IMPE 使用 1001 至 9999 Hz 整数频率，模拟池步长范围 1 至 10 mV")
         n = len(legacy_biases(a / 1000, b / 1000, step / 1000))
         if (interval is not None and (type(interval) not in (int, float) or interval != 1.0)
                 or points is not None and (type(points) is not int or points != n)):
             raise ValueError("IMPE 窗数或间隔不一致")
-        return require_plan(spectral.Check("IMPE", 2000, n, step, config["up"], start_mv=a, target_mv=b))
+        return require_plan(spectral.Check("IMPE", config["frequency"], n, step, config["up"], start_mv=a, target_mv=b))
     if type(config) is dict and set(config) == {"method", "frequency", "spacing_ms", "duration_ms"}:
-        if config["method"] != "IMPT" or type(config["frequency"]) is not int or config["frequency"] != 2000:
-            raise ValueError("IMPT 定时仅支持 2000 Hz")
+        if config["method"] != "IMPT" or not fft_clock.supported(config["frequency"]):
+            raise ValueError("IMPT 定时支持 1001 至 9999 Hz 整数频率")
         windows, _ = impt_clock.bounds(config["spacing_ms"], config["duration_ms"])
         if (
             interval is not None and (type(interval) not in (int, float) or interval != 1.0)
             or points is not None and (type(points) is not int or points != windows)
         ):
             raise ValueError("IMPT 不能把设定时长转换为固定点数")
-        return require_plan(spectral.Timed("IMPT", 2000, windows, 0, True,
+        return require_plan(spectral.Timed("IMPT", config["frequency"], windows, 0, True,
                                           config["spacing_ms"], config["duration_ms"]))
     return require_plan(dummy.resolve(config, interval, points))
 

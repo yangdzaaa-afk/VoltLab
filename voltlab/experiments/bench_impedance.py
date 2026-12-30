@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
-from voltlab.acquisition.checks import imp_range
+from voltlab.acquisition.checks import fft_clock, imp_range
 
 from .methods import METHODS
 from .operating_plan import compile_operating_plan
@@ -60,12 +60,15 @@ def impedance(method, raw, *, external=False):
     automatic = raw.get("auto", "off") == "on"
     if automatic and not interleaved:
         raise ValueError("自动选档目前仅核对了外接 IMP 1000 至 100 Hz，5 或 10 点/十倍频")
-    reduced = amplitude == 2 and (interleaved or (
-        external and method in ("impe", "impt") and number(raw["freq"]) == 2000
-    ))
+    fixed = method in ("impe", "impt")
+    if fixed:
+        hz = integer(raw["freq"], "频率")
+        if external and not fft_clock.supported(hz):
+            raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
+    reduced = amplitude == 2 and (interleaved or external and fixed)
     if raw["bias"] != "off" or (amplitude != 5 and not reduced):
         if external and method in ("impe", "impt"):
-            raise ValueError("外接定频阻抗要求关闭直流电流偏置，2000 Hz 可选 2 或 5 mV")
+            raise ValueError("外接定频阻抗要求关闭直流电流偏置，可选 2 或 5 mV")
         if interleaved:
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
@@ -97,12 +100,12 @@ def impedance(method, raw, *, external=False):
             density=ppd, **options,
         )
     if method == "impt":
-        if number(raw["freq"]) != 2000 or number(raw["zcycles"]) != 1:
-            raise ValueError("IMPT 定时仅核对了 2000 Hz、单周期固定 FFT 路径")
+        if not external or number(raw["zcycles"]) != 1:
+            raise ValueError("IMPT 定时仅核对了外接单周期固定 FFT 路径")
         spacing, duration = number(raw["zdt"]) * 1000, number(raw["duration"]) * 1000
         if spacing != spacing.to_integral_value() or duration != duration.to_integral_value():
             raise ValueError("IMPT 定时参数精度超出已核对域")
-        return dict(method="IMPT", frequency=2000, spacing_ms=int(spacing), duration_ms=int(duration), **options)
+        return dict(method="IMPT", frequency=hz, spacing_ms=int(spacing), duration_ms=int(duration), **options)
     a, b = number(raw["ei"]), number(raw["ef"])
     step = numeric_mv(number(raw["si"]))
     if not external:
@@ -114,7 +117,7 @@ def impedance(method, raw, *, external=False):
         raise ValueError("IMPE 仅核对了单周期路径")
     return dict(
         method="IMPE",
-        frequency=integer(raw["freq"], "频率"),
+        frequency=hz,
         step_mv=step,
         up=a < b,
         **options,

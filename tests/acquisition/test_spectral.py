@@ -24,8 +24,8 @@ TIMED = dict(method="IMPT", frequency=5000, windows=5)
 FW = dict(version="22.02", revision="2022-10-11")
 
 
-def point(plan, angle=0.0, bad=0):
-    spec = plan.channel(COEFF, SECOND)
+def point(plan, angle=0.0, bad=0, *, external=False):
+    spec = plan.channel(COEFF, SECOND, external=external)
     f, dt, div, s, a = spec.window().settings[0]
     c = target(plan.method, sp.N, f, dt)[0] + bad
     phase = 2 * np.pi * c * np.arange(sp.N) / sp.N
@@ -76,6 +76,18 @@ def execute(monkeypatch, peer, plan, trace, points, stop=None):
         preflight=dummy.preflight,
         check=dummy.CHECK,
     )
+
+
+def test_native_dds_clock_uses_synthesized_float32_and_legacy_words():
+    for hz, (lo, hi, ticks) in sp.CLOCKS.items():
+        word, _, t = sp.fft_clock.fixed(hz)
+        assert (word % 16384, word // 16384, t) == (lo, hi, ticks)
+    for hz, expected, ticks in ((2007, 10775, 146), (2361, 12675, 238), (6577, 35310, 245)):
+        word, _, t = sp.fft_clock.fixed(hz)
+        assert (word, t) == (expected, ticks)
+    for invalid in (1000, 10000, True, 2361.0, 2361.5):
+        with pytest.raises(ValueError):
+            sp.fft_clock.fixed(invalid)
 
 
 @pytest.mark.parametrize("f", sp.CLOCKS)

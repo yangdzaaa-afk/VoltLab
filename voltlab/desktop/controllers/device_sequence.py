@@ -83,13 +83,13 @@ def _budget_points(offer):
             raise ValueError("BE 必须有已核对的可变截止与保护范围")
         return 20  # budget only; no completion criterion
     if offer["row"]["tech"] == "impt":
-        from voltlab.acquisition.checks import impt_clock
+        from voltlab.acquisition.checks import fft_clock, impt_clock
 
         config = program.get("externalImpedance", {})
         windows, elapsed = impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
         if (offer["scope"] != EXTERNAL or program.get("points") is not None
                 or program.get("we1", {}).get("method") != "IMPT"
-                or config.get("method") != "IMPT" or config.get("frequency") != 2000
+                or config.get("method") != "IMPT" or not fft_clock.supported(config.get("frequency"))
                 or program.get("ending") != "native-timed-window"
                 or program.get("endpointGuardPoints") != windows
                 or program.get("endpointGuardSeconds") != elapsed / 1000

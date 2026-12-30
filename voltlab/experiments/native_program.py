@@ -230,8 +230,7 @@ def compile_requests(audit, *, coeff=None):
                     windowBytes=[t.size for t in tones],
                 )
             else:
-                if cfg["frequency"] not in spectral.CLOCKS:
-                    raise ValueError("尚未核对此频率的阻抗时钟")
+                out.update(spectral.fft_clock.details(cfg["frequency"]))
                 out["frequencyHz"] = [cfg["frequency"]]
                 packets = [
                     spectral._window_command(cfg["frequency"], rec, cfg.get("amplitude_mv", 5))

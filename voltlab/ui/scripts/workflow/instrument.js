@@ -948,6 +948,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     } else {
       const amp = sweep?.amplitude_mv ?? 5
       box.append(el('p', instrumentLabel('交流幅值 ', 'AC amplitude ') + amp + ' mV · ' + sweep.frequency + ' Hz'))
+      if (reviewed.synthesizedFrequencyHz) box.append(el('p', instrumentLabel('合成频率 ', 'Synthesized frequency ') + Number(reviewed.synthesizedFrequencyHz.toPrecision(9)) + ' Hz · ' + instrumentLabel('采样时钟 ', 'Sampling timer ') + reviewed.sampleClockTicks + ' × 20 ns'))
       if (amp === 5) box.append(el('p', instrumentLabel('此模拟池在 2 kHz、5 mV 试读时曾超过 100 µA 峰峰值。可返回方案选择 2 mV。', 'At 2 kHz and 5 mV this dummy cell previously exceeded 100 µA peak-to-peak during the pilot. To use 2 mV, edit the plan.')))
     }
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))

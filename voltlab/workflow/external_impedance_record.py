@@ -140,6 +140,22 @@ def verify(items, settings, state, *, prefix=False):
             if plan.low < 100:
                 frequency_check.validate_wave(md.get("交流波形核对"))
         else:
+            clock = spectral.fft_clock.details(plan.frequency)
+            # Before fixed-frequency tuning, only 2 kHz was available on WE1.
+            legacy = plan.frequency == 2000 and all(
+                "合成频率 / Hz" not in n.metadata and "采样时钟周期数" not in n.metadata for n, _ in items
+            )
+            try:
+                requested_hz = Decimal(str(saved["row"]["fields"]["freq"]))
+            except InvalidOperation as exc:
+                raise ValueError("外接阻抗审核频率无效") from exc
+            if (not requested_hz.is_finite() or requested_hz != plan.frequency
+                    or any(n.metadata.get("频率 / Hz") != plan.frequency for n, _ in items)
+                    or not legacy and any(
+                        n.metadata.get("合成频率 / Hz") != clock["synthesizedFrequencyHz"]
+                        or n.metadata.get("采样时钟周期数") != clock["sampleClockTicks"] for n, _ in items
+                    ) or any(k in saved and saved[k] != v for k, v in clock.items())):
+                raise ValueError("外接定频阻抗设定频率、合成频率或采样时钟不符")
             spec = plan.channel(_pair(md, "ADC "), _pair(md, "第二通道"), external=True)
         if state == "complete" and not prefix:
             startup = md["启动检查"]

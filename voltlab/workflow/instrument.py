@@ -283,6 +283,10 @@ class InstrumentStream(Stream):
                     self.info.update(
                         {"频率 / Hz": p.frequency, "电压放大倍数": dummy.spectral.VOLTAGE_GAIN}
                     )
+                    if self.external_impedance:
+                        clock = dummy.spectral.fft_clock.details(p.frequency)
+                        self.info["合成频率 / Hz"] = clock["synthesizedFrequencyHz"]
+                        self.info["采样时钟周期数"] = clock["sampleClockTicks"]
                 if p.method == "IMPE":
                     self.info.update(
                         {

@@ -360,7 +360,10 @@ def test_charge_cutoff_acceptance_tool_uses_live_marks_and_complete_raw_record(
     assert 2 <= result["marked"] < count and not wire.steps
 
 
-@pytest.mark.parametrize("case", ["bias-2mv", "time-2mv", "spaced-2mv", "bias-rhe", "time-rhe"])
+@pytest.mark.parametrize(
+    "case",
+    ["bias-2mv", "time-2mv", "spaced-2mv", "bias-rhe", "time-rhe", "bias-frequency", "time-frequency"],
+)
 def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypatch, case):
     from copy import deepcopy
 
@@ -371,13 +374,11 @@ def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypa
     config = q["program"]["externalImpedance"]
     c = external_impedance.resolve(config)
     assert c.amplitude_mv == config["amplitude_mv"] == 2
-    if case in ("bias-2mv", "bias-rhe"):
-        wire = setup_peer(monkeypatch, c, [point(c, 0.06) for _ in range(c.count)])
+    if c.method == "IMPE":
+        wire = setup_peer(monkeypatch, c, [point(c, 0.06, external=True) for _ in range(c.count)])
         start(api, q)
     else:
-        times = (
-            [2917, 5548, 8179] if case in ("time-2mv", "time-rhe") else [2917, 5546, 8177, 10806, 13435]
-        )
+        times = [2917, 5548, 8179] if case.startswith("time-") else [2917, 5546, 8177, 10806, 13435]
         wire, _ = clock.peer(monkeypatch, q, times)
         clock.start(api, q)
     run = api._session
@@ -388,6 +389,24 @@ def test_explicit_lower_excitation_preserves_limits_and_roundtrips(api, monkeypa
     items, settings, state = sessions.load(run.path)
     assert len(items) == 3 and all(n.metadata["交流幅值 / mV"] == 2 for n, _ in items)
     bad = deepcopy(items)
+    if case.endswith("-frequency"):
+        hz, lo, hi, ticks = (2361, 12675, 0, 238) if c.method == "IMPE" else (8192, 11212, 2, 152)
+        assert all(
+            int.from_bytes(req[10:12], "little") == lo
+            and int.from_bytes(req[12:14], "little") == hi
+            and int.from_bytes(req[-6:-4], "little") == ticks
+            for req in requests
+        )
+        assert q["sampleClockTicks"] == ticks
+        assert q["synthesizedFrequencyHz"] == (lo + (hi << 14)) * 50000000 / 2**28
+        for item, _ in items:
+            assert item.metadata["频率 / Hz"] == hz
+            assert item.metadata["合成频率 / Hz"] == q["synthesizedFrequencyHz"]
+            assert item.metadata["采样时钟周期数"] == ticks
+        bad[1][0].metadata["采样时钟周期数"] += 1
+        with pytest.raises(ValueError, match="时钟"):
+            external_impedance_record.verify(bad, settings, state)
+        bad = deepcopy(items)
     if case.endswith("-rhe"):
         assert c.mv == (8 if case == "bias-rhe" else 6)
         assert settings["plannedDeviceCheck"]["coordinateAudit"]["referenceOffsetV"] == 0.3
@@ -449,6 +468,10 @@ def test_reduced_amplitude_is_opt_in_for_verified_we1_paths_only(api):
     small = dict(old, amplitude_mv=2)
     with pytest.raises(ValueError):
         dummy.resolve(small)
+    for hz in (1001, 2007, 2361, 5000, 9999):
+        assert external_impedance.resolve(dict(small, frequency=hz)).frequency == hz
+    with pytest.raises(ValueError):
+        dummy.resolve(dict(old, frequency=2361))
     reduced = dict(method="IMP", high=1000, low=100, density=5, amplitude_mv=2)
     assert external_impedance.resolve(reduced).amplitude_mv == 2
     with pytest.raises(ValueError):
@@ -456,7 +479,10 @@ def test_reduced_amplitude_is_opt_in_for_verified_we1_paths_only(api):
     for bad in (
         dict(small, amplitude_mv=True),
         dict(small, amplitude_mv=3),
-        dict(small, frequency=5000),
+        dict(small, frequency=1000),
+        dict(small, frequency=10000),
+        dict(small, frequency=2361.5),
+        dict(small, frequency=True),
         dict(reduced, high=5000),
     ):
         with pytest.raises(ValueError):

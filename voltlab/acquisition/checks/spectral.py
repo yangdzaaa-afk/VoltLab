@@ -9,7 +9,7 @@ from time import perf_counter, sleep
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, imp_range, impt_clock, lockin
+from . import dac, fft_clock, imp_range, impt_clock, lockin
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -18,7 +18,7 @@ METHODS = ("IMPT", "IMPE")
 LABELS = ("|Z|", "Re", "Im")
 STEPS = (2, 5)
 REPEATS = (5, 10)
-N = 2048
+N = fft_clock.N
 DIVISOR = 63
 PILOT_SIZE = 8
 WINDOW_SIZE = N * 6
@@ -36,13 +36,10 @@ def level(potential, ratio):
 
 
 def _window_command(frequency, record, amplitude_mv=5):
-    # Exact slot 99 words from the original 21.02 host at 2 kHz.
-    # No interpolation and no silent reduction of the user's amplitude.
-    if type(amplitude_mv) is not int or not (
-        amplitude_mv == 5 or (amplitude_mv == 2 and frequency == 2000)
-    ):
+    if type(amplitude_mv) is not int or amplitude_mv not in (2, 5):
         raise ValueError("阻抗激励与已核对的频率、幅值不符")
-    lo, hi, ticks = CLOCKS[frequency]
+    word, _, ticks = fft_clock.fixed(frequency)
+    hi, lo = divmod(word, 1 << 14)
     return _packet(
         99,
         0,
@@ -171,11 +168,11 @@ class Timed(Check):
     def __post_init__(self):
         windows, _ = impt_clock.bounds(self.spacing_ms, self.duration_ms)
         if (
-            type(self.frequency) is not int or type(self.count) is not int
+            not fft_clock.supported(self.frequency) or type(self.count) is not int
             or type(self.step_mv) is not int or self.up is not True
-            or (self.method, self.frequency, self.count, self.step_mv) != ("IMPT", 2000, windows, 0)
+            or (self.method, self.count, self.step_mv) != ("IMPT", windows, 0)
         ):
-            raise ValueError("IMPT 定时入口仅支持已核对的 2 kHz 固定路径")
+            raise ValueError("IMPT 定时窗或定频 FFT 设置无效")
 
     @property
     def elapsed_ms(self):
@@ -292,7 +289,8 @@ class Input(WindowInput):
     def __post_init__(self):
         if type(self.external) is not bool:
             raise ValueError("阻抗接线类型无效")
-        if self.method not in METHODS or type(self.frequency) is not int or self.frequency not in CLOCKS:
+        if (self.method not in METHODS or not fft_clock.supported(self.frequency)
+                or not self.external and self.frequency not in CLOCKS):
             raise ValueError("阻抗检查的接收设置异常")
         self.check_calibration()
         allowed = range(2, 22) if self.external and self.method == "IMPE" else (5,10,11)
@@ -303,7 +301,7 @@ class Input(WindowInput):
         # FFT runs on the analysis computer, not in the minimal serial helper.
         from ..decoders.fft_adc import Window
 
-        dt = single(CLOCKS[self.frequency][2] * 2e-8)
+        dt = single(fft_clock.fixed(self.frequency)[2] / fft_clock.CLOCK)
         return Window(
             self.method,
             self.mode,
@@ -342,7 +340,7 @@ class TimedInput(Input):
     def __post_init__(self):
         if (
             type(self.length) is not int or type(self.frequency) is not int or self.external is not True
-            or (self.method, self.frequency) != ("IMPT", 2000)
+            or self.method != "IMPT" or not fft_clock.supported(self.frequency)
             or not impt_clock.MAX_ATTEMPTS <= self.length <= impt_clock.MAX_STREAM_WINDOWS
         ):
             raise ValueError("IMPT 定时窗设置异常")
@@ -389,7 +387,7 @@ def external_setup(plan, ratio):
     """
     # The acquisition factory validates the concrete canonical class first.
     # Do not import the higher-level driver here (it owns this codec).
-    if (isinstance(plan, Check) and (plan.method not in ("IMPE", "IMPT") or plan.frequency != 2000
+    if (isinstance(plan, Check) and (plan.method not in ("IMPE", "IMPT") or not fft_clock.supported(plan.frequency)
             or plan.method == "IMPT" and type(plan) is not Timed)
             or not isinstance(plan, Check) and plan.method != "IMP"):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
@@ -416,9 +414,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("阻抗接线类型无效")
     if isinstance(plan, Check) and (
         type(plan.amplitude_mv) is not int
-        or not (plan.amplitude_mv == 5 or external and plan.frequency == 2000 and plan.amplitude_mv == 2)
+        or not fft_clock.supported(plan.frequency)
+        or not external and plan.frequency not in CLOCKS
+        or not (plan.amplitude_mv == 5 or external and plan.amplitude_mv == 2)
     ):
-        raise ValueError("2 mV 仅允许外接 WE1 的 2000 Hz 定频阻抗")
+        raise ValueError("定频阻抗时钟或幅值未核对，2 mV 仅允许外接 WE1")
     if type(plan) is Timed and not external:
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     if not external and (getattr(plan, "start_mv", None) is not None or getattr(plan, "target_mv", None) is not None or (plan.method=="IMP" and plan.mv)):
@@ -594,7 +594,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                         if external:
                             series["rejected"] = {"index": i+1, "slot": 99, "pilot": pilot.hex()}
                             if isinstance(exc, IOError) and plan.amplitude_mv == 5:
-                                raise IOError(f"{exc}。请核对原 WE1 接线，2 kHz 可在方案中选择 2 mV") from exc
+                                raise IOError(f"{exc}。请核对原 WE1 接线，可在方案中选择 2 mV") from exc
                         raise
                 else:
                     # The finite block takes just over 1 s at 115200 baud.

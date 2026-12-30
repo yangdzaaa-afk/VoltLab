@@ -10,8 +10,10 @@ from functools import lru_cache
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, imp_range, lockin, spectral
+from . import dac, fft_clock, imp_range, lockin, spectral
 from .common import SENSITIVITY, _finish, _setup
+from .fft_clock import CLOCK, MODULUS
+from .fft_clock import timer as timer
 
 # (lower limit Hz, upper limit Hz, points per decade)
 BANDS = (
@@ -35,8 +37,6 @@ BANDS = (
 # Independently replayed external 21.02 low-frequency sweeps (cache hit/miss).
 # Internal-resistor BANDS remain unchanged; do not extrapolate density or endpoints.
 EXTERNAL_LOW_BANDS = ((0.1, 100, 5), (1, 1000, 5), (1, 80000, 5))
-CLOCK = 50_000_000
-MODULUS = 1 << 28
 FILTERS = ((_packet(116, 6), 5), (_packet(118, 0), 100))
 LOW = ((_packet(9, 1, 1), 5), *FILTERS)
 HIGH = (*FILTERS, (_packet(9, 0, 0), 5))
@@ -46,17 +46,6 @@ MID = ((_packet(9, 1, 1), 5), *MID_FILTERS)
 MID_BINS = {10: (205, 163, 129, 103, 82, 65, 51, 41, 32, 26, 20), 5: (205, 129, 82, 51, 32, 20)}
 MID_N = 1024
 MID_DIVISOR = 5
-
-
-def timer(f):
-    """7323C0. Minimize relative bin mismatch, with the earlier timer on ties."""
-
-    def mismatch(t):
-        cycles = single(single(t / CLOCK) * spectral.N * f)
-        n = int(cycles)
-        return min(abs(single(cycles / k) - 1.0) for k in (n, n + 1))
-
-    return min(range(100, 255), key=mismatch)
 
 
 @dataclass(frozen=True)
@@ -165,9 +154,8 @@ def tones(low, high, density):
             f0 = single(candidate * (10 * scale) / spectral.N)
             if not 0.99 * low <= f0 <= 1.01 * high:
                 continue
-            word = int(f0 * MODULUS / CLOCK + 0.001)
-            f = single(word * CLOCK / MODULUS)
-            result.append(Tone(f, word, timer(f), scale == 10_000))
+            word, f, ticks = fft_clock.tune(f0)
+            result.append(Tone(f, word, ticks, scale == 10_000))
     if low <= 100 and high > 100:
         # In the interleaved branch the host plots the target FFT grid. Do
         # not silently substitute the DDS frequency of the preceding branch.

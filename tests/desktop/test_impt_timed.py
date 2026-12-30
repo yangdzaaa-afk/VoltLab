@@ -47,8 +47,7 @@ def start(api, offer):
 def peer(monkeypatch, offer, times):
     p = external_impedance.resolve(offer["program"]["externalImpedance"])
     assert type(p) is spectral.Timed
-    fixed = spectral.Check("IMPT", 2000, 5, 0, True)
-    frames = [point(fixed, .01 * (i+1)) for i in range(len(times))]
+    frames = [point(p, .01 * (i+1), external=True) for i in range(len(times))]
     wire = setup_peer(monkeypatch, p, frames, stop_after=len(times))
     timeline = [0.0]
     previous = 0.0
@@ -174,7 +173,7 @@ def test_plan_scope_guards_and_dual_confirmation(api, monkeypatch):
     edge["fields"]["ei"] = ".01"
     assert review(api, edge)["program"]["externalImpedance"]["dc_mv"] == 10
     for fields in (dict(zdt="2.0001"), dict(duration="3600"), dict(duration="1"), dict(ei=".010001"),
-                   dict(freq="3000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on")):
+                   dict(freq="10000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on")):
         d = design()
         d["fields"].update(fields)
         assert not api.call("instrumentPlanReview", {"row": d})["ok"]

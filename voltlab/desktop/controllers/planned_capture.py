@@ -196,6 +196,10 @@ def resolve(row):
 
 def details(row, checked):
     result = _details(row, checked)
+    if row["tech"] in ("impe", "impt") and "externalImpedance" in checked:
+        from voltlab.acquisition.checks import fft_clock
+
+        result.update(fft_clock.details(checked["externalImpedance"]["frequency"]))
     if "loadLimits" in checked:
         result["loadLimits"] = checked["loadLimits"]
     return result

@@ -155,7 +155,7 @@ class SpectralHost(InternalHost):
         self.voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
         self.spec = (
             plan.channel(current, self.voltage, external=True)
-            if plan.method == "IMPE" and plan.start_mv is not None and not internal
+            if type(plan) is sp.Check and not internal
             else plan.channel(current, self.voltage)
         )
         self.simulate = frames is None
@@ -206,6 +206,26 @@ class _GridTrial(sp.Check):
         return sp.Check(self.method, self.frequency, 11, 2, self.up).channel(current, voltage)
 
 
+def verify_clocks(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    host = SpectralHost(exe)
+    cases = points = 0
+    # Both sides of the DDS word split, guard boundaries, 0.001 rounding
+    # and timer minima that differ from calculations on the requested Hz.
+    for f in (1001, 2007, 2361, 3051, 3052, 4321, 6577, 8192, 9999):
+        for method in ("IMPE", "IMPT"):
+            amplitude = 2 if (f % 2 == 1) == (method == "IMPE") else 5
+            p = sp.Check(method, f, 5, 5 if method == "IMPE" else 0, True, amplitude_mv=amplitude)
+            check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+            points += host.verify(
+                p, internal=False, check=check, current=dict(zero=0.0, gain=1.0), ratio=single(1.005)
+            )
+            cases += 1
+    return cases, points
+
+
 def verify_steps(exe):
     from voltlab.data.impedance_program import biases, legacy_biases
 
@@ -250,6 +270,11 @@ if __name__ == "__main__":
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    path = parser.parse_args().exe
+    parser.add_argument("--clocks", action="store_true")
+    args = parser.parse_args()
+    path = args.exe
+    if args.clocks:
+        print("外接定频阻抗时钟核查 %d 组、%d 点，未连接仪器。" % verify_clocks(path))
+        raise SystemExit(0)
     print("定频阻抗核查 %d 组、%d 点，未连接仪器。" % verify(path))
     print("定步长和端点容差核查 %d 组、%d 点。" % verify_steps(path))

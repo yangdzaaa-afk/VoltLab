@@ -41,7 +41,9 @@ def planned(case, rhe=False):
 def test_impt_queue_native_variable_points_and_fixture_switch(api, monkeypatch, tmp_path):
     first, times1, stored1, logical1 = planned(1, True)  # 4 windows, only 2 stored
     second, times2, stored2, logical2 = planned(0)      # 3 windows, all 3 stored
+    second["fields"]["freq"] = "8192"
     g = review(api, [(E, first), (E, second), (I, internal_plan("it"))])
+    assert g["steps"][1]["plan"]["sampleClockTicks"] == 152
     for step in g["steps"][:2]:
         f = step["plan"]
         assert f["program"]["points"] is None and f["ending"] == "native-timed-window"
@@ -193,7 +195,7 @@ def test_impt_queue_rejects_unreviewed_domain_and_clamp(api, monkeypatch, tmp_pa
     group = review(api, [(E, extended)])
     assert group["steps"][0]["plan"]["endpointGuardSeconds"] > 90
     assert group["steps"][0]["plan"]["endpointGuardPoints"] > 20
-    for scope, patch in [(I,{}),(E,{"zdt":"2.0001"}),(E,{"duration":"3600"}),(E,{"freq":"3000"})]:
+    for scope, patch in [(I,{}),(E,{"zdt":"2.0001"}),(E,{"duration":"3600"}),(E,{"freq":"1000"})]:
         d = test_impt_timed.design()
         d["fields"].update(patch)
         assert not api.call("deviceQueueReview", dict(port="COM3",title="unsupported",
