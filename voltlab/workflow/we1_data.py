@@ -67,6 +67,9 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         info["电量说明"] = "有符号原始电流乘采样间隔逐点按 float32 累积；截止比较累计电量绝对值，含等于阈值。"
         if trace.get("series", {}).get("endpoint") is not None:
             info["截止证据"] = trace["series"]["endpoint"]
+    if method in SCANS and (n:=trace["series"].get("post_stop_bytes")):
+        info["收尾说明"]=f"计划点收齐后，首次停止到第二次停止之间另收到 {n} 字节，保留原码，未计入曲线。"
+        info["结束方式"] += f"（停止后排空 {n} 字节）"
     if retain:
         info["WE1 原始记录"] = trace
     if digest:

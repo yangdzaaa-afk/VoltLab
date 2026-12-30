@@ -4,12 +4,9 @@ Original 21.02 ADC integrates I*dt, not |I|*dt. Its macro abortq compares
 the absolute accumulated charge with a non-negative limit, inclusive.
 """
 
-from dataclasses import replace
-
-from .. import ocpt_run
 from ..decoders.adc import single
-from . import we1_range
-from .common import RANGE, Internal, _finish, _setup, input_setup
+from . import native_adc, we1_range
+from .common import RANGE, Internal
 
 INTERVALS_MS = (20, 50, 100, 125, 200, 250, 500, 1000, 2000)
 LEVELS_MV = (-10, -5, 0, 5, 10)
@@ -54,22 +51,18 @@ def program(profile):
     bounds(profile)
     mv, count = profile["mv"], profile["count"]
     interval = profile["ms"] / 1000
-    # OCPT's public check is duration limited. Use the same validated timer
-    # fields without broadening its dispatch domain. Slot 26 has a separate count.
-    timer = replace(ocpt_run.plan(interval, 2), count=count)
-    dac = 32768 + 10 * mv
     code = profile.get("range_code", RANGE)
     model = Internal if code == RANGE else we1_range.Ranged
-    setup = _setup(ocpt_run.FILTER[interval], dac, 5 if code == RANGE and interval == 0.02 else 6)
+    encoded = native_adc.timed(mv, profile["ms"], count, code)
     return model(
         "i-t",
         mv,
         interval,
         count,
-        timer,
-        tuple(input_setup(code, setup)),
-        ocpt_run._series(timer, dac=dac, range_code=code, direction=int(mv < 0)),
-        _finish(),
+        encoded.timing,
+        encoded.setup,
+        encoded.request,
+        encoded.finish,
         range_code=code,
         sensitivity=single(10.0**-code),
     )

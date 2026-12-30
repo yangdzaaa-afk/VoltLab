@@ -290,6 +290,7 @@ def execute(
     if on_ready is not None and (cancel() or not on_ready(spec) or cancel()):
         report["state"] = "cancelled"
         raise InterruptedError("记录未就绪，未设置工作站输出")
+    last_scan_point = None
     launched = complete = False
     link.trace["exit_sequence"] = "pending"
     prepared = perf_counter()
@@ -417,7 +418,12 @@ def execute(
                     raise IOError("i-t 累计原始电量复算不符")
                 prior_charge = charge
             if on_point is not None:
-                on_point(row.copy())
+                if method in SCANS and i+1==spec.length:
+                    # The guard and raw capture above are synchronous. Do not
+                    # wait on the desktop's evidence lock before sending ESC.
+                    last_scan_point=row.copy()
+                else:
+                    on_point(row.copy())
             if endpoint is not None and endpoint.result is not None:
                 report["endpoint"] = endpoint.result
                 complete = True
@@ -437,14 +443,21 @@ def execute(
         raise
     finally:
         if link.aligned:
-            if launched:
-                ocpt_run._stop(link, abort=not complete or method in (*ADC_METHODS, "CPCR", "BE"))
-            for packet, delay in plan.finish:
-                link.request(packet, wait_ms=delay)
-            link.trace["exit_sequence"] = "sent"
+            try:
+                if launched:
+                    ocpt_run._stop(link, abort=not complete or method in (*ADC_METHODS, "CPCR", "BE"))
+                for packet, delay in plan.finish:
+                    link.request(packet, wait_ms=delay)
+                link.trace["exit_sequence"] = "sent"
+            finally:
+                if last_scan_point is not None:
+                    on_point(last_scan_point)
     if link.trace.get("stop", {}).get("excess_bytes"):
-        report["state"] = "review"
-        raise IOError("WE1 结束后有额外字节，需复核")
+        if complete and we1_scan.post_stop_fragment(link.trace,plan,spec):
+            report["post_stop_bytes"]=link.trace["stop"]["excess_bytes"]
+        else:
+            report["state"] = "review"
+            raise IOError("WE1 结束后有额外字节，需复核")
     if endpoint is not None or it_stop is not None:
         stop = link.trace.get("stop", {})
         if stop.get("marker_bytes") != len(ocpt_run.MARKER) or stop.get("format") != 1:

@@ -66,7 +66,7 @@ def setup(interval):
     )
 
 
-def _series(t, *, dac=32768, range_code=1, direction=0):
+def _series(t, *, dac=32768, range_code=1, direction=0, special_range=False):
     # Fields shared by several methods include constructor defaults and
     # DAC midscale. A zero-filled array is not a valid OCPT request.
     return _packet(
@@ -79,7 +79,7 @@ def _series(t, *, dac=32768, range_code=1, direction=0):
         0,
         0,
         range_code,
-        0,
+        int(special_range),
         t.reload,
         t.prescale,
         t.factor & 65535,
@@ -137,11 +137,29 @@ def _stop(link, *, abort=True):
     series = link.trace.get("series", {})
     if series.get("partial_bytes"):
         stop.update(partial_bytes=series["partial_bytes"], partial_hex=series["partial_hex"])
+    observe_scan = series.get("external") is True and series.get("spec", {}).get("method") in (
+        "CV",
+        "LSV",
+    )
+
+    def pending():
+        try:
+            return port.in_waiting
+        except (OSError, ValueError):
+            # Missing diagnostics can never prevent sending ESC.
+            return None
+
+    if observe_scan and abort:
+        stop["before_esc"] = pending()
     for _ in range(2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
         stop["sent"] += 1
         sleep(0.1)
+        if observe_scan:
+            # Record Windows queue depth after each ESC, without consuming
+            # or reclassifying any residual bytes.
+            stop.setdefault("after_esc", []).append(pending())
     # Bytes already queued during the final acquisition cannot be accepted
     # as command echoes or silently spliced onto the measured series.
     capture = bytearray()

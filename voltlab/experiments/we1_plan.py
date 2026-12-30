@@ -120,7 +120,7 @@ def resolve(row):
             if (
                 not _exact(fields, "v", rate)
                 or not _exact(fields, "si", 1)
-                or rate not in we1_check.SCAN_RATES[TECH[tech]]
+                or (not 1<=rate<=200 if extra else rate not in we1_check.SCAN_RATES[TECH[tech]])
                 or f["auto"] != "off"
             ):
                 raise ValueError("WE1 扫描限 1 mV 采样、已核对扫速、关闭自动量程")

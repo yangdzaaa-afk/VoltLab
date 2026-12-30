@@ -309,6 +309,9 @@ def _verify(trace, *, stopped):
         if be_planned or it_extended:
             _require(receipt.excess == 0, "截止后仍有未归属字节")
         tail = tail[receipt.excess :]
+    elif planned and method in we1_check.SCANS and stop.get("excess_bytes"):
+        receipt = trailer.inspect(stop)
+        tail = tail[receipt.excess:]
     else:
         _require(stop.get("excess_bytes") == 0, "停止后存在额外字节")
     _require(type(stop.get("sent")) is int, "停止状态未记录")
@@ -360,6 +363,9 @@ def _verify(trace, *, stopped):
         _require(_same(series.get("load_limits"), we1_range.limits(plan)), "WE1 负载保护与量程不符")
     else:
         _require("load_limits" not in series, "旧量程记录带有额外保护参数")
+    if method in we1_check.SCANS and (stop.get("excess_bytes") or "post_stop_bytes" in series):
+        _require(not stopped and planned and we1_check.we1_scan.post_stop_fragment(trace,plan,spec)
+                 and series.get("post_stop_bytes")==stop.get("excess_bytes"),"无法核对外接扫描停止后的排空片段")
     row_limit = spec.length if it_extended or we1_range.active(plan) or method in we1_current.METHODS else we1_check.MAX_STRIP
     _require(type(rows) is list and 2 <= len(rows) <= row_limit, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")

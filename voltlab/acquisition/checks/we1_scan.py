@@ -8,10 +8,8 @@ extend a measured axis by an extra boundary point.
 from dataclasses import dataclass
 
 from ..decoders.adc import single, sweep
-from ..ocpt import Timing, _clock
-from ..ocpt_run import _packet
-from . import we1_range
-from .common import RANGE, _finish, _setup, input_setup
+from . import native_adc, we1_range
+from .common import RANGE
 
 PROFILE_KEYS = {"start_mv", "low_mv", "high_mv", "legs", "rate"}
 RATES = {"CV": (20, 50, 100), "LSV": (10, 20, 50, 100)}
@@ -60,31 +58,46 @@ def build(method, profile, *, up):
     if (
         (
             code not in we1_range.CODES or not -we1_range.PEAK_MV <= lo <= start <= hi <= we1_range.PEAK_MV
-            or count > 3000
+            or count > 4000
             if "range_code" in profile
             else not (-10 <= lo <= start <= hi <= 10 or wider) or count > 100 or count > 2 * rate
         )
         or span <= 10  # smaller/equal spans failed the native input branch
         or first < 1
-        or not 1 <= legs <= 4
-        or rate not in RATES[method]
+        or not 1 <= legs <= (4000 if "range_code" in profile else 4)
+        or (not 1<=rate<=200 if "range_code" in profile else rate not in RATES[method])
         or method == "LSV" and (legs != 1 or first != span)
     ):
-        raise ValueError("WE1 扫描需跨度大于 10 mV、1 mV 采样、最多 4 段。100 µA/V 仅限原低幅方案，1 或 10 mA/V 最多 3000 点，LSV 为单向整跨度")
+        raise ValueError("WE1 扫描需跨度大于 10 mV、1 mV 采样。100 µA/V 仅限原低幅方案，1 或 10 mA/V 支持整数 1–200 mV/s、最多 4000 点，LSV 为单向整跨度")
     period = 1 / rate
-    reload, prescale, factor = _clock(single(period / 10))
-    dac = 32768 + 10 * start
-    args = [0] * 37
-    args[0], args[1], args[7] = dac, 32768, code
-    args[9:12] = [reload, prescale, factor or 0]
-    args[15] = count
-    args[17:22] = [first, span, 4, 10, 50000 // rate]
-    args[24:26] = [legs, int(up)]
-    timing = Timing(single(period), count, 4, reload, prescale, factor or 0, 10 * args[21], 0)
-    setup = _setup(5 if rate == 100 else 6, dac, 6, 6 if rate == 10 else 5)
+    encoded = native_adc.sweep(method, start, lo, hi, legs, up, rate, 1, code)
     return Scan(
-        method, start, period, count, timing,
-        tuple(input_setup(code, setup)),
-        _packet(13, *args), _finish(), width=span, rate=rate, up=up, segments=legs,
+        method, start, period, count, encoded.timing,
+        encoded.setup, encoded.request, encoded.finish, width=span, rate=rate, up=up, segments=legs,
         low_mv=lo, high_mv=hi, range_code=code, sensitivity=single(10.0**-code),
     )
+
+
+def post_stop_fragment(trace, plan, spec):
+    """Prove bytes were pending only between the two ESC writes.
+
+    Never consume them as samples, trim the tail or infer a missing word.
+    An unread byte at completion, an entire extra ADC word, a missing
+    boundary, or any non-ordinary exit still requires review.
+    """
+    from .. import trailer
+
+    if not isinstance(plan, Scan) or not we1_range.active(plan):
+        return False
+    series=trace["series"]
+    stop=trace["stop"]
+    receipt=trailer.inspect(stop)
+    n=receipt.excess
+    return (trace["firmware"]["version"]=="22.02" and trace.get("exit_sequence")=="sent"
+            and spec.size==4 and series["received"]==len(series["readings"])==spec.length==plan.count
+            and not series.get("partial_hex") and not receipt.interrupted
+            and stop.get("format")==1 and stop.get("sent")==2 and 0<n<spec.size
+            and stop.get("before_esc")==0 and stop.get("after_esc")==[n,n+len(trailer.MARKER)]
+            and receipt.tail[n:]==trailer.MARKER and receipt.marker==len(trailer.MARKER)
+            and 400<=stop.get("quiet_ms",0)<=3500
+            and stop.get("replies") in (["55","aa"],["e0e0e0e0e055","aa"]))

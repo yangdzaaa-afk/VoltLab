@@ -31,6 +31,8 @@ def simulate(monkeypatch, row, samples):
     "tech,fields,count,current,code",
     [
         ("cv", dict(el="-.5", eh=".5", v="100"), 1500, 0.0004, 3),
+        ("cv", dict(ei="-.4", el="-.4", eh=".4", cl="5", v="173"), 4000, 0.00036, 3),
+        ("lsv", dict(ei="-.025", ef=".025", v="7"), 50, 0.00002, 3),
         ("lsv", dict(ei="0", ef="1", v="100"), 1000, 0.0009, 3),
         ("lsv", dict(ei="1", ef="-1.1", v="50"), 2100, -0.001, 2),
         ("it", dict(ei="-.5", dt=".5", duration="10"), 20, -0.00045, 3),
@@ -162,3 +164,44 @@ def test_wide_review_missing_guard_or_queued(api, monkeypatch):
     monkeypatch.setitem(capture.COMMANDS, command, incomplete)
     result = api.call("instrumentPlanReview", dict(row=d, scope=endpoint.SCOPE))
     assert not result["ok"] and "负载保护" in result["error"]
+
+
+@pytest.mark.parametrize("where", ["before", "during", "whole"])
+def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where):
+    d = design("lsv", ei="0", ef=".1", sens=".001", v="173")
+    wire, _ = simulate(monkeypatch, d, [0.00003] * 100)
+    write = wire.write
+
+    def inject(data):
+        result = write(data)
+        if data == b"\x1b" and wire.stops == 1 and where != "before":
+            wire.rx += b"\x01\x7a" if where == "during" else bytes(4)
+        return result
+
+    wire.write = inject
+    if where == "before":
+        i = next(j for j, (query, _) in enumerate(wire.steps) if query[2:] == wire.launch)
+        pkt, payload = wire.steps[i]
+        wire.steps[i] = (pkt, payload + b"\xef")
+    started = endpoint.start(api, endpoint.review(api, d))
+    api._session.thread.join(5)
+    assert api._session.trace["closed"]
+    if where != "during":
+        assert api._session.error or api._session.message
+        assert api._session.trace["series"]["state"] == "review"
+        return
+    [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
+    assert state == "complete" and len(x) == 100 and "排空 2 字节" in name.metadata["结束方式"]
+    trace = name.metadata["WE1 原始记录"]
+    assert trace["stop"]["tail_hex"].startswith("017a55")
+    for k, bad in (
+        ("before_esc", 1),
+        ("after_esc", [1, 13]),
+        ("after_esc", [2, 14]),
+        ("replies", ["55"]),
+        ("quiet_ms", 0),
+    ):
+        altered = deepcopy(trace)
+        altered["stop"][k] = bad
+        with pytest.raises(ValueError):
+            verify(altered)
