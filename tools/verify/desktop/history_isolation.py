@@ -28,7 +28,12 @@ def exercise(host, active, source, initial_bytes, stage_file, release):
     evaluate, until, click = controls(active._window)
     loaded = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(loaded + " && view==='wave'", "实验设计")
-    evaluate("pick('ocp'); true")
+    # The application no longer invents a reference at first launch. These
+    # conditions belong only to this synthetic OCPT fixture.
+    evaluate(
+        "applySettings({ref:{kind:'ags',offset:'',ph:'7',temp:'25'},area:''},'wave');"
+        "setBasis('rhe');pick('ocp');true"
+    )
     click("#benchStart")
     until(
         "$('benchPort')?.value==='COM8' && $('benchDuration') && !$('benchIsolated').checked",

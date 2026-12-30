@@ -41,8 +41,11 @@ def check_phases(ev, until, click, loaded):
     )
     until(loaded + " && !playing && axes?.stages?.complete===3 && activeKind==='t'", "收齐 CP 两路")
     assert ev(
-        "files.slice(-2).every(row=>row[2]===30) && $('live').textContent.includes('60 点') && !document.querySelector('#notes tr.invalid')"
-    )
+        "files.slice(-2).every(row=>row[2]===30)"
+        " && $('live').textContent.includes('点数符合计划')"
+        " && ['恒流段电位 30 / 30 点','保持段电流 30 / 30 点'].every(s=>$('live').textContent.includes(s))"
+        " && !document.querySelector('#notes tr.invalid')"
+    ), ev("$('live').textContent")
     assert ev("axes.stages.rows.every((r,i)=>Math.abs(r.level-[0,.8,0][i])<.00001)")
     ev("selectFiles([files.length-2]);true")
     until(loaded + " && axes?.stages?.voltage && axes.stages.complete===3", "重新选择电位")

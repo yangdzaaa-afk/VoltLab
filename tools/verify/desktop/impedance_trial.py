@@ -15,8 +15,10 @@ def check_impedance(ev, until, click, loaded):
     until(loaded + " && files[checked()[0]][6].channel==='Im'", "阻抗虚部")
     run("impt", freq=0.2, zcycles=2, zdt=2, duration=60)
     assert ev(
-        "activeKind==='ZT' && files.slice(-3).every(r=>r[2]===6) && $('readout').innerText.includes('60 s')"
-    )
+        "activeKind==='ZT' && files.slice(-3).every(r=>r[2]===6)"
+        " && axes.timeAxis.unit==='min' && axes.timeAxis.divisor===60"
+        " && axes.x[1]>=60 && $('readout').innerText.includes('1 min')"
+    ), ev("JSON.stringify({time:axes.timeAxis,readout:$('readout').innerText})")
     click("#reuseTrial")
     until(
         loaded + " && view==='wave' && $('field_zdt').value==='2' && $('field_zcycles').value==='2'",

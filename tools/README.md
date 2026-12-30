@@ -10,6 +10,8 @@
 | [实时视图](verify/desktop/live_view.py)，隐藏 WebView2 中的缩放保持、自动单位、CSV/Excel 数值及归档移动重开 | `python -X utf8 -m tools.verify.desktop.live_view` |
 | [历史隔离与阶段快照](verify/desktop/history_isolation.py)，只用模拟 USB 和合成记录 | `python -X utf8 -m tools.verify.desktop.history_isolation` |
 | [记录保留策略](verify/desktop/record_retention.py)，原生 WebView2 关闭、取消、否决、跨窗口引用及异常恢复，只用临时合成记录 | `python -X utf8 -m tools.verify.desktop.record_retention` |
+| [工作流审计](verify/desktop/workflow_audit.py)，原生 WebView2 坐标轴和图例编辑、导航语言、CSV 来源及参比改变后的拟合坐标 | `python -X utf8 -m tools.verify.desktop.workflow_audit` |
+| [离线性能](verify/desktop/live_performance.py)，百万合成点、阶段快照和最多 60 份历史副本，不含 WebView2 绘制或硬件 | `python -X utf8 -m tools.verify.desktop.live_performance --million --history 60` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
 | [长时采集离线压力验收](verify/desktop/live_performance.py)，默认 12 万点、10 万点阶段 VLT；可选 `--million` 或 `--history 60` | `python -X utf8 -m tools.verify.desktop.live_performance` |
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
