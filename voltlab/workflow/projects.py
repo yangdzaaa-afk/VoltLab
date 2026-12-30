@@ -100,7 +100,7 @@ def _analysis_conditions(state, items):
         if (
             not ids
             or key != ",".join(map(str, ids))
-            or condition.get("basis") not in ("original", "rhe", "raw")
+            or condition.get("basis") not in ("original", "rhe", "raw", "recorded")
             or condition.get("conditionMode") not in ("confirmed", "saved")
             or not isinstance(condition.get("area"), str)
             or not _form(condition.get("ref"))
@@ -127,7 +127,7 @@ def _review(items, state):
         or not 1 <= state["limit"] <= 100
         or not _form(state["options"])
         or not state["options"].get("mode")
-        or state["options"].get("basis") not in ("rhe", "raw", "original")
+        or state["options"].get("basis") not in ("rhe", "raw", "original", "recorded")
         or not all(_form(state["styles"][v]) for v in VIEWS)
         or not all(
             state["models"][k] is None or isinstance(state["models"][k], dict)

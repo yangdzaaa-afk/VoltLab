@@ -120,6 +120,8 @@ def clear(api, _cmd, _p):
     api._editor = None
     api._examples = None
     api._items.clear()
+    api._session_received.clear()
+    api._capture.ids = []
     return
 
 

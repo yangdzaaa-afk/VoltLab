@@ -94,6 +94,8 @@ def data_table(api, cmd, p):
 
 
 def check_recipe(api, cmd, p):
+    if p["o"].get("basis") == "recorded" or p["o"].get("area") == "recorded":
+        raise ValueError("按各记录换算的叠图暂不支持共同处理步骤，请分别选择曲线处理")
     if api._capture.pending:
         items, _ = api._session.snapshot()
     else:
@@ -126,6 +128,15 @@ def point_selection(api, cmd, p):
     if view is None or view.token != p["token"]:
         raise ValueError("预览已更新，请重新选点")
     return view.select(p)
+
+
+def cap_target(api, _cmd, p):
+    from voltlab.workflow.capacitance import recommend
+
+    ids = p["ids"]
+    if len(set(ids)) != len(ids) or any(type(i) is not int or i < 0 or i >= len(api._items) for i in ids):
+        raise ValueError("请重新选择有效的 CV 曲线")
+    return recommend([api._items[i] for i in ids], p["o"])
 
 
 def display(api, result, options, bounds=None):
@@ -197,6 +208,7 @@ COMMANDS = {
     "pointPreview": check_recipe,
     "pointSelection": point_selection,
     "pointClose": point_selection,
+    "capTarget": cap_target,
     "preview": render,
     "png": render,
     "svg": render,

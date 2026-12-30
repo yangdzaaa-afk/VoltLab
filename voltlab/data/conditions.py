@@ -109,6 +109,7 @@ def comparison(items):
 MEASURED = "测量条件"
 POTENTIAL = frozenset(("E", "V", "ZE"))
 DENSITY = frozenset(("E", "t"))
+RECORDED = "recorded"
 
 
 def measured(info):
@@ -171,6 +172,9 @@ def analysis_defaults(items):
             settings["basis"] = "rhe"
         elif all(b == "raw" for b in bases) and _same(offsets):
             settings.update(values[0][0])
+        elif all(v is not None for v in offsets):
+            settings["basis"] = RECORDED
+            reference_warnings.append("按各曲线已记录的参比分别换算到 RHE；已是 RHE 的曲线不再平移。")
         else:
             settings["basis"] = "original"
             reason = "存在缺失的参比条件" if None in bases else "参比标度或偏移不同"
@@ -183,9 +187,11 @@ def analysis_defaults(items):
         areas = [v[2] for v in values]
         if _same(areas):
             settings["area"] = str(areas[0])
+        elif all(a is not None for a in areas):
+            settings["area"] = RECORDED
+            warnings.append("各曲线按各自已记录的电极面积归一化，轴单位一致。")
         else:
-            reason = "存在未记录的电极面积" if None in areas else "电极面积不同"
-            warnings.append(reason + "；显示绝对电流，不自动归一化。")
+            warnings.append("存在未记录的电极面积；显示绝对电流，不自动归一化。")
     return dict(
         settings=settings, warnings=[*reference_warnings, *warnings], referenceWarnings=reference_warnings
     )
@@ -238,17 +244,25 @@ def analysis_conditions(items, options):
                 raise ValueError("各记录的参比偏移并不相同；不能套用共同偏移，请单独换算或保留原始电位")
         if None in bases:
             checks.append("当前分析使用已确认的参比标度；原始记录中缺失的条件未被补写。")
+    elif basis == RECORDED and kind in POTENTIAL:
+        if any(v[1] is None for v in values):
+            raise ValueError("存在未确认参比，请补齐各记录参比或统一显示原始电位")
+        checks.append("按各曲线已记录的参比分别换算到 RHE。")
     elif original:
-        # If the sources are known to be already in RHE, or cannot be
-        # compared, an unchanged display must not be labelled raw reference.
-        checks.extend(default["referenceWarnings"])
-        original = any(v[0].get("basis") == "rhe" for v in values) or (
-            len(items) > 1 and default["settings"]["basis"] == "original"
-        )
+        # An unconverted view of heterogeneous or already converted source
+        # scales must never masquerade as a single common raw reference.
+        heterogeneous = len(items) > 1 and default["settings"]["basis"] in ("original", RECORDED)
+        if heterogeneous:
+            checks.append("按原始电位叠图，各记录参比可能不同，不能视为同一电位基准。")
+        original = heterogeneous or any(v[0].get("basis") == "rhe" for v in values)
 
     if kind in DENSITY:
         area = options.get("area")
-        if area not in ("", None):
+        if area == RECORDED:
+            if any(v[2] is None for v in values):
+                raise ValueError("存在未记录面积，请补齐各曲线面积或查看绝对电流")
+            checks.append("各曲线按各自已记录的电极面积归一化。")
+        elif area not in ("", None):
             try:
                 area = float(area)
                 if not math.isfinite(area) or area <= 0:
@@ -265,3 +279,66 @@ def analysis_conditions(items, options):
         elif len(items) > 1 and not _same([v[2] for v in values]):
             checks.append("面积缺失或不同，叠图使用绝对电流。")
     return list(dict.fromkeys(checks)), original
+
+
+def _finite(value, label):
+    if value in ("", None):
+        return 0.0
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        result = float(value)
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError(f"{label}需为有效数值") from None
+    if not math.isfinite(result):
+        raise ValueError(f"{label}需为有限数值")
+    return result
+
+
+def recorded_transforms(items, options):
+    """Build actual transforms exclusively from verified source metadata.
+
+    The transform list in a report is provenance, not an input capability.
+    Recompute it on every render, export and restore from the source conditions.
+    """
+    options.pop("conditionTransforms", None)
+    potential = options.get("basis") == RECORDED
+    density = options.get("area") == RECORDED
+    kind = items[0][1][0]
+    mode = options.get("mode", "raw")
+    values = [measured(getattr(name, "metadata", None) or {}) for name, _ in items]
+    if mode == "cap" and (
+        potential or density or options.get("conditionMode") in ("recorded", "confirmed", "saved")
+    ):
+        known_areas = [v[2] for v in values if v[2] is not None]
+        if known_areas and not _same(known_areas):
+            raise ValueError("各 CV 的已记录面积不同，不能合并拟合一个 Cdl/ECSA；请选择同一电极")
+    if not potential and not density:
+        return None
+    if (kind not in POTENTIAL and potential) or (kind not in DENSITY and density):
+        raise ValueError("该坐标类型不支持按记录换算")
+    if mode not in ("raw", "cap") or options.get("recipe") or _finite(options.get("r"), "iR 电阻"):
+        raise ValueError(
+            "按各记录换算暂适用于原始叠图和同面积 Cdl/ECSA；其他分析或 iR 请分别选择曲线处理"
+        )
+    if potential and any(v[1] is None for v in values):
+        raise ValueError("存在未确认的参比，请补齐条件或显示原始电位")
+    if density and any(v[2] is None for v in values):
+        raise ValueError("存在未记录面积，请补齐面积或显示绝对电流")
+    area = None if density else _finite(options.get("area"), "面积")
+    shift = None if potential else _finite(options.get("shift"), "参比偏移")
+    if area is not None and area < 0:
+        raise ValueError("面积需为正")
+    rhe = potential or bool(options.get("shift"))
+    result = [(a if density else area, offset if potential else shift) for _, offset, a in values]
+    details = [
+        dict(
+            trace=str(name),
+            sourceBasis=source.get("basis", "original"),
+            shiftV=offset if rhe else None,
+            areaCm2=a or None,
+        )
+        for (name, _), (source, _, _), (a, offset) in zip(items, values, result, strict=True)
+    ]
+    options["conditionTransforms"] = details
+    return dict(rhe=rhe, values=result, details=details)

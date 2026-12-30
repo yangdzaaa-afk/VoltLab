@@ -10,7 +10,7 @@ from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
 from voltlab.data import be, bench, current_program, noise, phases
-from voltlab.data.conditions import analysis_conditions
+from voltlab.data.conditions import RECORDED, analysis_conditions, recorded_transforms
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -81,7 +81,7 @@ def prepare(items, o, preview=False):
     ):
         raise ValueError("所选曲线的电位基准不能确认一致，请先确认参比后再做联合分析")
     if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
-        o["shift"] = potential_shift(items[0][1][0], o)
+        o["shift"] = "" if o["basis"] == RECORDED else potential_shift(items[0][1][0], o)
     elif items[0][1][0] == "t" and phases.phased(items[0][0]):
         # One saved set of conditions is reused across both channels. Only
         # voltage levels in the stage table use the reference on a current trace.
@@ -118,7 +118,19 @@ def prepare(items, o, preview=False):
                 checks.append("离线试算 · " + str(name) + "  ·  " + extra["text"])
         if event:
             checks.append("离线试算 · " + str(name) + "  ·  " + event["text"])
-    result = analyze(items, o, preview)
+    transforms = recorded_transforms(items, o)
+    if transforms:
+        o.pop("currentRule", None)
+        result = scale_current(process(items, o, trace_conditions=transforms), o.setdefault("paper", {}))
+        for detail in transforms["details"]:
+            offset, area = detail["shiftV"], detail["areaCm2"]
+            parts = ([f"RHE 偏移 {offset:+.6g} V"] if offset is not None else []) + (
+                [f"面积 {area:.6g} cm²"] if area is not None else []
+            )
+            if parts:
+                checks.append(detail["trace"] + " · " + "；".join(parts))
+    else:
+        result = analyze(items, o, preview)
     if mixed_original:
         labels, rows, notes = result
         labels = tuple(

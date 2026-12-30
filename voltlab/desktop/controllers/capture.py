@@ -75,6 +75,8 @@ class Workspace:
     def publish(self, api, items, channel, options):
         if self.pending:
             self.ids = api._add(items)[1] if items else []
+            source = "device" if self.instrument else "offline"
+            api._session_received.update((i, source) for i in self.ids)
             self.pending = False
         return dict(files=api._list(), ids=self.ids[channel : channel + 1], options=options)
 

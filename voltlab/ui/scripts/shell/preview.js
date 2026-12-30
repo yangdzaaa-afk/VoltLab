@@ -37,14 +37,14 @@ function payload() {
     k = files[ids[0]]?.[1]
   const o = {
     ...Object.fromEntries(new FormData($('options'))),
-    area: $('area').value,
+    area: conditionScope.area(),
     limit: $('limit').value,
     ref: ref(),
     paper: paper(),
   }
   if (view === 'curve' && !playing && ids.length && !internalSelection(ids) && !we1Selection(ids))
     o.conditionMode = conditionScope.mode()
-  if (o.basis === 'original') {
+  if (['original', 'recorded'].includes(o.basis)) {
     delete o.ref
     o.shift = ''
   }
@@ -143,6 +143,7 @@ function schedule(ms = 220, retain = false) {
       const shift = needsRef ? await api('reference', ref()) : null
       if (r !== revision) return
       const original = view === 'curve' && $('options').elements.basis.value === 'original'
+      const individual = view === 'curve' && $('options').elements.basis.value === 'recorded'
       text(
         'shift',
         internal
@@ -155,7 +156,9 @@ function schedule(ms = 220, retain = false) {
                 ? '未记录参比 · 显示原始电位'
                 : original
                   ? '原始电位 · 不换算 RHE'
-                  : '当前数据不换算电位',
+                  : individual
+                    ? '各记录参比 · 分别换算 RHE'
+                    : '当前数据不换算电位',
       )
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })

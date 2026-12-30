@@ -72,6 +72,8 @@ class Api:
         self._name = ""
         self._number = 0
         self._items = []
+        # Presentation-only membership in this open acquisition workspace.
+        self._session_received = {}
         # Only user-selected VLT paths are registered, per window and in memory.
         self._opened_records = {}
         self._we1_report = None
@@ -148,7 +150,7 @@ class Api:
 
     def _list(self, items=None):
         rows = []
-        for name, d in self._items if items is None else items:
+        for i, (name, d) in enumerate(self._items if items is None else items):
             row = (name, d[0], len(d[1]), getattr(name, "scan", None), getattr(name, "technique", None))
             internal = bench.internal(name)
             details = fourier.available((name, d), check_turn=True)
@@ -188,6 +190,10 @@ class Api:
                         row[-1]["pulseMode"] = mode
                     else:
                         row += ((None,) if len(row) == 5 else ()) + ({"pulseMode": mode},)
+            if items is None and (received := self._session_received.get(i)) is not None:
+                if not isinstance(row[-1], dict):
+                    row += ((None,) if len(row) == 5 else ()) + ({},)
+                row[-1]["sessionReceived"] = received
             rows.append(row)
         return rows
 

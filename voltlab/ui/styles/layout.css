@@ -103,6 +103,16 @@ body:not(.planView) #lower,
   width: 100%;
   font-size: 13px;
 }
+#libraryScope {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 13px;
+}
+#libraryFilterStatus {
+  color: var(--dim);
+  display: block;
+  margin-top: 4px;
+}
 #find .foot {
   margin-top: 8px;
 }
