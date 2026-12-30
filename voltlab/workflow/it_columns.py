@@ -11,6 +11,23 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
 
+CLOCK = "index-ms-v1"
+VENDOR_TIME = "原厂累加时间 / s"
+INTEGRAL = "按设定间隔积分电量 / C"
+
+
+def clocks(name, ms, native, current):
+    """Keep the native abscissa and cutoff separate from the full precision timeline."""
+    name.metadata["采样间隔 / s"] = ms / 1000
+    name.metadata["时间步长 / ms"] = ms
+    name.metadata["坐标来源"] = "接收序号乘方案采样间隔，首点为一个间隔。原厂累加时间、主机收到时间另列。"
+    name.metadata["电量说明"] += " 另按设定间隔以双精度积分供分析，不参与截止判断。"
+    axis = name.source["接收序号"] * ms / 1000
+    name.source["仪器采样时间 / s"] = axis
+    name.source[VENDOR_TIME] = native
+    name.source[INTEGRAL] = np.cumsum(current * (ms / 1000), dtype=np.float64)
+    return axis
+
 
 class TimedColumns:
     def __init__(self, items, spec):
@@ -21,6 +38,7 @@ class TimedColumns:
         self.template = name
         self.n = 0
         self.dt = single(spec.interval)
+        self.ms = name.metadata.get("时间步长 / ms")
         self.columns = ("x", "y", *name.source)
         self.word = f"原码字节 1–{spec.size} / LE"
         self.area = name.metadata.get("方案面积 / cm²")
@@ -33,6 +51,8 @@ class TimedColumns:
             self.word,
             "ADC 校正电压 / V",
         }
+        if self.ms:
+            expected.update((VENDOR_TIME, INTEGRAL))
         if self.area:
             expected.add("方案折算电流密度 / (mA/cm²)")
         if expected != set(name.source):
@@ -51,17 +71,24 @@ class TimedColumns:
                 new[:n] = old[:n]
                 self.data[key] = new
         d = self.data
-        pos = d["x"][n - 1] if n else 0.0
+        pos = float(d[VENDOR_TIME if self.ms else "x"][n - 1]) if n else 0.0
+        integral = float(d[INTEGRAL][n - 1]) if self.ms and n else 0.0
         charge = d["接收累积电量 / C"][n - 1] if n else 0.0
         for i, sample in enumerate(samples, n):
             if sample.index != i + 1 or len(sample.raw) != self.spec.size:
                 raise ValueError("i-t 追加序号或原码长度不符")
             pos = single(pos + self.dt)
             charge = self.spec.sample(sample.raw, i, charge).charge
-            d["x"][i] = pos
+            if self.ms:
+                integral += sample.value * (self.ms / 1000)
+                d[INTEGRAL][i] = integral
+                d[VENDOR_TIME][i] = pos
+                d["x"][i] = sample.index * self.ms / 1000
+            else:
+                d["x"][i] = pos
             d["y"][i] = sample.value
             d["接收序号"][i] = sample.index
-            d["仪器采样时间 / s"][i] = sample.index * self.spec.interval
+            d["仪器采样时间 / s"][i] = d["x"][i] if self.ms else sample.index * self.spec.interval
             d["主机收到时间 / s"][i] = sample.arrival
             d["溢出标志"][i] = 0
             d["接收累积电量 / C"][i] = charge

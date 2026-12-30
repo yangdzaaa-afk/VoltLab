@@ -12,7 +12,7 @@ from voltlab.acquisition.we1_record import LiveEvidence, Verified
 from voltlab.experiments import we1_plan
 
 from . import we1_data
-from .it_columns import TimedColumns
+from .it_columns import CLOCK, TimedColumns
 from .sessions import Recorder, Recording, describe_items, load
 from .streaming import Stream
 
@@ -92,6 +92,8 @@ class We1Stream(Stream):
             (),
             (),
         )
+        if plan.method == "i-t" and it_endpoint.extended(params.get("profile")):
+            self.trace["time_axis"] = self.base.trace["time_axis"] = CLOCK
         self.holds = plan.method == "CP" and bool(plan.current_count)
         self.variable = plan.method == "PSA"
         self.be_endpoint = plan.method == "BE" and "profile" in params

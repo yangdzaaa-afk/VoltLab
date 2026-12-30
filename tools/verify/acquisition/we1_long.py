@@ -20,12 +20,12 @@ from voltlab.desktop.controllers import capture
 from voltlab.workflow import sessions
 
 
-def produce(root, interrupted):
+def produce(root, interrupted, ms):
     def forbidden(*args, **kwargs):
         raise AssertionError("No real connection allowed")
 
-    n = 172800 if interrupted else 86400
-    row = bench.design(dt=".5" if interrupted else "1", duration="86400")
+    n = 86_400_000 // ms
+    row = bench.design(dt=str(ms / 1000), duration="86400")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(station, "configured", forbidden)
         mp.setattr(we1_check, "isolated", forbidden)
@@ -75,7 +75,11 @@ def produce(root, interrupted):
                 sleep(0.01)
             assert not interrupted and not wire.steps and wire.stops == 2
             assert live.state == "complete" and not live.error, live.error
-            assert mark and first is not None and np.array_equal(first, np.arange(1, len(first) + 1))
+            assert (
+                mark
+                and first is not None
+                and np.array_equal(first, np.arange(1, len(first) + 1) * ms / 1000)
+            )
             print(json.dumps(dict(count=n, mark=mark)), flush=True)
         finally:
             resume.set()
@@ -83,13 +87,13 @@ def produce(root, interrupted):
             api._shutdown()
 
 
-def verify(root, interrupted):
+def verify(root, interrupted, ms):
     from tests.desktop.test_we1_plan import design
     from voltlab.experiments.we1_plan import resolve
 
-    dt = ".5" if interrupted else "1"
+    dt = str(ms / 1000)
     p = subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", __spec__.name, str(root), str(int(interrupted))],
+        [sys.executable, "-X", "utf8", "-m", __spec__.name, str(root), str(int(interrupted)), str(ms)],
         capture_output=True,
         encoding="utf-8",
         timeout=205,
@@ -100,8 +104,13 @@ def verify(root, interrupted):
     [path] = root.glob("*.vlt")
     [(name, (_, x, y, _))], _, status = sessions.load(path)
     assert status == ("incomplete" if interrupted else "complete")
-    assert len(x) == event["count"] == (70000 if interrupted else 86400)
-    assert np.array_equal(x, np.arange(1, len(x) + 1) * float(dt))
+    assert len(x) == event["count"] == (70000 if interrupted else 86_400_000 // ms)
+    assert np.array_equal(x, np.arange(1, len(x) + 1) * ms / 1000)
+    assert np.array_equal(x, name.source["仪器采样时间 / s"])
+    assert np.array_equal(name.source["按设定间隔积分电量 / C"], np.cumsum(y * (ms / 1000)))
+    native = np.cumsum(np.full(len(x), ms / 1000, dtype=np.float32))
+    assert np.array_equal(name.source["原厂累加时间 / s"], native)
+    print("last / s", x[-1], "original / s", float(native[-1]))
     row = design("it", dt=dt, duration="86400", ei=".005", charge="")
     config = resolve(row)[0]
     spec = we1_check.program(**we1_check.configuration(config)).channel(COEFF)
@@ -121,9 +130,9 @@ def verify(root, interrupted):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("requires Python assertions")
-    if len(sys.argv) == 3:
-        produce(Path(sys.argv[1]), bool(int(sys.argv[2])))
+    if len(sys.argv) == 4:
+        produce(Path(sys.argv[1]), bool(int(sys.argv[2])), int(sys.argv[3]))
     else:
         for cut in (False, True):
             with tempfile.TemporaryDirectory(prefix="voltlab-clock-", dir=Path.cwd()) as folder:
-                verify(Path(folder), cut)
+                verify(Path(folder), cut, 500 if cut else (400 if "--fractional" in sys.argv else 1000))

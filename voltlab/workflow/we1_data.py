@@ -15,6 +15,8 @@ from voltlab.data import TraceName
 from voltlab.experiments import we1_plan
 from voltlab.experiments.operating_plan import compile_operating_plan
 
+from . import it_columns
+
 LIVE = "we1-live"
 
 
@@ -214,6 +216,10 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     else:
         x = np.array([record.plan.native.coordinate(s.index) if method == "HMV" else s.time for s in p])
     y = np.array([s.value for s in p])
+    if "time_axis" in trace:
+        if not it_extended or trace["time_axis"] != it_columns.CLOCK or trace.get("driver_revision") != we1_check.PLAN_REVISION:
+            raise ValueError("i-t 时间轴与采样程序不符")
+        x = it_columns.clocks(name, it_profile["ms"], x, y)
     audit = trace.get("designCoordinates")
     if audit and audit.get("displayCurrentBasis") == "density":
         # Geometry is a design input. Keep measured V/A and all raw words

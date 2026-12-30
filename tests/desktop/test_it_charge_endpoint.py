@@ -295,3 +295,31 @@ def test_it_review_non_preset_time_and_charge(api):
     assert review(api, design(dt="2", duration="86400"))["program"]["points"] == 43200
     for dt in (.01, .0115, .0140001, 50.001, float("nan"), True):
         assert not it_endpoint.valid_interval(dt)
+
+
+def test_new_fractional_axis_preserves_native_counter_and_legacy(api, monkeypatch, tmp_path):
+    import numpy as np
+
+    from voltlab.acquisition.decoders.adc import timed
+    from voltlab.workflow import we1_data
+
+    d = design(dt=".333", duration="40.959")
+    wire, plan = wirepoints(monkeypatch,d,[4e-6]*123)
+    started=start(api,review(api,d))
+    api._session.thread.join(8)
+    assert not wire.steps and api._session.state == "complete"
+    [(name, (_,x,y,_))], _, _ = sessions.load(tmp_path / started["record"])
+    axis=np.arange(1,124)*333/1000
+    native=np.array(list(timed(plan.channel(COEFF))))
+    assert native[-1]!=axis[-1]
+    np.testing.assert_array_equal(x,axis)
+    np.testing.assert_array_equal(name.source["原厂累加时间 / s"],native)
+    np.testing.assert_array_equal(name.source["按设定间隔积分电量 / C"],np.cumsum(y*.333))
+    trace=deepcopy(name.metadata["WE1 原始记录"])
+    trace.pop("time_axis")
+    [(legacy,(_,axis,_,_))]=we1_data.items(verify(trace))
+    np.testing.assert_array_equal(axis,native)
+    assert "原厂累加时间 / s" not in legacy.source
+    trace["time_axis"]="invalid"
+    with pytest.raises(ValueError,match="时间轴"):
+        we1_data.items(verify(trace))
