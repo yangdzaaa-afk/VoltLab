@@ -61,6 +61,9 @@ def peer(monkeypatch, tmp_path):
         return port
 
     monkeypatch.setattr(chi660.serial, "Serial", create)
+    # These transaction tests use a scripted port. A real offline vendor
+    # process elsewhere on the desktop must not change their inputs.
+    monkeypatch.setattr(chi660, "require_idle", lambda: None)
     monkeypatch.setattr(device_gate, "folder", lambda: tmp_path)
     monkeypatch.setattr(
         chi660.list_ports, "comports", lambda: [SimpleNamespace(device="COM4", vid=0x10C4, pid=0xEA60)]
@@ -68,6 +71,18 @@ def peer(monkeypatch, tmp_path):
     for module in (chi660, link660):
         monkeypatch.setattr(module, "sleep", lambda t: None)
     return port
+
+
+def test_busy_vendor_guard_prevents_the_scripted_port_from_opening(peer, monkeypatch, capsys):
+    def busy():
+        raise OSError("本机辰华软件正在运行，请先退出再连接工作站")
+
+    monkeypatch.setattr(chi660, "require_idle", busy)
+    assert link_check.main(ARGS) == 1
+    fields = json.loads(capsys.readouterr().out)
+    assert "辰华软件正在运行" in fields["error"]
+    assert not peer.is_open and not peer.sent
+    assert "spot" not in fields and "closed" not in fields
 
 
 @pytest.mark.parametrize("profile", range(4))
