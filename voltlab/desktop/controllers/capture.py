@@ -584,6 +584,24 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     return _start_we1(api, p, config, design=review["inputPlan"], plan_context=plan_context)
 
 
+def start_passive(api, p, context):
+    _idle(api)
+    if (p.get("confirmed") is not True or p.get("scope") != "external-we1-only"
+            or p.get("port") not in candidates() or api._capture.sequence_slot is not None):
+        raise ValueError("仅支持本机已核对的原 WE1 无源模拟电解池单项采集")
+    if device_gate.blocked(p["port"]):
+        raise IOError(device_gate.BLOCKED)
+    cfg = context["program"]
+    settings = dict(mode="raw", basis="original", currentSign="record", area="", shift="",
+                    limit=100, paper=preferences(p["paper"]),
+                    plannedDeviceCheck=context, conditionsFrom=context["row"])
+    return _start_record(api, InstrumentStream(
+        port=p["port"], confirmed=True, interval=cfg["interval"],
+        points=cfg["points"], settings=settings, internal=cfg["externalProgram"],
+        external_we1_program=True,
+    ))
+
+
 def _start_we1_impedance(api, p, config, review, *, plan_context=None):
     from voltlab.experiments.operating_plan import compile_operating_plan
 

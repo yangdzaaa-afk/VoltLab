@@ -36,6 +36,8 @@ def visible_name(name, count, *, bookmark=False):
                 "停止通信",
                 "阻抗通信中断",
                 "拒绝的阻抗原码",
+                "拒绝的外接原码",
+                "外接原码 SHA256",
                 "定时未完成窗",
                 "定时异常原码",
                 "定时结束",
@@ -57,7 +59,9 @@ def visible_name(name, count, *, bookmark=False):
                             info["定时窗核查"] = events[: i + 1]
                             break
             initial = info.get("启动检查")
-            if not isinstance(initial, dict) or initial.get("kind") != "internal-1k":
+            if not isinstance(initial, dict) or (
+                initial.get("kind") != "internal-1k" and "外接主请求" not in info
+            ):
                 info.pop("启动检查", None)
         if "溢出标志" in title.source:
             info["溢出点数"] = int(np.count_nonzero(title.source["溢出标志"]))

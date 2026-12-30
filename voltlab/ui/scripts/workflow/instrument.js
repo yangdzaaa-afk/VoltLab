@@ -919,7 +919,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const program = reviewed.program
   const we1 = ['we1-dummy-only', 'external-we1-only'].includes(reviewed.scope)
   const detached = reviewed.scope === 'detached-input-only'
-  const label = program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
+  const label = program.externalProgram?.method || program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
   const impedance = ['IMP', 'IMPE', 'IMPT'].includes(label)
   const varying = label === 'SSF'
   const heading = we1 ? instrumentLabel('仅外接原 WE1 模拟电解池 · 不是样品', 'Original external WE1 dummy cell only · not a sample')
@@ -955,6 +955,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   if (reviewed.nativeCP) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。电流列记录设定值，电位列记录实测值。', '. Current is the setpoint. Potential is measured.')))
+  }
+  if (program.externalProgram) {
+    const ua = Number((program.currentTripA * 1e6).toPrecision(4))
+    box.append(el('p', instrumentLabel(
+      `各分量电流达到 ±${ua} µA 或 ADC 溢出即中止。启动电位须在 ±50 mV 内。仅限原 WE1 无源模拟池单项采集。`,
+      `Stop on any component reaching ±${ua} µA or ADC overflow. Startup within ±50 mV. Single run on the original passive WE1 only.`
+    )))
   }
   if (reviewed.loadLimits) {
     const b = reviewed.loadLimits

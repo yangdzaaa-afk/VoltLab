@@ -568,7 +568,7 @@ const signalInput = (() => {
       device,
       record: reply.record,
       noise: device && reply.options.capture?.method === 'ECN',
-      we1: ['we1-live','we1-impedance'].includes(reply.options.capture?.origin),
+      we1: ['we1-live','we1-impedance','we1-program'].includes(reply.options.capture?.origin),
       internal: reply.options.capture?.origin === 'internal',
     }
     $('box').close()

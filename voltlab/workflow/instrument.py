@@ -3,13 +3,14 @@
 import json
 from copy import deepcopy
 from datetime import datetime
+from hashlib import sha256
 from threading import Lock
 from time import monotonic
 from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition import dummy, external_impedance, noise_input, ocpt_run
+from voltlab.acquisition import dummy, external_impedance, noise_input, ocpt_run, passive_program
 from voltlab.acquisition.decoders.adc import single, timed
 from voltlab.data import TraceName
 from voltlab.data.fourier import Sampling
@@ -64,6 +65,7 @@ class InstrumentStream(Stream):
         noise_current=False,
         channel=0,
         external_we1_impedance=False,
+        external_we1_program=False,
     ):
         if (
             confirmed is not True
@@ -79,10 +81,19 @@ class InstrumentStream(Stream):
             remote or internal is None or noise_current or self.record_source != "instrument"
         ):
             raise ValueError("外接 WE1 阻抗只允许本机已核对固定方案")
+        if type(external_we1_program) is not bool or external_we1_program and (
+            remote or driver is not None or internal is None or external_we1_impedance
+            or noise_current or self.record_source != "instrument" or not settings.get("plannedDeviceCheck")
+        ):
+            raise ValueError("外接 WE1 程序只允许本机已核对的方案")
+        self.external_program = external_we1_program
+        self.adc_digest = sha256() if external_we1_program else None
         self.external_impedance = external_we1_impedance
+        self.external_load = external_we1_impedance or external_we1_program
         self.noise = noise_input.resolve(noise_current, internal, interval, points)
         self.internal = None if internal is None else dict(internal)
         self.check = (
+            passive_program.resolve(self.internal, interval, points) if self.external_program else
             external_impedance.resolve(self.internal, interval, points)
             if self.external_impedance else dummy.resolve(self.internal, interval, points)
             if self.internal is not None else None
@@ -133,6 +144,7 @@ class InstrumentStream(Stream):
             driver
             if driver is not None
             else (
+                passive_program.acquire if self.external_program else
                 external_impedance.acquire if self.external_impedance else dummy.acquire if self.check
                 else noise_input.acquire if self.noise else ocpt_run.acquire
             )
@@ -146,6 +158,7 @@ class InstrumentStream(Stream):
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
         label = (
             "合成 USB 帧" if self.record_source == "capture" else "外接 WE1 阻抗" if self.external_impedance
+            else "外接 WE1 模拟电解池" if self.external_program
             else "内置电阻" if self.check else "空载检查"
         )
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
@@ -387,16 +400,16 @@ class InstrumentStream(Stream):
                         "初始方向": "正向" if self.check.up else "负向",
                     }
                 )
-        if self.external_impedance:
+        if self.external_load:
             self.info.update({
                 "内置电阻": False,
                 "来源": "CHI660E · 外接原 WE1 无源模拟电解池",
                 "外接模拟电解池": "原科思特 WE1",
-                "外接阻抗": True,
+                "外接阻抗": self.external_impedance,
                 "电位说明": "仅无源 WE1，不是样品。不做 RHE 或面积换算。",
                 "验证范围": "原 WE1 无源模拟电解池限定参数，未验证真实样品或端子精度。",
             })
-            self.info["电流检查上限 / A"] = 100e-6
+            self.info["电流检查上限 / A"] = passive_program.limit(self.check) if self.external_program else 100e-6
             self.info["电位检查上限 / V"] = 0.05
         if self.timed_impedance:
             self.info.update({
@@ -409,12 +422,17 @@ class InstrumentStream(Stream):
             })
         if settings.get("plannedDeviceCheck") is not None:
             mapped = settings["plannedDeviceCheck"]
-            expected_scope = ("external-we1-only" if self.external_impedance else
+            expected_scope = ("external-we1-only" if self.external_load else
                               "internal-resistor-only" if self.check else "detached-input-only")
             if mapped["scope"] != expected_scope:
                 raise ValueError("方案映射与本次台架接线不符")
             self.info["核对的实验方案"] = mapped
-            if self.external_impedance:
+            if self.external_program:
+                cfg = mapped["program"]
+                if (cfg.get("externalProgram") != self.internal or cfg.get("currentTripA") != passive_program.limit(self.check)
+                        or cfg.get("interval") != self.interval or cfg.get("points") != self.check.count):
+                    raise ValueError("WE1 采集参数与审核条件不符")
+            if self.external_load:
                 self.info["实验方案"] = mapped["coordinateAudit"]["operationalPlan"]
                 self.info["输入方案标度审核（非样品校正）"] = mapped["coordinateAudit"]
                 self.info["原始参比计划参数"] = mapped["raw"]
@@ -429,6 +447,8 @@ class InstrumentStream(Stream):
             planned=points,
             origin="synthetic"
             if self.record_source == "capture"
+            else "we1-program"
+            if self.external_program
             else "we1-impedance"
             if self.external_impedance
             else "internal"
@@ -549,12 +569,12 @@ class InstrumentStream(Stream):
                 "正在准备低频波形，首次载入约 12 秒"
                 if self.method == "IMP" and self.check.low < 100
                 else "正在核对内阻响应和采集档零点"
-                if dummy.resistor.supported(self.check)
+                if not self.external_program and dummy.resistor.supported(self.check)
                 else "初始化通道，等待首点"
             )
 
     def change(self, settings, note="", *, channel=None, persist=True):
-        if self.external_impedance:
+        if self.external_load:
             # Live view edits and saved analysis revisions must not replace the
             # physical plan or allow a passive fixture's reference/area shift.
             settings = dict(settings, basis="original", area="", shift="", r="", currentSign="record")
@@ -579,11 +599,15 @@ class InstrumentStream(Stream):
             raise ValueError("采样点号或接收时间异常")
         if not i and self.check:
             evidence = self.trace.get("connection_check") or {}
-            if self.external_impedance:
+            if self.external_load:
                 route = self.trace.get("series", {}).get("external_route")
                 if (route != {"slot": 2, "wait_ms": 17} or evidence.get("passed") is not True
                         or abs(evidence.get("potential_V", 1)) > 0.05):
-                    raise ValueError("外接阻抗没有本次接线切换或启动检查证据")
+                    raise ValueError("外接 WE1 没有本次接线切换或启动检查证据")
+                if self.external_program:
+                    series = self.trace["series"]
+                    self.info["外接主请求"] = series["request_hex"]
+                    self.info["启动原码"] = series["startup_raw_hex"]
                 self.info["外接切换证据"] = route
                 self.info["启动检查"] = evidence
                 if self.method == "IMP" and self.check.low < 100:
@@ -664,6 +688,9 @@ class InstrumentStream(Stream):
                 else 0.0,
                 p.current or 0.0,
             )
+        if self.external_program:
+            self.adc_digest.update(raw)
+            self.info["外接原码 SHA256"] = self.adc_digest.hexdigest()
         self.last_time = elapsed
         with self._stop_lock:
             self.count += 1
@@ -695,7 +722,7 @@ class InstrumentStream(Stream):
             meta=describe_items(items, planned=self.total),
             # Do not publish a successful terminal poll until the file
             # independently reopened. A queue may start its next step on it.
-            publish_state=not (self.external_impedance and state == "complete"),
+            publish_state=not (self.external_load and state == "complete"),
         )
 
     def _window_status(self, reading):
@@ -743,7 +770,7 @@ class InstrumentStream(Stream):
             else "连接与通道核对",
         }
         if self.check:
-            details["外接阻抗设置" if self.external_impedance else "内置电阻设置"] = self.internal
+            details["外接阻抗设置" if self.external_impedance else "外接采集设置" if self.external_program else "内置电阻设置"] = self.internal
         if self.timed_impedance:
             details["计划点数"] = None
             details["保护窗数"] = self.total
@@ -819,7 +846,7 @@ class InstrumentStream(Stream):
             if self.trace.get("exit_sequence") == "pending" or self.trace.get("closed") is False:
                 advice = (
                     "退出未确认，请保持模拟电解池接线并现场核实工作站状态"
-                    if self.external_impedance else "退出未确认，请保持断开并现场核实仪器状态"
+                    if self.external_load else "退出未确认，请保持断开并现场核实仪器状态"
                 )
                 problem = (problem.rstrip("。 ") + "。 " if problem else "") + advice
             timed_series = self.trace.get("series", {}) if self.timed_impedance else {}
@@ -840,6 +867,8 @@ class InstrumentStream(Stream):
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
+            if self.external_program and (rejected := self.trace.get("series", {}).get("rejected")):
+                self.info["拒绝的外接原码"] = rejected
             if self.external_impedance:
                 if rejected := self.trace.get("series", {}).get("rejected"):
                     self.info["拒绝的阻抗原码"] = rejected
@@ -860,8 +889,11 @@ class InstrumentStream(Stream):
                     self.info["积分通信（步骤、首字节 ms、分段数、全程 ms）"] = timing["phase"]
             if (self.noise or self.check) and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
-            if self.external_impedance and done:
-                from voltlab.workflow.external_impedance_record import verify
+            if self.external_load and done:
+                if self.external_program:
+                    from voltlab.workflow.passive_record import verify
+                else:
+                    from voltlab.workflow.external_impedance_record import verify
                 try:
                     verify(self._items("已收齐"), json.loads(self.initial), "complete")
                 except Exception as exc:
@@ -878,13 +910,13 @@ class InstrumentStream(Stream):
                 self.waiting = ""
             # Distinguish a failed acquisition from a deliberate early stop.
             # Keep all committed points available for recovery.
-            failed_impedance = self.external_impedance and bool(problem)
+            failed_impedance = self.external_load and bool(problem)
             if self.recorder and self.count:
                 self._save(
                     "已收齐" if done else "异常中断" if problem else "手动停止",
                     "complete" if done else None if failed_impedance else "stopped",
                 )
-                if self.external_impedance and done:
+                if self.external_load and done:
                     from voltlab.workflow.sessions import load
                     try:
                         if load(self.path)[2] != "complete":

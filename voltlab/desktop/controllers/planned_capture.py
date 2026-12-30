@@ -9,7 +9,7 @@ from copy import deepcopy
 from decimal import Decimal
 from uuid import uuid4
 
-from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
+from voltlab.acquisition import dummy, noise_input, ocpt_run, passive_program, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments import remaining_capture, we1_plan
@@ -426,7 +426,7 @@ def _details(row, checked):
             synthesizedHz=[t.synthesized for t in p.tones],
         )
     if row["tech"] == "ssf":
-        p = dummy.resolve(checked["internal"], checked["interval"], checked["points"])
+        p = dummy.resolve(checked.get("externalProgram", checked.get("internal")), checked["interval"], checked["points"])
         return dict(
             segmentCount=len({z.segment for z in p.positions}),
             durationSeconds=p.duration,
@@ -448,6 +448,8 @@ def acquisition_targets(_api, _cmd, p):
         # A new availability flag must not silently substitute it for tagged, variable-length PSA.
         return ["we1-dummy-only"]
     existing = scope(method)
+    if method in passive_program.METHODS:
+        return [existing, targets.EXTERNAL]
     if not targets.available(method):
         if method in ("be", "impt"):
             raise ValueError("可变截止采集入口暂不可用")
@@ -456,6 +458,13 @@ def acquisition_targets(_api, _cmd, p):
     # independently checked WE1 driver when present, not a duplicate legacy
     # resolver. CV/LSV/i-t can use either fixture, chosen explicitly.
     return [targets.EXTERNAL] if method in ("cp", "be", "impt") else [existing, targets.EXTERNAL]
+
+
+def passive(row):
+    checked, raw = resolve(row)
+    cfg = checked.pop("internal")
+    plan = passive_program.resolve(cfg, checked["interval"], checked["points"])
+    return dict(checked, externalProgram=cfg, currentTripA=passive_program.limit(plan)), raw
 
 
 def review(api, _cmd, p, *, queue_owner=None):
@@ -483,7 +492,11 @@ def review(api, _cmd, p, *, queue_owner=None):
         raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
     token = uuid4().hex
     if selected == targets.EXTERNAL:
-        checked, raw, backend_token = targets.review(api, row)
+        if row["tech"] in passive_program.METHODS:
+            checked, raw = passive(row)
+            backend_token = None
+        else:
+            checked, raw, backend_token = targets.review(api, row)
         # Store the inner one-use token separately and never expose it to
         # the browser. The actual driver revalidates its own reviewed row.
         api._capture.plan_offer = token, row, checked, raw, selected, backend_token
@@ -554,6 +567,10 @@ def _start(api, p):
     context = dict(row=row, raw=raw, program=checked, scope=expected,
                    coordinateAudit=compile_operating_plan(row), **details(row, checked))
     if expected == targets.EXTERNAL:
+        if row["tech"] in passive_program.METHODS:
+            if backend_token is not None or passive(row) != (checked, raw):
+                raise ValueError("外接方案与已审核的采集程序不一致")
+            return capture.start_passive(api, p, context)
         return targets.start(api, row, backend_token, p["port"], p["paper"], plan_context=context)
     if expected == "we1-dummy-only":
         cfg = checked["we1"]

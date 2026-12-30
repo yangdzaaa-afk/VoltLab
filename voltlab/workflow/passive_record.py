@@ -1,0 +1,108 @@
+"""Rebuild each external step/pulse point from the recorded ADC sums."""
+
+from hashlib import sha256
+
+import numpy as np
+
+from voltlab.acquisition import dummy, ocpt_run, passive_program
+from voltlab.workflow.components import Components, MixedComponents
+
+ARRIVAL = "主机收到时间 / s"
+
+
+def word(x, width):
+    if not 0 <= x < 256**width or int(x) != x:
+        raise ValueError("外接 ADC 原码超出字宽")
+    return int(x).to_bytes(width, "little")
+
+
+def verify(items, settings, state, *, prefix=False):
+    audit = settings["plannedDeviceCheck"]
+    cfg = audit["program"]
+    p = passive_program.resolve(cfg["externalProgram"], cfg["interval"], cfg["points"])
+    meta = items[0][0].metadata
+    n = len(items[0][1][1])
+    if (
+        audit["scope"] != "external-we1-only"
+        or cfg["currentTripA"] != passive_program.limit(p)
+        or meta.get("外接主请求") != p.request.hex()
+        or meta.get("检查设置") != cfg["externalProgram"]
+        or meta.get("外接切换证据") != {"slot": 2, "wait_ms": 17}
+        or meta.get("连接位置") != "本机 USB"
+        or meta.get("内置电阻") is not False
+        or not 0 < n <= p.count
+        or meta.get("电流检查上限 / A") != passive_program.limit(p)
+    ):
+        raise ValueError("WE1 记录与外接程序不符")
+    if not prefix and state in ("complete", "stopped"):
+        stop = meta.get("停止通信", {})
+        if (
+            meta.get("端口关闭") is not True
+            or meta.get("退出序列") != "已发送"
+            or state == "complete"
+            and (n != p.count or stop.get("excess_bytes") != 0)
+            or stop.get("sent")
+            != (2 if state == "stopped" or p.method in passive_program.HOST_END else 0)
+        ):
+            raise ValueError("WE1 退出、停止或完整点数未确认")
+    coeff = dict(channel=1, span=10.0, zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"])
+    startup = dummy.preflight(bytes.fromhex(meta["启动原码"]), coeff, p.mv)
+    if not startup["passed"] or abs(startup["potential_V"]) > 0.05 or startup != meta["启动检查"]:
+        raise ValueError("WE1 启动检查原码不符")
+    spec = p.channel(coeff)
+    decode = dummy.Decoder(spec)
+    axis = dummy.coordinates(p, spec)
+    compound = (
+        MixedComponents(p, ARRIVAL)
+        if p.method == "SSF"
+        else Components(p, ARRIVAL)
+        if p.pulse and p.method != "STEP"
+        else None
+    )
+    src = items[0][0].source
+    if np.any(np.diff(src[ARRIVAL]) < 0) or src[ARRIVAL][0] < 0:
+        raise ValueError("WE1 收数时钟不符")
+    digest = sha256()
+    for i in range(n):
+        frame = spec.at(i)[0] if p.method == "SSF" else spec
+        if p.method == "SSF":
+            raw = b"".join(
+                word(src[f"原码 {j + 1} / uint32 LE"][i], 4) for j in range(p.positions[i].reads)
+            )
+        else:
+            parts = compound.parts if compound else [(0, frame.size)]
+            raw = b"".join(word(src[f"原码字节 {a + 1}–{b} / LE"][i], b - a) for a, b in parts)
+        digest.update(raw)
+        ocpt_run.validate_counts(raw, frame)
+        pt = decode(raw, i)
+        passive_program.accept(p, pt)
+        x = next(axis)
+        if compound:
+            compound.append(i, x, pt, raw, src[ARRIVAL][i])
+        elif (
+            items[0][1][1][i] != x
+            or items[0][1][2][i] != pt.value
+            or src["ADC 校正电压 / V"][i] != pt.volts
+            or src["溢出标志"][i] != 0
+            or p.method == "CC"
+            and src["电流 / A"][i] != pt.current
+            or p.method in ("CA", "STEP")
+            and src["接收累积电量 / C"][i] != (pt.charge or 0)
+        ):
+            raise ValueError("WE1 阶跃原码与曲线不符")
+    if not prefix and any(
+        name.metadata.get("外接原码 SHA256") != digest.hexdigest() for name, _ in items
+    ):
+        raise ValueError("WE1 ADC 原码摘要不符")
+    if compound:
+        for (name, data), (ref, check) in zip(items, compound.items("", n, {}), strict=True):
+            if (
+                name.metadata.get("核对的实验方案") != audit
+                or data[0] != check[0]
+                or name.metadata.get("通道") != ref.metadata.get("通道")
+                or not np.array_equal(data[1:3], check[1:3])
+                or any(not np.array_equal(name.source[k], v) for k, v in ref.source.items())
+            ):
+                raise ValueError("WE1 原码与脉冲分量不符")
+    elif len(items) != 1 or meta.get("核对的实验方案") != audit:
+        raise ValueError("WE1 通道或计划不符")

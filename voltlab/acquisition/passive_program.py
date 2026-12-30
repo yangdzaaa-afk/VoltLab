@@ -1,0 +1,158 @@
+"""21.02 external route shared by the step, pulse and staircase families.
+
+Only the passive WE1 adapter applies the load envelope. No caller-supplied
+packets, mode switches, alternate transports, holds or implicit retries.
+"""
+
+from dataclasses import asdict
+from time import perf_counter
+
+from . import dummy, ocpt_run
+from .chi660 import isolated
+from .ocpt_run import _packet
+
+SLOTS = dict(
+    CA=16,
+    CC=16,
+    STEP=82,
+    SCV=20,
+    TAFEL=13,
+    DPV=19,
+    NPV=19,
+    DNPV=72,
+    SWV=22,
+    DPA=69,
+    DDPA=70,
+    TPA=71,
+    IPAD=85,
+    SSF=81,
+)
+EXTRA_DAC = {"STEP", "DNPV", "DPA", "DDPA", "TPA", "IPAD", "SSF"}
+HOST_END = {"TAFEL", "DNPV", "DPA", "DDPA", "TPA", "IPAD"}
+METHODS = frozenset(m.lower() for m in SLOTS)
+BASELINE = (_packet(1), _packet(93, 0), _packet(94, 0), _packet(95, 0), _packet(92, 1), _packet(91, 1))
+
+
+def external_setup(plan):
+    slots = tuple(int.from_bytes(p[:2], "little") for p, _ in plan.setup)
+    expected = (34, 3, 4, 6, 6) if plan.method in EXTRA_DAC else (34, 6, 6)
+    if (
+        plan.method not in SLOTS
+        or slots[16:] != expected
+        or slots.count(12) != 1
+        or slots[12] != 12
+        or plan.setup[12][0] != dummy.CHECK
+        or 2 in slots
+        or int.from_bytes(plan.request[:2], "little") != SLOTS[plan.method]
+    ):
+        raise ValueError("外接选择、启动检查或主请求不符合原厂时序")
+    # Native 21.02 waits one extra ms on both sides of slot 2.
+    p, ms = plan.setup[-3]
+    return (*plan.setup[:-3], (p, ms + 1), (_packet(2), 18), *plan.setup[-2:])
+
+
+def resolve(config, interval=None, points=None):
+    if type(config) is not dict or config.get("method") not in SLOTS:
+        raise ValueError("未确认该方法的 WE1 外接流程")
+    plan = dummy.resolve(config, interval, points)
+    external_setup(plan)
+    if plan.range_code != 4 or plan.count < 2 or plan.width > 20 or abs(plan.mv) > 20:
+        raise ValueError("WE1 量程或输出条件不符")
+    return plan
+
+
+def limit(plan):
+    # Conservative reversal between opposite extrema through the 100 ohm
+    # fast path. The ADC is fixed at 100 uA/V for this family. Pulses can
+    # extend past the last staircase potential. Do not use averaged net Y.
+    mv = max(plan.width, 10) + {"DPV": 5, "SWV": 5, "DNPV": 5}.get(plan.method, 0)
+    return 1.25 * 2 * mv / 1000 / 100
+
+
+def accept(plan, point):
+    if point.overflow or not abs(point.current) < limit(plan):
+        raise IOError(f"WE1 电流达到 ±{limit(plan) * 1e6:g} µA 或 ADC 溢出，已中止")
+
+
+def acquire(port, *, confirmed, interval, points, internal, trace, ready, received, cancel):
+    plan = resolve(internal, interval, points)
+    if confirmed is not True:
+        raise ValueError("需明确确认原 WE1 无源模拟电解池接线")
+    if cancel():
+        trace.update(closed=True, series=dict(state="cancelled"))
+        return
+    with isolated(port, confirmed=True, trace=trace) as link:
+        ratio, rows = link.read_calibration()
+        trace["ratio"] = ratio
+        if link.profile() != 0:
+            raise ValueError("硬件配置与外接 WE1 采集条件不符")
+        _execute(link, plan, rows[0], ready, received, cancel)
+
+
+def _execute(link, plan, coeff, ready, received, cancel):
+    setup = external_setup(plan)
+    spec = plan.channel(coeff)
+    trace = link.trace
+    series = trace["series"] = dict(
+        spec=asdict(spec),
+        received=0,
+        state="initializing",
+        internal=False,
+        request_hex=plan.request.hex(),
+        limit_A=limit(plan),
+    )
+    ready(spec)
+    decode = dummy.Decoder(spec)
+
+    def sample(raw, elapsed):
+        i = series["received"]
+        try:
+            accept(plan, decode(raw, i))
+        except Exception:
+            series["rejected"] = dict(index=i, raw_hex=raw.hex(), received_s=elapsed)
+            raise
+        received(raw, elapsed)
+
+    launched = done = False
+    started = perf_counter()
+    trace["exit_sequence"] = "pending"
+    series["state"] = "interrupted"
+    try:
+        baseline = tuple((p, 17 if i == 0 else 3) for i, p in enumerate(BASELINE))
+        for pkt, ms in (*baseline, *setup):
+            if cancel():
+                series["state"] = "cancelled"
+                return
+            if perf_counter() - started > 8:
+                raise TimeoutError("外接 WE1 初始化超时")
+            if pkt == dummy.CHECK:
+                raw = link.request(pkt, size=4, timeout=0.55)
+                series["startup_raw_hex"] = raw.hex()
+                check = trace["connection_check"] = dummy.preflight(raw, coeff, plan.mv)
+                if not check["passed"] or not abs(check["potential_V"]) <= 0.05:
+                    raise IOError("外接 WE1 启动电位核对未通过")
+            else:
+                link.request(pkt, wait_ms=ms)
+                if pkt == _packet(2):
+                    series["external_route"] = dict(slot=2, wait_ms=17)
+        if cancel():
+            series["state"] = "cancelled"
+            return
+        link.request(plan.request, stream=True)
+        launched = True
+        series["state"] = "receiving"
+        done = ocpt_run._collect(link, spec, sample, cancel)
+    except BaseException:
+        series["state"] = "interrupted"
+        raise
+    finally:
+        if link.aligned:
+            if launched:
+                ocpt_run._stop(link, abort=not done or plan.method in HOST_END)
+            for pkt, ms in plan.finish:
+                link.request(pkt, wait_ms=ms)
+            trace["exit_sequence"] = "sent"
+    if trace["stop"]["excess_bytes"]:
+        series["state"] = "review"
+        raise IOError("WE1 停止后有未解释的原码，已保留尾部")
+    series["state"] = "complete" if done else "cancelled"

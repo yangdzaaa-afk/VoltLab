@@ -91,6 +91,10 @@ def load(path, revision=None, cut=False, *, single_input=False):
             split=split,
             independent=independent,
         )
+        if isinstance(context, dict) and context.get("origin") == "we1-program":
+            from voltlab.workflow.passive_record import verify
+
+            verify(result, settings, state, prefix=counts is not None)
         if isinstance(context, dict) and context.get("origin") == "we1-impedance":
             from voltlab.workflow.external_impedance_record import verify
 
