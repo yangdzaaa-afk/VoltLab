@@ -34,8 +34,8 @@ class Scan(InternalHost):
             0x15F4: self.legs,
             0x15F8: self.legs,
             0x15E8: self.rate / 1000,
-            0x15FC: 0.001,
-            0x1604: 0.001,
+            0x15FC: getattr(self.plan,"step_mv",1)/1000,
+            0x1604: getattr(self.plan,"step_mv",1)/1000,
         })
 
     def measure(self, method, a, lo, hi, legs, up, rate):

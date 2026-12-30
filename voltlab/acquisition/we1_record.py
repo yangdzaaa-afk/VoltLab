@@ -241,6 +241,35 @@ def _checked(trace, *, stopped):
         raise ValueError("WE1 记录缺项或结构无效") from exc
 
 
+def _undelivered_window(series, plan, spec, received, stop, receipt):
+    # One incomplete software average is admissible only on operator
+    # cancellation. No extra byte after the first ESC is admissible here.
+    prefix = series["window_prefix_hex"]
+    partial = receipt.interrupted
+    _require(
+        type(prefix) is str
+        and len(prefix) < 2 * spec.size
+        and len(prefix) % (2 * spec.mode) == 0
+        and re.fullmatch("[0-9a-f]*", prefix)
+        and not series.get("pending_tag_hex")
+        and len(partial) < spec.mode
+        and series.get("partial_hex") == partial.hex()
+        and series.get("partial_bytes") == len(partial)
+        and series.get("expected_bytes") == spec.mode
+        and not receipt.excess
+        and stop.get("before_esc") == 0
+        and stop.get("after_esc") == [0, len(trailer.MARKER)]
+        and 400 <= stop.get("quiet_ms", 0) <= 3500
+        and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]),
+        "扫描采样窗片段或提前停止证据不一致",
+    )
+    block = bytes.fromhex(prefix)
+    word = we1_check._subchannel(spec)
+    for start in range(0, len(block), word.size):
+        index = received + (start + word.size) / spec.size
+        we1_check._guard(word, block[start : start + word.size], index, plan=plan)
+
+
 def _undelivered_cp(series, plan, spec, received, extra):
     # An ESC may land between the tag and payload. This evidence is never
     # appended to the accepted points and has no host arrival timestamp.
@@ -302,7 +331,12 @@ def _verify(trace, *, stopped):
         _require(
             stop.get("format") == 1
             and receipt.marker == len(trailer.MARKER)
-            and not receipt.interrupted
+            and (
+                not receipt.interrupted
+                or stopped
+                and method in we1_check.SCANS
+                and "window_prefix_hex" in series
+            )
             and not receipt.missing,
             "提前停止未确认完整结束标记",
         )
@@ -356,6 +390,8 @@ def _verify(trace, *, stopped):
         profile=profile,
     )
     _require(_same(raw_spec, asdict(spec)), "采样设置与固定程序或标定不符")
+    if "window_prefix_hex" in series:
+        _require(stopped and method in we1_check.SCANS and spec.reads > 1, "无效的扫描采样窗片段")
     rows = series["readings"]
     if not stopped and method == "PSA" and trace.get("driver_revision") == 7 and type(rows) is list:
         _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
@@ -374,8 +410,14 @@ def _verify(trace, *, stopped):
         _require(series.get("endpoint_limit") == spec.length and len(rows) <= spec.length, "截止保护或最长点数不符")
     _require(series.get("expected_points") == expected, "计划点数记录不符")
     if stopped:
-        _require(len(rows) < (spec.length if be_planned or it_extended else expected), "操作员提前停止应只保留已收前缀")
-        _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess])
+        _require(
+            len(rows) < (spec.length if be_planned or it_extended else expected),
+            "操作员提前停止应只保留已收前缀",
+        )
+        if "window_prefix_hex" in series:
+            _undelivered_window(series, plan, spec, len(rows), stop, receipt)
+        else:
+            _undelivered_cp(series, plan, spec, len(rows), receipt.tail[: receipt.excess])
     else:
         _require(expected is None or len(rows) == expected, "实收点数不足或超过完整计划段数")
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request

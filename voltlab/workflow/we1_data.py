@@ -67,9 +67,16 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         info["电量说明"] = "有符号原始电流乘采样间隔逐点按 float32 累积；截止比较累计电量绝对值，含等于阈值。"
         if trace.get("series", {}).get("endpoint") is not None:
             info["截止证据"] = trace["series"]["endpoint"]
-    if method in SCANS and (n:=trace["series"].get("post_stop_bytes")):
-        info["收尾说明"]=f"计划点收齐后，首次停止到第二次停止之间另收到 {n} 字节，保留原码，未计入曲线。"
+    if method in SCANS and (n := trace["series"].get("post_stop_bytes")):
+        info["收尾说明"] = (
+            f"计划点收齐后，首次停止到第二次停止之间另收到 {n} 字节，保留原码，未计入曲线。"
+        )
         info["结束方式"] += f"（停止后排空 {n} 字节）"
+    if method in SCANS and "window_prefix_hex" in trace.get("series", {}):
+        series = trace["series"]
+        n = len(series["window_prefix_hex"]) // (2 * spec.mode)
+        partial=series.get("partial_bytes",0)
+        info["收尾说明"]=f"最后采样窗未满，另存 {n} 次原始读数及 {partial} 字节片段，未计入曲线。"
     if retain:
         info["WE1 原始记录"] = trace
     if digest:
@@ -119,7 +126,7 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         # A zero baseline has no finite ratio. Store an explicit validity
         # mask and leave the ratio column absent rather than inventing zero.
         name.source["电流比有效"] = np.array([m.ratio is not None for m in metrics], dtype=float)
-    if it_extended:
+    if it_extended or getattr(spec,"reads",1)>1:
         charge = 0.0
         history = []
         for s in p:
@@ -137,9 +144,16 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             name.source[f"调制分量 {j + 1} ADC / V"] = np.array([s.volts[j] for s in packets])
         info["电流说明"] = "两路调制电流的有符号半差，不是直流电流或转速反馈。"
     else:
-        name.source[f"原码字节 1–{spec.size} / LE"] = np.array(
-            [int.from_bytes(s.raw, "little") for s in p], dtype=float
-        )
+        # Each integral word fits float64 exactly. Never concatenate the
+        # entire multi-read window into a single lossy integer.
+        reads = getattr(spec, "reads", 1)
+        width = spec.size // reads
+        for a in range(0, spec.size, width):
+            name.source[f"原码字节 {a + 1}–{a + width} / LE"] = np.array(
+                [int.from_bytes(s.raw[a : a + width], "little") for s in p], dtype=float
+            )
+        if reads>1:
+            info["每点原始读数"]=reads
         name.source["ADC 校正电压 / V"] = np.array([s.voltage for s in p])
     if method in ("CP", "PSA", "HMV"):
         name.source["状态字节"] = np.array([s.tag for s in p], dtype=float)
@@ -173,12 +187,17 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         elif isinstance(record.plan, we1_scan.Scan):
             plan = record.plan
             name.source["扫描段号"] = np.array([plan.segment(i) for i in range(len(p))], dtype=float)
-            info.update({"扫描起点 / V vs. Ref.": plan.mv / 1000,
-                         "扫描低限 / V vs. Ref.": plan.low_mv / 1000,
-                         "扫描高限 / V vs. Ref.": plan.high_mv / 1000,
-                         "扫描段数": plan.segments, "扫速 / (mV/s)": plan.rate,
-                         "电位步长 / V": 0.001,
-                         "验证范围": "原厂完整报文/坐标内存回放及合成USB，外接实机待验"})
+            info.update(
+                {
+                    "扫描起点 / V vs. Ref.": plan.mv / 1000,
+                    "扫描低限 / V vs. Ref.": plan.low_mv / 1000,
+                    "扫描高限 / V vs. Ref.": plan.high_mv / 1000,
+                    "扫描段数": plan.segments,
+                    "扫速 / (mV/s)": plan.rate,
+                    "电位步长 / V": plan.step_mv / 1000,
+                    "验证范围": "无源 WE1 台架，原始设定和实收字节另存",
+                }
+            )
         else:
             name.source["扫描段号"] = (
                 np.where(np.arange(len(p)) < record.plan.width, 1.0, 2.0)

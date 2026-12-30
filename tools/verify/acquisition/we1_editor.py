@@ -18,6 +18,8 @@ from voltlab.workflow import sessions
 SCOPE = "external-we1-only"
 # The interval in a sweep review is not a hardware clock. Use the real FFT grid.
 CASES = {
+    "cv-window": ("cv", dict(ei="0", el="-.25", eh=".25", cl="3", pn="p", v="150", si="10", sens=".001")),
+    "lsv-window": ("lsv", dict(ei=".03", ef="-.03", v="7", si="5", sens=".001")),
     "cv-rate": ("cv", dict(ei="-.4", el="-.4", eh=".4", cl="5", pn="p", v="173", sens=".001")),
     "lsv-slow": ("lsv", dict(ei="-.025", ef=".025", v="7", sens=".001")),
     "ramp": ("cpcr", dict(current="-.2", final=".3", rate=".1", el="-.5", eh=".5", dt=".01")),

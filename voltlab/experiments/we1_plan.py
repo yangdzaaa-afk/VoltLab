@@ -104,6 +104,7 @@ def resolve(row):
             cv = tech == "cv"
             up = f["pn"] == "p" if cv else f["ei"] < f["ef"]
             rate = int(f["v"])
+            step = int(f["si"])
             def mv_value(key):
                 value = Decimal(str(fields[key])) * 1000
                 if not value.is_finite() or value != value.to_integral_value():
@@ -119,11 +120,12 @@ def resolve(row):
                 lo, hi, legs = min(start_mv, end), max(start_mv, end), 1
             if (
                 not _exact(fields, "v", rate)
-                or not _exact(fields, "si", 1)
-                or (not 1<=rate<=200 if extra else rate not in we1_check.SCAN_RATES[TECH[tech]])
+                or not _exact(fields, "si", step)
+                or (not extra and step != 1)
+                or (not 1 <= rate <= 200 if extra else rate not in we1_check.SCAN_RATES[TECH[tech]])
                 or f["auto"] != "off"
             ):
-                raise ValueError("WE1 扫描限 1 mV 采样、已核对扫速、关闭自动量程")
+                raise ValueError("WE1 需整数毫伏采样、已核对扫速，关闭自动量程。原低幅档仅限 1 mV")
             legacy = not extra and (
                 lo == -10 and hi == 10
                 and (start_mv == 0 and legs == 2 if cv else start_mv == (-10 if up else 10))
@@ -135,6 +137,8 @@ def resolve(row):
                 profile = dict(rate=rate)
             else:
                 profile = dict(start_mv=start_mv, low_mv=lo, high_mv=hi, legs=legs, rate=rate, **extra)
+                if step != 1:
+                    profile["step_mv"] = step
                 we1_scan.build(TECH[tech], profile, up=up)
             config = we1_check.selection(TECH[tech], reverse=not up, profile=profile)
     plan = we1_check.program(**we1_check.configuration(config))
@@ -151,13 +155,31 @@ def resolve(row):
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,
         **(dict(nativeCP=we1_cp.summary(plan)) if tech == "cp" and config.get("profile") else {}),
-        **(dict(nativeScan=dict(firstLegPoints=plan.first, fullLegPoints=plan.high_mv-plan.low_mv,
-                               legs=plan.segments, scope="vendor-replay-and-synthetic-usb", hardwareVerified=False))
-           if isinstance(plan, we1_scan.Scan) else {}),
-        **(dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold") if tech == "be" else
-           dict(ending="host-it-charge-or-time", maximumSamples=count,
-                maximumDurationS=round(spec.interval, 6) * count, chargeLimitC=config["profile"]["charge_pc"] / it_endpoint.CHARGE_SCALE)
-           if it_variable else {}),
+        **(
+            dict(
+                nativeScan=dict(
+                    firstLegPoints=plan.first // plan.step_mv,
+                    fullLegPoints=(plan.high_mv - plan.low_mv) // plan.step_mv,
+                    legs=plan.segments,
+                    scope="vendor-replay-and-synthetic-usb",
+                    hardwareVerified=False,
+                )
+            )
+            if isinstance(plan, we1_scan.Scan)
+            else {}
+        ),
+        **(
+            dict(endpointGuardPoints=count, endpointGuardSeconds=4, ending="host-be-threshold")
+            if tech == "be"
+            else dict(
+                ending="host-it-charge-or-time",
+                maximumSamples=count,
+                maximumDurationS=round(spec.interval, 6) * count,
+                chargeLimitC=config["profile"]["charge_pc"] / it_endpoint.CHARGE_SCALE,
+            )
+            if it_variable
+            else {}
+        ),
         load="WE1",
         target="local",
         sampleAllowed=False,

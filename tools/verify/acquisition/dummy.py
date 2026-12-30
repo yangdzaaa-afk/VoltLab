@@ -219,7 +219,10 @@ class InternalHost(Host):
             divisors = tuple(words[j] + 65536 * words[j + 1] for j in offsets)
             assert divisors == self.plan.divisors and len(set(divisors)) == 1
             divider = divisors[0]
-        assert 2 <= n <= 3000 and size in (4, 5) and divider > 0
+        if self.plan.method in ("CV", "LSV"):
+            parts = getattr(self.plan, "step_mv", 1)
+            assert 1 <= parts <= 20
+        assert 2 <= n <= 4000 and size in (4, 5) and divider > 0
         if self.raw is None:
             self.raw = b"".join(
                 (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)

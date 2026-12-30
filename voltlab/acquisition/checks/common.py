@@ -48,6 +48,10 @@ class Internal:
         if any(packet[:2] == b"\x02\x00" for packet, _ in (*self.setup, *self.finish)):
             raise ValueError("内部测试流程出现外部接通请求")
 
+    @property
+    def scan_step(self):
+        return 0.001
+
     def channel(self, coeff):
         t = self.timing
         if self.pulse:
@@ -93,7 +97,7 @@ class Internal:
             divider=t.low + 65536 * t.high,
             sensitivity=self.sensitivity,
             positive="anodic",
-            step=0.001 if self.method in ("CV", "LSV") else None,
+            step=self.scan_step if self.method in ("CV", "LSV") else None,
             rate=self.rate / 1000 if self.method in ("CV", "LSV") else None,
         )
 

@@ -5,7 +5,7 @@ or an accuracy certificate. The photographed component values are nominal.
 Raw input, partial words and shutdown evidence survive a failed acquisition.
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from time import perf_counter, sleep
 
@@ -160,6 +160,34 @@ def _read(port, size, deadline, record, cancel):
     return bytes(part)
 
 
+def _subchannel(spec):
+    return replace(spec, reads=1, step=0.001, interval=0.001 / spec.rate)
+
+
+def _read_window(port, spec, index, plan, deadline, record, cancel):
+    """Check and retain each conversion before waiting for the next one."""
+    word = _subchannel(spec)
+    buf = bytearray()
+    for j in range(spec.reads):
+        try:
+            until = min(
+                deadline, perf_counter() + it_endpoint.word_budget(word.interval, index * spec.reads + j)
+            )
+            data = _read(port, word.size, until, record, cancel)
+            buf.extend(data)
+            _guard(word, data, index + (j + 1) / spec.reads, plan=plan)
+        except InterruptedError:
+            # Preserve complete conversions separately from a split ADC
+            # word. The transport duplicates only the latter in stop.
+            record["window_prefix_hex"] = buf.hex()
+            record["partial_bytes"] = len(bytes.fromhex(record["partial_hex"]))
+            raise
+        except BaseException:
+            record["window_prefix_hex"] = buf.hex()
+            raise
+    return bytes(buf)
+
+
 def _guard(spec, raw, index, *, plan=None):
     # A Potential has tagged CP/PSA words, whose first byte must not be
     # treated as part of the unsigned accumulator.
@@ -172,6 +200,12 @@ def _guard(spec, raw, index, *, plan=None):
         if point.overflow or any(abs(v * point.sensitivity) > LIMIT_A for v in point.volts):
             raise IOError("HMV 状态异常或单路电流超出检查窗口")
         return point.values[0]
+    if spec.method in SCANS and spec.reads>1:
+        if len(raw)!=spec.size or not we1_range.active(plan):
+            raise ValueError("扫描采样窗长度或量程异常")
+        word=_subchannel(spec)
+        for j in range(spec.reads):
+            _guard(word,raw[j*word.size:(j+1)*word.size],index-1+(j+1)/spec.reads,plan=plan)
     width = max(2, spec.mode)
     if spec.method == "PSA" and raw[0] not in (0, 1):
         raise ValueError("PSA 状态与电位通道不一致")
@@ -398,6 +432,8 @@ def execute(
                 report["pending_tag_hex"] = first.hex()
                 raw = first + _read(link.port, spec.size - 1, until, report, cancel)
                 report["pending_tag_hex"] = ""
+            elif method in SCANS and spec.reads>1:
+                raw = _read_window(link.port, spec, i, plan, until, report, cancel)
             else:
                 raw = _read(link.port, spec.size, until, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())

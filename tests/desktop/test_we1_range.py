@@ -167,8 +167,9 @@ def test_wide_review_missing_guard_or_queued(api, monkeypatch):
 
 
 @pytest.mark.parametrize("where", ["before", "during", "whole"])
-def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where):
-    d = design("lsv", ei="0", ef=".1", sens=".001", v="173")
+@pytest.mark.parametrize("step", [1, 10])
+def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, step):
+    d = design("lsv", ei="0", ef=".1", sens=".001", v="173", si=str(step))
     wire, _ = simulate(monkeypatch, d, [0.00003] * 100)
     write = wire.write
 
@@ -191,7 +192,7 @@ def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where):
         assert api._session.trace["series"]["state"] == "review"
         return
     [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
-    assert state == "complete" and len(x) == 100 and "排空 2 字节" in name.metadata["结束方式"]
+    assert state == "complete" and len(x) == 100 // step and "排空 2 字节" in name.metadata["结束方式"]
     trace = name.metadata["WE1 原始记录"]
     assert trace["stop"]["tail_hex"].startswith("017a55")
     for k, bad in (
@@ -205,3 +206,128 @@ def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where):
         altered["stop"][k] = bad
         with pytest.raises(ValueError):
             verify(altered)
+
+
+@pytest.mark.parametrize(
+    ("case", "count", "reads", "first", "x0"),
+    [
+        ("cv-window", 125, 10, 25, 0.005),
+        ("lsv-window", 12, 5, 12, 0.028),
+    ],
+)
+def test_grouped_reads_reopen_all_words(api, monkeypatch, tmp_path, case, count, reads, first, x0):
+    from tools.verify.acquisition.we1_editor import design as editor
+
+    d = editor(case)
+    values = [(j % 9 - 4) * 1e-6 for j in range(count * reads)]
+    wire, plan = simulate(monkeypatch, d, values)
+    spec = plan.channel(COEFF)
+    assert spec.reads == reads and spec.size == spec.mode * reads
+    assert plan.segment(first - 1) == 1
+    if count > first:
+        assert plan.segment(first) == 2
+    r = endpoint.start(api, endpoint.review(api, d))
+    api._session.thread.join(6)
+    status = endpoint.call(api, "poll")
+    assert status["state"] == "complete", status.get("error")
+    assert not wire.steps and wire.stops == 2
+    [(name, (_, x, y, _))], _, state = sessions.load(tmp_path / r["record"])
+    assert len(x) == count and x[0] == pytest.approx(x0) and state == "complete"
+    assert name.metadata["每点原始读数"] == reads
+    record = verify(name.metadata["WE1 原始记录"])
+    charge = 0.0
+    for i, p in enumerate(record.samples):
+        original = b"".join(word(spec, v) for v in values[i * reads : (i + 1) * reads])
+        assert (
+            original
+            == p.raw
+            == b"".join(
+                int(name.source[f"原码字节 {a + 1}–{a + spec.mode} / LE"][i]).to_bytes(
+                    spec.mode, "little"
+                )
+                for a in range(0, spec.size, spec.mode)
+            )
+        )
+        point = spec.sample(original, i, charge)
+        charge = point.charge
+        assert y[i] == point.value and name.source["接收累积电量 / C"][i] == charge
+    assert endpoint.call(api, "restore", r["record"])[2] == "complete"
+
+
+def test_subread_trip_before_window_complete(api, monkeypatch):
+    from tools.verify.acquisition.we1_editor import design as editor
+
+    d = editor("cv-window")
+    wire, plan = simulate(monkeypatch, d, [0.0] * 20 + [0.001])
+    r = endpoint.start(api, endpoint.review(api, d))
+    api._session.thread.join(6)
+    status = endpoint.call(api, "poll")
+    assert status["state"] == "error" and r["record"]
+    trace = api._session.trace
+    assert trace["closed"] and wire.stops == 2
+    assert trace["series"]["received"] == 2
+    assert trace["series"]["window_prefix_hex"] == word(plan.channel(COEFF), 0.001).hex()
+    with pytest.raises(ValueError):
+        verify(trace)
+
+
+def test_window_cancel_preserves_prefix_and_discards_partial():
+    from io import BytesIO
+    from time import perf_counter
+
+    from tools.verify.acquisition.we1_editor import design as editor
+
+    cfg, _ = we1_plan.resolve(editor("cv-window"))
+    plan = we1_check.program(**we1_check.configuration(cfg))
+    spec = plan.channel(COEFF)
+    data = word(spec, 0) * 3
+    port = BytesIO(data)
+    receipt = {}
+    with pytest.raises(InterruptedError):
+        we1_check._read_window(
+            port, spec, 0, plan, perf_counter() + 1, receipt, lambda: port.tell() >= len(data)
+        )
+    assert receipt["window_prefix_hex"] == data.hex() and receipt["partial_hex"] == ""
+    # Opposite spikes must not cancel each other out in the safety check.
+    raw = word(spec, 0.001) + word(spec, -0.001) + word(spec, 0) * 8
+    assert abs(spec.sample(raw, 0, 0).value) < 1e-6
+    with pytest.raises(IOError):
+        we1_check._guard(spec, raw, 1, plan=plan)
+
+
+@pytest.mark.parametrize("length", [0, 4, 5, 19, 24])
+def test_grouped_stop_within_word(api, monkeypatch, tmp_path, length):
+    from tools.verify.acquisition.we1_editor import design as editor
+    from voltlab.acquisition.we1_record import verify_stopped
+
+    d = editor("lsv-window")
+    wire, plan = simulate(monkeypatch, d, [0.00002] * 15)
+    wire.fault = "stop"
+    spec = plan.channel(COEFF)
+    for i, (query, data) in enumerate(wire.steps):
+        if query[2:] == plan.request:
+            chunk = data[2 * spec.size : 2 * spec.size + length]
+            wire.steps[i] = (query, data[: 2 * spec.size] + chunk)
+            break
+    started = endpoint.start(api, endpoint.review(api, d))
+    assert wire.gate.wait(4)
+    status = endpoint.call(api, "end", {"record": started["record"]})
+    trace = api._session.trace
+    assert status["state"] == "stopped", status.get("error")
+    assert trace["closed"] and wire.stops == 2
+    [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
+    assert state == "stopped" and len(x) == 2 and "未计入曲线" in name.metadata["收尾说明"]
+    series = trace["series"]
+    assert bytes.fromhex(series["window_prefix_hex"] + series["partial_hex"]) == chunk
+    assert len(verify_stopped(trace).samples) == 2
+    for group, key, value in [
+        ("stop", "before_esc", 1),
+        ("stop", "after_esc", [1, 12]),
+        ("series", "expected_bytes", 4),
+        ("series", "partial_hex", "ff"),
+        ("series", "window_prefix_hex", "00" * 25),
+    ]:
+        altered = deepcopy(trace)
+        altered[group][key] = value
+        with pytest.raises(ValueError):
+            verify_stopped(altered)
