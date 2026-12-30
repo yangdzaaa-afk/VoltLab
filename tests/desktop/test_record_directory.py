@@ -1,5 +1,6 @@
 """Selected record folders remain read-only, window-scoped and revision-aware."""
 
+import fnmatch
 import sqlite3
 from contextlib import closing
 
@@ -32,6 +33,27 @@ def choose(api, monkeypatch, root, children=False):
 
 def ref(item):
     return {key: item[key] for key in ("file", "opened")}
+
+
+@pytest.mark.parametrize("suffix", [".vlt", ".VLT", ".VlT"])
+def test_default_history_accepts_mixed_case_on_case_sensitive_filesystems(
+    browser, tmp_path, monkeypatch, suffix
+):
+    path = tmp_path / ("历史记录" + suffix)
+    before = recorded(path, 12)
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    original_glob = type(tmp_path).glob
+
+    def sensitive_glob(folder, pattern):
+        # Reproduce Linux matching on Windows as well.
+        return (p for p in original_glob(folder, pattern) if fnmatch.fnmatchcase(p.name, pattern))
+
+    monkeypatch.setattr(type(tmp_path), "glob", sensitive_glob)
+    rows = browser.call("recordings", None)
+    assert rows["ok"] and len(rows["value"]) == 1
+    assert rows["value"][0]["file"] == path.name
+    assert rows["value"][0]["state"] == "complete"
+    assert path.read_bytes() == before
 
 
 def test_same_filenames_are_distinct_and_browsing_preserves_samples(browser, tmp_path, monkeypatch):

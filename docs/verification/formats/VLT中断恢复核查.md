@@ -25,3 +25,5 @@ python -X utf8 -m pytest -q tests/workflow/test_record_recovery.py tests/workflo
 ## Windows 合入验证
 
 2026-12-30 在 Windows 本机、Python 3.13 上合入 `f46c0cb`，五组指定离线回归共 61 项通过。随后执行 `python -X utf8 -m tools.check`，3,308 项测试、代码格式、70 个界面文件和渲染检查全部通过。上述强退用例也在 Windows 实际子进程中运行，原 VLT 和日志摘要保持一致。没有连接实验电脑、打开串口、打包或部署。
+
+默认历史列表随后改为按扩展名统一转小写筛选，不再依赖操作系统对 `*.vlt` 的匹配规则。新增 `.vlt`、`.VLT`、`.VlT` 三组回归，在 Windows 上显式模拟区分大小写的文件匹配，均能列出记录且原件字节不变。历史目录与多窗口项目的 35 项专项通过，随后完整离线检查 3,318 项通过。这修复了云端报告的大小写路径问题，尚未在本机重新运行 Linux 环境。

@@ -61,7 +61,9 @@ def recordings(api, _cmd, _p):
         except Exception:
             records.append(dict(file=path.name, opened=key, state="unavailable"))
         opened.add(path)
-    for path in sorted(sessions.home().glob("*.vlt"), reverse=True):
+    for path in sorted(sessions.home().glob("*"), reverse=True):
+        if path.suffix.lower() != ".vlt":
+            continue
         try:
             if path.resolve() not in opened:
                 records.append(sessions.describe(path))
