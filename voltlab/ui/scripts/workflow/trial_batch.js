@@ -25,15 +25,26 @@ const trialQueue = (() => {
     for (const { index, message } of errors) {
       const name = (parent?.steps[index].sample ?? queue[index]?.name) || ''
       const row = box('trialInvalid', el('strong', index + 1 + '　' + name), el('span', message))
-      if (!parent) row.append(btn('修改条件', () => {
-        $('box').close()
-        openDesign(queue[index], index)
-      }))
+      if (!parent)
+        row.append(
+          btn('修改条件', () => {
+            $('box').close()
+            openDesign(queue[index], index)
+          }),
+        )
       list.append(row)
     }
-    dialog('请先核对试读条件', [box('batchPane',
-      el('p', '尚未开始试读。以下项目需要调整，其他项会保留。'), list,
-      box('batchFoot', btn('返回', () => parent ? batches.details(parent.key) : $('box').close())))])
+    dialog('请先核对试读条件', [
+      box(
+        'batchPane',
+        el('p', '尚未开始试读。以下项目需要调整，其他项会保留。'),
+        list,
+        box(
+          'batchFoot',
+          btn('返回', () => (parent ? batches.details(parent.key) : $('box').close())),
+        ),
+      ),
+    ])
   }
 
   async function open(parent = null) {
@@ -41,7 +52,9 @@ const trialQueue = (() => {
     const rows = parent ? null : queue
     if (!parent && !rows.length) throw Error('请先在左侧设置条件并加入实验序列')
     const first = parent?.title ?? rows[0].name
-    const title = parent ? first : first.slice(0, 125) + (rows.length > 1 ? ' 等 ' + rows.length + ' 项' : '')
+    const title = parent
+      ? first
+      : first.slice(0, 125) + (rows.length > 1 ? ' 等 ' + rows.length + ' 项' : '')
     const options = { ...Object.fromEntries(new FormData($('options'))), paper: paper() }
     checking = true
     const checkingText = el('p', '正在逐项核对模拟信号、通道和分析条件…')
@@ -59,7 +72,12 @@ const trialQueue = (() => {
     name.maxLength = 160
     name.id = 'trialTitle'
     name.value = title
-    const speed = select([[5, '5 秒 / 项'], [15, '15 秒 / 项'], [30, '30 秒 / 项'], [0, '快速完成']])
+    const speed = select([
+      [5, '5 秒 / 项'],
+      [15, '15 秒 / 项'],
+      [30, '30 秒 / 项'],
+      [0, '快速完成'],
+    ])
     speed.id = 'trialSpeed'
     const labelled = (label, field) => {
       const tag = el('label', label)
@@ -67,12 +85,18 @@ const trialQueue = (() => {
       return tag
     }
     const methods = []
-    const list = box('batchGrid', box('trialItem batchHeader',
-      ...['实验名称', '方法', '采样点', '通道', '实时分析'].map((t) => el('b', t))))
+    const list = box(
+      'batchGrid',
+      box(
+        'trialItem batchHeader',
+        ...['实验名称', '方法', '采样点', '通道', '实时分析'].map((t) => el('b', t)),
+      ),
+    )
     let pending = 0
     for (const [i, s] of group.steps.entries()) {
       const done = s.state === 'complete'
-      const mode = done ? el('span', '已完成 · 保留原记录')
+      const mode = done
+        ? el('span', '已完成 · 保留原记录')
         : select(s.choices.map((v) => [v, modeLabel(s, v)]))
       if (!done) {
         pending++
@@ -81,10 +105,19 @@ const trialQueue = (() => {
       }
       methods.push(mode)
       const waiting = !done && s.waitBefore
-      const entry = box('trialItem', el('strong', String(i + 1).padStart(2, '0') + '　' + s.sample +
-        (waiting ? ' · 先等待人工确认' : '')),
-        el('span', s.type), el('span', s.count.toLocaleString()), el('span', s.channels + ' 路'), mode)
-      entry.title = (waiting ? '人工等待：' + s.waitBefore + '　' : '') +
+      const entry = box(
+        'trialItem',
+        el(
+          'strong',
+          String(i + 1).padStart(2, '0') + '　' + s.sample + (waiting ? ' · 先等待人工确认' : ''),
+        ),
+        el('span', s.type),
+        el('span', s.count.toLocaleString()),
+        el('span', s.channels + ' 路'),
+        mode,
+      )
+      entry.title =
+        (waiting ? '人工等待：' + s.waitBefore + '　' : '') +
         s.labels.map((label, j) => label + '  ' + s.lengths[j].toLocaleString() + ' 点').join('　')
       if (s.lengths.includes(1)) entry.children[3].textContent += ' · 含单点'
       entry.classList.toggle('trialDone', done)
@@ -95,7 +128,9 @@ const trialQueue = (() => {
       panel.inert = true
       try {
         await api('batchConfirm', {
-          key: group.key, title: name.value.trim(), modes: methods.map((m) => m.value ?? null),
+          key: group.key,
+          title: name.value.trim(),
+          modes: methods.map((m) => m.value ?? null),
         })
         active = { key: group.key, seconds: +speed.value, total: group.steps.length }
         await next()
@@ -105,11 +140,17 @@ const trialQueue = (() => {
     })
     begin.id = 'startTrials'
     begin.className = 'primary'
-    const panel = box('batchPane trialPanel',
+    const panel = box(
+      'batchPane trialPanel',
       box('batchTools', labelled('组名', name), labelled('显示速度', speed)),
       list,
-      box('batchFoot', el('span', '仅使用模拟信号，全部通道自动保存。显示速度不改变采样条件。'),
-        btn('返回', () => parent ? batches.details(parent.key) : $('box').close()), begin))
+      box(
+        'batchFoot',
+        el('span', '仅使用模拟信号，全部通道自动保存。显示速度不改变采样条件。'),
+        btn('返回', () => (parent ? batches.details(parent.key) : $('box').close())),
+        begin,
+      ),
+    )
     dialog(parent ? '继续试读未完成项' : '连续试读', [panel])
   }
 
@@ -128,14 +169,20 @@ const trialQueue = (() => {
     active = null
     $('batchNow').hidden = true
     const done = state.state === 'complete'
-    const summary = (done ? '试读已归档' : '试读已停止') + ' · 完成 ' + state.done + ' / ' + state.total + ' 项'
+    const summary =
+      (done ? '试读已归档' : '试读已停止') + ' · 完成 ' + state.done + ' / ' + state.total + ' 项'
     text('live', summary)
     const results = btn(done ? '查看整组' : '查看与续跑', () => batches.details(key))
     results.id = 'trialResults'
     results.className = 'recordShortcut'
     $('live').append(results)
     if (state.error || (!stop && fail)) issue(Error(state.error || fail))
-    else status(done ? '已保存全部模拟曲线，可查看整组、导出 Excel 或多页 PDF' : '已保留原记录，可从未完成的项目继续试读')
+    else
+      status(
+        done
+          ? '已保存全部模拟曲线，可查看整组、导出 Excel 或多页 PDF'
+          : '已保留原记录，可从未完成的项目继续试读',
+      )
   }
 
   async function abort(error) {
@@ -164,15 +211,27 @@ const trialQueue = (() => {
   }
 
   function showWaiting(owner, waiting) {
-    if (waiting.key !== owner.key || !Number.isInteger(waiting.index) ||
-        waiting.index < 0 || waiting.index >= owner.total || !waiting.token)
+    if (
+      waiting.key !== owner.key ||
+      !Number.isInteger(waiting.index) ||
+      waiting.index < 0 ||
+      waiting.index >= owner.total ||
+      !waiting.token
+    )
       throw Error('人工等待身份不匹配，请重新核对序列')
     cleanupWait(owner)
     owner.waiting = waiting
     const modal = $('box')
-    const label = (waiting.index + 1) + ' / ' + owner.total + '　' + waiting.sample
-    const panel = box('batchPane', el('strong', label), el('p', waiting.instruction),
-      el('p', '本项尚未开始。确认继续后才会启动模拟试读；停止或关闭此窗口不会启动下一项，已完成记录保持原样。'))
+    const label = waiting.index + 1 + ' / ' + owner.total + '　' + waiting.sample
+    const panel = box(
+      'batchPane',
+      el('strong', label),
+      el('p', waiting.instruction),
+      el(
+        'p',
+        '本项尚未开始。确认继续后才会启动模拟试读；停止或关闭此窗口不会启动下一项，已完成记录保持原样。',
+      ),
+    )
     const dismiss = () => {
       // Ignore a close event from a previous dialog if the current one is open.
       if (!modal.open && consume()) guard(() => stopWaiting(owner))
@@ -183,10 +242,17 @@ const trialQueue = (() => {
       cleanupWait(owner)
       return true
     }
-    owner.waitingCleanup = () => modal.removeEventListener('close', dismiss)
+    // WebView2 can defer the close event while a window is hidden/minimized.
+    // The open attribute still changes immediately, so both observations
+    // consume the same gate once. A delayed event cannot stop a later gate.
+    const closed = new MutationObserver(dismiss)
+    owner.waitingCleanup = () => {
+      modal.removeEventListener('close', dismiss)
+      closed.disconnect()
+    }
     const proceed = btn('确认继续试读', async () => {
       if (!consume()) return
-      await next({index:waiting.index, token:waiting.token})
+      await next({ index: waiting.index, token: waiting.token })
     })
     proceed.className = 'primary'
     proceed.id = 'trialWaitContinue'
@@ -199,6 +265,7 @@ const trialQueue = (() => {
     panel.append(box('batchFoot', stop, proceed))
     dialog('等待人工确认', [panel])
     modal.addEventListener('close', dismiss)
+    closed.observe(modal, { attributes: true, attributeFilter: ['open'] })
     $('batchNow').hidden = false
     $('batchNow').title = label
     text('batchNow', '等待人工 · ' + label)
@@ -213,10 +280,10 @@ const trialQueue = (() => {
     const { key, seconds, total } = owner
     try {
       const last = { files, view, ...payload() }
-      const reply = await api('trialNext', { key, seconds, ...(waitAck ? {waitAck} : {}) })
+      const reply = await api('trialNext', { key, seconds, ...(waitAck ? { waitAck } : {}) })
       if (active !== owner) throw Error('当前试读序列已变化')
       if (reply.waiting) return showWaiting(owner, reply.waiting)
-      const label = (reply.index + 1) + ' / ' + total + '　' + reply.options.sample
+      const label = reply.index + 1 + ' / ' + total + '　' + reply.options.sample
       await signalInput.present(reply, last)
       $('batchNow').hidden = false
       $('batchNow').title = label
@@ -250,5 +317,12 @@ const trialQueue = (() => {
     }
   }
 
-  return { open, finish, modeLabel, get active() { return !!active } }
+  return {
+    open,
+    finish,
+    modeLabel,
+    get active() {
+      return !!active
+    },
+  }
 })()

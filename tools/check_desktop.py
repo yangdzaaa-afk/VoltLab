@@ -309,8 +309,9 @@ def check_stream(inbox, evaluate, until, click, loaded):
     )
     evaluate("$('liveChannel').value='1'; $('liveChannel').onchange(); true")
     until(
-        "checked().join()==='1' && $('live').textContent.includes('2 次') && !$('snapshot').disabled",
-        "等待追加时切换通道",
+        "checked().join()==='1' && $('live').textContent.includes('1 次已保存分析标记')"
+        " && $('live').textContent.includes('分析草稿未保存') && !$('snapshot').disabled",
+        "等待追加时切换通道，只修改未保存草稿",
     )
     with filename.open("ab") as fp:
         fp.write(data[at:])
@@ -323,13 +324,14 @@ def check_stream(inbox, evaluate, until, click, loaded):
         raise RuntimeError("输入文件或显示通道发生变化")
     (saved,) = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "capture"]
     changes = sessions.timeline(saved)
-    if sessions.load(saved)[1]["capture"]["channel"] != 1:
-        raise RuntimeError("切换后的显示通道丢失")
+    if sessions.load(saved)[1]["capture"]["channel"] != 2:
+        raise RuntimeError("历史分析应保留唯一显式标记的通道，而不是未保存的显示草稿")
     (marked,) = [item for item in changes if item["note"]]
     if (
         marked["points"] != 78
         or marked["note"] != "反向电流"
-        or changes[0]["channel"] == marked["channel"]
+        or changes[0]["channel"] != marked["channel"]
+        or len(changes) != 2
     ):
         raise RuntimeError("标记内容或采样位置不符")
     click("#archive")
@@ -777,8 +779,8 @@ def main():
         finally:
             host.shutdown()
         saved = list(Path(temp).glob("*.vlt"))
-        if not outcome or len(saved) != 28:
-            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/28")
+        if not outcome or len(saved) != 30:
+            raise SystemExit(f"桌面自检没有完成，历史记录 {len(saved)}/30")
         # The new limit case has its own history file. Confirm it can be
         # identified by the trip and the accepted prefix, independent of order.
         histories = []
@@ -793,8 +795,10 @@ def main():
         assert len(histories) == 24
         assert sorted(series) == [
             (1, "CV", "complete", 1, "autopeak"),
+            (1, "CV", "complete", 1, "autopeak"),
             (1, "CV", "stopped", 1, "autopeak"),
             (2, "DDPA", "complete", 4, "pulsePairs"),
+            (2, "i-t", "complete", 1, "raw"),
             (3, "IMP", "complete", 1, "phase"),
         ]
         trials = [

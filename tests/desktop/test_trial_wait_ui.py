@@ -26,6 +26,22 @@ vm.runInContext(`
   }
   const controls=Object.fromEntries(['options','batchNow','live','finish','hint'].map(k=>[k,new Element('control')]))
   const modal=new Element('dialog')
+  const modalObservers=new Set()
+  class MutationObserver {
+    constructor(callback){this.callback=callback}
+    observe(){modalObservers.add(this)}
+    disconnect(){modalObservers.delete(this)}
+  }
+  let modalOpen=false
+  Object.defineProperty(modal,'open',{
+    get(){return modalOpen},
+    set(value){
+      const changed=modalOpen!==value;modalOpen=value
+      if(changed)Promise.resolve().then(()=>{
+        for(const observer of [...modalObservers])observer.callback()
+      })
+    }
+  })
   modal.open=false
   modal.listeners=new Set()
   modal.addEventListener=(name,fn)=>modal.listeners.add(fn)
@@ -155,6 +171,16 @@ vm.runInContext(`
 @pytest.mark.skipif(not NODE, reason="Node.js required for offline UI behavior proof")
 def test_wait_ui_does_not_start_before_explicit_ack_and_can_stop():
     subprocess.run([NODE, "-e", HARNESS, str(SCRIPT)], check=True, timeout=15)
+
+
+@pytest.mark.skipif(not NODE, reason="Node.js required for offline UI behavior proof")
+def test_wait_ui_stops_even_when_webview_defers_native_close_event():
+    harness = HARNESS.replace(
+        "Promise.resolve().then(()=>{for(const fn of [...modal.listeners])fn()})",
+        "// A hidden WebView2 may defer this native close event indefinitely.",
+    )
+    assert harness != HARNESS
+    subprocess.run([NODE, "-e", harness, str(SCRIPT)], check=True, timeout=15)
 
 
 QUEUE_SCRIPT = SCRIPT.with_name("sequence.js")

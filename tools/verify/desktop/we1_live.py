@@ -48,7 +48,7 @@ def check_we1_live(inbox, ev, until, click, loaded):
                     "!$('live').textContent.includes('/ 0 点') && $('finish').textContent==='停止采集'"
                 )
                 click("#snapshot")
-                until("$('live').textContent.includes('1 次变更或标记')", "采集中保存一条标记")
+                until("$('live').textContent.includes('1 次已保存分析标记')", "采集中保存一条标记")
                 finish.set()
                 until(
                     loaded + " && !playing && !signalInput.active && activeKind==='V'"

@@ -33,7 +33,9 @@ def test_replay_unsaved_draft_is_visible_but_disk_stays_original(tmp_path, monke
         assert api._dispatch("configureLive", dict(o=config))["revision"] == 1
         changed = api._dispatch("poll", dict(points=frame["points"], revision=frame["revision"]))
         assert changed["draft"] and not changed["savePending"] and changed["saved"] == 0
-        assert changed["frame"][3][0][1] == frame["frame"][3][0][1] * 3
+        np.testing.assert_allclose(
+            changed["frame"][3][0][1], frame["frame"][3][0][1] * 3, rtol=2e-15, atol=0
+        )
         # Raw writer is still active; no analysis revision or pending save.
         assert run.pending == [] and [r["seq"] for r in sessions.timeline(path)] == [0]
         before = changed["points"]

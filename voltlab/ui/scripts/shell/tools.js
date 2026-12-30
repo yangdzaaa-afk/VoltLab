@@ -23,10 +23,18 @@ async function ports() {
       const { link } = settings
       profile.hidden = false
       profile.textContent = link
-        ? file + ' 保存的是 ' + link.port + ' · ' + link.baud + ' baud。' +
-          (choices.includes(link.port) ? '本机有同名候选端口，仍需核对设备。' : '本机未检测到同名候选端口。')
+        ? file +
+          ' 保存的是 ' +
+          link.port +
+          ' · ' +
+          link.baud +
+          ' baud。' +
+          (choices.includes(link.port)
+            ? '本机有同名候选端口，仍需核对设备。'
+            : '本机未检测到同名候选端口。')
         : file + ' 未提供可识别的端口和速率。'
-      profile.textContent += ' 实验间保持连接设为' + betweenRuns(settings) + '。保存值不能证明当前输出状态。'
+      profile.textContent +=
+        ' 实验间保持连接设为' + betweenRuns(settings) + '。保存值不能证明当前输出状态。'
     }),
     profile,
   ]
@@ -42,18 +50,30 @@ async function ports() {
     result.hidden = true
     const table = el('table', '')
     table.hidden = true
-    port.onchange = baud.onchange = () => { result.hidden = table.hidden = true }
+    port.onchange = baud.onchange = () => {
+      result.hidden = table.hidden = true
+    }
     const check = btn('仅测试握手', () => run(false))
     const query = btn('读取固件版本', () => run(true))
     const readAdc = btn('查看已存 ADC 系数', () => run(false, true))
     async function run(firmware, adc = false) {
       if (!port.value || !baud.value) throw Error('请选择端口和速率')
-      const action = adc ? '只读取已存标定记录，不执行校准' : firmware ? '握手后查询固件版本' : '仅发送握手'
+      const action = adc
+        ? '只读取已存标定记录，不执行校准'
+        : firmware
+          ? '握手后查询固件版本'
+          : '仅发送握手'
       if (!confirm('确认 ' + port.value + ' 属于空闲且已断开电解池的 CHI660E，' + action + '？')) return
       readAdc.disabled = query.disabled = check.disabled = port.disabled = baud.disabled = true
       result.hidden = table.hidden = true
       try {
-        const trace = await api('probe', { port: port.value, baud: +baud.value, confirmed: true, firmware, adc })
+        const trace = await api('probe', {
+          port: port.value,
+          baud: +baud.value,
+          confirmed: true,
+          firmware,
+          adc,
+        })
         const times = adc
           ? trace.adc.ms.map((ms, i) => (i ? '记录 ' : '首项 ') + ms.toFixed(2) + ' ms')
           : trace.frames.map((row) => row.rx + ' 回显 ' + row.ms.toFixed(2) + ' ms')
@@ -70,7 +90,8 @@ async function ports() {
           }
           table.hidden = false
         }
-        result.textContent = [trace.port, trace.baud + ' baud', ...times].join(' · ') + '。' + trace.summary
+        result.textContent =
+          [trace.port, trace.baud + ' baud', ...times].join(' · ') + '。' + trace.summary
         result.hidden = false
       } finally {
         readAdc.disabled = query.disabled = check.disabled = port.disabled = baud.disabled = false
@@ -211,7 +232,10 @@ async function recordRetentionSettings() {
   const nodes = [
     el('p', '本设置对后续新采集生效，不改变已开始的采集或旧文件。'),
     line('自动保留新采集', keep),
-    el('p', '关闭之后仍逐批保存原始采样点，用于断电或异常退出后的恢复。暂时保留的结果在历史记录中可打开和另存。已有实验序列仍独立保留。'),
+    el(
+      'p',
+      '关闭之后仍逐批保存原始采样点，用于断电或异常退出后的恢复。暂时保留的结果在历史记录中可打开和另存。已有实验序列仍独立保留。',
+    ),
     save,
   ]
   if (profile.warning) nodes.push(el('p', profile.warning))
@@ -219,13 +243,26 @@ async function recordRetentionSettings() {
   else if (pending.records.length) {
     nodes.push(el('p', '本窗口有 ' + pending.records.length + ' 份已结束且可放弃的临时恢复记录。'))
     for (const row of pending.records) nodes.push(el('small', row.file))
-    nodes.push(btn('关闭窗口并放弃上述临时记录…', async () => {
-      if (!confirm('确认关闭当前窗口，并放弃上述 ' + pending.records.length + ' 份可清理的临时采集记录（含原始点、标记和分析变更）？未保存的项目修改也会丢失。其他窗口、正常归档和异常中断记录不受影响。')) return
-      await api('closeDiscardTemporary', { nonce: pending.nonce, confirmed: true })
-    }))
+    nodes.push(
+      btn('关闭窗口并放弃上述临时记录…', async () => {
+        if (
+          !confirm(
+            '确认关闭当前窗口，并放弃上述 ' +
+              pending.records.length +
+              ' 份可清理的临时采集记录（含原始点、标记和分析变更）？未保存的项目修改也会丢失。其他窗口、正常归档和异常中断记录不受影响。',
+          )
+        )
+          return
+        await api('closeDiscardTemporary', { nonce: pending.nonce, confirmed: true })
+      }),
+    )
   } else nodes.push(el('p', '本窗口没有可明确放弃的临时记录。'))
-  if (pending.retained) nodes.push(el('p', pending.retained + ' 份恢复记录因异常、已有保存或其他窗口使用等原因仍保留。'))
-  nodes.push(el('p', '普通关闭、系统退出、崩溃均保留恢复记录，不会自动删除。'), btn('返回工作台设置', tools))
+  if (pending.retained)
+    nodes.push(el('p', pending.retained + ' 份恢复记录因异常、已有保存或其他窗口使用等原因仍保留。'))
+  nodes.push(
+    el('p', '普通关闭、系统退出、崩溃均保留恢复记录，不会自动删除。'),
+    btn('返回工作台设置', tools),
+  )
   dialog('记录与恢复设置', nodes)
 }
 function tools() {
