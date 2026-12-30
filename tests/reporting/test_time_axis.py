@@ -176,3 +176,33 @@ def test_shared_time_axis_same_unit_and_non_time_unchanged():
     assert appearance.preferences({"timeUnit": "min"}) == {"timeUnit": "min"}
     with pytest.raises(ValueError, match="timeUnit"):
         appearance.preferences({"timeUnit": "day"})
+
+
+def test_live_it_envelope_keeps_extrema_edges_zoom_and_all_export_points():
+    x = np.arange(1, 216001, dtype=float) * 400 / 1000
+    y = np.zeros_like(x)
+    y[24:26] = [0.005, -0.003]
+    y[-3:] = [-0.006, 0.007, 0.001]
+    xx, yy = time_axis.visible_path(x, y, (x[-1], 0))
+    assert len(xx) <= 8192 and np.all(np.diff(xx) > 0)
+    assert (xx[0], xx[-1]) == (x[0], x[-1])
+    np.testing.assert_array_equal(yy[yy != 0], y[y != 0])
+    close = time_axis.visible_path(x, y, (x[20], x[30]))
+    np.testing.assert_array_equal(close[0], x[19:32])
+    np.testing.assert_array_equal(close[1], y[19:32])
+    gap = y.copy()
+    gap[45] = np.nan
+    assert time_axis.visible_path(x, gap, (0, 86400))[1] is gap
+    name = TraceName("i-t")
+    name.technique = "i-t"
+    o = dict(options(), capture={"method": "i-t"})
+    result = prepare([(name, ("t", x, y, None))], o)
+    drawing = frame(result, o)
+    assert drawing[-1]["livePath"] == dict(received=len(x), drawn=len(xx))
+    assert drawing[-1]["timeAxis"]["unit"] == "h"
+    assert drawing[3][0] == [86400, 0.001]
+    np.testing.assert_array_equal(result[1][0][1], x)
+    np.testing.assert_array_equal(result[1][0][2], y)
+    axes, geom = axes_for(result, o)
+    assert "livePath" not in geom
+    np.testing.assert_array_equal(axes.lines[0].get_xdata(), x)

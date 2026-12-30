@@ -73,6 +73,36 @@ def fixed_time_end(result):
     return float(end)
 
 
+def visible_path(x, y, limits):
+    """Bound only the live line. Keep both edges and both extrema per time bin."""
+    bins = 2048
+    if len(x) <= 4 * bins:
+        return x, y
+    x, y = np.asarray(x), np.asarray(y)
+    if not (np.all(np.isfinite(x)) and np.all(x[1:] > x[:-1]) and np.all(np.isfinite(y))):
+        return x, y
+    # One neighbour outside each edge is required to clip a crossing
+    # segment correctly, even when there are no samples inside the zoom.
+    low, high = sorted(limits)
+    start = max(0, int(np.searchsorted(x, low)) - 1)
+    stop = min(len(x), int(np.searchsorted(x, high, side="right")) + 1)
+    x, y = x[start:stop], y[start:stop]
+    if len(x) <= 4 * bins:
+        return x, y
+    # Fixed-interval time series only. Indices stay strictly ordered,
+    # including a max before a min or a plateau in the same bin.
+    width = (len(y) + bins - 1) // bins
+    end = len(y) // width * width
+    blocks = y[:end].reshape(-1, width)
+    left = np.arange(0, end, width)
+    keep = [left, left + blocks.argmin(axis=1), left + blocks.argmax(axis=1), left + width - 1]
+    if end < len(y):
+        tail = y[end:]
+        keep.append([end, end + tail.argmin(), end + tail.argmax(), len(y) - 1])
+    idx = np.unique(np.concatenate(keep))
+    return x[idx], y[idx]
+
+
 def unit_for_extent(extent):
     return "h" if extent >= 3600 else "min" if extent >= 60 else "s"
 

@@ -102,8 +102,19 @@ def frame(result, o, bounds=None):
             }
             for _, stats in result[1].metrics
         ]
+    capture = o.get("capture") or {}
+    live_time = (
+        isinstance(capture, dict)
+        and capture.get("method") == "i-t"
+        and result[0][0] == time_axis.TIME_LABEL
+        and len(result[1]) == 1
+        and o.get("mode", "raw") == "raw"
+        and not o.get("recipe")
+    )
     return [
-        base64.b64encode(chart(result, "svg", o.get("paper"), bounds, geom)).decode(),
+        base64.b64encode(
+            chart(result, "svg", o.get("paper"), bounds, geom, live_time=live_time)
+        ).decode(),
         result[2][: -len(geom["checks"])] if geom["checks"] else result[2],
         [row[0] for row in result[1]],
         [[float(row[1][-1]), float(row[2][-1])] for row in result[1]],

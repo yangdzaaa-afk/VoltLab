@@ -211,6 +211,7 @@ def chart(
     fixed_axes=(),
     native=None,
     native_multicolumn=False,
+    live_time=False,
 ):
     labels, rows, _ = result
     cfg = range_config(labels, settings, geometry)
@@ -509,6 +510,18 @@ def chart(
                     np.insert(np.asarray(x, float), cuts, np.nan),
                     np.insert(np.asarray(y, float), cuts, np.nan),
                 )
+            if (
+                live_time
+                and not marker
+                and f is None
+                and not len(cuts)
+                and traces[i]["marker"] in ("", "off")
+                and (traces[i]["line"] or traces[i].get("automatic", "")) in ("", "solid")
+            ):
+                original = len(x)
+                x, y = time_axis.visible_path(x, y, ax.get_xlim())
+                if geometry is not None and len(x) < original:
+                    geometry["livePath"] = dict(received=original, drawn=len(x))
             appearance.draw_line(ax, x, y, traces[i], marker, name in ("ΔI/2", "Δj/2"))
             if getattr(rows, "focus", None):
                 ax.lines[-1].set_alpha(0.30)

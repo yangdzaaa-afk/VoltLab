@@ -70,7 +70,12 @@ def produce(root, interrupted, ms):
                     first = live.snapshot()[0][0][1][1]
                     resume.set()
                 if interrupted and count == 70000 and live.accepting and live.saved_revision:
-                    print(json.dumps(dict(count=count, mark=mark)), flush=True)
+                    status = bench.call(api, "poll")
+                    path = status["frame"][-1]["livePath"]
+                    assert path["received"] == count and path["drawn"] <= 8192
+                    assert status["stageFigure"]["counts"] == [count]
+                    assert len(api._stage_figures[-1].result[1][0][1]) == count
+                    print(json.dumps(dict(count=count, mark=mark, livePath=path)), flush=True)
                     os._exit(27)
                 sleep(0.01)
             assert not interrupted and not wire.steps and wire.stops == 2
@@ -101,6 +106,8 @@ def verify(root, interrupted, ms):
     if p.returncode != (27 if interrupted else 0):
         raise RuntimeError(p.stderr[-1400:] or p.stdout[-300:])
     event = json.loads(p.stdout.strip().splitlines()[-1])
+    if interrupted:
+        print(event["livePath"])
     [path] = root.glob("*.vlt")
     [(name, (_, x, y, _))], _, status = sessions.load(path)
     assert status == ("incomplete" if interrupted else "complete")
