@@ -259,6 +259,9 @@ class InstrumentStream(Stream):
                     }
                 )
                 self.info["起始直流电位 / mV"] = p.mv
+                if p.method == "IMP" and p.automatic:
+                    self.info.pop("灵敏度 / (A/V)", None)
+                    self.info["自动量程"] = "首频试读及预读，逐点按上一窗阻抗模值选档"
                 if p.method == "IMP":
                     sizes = self.compound.sizes
                     variable = len(set(sizes)) > 1
@@ -651,7 +654,15 @@ class InstrumentStream(Stream):
             p = noise_input.decode(self.spec, raw, i + 1, previous)
             x = next(self.axis)
         elif self.spectral:
-            p = self.spec.sample(raw, i + 1)
+            if self.method == "IMP" and self.check.automatic:
+                from dataclasses import replace
+
+                series = self.trace["series"]
+                if not i:
+                    self.info["自动量程预读"] = deepcopy(series["autorange"])
+                p = replace(self.spec, code=series["range_code"]).sample(raw, i + 1)
+            else:
+                p = self.spec.sample(raw, i + 1)
             x = next(self.axis) if self.axis is not None else elapsed
         else:
             p = self.decode(raw, i)
@@ -789,6 +800,8 @@ class InstrumentStream(Stream):
             details["拒绝的阻抗原码"] = rejected
         if self.external_impedance and (failed := trace.get("series", {}).get("failed_transaction")):
             details["阻抗通信中断"] = failed
+        if self.external_impedance and trace.get("series", {}).get("autorange"):
+            details["自动量程预读"] = trace["series"]["autorange"]
         if self.external_impedance and trace.get("wave"):
             details["交流波形核对"] = trace["wave"]
         if check and check.get("kind") == "internal-1k":

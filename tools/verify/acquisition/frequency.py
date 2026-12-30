@@ -84,7 +84,9 @@ class SweepHost(SpectralHost):
             (0x1990, 0x3120000),
         ):
             self.put(OBJ + k, value)
-        self.floats({0x1644: p.low, 0x1648: p.high, 0x165C: 1.0, 0x1628: 0.005, 0x162C: p.high})
+        self.floats(
+            {0x1644: p.low, 0x1648: p.high, 0x165C: 1.0, 0x1628: p.amplitude_mv / 1000, 0x162C: p.high}
+        )
         self.em.mem_write(
             0xE177A8,
             struct.pack("<3f", self.spec.narrow_i_zero, self.spec.second_zero, self.spec.narrow_v_zero),
@@ -152,8 +154,9 @@ class SweepHost(SpectralHost):
         assert (self.f(0x1820), self.f(0x1828), self.f(0x1824), self.f(0x182C)) == (z1, g1, z2, g2)
         if self.simulate:
             angle = 2 * np.pi * center * np.arange(n) / n
-            u = 0.005 * np.sin(angle)
-            cur = -0.005 / (1000 + 2 * i) * np.sin(angle - 0.012 + 0.003 * i)
+            amplitude = self.plan.amplitude_mv / 1000
+            u = amplitude * np.sin(angle)
+            cur = -amplitude / (1000 + 2 * i) * np.sin(angle - 0.012 + 0.003 * i)
             raw = vector((32768 + (cur / sens * self.f(0x1828) + self.f(0x1820)) * 32768 / span) * div)
             raw += vector((32768 + (u * amp * self.f(0x182C) + self.f(0x1824)) * 32768 / span) * div)
             if self.frames[-1][0] == 100:

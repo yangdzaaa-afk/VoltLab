@@ -4,12 +4,12 @@ The original 5 mV route is shared. The lower 2 mV route is WE1 only.
 """
 
 import struct
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from time import perf_counter, sleep
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, impt_clock, lockin
+from . import dac, imp_range, impt_clock, lockin
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -257,7 +257,7 @@ class WindowInput:
                 raise ValueError("阻抗原码超出累加范围")
             for count in (min(counts), max(counts)):
                 v = single(single((single(count / div) - 32768) * span / 32768 - z) / g)
-                if abs(v) >= limit:
+                if abs(v) >= limit or (self.external and offset == 0 and abs(v) >= span * 0.98):
                     raise IOError("阻抗检查输入超出预期，已中止")
         return pilot, data
 
@@ -418,6 +418,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     if not external and (getattr(plan, "start_mv", None) is not None or getattr(plan, "target_mv", None) is not None or (plan.method=="IMP" and plan.mv)):
         raise ValueError("内阻路径未核对自定义阻抗起点")
+    automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
+    if plan.method == "IMP" and (automatic or plan.amplitude_mv != 5) and (
+        not external or (plan.low, plan.high, plan.density) not in imp_range.BANDS or plan.amplitude_mv not in (2, 5)
+    ):
+        raise ValueError("交织扫频自动量程及低幅激励尚未核对该路径")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
     spec = plan.from_adc(rows, external=external)
     link.trace["dac"] = plan.verification(ratio)
@@ -498,6 +503,33 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 _initial_packet(link, plan, packet, delay)
         series["state"] = "receiving"
         start = perf_counter()
+        if automatic:
+            # The scout establishes the first range. Neither the scout nor
+            # short pilot replies are measurement points (21.02, 0x7992F9).
+            evidence = series["autorange"] = dict(pilots=[])
+            code = imp_range.FIRST
+            while True:
+                for packet, delay in imp_range.probe_steps(plan, code, ratio):
+                    if cancel():
+                        series["state"] = "cancelled"
+                        return
+                    if packet[:2] == b"\x64\x00":
+                        probe = read_window(packet, imp_range.PILOT_BYTES, 0.8, 1)
+                        last = 1
+                        evidence["pilots"].append(probe.hex())
+                    else:
+                        link.request(packet, wait_ms=delay + (10 if packet[:2] == b"\x78\x00" else 0))
+                change = imp_range.advance(spec, code, probe, len(evidence["pilots"]), LIMIT)
+                if change is None:
+                    break
+                code = change
+            if cancel():
+                series["state"] = "cancelled"
+                return
+            scout = read_window(plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), 2.6, 1)
+            evidence["scout"] = scout.hex()
+            evidence["sha256"] = imp_range.digest(evidence)
+            prior, _ = replace(spec, code=code).sample(scout, 1)
         for i, x in enumerate(plan.positions()):
             if timed and cancel():
                 series["state"] = "cancelled"
@@ -505,7 +537,14 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
             if timed and perf_counter() - start >= impt_clock.MAX_ELAPSED_MS / 1000:
                 raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
-            for packet, delay in plan.steps(i, x, ratio):
+            if automatic:
+                code = imp_range.next_code(prior)
+                active = replace(spec, code=code)
+                commands = plan.steps(i, x, ratio, code=code)
+            else:
+                active = spec
+                commands = plan.steps(i, x, ratio)
+            for packet, delay in commands:
                 if cancel():
                     series["state"] = "cancelled"
                     return
@@ -561,9 +600,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     elapsed = perf_counter() - start
                     raw = (pilot or b"") + data
                     try:
-                        spec.validate(raw, i + 1)
+                        active.validate(raw, i + 1)
                         if external:
-                            spec.sample(raw, i + 1)  # reject incorrect/absent target bin before publication
+                            prior, _ = active.sample(raw, i + 1)  # reject incorrect/absent target bin before publication
+                            if automatic:
+                                series["range_code"] = code
                     except (ValueError, IOError):
                         if external:
                             series["rejected"] = {"index": i+1, "slot": int.from_bytes(packet[:2], "little"), "raw": raw.hex()}

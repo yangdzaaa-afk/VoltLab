@@ -10,7 +10,7 @@ import numpy as np
 
 from voltlab.acquisition import dummy, external_impedance
 from voltlab.acquisition.checks import frequency as frequency_check
-from voltlab.acquisition.checks import impt_clock, spectral
+from voltlab.acquisition.checks import imp_range, impt_clock, spectral
 from voltlab.experiments.bench_impedance import impedance
 from voltlab.experiments.operating_plan import compile_operating_plan
 
@@ -177,7 +177,12 @@ def verify(items, settings, state, *, prefix=False):
             if (name.technique != plan.method or name.frames != frames or len(data[1]) != count
                     or name.metadata.get("核对的实验方案") != saved):
                 raise ValueError("外接阻抗同步通道不符")
-        points = [spec.sample(raw, i+1)[0] for i, raw in enumerate(frames)]
+        if plan.method == "IMP" and plan.automatic:
+            points = list(imp_range.restore(spec, md["自动量程预读"], frames, spectral.LIMIT))
+            if not np.array_equal(items[0][0].source["电流灵敏度 / (A V⁻¹)"], [p.auxiliary[3] for p in points]):
+                raise ValueError("自动档实收灵敏度和逐窗选档不符")
+        else:
+            points = [spec.sample(raw, i+1)[0] for i, raw in enumerate(frames)]
         if plan.method == "IMP":
             if len(items) != 1:
                 raise ValueError("扫频应仅有一个复阻抗通道")

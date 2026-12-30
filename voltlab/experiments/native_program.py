@@ -204,8 +204,8 @@ def compile_requests(audit, *, coeff=None):
             else:
                 out.update(primary(method, [p.request(coeff) if callable(p.request) else p.request]))
         elif tech in ("eis", "impe", "impt"):
-            if f.get("auto", "off") != "off" or number(f["sens"]) != Decimal(".0001"):
-                raise ValueError("阻抗自动量程依赖试读反馈，尚未核对变档指令。当前仅核对固定 1e-4 A/V")
+            if f["auto"] not in ("on", "off") or number(f["sens"]) != Decimal(".0001"):
+                raise ValueError("阻抗量程设置未核对，当前固定灵敏度字段须为 1e-4 A/V")
             cfg = impedance(tech, f, external=True)
             dc = [float(f["ei"])]
             if tech == "impe":
@@ -216,7 +216,12 @@ def compile_requests(audit, *, coeff=None):
                 out["dcWords"] = [dac.bias(x, coeff["ratio"])[0] for x in dc]
             if tech == "eis":
                 tones = frequency.tones(cfg["low"], cfg["high"], cfg["density"])
-                packets = [t.request() for t in tones]
+                packets = [t.request(2) if cfg.get("amplitude_mv") == 2 else t.request() for t in tones]
+                if cfg.get("automatic"):
+                    out.update(automatic=True, pilotBytes=8, scoutBytes=tones[0].size)
+                    out["notes"].append(
+                        "主请求仅统计正式测量窗。先试读选档和预读一窗，随后按上一窗模值确定量程。"
+                    )
                 out.update(
                     primary(method, packets),
                     points=len(tones),

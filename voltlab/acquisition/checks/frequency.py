@@ -10,7 +10,7 @@ from functools import lru_cache
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, lockin, spectral
+from . import dac, imp_range, lockin, spectral
 from .common import SENSITIVITY, _finish, _setup
 
 # (lower limit Hz, upper limit Hz, points per decade)
@@ -89,16 +89,22 @@ class Tone:
     def synthesized(self):
         return self.word * CLOCK / (MODULUS * self.prescale)
 
-    def setting(self):
+    def setting(self, code=4):
         return (
             self.frequency,
             single(self.ticks / CLOCK),
             self.divider,
-            SENSITIVITY,
+            imp_range.sensitivity(code),
             10.0 if self.high else 100.0,
         )
 
-    def request(self):
+    def request(self, amplitude_mv=5, *, pilot=False):
+        if (
+            type(amplitude_mv) is not int
+            or amplitude_mv not in (2, 5)
+            or (not self.interleaved and (pilot or amplitude_mv != 5))
+        ):
+            raise ValueError("该采样方式未核对激励幅值或试读")
         hi, lo = divmod(self.word, 16384)
         if self.interleaved:
             return _packet(
@@ -108,11 +114,11 @@ class Tone:
                 self.prescale,
                 lo,
                 hi,
-                289,
+                115 if amplitude_mv == 2 else 289,
                 0,
                 self.n,
-                1,
-                self.divider,
+                0 if pilot else 1,
+                1 if pilot else self.divider,
                 65536 - 2 * self.ticks,
                 0,
                 0,
@@ -184,6 +190,8 @@ class Sweep:
     method = "IMP"
     interval = 1.0
     mv: float = 0
+    amplitude_mv: int = 5
+    automatic: bool = False
     sensitivity = SENSITIVITY
     range_code = 4
     pulse = False
@@ -255,7 +263,9 @@ class Sweep:
             *init,
         )
 
-    def steps(self, index, x, ratio):
+    def steps(self, index, x, ratio, *, code=None):
+        if self.automatic != (code is not None):
+            raise ValueError("自动量程需要上一窗的实际阻抗")
         tone = self.tones[index]
         if tone.integrated:
             if self.high > 10 and index and self.tones[index - 1].frequency == 10:
@@ -268,13 +278,16 @@ class Sweep:
             yield from LOW
         if index and tone.interleaved and not self.tones[index - 1].interleaved:
             yield from MID_FILTERS
-        yield _packet(120, 67 if tone.high else 4), 5
-        bw = 1 if tone.frequency >= 1000 else 2 if tone.frequency >= 100 else 3
-        yield _packet(117, bw), 115
+        if self.automatic:
+            yield from imp_range.select(tone, code)
+        else:
+            yield _packet(120, 67 if tone.high else 4), 5
+            bw = 1 if tone.frequency >= 1000 else 2 if tone.frequency >= 100 else 3
+            yield _packet(117, bw), 115
         yield from MID_FILTERS if tone.interleaved else FILTERS
         yield _packet(5, dac.bias(self.mv / 1000, ratio)[0], 1), 2
         yield _packet(123, 0, 1, int(not tone.high)), 5
-        yield tone.request(), 0
+        yield tone.request(self.amplitude_mv), 0
 
     def finish(self, last=None):
         end = _finish()
@@ -341,7 +354,12 @@ class Input(spectral.WindowInput):
     narrow_v_zero: float
     narrow_v_gain: float
     external: bool = False
+    code: int = 4
     has_pilot = False
+
+    @property
+    def sensitivity(self):
+        return imp_range.sensitivity(self.code)
 
     def tone(self, index):
         return tones(self.low, self.high, self.density)[index - 1]
@@ -393,6 +411,11 @@ class Input(spectral.WindowInput):
             raise ValueError("未核对该外接阻抗采样路径")
         if type(self.length) is not int or self.length != p.count:
             raise ValueError("扫频点数不符")
+        imp_range.sensitivity(self.code)
+        if self.code != 4 and (
+            not self.external or (self.low, self.high, self.density) not in imp_range.BANDS
+        ):
+            raise ValueError("未核对逐窗灵敏度的阻抗路径")
         self.check_calibration()
 
     def coefficients(self):
@@ -425,7 +448,7 @@ class Input(spectral.WindowInput):
             span,
             z2,
             g2,
-            (tone.setting(),),
+            (tone.setting(self.code),),
         )
 
 

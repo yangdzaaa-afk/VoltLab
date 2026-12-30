@@ -5,7 +5,7 @@ from dataclasses import replace
 from voltlab.data.impedance_program import legacy_biases
 
 from . import dummy
-from .checks import frequency, impt_clock, spectral
+from .checks import frequency, imp_range, impt_clock, spectral
 from .chi660 import isolated
 
 
@@ -18,6 +18,9 @@ def _dc(value):
 def require_plan(plan):
     _dc(plan.mv)
     if (type(plan) is frequency.Sweep and
+            type(plan.automatic) is bool and type(plan.amplitude_mv) is int and
+            (not plan.automatic and plan.amplitude_mv == 5 or plan.amplitude_mv in (2, 5)
+             and (plan.low, plan.high, plan.density) in imp_range.BANDS) and
             (plan.low, plan.high, plan.density) in frequency.BANDS and
             (plan.low >= 100 or (plan.low, plan.high, plan.density) in frequency.EXTERNAL_LOW_BANDS)):
         return plan
@@ -38,6 +41,14 @@ def require_plan(plan):
 
 
 def resolve(config, interval=None, points=None):
+    if type(config) is dict and config.get("method") == "IMP" and ("automatic" in config or "amplitude_mv" in config):
+        base = config.copy()
+        automatic = base.pop("automatic", False)
+        amplitude = base.pop("amplitude_mv", 5)
+        if ("automatic" in config and automatic is not True
+                or "amplitude_mv" in config and (type(amplitude) is not int or amplitude != 2)):
+            raise ValueError("扫频自动量程或激励幅值错误")
+        return require_plan(replace(resolve(base, interval, points), automatic=automatic, amplitude_mv=amplitude))
     if type(config) is dict and "amplitude_mv" in config:
         base = config.copy()
         mv = base.pop("amplitude_mv")

@@ -437,7 +437,7 @@ def test_physical_bias_grid_is_independent_of_fixture_and_keeps_fractional_mv(ap
     assert describe(row)["encoding"] == "unmapped"
 
 
-def test_reduced_amplitude_is_opt_in_for_fixed_frequency_we1_only(api):
+def test_reduced_amplitude_is_opt_in_for_verified_we1_paths_only(api):
     from voltlab.acquisition import dummy
 
     q = we1_editor.review(api, "bias")
@@ -449,11 +449,15 @@ def test_reduced_amplitude_is_opt_in_for_fixed_frequency_we1_only(api):
     small = dict(old, amplitude_mv=2)
     with pytest.raises(ValueError):
         dummy.resolve(small)
+    reduced = dict(method="IMP", high=1000, low=100, density=5, amplitude_mv=2)
+    assert external_impedance.resolve(reduced).amplitude_mv == 2
+    with pytest.raises(ValueError):
+        dummy.resolve(reduced)
     for bad in (
         dict(small, amplitude_mv=True),
         dict(small, amplitude_mv=3),
         dict(small, frequency=5000),
-        dict(method="IMP", high=1000, low=100, density=5, amplitude_mv=2),
+        dict(reduced, high=5000),
     ):
         with pytest.raises(ValueError):
             external_impedance.resolve(bad)

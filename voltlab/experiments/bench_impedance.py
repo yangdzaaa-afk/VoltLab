@@ -3,6 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
+from voltlab.acquisition.checks import imp_range
 
 from .methods import METHODS
 from .operating_plan import compile_operating_plan
@@ -26,7 +27,7 @@ def integer(value, name):
     return int(n)
 
 
-def fixed_common(raw):
+def fixed_common(raw, *, allow_auto=False):
     if (
         "qt" in raw
         and number(raw["qt"]) != 0
@@ -35,7 +36,7 @@ def fixed_common(raw):
         or "aux" in raw
         and raw["aux"] != "off"
         or "auto" in raw
-        and raw["auto"] != "off"
+        and raw["auto"] != "off" and not (allow_auto and raw["auto"] == "on")
     ):
         raise ValueError("台架仅支持静置 0 s、固定灵敏度 1e-4 A/V、辅助输入和自动量程关闭")
 
@@ -53,14 +54,24 @@ def numeric_mv(value):
 
 def impedance(method, raw, *, external=False):
     amplitude = number(raw["amp"])
-    reduced = (
-        external and method in ("impe", "impt") and number(raw["freq"]) == 2000 and amplitude == 2
-    )
+    interleaved = external and method == "eis" and (
+        number(raw["low"]), number(raw["high"]), number(raw["ppd"])
+    ) in imp_range.BANDS
+    automatic = raw.get("auto", "off") == "on"
+    if automatic and not interleaved:
+        raise ValueError("自动选档目前仅核对了外接 IMP 1000 至 100 Hz，5 或 10 点/十倍频")
+    reduced = amplitude == 2 and (interleaved or (
+        external and method in ("impe", "impt") and number(raw["freq"]) == 2000
+    ))
     if raw["bias"] != "off" or (amplitude != 5 and not reduced):
         if external and method in ("impe", "impt"):
             raise ValueError("外接定频阻抗要求关闭直流电流偏置，2000 Hz 可选 2 或 5 mV")
+        if interleaved:
+            raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=2) if reduced else {}
+    if automatic:
+        options["automatic"] = True
     start = numeric_mv(number(raw["ei"]) * 1000)
     if method in ("eis", "impt") and start:
         if not external:
@@ -129,7 +140,7 @@ def resolve_external(row):
         raise ValueError("外接阻抗实验参数不完整或含额外参数")
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
-    fixed_common(raw)
+    fixed_common(raw, allow_auto=method == "eis")
     config = impedance(method, raw, external=True)
     plan = external_impedance.resolve(config)
     if method == "impe" and plan.count != summary["samples"]:

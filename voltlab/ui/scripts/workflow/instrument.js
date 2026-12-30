@@ -932,9 +932,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const dc = label === 'IMPE' ? `${reviewed.raw.ei} → ${reviewed.raw.ef} V · ${sweep.step_mv} mV` : `${reviewed.raw.ei} V`
     box.append(el('p', `${dcTitle}  ${dc}`))
     if (label === 'IMP') {
-      const band = sweep?.density === 5 && !sweep.dc_mv ? sweep.high + '/' + sweep.low : ''
-      const evidence = band === '1000/100'
+      if (sweep.automatic) box.append(el('p', instrumentLabel('自动量程先试读和预读一窗。预读不计入结果，后续各点按上一窗阻抗选档。', 'Auto range uses pilot reads and a scout spectrum, excluded from plotted points. Each subsequent range uses the preceding impedance.')))
+      const band = sweep?.density === 5 && !sweep.dc_mv && !sweep.automatic && !sweep.amplitude_mv ? sweep.high + '/' + sweep.low : ''
+      const verifiedAuto = sweep.automatic && sweep.amplitude_mv === 2 && sweep.density === 5 && !sweep.dc_mv
+      const evidence = verifiedAuto || band === '1000/100'
         ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
+        : sweep.dc_mv === 6 && !sweep.automatic && !sweep.amplitude_mv && sweep.density === 5 && sweep.high === 1000 && sweep.low === 100
+          ? instrumentLabel('此设置在 WE1 模拟池收齐 6 点。', 'All 6 points were acquired on the WE1 dummy cell.')
         : band === '1000/1'
           ? instrumentLabel('此频段在 WE1 模拟池收齐 16 点。', 'All 16 points were acquired on the WE1 dummy cell.')
           : band === '5000/100'
