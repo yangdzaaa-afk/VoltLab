@@ -182,7 +182,7 @@ def test_cli_compiles_four_measurement_rows_without_device(tmp_path):
     source = tmp_path / "sequence.json"
     source.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     completed = subprocess.run(
-        [sys.executable, "-m", "tools.verify.acquisition.sample_plan", str(source)],
+        [sys.executable, "-X", "utf8", "-m", "tools.verify.acquisition.sample_plan", str(source)],
         capture_output=True,
         text=True,
         check=True,

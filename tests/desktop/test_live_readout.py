@@ -77,11 +77,14 @@ def test_we1_psa_deposition_charge_uses_original_host_model_not_firmware_count(w
         assert waiting.wait(3)
         live = test_we1_live.wait_for_frame(we1_api)
         assert live["capture"]["counts"][0] == 0
+        n = live["capture"]["counts"][1]
         monitor, (_, x, y, _) = we1_api._session.items[1]
         rd = live["readout"]
         assert rd["phase"] == "沉积监测电流"
-        assert rd["elapsed"]["value"] == x[-1] and rd["current"]["value"] == y[-1]
-        assert rd["charge"]["value"] == monitor.source["原厂监测电量 / C"][-1]
+        assert 0 < n <= len(x)
+        # The background capture can already be ahead of the returned frame.
+        assert rd["elapsed"]["value"] == x[n - 1] and rd["current"]["value"] == y[n - 1]
+        assert rd["charge"]["value"] == monitor.source["原厂监测电量 / C"][n - 1]
         assert rd["charge"]["kind"] == "native_model" and "不是固件" in rd["charge"]["source"]
         assert "potential" not in rd
         proceed.set()

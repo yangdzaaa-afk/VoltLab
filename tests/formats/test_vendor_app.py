@@ -113,7 +113,8 @@ def test_diagnostic_reports_hidden_owned_modal_and_file_menu_state(tmp_path):
     modal = proof["windows"][1]
     assert modal["visible"] is False and modal["class"] == "#32770"
     assert modal["children"][0]["controlId"] == 1148
-    assert modal["title"] == "<private-temp>/candidate.txt"
+    assert modal["title"].replace("\\", "/") == "<private-temp>/candidate.txt"
+    assert str(tmp_path) not in str(proof)
     assert "foreign" not in str(proof)
     assert calls == []
 
