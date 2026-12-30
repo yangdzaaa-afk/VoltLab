@@ -181,7 +181,7 @@ def test_selected_directory_token_can_follow_exact_move_in_other_window(desktop,
     assert moved["opened"] == ref["opened"] and moved["file"] == dest.name
 
 
-def test_archive_control_routes_only_explicit_user_choice():
+def test_archive_control_default_move_with_explicit_copy():
     import shutil
     import subprocess
     from pathlib import Path
@@ -198,13 +198,14 @@ const source = fs.readFileSync(process.argv[1], 'utf8')
 const start = source.indexOf('function saveWholeRecord(item) {')
 const end = source.indexOf('\nasync function timelineView', start)
 const calls = [], item = {file:'old.vlt'}, opened = []
-let eligible = true, moved = true
+let eligible = true, moved = true, canceled = false
 const ctx = {
-  btn:(title, fn)=>({title, fn}), el:(tag, text)=>({tag, text}),
+  btn:(title, fn)=>({title, fn}), el:(tag, text)=>({tag, text, children:[], append(...nodes){this.children.push(...nodes)}}),
   dialog:(title, body)=>opened.push({title, body}),
   api:async (command, payload)=>{
     calls.push([command, payload])
     if (command === 'recordSaveOptions') return {canMove:eligible}
+    if (canceled) return null
     return {file:'new.vlt',opened:'same-id',archiveOriginal:'old.vlt',path:'new.vlt',
       moved:command === 'archiveRecord' && moved, reason:'locked',retained:'old.vlt',count:1,marks:1,changes:1}
   },
@@ -214,21 +215,33 @@ const ctx = {
 vm.createContext(ctx)
 vm.runInContext(source.slice(start,end), ctx)
 ;(async ()=>{
-  await ctx.saveWholeRecord(item).fn()
-  assert.deepEqual(calls.map(x=>x[0]), ['recordSaveOptions'])
-  await opened.at(-1).body[1].fn()
-  assert.equal(calls.at(-1)[0], 'archiveRecord')
+  const actions = ctx.saveWholeRecord(item)
+  assert.equal(actions.children.length, 2)
+  await actions.children[0].fn()
+  assert.deepEqual(calls.map(x=>x[0]), ['recordSaveOptions', 'archiveRecord'])
   assert.equal(opened.at(-1).title, '归档另存成功')
   assert.equal(item.file, 'new.vlt'); assert.equal(item.opened, 'same-id')
   eligible = false
-  await ctx.saveWholeRecord({file:'external.vlt'}).fn()
+  await ctx.saveWholeRecord({file:'external.vlt'}).children[0].fn()
   assert.equal(calls.at(-1)[0], 'copyRecord')
   assert.equal(opened.at(-1).title, '已另存整份记录')
   eligible = true; moved = false
-  await ctx.saveWholeRecord({file:'still-here.vlt'}).fn()
-  await opened.at(-1).body[1].fn()
+  await ctx.saveWholeRecord({file:'still-here.vlt'}).children[0].fn()
   assert.equal(calls.at(-1)[0], 'archiveRecord')
   assert.ok(opened.at(-1).body[2].text.includes('未移动原归档'))
+  const directCopy = {file:'keep.vlt'}
+  const beforeCopy = calls.length
+  await ctx.saveWholeRecord(directCopy).children[1].fn()
+  assert.deepEqual(calls.slice(beforeCopy).map(x=>x[0]), ['copyRecord'])
+  assert.equal(directCopy.file, 'keep.vlt')
+  canceled = true
+  const original = {file:'cancel.vlt'}
+  const pending = ctx.saveWholeRecord(original)
+  const beforeCancel = opened.length
+  await pending.children[0].fn()
+  assert.equal(original.file, 'cancel.vlt')
+  assert.equal(opened.length, beforeCancel)
+  assert.ok(pending.children.every(button=>!button.disabled))
 })().catch(e=>{console.error(e);process.exitCode=1})
 """
     subprocess.run([node, "-e", js, str(script)], check=True, capture_output=True, text=True)

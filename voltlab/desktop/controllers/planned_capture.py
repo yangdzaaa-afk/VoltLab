@@ -535,10 +535,18 @@ def acquisition_targets(_api, _cmd, p):
     return [targets.EXTERNAL] if method == "cp" else [existing, targets.EXTERNAL]
 
 
-def review(api, _cmd, p):
+def review(api, _cmd, p, *, queue_owner=None):
     api._capture.plan_offer = None
     capture._idle(api)
-    api._batch.ensure_idle()
+    if queue_owner is None:
+        api._batch.ensure_idle()
+    elif (
+        queue_owner is not api._batch.group
+        or not queue_owner.get("deviceQueue")
+        or queue_owner.get("state") != "running"
+        or api._batch.current is not None
+    ):
+        raise ValueError("当前设备序列未取得本项审核资格")
     if api._capture.pending or api._history_of is not None:
         raise ValueError("请在空闲采集窗口核对方案")
     if not isinstance(p, dict) or set(p) - {"row", "scope"} or "row" not in p:

@@ -121,6 +121,7 @@ async function poll(token) {
       const info = await api('poll', liveShown)
       if (!playing || token !== serial) return
       if (info.capture && info.state !== 'running') {
+        if (typeof deviceQueue !== 'undefined' && deviceQueue.active) return await deviceQueue.finish(info)
         if (trialQueue.active) return await trialQueue.finish(info)
         return signalInput.finish(info)
       }
@@ -204,7 +205,8 @@ async function poll(token) {
       }
       const stopped = await api('end', null).catch(() => null)
       if (signalInput.active) {
-        if (trialQueue.active) await trialQueue.finish(stopped, true)
+        if (typeof deviceQueue !== 'undefined' && deviceQueue.active) await deviceQueue.finish(stopped, true)
+        else if (trialQueue.active) await trialQueue.finish(stopped, true)
         else signalInput.finish(stopped)
         issue(e)
         return
@@ -383,6 +385,7 @@ async function finishReplay() {
     try {
       const target = signalInput.device ? { record: signalInput.record } : null
       const stopped = await api('end', target)
+      if (typeof deviceQueue !== 'undefined' && deviceQueue.active) return await deviceQueue.finish(stopped, true)
       if (trialQueue.active) return await trialQueue.finish(stopped, true)
       return signalInput.finish(stopped)
     } finally {
@@ -611,10 +614,9 @@ function showVlt(data, item) {
 }
 function appendRecordCopy(file) {
   if (!file) return
-  const button = saveWholeRecord({ file })
-  button.classList.add('recordShortcut')
-  button.title = '另存 ' + file + ' 的全部通道和标记'
-  $('live').append(button)
+  const actions = saveWholeRecord({ file })
+  for (const button of actions.children) button.classList.add('recordShortcut')
+  $('live').append(actions)
 }
 function saveWholeRecord(item) {
   async function write(command, buttons = []) {
@@ -658,29 +660,28 @@ function saveWholeRecord(item) {
       for (const button of buttons) button.disabled = false
     }
   }
-  const save = btn('另存整份记录', async () => {
-    save.disabled = true
+  // The main action follows the agreed workflow: move an eligible completed
+  // automatic archive after successful verified publication. There is still
+  // a distinct, explicit copy action and no change to the backend safeguards.
+  const label = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+  const actions = el('span', '')
+  actions.className = 'recordSaveActions'
+  const save = btn(label('另存整份记录', 'Save complete record'), async () => {
+    save.disabled = copy.disabled = true
     try {
       const options = await api('recordSaveOptions', historyRef(item))
-      if (!options.canMove) return await write('copyRecord')
-      const move = btn('归档另存（移动原件）', () => write('archiveRecord', [move, copy]))
-      const copy = btn('复制另存（保留原件）', () => write('copyRecord', [move, copy]))
-      dialog('另存整份记录', [
-        el(
-          'p',
-          '归档另存会在核对目标文件完整且可重新打开后，移动这份已结束的自动归档。复制另存保留两份。',
-        ),
-        move,
-        copy,
-        btn('返回历史记录', historyList),
-      ])
+      await write(options.canMove ? 'archiveRecord' : 'copyRecord', [save, copy])
     } finally {
-      save.disabled = false
+      save.disabled = copy.disabled = false
     }
   })
-  save.className = 'recordCopy'
-  save.title = '另存所有已写入的数据、通道、标记和分析变更。已结束的自动归档可以移动，其他记录仅复制。'
-  return save
+  const copy = btn(label('复制', 'Copy'), () => write('copyRecord', [save, copy]))
+  save.className = copy.className = 'recordCopy'
+  save.title = label('默认移动已结束且符合条件的自动归档，目标完整可重新打开后才移除原件；其他记录仅复制。',
+    'Move eligible completed automatic archives by default only after verifying the destination; otherwise copy.')
+  copy.title = label('复制另存整份记录，明确保留原件。', 'Save a complete copy and explicitly keep the original.')
+  actions.append(save, copy)
+  return actions
 }
 async function timelineView(item) {
   const table = el('div', '')

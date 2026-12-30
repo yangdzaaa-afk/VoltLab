@@ -391,6 +391,13 @@ def load(key):
             try:
                 status = sessions.describe(record_path(step))
                 step["state"] = status["state"]
+                if group.get("deviceQueue") and status["state"] == "complete":
+                    from voltlab.workflow import sequence_receipt
+
+                    try:
+                        sequence_receipt.inspect(group, step, record_path(step))
+                    except (ValueError, KeyError, TypeError) as exc:
+                        step.update(state="error", error=str(exc))
                 if group.get("trial") and status["state"] == "complete":
                     try:
                         _trial_integrity(status)
@@ -487,6 +494,7 @@ def details(group):
         created=group["created"],
         **({"trial": True} if group.get("trial") else {}),
         **({"transport": group["transport"]} if group.get("transport") else {}),
+        **({"deviceQueue": True, "port": group["port"]} if group.get("deviceQueue") else {}),
         steps=steps,
         state=group["state"],
     )
@@ -494,6 +502,8 @@ def details(group):
 
 def reopen(key, items):
     group = load(key)
+    if group.get("deviceQueue"):
+        raise ValueError("请重新核对当前设备序列，不要将它作为配对回放启动")
     if group.get("trial"):
         raise ValueError("请从连续试读继续模拟记录")
     candidates = {}
@@ -531,6 +541,10 @@ def reopen(key, items):
 
 
 def prior(group, step):
+    if group.get("deviceQueue"):
+        from voltlab.workflow import sequence_receipt
+
+        return sequence_receipt.inspect(group, step, record_path(step))
     items, o, state = sessions.load(
         record_path(step), single_input=group.get("transport") == "memory-usb"
     )

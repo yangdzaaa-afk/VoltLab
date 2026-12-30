@@ -22,6 +22,7 @@ from voltlab.workflow.we1_live import We1Stream
 
 DEVICE_STREAMS = (InstrumentStream, We1Stream)
 DEVICE_COMMANDS = {
+    "deviceQueueAdvance",
     "instrumentStart",
     "instrumentPlanStart",
     "instrumentWe1Start",
@@ -50,6 +51,10 @@ SEQUENCE_CONFLICTS = DEVICE_COMMANDS | {
 
 
 def check_sequence(api, command):
+    # Only the current device queue may ask its own advance handler to check
+    # the step-specific permit. All other active queue types keep their lock.
+    if command == "deviceQueueAdvance" and (api._batch.group or {}).get("deviceQueue"):
+        return
     if command in SEQUENCE_CONFLICTS:
         api._batch.ensure_idle()
 
@@ -57,6 +62,8 @@ def check_sequence(api, command):
 # Until the last poll, the browser uses provisional row numbers for incoming
 # channels. Leaving the actual library unchanged makes even a zero-point abort safe.
 MUTATIONS = {
+    "deviceQueueReview",
+    "deviceQueueConfirm",
     "instrumentPlanReview",
     "instrumentWe1PlanReview",
     *DEVICE_COMMANDS,
@@ -86,6 +93,7 @@ MUTATIONS = {
 
 class Workspace:
     def __init__(self):
+        self.sequence_slot = None  # trusted host callback, never provided by a JS payload
         self.station = None
         self.plan_offer = None
         self.we1_review = None
@@ -345,6 +353,8 @@ def _start_record(api, run):
     channel = run.channel
     offset = len(api._items)
     files = api._list() + api._list(run.source.items)
+    if work.sequence_slot is not None:
+        work.sequence_slot[1](run)
     api._attach_session(run)
     api._chart = api._editor = api._bounds = None
     api._stage_sheet = api._current_stages = None
@@ -470,13 +480,23 @@ def bench(api, cmd, p, *, plan_context=None):
     elif plan_context is not None:
         # The physical input is detached: keep the original volts, never
         # invent a sample/reference. OCPT thresholds are display-only checks.
-        settings = dict(mode="raw", basis="original", currentSign="record", area="", shift="",
-                        limit=100, paper=preferences(options.get("paper", {})), conditionsFrom=plan_context["row"])
+        settings = dict(
+            mode="raw",
+            basis="original",
+            currentSign="record",
+            area="",
+            shift="",
+            limit=100,
+            paper=preferences(options.get("paper", {})),
+            conditionsFrom=plan_context["row"],
+        )
     else:
         settings = profile(dict(options, basis="raw", currentSign="record"))
         settings.update(
             mode="raw", paper=preferences(options.get("paper", {})), shift=str(reference(settings["ref"]))
         )
+    if api._capture.sequence_slot is not None:
+        settings["deviceSequence"] = api._capture.sequence_slot[0]
     if plan_context is not None:
         settings["plannedDeviceCheck"] = plan_context
     return _start_record(
@@ -565,6 +585,8 @@ def _start_we1(api, p, config, *, design=None, plan_context=None):
     if not isinstance(options, dict) or options.keys() - {"paper"}:
         raise ValueError("WE1 不使用样品参比、面积或内阻修正")
     settings = dict(mode="raw", recipe=[], paper=preferences(options.get("paper", {})))
+    if api._capture.sequence_slot is not None:
+        settings["deviceSequence"] = api._capture.sequence_slot[0]
     if plan_context is not None:
         settings["plannedDeviceCheck"] = plan_context
     return _start_record(

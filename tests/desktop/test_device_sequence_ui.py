@@ -1,0 +1,51 @@
+"""Run the actual foreground UI dispatch with no instrument or browser I/O."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+def test_queue_ui_cannot_advance_from_picker_or_wait_without_consent():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required for the actual script")
+    script = Path(__file__).resolve().parents[2] / "voltlab/ui/scripts/workflow/device_queue.js"
+    js = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict')
+const calls=[],seen=[],errors=[];let box={open:true,addEventListener(){},removeEventListener(){}},elements=[]
+const make=(tag,textContent='')=>{let o={tag,textContent,isConnected:true,children:[],append(...v){this.children.push(...v)}};elements.push(o);return o}
+const k='key',i='internal-resistor-only',e='external-we1-only',s0={name:'i',tech:'it'},s1={name:'c',tech:'cp'}
+const ctx={queue:[s0,s1],playing:false,watching:false,files:[],view:'wave',el:make,btn:(t,f)=>{const b=make('button',t);b.click=f;return b},line:(t,v)=>{const p=make('line',t);p.control=v;return p},
+ select:(rows)=>Object.assign(make('select'),{value:rows[1][0]}),dialog:(title,parts)=>{box.open=true;box.parts=parts;box.title=title},
+ $:()=>box,payload:()=>({}),status:()=>{},text:()=>{},issue:x=>errors.push(''+x),guard:f=>f(),MutationObserver:class{observe(){} disconnect(){}},
+ signalInput:{present:async v=>seen.push(v.record),finish:()=>{}},
+ api:async (cmd,p)=>{
+ calls.push([cmd,p])
+ if(cmd==='instrumentPlanTargets')return p.method==='cp'?[e]:[i,e]
+ if(cmd==='instrumentInfo')return {ports:['COM3'],blockedPorts:[]}
+ if(cmd==='deviceQueueReview'){assert.deepEqual(Array.from(p.steps,s=>s.scope),[i,e]);return{key:k,port:'COM3',steps:p.steps.map(s=>({scope:s.scope,state:'pending',plan:{row:s.row,raw:{},program:{points:4}}}))}}
+ if(cmd==='deviceQueueConfirm'){assert(p.confirmed&&p.port==='COM3'&&p.firstScope===i);return{key:k,index:0,permit:'p0'}}
+ if(cmd==='deviceQueueAdvance'){
+ if(p.index===0){assert(p.permit==='p0');return {record:'a.vlt'}}
+ assert(p.index===1&&p.permit==='p1')
+ if(!p.waitAck)return {waiting:{index:1,token:'w2',instruction:'接线'},scope:e,port:'COM3'}
+ assert(p.confirmed&&p.scope===e&&p.port==='COM3'&&p.waitAck.token==='w2');return {record:'b.vlt'}
+ }
+ if(cmd==='deviceQueueFinish'){assert(p.record===(p.index?'b.vlt':'a.vlt'));return p.index?{state:'complete',done:2}:{state:'running',index:1,permit:'p1'}}
+ throw Error(cmd)
+ }}
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),ctx)
+const jq=()=>vm.runInContext('deviceQueue',ctx),button=t=>elements.find(x=>x.tag==='button'&&x.textContent===t)
+;(async()=>{await jq().open();assert.equal(calls.filter(c=>c[0].includes('Advance')).length,0)
+ await button('核对全部步骤，不启动').click();const start=button('开始已核对的台架序列');assert(start.disabled);await start.click();assert(!seen.length)
+ let check=elements.filter(n=>n.type==='checkbox').at(-1);check.checked=true;check.onchange();await start.click();assert.deepEqual(seen,['a.vlt'])
+ await jq().finish({state:'complete'});assert.equal(box.title,'等待现场确认，本项尚未开始');assert.deepEqual(seen,['a.vlt'])
+ const go=button('确认接线并继续');assert(go.disabled);await go.click();assert.deepEqual(seen,['a.vlt'])
+ check=elements.filter(n=>n.type==='checkbox').at(-1);check.checked=true;check.onchange();await go.click();assert.deepEqual(seen,['a.vlt','b.vlt'])
+ await go.click();assert.deepEqual(seen,['a.vlt','b.vlt'])
+ await jq().finish({state:'complete'});assert.equal(jq().active,false);assert.equal(errors.length,0)
+ })().catch(e=>{console.error(e);process.exitCode=1})
+"""
+    subprocess.run([node, "-e", js, str(script)], check=True, timeout=12)

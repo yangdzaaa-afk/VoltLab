@@ -1,0 +1,372 @@
+"""Bounded LOCAL device sequence. No durable authorization, automatic retries or remote fallback."""
+
+from copy import deepcopy
+from uuid import uuid4
+from weakref import ref
+
+from voltlab.desktop.controllers import capture, planned_capture, trial_batch
+from voltlab.experiments.station import wait_before
+from voltlab.workflow import sequence_plan, sequence_receipt, worklist
+
+INTERNAL, EXTERNAL = "internal-resistor-only", "external-we1-only"
+_owner = None
+
+
+def owner():
+    return _owner() if _owner else None
+
+
+def interlock(api, cmd):
+    active = owner()
+    if (
+        active is not None
+        and active is not api
+        and cmd in capture.DEVICE_COMMANDS | {"deviceQueueConfirm", "instrumentInfo", "ports"}
+    ):
+        raise ValueError("另一采集窗口占用连续台架序列；未操作端口")
+    if (
+        api._batch.group
+        and api._batch.group.get("deviceQueue")
+        and api._batch.group["state"] in ("ready", "running")
+        and cmd in {"batchConfirm", "batchNext", "batchFinish", "batchStop", "trialNext"}
+    ):
+        raise ValueError("连续台架序列只接受本次冻结的确认与单段操作")
+
+
+def release(api):
+    global _owner
+    if owner() is api:
+        _owner = None
+    api._capture.sequence_slot = None
+    api._batch.queue_authority = None
+
+
+def stop_state(api, why):
+    g = api._batch.group
+    g["state"] = "stopped"
+    g["stopReason"] = str(why)
+    g.pop("waitingGate", None)
+    try:
+        worklist.save(g)
+    finally:
+        release(api)
+
+
+def closed_window(api):
+    # Called after normal device shutdown/join. A crash never starts a queued item;
+    # recovery only reads stored records into a NEW review in a new window.
+    if owner() is api:
+        stop_state(api, "采集窗口关闭；请重新核对未完成项")
+
+
+def clear_tokens(api):
+    api._capture.plan_offer = None
+    api._capture.we1_review = None
+
+
+def compile_step(api, row, scope, *, group=None):
+    row = deepcopy(row)
+    if (
+        not isinstance(row, dict)
+        or row.get("tech")
+        not in (("it", "cv", "lsv") if scope == INTERNAL else ("it", "cv", "lsv", "cp"))
+        or scope not in (INTERNAL, EXTERNAL)
+    ):
+        raise ValueError("连续台架仅支持外接 WE1 CV/LSV/i–t/CP 或内阻 CV/LSV/i–t；不替代执行")
+    wait_before(row)
+    row.pop("waitBefore", None)
+    offer = planned_capture.review(
+        api, "instrumentPlanReview", {"row": row, "scope": scope}, queue_owner=group
+    )
+    t = offer.pop("token")
+    if (
+        offer["scope"] != scope
+        or type(offer["program"].get("points")) is not int
+        or not 2 <= offer["program"]["points"] <= sequence_plan.MAX_POINTS
+    ):
+        raise ValueError("未核实目标台架或点数")
+    return t, offer
+
+
+def review(api, p):
+    b = api._batch
+    capture._idle(api)
+    b.ensure_idle()
+    clear_tokens(api)
+    b.queue_authority = None
+    if b.group and b.group.get("deviceQueue"):
+        b.group = None
+    if api._retired or api._history_of is not None or api._capture.pending or not isinstance(p, dict):
+        raise ValueError("请在空闲采集窗口使用")
+    if p.keys() == {"parent"}:
+        old = worklist.load(p["parent"])
+        if not old.get("deviceQueue"):
+            raise ValueError("不是同一类设备序列")
+        port = old["port"]
+        title = old["title"]
+        specs = [dict(row=s["plan"], scope=s["scope"]) for s in old["steps"]]
+    elif p.keys() == {"port", "title", "steps"}:
+        port = p["port"]
+        title = p["title"]
+        specs = p["steps"]
+        old = None
+    else:
+        raise ValueError("只接受本机端口、完整步骤与接线")
+    if (
+        not isinstance(port, str)
+        or not port.startswith("COM")
+        or not port[3:].isascii()
+        or not port[3:].isdigit()
+        or not 1 <= len(port[3:]) <= 4
+    ):
+        raise ValueError("请选择有效本机 COM 端口")
+    if not isinstance(specs, list) or not 1 <= len(specs) <= sequence_plan.MAX_STEPS:
+        raise ValueError(f"请选择 1 至 {sequence_plan.MAX_STEPS} 项实验")
+    g = worklist.new_group(title)
+    g.update(deviceQueue=True, port=port)
+    if old:
+        g["parent"] = old["key"]
+    try:
+        for i, s in enumerate(specs):
+            if type(s) is not dict or s.keys() != {"row", "scope"}:
+                raise ValueError("请逐项明确指定方案及接线")
+            if old and old["steps"][i]["state"] == "complete":
+                step = deepcopy(old["steps"][i])
+                sequence_receipt.inspect(old, step, worklist.record_path(step))
+                step.setdefault("origin", old["key"])
+                g["steps"].append(step)
+                continue
+            row = deepcopy(s["row"])
+            scope = s["scope"]
+            _, f = compile_step(api, row, scope)
+            prog = f["program"]
+            method = (prog.get("internal") or prog["we1"])["method"]
+            step = dict(
+                ordinal=i,
+                plan=row,
+                frozen=f,
+                scope=scope,
+                count=prog["points"],
+                source=port + " · " + scope,
+                type=method,
+                kind="t" if method == "i-t" else "V" if method == "CP" else "E",
+                sample=row["name"],
+                settings={"mode": "raw"},
+                warnings=[],
+                file="",
+                state="pending",
+            )
+            g["steps"].append(step)
+        sequence_plan.budget(g["steps"])
+        if all(s["state"] == "complete" for s in g["steps"]):
+            raise ValueError("所有步骤已有核对完成的记录，无须再启动")
+        b.accept(g)
+        return dict(
+            key=g["key"],
+            port=port,
+            parent=g.get("parent"),
+            steps=[
+                dict(
+                    index=i,
+                    scope=s["scope"],
+                    state=s["state"],
+                    wait=wait_before(s["plan"]),
+                    plan=deepcopy(s["frozen"]),
+                )
+                for i, s in enumerate(g["steps"])
+            ],
+        )
+    finally:
+        clear_tokens(api)
+
+
+def _auth(api, p):
+    b = api._batch
+    if (
+        not isinstance(p, dict)
+        or not (g := b.expect(p.get("key"))).get("deviceQueue")
+        or g["state"] != "running"
+        or owner() is not api
+    ):
+        raise ValueError("此窗口没有运行中的台架序列")
+    a = b.queue_authority
+    if (
+        not a
+        or p.get("permit") != a["permit"]
+        or p.get("index") != b.position
+        or type(p.get("index")) is not int
+    ):
+        raise ValueError("单段授权已过期或不是当前步骤")
+    return b, g, a
+
+
+def confirm(api, p):
+    global _owner
+    b = api._batch
+    g = b.expect(p.get("key") if isinstance(p, dict) else None)
+    capture._idle(api)
+    if (
+        not g.get("deviceQueue")
+        or g["state"] != "ready"
+        or p.keys() != {"key", "port", "firstScope", "confirmed", "recoveryConfirmed"}
+        or p["confirmed"] is not True
+        or p["recoveryConfirmed"] is not bool(g.get("parent"))
+        or p["port"] != g["port"]
+        or p["firstScope"] != g["steps"][b.position]["scope"]
+        or api._history_of is not None
+        or api._retired
+        or api._capture.pending
+        or owner() is not None
+    ):
+        raise ValueError("请重新确认全部步骤、本机端口、首项实际接线和未完成项；尚未启动")
+    if capture.device_gate.blocked(g["port"]):
+        raise ValueError(capture.device_gate.BLOCKED)
+    b.start({"key": g["key"]})
+    _owner = ref(api)
+    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"])
+    return dict(key=g["key"], index=b.position, permit=b.queue_authority["permit"])
+
+
+def advance(api, p):
+    b, g, a = _auth(api, p)
+    if (
+        p.keys() - {"key", "index", "permit", "waitAck", "port", "scope", "confirmed"}
+        or api._capture.pending
+        or b.current
+    ):
+        raise ValueError("当前步骤仍在运行或已有保存动作")
+    s = g["steps"][b.position]
+    if s["state"] != "pending":
+        raise ValueError("本项不是待启动状态")
+    switched = s["scope"] != a["scope"]
+    note = wait_before(s["plan"])
+    if switched or note:
+        # Reuse the existing durable, group+row+token gate, normalized solely as gate metadata.
+        instructions = note or "核对本项接线并明确重新确认"
+        gated = dict(s, plan=dict(s["plan"], waitBefore=instructions))
+        if "waitAck" in p and (
+            p.get("confirmed") is not True or p.get("scope") != s["scope"] or p.get("port") != g["port"]
+        ):
+            raise ValueError("请核对本项实际接线和原端口，不自动认可换线")
+        waiting = trial_batch._waiting_gate(g, gated, b.position, p.get("waitAck"))
+        if waiting:
+            return dict(**waiting, port=g["port"], scope=s["scope"], changedFixture=switched)
+        s["waitConfirmed"] = dict(gated["waitConfirmed"], port=g["port"], scope=s["scope"])
+        try:
+            worklist.save(g)
+        except Exception:
+            g["state"] = "stopped"
+            release(api)
+            raise
+        a["scope"] = s["scope"]
+    elif p.keys() != {"key", "index", "permit"}:
+        raise ValueError("本项不接收重复等待确认")
+    # Dispatch the real common review and start exactly once. No caller-supplied
+    # program, inner token, fixture fallback, global 'confirmed' flag or port mutation.
+    try:
+        capture._idle(api)
+        token, f = compile_step(api, s["plan"], s["scope"], group=g)
+        if f != s["frozen"]:
+            raise ValueError("审核程序已变化，请停止并重建序列")
+
+        def reserve(run):
+            if run.port != g["port"] or run.settings.get("deviceSequence") != sequence_receipt.tag(g, s):
+                raise ValueError("预留记录的实际端口或序列身份错误，未启动")
+            s.update(file=run.path.name, state="recording")
+            b.current = s
+            b.run = run
+            worklist.save(g)  # persist filename BEFORE acquisition thread may start
+
+        api._capture.sequence_slot = (sequence_receipt.tag(g, s), reserve)
+        out = planned_capture.start(
+            api,
+            "instrumentPlanStart",
+            dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={}),
+        )
+        if b.run is not api._session or out["record"] != s["file"]:
+            raise ValueError("序列与采集记录没有正确绑定")
+        return dict(index=b.position, **out)
+    except Exception as exc:
+        if b.run is not None and b.run.thread.ident is not None:
+            b.run.close()
+        s.update(state="error", error=str(exc))
+        stop_state(api, exc)
+        raise
+    finally:
+        clear_tokens(api)
+        api._capture.sequence_slot = None
+
+
+def finish(api, p, *, stop=False):
+    b, g, a = _auth(api, p)
+    if p.keys() != {"key", "index", "permit", "record"}:
+        raise ValueError("缺少本项原始记录确认")
+    s = b.current
+    if not s:
+        if not stop or p["record"] is not None:
+            raise ValueError("没有可结束的步骤")
+        stop_state(api, "手动停止，下一项未启动")
+        return dict(state="stopped", done=sum(s["state"] == "complete" for s in g["steps"]))
+    if (
+        p["record"] != s["file"]
+        or b.run is not api._session
+        or api._capture.pending
+        or b.run.thread.is_alive()
+    ):
+        raise ValueError("等待当前记录结束、保存并显示后才能继续")
+    try:
+        items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
+        if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
+            raise ValueError("采集终态与原始文件不一致")
+        s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
+        if state != "complete":
+            stop = True
+    except Exception as exc:
+        s.update(state="error", error=str(exc))
+        stop = True
+    b.run = b.current = None
+    b.position = next((i for i, s in enumerate(g["steps"]) if s["state"] == "pending"), len(g["steps"]))
+    done = sum(s["state"] == "complete" for s in g["steps"])
+    if stop or done == len(g["steps"]):
+        g["state"] = "stopped" if stop else "complete"
+    try:
+        worklist.save(g)
+    except Exception:
+        g["state"] = "stopped"
+        release(api)
+        raise
+    result = dict(state=g["state"], done=done, index=b.position, error=s.get("error", ""))
+    if g["state"] == "running":
+        a["permit"] = uuid4().hex
+        result["permit"] = a["permit"]
+    else:
+        release(api)
+    return result
+
+
+def dispatch(api, cmd, p):
+    if cmd == "deviceQueueReview":
+        return review(api, p)
+    if cmd == "deviceQueueConfirm":
+        return confirm(api, p)
+    if cmd == "deviceQueueAdvance":
+        return advance(api, p)
+    if cmd == "deviceQueueCurrent":
+        b, _, _ = _auth(api, p)
+        if p.keys() != {"key", "index", "permit"}:
+            raise ValueError("只能查看本次当前记录")
+        return {"record": b.current["file"] if b.current and b.run is api._session else None}
+    return finish(api, p, stop=cmd == "deviceQueueStop")
+
+
+COMMANDS = dict.fromkeys(
+    (
+        "deviceQueueReview",
+        "deviceQueueConfirm",
+        "deviceQueueAdvance",
+        "deviceQueueCurrent",
+        "deviceQueueFinish",
+        "deviceQueueStop",
+    ),
+    dispatch,
+)

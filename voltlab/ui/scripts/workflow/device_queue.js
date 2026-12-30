@@ -1,0 +1,88 @@
+'use strict'
+// Foreground only: restarting this window does not resume or authorize a device.
+const deviceQueue = (() => {
+  const t=(a,b)=>typeof planLabel==='function'?planLabel(a,b):a
+  const wiring=s=>s==='external-we1-only'?t('外接原 WE1 无源模拟电解池','Original external passive WE1 dummy cell'):t('内置 1 kΩ，所有外夹断开','Internal 1 kΩ; all external clips disconnected')
+  let run=null, preparing=false
+  const auth=a=>({key:a.key,index:a.index,permit:a.permit})
+  function check(label){const c=el('input','');c.type='checkbox';return [c,line(label,c)]}
+  async function open(parent=null){
+    if(preparing||run||playing||watching)return
+    preparing=true
+    try{
+      if(parent)return await review({parent:parent.key})
+      if(!queue.length||queue.length>32)throw Error(t('连续台架需要1–32项方案','Choose 1–32 bench steps'))
+      const rows=JSON.parse(JSON.stringify(queue)), selectors=[], nodes=[]
+      for(const row of rows){
+        if(!['cv','lsv','it','cp'].includes(row.tech))throw Error(t('连续台架仅支持受限的CV/LSV/i–t/CP','Only bounded CV/LSV/i–t/CP bench schedules are supported'))
+        const scopes=(await api('instrumentPlanTargets',{method:row.tech})).filter(s=>['external-we1-only','internal-resistor-only'].includes(s))
+        const menu=select([['',t('选择实际接线','Choose actual wiring')],...scopes.map(s=>[s,wiring(s)])]);selectors.push(menu);nodes.push(line(row.name,menu))
+      }
+      const found=await api('instrumentInfo',{target:'local'})
+      const port=select([['',t('选择本机端口','Choose local port')],...found.ports.filter(p=>!found.blockedPorts?.includes(p)).map(p=>[p,p])])
+      const next=btn(t('核对全部步骤，不启动','Review all steps without starting'),async()=>{
+        if(!next.isConnected||!$('box').open||next.disabled)return
+        next.disabled=true
+        try{await review({port:port.value,title:rows[0].name+' · '+t('台架序列','Bench sequence'),steps:rows.map((row,i)=>({row,scope:selectors[i].value}))})}finally{next.disabled=false}
+      })
+      dialog(t('连续台架采集 · 选择接线','Bench sequence · choose wiring'),[line(t('本机USB','Local USB'),port),...nodes,next])
+    } finally{preparing=false}
+  }
+  async function review(request){
+    const g=await api('deviceQueueReview',request), first=g.steps.find(s=>s.state==='pending')
+    const details=g.steps.map((s,i)=>{const d=el('details','');d.open=true;d.append(el('summary',(i+1)+'. '+s.plan.row.name+' · '+wiring(s.scope)+' · '+s.plan.program.points+t(' 点',' points')),el('pre',JSON.stringify({input:s.plan.row.fields,basis:s.plan.row.basis,raw:s.plan.raw,program:s.plan.program},null,2)));if(s.wait)d.append(el('p',s.wait));return d})
+    const [approve,a]=check(t('我在现场，已核对全部设定、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I verified this port, first fixture and every listed setting, and authorize consecutive steps on that fixture.'))
+    const [retry,z]=g.parent?check(t('已确认先前实验不再运行。仅重新核对未完成项，不清除设备保护。','I verified the previous run is no longer active; re-review unfinished steps only, without resetting the device guard.')):[null,null]
+    const go=btn(t('开始已核对的台架序列','Start approved bench sequence'),async()=>{
+      if(run||go.disabled||!go.isConnected||!$('box').open)return;go.disabled=true
+      const p=await api('deviceQueueConfirm',{key:g.key,port:g.port,firstScope:first.scope,confirmed:approve.checked,recoveryConfirmed:!!retry?.checked})
+      run={...p,steps:g.steps,record:null,port:g.port}
+      if(!go.isConnected||!$('box').open)return await abort()
+      await advance()
+    })
+    const refresh=()=>{go.disabled=!approve.checked||!!(retry&&!retry.checked)}
+    approve.onchange=refresh;if(retry)retry.onchange=refresh;refresh()
+    dialog(t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...details,a,...(z?[z]:[]),go])
+  }
+  async function abort(){
+    const a=run;if(!a)return
+    a.cleanup?.();a.cleanup=null
+    try{if(!a.record)a.record=(await api('deviceQueueCurrent',auth(a))).record
+        if(a.record){const info=await api('end',{record:a.record});signalInput.finish(info)}
+        await api('deviceQueueStop',{...auth(a),record:a.record})}finally{run=null;status(t('已停止推进；请核实序列历史及仪器状态。','No more steps; check sequence history and actual device state.'))}
+  }
+  async function advance(ack=null){
+    const a=run;if(!a)return
+    try{
+      const last={files,view,...payload()},r=await api('deviceQueueAdvance',{...auth(a),...(ack||{})})
+      if(a!==run)return
+      if(r.waiting){
+        const modal=$('box'),w=r.waiting,[confirm,checkbox]=check(t('已在现场确认本项接线、端口和等待说明。','I checked this fixture, port and wait instruction on site.'))
+        let used=false
+        function clear(){used=true;a.cleanup?.();a.cleanup=null}
+        const go=btn(t('确认接线并继续','Confirm wiring and continue'),async()=>{if(used||run!==a||!modal.open||!confirm.checked)return;clear();await advance({waitAck:{index:w.index,token:w.token},port:r.port,scope:r.scope,confirmed:true})})
+        go.disabled=true;confirm.onchange=()=>{go.disabled=!confirm.checked}
+        const no=btn(t('停止序列','Stop sequence'),async()=>{if(!used){clear();await abort();modal.close()}})
+        dialog(t('等待现场确认，本项尚未开始','Await on-site confirmation; not started'),[el('strong',r.port+' · '+wiring(r.scope)),el('p',w.instruction),checkbox,go,no])
+        const dismiss=()=>{if(!used&&!modal.open&&a===run){clear();guard(abort)}}
+        const observer=new MutationObserver(dismiss);observer.observe(modal,{attributes:true,attributeFilter:['open']});modal.addEventListener('close',dismiss);a.cleanup=()=>{observer.disconnect();modal.removeEventListener('close',dismiss)}
+      }else{
+        a.record=r.record;await signalInput.present(r,last,true)
+        text('finish',t('停止整个序列','Stop entire sequence'));status(t('台架采集 · ','Bench acquisition · ')+(a.index+1)+' / '+a.steps.length)
+      }
+    }catch(e){try{await abort()}catch(_){run=null}issue(e)}
+  }
+  async function finish(info,stop=false){
+    const a=run;if(!a)return
+    try{
+      signalInput.finish(info)
+      const p={...auth(a),record:a.record}
+      const r=stop||!info||info.state!=='complete'||info.error||info.capture?.issue?await api('deviceQueueStop',p):await api('deviceQueueFinish',p)
+      a.record=null
+      if(r.state==='running'){a.index=r.index;a.permit=r.permit;return await advance()}
+      run=null;status(t('台架序列结束，确认完成 ','Bench sequence ended; verified ')+r.done+' / '+a.steps.length)
+      if(r.error)issue(Error(r.error))
+    }catch(e){try{await abort()}catch(_){run=null}issue(e)}
+  }
+  return {open,finish,get active(){return run!==null}}
+})()

@@ -8,6 +8,7 @@ from voltlab.desktop.controllers import (
     batch,
     capture,
     conversion,
+    device_sequence,
     files,
     guidance,
     history,
@@ -36,6 +37,7 @@ def _routes():
         batch,
         capture,
         conversion,
+        device_sequence,
         files,
         guidance,
         history,
@@ -126,6 +128,7 @@ class Api:
         self._cv.stop()
         if run is not None:
             run.close()
+        device_sequence.closed_window(self)
 
     def _attach_session(self, run):
         with self._lifecycle:
@@ -261,6 +264,7 @@ class Api:
             cmd in capture.DEVICE_COMMANDS or cmd in ("instrumentInfo", "ports")
         ):
             raise ValueError("此窗口仅用于历史分析，请回到采集窗口操作仪器")
+        device_sequence.interlock(self, cmd)
         self._capture.check(cmd)
         capture.check_sequence(self, cmd)
         action = COMMANDS.get(cmd)
