@@ -58,6 +58,14 @@ def review(api, row):
     checked = dict(
         we1=dict(method=response["method"]), points=response["samples"], interval=response["intervalS"]
     )
+    if row["tech"] == "cp":
+        from voltlab.experiments import we1_plan
+        config, local = we1_plan.resolve(raw_row)
+        if (response.get("nativeCP") != local.get("nativeCP")
+                or response["samples"] != local["samples"] or response["intervalS"] != local["intervalS"]):
+            raise ValueError("WE1 CP 恒流分段审核不符")
+        if config.get("profile"):
+            checked["nativeCP"] = deepcopy(local["nativeCP"])
     if row["tech"] in ("cv", "lsv") and "nativeScan" in response:
         scan = response["nativeScan"]
         if (type(scan) is not dict or scan.get("hardwareVerified") is not False

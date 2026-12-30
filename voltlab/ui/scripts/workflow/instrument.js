@@ -922,6 +922,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('strong', heading))
   if (we1 && impedance) box.append(el('p', instrumentLabel('外接阻抗仅经原厂离线协议和模拟字节核对，实机待验；100 µA、0.05 V 检查窗。', 'External impedance: vendor offline protocol and simulated byte checks only; hardware pending. 100 µA / 0.05 V check window.')))
   if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
+  if (reviewed.nativeCP) {
+    box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。新增参数仅原厂报文/坐标回放及合成USB核对，外接实机待验；电流为设定值。', '. New parameters have vendor packet/axis replay and simulated USB verification only; external hardware pending. Current is setpoint, not measured.')))
+  }
   if (reviewed.nativeScan) {
     box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。新增非对称扫描经原厂完整报文与坐标回放、模拟 USB 核对，外接实机待验。', '. Non-symmetric scans have native packet/axis replay and memory USB evidence; external hardware verification is pending.')))
   }

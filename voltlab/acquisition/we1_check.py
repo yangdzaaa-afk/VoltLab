@@ -18,6 +18,7 @@ from .checks import (
     hmv_resistor,
     it_endpoint,
     stripping,
+    we1_cp,
     we1_scan,
 )
 from .checks import chronopotentiometry as cp
@@ -67,6 +68,8 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
             return we1_scan.build(method, profile, up=not reverse)
         if method in SCANS and profile.keys() == {"rate"} and profile["rate"] in SCAN_RATES[method]:
             return dummy.sweep_check(method, 10, profile["rate"], not reverse)
+        if method == "CP":
+            return we1_cp.build(profile, reverse=reverse, segments=cp_segments)
         if method == "BE":
             be_endpoint.thresholds(profile)
             return electrolysis.build(sign * 5, be_endpoint.INTERVAL, be_endpoint.MAX_POINTS, ratio=ratio)
@@ -236,6 +239,10 @@ def execute(
         report.update(rde_disconnected=True, rde=hmv_resistor.verification(plan))
         setup = (*setup[:18], (ocpt_run._packet(2), 17), *setup[18:])
     if method == "CP":
+        if link.trace.get("driver_revision") == PLAN_REVISION:
+            config = link.trace["configuration"]
+            if program(**config) != plan:
+                raise ValueError("WE1 CP 方案与实际采集程序不符")
         # The supplied 21.02 host hardcodes payload word 15 to one.
         # On the verified 22.02 bench that executes only the first segment,
         # even if word 24 is three. Word 15 equal to two returns both phases.
@@ -351,6 +358,7 @@ def execute(
         deadline = started + (8 if method == "HMV" else 4)
         tagged = method in ("CP", "PSA")
         count = MAX_STRIP if tagged else spec.length
+        tags = cp_tags(plan) if method == "CP" and link.trace.get("driver_revision") == PLAN_REVISION else None
         prior_charge = 0.0
         for i in range(count):
             if cancel():
@@ -373,6 +381,8 @@ def execute(
             report["readings"].append(row)
             report["received"] = i + 1
             row["value"] = _guard(spec, raw, i + 1)
+            if tags is not None and (i >= len(tags) or row["tag"] != tags[i]):
+                raise IOError("CP 各段极性状态字节或点数与计划不符")
             if endpoint is not None:
                 endpoint.feed(row["value"])
             if it_stop is not None:

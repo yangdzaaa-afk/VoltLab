@@ -5,7 +5,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import we1_check
-from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_scan
+from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_cp, we1_scan
 
 from .methods import METHODS
 from .sample_plan import compile_sample_plan
@@ -70,32 +70,27 @@ def resolve(row):
     elif tech == "cp":
         validate([row])
         f, count = resolve_trial(row, TECH)
-        # Display and saved drive use oxidation positive. The 22.02 fixed
-        # program's cathodic field is +0.01 mA for a -10 µA terminal drive.
-        required = dict(
-            current=-0.01,
-            anodic=0.01,
-            cathTime=0.5,
-            anTime=0.5,
-            el=-0.05,
-            eh=0.05,
-            lowT=0,
-            highT=0,
-            dt=0.02,
-        )
+        def scaled_cp(key, factor):
+            value = Decimal(str(fields[key])) * factor
+            if not value.is_finite() or value != value.to_integral_value():
+                raise ValueError("WE1 CP 电流与时间须为整数微安和整数毫秒")
+            return int(value)
         segments = int(f["segments"])
         if (
-            not all(_exact(fields, k, v) for k, v in required.items())
+            not all(_exact(fields, k, v) for k, v in dict(el=-.05, eh=.05, lowT=0, highT=0).items())
             or not _exact(fields, "segments", segments)
-            or segments not in (1, 2, 3, 4)
-            or f["switch"] != "time"
-            or f["aux"] != "off"
-            or f["controlRange"] != "shared"
+            or f["switch"] != "time" or f["aux"] != "off" or f["controlRange"] != "shared"
         ):
-            raise ValueError(
-                "WE1 CP 要求阴极 −10 µA、阳极 +10 µA，各 0.5 s，定时 1–4 段，20 ms，±50 mV 限位，共用量程，无保持和辅助输入"
-            )
-        config = we1_check.selection("CP", reverse=f["initial"] == "a", cp_segments=segments)
+            raise ValueError("WE1 CP 要求定时 1–4 段、±50 mV 限位、共用量程、无保持和辅助输入")
+        profile = dict(cath_ua=-scaled_cp("current", 1000), an_ua=scaled_cp("anodic", 1000),
+                       cath_ms=scaled_cp("cathTime", 1000), an_ms=scaled_cp("anTime", 1000),
+                       sample_ms=scaled_cp("dt", 1000))
+        reverse = f["initial"] == "a"
+        we1_cp.build(profile, reverse=reverse, segments=segments)
+        # Historical fixed CP VLT identities remain unchanged.
+        if profile == dict(cath_ua=10, an_ua=10, cath_ms=500, an_ms=500, sample_ms=20):
+            profile = None
+        config = we1_check.selection("CP", reverse=reverse, cp_segments=segments, profile=profile)
     else:
         audit = compile_sample_plan(row)
         f = audit["rawFields"]
@@ -171,6 +166,7 @@ def resolve(row):
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,
+        **(dict(nativeCP=we1_cp.summary(plan)) if tech == "cp" and config.get("profile") else {}),
         **(dict(nativeScan=dict(firstLegPoints=plan.first, fullLegPoints=plan.high_mv-plan.low_mv,
                                legs=plan.segments, scope="vendor-replay-and-synthetic-usb", hardwareVerified=False))
            if isinstance(plan, we1_scan.Scan) else {}),

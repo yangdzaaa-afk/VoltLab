@@ -7,7 +7,7 @@ from itertools import islice
 import numpy as np
 
 from voltlab.acquisition import dummy, we1_check
-from voltlab.acquisition.checks import it_endpoint, we1_scan
+from voltlab.acquisition.checks import it_endpoint, we1_cp, we1_scan
 from voltlab.acquisition.current_stream import Drive, drive_axis
 from voltlab.acquisition.we1_check import LOAD, RECORDED_METHODS, SCANS
 from voltlab.acquisition.we1_record import verify, verify_stopped
@@ -141,8 +141,16 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     if method in ("CP", "PSA", "HMV"):
         name.source["状态字节"] = np.array([s.tag for s in p], dtype=float)
     if record.plan.method == "CP":
-        name.source["恒流段号"] = np.arange(len(p)) // 25 + 1
-        name.source["设定电流 / mA"] = np.array([-0.01 if s.tag == 0 else 0.01 for s in p])
+        phases = tuple(islice(we1_cp.phases(record.plan), len(p)))
+        name.source["恒流段号"] = np.array([phase for phase, _, _ in phases])
+        name.source["设定电流 / mA"] = np.array([ma for _, _, ma in phases])
+        info["电流列说明"] = "按原厂驱动极性映射的设定电流，氧化为正；不是独立电流实测。"
+        info["电位下限 / V vs. Ref."] = record.plan.low
+        info["电位上限 / V vs. Ref."] = record.plan.high
+        if trace.get("configuration", {}).get("profile"):
+            info["验证范围"] = "原厂完整报文/坐标内存回放及合成USB，外接实机待验"
+            info["恒流段数"] = record.plan.segments
+            info["阴极时长 / s"], info["阳极时长 / s"] = record.plan.times[:2]
     elif record.plan.method in ("CPCR", "ISTEP"):
         drive = Drive.from_axis(spec, drive_axis(record.plan))
         name.source.update(drive.columns(len(p)))
