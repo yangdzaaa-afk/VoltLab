@@ -157,7 +157,7 @@ def exercise(host, api, inbox):
     check_project(host, inbox.parent / "混合实验 01.vlproj", api, controls, peaks, loaded)
     check_folder_workflow(inbox, evaluate, until, click, loaded)
     check_stream(inbox, evaluate, until, click, loaded)
-    check_instrument(evaluate, until, click, loaded)
+    check_instrument(evaluate, until, click, loaded, api._window.destroy)
     check_resistor(evaluate, until, click, loaded)
     check_steps(evaluate, until, click, loaded)
     check_fourier(evaluate, until, click, loaded)
@@ -337,7 +337,7 @@ def check_stream(inbox, evaluate, until, click, loaded):
     )
 
 
-def check_instrument(evaluate, until, click, loaded):
+def check_instrument(evaluate, until, click, loaded, request_close):
     from voltlab.workflow import sessions
 
     click("#wave")
@@ -442,11 +442,11 @@ def check_instrument(evaluate, until, click, loaded):
     )
     click("#snapshot")
     until("!paused && !$('box').open && $('live').textContent.includes('1 次')", "采集中直接标记")
-    click("#finish")
+    request_close()
     until(
         loaded
         + " && !playing && !signalInput.active && files.at(-1)[0].includes('空载') && !$('play').hidden",
-        "停止并保留空载记录",
+        "关闭请求停止采集，窗口仍可预览和保存",
     )
     (file,) = [p for p in sessions.home().glob("*.vlt") if sessions.describe(p)["source"] == "instrument"]
     items, _, state = sessions.load(file)

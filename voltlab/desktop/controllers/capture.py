@@ -20,12 +20,7 @@ from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
 
 DEVICE_STREAMS = (InstrumentStream, We1Stream)
-
-# Until the last poll, the browser uses provisional row numbers for incoming
-# channels. Leaving the actual library unchanged makes even a zero-point abort safe.
-MUTATIONS = {
-    "captureInspect",
-    "captureStart",
+DEVICE_COMMANDS = {
     "instrumentStart",
     "instrumentWe1Start",
     "instrumentWe1Recover",
@@ -34,6 +29,14 @@ MUTATIONS = {
     "instrumentSensitivity",
     "instrumentCalibration",
     "probe",
+}
+
+# Until the last poll, the browser uses provisional row numbers for incoming
+# channels. Leaving the actual library unchanged makes even a zero-point abort safe.
+MUTATIONS = {
+    *DEVICE_COMMANDS,
+    "captureInspect",
+    "captureStart",
     "examples",
     "open",
     "retrieve",
@@ -310,8 +313,7 @@ def _start_record(api, run):
     channel = run.channel
     offset = len(api._items)
     files = api._list() + api._list(run.source.items)
-    run.start()
-    api._session = run
+    api._attach_session(run)
     api._chart = api._editor = api._bounds = None
     api._stage_sheet = api._current_stages = None
     work.pending, work.source, work.token = True, None, None

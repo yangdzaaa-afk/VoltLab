@@ -54,6 +54,9 @@ COMMANDS = _routes()
 
 class Api:
     def __init__(self):
+        self._lifecycle = threading.Condition()
+        self._retired = False
+        self._device_action = False
         self._window = None
         self._host = None
         self._initial = None
@@ -80,10 +83,47 @@ class Api:
         self._conversion = None
 
     def _shutdown(self):
+        with self._lifecycle:
+            self._retired = True
+            run = self._session
+            if run is not None:
+                run.request_stop()
+            self._lifecycle.wait_for(lambda: not self._device_action)
         self._eis.stop()
         self._cv.stop()
-        if self._session:
-            self._session.close()
+        if run is not None:
+            run.close()
+
+    def _attach_session(self, run):
+        with self._lifecycle:
+            if self._retired:
+                raise ValueError("项目窗口已关闭，未启动记录")
+            # The native close callback cannot miss a worker between start and
+            # publishing it to its owning window.
+            run.start()
+            self._session = run
+
+    def _before_close(self):
+        """Request a normal stop without waiting on the Windows UI thread."""
+        with self._lifecycle:
+            run = self._session
+            if isinstance(run, capture.DEVICE_STREAMS) and run.thread.is_alive():
+                run.request_stop()
+                return "正在停止采集并保存记录，完成后可关闭"
+            if self._device_action:
+                return "工作站操作即将结束，完成后可关闭"
+
+    def _call_device(self, action, cmd, payload):
+        with self._lifecycle:
+            if self._retired:
+                raise ValueError("项目窗口已关闭，未连接工作站")
+            self._device_action = True
+        try:
+            return action(self, cmd, payload)
+        finally:
+            with self._lifecycle:
+                self._device_action = False
+                self._lifecycle.notify_all()
 
     def _list(self, items=None):
         rows = []
@@ -158,5 +198,7 @@ class Api:
         self._capture.check(cmd)
         action = COMMANDS.get(cmd)
         if action is not None:
+            if cmd in capture.DEVICE_COMMANDS:
+                return self._call_device(action, cmd, p)
             return action(self, cmd, p)
         raise ValueError("未知请求")

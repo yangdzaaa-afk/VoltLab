@@ -93,6 +93,15 @@ class Windows:
         def closed():
             self.release(key)
 
+        def closing():
+            note = api._before_close()
+            if note:
+                if not self.hidden:
+                    win.set_title(f"{note}  ·  {title(api)}")
+                return False
+            if not self.hidden:
+                win.set_title(title(api))
+
         def minimized():
             api._minimized = True
 
@@ -102,6 +111,7 @@ class Windows:
         win.events.minimized += minimized
         win.events.maximized += restored
         win.events.restored += restored
+        win.events.closing += closing
         win.events.closed += closed
         return api
 
@@ -130,9 +140,14 @@ class Windows:
 
     def release(self, key):
         with self._lock:
-            api = self._windows.pop(key, None)
+            api = self._windows.get(key)
         if api:
             api._shutdown()
+            # A close event is asynchronous. Keep the project registered
+            # until its worker is joined so final application shutdown can
+            # still find it and wait for the same durable record.
+            with self._lock:
+                self._windows.pop(key, None)
 
     def shutdown(self):
         with self._lock:

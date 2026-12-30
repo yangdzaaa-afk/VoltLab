@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,9 @@ from voltlab.desktop.windows import Windows
 class Window:
     def __init__(self, title, url, **opts):
         self.title = title
-        self.events = SimpleNamespace(**{k: [] for k in ("minimized", "maximized", "restored", "closed")})
+        self.events = SimpleNamespace(
+            **{k: [] for k in ("minimized", "maximized", "restored", "closing", "closed")}
+        )
         self.confirm_close = False
         self.focus = 0
         self.restored = 0
@@ -39,8 +42,7 @@ def host(monkeypatch):
             return self
 
         def fire(self):
-            for fn in self:
-                fn()
+            return [fn() for fn in self]
 
     def create(*args, **kwargs):
         obj = Window(*args, **kwargs)
@@ -102,6 +104,144 @@ def test_switch_in_both_directions_and_close_one_window(host):
     one._window.events.closed.fire()
     assert three.call("projectCycle", 1)["value"] is None
     assert len(host._windows) == 1
+
+
+def test_close_leaves_the_window_open_until_the_usb_worker_finishes(host, monkeypatch):
+    from voltlab.desktop.controllers import capture
+
+    finish, stopped = threading.Event(), threading.Event()
+
+    class UsbWorker:
+        def __init__(self):
+            self.thread = threading.Thread(target=finish.wait)
+
+        def start(self):
+            self.thread.start()
+
+        def request_stop(self):
+            stopped.set()
+
+        def close(self):
+            self.request_stop()
+            self.thread.join(2)
+
+    monkeypatch.setattr(capture, "DEVICE_STREAMS", (UsbWorker,))
+    api = host.create()
+    run = UsbWorker()
+    api._attach_session(run)
+    window = api._window
+    try:
+        assert window.events.closing.fire() == [False]
+        assert stopped.is_set() and run.thread.is_alive()
+        assert api._number in host._windows and "停止采集并保存记录" in window.title
+    finally:
+        finish.set()
+        run.thread.join(2)
+    assert window.events.closing.fire() == [None]
+    window.events.closed.fire()
+    assert api._number not in host._windows
+    with pytest.raises(ValueError, match="窗口已关闭"):
+        api._attach_session(UsbWorker())
+
+
+def test_close_waits_for_an_in_flight_diagnostic_and_refuses_new_usb_actions(host, monkeypatch):
+    from voltlab.desktop.app import COMMANDS
+
+    writing, finish = threading.Event(), threading.Event()
+    result = []
+
+    def diagnostic(*_):
+        writing.set()
+        assert finish.wait(3)
+        return "退出与串口关闭已确认"
+
+    monkeypatch.setitem(COMMANDS, "instrumentSpot", diagnostic)
+    api = host.create()
+    helper = threading.Thread(target=lambda: result.append(api.call("instrumentSpot", {})))
+    helper.start()
+    try:
+        assert writing.wait(2)
+        assert api._window.events.closing.fire() == [False]
+        assert "工作站操作" in api._window.title
+    finally:
+        finish.set()
+        helper.join(2)
+    assert result == [dict(ok=True, value="退出与串口关闭已确认")]
+    assert api._window.events.closing.fire() == [None]
+    api._window.events.closed.fire()
+    assert not api.call("instrumentSpot", {})["ok"]
+
+
+def test_close_cannot_miss_a_worker_during_startup(host, monkeypatch):
+    from voltlab.desktop.controllers import capture
+
+    starting, allow_start, stopped = (threading.Event() for _ in range(3))
+    result = []
+
+    class UsbWorker:
+        def __init__(self):
+            self.thread = threading.Thread(target=stopped.wait)
+
+        def start(self):
+            starting.set()
+            assert allow_start.wait(3)
+            self.thread.start()
+
+        def request_stop(self):
+            stopped.set()
+
+        def close(self):
+            self.request_stop()
+            self.thread.join(2)
+
+    monkeypatch.setattr(capture, "DEVICE_STREAMS", (UsbWorker,))
+    api = host.create()
+    run = UsbWorker()
+    start = threading.Thread(target=lambda: api._attach_session(run))
+    close = threading.Thread(target=lambda: result.append(api._before_close()))
+    start.start()
+    try:
+        assert starting.wait(2)
+        close.start()
+        assert not result and api._session is None
+    finally:
+        allow_start.set()
+        start.join(2)
+        close.join(2)
+        stopped.set()
+        if run.thread.ident is not None:
+            run.thread.join(2)
+    assert result == ["正在停止采集并保存记录，完成后可关闭"]
+    assert api._session is run
+
+
+def test_project_stays_registered_while_shutdown_joins_a_diagnostic(host, monkeypatch):
+    from voltlab.desktop.app import COMMANDS
+
+    writing, finish = threading.Event(), threading.Event()
+    result = []
+
+    def diagnostic(api, *_):
+        writing.set()
+        assert finish.wait(3)
+        result.append(api._retired)
+
+    monkeypatch.setitem(COMMANDS, "instrumentSpot", diagnostic)
+    api = host.create()
+    action = threading.Thread(target=lambda: api.call("instrumentSpot", {}))
+    shutdown = threading.Thread(target=lambda: host.release(api._number))
+    action.start()
+    try:
+        assert writing.wait(2)
+        shutdown.start()
+        shutdown.join(0.05)
+        assert shutdown.is_alive() and api._number in host._windows
+    finally:
+        finish.set()
+        action.join(2)
+        shutdown.join(2)
+    assert result == [True] and api._number not in host._windows
+    assert not api.call("instrumentSpot", {})["ok"]
 
 
 def test_cancel_open_or_save_and_corruption(host, tmp_path):

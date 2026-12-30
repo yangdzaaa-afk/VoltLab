@@ -215,6 +215,23 @@ def test_stop_does_not_wait_for_renderer_or_stop_another_record(bench):
     assert results[0]["ok"] and results[0]["value"]["state"] == "stopped"
 
 
+def test_window_close_uses_normal_driver_stop_and_saves_the_received_prefix(bench):
+    api, args = bench
+    call(api, "instrumentStart", PAYLOAD)
+    assert args["ready"].wait(2)
+    run = api._session
+    call(api, "pin", dict(note="关闭前的标记"))
+    assert "停止采集" in api._before_close()
+    run.thread.join(3)
+    assert api._before_close() is None
+    info = call(api, "poll")
+    assert info["state"] == "stopped" and info["points"] == 4
+    rows, _, state = sessions.load(run.path)
+    assert state == "stopped" and len(rows[0][1][1]) == 4
+    assert rows[0][0].metadata["端口关闭"] and rows[0][0].metadata["退出序列"] == "已发送"
+    assert sessions.timeline(run.path)[0]["note"] == "关闭前的标记"
+
+
 def test_one_point_is_recoverable_without_creating_a_curve(bench, monkeypatch):
     api, _ = bench
 

@@ -299,9 +299,9 @@ def begin(api, _cmd, p):
     o["limit"] = 100
     result = prepare(items, o, preview=True)
     api._bounds = get_bounds(result, o.get("paper"))
-    api._session = sessions.Session(items, o, float(p["seconds"]))
-    api._session.start()
-    return api._session.path.name
+    run = sessions.Session(items, o, float(p["seconds"]))
+    api._attach_session(run)
+    return run.path.name
 
 
 def revise(api, cmd, p):
