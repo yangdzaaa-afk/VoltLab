@@ -540,6 +540,19 @@ def chart(
             appearance.legend(ax, cfg, len(rows), add_legend)
         finish_axes(ax)
         annotations.draw(ax, labels, rows, cfg.get("annotations"), geometry, scale)
+        if geometry is not None:
+            geometry.pop("legendBox", None)
+            legend = ax.get_legend()
+            if legend is not None:
+                # Use the actual renderer from savefig (including chosen
+                # "best" location and wrapped labels). No second draw.
+                def legend_bounds(event):
+                    bounds = ax.transAxes.inverted().transform_bbox(
+                        legend.get_window_extent(event.renderer)
+                    )
+                    geometry["legendBox"] = [float(v) for v in bounds.bounds]
+
+                fig.canvas.mpl_connect("draw_event", legend_bounds)
         if panel is not None:
             for spine in ax.spines.values():
                 spine.set_linewidth(spine.get_linewidth() * scale)

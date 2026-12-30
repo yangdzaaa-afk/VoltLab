@@ -39,7 +39,7 @@ const appearanceUI = (() => {
     $('curveAppearance').disabled = !!g.managed || !g.traces?.length
     $('curveAppearance').title = g.managed
       ? '拟合与模型图保留模型线和残差的约定样式'
-      : '单独编辑标签、颜色、连线和符号'
+      : '单独编辑标签、颜色、连线和符号 · 也可双击图例'
   }
   function edit() {
     if (!$('plot').hasAttribute('src') || !axes?.traces || axes.managed)
