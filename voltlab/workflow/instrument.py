@@ -1,6 +1,7 @@
 """Direct USB recording. The device finishes before a run can be marked complete."""
 
 import json
+from copy import deepcopy
 from datetime import datetime
 from threading import Lock
 from types import SimpleNamespace
@@ -105,6 +106,7 @@ class InstrumentStream(Stream):
             self.schedule = np.array(list(self.check.schedule()), dtype=float)
             self.schedule.flags.writeable = False
         self.spectral = isinstance(self.check, dummy.IMPEDANCE_CHECKS)
+        self.timed_impedance = isinstance(self.check, dummy.spectral.Timed)
         timing = (
             self.check
             if self.spectral
@@ -393,6 +395,15 @@ class InstrumentStream(Stream):
             })
             self.info["电流检查上限 / A"] = 100e-6
             self.info["电位检查上限 / V"] = 0.05
+        if self.timed_impedance:
+            self.info.update({
+                "计划点数": None, "保护窗数": self.check.count,
+                "定时策略": "native-timed-window",
+                "设定存点间隔 / s": self.check.spacing_ms / 1000,
+                "设定逻辑时长 / s": self.check.duration_ms / 1000,
+                "定时窗核查": [],
+                "坐标来源": "实际收到完整且按原厂定时判据存点的 USB 秒数；原厂整数逻辑时间另列。",
+            })
         if settings.get("plannedDeviceCheck") is not None:
             mapped = settings["plannedDeviceCheck"]
             expected_scope = ("external-we1-only" if self.external_impedance else
@@ -527,6 +538,7 @@ class InstrumentStream(Stream):
             describe_items(self._items("准备采集"), planned=self.total),
             self.initial,
             self.record_source,
+            flexible=tuple(range(len(self.items))) if self.timed_impedance else (),
             temporary_id=self.temporary_id,
         )
         with self.lock:
@@ -624,7 +636,15 @@ class InstrumentStream(Stream):
                 p.auxiliary[0],
             )
         elif self.compound:
-            self.compound.append(i, x, p, raw, elapsed)
+            if self.timed_impedance:
+                windows = self.trace["series"]["timed_windows"]
+                event = windows[-1]
+                if not event["stored"] or event["received_s"] != elapsed:
+                    raise ValueError("IMPT 实际交付的完整窗与原厂定时判定不符")
+                self.info["定时窗核查"] = deepcopy(windows)
+                self.compound.append(i, x, p, raw, elapsed, native_time=event["native_seconds"])
+            else:
+                self.compound.append(i, x, p, raw, elapsed)
         else:
             self.matrix[i] = (
                 x,
@@ -674,6 +694,8 @@ class InstrumentStream(Stream):
 
     def view(self):
         selected, info, items, opts = super().view()
+        if self.timed_impedance:
+            info.update(total=None, variable=True)
         if info["state"] in ("stopped", "complete") and self._stop_at is not None:
             from voltlab.acquisition.trailer import remaining
 
@@ -705,6 +727,13 @@ class InstrumentStream(Stream):
         }
         if self.check:
             details["外接阻抗设置" if self.external_impedance else "内置电阻设置"] = self.internal
+        if self.timed_impedance:
+            details["计划点数"] = None
+            details["保护窗数"] = self.total
+            series = trace.get("series", {})
+            details["定时窗核查"] = series.get("timed_windows", [])
+            details["定时未完成窗"] = series.get("timed_pending_pilot")
+            details["定时异常原码"] = series.get("timed_unaccepted")
         if self.external_impedance and (rejected := trace.get("series", {}).get("rejected")):
             details["拒绝的阻抗原码"] = rejected
         if self.external_impedance and trace.get("wave"):
@@ -771,7 +800,21 @@ class InstrumentStream(Stream):
                 problem = (
                     problem + "。 " if problem else ""
                 ) + "退出未确认，请保持断开并现场核实仪器状态"
-            done = state == "complete" and self.count == self.total and closed and sent and not problem
+            timed_series = self.trace.get("series", {}) if self.timed_impedance else {}
+            timed_done = (
+                self.timed_impedance and timed_series.get("timed_end") == "native-stored-time"
+                and timed_series.get("received") == self.count and self.count >= 2
+                and bool(timed_series.get("timed_windows"))
+                and timed_series["timed_windows"][-1].get("ending") is True
+            )
+            done = state == "complete" and (timed_done if self.timed_impedance else self.count == self.total) and closed and sent and not problem
+            if self.timed_impedance:
+                self.info["定时窗核查"] = deepcopy(timed_series.get("timed_windows", []))
+                self.info["定时结束"] = timed_series.get("timed_end")
+                if timed_series.get("timed_pending_pilot"):
+                    self.info["定时未完成窗"] = timed_series["timed_pending_pilot"]
+                if timed_series.get("timed_unaccepted"):
+                    self.info["定时异常原码"] = timed_series["timed_unaccepted"]
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
@@ -793,22 +836,50 @@ class InstrumentStream(Stream):
                     self.info["积分通信（步骤、首字节 ms、分段数、全程 ms）"] = timing["phase"]
             if (self.noise or self.check) and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
+            if self.timed_impedance and done:
+                from voltlab.workflow.external_impedance_record import verify
+                try:
+                    verify(self._items("已收齐"), json.loads(self.initial), "complete")
+                except Exception as exc:
+                    done = False
+                    problem = "IMPT 定时与原码完成前复算失败：" + str(exc)
             if problem:
                 self.info["恢复提示"] = problem
                 if not self.count:
                     self._failed_start()
+            elif self.timed_impedance and not self.count and (timed_series.get("timed_windows") or timed_series.get("timed_pending_pilot")):
+                self._failed_start()
             with self.lock:
                 self.message = problem
                 self.waiting = ""
             if self.recorder and self.count:
                 self._save(
                     "已收齐" if done else "异常中断" if problem else "手动停止",
-                    "complete" if done else "stopped",
+                    "complete" if done else None if self.timed_impedance and problem else "stopped",
                 )
+                if self.timed_impedance and done:
+                    from voltlab.workflow.sessions import load
+                    try:
+                        if load(self.path)[2] != "complete":
+                            raise IOError("回读状态不符")
+                    except Exception as exc:
+                        # Never leave a false complete VLT if independent
+                        # reopening fails. Keep all already committed blocks.
+                        problem = "IMPT 完成记录回读失败：" + str(exc)
+                        with self.recorder.db:
+                            self.recorder.db.execute("update run set state='incomplete'")
+                        self.info["恢复提示"] = problem
+                        self._save("异常中断")
+                if self.timed_impedance and problem:
+                    with self.lock:
+                        self.accepting = False
+                        self.state, self.error = "error", problem
             else:
                 with self.lock:
                     self.accepting = False
-                    self.state = "stopped"
+                    self.state = "error" if self.timed_impedance and problem else "stopped"
+                    if self.timed_impedance and problem:
+                        self.error = problem
         except Exception as exc:
             with self.lock:
                 self.accepting = False

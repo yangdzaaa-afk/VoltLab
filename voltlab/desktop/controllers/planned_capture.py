@@ -45,6 +45,7 @@ SUPPORTED = (
             "ssf",
             "ftacv",
             "be",
+            "impt",
         )
     )
     | PULSE_SCAN
@@ -347,8 +348,8 @@ def resolve(row):
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     fixed_common(raw)
-    if method == "be":
-        raise ValueError("BE 截止仅通过独立外接 WE1 审核入口，禁止改走固定诊断")
+    if method in ("be", "impt"):
+        raise ValueError("可变截止仅通过独立外接 WE1 审核入口，禁止改走固定诊断")
     if method == "psa":
         return remaining_capture.psa(row, raw), raw
     if method in WE1 - {"cp"}:
@@ -430,6 +431,9 @@ def details(row, checked):
     if row["tech"] == "be":
         return dict(ending=checked["ending"], endpointGuardPoints=checked["endpointGuardPoints"],
                     endpointGuardSeconds=checked["endpointGuardSeconds"])
+    if row["tech"] == "impt":
+        return {k: checked[k] for k in ("ending", "endpointGuardPoints", "endpointGuardSeconds",
+                                      "durationSeconds", "spacingSeconds", "nominalPoints")}
     if row["tech"] == "psa":
         return remaining_capture.psa_details(row)
     if row["tech"] == "eis":
@@ -464,13 +468,13 @@ def acquisition_targets(_api, _cmd, p):
         return ["we1-dummy-only"]
     existing = scope(method)
     if not targets.available(method):
-        if method == "be":
-            raise ValueError("BE 截止采集入口暂不可用")
+        if method in ("be", "impt"):
+            raise ValueError("可变截止采集入口暂不可用")
         return [existing]
     # The updated fixed CP path uses the physical signed input; use its
     # independently checked WE1 driver when present, not a duplicate legacy
     # resolver. CV/LSV/i-t can use either fixture, chosen explicitly.
-    return [targets.EXTERNAL] if method in ("cp", "be") else [existing, targets.EXTERNAL]
+    return [targets.EXTERNAL] if method in ("cp", "be", "impt") else [existing, targets.EXTERNAL]
 
 
 def review(api, _cmd, p, *, queue_owner=None):
@@ -563,7 +567,7 @@ def _start(api, p):
         p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
         or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
         or p.get("acceptRdeDisconnected", False) is not (row["tech"] == "hmv")
-        or p.get("acceptVariableEndpoint", False) is not (row["tech"] in ("psa", "be"))
+        or p.get("acceptVariableEndpoint", False) is not (row["tech"] in ("psa", "be", "impt"))
     ):
         raise ValueError("请核对本方法专属确认：频率格、开路限值提醒、RDE 空置或 PSA 设备可变终点")
     context = dict(row=row, raw=raw, program=checked, scope=expected,

@@ -214,8 +214,7 @@ def test_external_impedance_guards_before_open(api, monkeypatch):
                         confirmed=True, paper={}, scope=SCOPE))["ok"]
     assert api._session is None
     assert api._capture.we1_review is None
-    held = api.call("instrumentPlanTargets", {"method": "impt"})
-    assert not held["ok"] and "窗" in held["error"]
+    assert call(api, "instrumentPlanTargets", {"method": "impt"}) == [SCOPE]
 
 
 @pytest.mark.parametrize("fault", ["startup", "current", "wrong-bin"])

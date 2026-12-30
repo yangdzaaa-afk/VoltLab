@@ -95,12 +95,17 @@ class SpectralComponents(Components):
         self.size = spectral.SAMPLE_SIZE
         self.labels = spectral.LABELS
         self.n = len(self.labels)
+        self.timed = isinstance(plan, spectral.Timed)
         self.names = [arrival, *SPECTRAL_FIELDS, "试读上限 / V", "试读下限 / V", "试读均值 / V"]
+        if self.timed:
+            self.names.append("原厂逻辑时间 / s")
         self.values = np.empty((plan.count, 1 + self.n + len(self.names)), dtype=float)
         self.frames = []
 
-    def append(self, index, x, point, raw, elapsed):
+    def append(self, index, x, point, raw, elapsed, *, native_time=None):
         packet, pilot = point
+        if self.timed != (type(native_time) is int):
+            raise ValueError("定时阻抗原厂逻辑时间缺失或不应存在")
         self.values[index] = (
             x,
             packet.auxiliary[14],
@@ -108,6 +113,7 @@ class SpectralComponents(Components):
             elapsed,
             *packet.auxiliary,
             *pilot,
+            *((native_time,) if self.timed else ()),
         )
         self.frames.append(bytes(raw))
 

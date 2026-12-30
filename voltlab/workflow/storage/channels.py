@@ -180,7 +180,7 @@ def read_channels(
                     k in ("E", "t", "C", "ZE", "ZT", "Z")
                     and ((name.metadata or {}).get("内置电阻") is True
                          or (name.metadata or {}).get("外接阻抗") is True
-                         and name.technique in ("IMP", "IMPE"))
+                         and name.technique in ("IMP", "IMPE", "IMPT"))
                 )
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
@@ -220,6 +220,10 @@ def read_channels(
                 and meta.get("结束方式") == "实测电流比/累计电量截止"
                 and meta.get("保护点数") == n
                 and meta.get("计划点数") is None
+            ) or (
+                name.technique == "IMPT" and meta.get("外接阻抗") is True
+                and meta.get("定时策略") == "native-timed-window"
+                and meta.get("保护窗数") == n and meta.get("计划点数") is None
             )
             name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=None if endpoint else n)
         name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}

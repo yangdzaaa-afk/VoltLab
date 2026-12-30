@@ -69,6 +69,13 @@ def impedance(method, raw):
             high=integer(high, "高频"),
             density=ppd,
         )
+    if method == "impt":
+        if number(raw["ei"]) != 0 or number(raw["freq"]) != 2000 or number(raw["zcycles"]) != 1:
+            raise ValueError("IMPT WE1 定时仅支持原始 0 V、2000 Hz、单周期固定 FFT 路径")
+        spacing, duration = number(raw["zdt"]) * 1000, number(raw["duration"]) * 1000
+        if spacing != spacing.to_integral_value() or duration != duration.to_integral_value():
+            raise ValueError("IMPT 定时参数精度超出已核对域")
+        return dict(method="IMPT", frequency=2000, spacing_ms=int(spacing), duration_ms=int(duration))
     a, b = number(raw["ei"]), number(raw["ef"])
     symmetric(a, b, (10,))
     if number(raw["zcycles"]) != 1:
@@ -85,7 +92,7 @@ def resolve_external(row):
     """The external backend accepts only the exact raw-reference editor row."""
     if (
         type(row) is not dict
-        or row.get("tech") not in ("eis", "impe")
+        or row.get("tech") not in ("eis", "impe", "impt")
         or row.get("basis") != "raw"
         or row.get("version", 2) != 2
         or row.get("waitBefore")
@@ -103,12 +110,30 @@ def resolve_external(row):
     fixed_common(raw)
     config = impedance(method, raw)
     plan = external_impedance.resolve(config)
-    if method != "eis" and plan.count != summary["samples"]:
+    if method == "impe" and plan.count != summary["samples"]:
         raise ValueError("外接阻抗方案点数与已核对采集不符")
     details = (dict(nominalPoints=summary["samples"], frequencyHz=list(plan.positions()),
                     synthesizedHz=[t.synthesized for t in plan.tones]) if method == "eis" else {})
+    if method == "impt":
+        from voltlab.acquisition.checks import impt_clock
+        details = dict(ending="native-timed-window", endpointGuardPoints=plan.count,
+                       endpointGuardSeconds=impt_clock.MAX_ELAPSED_MS / 1000,
+                       durationSeconds=plan.duration_ms / 1000, spacingSeconds=plan.spacing_ms / 1000,
+                       nominalPoints=summary["samples"])
     return config, dict(
         inputPlan=row, method=plan.method, rawFields=raw, samples=plan.count,
         intervalS=plan.interval, load="WE1", target="local", sampleAllowed=False,
         impedanceProgram=config, durationS=None, **details,
     )
+
+
+def review_program(review):
+    """Same immutable bridge shape for the direct and common editor backends."""
+    program = dict(we1=dict(method=review["method"]), externalImpedance=review["impedanceProgram"],
+                   points=review["samples"], interval=review["intervalS"])
+    if review["method"] == "IMPT":
+        program.update(points=None, **{k: review[k] for k in (
+            "ending", "endpointGuardPoints", "endpointGuardSeconds",
+            "durationSeconds", "spacingSeconds", "nominalPoints"
+        )})
+    return program

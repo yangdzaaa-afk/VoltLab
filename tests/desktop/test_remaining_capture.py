@@ -124,7 +124,7 @@ def test_no_silent_substitutes_or_scope_bypass(api):
         assert not api.call("instrumentPlanReview", {"row": row})["ok"]
     for key in ("be", "impt"):
         error = api.call("instrumentPlanReview", {"row": editor(method=key)})
-        assert not error["ok"] and ("固定" in error["error"] or "10 个完整窗" in error["error"] or "BE WE1 截止" in error["error"])
+        assert not error["ok"] and ("固定" in error["error"] or "10 个完整窗" in error["error"] or "BE WE1 截止" in error["error"] or "IMPT WE1 定时" in error["error"] or "IMPT 暂限" in error["error"])
     snap = call(api, "instrumentPlanReview", {"row": editor()})
     assert not api.call(
         "instrumentPlanStart",

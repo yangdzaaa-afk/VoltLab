@@ -12,8 +12,8 @@ from voltlab.desktop.controllers import capture
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 EXTERNAL = "external-we1-only"
-EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impe"))
-METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP", "be": "BE", "eis": "IMP", "impe": "IMPE"}
+EXTERNAL_METHODS = frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impe", "impt"))
+METHOD_LABEL = {"it": "i-t", "cv": "CV", "lsv": "LSV", "cp": "CP", "be": "BE", "eis": "IMP", "impe": "IMPE", "impt": "IMPT"}
 
 
 def available(method):
@@ -63,7 +63,7 @@ def review(api, row):
             raise ValueError("BE 截止审核响应不完整")
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
                        endpointGuardSeconds=response["endpointGuardSeconds"], points=None)
-    if row["tech"] in ("eis", "impe"):
+    if row["tech"] in ("eis", "impe", "impt"):
         from voltlab.acquisition import external_impedance
 
         config = response.get("impedanceProgram")
@@ -71,6 +71,16 @@ def review(api, row):
         if plan.method != response["method"]:
             raise ValueError("外接阻抗驱动审核方法不符")
         checked["externalImpedance"] = deepcopy(config)
+        if row["tech"] == "impt":
+            from voltlab.acquisition.checks import impt_clock
+            from voltlab.experiments import bench_impedance
+            if (response.get("ending") != "native-timed-window" or
+                    response.get("endpointGuardPoints") != plan.count or
+                    response.get("endpointGuardSeconds") != impt_clock.MAX_ELAPSED_MS / 1000 or
+                    response.get("spacingSeconds") != plan.spacing_ms / 1000 or
+                    response.get("durationSeconds") != plan.duration_ms / 1000):
+                raise ValueError("IMPT 定时方案的审核响应不符")
+            checked = bench_impedance.review_program(response)
     return checked, deepcopy(response["rawFields"]), response["token"]
 
 
@@ -88,7 +98,7 @@ def start(api, row, token, port, paper, *, plan_context=None):
             port=port,
             we1Connected=True,
             options={"paper": paper},
-            **({"acceptVariableEndpoint": True} if row["tech"] == "be" else {}),
+            **({"acceptVariableEndpoint": True} if row["tech"] in ("be", "impt") else {}),
             **({"acceptNativeFrequencyGrid": True} if row["tech"] == "eis" else {}),
         ),
         plan_context=plan_context,

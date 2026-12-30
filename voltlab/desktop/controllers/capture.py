@@ -541,7 +541,7 @@ def we1(api, _cmd, p, *, plan_context=None):
 def _resolve_we1_plan(row):
     # Reuse the complete existing editor validation and exact native mapping.
     # This is a separate impedance backend, not a single-channel WE1 record.
-    if isinstance(row, dict) and row.get("tech") in ("eis", "impe"):
+    if isinstance(row, dict) and row.get("tech") in ("eis", "impe", "impt"):
         return bench_impedance.resolve_external(row)
     return we1_plan.resolve(row)
 
@@ -573,8 +573,8 @@ def start_we1_plan(api, _cmd, p, *, plan_context=None):
     ):
         raise ValueError("请重新核对 WE1 方案、本机 USB 和无源模拟电解池接线")
     config, review = _resolve_we1_plan(p.get("row"))
-    if p.get("acceptVariableEndpoint", False) is not (review["method"] == "BE"):
-        raise ValueError("请明确核对 BE 实测截止与台架保护界限")
+    if p.get("acceptVariableEndpoint", False) is not (review["method"] in ("BE", "IMPT")):
+        raise ValueError("请明确核对可变截止与台架保护界限")
     if we1_plan.fingerprint(review) != saved[1]:
         raise ValueError("实验条件已更改，请重新核对 WE1 方案")
     if p.get("acceptNativeFrequencyGrid", False) is not (review["method"] == "IMP"):
@@ -597,12 +597,13 @@ def _start_we1_impedance(api, p, config, review, *, plan_context=None):
         raise ValueError("WE1 阻抗不使用样品参比、面积或内阻修正")
     # Direct backend callers retain the same immutable design audit.
     row = review["inputPlan"]
-    program = dict(we1=dict(method=review["method"]), externalImpedance=config,
-                   points=review["samples"], interval=review["intervalS"])
+    program = bench_impedance.review_program(review)
     if plan_context is None:
         plan_context = dict(row=row, raw=review["rawFields"], program=program,
                             scope="external-we1-only", coordinateAudit=compile_operating_plan(row),
-                            **{k: review[k] for k in ("nominalPoints", "frequencyHz", "synthesizedHz") if k in review})
+                            **{k: review[k] for k in ("nominalPoints", "frequencyHz", "synthesizedHz", "ending",
+                                                      "endpointGuardPoints", "endpointGuardSeconds", "durationSeconds",
+                                                      "spacingSeconds") if k in review})
     elif (plan_context.get("program") != program or
           plan_context.get("coordinateAudit", {}).get("operationalPlan") != row):
         raise ValueError("本机阻抗方案与外层审核不符")

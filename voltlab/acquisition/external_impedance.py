@@ -1,7 +1,7 @@
 """Provisional, bounded external WE1 impedance driver; no real sample mode."""
 
 from . import dummy
-from .checks import frequency, spectral
+from .checks import frequency, impt_clock, spectral
 from .chi660 import isolated
 
 
@@ -14,10 +14,23 @@ def require_plan(plan):
             and type(plan.step_mv) is int and plan.step_mv in spectral.STEPS
             and type(plan.up) is bool and plan.count == 1 + 20 // plan.step_mv):
         return plan
-    raise ValueError("外接 WE1 支持已核对的 ≥100 Hz FFT 扫频及 0.1–100、1–1000、1–80000 Hz（每十倍频程5点），或 2000 Hz、±0.010 V 的 IMPE；其他低频或 IMPT 时长尚未核对")
+    if type(plan) is spectral.Timed:
+        impt_clock.bounds(plan.spacing_ms, plan.duration_ms)
+        return plan
+    raise ValueError("外接 WE1 支持已核对的 ≥100 Hz FFT 扫频及 0.1–100、1–1000、1–80000 Hz（每十倍频程5点），或 2000 Hz 的 IMPE/IMPT 有限参数；其他低频尚未核对")
 
 
 def resolve(config, interval=None, points=None):
+    if type(config) is dict and set(config) == {"method", "frequency", "spacing_ms", "duration_ms"}:
+        if config["method"] != "IMPT" or type(config["frequency"]) is not int or config["frequency"] != 2000:
+            raise ValueError("IMPT 定时仅支持 2000 Hz")
+        if (
+            interval is not None and (type(interval) not in (int, float) or interval != 1.0)
+            or points is not None and (type(points) is not int or points != impt_clock.MAX_ATTEMPTS)
+        ):
+            raise ValueError("IMPT 不能把设定时长转换为固定点数")
+        return require_plan(spectral.Timed("IMPT", 2000, impt_clock.MAX_ATTEMPTS, 0, True,
+                                          config["spacing_ms"], config["duration_ms"]))
     return require_plan(dummy.resolve(config, interval, points))
 
 

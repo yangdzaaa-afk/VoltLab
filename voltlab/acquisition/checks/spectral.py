@@ -10,7 +10,7 @@ from time import perf_counter, sleep
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, lockin
+from . import dac, impt_clock, lockin
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -147,6 +147,27 @@ class Check:
 
     def verification(self, ratio):
         return dict(ratio=ratio, dc=[[dac.bias(x, ratio)[0], level(x, ratio)] for x in self.positions()])
+
+
+@dataclass(frozen=True)
+class Timed(Check):
+    spacing_ms: int = 1000
+    duration_ms: int = 5000
+
+    def __post_init__(self):
+        impt_clock.bounds(self.spacing_ms, self.duration_ms)
+        if (
+            type(self.frequency) is not int or type(self.count) is not int
+            or type(self.step_mv) is not int or self.up is not True
+            or (self.method, self.frequency, self.count, self.step_mv) != ("IMPT", 2000, impt_clock.MAX_ATTEMPTS, 0)
+        ):
+            raise ValueError("IMPT 定时入口仅支持已核对零偏置 2 kHz 固定路径")
+
+    def channel(self, current, voltage, *, external=False):
+        if external is not True:
+            raise ValueError("IMPT 定时方案须选择独立 WE1 外接入口")
+        return TimedInput(self.method, self.count, self.frequency, current["zero"],
+                          current["gain"], voltage["zero"], voltage["gain"], external=True)
 
 
 def resolve(settings):
@@ -297,6 +318,17 @@ class Input(WindowInput):
         return values
 
 
+@dataclass(frozen=True)
+class TimedInput(Input):
+    def __post_init__(self):
+        if (
+            type(self.length) is not int or type(self.frequency) is not int or self.external is not True
+            or (self.method, self.length, self.frequency) != ("IMPT", impt_clock.MAX_ATTEMPTS, 2000)
+        ):
+            raise ValueError("IMPT 定时窗设置异常")
+        self.check_calibration()
+
+
 def _initial_packet(link, plan, packet, delay):
     # Separate timing margin from the host's nominal per-command delays.
     if plan.method == "IMP" and packet == ZERO and "connection_check" not in link.trace:
@@ -337,7 +369,8 @@ def external_setup(plan, ratio):
     """
     # The acquisition factory validates the concrete canonical class first.
     # Do not import the higher-level driver here (it owns this codec).
-    if (isinstance(plan, Check) and (plan.method != "IMPE" or plan.frequency != 2000)
+    if (isinstance(plan, Check) and (plan.method not in ("IMPE", "IMPT") or plan.frequency != 2000
+            or plan.method == "IMPT" and type(plan) is not Timed)
             or not isinstance(plan, Check) and plan.method != "IMP"):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
     setup = plan.setup(ratio)
@@ -358,14 +391,21 @@ def external_setup(plan, ratio):
 def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, check, external=False):
     if type(external) is not bool:
         raise ValueError("阻抗接线类型无效")
+    if type(plan) is Timed and not external:
+        raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
     spec = plan.from_adc(rows, external=external)
     link.trace["dac"] = plan.verification(ratio)
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
     )
+    timed = isinstance(plan, Timed)
+    timer = impt_clock.Clock(plan.spacing_ms, plan.duration_ms) if timed else None
     if external:
-        series.update(external=True, load="original-we1-passive-dummy", expected_points=plan.count)
+        series.update(external=True, load="original-we1-passive-dummy", expected_points=None if timed else plan.count)
+    if timed:
+        series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=impt_clock.MAX_ELAPSED_MS,
+                      spacing_ms=plan.spacing_ms, duration_ms=plan.duration_ms)
     ready(spec)
     if cancel():
         series["state"] = "cancelled"
@@ -409,6 +449,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         series["state"] = "receiving"
         start = perf_counter()
         for i, x in enumerate(plan.positions()):
+            if timed and cancel():
+                series["state"] = "cancelled"
+                return
+            if timed and perf_counter() - start >= impt_clock.MAX_ELAPSED_MS / 1000:
+                raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
             for packet, delay in plan.steps(i, x, ratio):
                 if cancel():
@@ -456,6 +501,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 elif spec.has_pilot and pilot is None:
                     pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
                     series["last_pilot"] = pilot.hex()
+                    if timed:
+                        series["timed_pending_pilot"] = pilot.hex()
                     try:
                         spec.pilot(pilot)
                     except (ValueError, IOError):
@@ -478,8 +525,37 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                         if external:
                             series["rejected"] = {"index": i+1, "slot": int.from_bytes(packet[:2], "little"), "raw": raw.hex()}
                         raise
-                    received(raw, elapsed)
-                    series["received"] = i + 1
+                    if timed:
+                        # A rejected-for-storage but complete native window
+                        # is still real evidence, and is not silently lost.
+                        from hashlib import sha256
+                        raw_ms = int((perf_counter() - start) * 1000)
+                        if not impt_clock.arrival_valid(elapsed, raw_ms,
+                                series["timed_windows"][-1]["received_s"] if series["timed_windows"] else -1):
+                            series["timed_unaccepted"] = dict(raw_hex=raw.hex(), received_s=elapsed,
+                                                              decision_ms=raw_ms)
+                            raise IOError("IMPT 完整窗的真实计时异常或已触发保护")
+                        verdict = timer.feed(raw_ms)
+                        event = dict(asdict(verdict), received_s=elapsed, decision_ms=raw_ms,
+                                     sha256=sha256(raw).hexdigest())
+                        if not verdict.stored:
+                            event["raw_hex"] = raw.hex()
+                        series["timed_windows"].append(event)
+                        series.pop("timed_pending_pilot", None)
+                        if verdict.stored:
+                            received(raw, elapsed)
+                            series["received"] = timer.stored
+                    else:
+                        received(raw, elapsed)
+                        series["received"] = i + 1
+            if timed and timer.ended:
+                break
+        if timed:
+            if not timer.ended:
+                raise IOError("IMPT 达到完整窗保护上限但定时截止未满足；保留已收数据")
+            if timer.stored < 2:
+                raise IOError("IMPT 未形成两个有效存点；保留已有原始窗")
+            series["timed_end"] = "native-stored-time"
         series["state"] = "complete"
     except BaseException:
         series["state"] = "interrupted"
