@@ -51,6 +51,11 @@ def exercise(api, case, home, release):
     until(plot + " && playing && signalInput.we1 && livePointCount>=2 && !$('snapshot').disabled", "采集")
     if tech == "cp":
         until("[...$('liveChannel').options].some(o=>o.value==='1' && !o.disabled)", "电流通道")
+        until(
+            "$('live').textContent.includes('I原始') && $('live').textContent.includes('E设定')"
+            " && !$('live').textContent.includes('E原始')",
+            "未切换图窗时显示最新实测电流和保持设定电位",
+        )
         ev("$('liveChannel').value='1';$('liveChannel').dispatchEvent(new Event('change'));true")
         until(plot + " && activeKind==='t' && $('liveChannel').value==='1'", "切换至保持电流")
     click("#snapshot")

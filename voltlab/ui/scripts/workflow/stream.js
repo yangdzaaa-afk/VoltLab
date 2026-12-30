@@ -11,6 +11,9 @@ const streamEvidence = new Map([
   ['按记录采样间隔计算，不含静置或传输延时', 'Estimated from recorded sample interval; excludes settling and transfer delay'],
   ['累计采样时间', 'Accumulated sampling time'],
   ['仪器采样时间', 'Instrument sampling time'],
+  ['保持设定电位，未换算 RHE', 'Hold setpoint vs. reference'],
+  ['保持段电流', 'Hold current'],
+  ['恒流段电位', 'Potential under current control'],
   ['原始电流，未按面积归一或应用分析变换', 'Raw current; no area normalization or analysis transformation'],
   ['按记录方向', 'Recorded current direction'],
   ['氧化为正', 'Oxidation positive'],
@@ -74,7 +77,7 @@ function liveMeasurementText(readout) {
       : s >= 60
         ? Math.floor(s / 60) + ' min ' + (s % 60).toFixed(1) + ' s'
         : fmt(s) + ' s'
-  if (readout.phase) values.push(readout.phase)
+  if (readout.phase) values.push(streamKnown(readout.phase))
   if (readout.elapsed) {
     const { value, source } = readout.elapsed
     if (Number.isFinite(value)) {

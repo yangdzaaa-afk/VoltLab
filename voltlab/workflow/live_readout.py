@@ -46,6 +46,13 @@ def _candidate(items, capture):
     if not rows:
         return None
     counts, labels = capture.get("counts") or [], capture.get("labels") or []
+    if method == "CP" and capture.get("independent"):
+        # A CP voltage hold interleaves one physical stream across two
+        # plots. The longer or selected channel need not be the latest.
+        # A first singleton is not yet in the plotted rows.
+        seq = sum(counts)
+        latest = [r for r in rows if _last(_source(r[0]).get("接收序号"), len(r[1][1])) == seq]
+        return latest[0] if len(latest) == 1 else None
     if method == "PSA" and capture.get("independent"):
         # WE1 deposition and stripping have independent clocks. A stripping
         # point means deposition is no longer the current phase, even if its
@@ -162,6 +169,10 @@ class LiveReadout:
                 result["potential"] = dict(
                     value=value, source="原始扫描设定电位，未换算 RHE", setpoint=True
                 )
+        elif kind == "t" and method == "CP" and capture.get("independent"):
+            value = _last(src.get("保持设定电位 / V vs. Ref."), len(x))
+            if value is not None:
+                result["potential"] = dict(value=value, source="保持设定电位，未换算 RHE", setpoint=True)
         elif kind == "V" and method in VOLTAGE:
             value = _last(y, len(x))
             if value is not None:

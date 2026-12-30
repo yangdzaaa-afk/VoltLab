@@ -227,3 +227,31 @@ def test_real_footer_format_keeps_voltage_in_v_and_charge_in_c():
         check=True,
         timeout=15,
     )
+
+
+def test_cp_holds_follow_receive_order_while_viewing_either_plot():
+    def signal(kind, indices, values):
+        name = TraceName("CP")
+        name.metadata = {"通道": "保持段电流" if kind == "t" else "恒流段电位"}
+        name.source = {"接收序号": np.array(indices), "仪器采样时间 / s": np.array(indices) * 0.01}
+        if kind == "t":
+            name.source["保持设定电位 / V vs. Ref."] = np.full(len(indices), -0.05)
+        return name, (kind, np.arange(1, len(indices) + 1) * 0.01, np.array(values), None)
+
+    capture = dict(method="CP", independent=True, channel=0, counts=[3, 1])
+    monitor = LiveReadout("cp")
+    v = signal("V", [1, 2, 3], [-0.02, -0.03, -0.04])
+    assert monitor.values([v], capture) == {}
+    i = signal("t", [4, 5], [-42e-6, -45e-6])
+    capture["counts"] = [3, 2]
+    now = monitor.values([v, i], capture)
+    assert now["phase"] == "保持段电流" and now["elapsed"]["value"] == 0.05
+    assert now["current"]["value"] == -45e-6
+    assert now["potential"]["setpoint"] and now["potential"]["value"] == -0.05
+    assert "charge" not in now
+    capture.update(channel=1, counts=[4, 2])
+    v = signal("V", [1, 2, 3, 6], [-0.02, -0.03, -0.04, 0.03])
+    now = monitor.values([v, i], capture)
+    assert now["phase"] == "恒流段电位" and now["elapsed"]["value"] == 0.06
+    assert not now["potential"]["setpoint"] and now["potential"]["value"] == 0.03
+    assert "current" not in now
