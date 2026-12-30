@@ -1,4 +1,4 @@
-"""Read-only comparison of saved internal impedance records and 21.02."""
+"""Read-only comparison of saved internal or WE1 impedance records and 21.02."""
 
 import argparse
 from pathlib import Path
@@ -7,7 +7,7 @@ import numpy as np
 
 from tools.verify.acquisition.frequency import SweepHost
 from tools.verify.acquisition.spectral import SpectralHost
-from voltlab.acquisition import dummy
+from voltlab.acquisition import dummy, external_impedance
 from voltlab.workflow import sessions
 
 
@@ -20,17 +20,27 @@ def check(host, sweep, items, md, state):
     return compare_windows(host, sweep, items, md, state)
 
 
-def compare_windows(host, sweep, items, md, state):
+def compare_windows(host, sweep, items, md, state, *, external=False):
     """Check received windows only. This makes no statement about instrument exit."""
-    plan = dummy.resolve(md["检查设置"])
+    if external:
+        assert md["外接阻抗"] is True and md["外接切换证据"] == {"slot": 2, "wait_ms": 17}
+        plan = external_impedance.resolve(md["检查设置"])
+        assert plan.method in ("IMP", "IMPE"), "定时存点需独立回放时钟和未存窗口"
+    else:
+        plan = dummy.resolve(md["检查设置"])
     name, (kind, x, y, f) = items[0]
     n = len(x)
-    assert state in ("complete", "stopped") and (state == "stopped" or n == plan.count)
+    if external and state == "incomplete":
+        assert md.get("恢复提示")
+    else:
+        assert state in ("complete", "stopped") and (state == "stopped" or n == plan.count)
     assert md["方法"] == name.technique == plan.method
-    assert md["内置电阻"] is True
+    assert md["内置电阻"] is (not external)
     assert md["有效点数"] == n == len(name.frames)
     raw = md["启动检查"]["raw"].to_bytes(4, "little")
     args = dict(frames=name.frames, check=raw, ratio=md["设备参考系数"])
+    if external:
+        args.update(internal=False)
     if plan.method == "IMP":
         em = sweep
         assert kind == "Z" and len(items) == 1
@@ -62,14 +72,20 @@ def compare_windows(host, sweep, items, md, state):
     return n
 
 
-def compare(exe, paths):
+def compare(exe, paths, *, external=False):
     host = SpectralHost(exe)
     sweep = SweepHost(exe)
     total = 0
     for path in paths:
         items, _, state = sessions.load(path, single_input=True)
-        total += check(host, sweep, items, items[0][0].metadata, state)
-    print(f"{len(paths)} 份内置电阻记录，共 {total} 点与原厂阻抗核算一致。未连接设备。")
+        md = items[0][0].metadata
+        if external:
+            total += compare_windows(host, sweep, items, md, state, external=True)
+            print(f"退出序列{md['退出序列']}，端口关闭 {md['端口关闭']}。仅比对已接收的完整窗。")
+        else:
+            total += check(host, sweep, items, md, state)
+    label = "WE1" if external else "内置电阻"
+    print(f"{len(paths)} 份{label}记录，共 {total} 点与原厂阻抗核算一致。未连接设备。")
 
 
 if __name__ == "__main__":
@@ -78,5 +94,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("records", nargs="+", type=Path)
+    parser.add_argument("--we1", action="store_true", help="外接 IMP/IMPE，允许比较异常中断前的完整窗")
     args = parser.parse_args()
-    compare(args.exe, args.records)
+    compare(args.exe, args.records, external=args.we1)

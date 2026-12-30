@@ -34,6 +34,11 @@ def visible_name(name, count, *, bookmark=False):
                 "退出序列",
                 "端口关闭",
                 "停止通信",
+                "阻抗通信中断",
+                "拒绝的阻抗原码",
+                "定时未完成窗",
+                "定时异常原码",
+                "定时结束",
                 "请求停止时已收点数",
                 "停止后收齐点数",
                 "重新握手（步骤、指令、首发及两次回显耗时 ms）",
@@ -42,6 +47,15 @@ def visible_name(name, count, *, bookmark=False):
                 "原始 JSON SHA-256",
             ):
                 info.pop(key, None)
+            events = info.get("定时窗核查")
+            if isinstance(events, list) and count > 0:
+                stored = 0
+                for i, event in enumerate(events):
+                    if isinstance(event, dict) and event.get("stored") is True:
+                        stored += 1
+                        if stored == count:
+                            info["定时窗核查"] = events[: i + 1]
+                            break
             initial = info.get("启动检查")
             if not isinstance(initial, dict) or initial.get("kind") != "internal-1k":
                 info.pop("启动检查", None)

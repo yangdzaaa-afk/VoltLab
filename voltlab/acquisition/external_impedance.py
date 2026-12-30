@@ -34,7 +34,9 @@ def resolve(config, interval=None, points=None):
     return require_plan(dummy.resolve(config, interval, points))
 
 
-def acquire(port, *, confirmed, interval, points, internal, trace, ready, received, cancel):
+def acquire(
+    port, *, confirmed, interval, points, internal, trace, ready, received, cancel, window_status=None
+):
     plan = resolve(internal, interval, points)
     if confirmed is not True:
         raise ValueError("需明确确认只接原 WE1 模拟电解池，未连接样品")
@@ -44,6 +46,7 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
     # The same exclusive firmware/USB gate as the external WE1 diagnostics.
     # "isolated" is its historical transport name, not a load assertion.
     with isolated(port, confirmed=True, trace=trace) as link:
+        link.window_status = window_status
         ratio, rows = link.read_calibration()
         trace["ratio"] = ratio
         if link.profile() != 0:

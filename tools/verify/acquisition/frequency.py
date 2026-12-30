@@ -8,7 +8,7 @@ import numpy as np
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ESP
 
-from tools.verify.acquisition.dummy import DEFAULT_CHECK, ECHO, OBJ, InternalHost, X, Y
+from tools.verify.acquisition.dummy import DEFAULT_CHECK, OBJ, InternalHost, X, Y
 from tools.verify.acquisition.fft_adc import vector
 from tools.verify.acquisition.spectral import SpectralHost
 from voltlab.acquisition import dummy
@@ -205,18 +205,8 @@ class SweepHost(SpectralHost):
             j = next(j for j, (cmd, _) in enumerate(expected) if cmd == lockin.WAVE_QUERY) + 1
             tables = dict(lockin.tables())
             expected[j:j] = [(header, 0) for header in tables]
-        assert all(echo == ECHO for _, echo in self.records)
-        responses = [tx for tx, echo in self.records if tx[2:4] != b"\2\0"]
-        assert len(self.records) - len(responses) == int(not internal)
-        assert responses == [ECHO + cmd for cmd, _ in expected]
-        if internal:
-            assert self.tx == b"".join(ECHO + cmd + tables.get(cmd, b"") for cmd, _ in expected)
-            waits = [
-                (i, t)
-                for i, (_, ms) in enumerate(expected, 1)
-                for t in ((100, 5, 10) if ms == 115 else (ms,) if ms else ())
-            ]
-            assert self.waits == waits
+        route = 21 if plan.low >= 100 else 24 + len(tables)
+        self.check_transactions(expected, None if internal else route, tables)
         assert self.series(X, n) == tuple(plan.positions())[:n]
         for i, (raw, ref) in enumerate(zip(self.frames_in, self.original, strict=True)):
             pkt, _ = self.spec.sample(raw, i + 1)

@@ -555,7 +555,12 @@ def playback(api, cmd, p):
     info["record"] = run.path.name
     known = p if isinstance(p, dict) else dict(points=p, revision=0)
     changed = info["points"] != known.get("points") or info["revision"] != known.get("revision")
-    if items and changed and cmd == "poll":
+    if items and cmd == "poll" and (changed or getattr(run, "preview_deferred", False)):
+        # Still publish committed counts, live readouts and stop state while
+        # a WE1 impedance handshake is in progress. The next poll must redraw
+        # even when the caller has already acknowledged the point count.
+        if isinstance(run, InstrumentStream) and run.defer_preview(info["state"]):
+            return info
         o = deepcopy(options if streaming else run.settings)
         try:
             result = prepare(items, o, preview=True)

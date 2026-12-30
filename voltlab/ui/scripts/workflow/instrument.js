@@ -920,7 +920,14 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
-  if (we1 && impedance) box.append(el('p', instrumentLabel('外接阻抗仅经原厂离线协议和模拟字节核对，实机待验；100 µA、0.05 V 检查窗。', 'External impedance: vendor offline protocol and simulated byte checks only; hardware pending. 100 µA / 0.05 V check window.')))
+  if (we1 && impedance) {
+    const sweep = program.externalImpedance
+    const verified = label === 'IMP' && sweep?.low === 100 && sweep.high === 1000 && sweep.density === 5
+    const evidence = verified
+      ? instrumentLabel('此频段已在 WE1 模拟池验证正常结束和提前停止。', 'This band completed and stopped early on the WE1 dummy cell.')
+      : instrumentLabel('该参数组合尚未通过实机验收。', 'This configuration is pending hardware verification.')
+    box.append(el('p', evidence + instrumentLabel('跨频段曾出现通信中断。退出未确认时请保持模拟池接线并现场核实。检查窗为 100 µA、0.05 V。', ' Cross-band sweeps have encountered communication faults. If exit is unconfirmed, keep the dummy connected and check the instrument on site. Check limits are 100 µA and 0.05 V.')))
+  }
   if (we1 && reviewed.frequencyHz?.some(f => f < 100)) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
   if (reviewed.nativeCP) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。新增参数仅原厂报文/坐标回放及合成USB核对，外接实机待验；电流为设定值。', '. New parameters have vendor packet/axis replay and simulated USB verification only; external hardware pending. Current is setpoint, not measured.')))

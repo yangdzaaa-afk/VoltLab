@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from datetime import datetime
 from threading import Lock
+from time import monotonic
 from types import SimpleNamespace
 
 import numpy as np
@@ -138,6 +139,8 @@ class InstrumentStream(Stream):
         )
         self.remote_noise = self.noise is not None and driver is not None
         self.trace = {}
+        self._preview_until = 0.0
+        self.preview_deferred = False
         self.recorder = None
         self.spec = None
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -690,7 +693,21 @@ class InstrumentStream(Stream):
             state,
             items=items,
             meta=describe_items(items, planned=self.total),
+            # Do not publish a successful terminal poll until the file
+            # independently reopened. A queue may start its next step on it.
+            publish_state=not (self.external_impedance and state == "complete"),
         )
+
+    def _window_status(self, reading):
+        # One assignment only on the USB thread. Never wait for a plot or
+        # for the main thread. Limit starts to the early part of a full read.
+        self._preview_until = monotonic() + 0.30 if reading else 0.0
+
+    def defer_preview(self, state):
+        self.preview_deferred = (
+            self.external_impedance and state == "running" and monotonic() >= self._preview_until
+        )
+        return self.preview_deferred
 
     def view(self):
         selected, info, items, opts = super().view()
@@ -736,6 +753,8 @@ class InstrumentStream(Stream):
             details["定时异常原码"] = series.get("timed_unaccepted")
         if self.external_impedance and (rejected := trace.get("series", {}).get("rejected")):
             details["拒绝的阻抗原码"] = rejected
+        if self.external_impedance and (failed := trace.get("series", {}).get("failed_transaction")):
+            details["阻抗通信中断"] = failed
         if self.external_impedance and trace.get("wave"):
             details["交流波形核对"] = trace["wave"]
         if check and check.get("kind") == "internal-1k":
@@ -783,6 +802,7 @@ class InstrumentStream(Stream):
                     received=self._sample,
                     cancel=self.stop.is_set,
                     **(dict(internal=self.internal) if self.check else {}),
+                    **(dict(window_status=self._window_status) if self.external_impedance else {}),
                     **(dict(noise_current=True) if self.remote_noise else {}),
                 )
             except Exception as exc:
@@ -801,7 +821,7 @@ class InstrumentStream(Stream):
                     "退出未确认，请保持模拟电解池接线并现场核实工作站状态"
                     if self.external_impedance else "退出未确认，请保持断开并现场核实仪器状态"
                 )
-                problem = (problem + "。 " if problem else "") + advice
+                problem = (problem.rstrip("。 ") + "。 " if problem else "") + advice
             timed_series = self.trace.get("series", {}) if self.timed_impedance else {}
             timed_done = (
                 self.timed_impedance and timed_series.get("timed_end") == "native-stored-time"
@@ -823,6 +843,8 @@ class InstrumentStream(Stream):
             if self.external_impedance:
                 if rejected := self.trace.get("series", {}).get("rejected"):
                     self.info["拒绝的阻抗原码"] = rejected
+                if failed := self.trace.get("series", {}).get("failed_transaction"):
+                    self.info["阻抗通信中断"] = failed
             if self.trace.get("stop"):
                 # Preserve bounded tail diagnostics separately from samples.
                 self.info["停止通信"] = self.trace["stop"]
@@ -838,13 +860,13 @@ class InstrumentStream(Stream):
                     self.info["积分通信（步骤、首字节 ms、分段数、全程 ms）"] = timing["phase"]
             if (self.noise or self.check) and self.trace.get("connection_check"):
                 self.info["启动检查"] = self.trace["connection_check"]
-            if self.timed_impedance and done:
+            if self.external_impedance and done:
                 from voltlab.workflow.external_impedance_record import verify
                 try:
                     verify(self._items("已收齐"), json.loads(self.initial), "complete")
                 except Exception as exc:
                     done = False
-                    problem = "IMPT 定时与原码完成前复算失败：" + str(exc)
+                    problem = self.method + " 完成前复算失败：" + str(exc)
             if problem:
                 self.info["恢复提示"] = problem
                 if not self.count:
@@ -854,12 +876,15 @@ class InstrumentStream(Stream):
             with self.lock:
                 self.message = problem
                 self.waiting = ""
+            # Distinguish a failed acquisition from a deliberate early stop.
+            # Keep all committed points available for recovery.
+            failed_impedance = self.external_impedance and bool(problem)
             if self.recorder and self.count:
                 self._save(
                     "已收齐" if done else "异常中断" if problem else "手动停止",
-                    "complete" if done else None if self.timed_impedance and problem else "stopped",
+                    "complete" if done else None if failed_impedance else "stopped",
                 )
-                if self.timed_impedance and done:
+                if self.external_impedance and done:
                     from voltlab.workflow.sessions import load
                     try:
                         if load(self.path)[2] != "complete":
@@ -867,20 +892,24 @@ class InstrumentStream(Stream):
                     except Exception as exc:
                         # Never leave a false complete VLT if independent
                         # reopening fails. Keep all already committed blocks.
-                        problem = "IMPT 完成记录回读失败：" + str(exc)
+                        problem = self.method + " 完成记录回读失败：" + str(exc)
+                        failed_impedance = True
                         with self.recorder.db:
                             self.recorder.db.execute("update run set state='incomplete'")
                         self.info["恢复提示"] = problem
                         self._save("异常中断")
-                if self.timed_impedance and problem:
+                    else:
+                        with self.lock:
+                            self.state = "complete"
+                if failed_impedance:
                     with self.lock:
                         self.accepting = False
                         self.state, self.error = "error", problem
             else:
                 with self.lock:
                     self.accepting = False
-                    self.state = "error" if self.timed_impedance and problem else "stopped"
-                    if self.timed_impedance and problem:
+                    self.state = "error" if failed_impedance else "stopped"
+                    if failed_impedance:
                         self.error = problem
         except Exception as exc:
             with self.lock:

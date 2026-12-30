@@ -18,6 +18,22 @@ SITES = (0x75F242, 0x75F6E7)
 
 
 class SpectralHost(InternalHost):
+    def check_transactions(self, expected, route, tables=None):
+        """Compare the native wire, including the WE1 route and both 1 ms waits."""
+        tables = tables or {}
+        if route is not None:
+            expected.insert(route, (b"\x02\x00\x00\x00", 17))
+        assert all(echo == ECHO for _, echo in self.records)
+        assert [tx for tx, _ in self.records] == [ECHO + packet for packet, _ in expected]
+        assert self.tx == b"".join(ECHO + cmd + tables.get(cmd, b"") for cmd, _ in expected)
+        waits = []
+        for i, (_, ms) in enumerate(expected, 1):
+            if ms:
+                waits.extend((i, t) for t in ((100, 5, 10) if ms == 115 else (ms,)))
+            if route is not None and i in (route, route + 1):
+                waits.append((i, 1))
+        assert waits == self.waits, (waits, self.waits)
+
     def __init__(self, exe):
         super().__init__(exe)
         for lo, hi in (
@@ -162,23 +178,7 @@ class SpectralHost(InternalHost):
         ]
         if not self.partial:
             expected.extend(plan.finish())
-        replies = []
-        for tx, echo in self.records:
-            assert echo == ECHO
-            if tx[2:4] != b"\2\0":
-                replies.append(tx)
-        assert len(self.records) - len(replies) == int(not internal)
-        assert len(replies) == len(expected), (len(replies), len(expected))
-        for i, (tx, (packet, _)) in enumerate(zip(replies, expected, strict=True)):
-            assert tx == ECHO + packet, (i, tx.hex(), packet.hex())
-        if internal:
-            assert self.tx == b"".join(replies)
-            waits = [
-                (i, t)
-                for i, (_, ms) in enumerate(expected, 1)
-                for t in ((100, 5, 10) if ms == 115 else (ms,) if ms else ())
-            ]
-            assert waits == self.waits
+        self.check_transactions(expected, None if internal else 19)
         if plan.method == "IMPE":
             assert tuple(plan.positions())[:n] == self.series(X, n)
         else:

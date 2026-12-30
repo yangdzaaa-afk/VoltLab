@@ -7,7 +7,7 @@ from hashlib import sha256
 
 import numpy as np
 
-from voltlab.acquisition import external_impedance
+from voltlab.acquisition import dummy, external_impedance
 from voltlab.acquisition.checks import frequency as frequency_check
 from voltlab.acquisition.checks import impt_clock, spectral
 
@@ -66,7 +66,7 @@ def timed_audit(md, plan, spec, frames, state, prefix):
             spec.sample(raw, i)
     if len(selected) < len(frames) or not prefix and len(selected) != len(frames):
         raise ValueError("IMPT 实收存点数与原始定时窗不符")
-    if state == "complete":
+    if state == "complete" and not prefix:
         if (
             not clock.ended or md.get("定时结束") != "native-stored-time"
             or md.get("端口关闭") is not True or md.get("退出序列") != "已发送"
@@ -110,6 +110,33 @@ def verify(items, settings, state, *, prefix=False):
                 frequency_check.validate_wave(md.get("交流波形核对"))
         else:
             spec = plan.channel(_pair(md, "ADC "), _pair(md, "第二通道"), external=True)
+        if state == "complete" and not prefix:
+            startup = md["启动检查"]
+            raw = startup["raw"]
+            if type(raw) is not int or not 0 <= raw < 2**32:
+                raise ValueError("外接阻抗启动检查原码无效")
+            measured = dummy.preflight(
+                raw.to_bytes(4, "little"),
+                dict(channel=1, span=10.0, zero=spec.adc_zero, gain=spec.adc_gain),
+                plan.mv,
+            )
+            if (
+                not _same(measured, startup)
+                or not measured["passed"]
+                or abs(measured["potential_V"]) > 0.05
+            ):
+                raise ValueError("外接阻抗启动检查复算不符")
+            for name, _ in items:
+                channel = name.metadata
+                if (
+                    channel.get("端口关闭") is not True
+                    or channel.get("退出序列") != "已发送"
+                    or not _same(channel.get("启动检查"), startup)
+                    or channel.get("恢复提示")
+                    or "阻抗通信中断" in channel
+                    or "拒绝的阻抗原码" in channel
+                ):
+                    raise ValueError("外接阻抗采集或退出未确认")
         frames = items[0][0].frames
         count = len(frames)
         timed = isinstance(plan, spectral.Timed)

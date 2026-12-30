@@ -241,7 +241,7 @@ def test_low_preflight_and_rejected_window(api, monkeypatch, tmp_path, fault):
     else:
         assert run.count == 1 and run.trace["series"]["state"] == "interrupted"
         items, _, state = sessions.load(tmp_path / started["record"], single_input=True)
-        assert state == "stopped" and items[0][0].frames == (frames[0],)
+        assert state == "incomplete" and run.state == "error" and items[0][0].frames == (frames[0],)
         assert items[0][0].metadata["拒绝的阻抗原码"]["raw"] == frames[1].hex()
         assert items[0][0].metadata["恢复提示"]
 
@@ -272,7 +272,7 @@ def test_short_phase_window_keeps_valid_prefix_without_confirming_exit(api, monk
     assert run.trace["steps"][-1]["bytes"] == 25
     items, _, state = sessions.load(tmp_path / started["record"], single_input=True)
     meta = items[0][0].metadata
-    assert state == "stopped" and items[0][0].frames == (frames[0],)
+    assert state == "incomplete" and run.state == "error" and items[0][0].frames == (frames[0],)
     assert meta["端口关闭"] is True and meta["退出序列"] == "未确认"
     assert meta["拒绝的阻抗原码"] == dict(index=2, slot=53, partial=True,
         expected_bytes=50, raw=frames[1].hex())

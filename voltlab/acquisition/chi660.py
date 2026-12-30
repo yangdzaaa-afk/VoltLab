@@ -61,6 +61,7 @@ class Link:
         self.steps = trace["steps"] = []
         self.aligned = True
         self.calibration = None
+        self.window_status = None
         self.stop_reply = b""
 
     def _exchange(self, step, *, record_echo=False):
@@ -170,6 +171,12 @@ class Link:
             and self.trace.get("series", {}).get("external") is True
             and self.trace["series"].get("spec", {}).get("method") == "PSA"
         )
+        series = self.trace.get("series", {})
+        impedance = series.get("external") is True and series.get("spec", {}).get("method") in (
+            "IMP",
+            "IMPE",
+            "IMPT",
+        )
         finite_reply = psa_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite
@@ -184,7 +191,9 @@ class Link:
                     raise IOError("需先发送退出请求")
                 self._resume()
             else:
-                self._exchange(step, record_echo=psa_monitor)
+                self._exchange(step, record_echo=psa_monitor or impedance)
+            if impedance:
+                step["body_started"] = True
             if (
                 table is not None
                 and slot == 23
@@ -213,14 +222,24 @@ class Link:
                     p.timeout = timeout
                 if psa_monitor and wait_ms:
                     sleep(wait_ms / 1000)
+                # A finite acquisition window is the only time between
+                # transactions when a slow preview can start without competing
+                # with the 55/AA exchange. A pilot is not a full window.
+                notify = self.window_status if impedance and slot in (53, 99, 100) and size > 8 else None
                 began = perf_counter()
-                data = _phase_reply(p, step, size, timeout) if finite_reply else p.read(size)
+                try:
+                    if notify:
+                        notify(True)
+                    data = _phase_reply(p, step, size, timeout) if finite_reply else p.read(size)
+                finally:
+                    if notify:
+                        notify(False)
                 step["bytes"] = len(data)
                 if psa_monitor:
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:
-                    if slot == 53 and self.trace.get("series", {}).get("external") is True:
-                        # The external low-frequency decoder cannot publish an
+                    if impedance and slot in (53, 99, 100):
+                        # The external impedance decoder cannot publish an
                         # incomplete accumulation as a point, but the wire prefix
                         # is useful on an interrupted run. Keep it diagnostic-only.
                         step["partial_hex"] = data.hex()
@@ -230,8 +249,10 @@ class Link:
             if wait_ms and not psa_monitor:
                 sleep(wait_ms / 1000)
             if not stream and (queued := p.in_waiting):
-                if psa_monitor:
+                if psa_monitor or impedance:
                     step.update(extra_bytes=queued, extra_prefix_hex=p.read(min(queued, 32)).hex())
+                    if impedance and slot in (53, 99, 100):
+                        step["partial_hex"] = data.hex()
                 raise IOError("发现额外数据，无法确定下一条记录的起点")
             self.aligned = True
             step["complete"] = True
@@ -240,6 +261,21 @@ class Link:
             raise IOError(f"第 {len(self.steps)} 步通信失败（{slot}），{exc}") from exc
         finally:
             step["ms"] = round(1000 * (perf_counter() - start), 3)
+            if impedance and not step["complete"]:
+                # Keep a bounded trace even when the failure preceded the
+                # command body. Never use this evidence to resume a handshake.
+                series["failed_transaction"] = dict(
+                    step=len(self.steps),
+                    slot=slot,
+                    echo=step.get("echo", []),
+                    body_started=step.get("body_started", False),
+                    ms=step["ms"],
+                    previous_slot=self.steps[-2]["slot"] if len(self.steps) > 1 else None,
+                )
+                if "extra_bytes" in step:
+                    series["failed_transaction"].update(
+                        extra_bytes=step["extra_bytes"], extra_prefix_hex=step["extra_prefix_hex"]
+                    )
 
     def read_calibration(self):
         self.calibration = None

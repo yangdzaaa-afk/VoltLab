@@ -410,6 +410,31 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if cancel():
         series["state"] = "cancelled"
         return
+
+    def read_window(packet, size, timeout, index, pilot=None):
+        try:
+            return link.request(packet, size=size, timeout=timeout)
+        except OSError:
+            if external and link.steps:
+                step = link.steps[-1]
+                slot = int.from_bytes(packet[:2], "little")
+                if step.get("slot") == slot and "partial_hex" in step:
+                    rejected = dict(
+                        index=index,
+                        slot=slot,
+                        partial=step["bytes"] < size,
+                        expected_bytes=size,
+                        raw=step["partial_hex"],
+                    )
+                    if pilot is not None:
+                        rejected["pilot"] = pilot.hex()
+                    if "extra_bytes" in step:
+                        rejected.update(
+                            extra_bytes=step["extra_bytes"], extra_prefix_hex=step["extra_prefix_hex"]
+                        )
+                    series["rejected"] = rejected
+            raise
+
     last = 0
     link.trace["exit_sequence"] = "pending"
     try:
@@ -463,17 +488,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     tone = plan.tones[i]
                     if not tone.integrated or packet != tone.request():
                         raise ValueError("低频采集指令与计划不符")
-                    try:
-                        raw = link.request(packet, size=lockin.LENGTH, timeout=tone.timeout)
-                    except IOError:
-                        if external and link.steps:
-                            step = link.steps[-1]
-                            if step.get("slot") == 53 and "partial_hex" in step:
-                                series["rejected"] = {
-                                    "index": i + 1, "slot": 53, "partial": True,
-                                    "expected_bytes": lockin.LENGTH, "raw": step["partial_hex"],
-                                }
-                        raise
+                    raw = read_window(packet, lockin.LENGTH, tone.timeout, i + 1)
                     last = i + 1
                     elapsed = perf_counter() - start
                     try:
@@ -488,18 +503,19 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     received(raw, elapsed)
                     series["received"] = i + 1
                 elif packet[:2] not in (b"\x63\x00", b"\x64\x00"):
-                    # The first 120 setting of 4, whether from 3 (startup)
-                    # or 67 (high band), can outlast the nominal 5 ms on the
-                    # CP210x. Let this transition settle before the next echo.
+                    # CP210x can outlast the native 5 ms on 120(4). External
+                    # WE1 also saw an echo mismatch before 117 after a repeated
+                    # 120(4). Use the same settling margin on repeats, never
+                    # retry ambiguous bytes or a measurement command.
                     if (
                         plan.method == "IMP"
                         and packet == _packet(120, 4)
-                        and (i == 0 or plan.tones[i - 1].high)
+                        and (external or i == 0 or plan.tones[i - 1].high)
                     ):
                         delay += 10
                     link.request(packet, wait_ms=delay)
                 elif spec.has_pilot and pilot is None:
-                    pilot = link.request(packet, size=PILOT_SIZE, timeout=0.8)
+                    pilot = read_window(packet, PILOT_SIZE, 0.8, i + 1)
                     series["last_pilot"] = pilot.hex()
                     if timed:
                         series["timed_pending_pilot"] = pilot.hex()
@@ -513,7 +529,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     # The finite block takes just over 1 s at 115200 baud.
                     # Complete this read before another echo, even on cancel.
                     size = spec.frame_size(i + 1) - (PILOT_SIZE if spec.has_pilot else 0)
-                    data = link.request(packet, size=size, timeout=2.6)
+                    data = read_window(packet, size, 2.6, i + 1, pilot)
                     last = i + 1
                     elapsed = perf_counter() - start
                     raw = (pilot or b"") + data

@@ -211,7 +211,8 @@ def test_short_low_eis_record_stops_queue(api, monkeypatch, tmp_path):
     status, out = finished(api, p, r)
     assert out["state"] == "stopped" and out["done"] == 0 and not peer.steps
     items, cfg, state = sessions.load(tmp_path/r["record"], single_input=True)
-    assert state == "stopped" and items[0][0].frames == (frames[0],)
+    assert status["state"] == "error" and status["error"]
+    assert state == "incomplete" and items[0][0].frames == (frames[0],)
     assert items[0][0].metadata["退出序列"] == "未确认"
     assert cfg["deviceSequence"]["scope"] == E and status["points"] == 1
     assert not api.call("deviceQueueAdvance", p)["ok"]

@@ -1,0 +1,320 @@
+"""Windows acceptance uses the same editor commands and VLT as the application."""
+
+from threading import Event
+
+import pytest
+
+from tests.acquisition.test_frequency import CAL
+from tests.acquisition.test_spectral import point
+from tests.desktop.test_external_impedance import (
+    PORT,
+    setup_peer,
+    start,
+    we1_waveform,
+)
+from tests.desktop.test_external_impedance import api as fixture_api
+from tools.verify.acquisition import we1_editor
+from voltlab.acquisition import external_impedance
+from voltlab.workflow import sessions
+
+api = fixture_api
+
+
+@pytest.mark.parametrize("case", we1_editor.CASES)
+def test_checked_design(api, case):
+    assert we1_editor.review(api, case)["scope"] == we1_editor.SCOPE
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_measured_editor(api, monkeypatch, tmp_path, stop):
+    offer = we1_editor.review(api, "mid")
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    spec = c.from_adc(CAL, external=True)
+    wire = setup_peer(
+        monkeypatch,
+        c,
+        [we1_waveform(spec, j + 1) for j in range(c.count)],
+        stop_after=3 if stop else None,
+    )
+    original = wire.read
+    reading, polled = Event(), Event()
+    api_call = we1_editor.call
+
+    def tracked_call(api, command, **payload):
+        if command == "pin":
+            assert reading.wait(5)
+        result = api_call(api, command, **payload)
+        if command == "poll":
+            polled.set()
+        return result
+
+    monkeypatch.setattr(we1_editor, "call", tracked_call)
+
+    def read(n):
+        if n > 8 and wire.sent.count(c.tones[2].request()) == 1:
+            reading.set()
+            assert polled.wait(5)
+            if stop:
+                assert api._session.stop.wait(5)
+        return original(n)
+
+    wire.read = read
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: [PORT])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    result = we1_editor.measure(api, "mid", PORT, stop, tmp_path)
+    assert result["state"] == ("stopped" if stop else "complete")
+    assert result["marked"] == 2 and result["frames"]
+    assert result["points"] < 6 if stop else result["points"] == 6
+
+
+@pytest.mark.parametrize(
+    "case,slot,size", [("mid", 100, 6144), ("mixed", 99, 12288), ("bias", 99, 8), ("bias", 99, 12288)]
+)
+@pytest.mark.parametrize("fault", ["short", "extra"])
+def test_unaligned_window_never_published(api, monkeypatch, tmp_path, case, slot, size, fault):
+    offer = we1_editor.review(api, case)
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    if c.method == "IMP":
+        spec = c.from_adc(CAL, external=True)
+        raw = [we1_waveform(spec, i + 1) for i in range(c.count)]
+    else:
+        raw = [point(c, 0.06) for _ in range(c.count)]
+    wire = setup_peer(monkeypatch, c, raw)
+    idx = [i for i, (tx, rx) in enumerate(wire.steps) if tx[2] == slot and len(rx) == size][2]
+    tx, rx = wire.steps[idx]
+    extra = bytes(range(47))
+    wire.steps[idx] = tx, rx[:-7] if fault == "short" else rx + extra
+    start(api, offer)
+    run = api._session
+    run.thread.join(5)
+    assert not run.thread.is_alive() and run.message and run.trace["exit_sequence"] == "pending"
+    assert not run.trace["steps"][-1]["complete"] and len(run.trace["steps"]) == idx + 1
+    items, _, state = sessions.load(run.path)
+    assert state != "complete" and run.count == 2 and items[0][0].frames == tuple(raw[:2])
+    bad = items[0][0].metadata["拒绝的阻抗原码"]
+    assert bad["slot"] == slot and bad["index"] == 3 and bad["expected_bytes"] == size
+    assert bad["partial"] is (fault == "short")
+    assert bytes.fromhex(bad["raw"]) == (rx[:-7] if fault == "short" else rx)
+    if c.method == "IMPE" and size > 8:
+        assert bytes.fromhex(bad["pilot"]) == raw[2][:8]
+    if fault == "extra":
+        assert bad["extra_bytes"] == 47 and bytes.fromhex(bad["extra_prefix_hex"]) == extra[:32]
+
+
+@pytest.mark.parametrize("phase", ["startup", "third", "finish"])
+def test_echo_mismatch_never_sends_body_or_retries(api, monkeypatch, phase):
+    offer = we1_editor.review(api, "mixed")
+    plan = external_impedance.resolve(offer["program"]["externalImpedance"])
+    spec = plan.from_adc(CAL, external=True)
+    frames = [we1_waveform(spec, i + 1) for i in range(plan.count)]
+    wire = setup_peer(monkeypatch, plan, frames)
+    idx = {
+        "startup": 0,
+        "third": next(i + 2 for i, (tx, _) in enumerate(wire.steps) if tx[2:] == plan.tones[1].request()),
+        "finish": len(wire.steps) - 1,
+    }[phase]
+    slot = wire.steps[idx][0][2]
+    write = wire.write
+
+    def corrupt(value):
+        written = write(value)
+        if len(wire.sent) == idx * 3 + 2:
+            assert value == b"\xaa"
+            wire.rx[:] = b"\x55"
+        return written
+
+    wire.write = corrupt
+    start(api, offer)
+    run = api._session
+    run.thread.join(6)
+    assert run.state == "error" and "退出未确认" in run.error and "。。" not in run.error
+    assert run.trace["exit_sequence"] == "pending" and run.trace["closed"]
+    assert len(wire.sent) == idx * 3 + 2
+    if phase == "startup":
+        assert not run.path.exists()
+        md = run.diagnostic
+    else:
+        items, _, state = sessions.load(run.path)
+        assert state == "incomplete"
+        assert items[0][0].frames == tuple(frames[:2] if phase == "third" else frames)
+        md = items[0][0].metadata
+        assert md["退出序列"] == "未确认" and md["端口关闭"] is True
+    failure = md["阻抗通信中断"]
+    assert failure["step"] == idx + 1 and failure["slot"] == slot and not failure["body_started"]
+    assert [(e["tx"], e["rx"]) for e in failure["echo"]] == [("55", "55"), ("AA", "55")]
+    if phase == "third":
+        assert slot == 117 and failure["previous_slot"] == 120
+
+
+@pytest.mark.parametrize("case", ["mid", "bias"])
+def test_complete_requires_start_and_exit_on_each_channel(api, monkeypatch, case):
+    from copy import deepcopy
+
+    from voltlab.acquisition import chi660
+    from voltlab.acquisition.ocpt_run import _packet
+    from voltlab.workflow import external_impedance_record
+
+    offer = we1_editor.review(api, case)
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    raw = (
+        [we1_waveform(c.from_adc(CAL, external=True), i + 1) for i in range(c.count)]
+        if case == "mid"
+        else [point(c, 0.06) for _ in range(c.count)]
+    )
+    setup_peer(monkeypatch, c, raw)
+    delays = []
+    request = chi660.Link.request
+
+    def track(self, packet, **kwargs):
+        if packet == _packet(120, 4):
+            delays.append(kwargs["wait_ms"])
+        return request(self, packet, **kwargs)
+
+    monkeypatch.setattr(chi660.Link, "request", track)
+    start(api, offer)
+    run = api._session
+    run.thread.join(6)
+    items, settings, state = sessions.load(run.path)
+    assert state == "complete"
+    if case == "mid":
+        assert delays[-c.count :] == [15] * c.count
+    for field, value in [
+        ("退出序列", "未确认"),
+        ("端口关闭", False),
+        ("阻抗通信中断", {}),
+        ("拒绝的阻抗原码", {}),
+        ("启动检查", dict(items[0][0].metadata["启动检查"], raw=10)),
+    ]:
+        bad = deepcopy(items)
+        bad[-1][0].metadata[field] = value
+        with pytest.raises(ValueError):
+            external_impedance_record.verify(bad, settings, state)
+
+
+def test_timed_bookmark_stops_at_last_selected_window(api, monkeypatch, tmp_path):
+    from tests.desktop import test_impt_timed as clock
+    from voltlab.workflow.instrument import InstrumentStream
+
+    offer = clock.review(api, clock.design(1, 5))
+    times = [1117, 1948, 2777, 3608, 4439, 5270]
+    wire, raw = clock.peer(monkeypatch, offer, times)
+    hit, release = Event(), Event()
+    original = InstrumentStream._sample
+
+    def sample(self, data, elapsed):
+        original(self, data, elapsed)
+        if self.count == 2:
+            hit.set()
+            assert release.wait(6)
+
+    monkeypatch.setattr(InstrumentStream, "_sample", sample)
+    result = clock.start(api, offer)
+    try:
+        assert hit.wait(6)
+        mark = we1_editor.call(api, "pin", note="IMPT 前两个有效窗")
+    finally:
+        release.set()
+    api._session.thread.join(6)
+    assert not wire.steps
+    path = tmp_path / result["record"]
+    items, _, state = sessions.load(path, mark, cut=True)
+    assert state == "bookmark" and len(items) == 3
+    for name, _ in items:
+        assert name.frames == (raw[0], raw[2])
+        assert len(name.metadata["定时窗核查"]) == 3
+        assert "定时结束" not in name.metadata and "退出序列" not in name.metadata
+    full, _, state = sessions.load(path)
+    assert state == "complete" and len(full[0][0].metadata["定时窗核查"]) == 6
+
+
+@pytest.mark.parametrize("stop_in_handshake", [False, True])
+def test_plot_deferred_until_finite_window_without_blocking_stop(api, monkeypatch, stop_in_handshake):
+    offer = we1_editor.review(api, "mid")
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    raw = [we1_waveform(c.from_adc(CAL, external=True), i + 1) for i in range(c.count)]
+    wire = setup_peer(monkeypatch, c, raw)
+    handshake, reading, allow_send, allow_read = (Event() for _ in range(4))
+    read = wire.read
+
+    def pause(n):
+        if n == 1 and len(wire.sent) >= 2 and wire.sent[-2] == c.tones[1].request() and wire.phase == 1:
+            handshake.set()
+            assert allow_send.wait(5)
+        if n > 8 and wire.sent[-1] == c.tones[2].request():
+            reading.set()
+            assert allow_read.wait(5)
+        return read(n)
+
+    wire.read = pause
+    start(api, offer)
+    run = api._session
+    try:
+        assert handshake.wait(5)
+        status = we1_editor.call(api, "poll")
+        assert status["points"] == 2 and "frame" not in status and run.preview_deferred
+        known = dict(points=2, revision=status["revision"])
+        if stop_in_handshake:
+            run.request_stop()
+            wire.steps = wire.steps[:1] + [(b"\x55\xaa" + p, b"") for p, _ in c.finish(2)]
+        allow_send.set()
+        if not stop_in_handshake:
+            assert reading.wait(5)
+            poll = api.call("poll", known)
+            assert poll["ok"] and poll["value"]["frame"] and not run.preview_deferred
+    finally:
+        allow_send.set()
+        allow_read.set()
+    run.thread.join(6)
+    assert not wire.steps and not run.error
+    terminal = api.call("poll", known)["value"]
+    assert terminal["state"] == ("stopped" if stop_in_handshake else "complete")
+    assert terminal["frame"] and not run.preview_deferred
+
+
+def test_extra_after_control_preserved_separately_from_windows(api, monkeypatch):
+    offer = we1_editor.review(api, "mixed")
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    raw = [we1_waveform(c.from_adc(CAL, external=True), i + 1) for i in range(c.count)]
+    wire = setup_peer(monkeypatch, c, raw)
+    i = next(i + 1 for i, (tx, _) in enumerate(wire.steps) if tx[2:] == c.tones[4].request())
+    assert wire.steps[i][0][2] == 120
+    wire.steps[i] = wire.steps[i][0], bytes(range(64))
+    start(api, offer)
+    run = api._session
+    run.thread.join(6)
+    assert run.state == "error" and run.trace["exit_sequence"] == "pending"
+    assert len(wire.sent) == 3 * (i + 1)
+    items, _, state = sessions.load(run.path)
+    name = items[0][0]
+    assert state == "incomplete" and name.frames == tuple(raw[:5])
+    fault = name.metadata["阻抗通信中断"]
+    assert fault["slot"] == 120 and fault["previous_slot"] == 100 and fault["body_started"]
+    assert fault["extra_bytes"] == 64 and bytes.fromhex(fault["extra_prefix_hex"]) == bytes(range(32))
+    assert "拒绝的阻抗原码" not in name.metadata
+
+
+def test_record_readback_failure_never_publishes_success(api, monkeypatch):
+    offer = we1_editor.review(api, "mid")
+    c = external_impedance.resolve(offer["program"]["externalImpedance"])
+    raw = [we1_waveform(c.from_adc(CAL, external=True), i + 1) for i in range(c.count)]
+    setup_peer(monkeypatch, c, raw)
+    load = sessions.load
+    entered, release = Event(), Event()
+
+    def fail_readback(path, *args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise OSError("injected read failure")
+
+    monkeypatch.setattr(sessions, "load", fail_readback)
+    start(api, offer)
+    run = api._session
+    try:
+        assert entered.wait(5)
+        assert run.view()[1]["state"] == "running" and not run.accepting
+    finally:
+        release.set()
+    run.thread.join(6)
+    assert run.state == "error" and "回读失败" in run.error
+    items, _, state = load(run.path)
+    assert state == "incomplete" and items[0][0].frames == tuple(raw)
