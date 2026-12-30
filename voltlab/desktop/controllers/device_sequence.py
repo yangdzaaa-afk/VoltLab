@@ -9,6 +9,10 @@ from voltlab.experiments.station import wait_before
 from voltlab.workflow import sequence_plan, sequence_receipt, worklist
 
 INTERNAL, EXTERNAL = "internal-resistor-only", "external-we1-only"
+METHODS = {
+    INTERNAL: frozenset(("it", "cv", "lsv", "eis")),
+    EXTERNAL: frozenset(("it", "cv", "lsv", "cp", "be", "eis")),
+}
 _owner = None
 
 
@@ -64,27 +68,49 @@ def clear_tokens(api):
     api._capture.we1_review = None
 
 
+def _budget_points(offer):
+    """Fixed points or the BE read guard, never a guessed endpoint count."""
+    program = offer["program"]
+    if offer["row"]["tech"] == "be":
+        if (offer["scope"] != EXTERNAL or program.get("points") is not None
+                or program.get("we1", {}).get("method") != "BE"
+                or program.get("ending") != "host-be-threshold"
+                or program.get("endpointGuardPoints") != 20
+                or program.get("endpointGuardSeconds") != 4
+                or offer.get("ending") != "host-be-threshold"
+                or offer.get("endpointGuardPoints") != 20
+                or offer.get("endpointGuardSeconds") != 4):
+            raise ValueError("BE 必须有已核对的可变截止与保护范围")
+        return 20  # budget only; no completion criterion
+    points = program.get("points")
+    if type(points) is not int or not 2 <= points <= sequence_plan.MAX_POINTS:
+        raise ValueError("未核实目标台架或点数")
+    if offer["row"]["tech"] == "eis":
+        grid = offer.get("frequencyHz")
+        synth = offer.get("synthesizedHz")
+        if (not isinstance(grid, list) or not isinstance(synth, list)
+                or len(grid) != points or len(synth) != points):
+            raise ValueError("EIS 必须显式核对实际原厂频率格")
+    return points
+
+
 def compile_step(api, row, scope, *, group=None):
     row = deepcopy(row)
     if (
         not isinstance(row, dict)
-        or row.get("tech")
-        not in (("it", "cv", "lsv") if scope == INTERNAL else ("it", "cv", "lsv", "cp"))
-        or scope not in (INTERNAL, EXTERNAL)
+        or not isinstance(scope, str) or scope not in METHODS
+        or not isinstance(row.get("tech"), str) or row["tech"] not in METHODS[scope]
     ):
-        raise ValueError("连续台架仅支持外接 WE1 CV/LSV/i–t/CP 或内阻 CV/LSV/i–t；不替代执行")
+        raise ValueError("连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS 或内阻 CV/LSV/i–t/EIS；不替代执行")
     wait_before(row)
     row.pop("waitBefore", None)
     offer = planned_capture.review(
         api, "instrumentPlanReview", {"row": row, "scope": scope}, queue_owner=group
     )
     t = offer.pop("token")
-    if (
-        offer["scope"] != scope
-        or type(offer["program"].get("points")) is not int
-        or not 2 <= offer["program"]["points"] <= sequence_plan.MAX_POINTS
-    ):
-        raise ValueError("未核实目标台架或点数")
+    if offer["scope"] != scope:
+        raise ValueError("未核实目标台架")
+    _budget_points(offer)
     return t, offer
 
 
@@ -146,10 +172,10 @@ def review(api, p):
                 plan=row,
                 frozen=f,
                 scope=scope,
-                count=prog["points"],
+                count=_budget_points(f),
                 source=port + " · " + scope,
                 type=method,
-                kind="t" if method == "i-t" else "V" if method == "CP" else "E",
+                kind="t" if method in ("i-t", "BE") else "V" if method == "CP" else "Z" if method == "IMP" else "E",
                 sample=row["name"],
                 settings={"mode": "raw"},
                 warnings=[],
@@ -266,7 +292,7 @@ def advance(api, p):
     try:
         capture._idle(api)
         token, f = compile_step(api, s["plan"], s["scope"], group=g)
-        if f != s["frozen"]:
+        if f != s["frozen"] or _budget_points(f) != s["count"]:
             raise ValueError("审核程序已变化，请停止并重建序列")
 
         def reserve(run):
@@ -281,7 +307,9 @@ def advance(api, p):
         out = planned_capture.start(
             api,
             "instrumentPlanStart",
-            dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={}),
+            dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={},
+                 **({"acceptVariableEndpoint": True} if f.get("ending") == "host-be-threshold" else {}),
+                 **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {})),
         )
         if b.run is not api._session or out["record"] != s["file"]:
             raise ValueError("序列与采集记录没有正确绑定")
@@ -316,11 +344,18 @@ def finish(api, p, *, stop=False):
         raise ValueError("等待当前记录结束、保存并显示后才能继续")
     try:
         items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
-        if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
-            raise ValueError("采集终态与原始文件不一致")
-        s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
-        if state != "complete":
+        if state == "incomplete" and b.run.state == "error":
+            # BE guard expiry or loss may save genuine complete words while
+            # the procedure itself did not finish. Preserve access to that
+            # prefix without classifying it as a completed step.
+            s.update(state=state, points=len(items[0][1][1]), error=b.run.error or "采集未达正常截止")
             stop = True
+        else:
+            if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
+                raise ValueError("采集终态与原始文件不一致")
+            s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
+            if state != "complete":
+                stop = True
     except Exception as exc:
         s.update(state="error", error=str(exc))
         stop = True

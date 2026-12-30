@@ -524,6 +524,7 @@ const batches = (() => {
         row.append(el('p', worklistLabel('运行前人工等待：', 'Manual wait before run: ') + s.waitBefore +
           (confirmed ? worklistLabel(' · 确认记录 ', ' · Confirmed ') + confirmed.replace('T', ' ') : '')))
       }
+      if (s.variableEndpoint) row.append(el('p', worklistLabel('BE 实测截止 · 保护上限 ', 'BE measured endpoint · guard ') + s.guardPoints + worklistLabel(' 点 / 4 秒', ' points / 4 s') + (s.recordedPoints != null ? worklistLabel(' · 实收 ', ' · Recorded ') + s.recordedPoints + worklistLabel(' 点', ' points') : '')))
       if (s.error) row.append(el('p', s.error))
       if (s.check?.text) row.append(el('p', s.check.text))
       if (s.note || s.warnings?.length) {

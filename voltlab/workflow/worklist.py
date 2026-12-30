@@ -461,6 +461,10 @@ def details(group):
                 kind=step["kind"],
                 type=step["type"],
                 count=step["count"],
+                **({"variableEndpoint": True, "guardPoints": step["count"],
+                    "recordedPoints": step.get("points")}
+                   if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "host-be-threshold"
+                   else {}),
                 mode=step.get("mode", o["mode"]),
                 state=step["state"],
                 file=step["file"],

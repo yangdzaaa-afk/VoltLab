@@ -469,7 +469,10 @@ def revise(api, cmd, p):
         return run.change(run.settings, note or "数据标记")
     o = deepcopy(p["o"])
     if run is api._batch.run:
-        for k in ("sample", "batch", "conditionsFrom"):
+        keys = ("sample", "batch", "conditionsFrom")
+        if (api._batch.group or {}).get("deviceQueue"):
+            keys += ("plannedDeviceCheck", "deviceSequence")
+        for k in keys:
             if k in run.settings:
                 o[k] = deepcopy(run.settings[k])
     o["limit"] = 100
