@@ -430,29 +430,58 @@ def run_suite(port, *, we1_connected, rde_disconnected=False, emit):
 def main(argv=None):
     import argparse
     import json
+    import re
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--suite", action="store_true")
     parser.add_argument(
         "--firmware",
         action="store_true",
         help="Read firmware and close without selecting an output path.",
     )
-    parser.add_argument("--port", default="COM3")
+    parser.add_argument("--port")
     parser.add_argument("--method", choices=METHODS)
     parser.add_argument("--we1-connected", action="store_true")
     parser.add_argument("--rde-disconnected", action="store_true")
     parser.add_argument("--reverse", action="store_true")
-    parser.add_argument("--recover", action="store_true")
-    parser.add_argument("--cp-segments", type=int, choices=(1, 2, 3, 4), default=2)
+    parser.add_argument("--recover", action="store_true", dest="legacy_recover", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--recover-after-power-cycle",
+        action="store_true",
+        dest="recover",
+        help="Confirm a physical power cycle and restore idle on a blocked WE1 port only.",
+    )
+    parser.add_argument("--cp-segments", type=int, choices=(1, 2, 3, 4))
     args = parser.parse_args(argv)
     trace = {"opened": False}
+    if args.legacy_recover or (
+        args.recover
+        and (
+            not args.we1_connected
+            or not re.fullmatch(r"COM[1-9][0-9]{0,2}", args.port or "")
+            or args.firmware
+            or args.suite
+            or args.method is not None
+            or args.cp_segments is not None
+            or args.reverse
+            or args.rde_disconnected
+        )
+    ):
+        print(
+            json.dumps(
+                dict(opened=False, error="恢复需明确确认工作站断电重启、WE1 接线和端口，且不带实验参数")
+            )
+        )
+        return 1
+    if args.port is None:
+        args.port = "COM3"
+    if args.cp_segments is None:
+        args.cp_segments = 2
     if args.firmware:
         if (
             not args.we1_connected
             or args.suite
             or args.method is not None
-            or args.recover
             or args.reverse
             or args.rde_disconnected
             or args.cp_segments != 2
@@ -469,13 +498,7 @@ def main(argv=None):
         print(json.dumps(trace, allow_nan=False))
         return int(not trace["ok"])
     if args.suite:
-        if (
-            not args.we1_connected
-            or args.method is not None
-            or args.recover
-            or args.reverse
-            or args.cp_segments != 2
-        ):
+        if not args.we1_connected or args.method is not None or args.reverse or args.cp_segments != 2:
             print(json.dumps(dict(opened=False, error="整组检查不接受单方法参数")))
             return 1
         try:
@@ -496,14 +519,6 @@ def main(argv=None):
     code = 0
     try:
         if args.recover:
-            if (
-                args.rde_disconnected
-                or not args.we1_connected
-                or args.method is not None
-                or args.reverse
-                or args.cp_segments != 2
-            ):
-                raise ValueError("恢复只用于已确认的 WE1 模拟电解池，不接受实验参数")
             recover(args.port, trace=trace)
         else:
             acquire(
