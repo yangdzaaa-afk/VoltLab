@@ -227,7 +227,9 @@ class InternalHost(Host):
         if self.plan.method in ("CV", "LSV"):
             parts = getattr(self.plan, "step_mv", 1)
             assert 1 <= parts <= 20
-        assert 2 <= n <= (60000 if self.plan.method == "i-t" else 4000)
+        assert (
+            2 <= n <= (256000 if self.plan.method == "i-t" and self.get(OBJ + 0x1348) == 256000 else 4000)
+        )
         if size == 14:
             assert self.plan.method in ("CV", "LSV") and self.plan.timing.mode == 14
             size = 3

@@ -12,6 +12,7 @@ from voltlab.acquisition.we1_record import LiveEvidence, Verified
 from voltlab.experiments import we1_plan
 
 from . import we1_data
+from .it_columns import TimedColumns
 from .sessions import Recorder, Recording, describe_items, load
 from .streaming import Stream
 
@@ -206,6 +207,7 @@ class We1Stream(Stream):
         evidence_lock = Lock()
         calibrated, armed, updated, done, abort = (Event() for _ in range(5))
         driver_error = None
+        columns = None
 
         def current():
             with evidence_lock:
@@ -293,11 +295,29 @@ class We1Stream(Stream):
                 updated.wait(0.05)
                 updated.clear()
                 if rec is None and calibrated.is_set() and not cancel():
-                    create(self._items(current(), "等待采样"))
+                    initial = current()
+                    data = self._items(initial, "等待采样")
+                    if initial.plan.method == "i-t" and it_endpoint.extended(self.config.get("profile")):
+                        columns = TimedColumns(data, initial.spec)
+                    create(data)
                     with self.lock:
                         self.waiting = "等待第一组读数"
                     armed.set()
                 if rec is None or monotonic() - last < 0.075:
+                    continue
+                if columns is not None:
+                    # The USB callback never waits for a full-history copy,
+                    # a numeric conversion, rendering or SQLite.
+                    with evidence_lock:
+                        fresh = self.evidence.points[columns.n : columns.n + 32768]
+                    with self.lock:
+                        changed = bool(fresh or self.pending)
+                    if changed:
+                        items = columns.append(fresh)
+                        self._commit(rec, [columns.n], items=items, meta=self._meta(items))
+                        last = monotonic()
+                        with self.lock:
+                            self.waiting = ""
                     continue
                 record = current()
                 counts = (

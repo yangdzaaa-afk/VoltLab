@@ -162,7 +162,7 @@ def test_bounds_and_legacy_identity(api, monkeypatch):
     old = test_we1_plan.design("it")
     assert we1_check.configuration(we1_plan.resolve(old)[0])["profile"] == {"ms":20,"count":100}
     for vals in (dict(voltage=".011"),dict(voltage=".0051"),dict(dt=".03"),
-                 dict(duration="6000.1"),dict(charge="100001"),dict(charge=".0000000000001")):
+                 dict(duration="25600.1"),dict(charge="100001"),dict(charge=".0000000000001")):
         d = design(**vals)
         assert not api.call("instrumentPlanReview", {"row": d, "scope": SCOPE})["ok"]
     q = review(api, design(charge=".00001"))

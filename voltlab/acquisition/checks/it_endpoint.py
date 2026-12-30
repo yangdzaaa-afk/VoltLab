@@ -12,9 +12,10 @@ INTERVALS_MS = native_adc.TIMED_MS
 LEVELS_MV = (-10, -5, 0, 5, 10)
 PROFILE_KEYS = {"ms", "count", "mv", "charge_pc"}
 CHARGE_SCALE = 10**12
-# Limit the current in-memory WE1 stream, not the native request encoder.
+# Use the observed uncompressed 21.02 display domain. Above this the
+# vendor combines rows. Neither field is a hardware counter limit.
 # Duration and optional host cutoff use the experiment editor's domains.
-MAX_COUNT = 60_000
+MAX_COUNT = 256_000
 MAX_DURATION_MS = 500_000 * 1000
 LIMIT_CHARGE_PC = 100_000 * CHARGE_SCALE
 
@@ -51,7 +52,7 @@ def bounds(profile):
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
         raise ValueError(
-            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，11–50000 ms 整数间隔，2–60000 点，最长 500000 s，选填电量截止至 100000 C"
+            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，11–50000 ms 整数间隔，2–256000 点（原厂未合并数据区间），最长 500000 s，选填电量截止至 100000 C"
         )
 
 
