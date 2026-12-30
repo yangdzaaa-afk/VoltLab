@@ -80,9 +80,12 @@ const trialQueue = (() => {
         mode.setAttribute('aria-label', s.sample + ' 的实时分析')
       }
       methods.push(mode)
-      const entry = box('trialItem', el('strong', String(i + 1).padStart(2, '0') + '　' + s.sample),
+      const waiting = !done && s.waitBefore
+      const entry = box('trialItem', el('strong', String(i + 1).padStart(2, '0') + '　' + s.sample +
+        (waiting ? ' · 先等待人工确认' : '')),
         el('span', s.type), el('span', s.count.toLocaleString()), el('span', s.channels + ' 路'), mode)
-      entry.title = s.labels.map((label, j) => label + '  ' + s.lengths[j].toLocaleString() + ' 点').join('　')
+      entry.title = (waiting ? '人工等待：' + s.waitBefore + '　' : '') +
+        s.labels.map((label, j) => label + '  ' + s.lengths[j].toLocaleString() + ' 点').join('　')
       if (s.lengths.includes(1)) entry.children[3].textContent += ' · 含单点'
       entry.classList.toggle('trialDone', done)
       list.append(entry)
@@ -110,8 +113,34 @@ const trialQueue = (() => {
     dialog(parent ? '继续试读未完成项' : '连续试读', [panel])
   }
 
+  function cleanupWait(owner) {
+    owner?.waitingCleanup?.()
+    if (owner) {
+      owner.waiting = null
+      owner.waitingCleanup = null
+    }
+  }
+
+  function summarize(owner, state, fail = '', stop = false) {
+    cleanupWait(owner)
+    if (active !== owner) return
+    const key = owner.key
+    active = null
+    $('batchNow').hidden = true
+    const done = state.state === 'complete'
+    const summary = (done ? '试读已归档' : '试读已停止') + ' · 完成 ' + state.done + ' / ' + state.total + ' 项'
+    text('live', summary)
+    const results = btn(done ? '查看整组' : '查看与续跑', () => batches.details(key))
+    results.id = 'trialResults'
+    results.className = 'recordShortcut'
+    $('live').append(results)
+    if (state.error || (!stop && fail)) issue(Error(state.error || fail))
+    else status(done ? '已保存全部模拟曲线，可查看整组、导出 Excel 或多页 PDF' : '已保留原记录，可从未完成的项目继续试读')
+  }
+
   async function abort(error) {
     const key = active?.key
+    cleanupWait(active)
     active = null
     $('batchNow').hidden = true
     if (key) await api('batchStop', { key }).catch(() => {})
@@ -120,11 +149,73 @@ const trialQueue = (() => {
     issue(error)
   }
 
-  async function next() {
-    const { key, seconds, total } = active
+  async function stopWaiting(owner) {
+    if (active !== owner) return
+    const body = document.body
+    body.inert = true
+    try {
+      const state = await api('batchStop', { key: owner.key })
+      summarize(owner, state, '', true)
+    } catch (e) {
+      await abort(e)
+    } finally {
+      body.inert = false
+    }
+  }
+
+  function showWaiting(owner, waiting) {
+    if (waiting.key !== owner.key || !Number.isInteger(waiting.index) ||
+        waiting.index < 0 || waiting.index >= owner.total || !waiting.token)
+      throw Error('人工等待身份不匹配，请重新核对序列')
+    cleanupWait(owner)
+    owner.waiting = waiting
+    const modal = $('box')
+    const label = (waiting.index + 1) + ' / ' + owner.total + '　' + waiting.sample
+    const panel = box('batchPane', el('strong', label), el('p', waiting.instruction),
+      el('p', '本项尚未开始。确认继续后才会启动模拟试读；停止或关闭此窗口不会启动下一项，已完成记录保持原样。'))
+    const dismiss = () => {
+      // Ignore a close event from a previous dialog if the current one is open.
+      if (!modal.open && consume()) guard(() => stopWaiting(owner))
+    }
+    function consume() {
+      if (active !== owner || owner.waiting !== waiting) return false
+      panel.inert = true
+      cleanupWait(owner)
+      return true
+    }
+    owner.waitingCleanup = () => modal.removeEventListener('close', dismiss)
+    const proceed = btn('确认继续试读', async () => {
+      if (!consume()) return
+      await next({index:waiting.index, token:waiting.token})
+    })
+    proceed.className = 'primary'
+    proceed.id = 'trialWaitContinue'
+    const stop = btn('停止序列', async () => {
+      if (!consume()) return
+      if (modal.open) modal.close()
+      await stopWaiting(owner)
+    })
+    stop.id = 'trialWaitStop'
+    panel.append(box('batchFoot', stop, proceed))
+    dialog('等待人工确认', [panel])
+    modal.addEventListener('close', dismiss)
+    $('batchNow').hidden = false
+    $('batchNow').title = label
+    text('batchNow', '等待人工 · ' + label)
+    text('live', '等待确认 · 本项尚未开始')
+    status('人工等待 · ' + label)
+    text('hint', '请确认后继续试读，或停止序列并保留此前记录。')
+  }
+
+  async function next(waitAck = null) {
+    const owner = active
+    if (!owner) return
+    const { key, seconds, total } = owner
     try {
       const last = { files, view, ...payload() }
-      const reply = await api('trialNext', { key, seconds })
+      const reply = await api('trialNext', { key, seconds, ...(waitAck ? {waitAck} : {}) })
+      if (active !== owner) throw Error('当前试读序列已变化')
+      if (reply.waiting) return showWaiting(owner, reply.waiting)
       const label = (reply.index + 1) + ' / ' + total + '　' + reply.options.sample
       await signalInput.present(reply, last)
       $('batchNow').hidden = false
@@ -140,7 +231,8 @@ const trialQueue = (() => {
 
   async function finish(info, stop = false) {
     if (!active) return
-    const { key } = active
+    const owner = active
+    const { key } = owner
     ++serial
     clearTimeout(timer)
     const fail = info?.error || info?.capture?.issue
@@ -150,17 +242,7 @@ const trialQueue = (() => {
       signalInput.finish(info)
       const state = await api(stop || fail ? 'batchStop' : 'batchFinish', { key })
       if (state.state === 'running') return await next()
-      active = null
-      $('batchNow').hidden = true
-      const done = state.state === 'complete'
-      const summary = (done ? '试读已归档' : '试读已停止') + ' · 完成 ' + state.done + ' / ' + state.total + ' 项'
-      text('live', summary)
-      const results = btn(done ? '查看整组' : '查看与续跑', () => batches.details(key))
-      results.id = 'trialResults'
-      results.className = 'recordShortcut'
-      $('live').append(results)
-      if (state.error || (!stop && fail)) issue(Error(state.error || fail))
-      else status(done ? '已保存全部模拟曲线，可查看整组、导出 Excel 或多页 PDF' : '已保留原记录，可从未完成的项目继续试读')
+      summarize(owner, state, fail, stop)
     } catch (e) {
       await abort(e)
     } finally {
