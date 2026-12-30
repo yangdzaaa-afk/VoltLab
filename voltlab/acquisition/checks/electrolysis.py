@@ -2,7 +2,7 @@
 
 The 21.02 BE entry sends the same bytes for both states of the internal
 dummy switch. No inference about physical routing is made from slot 27.
-The limited model here has no pre-electrolysis, ratio stop or hold.
+Host cutoffs and actual load limits are evaluated separately.
 """
 
 from dataclasses import dataclass
@@ -142,3 +142,35 @@ def calibrated(plan, ratio):
     if ms / 1000 != plan.interval:
         raise ValueError("BE 时钟无法无损映射")
     return continuous(plan.mv, ms, plan.count, automatic=plan.automatic, ratio=ratio)
+
+
+def preparation(main, mv, duration_ms, ratio):
+    """21.02 BE pre-stage and the handoff to the calibrated main request.
+
+    The pre-stage always uses 100 ms and 47500 ticks. Word 25 follows the
+    *main* polarity even with the opposite pre-bias. Time is host controlled.
+    """
+    from .be_history import PRE, pre_count
+
+    if type(duration_ms) is not int or duration_ms <= 0:
+        raise ValueError("预电解时长需为正整毫秒")
+    n = pre_count(duration_ms / 1000)
+    if n < 1:
+        raise ValueError("原厂会跳过该预电解时长")
+    validate_clock(mv, 100)
+    hi, lo = bias(mv / 1000, ratio)
+    clk = _clock(PRE.interval)
+    timing = Timing(PRE.interval, n, PRE.width, *clk, PRE.divider, 0)
+    words = [0] * 37
+    words[:3] = [32768, hi, lo]
+    words[7] = 3 if main.automatic else RANGE
+    words[9:12] = clk
+    words[15] = words[17] = words[18] = 1
+    words[19] = PRE.width
+    words[21] = PRE.divider
+    words[24:26] = [2, int(main.mv < 0)]
+    words[30] = int(main.automatic)
+    split = -4 if main.automatic else -3
+    setup = (*main.setup[:split], (_packet(3, 32768), 2), (_packet(4, hi), 2), (_packet(6, 6, 0, 6), 100))
+    change = ((_packet(1), 17), *main.setup[split:])
+    return Electrolysis(mv, 0.1, n, main.automatic, timing, setup, _packet(27, *words), change)

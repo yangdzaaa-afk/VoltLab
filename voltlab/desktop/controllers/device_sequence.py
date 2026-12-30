@@ -72,16 +72,17 @@ def _budget_points(offer):
     """Fixed points or a bounded read/window budget, never a guessed endpoint count."""
     program = offer["program"]
     if offer["row"]["tech"] == "be":
+        from voltlab.desktop.controllers.planned_capture_targets import operational
+        from voltlab.experiments import we1_plan
+
+        _, local = we1_plan.resolve(operational(offer["row"]))
         if (offer["scope"] != EXTERNAL or program.get("points") is not None
                 or program.get("we1", {}).get("method") != "BE"
-                or program.get("ending") != "host-be-threshold"
-                or program.get("endpointGuardPoints") != 20
-                or program.get("endpointGuardSeconds") != 4
-                or offer.get("ending") != "host-be-threshold"
-                or offer.get("endpointGuardPoints") != 20
-                or offer.get("endpointGuardSeconds") != 4):
+                or any(data.get(key) != local.get(key)
+                       for data in (program,offer)
+                       for key in ("ending","endpointGuardPoints","endpointGuardSeconds","preElectrolysis"))):
             raise ValueError("BE 必须有已核对的可变截止与保护范围")
-        return 20  # budget only; no completion criterion
+        return local["endpointGuardPoints"]
     if offer["row"]["tech"] == "impt":
         from voltlab.acquisition.checks import fft_clock, impt_clock
 
@@ -227,7 +228,13 @@ def review(api, p):
                 state="pending",
             )
             g["steps"].append(step)
-        sequence_plan.budget(g["steps"])
+        # The worklist shows the main-stage guard. Both streams use space.
+        sequence_plan.budget(
+            [
+                {"count": s["count"] + s["frozen"].get("preElectrolysis", {}).get("points", 0)}
+                for s in g["steps"]
+            ]
+        )
         if all(s["state"] == "complete" for s in g["steps"]):
             raise ValueError("所有步骤已有核对完成的记录，无须再启动")
         b.accept(g)

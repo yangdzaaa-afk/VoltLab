@@ -240,7 +240,9 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         if audit.get("sourcePotentialBasis") == "rhe" and k in ("E", "V"):
             name.source["方案折算电位 / V vs. RHE"] = (x if k == "E" else y) + audit["referenceOffsetV"]
     result = [(name, (k, x, y, None))]
-    if record.monitor or (live and method == "PSA"):
+    if endpoint_profile and "pre_ms" in endpoint_profile:
+        result.append(_background(record,endpoint_profile,name,x))
+    elif record.monitor or (live and method == "PSA"):
         monitor = TraceName("PSA · WE1 · 沉积监测")
         monitor.technique = "PSA"
         monitor.metadata = dict(
@@ -268,6 +270,71 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             )
         )
     return result
+
+
+def _background(record, profile, main, x):
+    """Preserve both measured time bases. Corrected charge never controls cutoff."""
+    from voltlab.acquisition.checks import be_endpoint, be_history
+
+    p = record.monitor
+    n = be_endpoint.pre_points(profile)
+    timing = be_history.PRE
+    main.metadata.update(通道="正式电解电流", 电解阶段="正式电解", 预电解点数=n)
+    pre = TraceName(str(main) + " · 预电解")
+    pre.technique = "BE"
+    width = timing.width + int(record.plan.automatic)
+    pre.metadata = dict(
+        main.metadata,
+        通道="预电解电流",
+        电解阶段="预电解",
+        有效点数=len(p),
+        计划点数=n,
+        每点字节数=width,
+        累积除数=timing.divider,
+        结束方式="首次累计采样时间大于预电解时长",
+    )
+    pre.metadata.update({"采样间隔 / s": timing.interval, "预电解电位 / V": profile["pre_mv"] / 1000})
+    for k in ("截止证据", "保护点数"):
+        pre.metadata.pop(k, None)
+    times = np.array([s.time for s in p])
+    currents = np.array([s.value for s in p])
+    store = be_history.Storage(timing, capacity=4000)
+    pre.source = {
+        "接收序号": np.array([s.index for s in p], dtype=float),
+        "仪器采样时间 / s": times,
+        "主机收到时间 / s": np.array([s.arrival for s in p]),
+        "ADC 校正电压 / V": np.array([s.voltage for s in p]),
+        f"原码字节 1–{width} / LE": np.array([int.from_bytes(s.raw, "little") for s in p], dtype=float),
+        "接收累积电量 / C": np.array([store.feed(s.value).charge for s in p]),
+    }
+    if record.plan.automatic:
+        from voltlab.acquisition.decoders.adc import range_value
+
+        pre.source["量程码"] = np.array([s.raw[0] for s in p], dtype=float)
+        pre.source["实际灵敏度 / (A/V)"] = np.array([range_value(s.raw[0]) for s in p])
+    # Allocate the column before the empty live recorder is opened. Never
+    # provide a corrected point until all background conversions exist.
+    for title, data in ((main, record.samples), (pre, p)):
+        title.metadata["每组读数"] = 1
+        title.source["首组电流和 / A"] = np.full(len(data), data[0].value if data else 0.0)
+    for key in ("残余电流 / A", "背景取点数", "扣除电量 / C", "净电量 / C"):
+        main.source[key] = np.empty(0)
+    if len(p) == n:
+        residual, used = be_history.residual(currents.tolist(), timing.interval)
+        main.metadata.update(
+            {
+                "预电解背景电流 / A": residual,
+                "背景平均点数": used,
+                "扣除依据": "原始电量减去预电解末段平均电流乘以正式电解时间。截止仍按原始读数。",
+            }
+        )
+        main.source["残余电流 / A"] = np.full(len(x), residual)
+        main.source["背景取点数"] = np.full(len(x), used, dtype=float)
+        main.source["扣除电量 / C"] = residual * x
+        main.source["净电量 / C"] = main.source["接收累积电量 / C"] - residual * x
+    elif len(x):
+        raise ValueError("预电解不完整，不能发布正式电解数据")
+    return pre, ("t", times, currents, None)
 
 
 def _hold_items(template, record, phases, finished):
@@ -330,6 +397,15 @@ def independent(context, rows, source):
                 for row, label in zip(rows, ("恒流段电位", "保持段电流"), strict=True)))
         else ["E" if method in ("HMV", *SCANS) else "t" if method in ("i-t", "BE") else "V"]
     )
+    if (
+        method == "BE"
+        and len(rows) == 2
+        and all(
+            len(row) > 6 and isinstance(row[6], dict) and row[6].get("通道") == label
+            for row, label in zip(rows, ("正式电解电流", "预电解电流"), strict=True)
+        )
+    ):
+        kinds = ["t", "t"]
     if (
         source != "instrument"
         or method not in RECORDED_METHODS

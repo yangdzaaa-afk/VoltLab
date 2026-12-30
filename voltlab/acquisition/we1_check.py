@@ -241,6 +241,42 @@ def _guard(spec, raw, index, *, plan=None):
     return value
 
 
+def _prepare_be(link, plan, coeff, report, cancel, on_monitor):
+    spec = plan.channel(coeff)
+    stage = report["preparation"] = dict(
+        request_hex=plan.request.hex(), spec=asdict(spec), partial_hex=""
+    )
+    report["state"] = "preparing"
+    link.request(plan.request, stream=True)
+    try:
+        link.port.timeout = 0.05
+        start = perf_counter()
+        deadline = start + it_endpoint.receive_budget(spec.interval, spec.length)
+        for i in range(spec.length):
+            if cancel():
+                raise InterruptedError("预电解已停止")
+            until = min(deadline, perf_counter() + it_endpoint.word_budget(spec.interval, i))
+            data = _read(link.port, spec.size, until, stage, cancel)
+            row = dict(index=i + 1, raw_hex=data.hex(), elapsed_s=perf_counter() - start)
+            report["monitor"].append(row)
+            row["value"] = _guard(spec, data, i + 1, plan=plan)
+            if on_monitor is not None:
+                on_monitor(row.copy())
+    finally:
+        # The ordinary stop routine records the drain and the next slot
+        # records the echo. Keep both together before opening the main stream.
+        ocpt_run._stop(link)
+    packet, delay = plan.finish[0]
+    link.request(packet, wait_ms=delay)
+    stage["stop"] = link.trace["stop"]
+    be_endpoint.check_handoff(stage["stop"])
+    del link.trace["stop"]
+    for packet, delay in plan.finish[1:]:
+        if cancel():
+            raise InterruptedError("预电解后已停止")
+        link.request(packet, wait_ms=delay)
+
+
 def execute(
     link,
     plan,
@@ -290,6 +326,12 @@ def execute(
             raise ValueError("i-t 电量/时长截止方案与实际采集程序不符")
         report.update(expected_points=None if it_stop.limit else spec.length, endpoint_limit=spec.length)
     setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
+    pre = None
+    if be_profile and "pre_ms" in be_profile:
+        pre = electrolysis.preparation(
+            plan, be_profile["pre_mv"], be_profile["pre_ms"], link.trace["ratio"]
+        )
+        setup = pre.setup
     request = plan.request(coeff) if method in ("CP", "CPCR", "PSA") else plan.request
     if method == "HMV":
         if (
@@ -424,6 +466,10 @@ def execute(
                     sleep(0.001)
         if cancel():
             raise InterruptedError("外接检查在采集前已停止")
+        if pre is not None:
+            _prepare_be(link, pre, coeff, report, cancel, on_monitor)
+            if cancel():
+                raise InterruptedError("正式电解启动前已停止")
         report["state"] = "receiving"
         link.request(request, stream=True)
         launched = True

@@ -110,7 +110,7 @@ def test_guard_tail_and_single_point_not_complete(api, monkeypatch, tmp_path, fa
 
 def test_domain_guards_and_explicit_confirmation(api):
     d = row()
-    for field, value in [("preTime", "0.1"), ("ei", ".011"), ("dt", ".1251"), ("ratio", "0.0001"),
+    for field, value in [("preTime", "0.01"), ("ei", ".011"), ("dt", ".1251"), ("ratio", "0.0001"),
                          ("charge", "0.001"), ("ratio", "0")]:
         bad = deepcopy(d)
         bad["fields"][field] = value
@@ -247,3 +247,123 @@ def test_be_auto_rejects_saturation_and_bad_headers():
     for bad in (0,2,True):
         with pytest.raises(ValueError):
             be_endpoint.settings(dict(ratio_milli_pct=100,charge_pc=0,auto=bad))
+
+
+def two_stage(monkeypatch, d, *, fault=""):
+    from voltlab.acquisition.checks import electrolysis
+    from voltlab.experiments import we1_plan
+
+    raw = compile_operating_plan(d)["operationalPlan"]
+    cfg, _ = we1_plan.resolve(raw)
+    wire, _, plan = test_we1_plan.substitute(monkeypatch, raw)
+    wire.two_stage = True
+    pre = electrolysis.preparation(plan, cfg["profile"]["pre_mv"], 500, 1.0)
+    pre_spec = pre.channel(COEFF)
+    spec = plan.channel(COEFF)
+    # Replace only the calibrated stage-specific setup. Retain the common
+    # startup, hardware baseline, and independent final release in Wire.
+    prefix = 10 + len(plan.setup) - (4 if plan.automatic else 3)
+    hdr = b"\x55\xaa"
+    predata = b"".join(word(pre_spec, i * 1e-6) for i in range(1, 7))
+    if fault == "extra":
+        predata += b"\x79"
+    if fault == "overcurrent":
+        predata = predata[: 3 * pre_spec.size] + word(pre_spec, 0.00015)
+    if fault == "cancel":
+        predata = predata[: 3 * pre_spec.size]
+        wire.launch = pre.request
+        wire.fault = "stop"
+    main = b"".join(word(spec, s * 1e-6) for s in (10, 8, 4))
+    setup = [(hdr + p, b"") for p, _ in pre.setup[-3:]]
+    setup.append((hdr + pre.request, predata))
+    if fault not in ("cancel", "overcurrent"):
+        setup.append((hdr + pre.finish[0][0], b""))
+    if not fault:
+        setup.extend((hdr + p, b"") for p, _ in pre.finish[1:])
+        setup.append((hdr + plan.request, main))
+    wire.steps[prefix : 10 + len(plan.setup) + 1] = setup
+    return wire
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_two_stage_be(api, monkeypatch, tmp_path, auto):
+    import numpy as np
+
+    d = row(rhe=True)
+    d["fields"].update(pre=".295", preTime=".5", auto="on" if auto else "off")
+    wire = two_stage(monkeypatch, d)
+    start = run(api, d)
+    api._session.thread.join(5)
+    done = call(api, "poll")
+    assert done["state"] == "complete", (api._session.error, wire.stops, len(wire.steps))
+    assert not wire.steps and wire.stops == 4
+    [(main, (_, x, y, _)), (pre, (_, t, i, _))], opts, state = sessions.load(tmp_path / start["record"])
+    assert state == "complete" and len(t) == 6 and len(x) == 3 and opts["plannedDeviceCheck"]["row"] == d
+    assert pre.metadata["预电解电位 / V"] == -0.005 and main.metadata["背景平均点数"] == 6
+    original = main.source["接收累积电量 / C"]
+    assert original[0] == pytest.approx(0.1 * y[0])
+    from voltlab.data.be import ratios
+    from voltlab.workflow.coulometry import background_data
+
+    assert np.allclose(main.source["净电量 / C"], original - x * np.mean(i), atol=1e-12)
+    assert ratios(main, y)[-1] < 50
+    analysis = background_data([(main, ("t", x, y, None))], {})
+    assert np.array_equal(analysis[-1], main.source["净电量 / C"])
+    with pytest.raises(ValueError, match="正式电解"):
+        background_data([(pre, ("t", t, i, None))], {})
+    tr = main.metadata["WE1 原始记录"]
+    assert verify(tr).trace["series"]["endpoint"]["index"] == 3
+    for key in ("request_hex", "stop", "spec", "monitor"):
+        bad = deepcopy(tr)
+        if key == "monitor":
+            bad["series"]["monitor"].pop()
+        else:
+            bad["series"]["preparation"][key] = {}
+        with pytest.raises(ValueError):
+            verify(bad)
+
+
+@pytest.mark.parametrize("fault", ["extra", "overcurrent"])
+def test_pre_stage_fault_blocks_main(api, monkeypatch, tmp_path, fault):
+    d = row()
+    d["fields"].update(preTime=".5")
+    wire = two_stage(monkeypatch, d, fault=fault)
+    start = run(api, d)
+    api._session.thread.join(5)
+    assert api._session.error and wire.stops == 2
+    assert not wire.steps and api._session.trace["exit_sequence"] == "sent"
+    assert api._session.trace["series"]["readings"] == []
+    if fault == "overcurrent":
+        assert len(api._session.trace["series"]["monitor"]) == 4
+    else:
+        assert api._session.trace["series"]["preparation"]["stop"]["excess_bytes"] == 1
+    assert sessions.load(tmp_path / start["record"])[2] != "complete"
+
+
+def test_pre_raw_program_separate_from_load(api):
+    from voltlab.experiments.native_program import compile_requests
+
+    d = row()
+    d["fields"].update(preTime="0.5", pre="-.010")
+    audit = compile_requests(compile_operating_plan(d), coeff=dict(ratio=1.0))
+    assert audit["prePoints"] == 6 and audit["packetCount"] == 2 and not audit["dispatchable"]
+    assert not api.call("instrumentPlanReview", {"row": d})["ok"]
+    d["fields"]["pre"] = "-.005"
+    result = call(api, "instrumentPlanReview", {"row": d})
+    assert result["preElectrolysis"] == dict(points=6, intervalMs=100, mv=-5)
+
+
+def test_pre_stop_keeps_live_pre_only(api, monkeypatch, tmp_path):
+    d = row()
+    d["fields"].update(preTime=".5")
+    wire = two_stage(monkeypatch, d, fault="cancel")
+    start = run(api, d)
+    assert wire.gate.wait(3)
+    frame = test_we1_live.wait_for_frame(api)
+    assert frame["capture"]["channel"] == 1 and frame["capture"]["counts"] == [0, 3]
+    call(api, "end", dict(record=start["record"]))
+    assert not wire.steps and wire.stops == 2
+    items, _, state = sessions.load(tmp_path / start["record"])
+    assert state == "stopped" and sum(len(t[1]) for _, t in items) == 3
+    assert items[-1][0].metadata["电解阶段"] == "预电解"
+    assert "截止证据" not in items[-1][0].metadata

@@ -286,7 +286,7 @@ def test_unreviewed_be_and_eis_parameters_do_not_gain_queue_authority(api, monke
 
     monkeypatch.setattr(capture, "candidates", lambda: pytest.fail("review must not enumerate USB"))
     bad_be = be_row()
-    bad_be["fields"]["preTime"] = ".1"
+    bad_be["fields"]["preTime"] = ".01"
     bad_eis = eis_row()
     bad_eis["fields"]["high"] = "1"
     for scope, row in ((E, bad_be), (I, be_row()), (E, bad_eis)):
@@ -294,3 +294,18 @@ def test_unreviewed_be_and_eis_parameters_do_not_gain_queue_authority(api, monke
         assert not api.call("deviceQueueReview", request)["ok"]
     assert api._capture.plan_offer is None and api._capture.we1_review is None
     assert api._session is None and not list(tmp_path.glob("*.vlt"))
+
+
+def test_be_two_stage_queue(api, monkeypatch, tmp_path):
+    from tests.desktop.test_be_endpoint import two_stage
+
+    d = be_row()
+    d["fields"].update(preTime=".5", pre="-.005", beGuard="1.2")
+    g = review(api, [(E, d), (E, be_row())])
+    p = confirmed(api, g)
+    wire = two_stage(monkeypatch, d)
+    r = next_(api, p)
+    status, out = finished(api, p, r)
+    assert not wire.steps and wire.stops == 4
+    assert status["state"] == "complete" and out["state"] == "running" and out["done"] == 1, out
+    assert ok(api, "deviceQueueStop", dict(p, record=None))["state"] == "stopped"

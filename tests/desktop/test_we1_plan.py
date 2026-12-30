@@ -142,7 +142,7 @@ class Wire(Replies):
         if value == b"\x1b":
             self.stops += 1
             self.started = False
-            if self.stops == 2:
+            if self.stops == 2 or (self.stops == 4 and getattr(self, "two_stage", False)):
                 self.rx += getattr(self, "late", b"")
                 self.rx += ocpt_run.MARKER
             return 1

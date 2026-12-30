@@ -1045,6 +1045,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。保护上限为 '+reviewed.endpointGuardPoints+' 窗、'+reviewed.endpointGuardSeconds+' 秒。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. Guard limits are '+reviewed.endpointGuardPoints+' windows / '+reviewed.endpointGuardSeconds+' s.')))
   } else if (beEndpoint) {
     box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
+    if (reviewed.preElectrolysis) {
+      box.append(el('p', instrumentLabel('预电解', 'Pre-electrolysis') + ' ' + reviewed.raw.pre + ' V × ' + reviewed.raw.preTime + ' s · ' + reviewed.preElectrolysis.points + instrumentLabel(' 点 · ', ' points · ') +
+        instrumentLabel('按 100 ms 采样至首次超过设定时长。退出握手确认后才进入正式电解。原始电量和扣背景电量分别保留，截止按原始读数。双阶段尚未实测。', 'Samples every 100 ms until elapsed time exceeds the setting. The main stage requires a verified exit handshake. Raw and background-corrected charges are stored separately. Raw readings govern cutoff. Two-stage hardware validation pending.')))
+    }
     const n = reviewed.endpointGuardPoints, seconds = reviewed.program.interval * n
     box.append(el('p', reviewed.automaticRange
       ? instrumentLabel('自动量程从 1 mA/V 启动，每点按实收量程换算。电流超过 ±100 µA 或读数饱和时停止。', 'Auto range starts at 1 mA/V. Each reading uses its own range. Stops above ±100 µA or at ADC saturation.')

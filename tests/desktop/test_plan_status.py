@@ -128,7 +128,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-rate", dict(v="201")),
         ("bias", dict(freq="10000")),
         ("bias", dict(freq="2500.5")),
-        ("be-limit", dict(preTime="0.5")),
+        ("be-limit", dict(preTime="0.5005")),
     ],
 )
 def test_unsupported_options_are_visible_not_rounded_or_replaced(key, fields):

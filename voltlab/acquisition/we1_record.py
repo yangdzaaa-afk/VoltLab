@@ -11,6 +11,7 @@ from .checks import (
     be_endpoint,
     current_ramp,
     dac,
+    electrolysis,
     hmv_resistor,
     it_endpoint,
     stripping,
@@ -169,6 +170,11 @@ class LiveEvidence:
         self.points, self.monitored = [], []
         self.decoder = stripping.DepositionMonitor(self.plan, coeff) if method == "PSA" else None
         self.tags = we1_check.cp_tags(self.plan) if method == "CP" else None
+        self.pre = None
+        profile = config.get("profile") or {}
+        if method == "BE" and "pre_ms" in profile:
+            self.pre = electrolysis.preparation(self.plan, profile["pre_mv"], profile["pre_ms"], ratio)
+            self.pre_spec = self.pre.channel(coeff)
         self.endpoint = be_endpoint.Endpoint(config["profile"]) if method == "BE" and "profile" in config else None
         self.it_stop = it_endpoint.Endpoint(config["profile"]) if method == "i-t" and it_endpoint.extended(config.get("profile")) else None
         self.limits = (
@@ -180,8 +186,12 @@ class LiveEvidence:
             )
         )
 
+        if self.pre:
+            self.limits = (self.spec.length,self.pre.count)
+
     def accept(self, channel, row):
         if channel == "point":
+            _require(not self.pre or len(self.monitored)==self.pre.count,"预电解未收齐")
             index = len(self.points) + 1
             _require(index <= self.limits[0], "实收点数超过固定程序上限")
             sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1, self.plan)
@@ -193,6 +203,11 @@ class LiveEvidence:
                 if self.it_stop.feed(sample.value) != self.spec.sample(sample.raw, index - 1, prior).charge:
                     raise ValueError("i-t 实时累计电量与原始字节不符")
             self.points.append(sample)
+        elif channel == "monitor" and self.pre and not self.points:
+            index = len(self.monitored) + 1
+            _require(index <= self.pre.count, "预电解点数超过计划")
+            prior = self.monitored[-1].arrival if self.monitored else -1
+            self.monitored.append(_sample(self.pre_spec, row, index, prior, self.pre))
         elif channel == "monitor" and self.decoder is not None and not self.points:
             self.monitored.append(_monitor(self.decoder, row))
         else:
@@ -433,8 +448,15 @@ def _verify(trace, *, stopped):
         _require(series.get("cp_segment_field") == 15, "CP 段数字段修正未确认")
         _require([r["tag"] for r in rows] == we1_check.cp_tags(plan)[: len(rows)], "CP 各段极性状态不符")
     _require(series["request_hex"] == request.hex(), "采集请求与程序不符")
+    pre = None
+    if be_planned and "pre_ms" in profile:
+        pre = electrolysis.preparation(plan, profile["pre_mv"], profile["pre_ms"], trace["ratio"])
+    else:
+        _require("preparation" not in series, "未计划的预电解")
     if "schema" in trace:
         setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
+        if pre:
+            setup=(*pre.setup,(pre.request,0),*pre.finish)
         slots = [int.from_bytes(p[:2], "little") for p, _ in setup]
         if method in we1_check.ADC_METHODS:
             slots.insert(17, 2)
@@ -501,7 +523,21 @@ def _verify(trace, *, stopped):
             _require(endpoint.result is not None and endpoint.result["index"] == len(points)
                      and _same(series.get("endpoint"), endpoint.result), "i-t 实测库仑量或时长截止证据不符")
     monitored = []
-    if method == "PSA":
+    if pre:
+        pre_spec = pre.channel(coeff)
+        stage = series["preparation"]
+        _require(
+            stage.get("request_hex") == pre.request.hex()
+            and _same(stage["spec"], asdict(pre_spec))
+            and not stage.get("partial_hex")
+            and len(series["monitor"]) == pre.count,
+            "预电解设置、采样点数或请求不符",
+        )
+        be_endpoint.check_handoff(stage["stop"])
+        for i, row in enumerate(series["monitor"], 1):
+            prior = monitored[-1].arrival if monitored else -1
+            monitored.append(_sample(pre_spec, row, i, prior, pre))
+    elif method == "PSA":
         monitor = stripping.DepositionMonitor(plan, coeff)
         _require(bool(series["monitor"]), "缺少沉积阶段原码")
         monitored = [_monitor(monitor, row) for row in series["monitor"]]

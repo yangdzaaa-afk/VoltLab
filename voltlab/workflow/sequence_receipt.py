@@ -78,10 +78,28 @@ def inspect(group, step, path):
             raise ValueError("i-t 电量截止、原始程序与最长采集范围不符")
     timed_impedance = step["type"] == "IMPT"
     external_impedance = step["type"] in ("IMP", "IMPT") and "externalImpedance" in program
-    if be_endpoint and (step["scope"] != "external-we1-only" or program.get("points") is not None
-            or program.get("endpointGuardPoints") != 20 or step["count"] != 20
-            or meta.get("结束方式") != "实测电流比/累计电量截止" or meta.get("保护点数") != 20):
-        raise ValueError("BE 截止与已审核的保护范围不符")
+    pre_points = 0
+    if be_endpoint:
+        if (
+            step["scope"] != "external-we1-only"
+            or program.get("points") is not None
+            or program.get("endpointGuardPoints") != step["count"]
+            or meta.get("结束方式") != "实测电流比/累计电量截止"
+            or meta.get("保护点数") != step["count"]
+        ):
+            raise ValueError("BE 截止与已审核的保护范围不符")
+        pre_points = program.get("preElectrolysis", {}).get("points", 0)
+        if (
+            state == "complete"
+            and pre_points
+            and (
+                len(items) != 2
+                or len(items[1][1][1]) != pre_points
+                or items[1][0].metadata.get("电解阶段") != "预电解"
+                or meta.get("电解阶段") != "正式电解"
+            )
+        ):
+            raise ValueError("BE 预电解与审核程序不符")
     if timed_impedance:
         config = program.get("externalImpedance", {})
         windows, elapsed = impt_clock.bounds(config.get("spacing_ms"), config.get("duration_ms"))
@@ -184,8 +202,8 @@ def inspect(group, step, path):
         integrity = summary["integrity"]
         if (
             (not 2 <= size <= step["count"] if be_endpoint or timed_impedance or charge_endpoint else size != step["count"])
-            or len(items) != (3 if timed_impedance else 1)
-            or summary["points"] != size
+            or len(items) != (3 if timed_impedance else 2 if pre_points else 1)
+            or summary["points"] != size+pre_points
             or summary["closed"] is not True
             or summary["exitSent"] is not True
             or integrity["storage"] != "contiguous"

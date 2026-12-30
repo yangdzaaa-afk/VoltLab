@@ -52,8 +52,7 @@ def resolve(row):
     if tech == "be":
         validate([row])
         f, _ = resolve_trial(row, TECH)
-        if not _exact(fields, "preTime", 0):
-            raise ValueError("BE WE1 预电解尚未核对，不替代运行")
+
         def scaled(key, scale):
             raw = str(fields.get(key, "")).strip()
             value = Decimal(raw) * scale if raw else Decimal(0)
@@ -70,7 +69,9 @@ def resolve(row):
             count,remainder=divmod(scaled("beGuard",1000),ms)
             if remainder:
                 raise ValueError("BE 保护时长必须为完整采样间隔的整数倍")
-        if (abs(mv),ms,count) != (5,100,be_endpoint.MAX_POINTS):
+        if not _exact(fields,"preTime",0):
+            profile.update(pre_mv=scaled("pre",1000),pre_ms=scaled("preTime",1000))
+        if "pre_ms" in profile or (abs(mv),ms,count) != (5,100,be_endpoint.MAX_POINTS):
             profile.update(mv=mv,ms=ms,count=count)
         if fields.get("auto") == "on":
             profile["auto"] = 1
@@ -165,6 +166,8 @@ def resolve(row):
         **(dict(loadLimits=we1_range.limits(plan)) if we1_range.active(plan) else {}),
         **(dict(automaticRange=True, initialRangeCode=plan.range_code) if spec.mode == 14 else {}),
         **(dict(automaticRange=True, initialRangeCode=3) if tech == "be" and plan.automatic else {}),
+        **(dict(preElectrolysis=dict(points=be_endpoint.pre_points(profile),intervalMs=100,mv=profile["pre_mv"]))
+           if tech=="be" and "pre_ms" in profile else {}),
         samples=count,
         intervalS=round(spec.interval, 6),
         durationS=None if tech == "be" else round(spec.interval, 6) * count,

@@ -7,7 +7,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 from voltlab.acquisition import we1_check
-from voltlab.acquisition.checks import it_endpoint
+from voltlab.acquisition.checks import be_endpoint, it_endpoint
 from voltlab.acquisition.we1_record import LiveEvidence, Verified
 from voltlab.experiments import we1_plan
 
@@ -95,7 +95,8 @@ class We1Stream(Stream):
         if plan.method == "i-t" and it_endpoint.extended(params.get("profile")):
             self.trace["time_axis"] = self.base.trace["time_axis"] = CLOCK
         self.holds = plan.method == "CP" and bool(plan.current_count)
-        self.variable = plan.method == "PSA"
+        pre_points = be_endpoint.pre_points(params.get("profile")) if plan.method=="BE" else 0
+        self.variable = plan.method == "PSA" or bool(pre_points)
         self.be_endpoint = plan.method == "BE" and "profile" in params
         self.it_endpoint = plan.method == "i-t" and it_endpoint.has_charge(params.get("profile"))
         if design is not None:
@@ -103,7 +104,7 @@ class We1Stream(Stream):
             if coordinates is not None:
                 self.trace["designCoordinates"] = deepcopy(coordinates)
         self.limits = (
-            (we1_check.MAX_STRIP - 1, int(plan.duration * 1000)) if self.variable else (spec.length,)
+            (we1_check.MAX_STRIP - 1, int(plan.duration * 1000)) if plan.method=="PSA" else (spec.length,pre_points) if pre_points else (spec.length,)
         )
         self.record_limits = (plan.voltage_count, plan.current_count) if self.holds else self.limits
         items = self._items(self.base, "等待连接")

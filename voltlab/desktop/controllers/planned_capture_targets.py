@@ -95,6 +95,10 @@ def review(api, row):
             raise ValueError("BE 截止审核响应不完整")
         if any(response.get(k) != local.get(k) for k in ("automaticRange", "initialRangeCode")):
             raise ValueError("BE 自动量程审核与方案不符")
+        if response.get("preElectrolysis") != local.get("preElectrolysis"):
+            raise ValueError("BE 预电解审核与方案不符")
+        if "preElectrolysis" in local:
+            checked["preElectrolysis"] = deepcopy(local["preElectrolysis"])
         if local.get("automaticRange"):
             checked.update(automaticRange=True, initialRangeCode=local["initialRangeCode"])
         checked.update(ending=response["ending"], endpointGuardPoints=response["endpointGuardPoints"],
