@@ -9,7 +9,7 @@ const recordBrowser = (() => {
   const filters = { home: empty(), directory: empty() }
   let lastImport = null
   const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : item.archiveOriginal ? stampText(item.archiveOriginal) : item.we1 ? '' : stampText(item.file)
-  const warning = item => item.source !== 'instrument' ? ''
+  const warning = item => item.source !== 'instrument' || item.finish === '阶段快照（采集未结束）' ? ''
     : item.closed === false ? '端口关闭未确认' : item.exitSent === false ? '退出未确认' : ''
 
   function pointCount(item) {

@@ -3,6 +3,8 @@ let livePending = false,
   liveIssue = '',
   livePointCount = 0,
   liveShown = { points: -1, revision: -1 }
+let stageSnapshotReady = false,
+  stageSnapshotPending = false
 function freeze(on) {
   playing = on
   projectMenu.check()
@@ -29,6 +31,11 @@ function freeze(on) {
     ? '在独立窗口浏览历史记录，当前记录保持原状态'
     : '浏览已保存的实验与分析记录'
   for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt']) $(id).disabled = on
+  stageSnapshotReady = false
+  text('vlt', on && signalInput.active ? '阶段 VLT' : 'VLT')
+  $('vlt').title = on && signalInput.active
+    ? '另存已落盘的全部原始通道；不停止采集，不含临时分析，记录标为未完成'
+    : '保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。'
   $('snapshot').disabled = false
   text('snapshot', on ? '标记当前时刻' : '保存分析到历史记录')
   $('limit').disabled = on
@@ -124,6 +131,7 @@ async function poll(token) {
         liveShown = { points: info.points, revision: info.revision }
       }
       livePointCount = info.points
+      if (info.capture) updateStageSnapshot(info)
       const pct = info.total > 0 ? Math.floor((info.points / info.total) * 100) : null
       $('limit').value = pct == null ? 1 : Math.max(1, pct)
       text('pct', pct == null ? info.points.toLocaleString() + ' 点' : pct + '%')
@@ -171,6 +179,28 @@ async function poll(token) {
       issue(e)
       text('live', '回放异常，检查历史记录')
     }
+  }
+}
+function updateStageSnapshot(info) {
+  stageSnapshotReady = Math.max(info.points || 0, ...(info.capture.counts || [])) >= 2
+  $('vlt').disabled = !stageSnapshotReady || stageSnapshotPending
+}
+async function exportVisibleRecord() {
+  if (!playing && !signalInput.active) return status(await api('exportRecord', payload()))
+  if (!playing || !signalInput.active || !stageSnapshotReady || stageSnapshotPending) return
+  const record = signalInput.record
+  stageSnapshotPending = true
+  $('vlt').disabled = true
+  try {
+    const saved = await api('snapshotLive', { record })
+    if (saved)
+      status(
+        '阶段 VLT 已保存 · ' + saved.counts.map((n) => n.toLocaleString()).join(' / ') +
+          ' 点 · 原始采集不受影响 · ' + saved.path,
+      )
+  } finally {
+    stageSnapshotPending = false
+    if (playing && signalInput.record === record) $('vlt').disabled = !stageSnapshotReady
   }
 }
 async function play() {
@@ -366,6 +396,7 @@ function historyRef(item) {
 }
 function recordState(item) {
   if (item.state === 'complete') return '已收齐'
+  if (item.finish === '阶段快照（采集未结束）') return '阶段快照 · 未完成'
   if (item.state === 'stopped' && ['手动停止', '已停止'].includes(item.finish)) return '手动停止'
   if (item.finish === '异常中断') return '异常中断'
   return '未完成'
