@@ -90,6 +90,7 @@ class We1Stream(Stream):
             self._native(settings, self.context),
             self._meta(items),
             folder,
+            capture=True,
         )
 
     @staticmethod
@@ -208,6 +209,7 @@ class We1Stream(Stream):
                 self.initial,
                 "instrument",
                 flexible=(0, 1) if self.variable else (),
+                temporary_id=self.temporary_id,
             )
             with self.lock:
                 self.saved_file = True

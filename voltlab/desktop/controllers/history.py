@@ -18,7 +18,7 @@ from voltlab.workflow import sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
-from voltlab.workflow.storage import archive
+from voltlab.workflow.storage import archive, retention
 from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
@@ -229,8 +229,11 @@ def save_record_copy(api, cmd, p):
             if key not in keys:
                 key = _archive_token(api, path.name, dest)
             result.update(opened=key, archiveOriginal=path.name)
+        else:
+            retention.preserve(path, sessions.home())
         return result
     info = sessions.copy_record(path, selected)
+    retention.preserve(path, sessions.home())
     return dict(path=str(selected), **info)
 
 

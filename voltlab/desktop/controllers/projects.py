@@ -4,7 +4,8 @@ from pathlib import Path
 
 from voltlab.desktop import dialogs
 from voltlab.desktop.controllers.files import DATA_FILTER, DATA_TYPES
-from voltlab.workflow import projects
+from voltlab.workflow import projects, sessions
+from voltlab.workflow.storage import retention
 
 
 def boot(api, _cmd, _p):
@@ -32,6 +33,8 @@ def save(api, _cmd, state):
     if path is None:
         return None
     projects.save(path, api._items, state)
+    for temporary in api._temporary_runs.values():
+        retention.preserve(temporary, sessions.home())
     api._name = path.name
     report(api, None, False)
     return dict(name=path.name, path=str(path), count=len(api._items), plans=len(state["queue"]))

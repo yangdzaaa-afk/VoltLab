@@ -196,8 +196,41 @@ function receiveTests() {
     el('p', 'VLRX 是带条件说明的离线测试文件。这里不会打开串口或发送仪器命令。'),
   ])
 }
+async function recordRetentionSettings() {
+  const profile = await api('recordRetention')
+  const pending = await api('temporaryRecords')
+  const keep = el('input', '')
+  keep.type = 'checkbox'
+  keep.checked = profile.autoKeep
+  keep.setAttribute('aria-label', '自动保留新采集')
+  const save = btn('保存全局设置', async () => {
+    const saved = await api('setRecordRetention', { autoKeep: keep.checked })
+    status(saved.autoKeep ? '已开启自动保留' : '已关闭自动保留；新采集仍写入临时恢复记录')
+    await recordRetentionSettings()
+  })
+  const nodes = [
+    el('p', '本设置对后续新采集生效，不改变已开始的采集或旧文件。'),
+    line('自动保留新采集', keep),
+    el('p', '关闭之后仍逐批保存原始采样点，用于断电或异常退出后的恢复。暂时保留的结果在历史记录中可打开和另存。已有实验序列仍独立保留。'),
+    save,
+  ]
+  if (profile.warning) nodes.push(el('p', profile.warning))
+  if (pending.active) nodes.push(el('p', '正在测量，请正常结束后再决定是否放弃临时记录。'))
+  else if (pending.records.length) {
+    nodes.push(el('p', '本窗口有 ' + pending.records.length + ' 份已结束且可放弃的临时恢复记录。'))
+    for (const row of pending.records) nodes.push(el('small', row.file))
+    nodes.push(btn('关闭窗口并放弃上述临时记录…', async () => {
+      if (!confirm('确认关闭当前窗口，并放弃上述 ' + pending.records.length + ' 份可清理的临时采集记录（含原始点、标记和分析变更）？未保存的项目修改也会丢失。其他窗口、正常归档和异常中断记录不受影响。')) return
+      await api('closeDiscardTemporary', { nonce: pending.nonce, confirmed: true })
+    }))
+  } else nodes.push(el('p', '本窗口没有可明确放弃的临时记录。'))
+  if (pending.retained) nodes.push(el('p', pending.retained + ' 份恢复记录因异常、已有保存或其他窗口使用等原因仍保留。'))
+  nodes.push(el('p', '普通关闭、系统退出、崩溃均保留恢复记录，不会自动删除。'), btn('返回工作台设置', tools))
+  dialog('记录与恢复设置', nodes)
+}
 function tools() {
   dialog('工作台设置', [
+    btn('记录与恢复设置…', recordRetentionSettings),
     btn('图形与坐标轴', () => {
       $('box').close()
       panel(true)

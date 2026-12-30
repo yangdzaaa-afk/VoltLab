@@ -53,7 +53,7 @@ class Stream(Recording):
         self.measurement = measurement(source)
         items = attach_measurement(source.items, self.measurement)
         meta = describe_items(items, planned=source.lengths if self.phased else source.planned)
-        super().__init__(items, dict(settings, capture=self.context), meta, folder)
+        super().__init__(items, dict(settings, capture=self.context), meta, folder, capture=True)
         self.total = source.planned
 
     @property
@@ -227,7 +227,13 @@ class Stream(Recording):
                     due = changed and (rec is None or now - last_commit >= 0.075)
                     if ready and (done or due or revisions):
                         if rec is None:
-                            rec = Recorder(self.path, self.meta, self.initial, "capture")
+                            rec = Recorder(
+                                self.path,
+                                self.meta,
+                                self.initial,
+                                "capture",
+                                temporary_id=self.temporary_id,
+                            )
                         state = ("stopped" if capture.issue else "complete") if done else None
                         self._write(rec, capture, state)
                         last_commit = now

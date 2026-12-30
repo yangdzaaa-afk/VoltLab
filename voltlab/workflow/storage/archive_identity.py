@@ -26,7 +26,7 @@ def _canonical_directory(path):
     return path
 
 
-def mark_managed(db, path, root, source):
+def mark_managed(db, path, root, source, *, temporary_id=None):
     """Mark new app-generated live acquisitions, never imports or user exports."""
     if source not in ("capture", "instrument") or not _AUTO_NAME.fullmatch(path.name) or root is None:
         return
@@ -36,8 +36,15 @@ def mark_managed(db, path, root, source):
         return
     if path.absolute().parent != root or path.resolve(strict=True) != path.absolute():
         return
+    if temporary_id is not None and (
+        not isinstance(temporary_id, str) or not _ARCHIVE_ID.fullmatch(temporary_id)
+    ):
+        raise ValueError("临时记录标识无效")
     db.execute("create table archive_identity(id text primary key, name text not null)")
-    db.execute("insert into archive_identity values (?,?)", (uuid.uuid4().hex, path.name))
+    db.execute("insert into archive_identity values (?,?)", (temporary_id or uuid.uuid4().hex, path.name))
+    if temporary_id is not None:
+        db.execute("create table archive_retention(mode text not null)")
+        db.execute("insert into archive_retention values ('temporary')")
 
 
 def _stamp(path):
