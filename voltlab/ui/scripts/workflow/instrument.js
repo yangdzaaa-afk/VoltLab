@@ -885,3 +885,50 @@ function showCalibration(box, result) {
   if (c.relative_pct != null) data.push(['直接相除的电量差 / %', '', c.relative_pct, '非仪器误差'].join('\t'))
   finishInspection(box, result, title, table, data)
 }
+
+// Directly use the experiment editor, not another editable bench form. The
+// backend freezes the checked parameters and rejects unsupported fields.
+async function plannedInstrumentDialog() {
+  if (playing || watching || pendingScale || view !== 'wave') throw Error(instrumentLabel('请先结束采集并回到实验设计', 'Finish acquisition and return to experiment design'))
+  const reviewed = await api('instrumentPlanReview', { row: row() })
+  const box = el('div', '')
+  const program = reviewed.program
+  const label = program.internal.method
+  box.append(el('strong', instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')))
+  box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点 · ', ' points · ') + program.interval + ' s'))
+  const verified = el('dl', '')
+  for (const [key, val] of Object.entries(reviewed.raw)) {
+    if (key === 'charge' && val === '') continue
+    const name = defs[key]?.[0] || key
+    verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
+  }
+  box.append(el('p', instrumentLabel('以下为实际原始参比设定，不应用样品 RHE 或面积换算。', 'The following are resolved raw-reference settings; no sample RHE or area correction is applied.')), verified)
+  const statusLine = el('p', instrumentLabel('正在读取可用本机端口…', 'Reading available local ports…'))
+  box.append(statusLine)
+  dialog(instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])
+  const info = await api('instrumentInfo', { target: 'local' })
+  if (!box.isConnected || !$('box').open) return
+  const port = select([['', instrumentLabel('选择端口', 'Choose port')], ...info.ports.filter(p => !(info.blockedPorts || []).includes(p)).map(p => [p, p])])
+  if (port.options.length === 2) port.selectedIndex = 1
+  const isolated = el('input', '')
+  isolated.type = 'checkbox'
+  const confirmation = el('label', '')
+  confirmation.append(isolated, document.createTextNode(instrumentLabel(' 仪器空闲，已确认端口，所有外部电极夹断开。', ' Instrument idle, correct port confirmed, all external electrode clips disconnected.')))
+  const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
+    go.disabled = true
+    const last = { files, view, ...payload() }
+    try {
+      const reply = await api('instrumentPlanStart', { token: reviewed.token, port: port.value, confirmed: isolated.checked, paper: paper() })
+      await signalInput.present(reply, last, true)
+    } catch (e) {
+      statusLine.textContent = instrumentLabel('未启动；请关闭窗口后重新核对方案。', 'Not started; close and review the plan again.')
+      throw e
+    }
+  })
+  go.className = 'primary'
+  const update = () => { go.disabled = !port.value || !isolated.checked }
+  port.onchange = isolated.onchange = update
+  statusLine.textContent = info.ports.length ? '' : instrumentLabel('未发现可用端口。', 'No available ports.')
+  box.append(line(instrumentLabel('本机端口', 'Local port'), port), confirmation, go)
+  update()
+}

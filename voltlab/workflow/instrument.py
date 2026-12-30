@@ -358,6 +358,10 @@ class InstrumentStream(Stream):
                         "初始方向": "正向" if self.check.up else "负向",
                     }
                 )
+        if settings.get("plannedDeviceCheck") is not None:
+            if not self.check:
+                raise ValueError("方案映射只能用于已核对的内部采集")
+            self.info["核对的实验方案"] = settings["plannedDeviceCheck"]
         if self.batch_size > 1:
             self.info["每批最多点数"] = self.batch_size
         src = SimpleNamespace(

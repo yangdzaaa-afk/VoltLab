@@ -9,6 +9,7 @@ async function init() {
   }
   bind('ports', ports)
   bind('benchStart', instrumentDialog)
+  bind('runPlanBench', plannedInstrumentDialog)
   bind('trySignal', () => signalInput.open(code(tech)))
   bind('more', tools)
   bind('wave', () => switchView('wave'))

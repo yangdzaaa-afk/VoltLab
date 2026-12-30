@@ -22,6 +22,7 @@ from voltlab.workflow.we1_live import We1Stream
 DEVICE_STREAMS = (InstrumentStream, We1Stream)
 DEVICE_COMMANDS = {
     "instrumentStart",
+    "instrumentPlanStart",
     "instrumentWe1Start",
     "instrumentWe1Recover",
     "instrumentSpot",
@@ -35,6 +36,7 @@ DEVICE_COMMANDS = {
 # manual wait). A separate acquisition, probe or playback must not replace
 # the session before the sequence advances or is explicitly stopped.
 SEQUENCE_CONFLICTS = DEVICE_COMMANDS | {
+    "instrumentPlanReview",
     "instrumentInfo",
     "ports",
     "captureInspect",
@@ -52,6 +54,7 @@ def check_sequence(api, command):
 # Until the last poll, the browser uses provisional row numbers for incoming
 # channels. Leaving the actual library unchanged makes even a zero-point abort safe.
 MUTATIONS = {
+    "instrumentPlanReview",
     *DEVICE_COMMANDS,
     "captureInspect",
     "captureStart",
@@ -80,6 +83,7 @@ MUTATIONS = {
 class Workspace:
     def __init__(self):
         self.station = None
+        self.plan_offer = None
         self.token = None
         self.instrument = False
         self.source = None
@@ -335,6 +339,7 @@ def _start_record(api, run):
     api._chart = api._editor = api._bounds = None
     api._stage_sheet = api._current_stages = None
     work.pending, work.source, work.token = True, None, None
+    work.plan_offer = None
     work.ids = []
     work.instrument = isinstance(run, DEVICE_STREAMS)
     return dict(
@@ -372,7 +377,7 @@ BENCH_START_FIELDS = frozenset(
 )
 
 
-def bench(api, cmd, p):
+def bench(api, cmd, p, *, plan_context=None):
     _idle(api)
     if cmd == "instrumentStart" and (not isinstance(p, dict) or p.keys() - BENCH_START_FIELDS):
         raise ValueError("工作站台架检查包含未支持的参数；当前不接收真实样品方案或样品截止条件")
@@ -456,6 +461,8 @@ def bench(api, cmd, p):
         settings.update(
             mode="raw", paper=preferences(options.get("paper", {})), shift=str(reference(settings["ref"]))
         )
+    if plan_context is not None:
+        settings["plannedDeviceCheck"] = plan_context
     return _start_record(
         api,
         InstrumentStream(
