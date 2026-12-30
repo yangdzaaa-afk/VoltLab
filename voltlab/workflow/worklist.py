@@ -486,6 +486,7 @@ def details(group):
         title=group["title"],
         created=group["created"],
         **({"trial": True} if group.get("trial") else {}),
+        **({"transport": group["transport"]} if group.get("transport") else {}),
         steps=steps,
         state=group["state"],
     )
@@ -530,7 +531,9 @@ def reopen(key, items):
 
 
 def prior(group, step):
-    items, o, state = sessions.load(record_path(step))
+    items, o, state = sessions.load(
+        record_path(step), single_input=group.get("transport") == "memory-usb"
+    )
     batch = o.get("batch", {})
     if (
         batch.get("key") != step.get("origin", group["key"])
@@ -549,6 +552,17 @@ def prior(group, step):
             or any((name.metadata or {}).get("试读方案") != step["plan"] for name, _ in items)
         ):
             raise ValueError("试读方案、方法或通道与记录不符")
+        if group.get("transport") and (
+            group["transport"] != "memory-usb"
+            or batch.get("transport") != "memory-usb"
+            or not step.get("frozen")
+            or any(
+                n.metadata.get("合成采集帧") is not True
+                or n.metadata.get("核对的实验方案") != step["frozen"]
+                for n, _ in items
+            )
+        ):
+            raise ValueError("采集帧来源或冻结程序与序列不符")
         if state == "complete":
             _trial_integrity(sessions.describe(record_path(step)))
             lengths = step["lengths"]
@@ -692,14 +706,21 @@ class Workspace:
                         channel = o["capture"]["channel"]
                         items = [items[channel]]
                         label = items[0][0].metadata.get("通道") or "通道 " + str(channel + 1)
-                        step["source"] = f"模拟信号 · {step['type']} · {label}"
+                        kind = "合成 USB 帧" if group.get("transport") == "memory-usb" else "模拟信号"
+                        step["source"] = f"{kind} · {step['type']} · {label}"
                     step.update(state=state, mode=o["mode"], points=len(items[0][1][1]))
                     n, d = items[0]
-                    step["check"] = check_limit(n, d, step["plan"]) if step["plan"] else None
-                    result = analyze_saved(group, step, items, o, prepare, preview=state != "complete")[1]
-                    step["note"] = " · ".join(
-                        str(v) for v in result[2] if v not in getattr(result, "checks", [])
-                    )[:1200]
+                    if group.get("transport") == "memory-usb" and len(d[1]) == 1 and state != "complete":
+                        step["check"] = None
+                        step["note"] = "已保留一个原始采样点，可在历史记录查看；不绘制或分析曲线"
+                    else:
+                        step["check"] = check_limit(n, d, step["plan"]) if step["plan"] else None
+                        result = analyze_saved(
+                            group, step, items, o, prepare, preview=state != "complete"
+                        )[1]
+                        step["note"] = " · ".join(
+                            str(v) for v in result[2] if v not in getattr(result, "checks", [])
+                        )[:1200]
                 except Exception as exc:
                     step.update(state="error", error=str(exc) or "核对记录失败")
             self.current = None

@@ -48,7 +48,8 @@ const trialQueue = (() => {
     ])
   }
 
-  async function open(parent = null) {
+  async function open(parent = null, frameMode = false) {
+    frameMode = frameMode || parent?.transport === 'memory-usb'
     if (active || checking || playing) return
     const rows = parent ? null : queue
     if (!parent && !rows.length) throw Error(trialbatchLabel('请先在左侧设置条件并加入实验序列', 'Set conditions on the left and add them to the experiment sequence.'))
@@ -62,7 +63,7 @@ const trialQueue = (() => {
     dialog(trialbatchLabel('连续试读', 'Sequential trial'), [checkingText])
     let group
     try {
-      group = await api('trialReview', { parent: parent?.key, rows, title, options })
+      group = await api('trialReview', { parent: parent?.key, rows, title, options, ...(frameMode ? {transport: 'memory-usb'} : {}) })
     } finally {
       checking = false
     }
@@ -147,12 +148,12 @@ const trialQueue = (() => {
       list,
       box(
         'batchFoot',
-        el('span', trialbatchLabel('仅使用模拟信号，全部通道自动保存。显示速度不改变采样条件。', 'Simulated signals only; all channels are saved automatically. Display speed does not change sampling conditions.')),
+        el('span', frameMode ? trialbatchLabel('内存驱动生成合成 USB 帧，不开真实端口。各项独立保存；停止或异常不自动运行下一项。', 'Synthetic USB frames, no physical port. Each step saves separately; stop or fault halts the queue.') : trialbatchLabel('仅使用模拟信号，全部通道自动保存。显示速度不改变采样条件。', 'Simulated signals only; all channels are saved automatically. Display speed does not change sampling conditions.')),
         btn(trialbatchLabel('返回', 'Back'), () => (parent ? batches.details(parent.key) : $('box').close())),
         begin,
       ),
     )
-    dialog(parent ? trialbatchLabel('继续试读未完成项', 'Resume unfinished trials') : trialbatchLabel('连续试读', 'Sequential trial'), [panel])
+    dialog(frameMode ? trialbatchLabel('采集序列演练 · 离线', 'Acquisition rehearsal · offline') : parent ? trialbatchLabel('继续试读未完成项', 'Resume unfinished trials') : trialbatchLabel('连续试读', 'Sequential trial'), [panel])
   }
 
   function cleanupWait(owner) {

@@ -555,7 +555,9 @@ function showVlt(data, item) {
       : '只收到一个采样点，保留读数，不绘制曲线。'
     pane.append(el('strong', data.title), el('p', explanation))
     for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
-    const receipt = data.we1
+    const receipt = data.frameRehearsal
+      ? (typeof planLabel === 'function' ? planLabel('合成 USB 帧，未打开真实端口。', 'Synthetic USB frame; no physical port was opened.') : '合成 USB 帧，未打开真实端口。')
+      : data.we1
       ? (data.closed ? '串口已关闭。' : '串口关闭未确认。') +
         (data.exitSent ? ' 已发送退出序列。' : ' 未记录退出序列。')
       : data.closed

@@ -79,6 +79,15 @@ def load(path, revision=None, cut=False, *, single_input=False):
             counts=counts,
             recording=True,
             single_input=single_input and current and source == "instrument",
+            frame_input=(
+                single_input
+                and current
+                and source == "capture"
+                and isinstance(context, dict)
+                and context.get("origin") == "synthetic"
+                and isinstance(settings.get("batch"), dict)
+                and settings["batch"].get("transport") == "memory-usb"
+            ),
             split=split,
             independent=independent,
         )

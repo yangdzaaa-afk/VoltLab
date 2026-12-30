@@ -65,6 +65,7 @@ function table(rows, info) {
   text('total', sequenceLabel(rows.length + ' 项', rows.length + ' items'))
   $('save').disabled = !rows.length
   $('trialQueue').disabled = !rows.length
+  if ($('frameQueue')) $('frameQueue').disabled = !rows.length
 }
 function editWaiting(rows, index) {
   if (pendingScale || queue !== rows) return

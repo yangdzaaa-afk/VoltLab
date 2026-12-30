@@ -45,6 +45,8 @@ def _adc_metadata(spec):
 class InstrumentStream(Stream):
     """Own the device on the recording thread. Never wait for the GUI or chart."""
 
+    record_source = "instrument"
+
     def __init__(
         self,
         *,
@@ -63,7 +65,11 @@ class InstrumentStream(Stream):
         if (
             confirmed is not True
             or type(port) is not str
-            or not (port.startswith("COM") and port[3:].isascii() and port[3:].isdigit())
+            or not (
+                (port == "memory-usb" and callable(driver))
+                if self.record_source == "capture"
+                else (port.startswith("COM") and port[3:].isascii() and port[3:].isdigit())
+            )
         ):
             raise ValueError("请核实仪器空闲、端口正确且电极夹已断开")
         self.noise = noise_input.resolve(noise_current, internal, interval, points)
@@ -110,15 +116,21 @@ class InstrumentStream(Stream):
             self.batch_size = dummy.ft_resistor.BATCH
         elif self.method in (*dummy.STEPS, "STEP", "CV", "LSV", "TAFEL") and interval <= 0.020:
             self.batch_size = min(8, max(1, round(0.040 / interval)))
-        self.driver = driver or (
-            dummy.acquire if self.check else noise_input.acquire if self.noise else ocpt_run.acquire
+        self.driver = (
+            driver
+            if driver is not None
+            else (
+                dummy.acquire if self.check else noise_input.acquire if self.noise else ocpt_run.acquire
+            )
         )
         self.remote_noise = self.noise is not None and driver is not None
         self.trace = {}
         self.recorder = None
         self.spec = None
         self.created = datetime.now().astimezone().isoformat(timespec="milliseconds")
-        label = "内置电阻" if self.check else "空载检查"
+        label = (
+            "合成 USB 帧" if self.record_source == "capture" else "内置电阻" if self.check else "空载检查"
+        )
         self.title = f"{self.method} · {label} " + self.created[11:19].replace(":", "-")
         self.compound = (
             Components(self.check, ARRIVAL)
@@ -373,7 +385,11 @@ class InstrumentStream(Stream):
             items=self._items("等待连接"),
             method=self.method,
             planned=points,
-            origin="internal" if self.check else "isolated",
+            origin="synthetic"
+            if self.record_source == "capture"
+            else "internal"
+            if self.check
+            else "isolated",
             sample_bytes=self.compound.size if self.compound else timing.mode,
             path=None,
         )
@@ -479,7 +495,7 @@ class InstrumentStream(Stream):
             self.path,
             describe_items(self._items("准备采集"), planned=self.total),
             self.initial,
-            "instrument",
+            self.record_source,
             temporary_id=self.temporary_id,
         )
         with self.lock:

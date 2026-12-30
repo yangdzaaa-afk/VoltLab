@@ -8,9 +8,9 @@ from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
-from voltlab.desktop.controllers import capture, trials
+from voltlab.desktop.controllers import capture, frame_sequence, trials
 from voltlab.experiments.station import validate, wait_before
-from voltlab.workflow import coulometry, fourier, pulse_review, worklist
+from voltlab.workflow import coulometry, fourier, pulse_review, sequence_plan, worklist
 from voltlab.workflow.incoming import can_find_peaks
 from voltlab.workflow.streaming import Stream
 
@@ -93,6 +93,16 @@ def review(api, p):
     capture._idle(api)
     batch = api._batch
     batch.ensure_idle()
+    if (
+        batch.group
+        and batch.group.get("transport") == frame_sequence.MODE
+        and batch.group["state"] == "ready"
+    ):
+        batch.group = None  # A failed replacement must not leave a stale review executable.
+    if not isinstance(p, dict) or p.keys() - {"parent", "rows", "title", "options", "transport"}:
+        raise ValueError("序列核对不接受端口或其他执行参数")
+    if "transport" in p and p["transport"] != frame_sequence.MODE:
+        raise ValueError("此序列不支持真实 USB 端口")
     previous = worklist.load(p["parent"]) if p.get("parent") else None
     if previous:
         if not previous.get("trial"):
@@ -106,6 +116,16 @@ def review(api, p):
         raise ValueError("请先编排 1 至 500 项实验")
     group = worklist.new_group(title)
     group["trial"] = True
+    transport = previous.get("transport") if previous else p.get("transport")
+    if (previous and "transport" in p and transport != p["transport"]) or transport not in (
+        None,
+        frame_sequence.MODE,
+    ):
+        raise ValueError("序列来源已变化，不能切换驱动")
+    if transport:
+        if len(rows) > sequence_plan.MAX_STEPS:
+            raise ValueError(f"采集帧序列最多 {sequence_plan.MAX_STEPS} 项")
+        group["transport"] = transport
     if previous:
         group["parent"] = previous["key"]
     errors = []
@@ -119,7 +139,8 @@ def review(api, p):
                 continue
             validate([row])
             options = old["settings"] if old else p.get("options", {})
-            step = _step(group, i, len(rows), row, options)
+            builder = frame_sequence.prepare if transport else _step
+            step = builder(group, i, len(rows), row, options)
             if old:
                 old_mode = old["settings"]["mode"]
                 if old_mode in step["choices"]:
@@ -131,6 +152,8 @@ def review(api, p):
         return dict(errors=errors)
     if all(s["state"] == "complete" for s in group["steps"]):
         raise ValueError("此序列已完成，全部记录可以直接打开")
+    if transport:
+        sequence_plan.budget(group["steps"])
     return batch.accept(group)
 
 
@@ -241,8 +264,24 @@ def begin(api, p):
     step = group["steps"][batch.position]
     if step["state"] != "pending":
         raise ValueError("当前试读已变化，请重新核对")
+    framed = group.get("transport") == frame_sequence.MODE
+    if framed and p.keys() - {"key", "seconds", "waitAck"}:
+        raise ValueError("内存帧序列不接受端口、设备确认或临时替换程序")
     if (waiting := _waiting_gate(group, step, batch.position, p.get("waitAck"))) is not None:
         return waiting
+    if framed:
+        run = None
+        try:
+            run = frame_sequence.FrameRun(step, p["seconds"])
+            return _attach(api, batch, group, step, run, framed=True)
+        except Exception as exc:
+            # No retry/advance, even from an API caller that never receives the UI error.
+            if run is not None and run.thread.ident is not None:
+                run.close()
+            group["state"] = "stopped"
+            step.update(state="error", error=str(exc) or "本项未能开始")
+            worklist.save(group)
+            raise
     source = _source(step["plan"])
     settings = deepcopy(step["settings"])
     if (
@@ -253,7 +292,14 @@ def begin(api, p):
     ):
         raise ValueError("试读条件已变化，请重新核对序列")
     run = Stream(source, settings, seconds=p["seconds"], follow_phase=getattr(source, "phased", False))
+    return _attach(api, batch, group, step, run)
+
+
+def _attach(api, batch, group, step, run, *, framed=False):
     step.update(file=run.path.name, state="recording")
     batch.current, batch.run = step, run
     worklist.save(group)
-    return dict(index=batch.position, **capture._start_record(api, run))
+    reply = capture._start_record(api, run)
+    if framed:
+        api._capture.instrument = False  # published library items belong to the offline source
+    return dict(index=batch.position, **reply)

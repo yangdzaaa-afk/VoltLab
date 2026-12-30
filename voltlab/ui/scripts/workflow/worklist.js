@@ -81,6 +81,7 @@ const batches = (() => {
   function attach() {
     bind('matchQueue', () => open(true))
     bind('trialQueue', () => trialQueue.open())
+    bind('frameQueue', () => trialQueue.open(null, true))
     bind('batchFiles', () => open(false))
     bind('batchHistory', history)
   }

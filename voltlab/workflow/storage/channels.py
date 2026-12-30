@@ -111,6 +111,7 @@ def read_channels(
     counts=None,
     recording=False,
     single_input=False,
+    frame_input=False,
     split=False,
     independent=False,
 ):
@@ -181,6 +182,16 @@ def read_channels(
                 )
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
+        )
+        one = one or (
+            frame_input
+            and recording
+            and not complete
+            and counts is None
+            and len(rows) == 1
+            and ((k == "t" and name.technique == "i-t") or (k == "E" and name.technique in ("CV", "LSV")))
+            and (name.metadata or {}).get("格式") == "VoltLab USB 合成原码"
+            and (name.metadata or {}).get("合成采集帧") is True
         )
         if not separate and len(buf) < (8 if one else 16) * cols:
             raise ValueError("记录尚不足两个点")
