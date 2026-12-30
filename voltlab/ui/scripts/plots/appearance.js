@@ -22,10 +22,14 @@ const appearanceUI = (() => {
   ]
   const key = (r) => JSON.stringify([r.name, r.which || 0])
   function show(g, labels) {
+    const timed = !!g.timeAxis
+    $('timeUnits').hidden = $('timeAxisInputHint').hidden = !timed
+    for (const [key, title] of [['xmin', '下限'], ['xmax', '上限'], ['xstep', '间隔']])
+      field(key).parentElement.firstChild.textContent = 'X ' + title + (timed ? ' / s' : '')
     $('chargeUnits').hidden = !labels[1].startsWith('Charge (')
     $('voltageUnits').hidden = !labels[1].startsWith('Voltage (')
     $('currentUnits').hidden = !$('chargeUnits').hidden || !$('voltageUnits').hidden || $('mode').value === 'currentRatio'
-    field('xLabel').placeholder = labels[0]
+    field('xLabel').placeholder = g.timeAxis?.label || labels[0]
     field('yLabel').placeholder = labels[1]
     $('curveAppearance').disabled = !!g.managed || !g.traces?.length
     $('curveAppearance').title = g.managed

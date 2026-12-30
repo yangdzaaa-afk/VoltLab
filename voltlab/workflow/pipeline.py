@@ -38,7 +38,7 @@ def raw_view(o):
         paper={
             k: v
             for k, v in o.get("paper", {}).items()
-            if k in ("unit", "chargeUnit", "voltageUnit", "layout", "theme")
+            if k in ("unit", "chargeUnit", "voltageUnit", "timeUnit", "layout", "theme")
         },
     )
 

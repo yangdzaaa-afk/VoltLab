@@ -7,6 +7,7 @@ from openpyxl import Workbook
 
 from voltlab.analysis.processing import NAMES, integer
 from voltlab.data.tables import columns, literal
+from voltlab.reporting import time_axis
 from voltlab.reporting.sheets import (
     corrosion,
     fourier,
@@ -236,13 +237,17 @@ def book(result, items, o):
             sheet.append(["X", labels[0], "Y", labels[1]])
             sheet.append(["斜率", "截距", "R²"])
             sheet.append(list(rows.fit))
-    for group, data in [("结果", rows), ("原始", [(name, x, y, f) for name, (k, x, y, f) in items])]:
+    shown_labels, shown_rows, _ = time_axis.display_table(result, o.get("paper"))
+    for group, data in [
+        ("结果", shown_rows),
+        ("原始", [(name, x, y, f) for name, (k, x, y, f) in items]),
+    ]:
         for i, (name, x, y, f) in enumerate(data, 1):
             first = ["文件", "'" + name] + (
                 ["文件扫速 / mV/s", name.scan] if getattr(name, "scan", None) else []
             )
             headers, arrays = columns(
-                name, x, y, f, kind=items[i - 1][1][0] if group == "原始" else None, labels=labels
+                name, x, y, f, kind=items[i - 1][1][0] if group == "原始" else None, labels=shown_labels
             )
             _pages(wb, group + str(i), first, headers, arrays)
     buf = io.BytesIO()

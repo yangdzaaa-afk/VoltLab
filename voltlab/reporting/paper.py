@@ -17,7 +17,7 @@ from matplotlib.ticker import (
 )
 
 from voltlab.data import phases
-from voltlab.reporting import annotations, appearance, layers
+from voltlab.reporting import annotations, appearance, layers, time_axis
 
 preset_dir = Path.home() / ".codex/chart-presets"
 if getattr(sys, "frozen", False):
@@ -90,9 +90,11 @@ def range_config(labels, cfg, geometry=None):
     return cfg
 
 
-def get_bounds(result, cfg=None):
+def get_bounds(result, cfg=None, *, time_display=None):
     cfg = range_config(result[0], cfg)
     labels, rows, _ = result
+    time_display = time_display or time_axis.choose(result, cfg)
+    divisor = time_display.divisor if time_display else 1.0
     bounds = []
     for idx, key in enumerate(("x", "y"), 1):
         lo = min(float(np.min(r[idx])) for r in rows)
@@ -123,7 +125,12 @@ def get_bounds(result, cfg=None):
                 a, c = float(cfg[key + "min"]), float(cfg[key + "max"])
                 if not a < c or not math.isfinite(c - a):
                     raise ValueError(key.upper() + " 轴上下限无效")
-                bounds.append((a, c, tick or nice_step(a, c)))
+                step = tick or (
+                    nice_step(0.0, (c - a) / divisor) * divisor
+                    if key == "x" and divisor != 1
+                    else nice_step(a, c)
+                )
+                bounds.append((a, c, step))
                 continue
             if cfg.get(key + "min", "") != "" and float(cfg[key + "min"]) < hi:
                 lo = float(cfg[key + "min"])
@@ -131,6 +138,8 @@ def get_bounds(result, cfg=None):
                 hi = float(cfg[key + "max"])
             if not tick and labels[idx - 1] in ("File index", "Point") and hi - lo < 5:
                 tick = 1.0
+            if not tick and key == "x" and divisor != 1 and lo < hi:
+                tick = nice_step(0.0, (hi - lo) / divisor) * divisor
             left, right, step = limits(lo, hi, tick)
             # Leave clear space around a vertex without adding fractional tick labels.
             gap = 0.12 * step
@@ -166,13 +175,18 @@ def log_window(axis, low, high):
     axis.set_minor_formatter(NullFormatter())
 
 
-def set_ticks(axis, step):
-    digits = max(0, -Decimal(str(float(f"{step:.12g}"))).normalize().as_tuple().exponent)
+def set_ticks(axis, step, divisor=1.0):
+    shown_step = step / divisor
+    digits = max(0, -Decimal(str(float(f"{shown_step:.12g}"))).normalize().as_tuple().exponent)
+    if divisor != 1:
+        # Manually entered second ticks can become repeating fractions in
+        # minutes/hours. Keep labels concise while still separating ticks.
+        digits = min(digits, max(0, math.ceil(-math.log10(shown_step)) + 2))
 
     def fmt(value, _):
         if abs(value) < step * 1e-8:
             value = 0.0
-        return f"{value:.{digits}f}".replace("-", "−")
+        return f"{value / divisor:.{digits}f}".replace("-", "−")
 
     axis.set_major_locator(MultipleLocator(step))
     axis.set_major_formatter(FuncFormatter(fmt))
@@ -196,7 +210,8 @@ def chart(
     cfg = range_config(labels, settings, geometry)
     buf = io.BytesIO()
     layout = cfg.get("layout", "single")
-    bounds = bounds or get_bounds(result, cfg)
+    time_display = time_axis.choose(result, cfg, extent=time_axis.planned_extent(result, bounds))
+    bounds = bounds or get_bounds(result, cfg, time_display=time_display)
     with chart_style(layout=layout):
         import matplotlib
 
@@ -237,6 +252,7 @@ def chart(
             ax = fig.add_axes(rect)
         for idx, key in enumerate(("x", "y")):
             low, high, step = bounds[idx]
+            divisor = time_display.divisor if key == "x" and time_display else 1.0
             if cfg.get(key + "min", "") != "":
                 low = float(cfg[key + "min"])
             if cfg.get(key + "max", "") != "":
@@ -258,12 +274,16 @@ def chart(
                 if cfg.get(key + "step", "") != "":
                     step = float(cfg[key + "step"])
                 elif cfg.get(key + "min", "") != "" or cfg.get(key + "max", "") != "":
-                    step = nice_step(low, high)
+                    step = (
+                        nice_step(0.0, (high - low) / divisor) * divisor
+                        if divisor != 1
+                        else nice_step(low, high)
+                    )
                 if not math.isfinite(step) or step <= 0:
                     raise ValueError("刻度间隔必须为正")
                 if (high - low) / step > 40:
                     raise ValueError("主刻度太密，请增加间隔")
-                set_ticks(getattr(ax, key + "axis"), step)
+                set_ticks(getattr(ax, key + "axis"), step, divisor)
             getattr(ax, "set_" + key + "lim")(low, high)
         if labels[0].startswith("Z′ (") and labels[1].startswith("−Z″ (") and cfg.get("aspect") != "auto":
             # Equal physical units. Keep very flat spectra readable and allow manual override.
@@ -303,6 +323,10 @@ def chart(
                 x=list(ax.get_xlim()),
                 y=list(ax.get_ylim()),
                 log=ax.get_xscale() == "log",
+            )
+        if geometry is not None and time_display:
+            geometry["timeAxis"] = dict(
+                unit=time_display.unit, divisor=time_display.divisor, label=time_display.label
             )
         if geometry is not None and hasattr(rows, "metrics"):
             geometry.update(warning=rows.warning, segments=rows.segments, fit=bool(rows.fit))
@@ -501,7 +525,10 @@ def chart(
                 geometry.update(ratioThreshold=cutoff, ratioHits=rows.ratio_hits)
         if hasattr(rows, "hand"):
             layers.manual(ax, rows, colors)
-        ax.set_xlabel(appearance.plain(cfg.get("xLabel", "")) or labels[0], parse_math=False)
+        xlabel = appearance.plain(cfg.get("xLabel", ""))
+        ax.set_xlabel(
+            time_display.title(xlabel) if time_display else xlabel or labels[0], parse_math=False
+        )
         ax.set_ylabel(appearance.plain(cfg.get("yLabel", "")) or labels[1], parse_math=False)
         title = caption or appearance.plain(cfg.get("chartTitle", "")) or getattr(rows, "title", "")
         if title:

@@ -285,6 +285,14 @@
             <option>nV</option>
           </select></label
         >
+        <label id="timeUnits" hidden
+          >时间轴显示单位<select name="timeUnit">
+            <option value="auto">按时长自动</option>
+            <option value="s">秒 (s)</option>
+            <option value="min">分钟 (min)</option>
+            <option value="h">小时 (h)</option>
+          </select></label
+        >
         <label id="chargeUnits" hidden
           >电量单位<select name="chargeUnit">
             <option value="auto">自动选择</option>
@@ -374,7 +382,7 @@
               </select></label
             >
           </div>
-          <p>手填的轴标题只改变文字，换单位请使用电流单位选项。</p>
+          <p>手填的轴标题只改变文字，换单位请使用上方单位选项。时间轴标题会保留实际显示单位。</p>
         </details>
         <h2>坐标轴</h2>
         <div class="pair">
@@ -392,7 +400,8 @@
         </div>
         <input hidden name="rangeX" /><input hidden name="rangeY" />
         <div id="axes"></div>
-        <p>留空自动选择整齐的刻度。范围和间隔按图上单位填写。频率轴使用对数刻度。</p>
+        <p>留空自动选择整齐的刻度。频率轴使用对数刻度；其他轴范围和间隔按图上单位填写。</p>
+        <p id="timeAxisInputHint" hidden>时间 X 轴范围、刻度间隔、分析选区和标注固定按秒 (s) 输入；只改变图中时间显示单位，不影响原始数据。</p>
         <button id="writePlotProfile" type="button">设为我的默认图形</button>
         <div class="foot">
           <button id="readPlotProfile" type="button">使用我的默认</button
