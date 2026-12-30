@@ -17,7 +17,13 @@ const recordBrowser = (() => {
   const filters = { home: empty(), directory: empty() }
   let lastImport = null
   const stamp = (item) =>
-    item.started ? item.started.slice(0, 19).replace('T', ' ') : item.we1 ? '' : stampText(item.file)
+    item.started
+      ? item.started.slice(0, 19).replace('T', ' ')
+      : item.archiveOriginal
+        ? stampText(item.archiveOriginal)
+        : item.we1
+          ? ''
+          : stampText(item.file)
   const warning = (item) =>
     item.source !== 'instrument'
       ? ''
@@ -302,7 +308,9 @@ const recordBrowser = (() => {
             : device
               ? [item.sample, method]
               : [item.sample, item.plan, item.first]
-        const name = [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
+        const name = item.archiveOriginal
+          ? item.file
+          : [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
         const badge = el(
@@ -321,6 +329,7 @@ const recordBrowser = (() => {
               : sources[item.source] || '记录'
         const parts = [
           stamp(item),
+          item.archiveOriginal ? '已归档' : '',
           device ? '' : item.technique,
           origin,
           item.conditions,
@@ -346,6 +355,7 @@ const recordBrowser = (() => {
       const contents = [
         node.textContent,
         title,
+        item.archiveOriginal,
         item.first,
         item.plan,
         methodNames[item.technique],

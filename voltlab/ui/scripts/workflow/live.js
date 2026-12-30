@@ -444,11 +444,17 @@ function appendRecordCopy(file) {
   $('live').append(button)
 }
 function saveWholeRecord(item) {
-  const save = btn('另存整份记录', async () => {
-    save.disabled = true
+  async function write(command, buttons = []) {
+    for (const button of buttons) button.disabled = true
     try {
-      const saved = await api('copyRecord', historyRef(item))
+      const saved = await api(command, historyRef(item))
       if (!saved) return
+      if (saved.moved)
+        Object.assign(item, {
+          file: saved.file,
+          opened: saved.opened,
+          archiveOriginal: saved.archiveOriginal,
+        })
       const desc = [
         recordBrowser.warning(saved),
         recordState(saved),
@@ -458,18 +464,47 @@ function saveWholeRecord(item) {
       ].filter(Boolean)
       const message = el('p', saved.path)
       message.className = 'recordLocation'
-      dialog('已另存整份记录', [
+      const detail =
+        command === 'archiveRecord'
+          ? saved.moved
+            ? '已确认目标可独立打开，原自动归档已移动。'
+            : '已保存副本，未移动原归档。' +
+              (saved.reason || '') +
+              (saved.retained ? '\n保留位置：' + saved.retained : '')
+          : '原记录已保留。'
+      dialog(saved.moved ? '归档另存成功' : '已另存整份记录', [
         el('strong', desc.join(' · ')),
         message,
+        el('p', detail),
         btn('返回历史记录', historyList),
         btn('完成', () => $('box').close()),
+      ])
+    } finally {
+      for (const button of buttons) button.disabled = false
+    }
+  }
+  const save = btn('另存整份记录', async () => {
+    save.disabled = true
+    try {
+      const options = await api('recordSaveOptions', historyRef(item))
+      if (!options.canMove) return await write('copyRecord')
+      const move = btn('归档另存（移动原件）', () => write('archiveRecord', [move, copy]))
+      const copy = btn('复制另存（保留原件）', () => write('copyRecord', [move, copy]))
+      dialog('另存整份记录', [
+        el(
+          'p',
+          '归档另存会在核对目标文件完整且可重新打开后，移动这份已结束的自动归档。复制另存保留两份。',
+        ),
+        move,
+        copy,
+        btn('返回历史记录', historyList),
       ])
     } finally {
       save.disabled = false
     }
   })
   save.className = 'recordCopy'
-  save.title = '另存所有已写入的数据、通道、标记和分析变更。保持原有完成状态。'
+  save.title = '另存所有已写入的数据、通道、标记和分析变更。已结束的自动归档可以移动，其他记录仅复制。'
   return save
 }
 async function timelineView(item) {
