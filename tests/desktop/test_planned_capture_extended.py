@@ -291,4 +291,4 @@ def test_new_parameter_mismatch_rejected_without_enumerating(monkeypatch, method
 
 
 def test_coverage_no_implicit_mapping_of_remaining_methods():
-    assert set(METHODS) - planned_capture.SUPPORTED == {"be", "impt", "psa"}
+    assert set(METHODS) - planned_capture.SUPPORTED == {"be", "impt"}

@@ -12,6 +12,7 @@ from uuid import uuid4
 from voltlab.acquisition import dummy, noise_input, ocpt_run, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
+from voltlab.experiments import remaining_capture
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.station import (
     rebase,
@@ -23,7 +24,7 @@ from voltlab.experiments.station import (
 
 PULSE_SCAN = frozenset(("dpv", "npv", "dnpv", "swv", "acv", "shacv"))
 PULSE_TIMED = frozenset(("dpa", "ddpa", "tpa"))
-WE1 = frozenset(("cp", "cpcr", "istep", "hmv"))
+WE1 = frozenset(("cp", "cpcr", "istep", "hmv", "psa"))
 SUPPORTED = (
     frozenset(
         (
@@ -385,6 +386,12 @@ def impedance(method, raw):
 
 
 def resolve(row):
+    if (
+        isinstance(row, dict)
+        and isinstance(row.get("tech"), str)
+        and row["tech"] in remaining_capture.HELD
+    ):
+        raise ValueError(remaining_capture.HELD[row["tech"]])
     if not isinstance(row, dict) or row.get("tech") not in SUPPORTED:
         raise ValueError("当前方法尚未接入按方案采集；不会替代运行其他检查")
     if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
@@ -410,6 +417,8 @@ def resolve(row):
     summary = validate([row])[0]
     raw = rebase(row, "raw")
     fixed_common(raw)
+    if method == "psa":
+        return remaining_capture.psa(row, raw), raw
     if method in WE1 - {"cp"}:
         return we1_extra(method, row, raw, summary), raw
     if method == "cp":
@@ -486,6 +495,8 @@ def resolve(row):
 
 
 def details(row, checked):
+    if row["tech"] == "psa":
+        return remaining_capture.psa_details(row)
     if row["tech"] == "eis":
         p = dummy.resolve(checked["internal"], checked["interval"], checked["points"])
         return dict(
@@ -504,9 +515,17 @@ def details(row, checked):
 
 
 def acquisition_targets(_api, _cmd, p):
-    if not isinstance(p, dict) or set(p) != {"method"} or p["method"] not in SUPPORTED:
-        raise ValueError("当前方法尚未接入按方案采集")
+    if not isinstance(p, dict) or set(p) != {"method"} or not isinstance(p["method"], str):
+        raise ValueError("请核对采集方法")
     method = p["method"]
+    if method in remaining_capture.HELD:
+        raise ValueError(remaining_capture.HELD[method])
+    if method not in SUPPORTED:
+        raise ValueError("当前方法尚未接入按方案采集")
+    if method == "psa":
+        # The programmable external backend only represents its own verified methods.
+        # A new availability flag must not silently substitute it for tagged, variable-length PSA.
+        return ["we1-dummy-only"]
     existing = scope(method)
     if not targets.available(method):
         return [existing]
@@ -576,6 +595,7 @@ def _start(api, p):
             "acceptNativeFrequencyGrid",
             "acceptAlertOnly",
             "acceptRdeDisconnected",
+            "acceptVariableEndpoint",
         }
         or not {"token", "port", "confirmed", "paper"} <= p.keys()
         or not offer
@@ -595,8 +615,9 @@ def _start(api, p):
         p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
         or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
         or p.get("acceptRdeDisconnected", False) is not (row["tech"] == "hmv")
+        or p.get("acceptVariableEndpoint", False) is not (row["tech"] == "psa")
     ):
-        raise ValueError("请明确确认实际阻抗频率格、开路限值仅提醒或 RDE 接口空置；禁止替代控制")
+        raise ValueError("请核对本方法专属确认：频率格、开路限值提醒、RDE 空置或 PSA 设备可变终点")
     if expected == targets.EXTERNAL:
         return targets.start(api, row, backend_token, p["port"], p["paper"])
     context = dict(row=row, raw=raw, program=checked, scope=expected, **details(row, checked))

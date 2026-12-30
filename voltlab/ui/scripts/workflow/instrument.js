@@ -920,7 +920,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
-  box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
+  const variableEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
+  if (variableEndpoint) {
+    box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
+    box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
+  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
   if (reviewed.frequencyHz) {
     box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints + instrumentLabel(' 点；已核对原厂频率格实际 ', ' points; checked native grid ') + program.points + instrumentLabel(' 点。原厂图上频点 Hz：', ' points. Native plotted grid, Hz: ')))
     box.append(el('p', reviewed.frequencyHz.map(f => Number(f.toPrecision(7))).join(', ')))
@@ -932,7 +936,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
     if (key === 'charge' && val === '') continue
-    const name = defs[key]?.[0] || key
+    const name = variableEndpoint && key === 'duration' ? instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)') : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }
   box.append(el('p', instrumentLabel('以下为实际原始参比设定，不应用样品 RHE 或面积换算。', 'The following are resolved raw-reference settings; no sample RHE or area correction is applied.')), verified)
@@ -952,12 +956,17 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (reviewed.frequencyHz) confirmation.append(document.createTextNode(instrumentLabel(' 已确认以上实际频率格，不以理想点数为准。', ' I accept the displayed actual frequency grid rather than the ideal point count.')))
   if (label === 'HMV') confirmation.append(document.createTextNode(instrumentLabel(' 已核对背面两个 RDE 接口均空置，无旋转电机；本程序仅零转速。', ' I confirm both rear RDE ports are empty, no motor attached; this is zero-speed only.')))
   if (label === 'OCPT') confirmation.append(document.createTextNode(instrumentLabel(' 已确认电位限值仅作提醒，不会执行停机。', ' I accept that the potential limits are alerts only and do not stop the instrument.')))
+  const endpoint = variableEndpoint ? el('input', '') : null
+  if (endpoint) {
+    endpoint.type = 'checkbox'
+    box.append(line(instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
+  }
   const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
     go.disabled = true
     const last = { files, view, ...payload() }
     try {
       const reply = await api('instrumentPlanStart', { token: reviewed.token, port: port.value, confirmed: isolated.checked, paper: paper(), scope: reviewed.scope,
-        acceptNativeFrequencyGrid: !!reviewed.frequencyHz && isolated.checked, acceptAlertOnly: label === 'OCPT' && isolated.checked, acceptRdeDisconnected: label === 'HMV' && isolated.checked })
+        acceptNativeFrequencyGrid: !!reviewed.frequencyHz && isolated.checked, acceptAlertOnly: label === 'OCPT' && isolated.checked, acceptRdeDisconnected: label === 'HMV' && isolated.checked, ...(endpoint ? {acceptVariableEndpoint: endpoint.checked} : {}) })
       await signalInput.present(reply, last, true)
     } catch (e) {
       statusLine.textContent = instrumentLabel('未启动；请关闭窗口后重新核对方案。', 'Not started; close and review the plan again.')
@@ -965,7 +974,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
   })
   go.className = 'primary'
-  const update = () => { go.disabled = !port.value || !isolated.checked }
+  const update = () => { go.disabled = !port.value || !isolated.checked || (!!endpoint && !endpoint.checked) }
+  if (endpoint) endpoint.onchange = update
   port.onchange = isolated.onchange = update
   statusLine.textContent = info.ports.length ? '' : instrumentLabel('未发现可用端口。', 'No available ports.')
   box.append(line(instrumentLabel('本机端口', 'Local port'), port), confirmation, go)

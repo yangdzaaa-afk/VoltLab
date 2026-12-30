@@ -328,6 +328,8 @@ def _verify(trace, *, stopped):
     )
     _require(_same(raw_spec, asdict(spec)), "采样设置与固定程序或标定不符")
     rows = series["readings"]
+    if not stopped and method == "PSA" and trace.get("driver_revision") == 7 and type(rows) is list:
+        _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
     _require(type(rows) is list and 2 <= len(rows) <= we1_check.MAX_STRIP, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" else spec.length
