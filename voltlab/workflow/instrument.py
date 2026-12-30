@@ -395,11 +395,13 @@ class InstrumentStream(Stream):
                         "每点读数": len(self.compound.widths),
                     }
                 )
-                if self.method == "SWV":
+                if isinstance(self.check, dummy.pulse_scan.Scan):
+                    self.info.update(self.check.metadata())
+                elif self.method == "SWV":
                     self.info["频率 / Hz"] = 1000 / self.check.period_ms
                 else:
                     self.info.update({"脉宽 / ms": 50, "采样宽度 / ms": 16.7})
-                if self.method != "NPV":
+                if self.method != "NPV" and not isinstance(self.check, dummy.pulse_scan.Scan):
                     self.info["脉冲幅度 / mV"] = 5
                 if self.method == "DPV":
                     self.info["电压说明"] = "两次读数按原厂差分路径仅校正增益，零点在相减时抵消。"

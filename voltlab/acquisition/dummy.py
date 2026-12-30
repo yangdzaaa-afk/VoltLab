@@ -18,6 +18,7 @@ from .checks import (
     hmv_resistor,
     integrated,
     multistep,
+    pulse_scan,
     pulses,
     resistor,
     spectral,
@@ -255,6 +256,8 @@ def coordinates(plan, spec):
         yield from alternating.coordinates(plan)
     elif plan.method in amperometric.MEASURED:
         yield from amperometric.coordinates(plan)
+    elif isinstance(plan, pulse_scan.Scan):
+        yield from plan.coordinates(spec)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
     elif plan.method == "SSF":
@@ -455,6 +458,10 @@ def resolve(settings, interval=None, points=None):
         p = frequency.resolve(settings)
     elif settings.get("method") in spectral.METHODS and "frequency" in settings:
         p = spectral.resolve(settings)
+    elif settings.get("method") in ("DPV", "NPV", "SWV") and "start_mv" in settings:
+        p = pulse_scan.resolve(settings)
+        if p.width > 15 or p.width + abs(p.amplitude_mv) > 50:
+            raise ValueError("当前电阻夹具要求起止电位在 ±15 mV 内，含脉冲不超过 ±50 mV")
     elif set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:

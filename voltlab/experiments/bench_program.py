@@ -93,27 +93,50 @@ def pulse_scan(method, raw):
         ):
             raise ValueError("交流内阻仅支持 2 mV 步长、5 mV 正弦和 200 ms 周期，无直流偏置附件")
         return dict(method=method.upper(), width=width, frequency=integer(raw["freq"], "频率"), up=up)
-    width = symmetric(a, b, dummy.pulses.LIMITS)
-    if number(raw["si"]) != 1:
-        raise ValueError("内阻脉冲伏安仅支持 1 mV 电位间隔")
-    if method in ("dpv", "dnpv", "swv") and number(raw["amp"]) != 5:
-        raise ValueError("内阻脉冲伏安仅支持 5 mV 激励，不改变脉冲方向")
-    if method == "swv":
-        f = number(raw["freq"])
-        if f not in (5, 10, 20):
-            raise ValueError("SWV 内阻仅支持 5、10、20 Hz")
-        period_ms = int(1000 / f)
-    else:
-        widths = ("width1", "width2") if method == "dnpv" else ("width",)
+    if method == "dnpv":
+        width = symmetric(a, b, dummy.pulses.LIMITS)
         if (
-            any(number(raw[k]) != Decimal("0.05") for k in widths)
+            number(raw["si"]) != 1
+            or number(raw["amp"]) != 5
+            or any(number(raw[k]) != Decimal("0.05") for k in ("width1", "width2"))
             or number(raw["sample"]) != Decimal("0.0167")
-            or method == "dnpv"
-            and raw["open1"] != "off"
+            or raw["open1"] != "off"
         ):
-            raise ValueError("内阻脉冲仅支持 50 ms 脉冲、16.7 ms 采样窗，DNPV 首段不开放电极")
-        period_ms = integer(number(raw["period"]) * 1000, "周期 ms")
-    return dict(method=method.upper(), width=width, period_ms=period_ms, up=up)
+            raise ValueError(
+                "DNPV 仅支持 1 mV 步长、5 mV 激励、双 50 ms 脉冲、16.7 ms 采样窗，首段不开放电极"
+            )
+        return dict(
+            method="DNPV", width=width, period_ms=integer(number(raw["period"]) * 1000, "周期 ms"), up=up
+        )
+
+    cfg = dict(
+        method=method.upper(),
+        start_mv=integer(a * 1000, "起点 mV"),
+        end_mv=integer(b * 1000, "终点 mV"),
+        step_mv=integer(raw["si"], "增量 mV"),
+    )
+    if method != "npv":
+        cfg["amplitude_mv"] = integer(raw["amp"], "幅度 mV")
+    if method == "swv":
+        hz = cfg["frequency"] = integer(raw["freq"], "频率 Hz")
+        legacy = hz in (5, 10, 20)
+        period_ms = 1000 // hz if legacy else None
+    else:
+        period_ms = cfg["period_ms"] = integer(number(raw["period"]) * 1000, "周期 ms")
+        cfg["width_ms"] = integer(number(raw["width"]) * 1000, "脉宽 ms")
+        cfg["sample_us"] = integer(number(raw["sample"]) * 1_000_000, "采样窗 µs")
+        legacy = cfg["width_ms"] == 50 and cfg["sample_us"] == 16700 and period_ms in (100, 200)
+    # Keep existing signed program identities and historical VLT replay stable.
+    width = abs(cfg["start_mv"])
+    if (
+        legacy
+        and width in dummy.pulses.LIMITS
+        and a == -b
+        and cfg["step_mv"] == 1
+        and cfg.get("amplitude_mv", 5) == 5
+    ):
+        return dict(method=method.upper(), width=width, period_ms=period_ms, up=up)
+    return cfg
 
 
 def pulse_timed(method, raw):

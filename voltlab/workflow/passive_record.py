@@ -21,6 +21,10 @@ def verify(items, settings, state, *, prefix=False):
     cfg = audit["program"]
     p = passive_program.resolve(cfg["externalProgram"], cfg["interval"], cfg["points"])
     meta = items[0][0].metadata
+    if isinstance(p, dummy.pulse_scan.Scan) and any(
+        name.metadata.get(key) != value for name, _ in items for key, value in p.metadata().items()
+    ):
+        raise ValueError("脉冲参数与原始计划不符")
     if p.method == "FTACV":
         p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
         dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))

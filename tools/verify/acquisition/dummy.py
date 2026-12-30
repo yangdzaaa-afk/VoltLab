@@ -182,6 +182,17 @@ class InternalHost(Host):
                     0x162C: 1000 / p.period_ms,
                 }
             )
+            if isinstance(p, dummy.pulse_scan.Scan):
+                self.floats(
+                    {
+                        0x15D8: p.end_mv / 1000,
+                        0x15EC: p.step_mv / 1000,
+                        0x1628: p.amplitude_mv / 1000,
+                        0x1614: p.hold_ms / 1000,
+                        0x161C: p.sample_us / 1_000_000,
+                        0x162C: p.frequency,
+                    }
+                )
         self.put(FRAME - 0x27C, OBJ)
         self.put(FRAME + 8, self.ui)
 
@@ -294,7 +305,7 @@ class InternalHost(Host):
         expected = [*plan.setup, (plan.request, 0)]
         if not self.partial:
             expected.extend(plan.finish)
-        external_adc = not self.internal and plan.method in ("CV", "LSV", "i-t")
+        external_adc = not self.internal and plan.method in ("CV", "LSV", "i-t", "DPV", "NPV", "SWV")
         if external_adc:
             # Check the independent host transcript, including the two
             # separate 1 ms sleeps around the external switch.

@@ -150,10 +150,19 @@ def words(checked, spec, n):
     raise AssertionError(method)
 
 
-@pytest.mark.parametrize("method", sorted(set(CASES) - {"cpcr", "istep", "hmv"}))
-def test_real_editor_route_new_internal_profiles(monkeypatch, tmp_path, method):
+@pytest.mark.parametrize(
+    "method,fields",
+    [(m, {}) for m in sorted(set(CASES) - {"cpcr", "istep", "hmv"})]
+    + [
+        ("dpv", dict(amp="25", si="2")),
+        ("npv", dict(width="0.04", sample="0.0079")),
+        ("swv", dict(freq="15")),
+    ],
+)
+def test_real_editor_route_new_internal_profiles(monkeypatch, tmp_path, method, fields):
     api = setup(monkeypatch, tmp_path, "COM8")
     row = plan(method)
+    row["fields"].update(fields)
     offer = call(api, "instrumentPlanReview", {"row": row})
     checked = dummy.resolve(offer["program"]["internal"])
     ft = method == "ftacv"
@@ -264,11 +273,11 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
 @pytest.mark.parametrize(
     "method,fields",
     [
-        ("dpv", {"amp": "-5"}),
-        ("npv", {"sample": "0.02"}),
+        ("dpv", {"amp": "45"}),
+        ("npv", {"sample": "0.01995"}),
         ("dnpv", {"width1": "0.049"}),
         ("dnpv", {"open1": "on"}),
-        ("swv", {"freq": "15"}),
+        ("swv", {"freq": "15.5"}),
         ("acv", {"bias": "on"}),
         ("shacv", {"period": "0.3"}),
         ("dpa", {"cleanT": "0.1"}),

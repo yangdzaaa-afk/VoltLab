@@ -315,7 +315,11 @@ def compile_requests(audit, *, coeff=None):
                 or any(f.get(k, "off") != "off" for k in ("auto", "aux"))
             ):
                 raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
-            plan = dummy.resolve(configuration(tech, f), None, None)
+            cfg = configuration(tech, f)
+            if tech in ("dpv", "npv", "swv") and "start_mv" in cfg:
+                plan = dummy.pulse_scan.resolve(cfg)
+            else:
+                plan = dummy.resolve(cfg, None, None)
             if plan.count != audit["nominalPoints"]:
                 raise ValueError("主请求与计划点数不一致")
             out.update(points=plan.count, intervalS=plan.interval)

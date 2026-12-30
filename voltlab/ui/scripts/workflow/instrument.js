@@ -987,6 +987,16 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
+  const pulse = program.externalProgram || program.internal
+  if (['DPV', 'NPV', 'SWV'].includes(label) && pulse?.start_mv !== undefined) {
+    const step = instrumentLabel('步长', 'Step')
+    const amp = label === 'NPV' ? '' : ' · ' + instrumentLabel('幅度', 'Amplitude') + ' ' + pulse.amplitude_mv + ' mV'
+    const timing = label === 'SWV' ? pulse.frequency + ' Hz'
+      : instrumentLabel('脉宽 / 采样窗 / 周期', 'Width / sample window / period') + ' ' +
+        [pulse.width_ms, pulse.sample_us / 1000, pulse.period_ms].join(' / ') + ' ms'
+    box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + step + ' ' + pulse.step_mv + ' mV' + amp + ' · ' + timing))
+    box.append(el('p', instrumentLabel('可调脉冲已核对原厂请求和离线读数，新增参数组合尚未实测。', 'Variable pulses checked by native replay. New combinations await device verification.')))
+  }
   if (program.externalProgram) {
     const ua = Number((program.currentTripA * 1e6).toPrecision(4))
     box.append(el('p', instrumentLabel(

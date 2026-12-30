@@ -63,6 +63,15 @@ def resolve(config, interval=None, points=None):
     if type(config) is not dict or config.get("method") not in SLOTS:
         raise ValueError("未确认该方法的 WE1 外接流程")
     plan = dummy.resolve(config, interval, points)
+    if isinstance(plan, dummy.pulse_scan.Scan):
+        # Keep the existing trip threshold. Check even the largest unobserved
+        # voltage transition against the 100 ohm fast path before switching.
+        amp = abs(plan.amplitude_mv)
+        jump = max(plan.width + amp, (2 if plan.method == "SWV" else 1) * amp + plan.step_mv)
+        if plan.method == "NPV":
+            jump = abs(plan.end_mv - plan.mv)
+        if jump > 2 * (max(plan.width, 10) + (0 if plan.method == "NPV" else 5)):
+            raise ValueError("脉冲跳变超出 WE1 模拟池当前电流保护范围")
     if plan.method == "FTACV" and plan.segments != 1:
         raise ValueError("外接 FTACV 仅已核对单段，双段转折的原码尾部未验")
     external_setup(plan)

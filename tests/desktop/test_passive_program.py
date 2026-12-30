@@ -31,8 +31,10 @@ def frame(spec, i, high=False):
     )
 
 
-def run(api, monkeypatch, t, fault=""):
+def run(api, monkeypatch, t, fault="", *, fields=None):
     row = design("pulse-" + t)
+    if fields:
+        row["fields"].update(fields)
     scope = "external-we1-only"
     assert call(api, "instrumentPlanTargets", dict(method=t)) == ["internal-resistor-only", scope]
     offer = call(api, "instrumentPlanReview", dict(row=row, scope=scope))
@@ -173,8 +175,9 @@ def test_external(api, monkeypatch, method):
 
 
 @pytest.mark.parametrize("fault", ["short", "guard", "extra", "stop"])
-def test_partial(api, monkeypatch, fault):
-    session, wire = run(api, monkeypatch, "dpv", fault)
+@pytest.mark.parametrize("fields", [None, dict(amp="25", si="2")])
+def test_partial(api, monkeypatch, fault, fields):
+    session, wire = run(api, monkeypatch, "dpv", fault, fields=fields)
     if fault == "stop":
         assert session.trace["stop"]["partial_hex"] == "71" and wire.stops == 2
         assert sessions.load(session.path)[2] == "stopped"
@@ -184,6 +187,50 @@ def test_partial(api, monkeypatch, fault):
         assert session.trace["series"]["rejected"]["index"] == 4
     if fault != "extra":
         assert session.count == 4
+
+
+@pytest.mark.parametrize(
+    "tech,fields,key,value",
+    [
+        ("dpv", dict(amp="25", si="2"), "脉冲幅度 / mV", 25),
+        ("dpv", dict(amp="-25", ei="0.015", ef="-0.015"), "脉冲幅度 / mV", -25),
+        ("npv", dict(width="0.04", sample="0.0079", period="0.15"), "脉宽 / ms", 40),
+        ("swv", dict(freq="15", ei="-0.012", ef="0.015", si="3"), "频率 / Hz", 15),
+    ],
+)
+def test_variable_pulses(api, monkeypatch, tech, fields, key, value):
+    session, wire = run(api, monkeypatch, tech, fields=fields)
+    assert not session.error and not wire.stops
+    items, settings, state = sessions.load(session.path)
+    assert state == "complete"
+    verify(items, settings, state)
+    assert len(items) == (3 if tech == "swv" else 1)
+    for name, (_, x, y, _) in items:
+        assert name.metadata[key] == value
+        assert len(x) == len(y) == session.check.count
+        assert (x[-1] > x[0]) == session.check.up
+    items[-1][0].metadata[key] = value + 1
+    with pytest.raises(ValueError, match="脉冲参数"):
+        verify(items, settings, state)
+
+
+def test_variable_scan_preview_independent_of_load():
+    from voltlab.experiments.bench_program import configuration
+    from voltlab.experiments.native_program import compile_requests
+    from voltlab.experiments.operating_plan import compile_operating_plan
+
+    row = design("pulse-dpv")
+    row["fields"].update(ei="-0.3", ef="0.6", amp="25", si="5")
+    result = compile_requests(compile_operating_plan(row))
+    assert result["primarySlots"] == [19] and result["points"] == 180
+    assert result["dispatchable"] is False
+    assert result["bodySha256"] == "c4a5c93f670911914c029a402396f29ff18b03d64bf248044200e4d9e909dfa3"
+    with pytest.raises(ValueError, match="夹具"):
+        adapter.resolve(configuration("dpv", row["fields"]))
+    row = design("pulse-swv")
+    row["fields"].update(freq="15", amp="25")
+    with pytest.raises(ValueError, match="电流保护"):
+        adapter.resolve(configuration("swv", row["fields"]))
 
 
 def test_reject_wrong_family():

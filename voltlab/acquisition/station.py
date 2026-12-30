@@ -401,6 +401,8 @@ class Station:
             selection = ["--ocpt"]
         else:
             trial = dummy.resolve(internal, interval, points)
+            if isinstance(trial, dummy.pulse_scan.Scan):
+                raise ValueError("可调脉冲程序仅支持实验电脑本机 USB")
             selection = ["--internal", trial.method]
             if isinstance(trial, dummy.frequency.Sweep):
                 selection.extend(["--band", str(trial.low), str(trial.high), str(trial.density)])

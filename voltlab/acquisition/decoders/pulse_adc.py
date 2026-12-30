@@ -150,6 +150,9 @@ class Pulse:
     def charge(self):
         return self.method in ("IPAD", "STEP", "BE")
 
+    def offset(self, count, divisor, zero):
+        return single((count / divisor - 32768) * self.full_scale / 32768 - zero)
+
     def sample(self, raw, index, charge):
         if len(raw) != self.size:
             raise ValueError("采样点缺少分量")
@@ -183,7 +186,7 @@ class Pulse:
             return single((count - 32768) * span / 32768)
 
         def voltage(count, d):
-            v = single((count / d - 32768) * span / 32768 - (0 if k == "DPV" else zero))
+            v = self.offset(count, d, 0 if k == "DPV" else zero)
             return single(v / gain)
 
         if k in ("ACV", "SHACV"):
