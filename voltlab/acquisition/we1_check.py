@@ -18,6 +18,12 @@ from .chi660 import isolated
 from .link660 import probe
 
 METHODS = ("i-t", "CPCR", "ISTEP", "CP", "BE", "PSA", "HMV")
+SCANS = ("CV", "LSV")
+ADC_METHODS = ("i-t", *SCANS)
+RECORDED_METHODS = (*METHODS, *SCANS)
+SCAN_RATES = {"CV": (20, 50, 100), "LSV": (10, 20, 50, 100)}
+IT_CLOCKS = ((20, 100), (50, 35), (100, 10), (200, 10), (500, 3))
+PLAN_REVISION = 8
 LOAD = {"series_ohm": 100, "parallel_ohm": 1000, "parallel_F": 100e-6, "counter_ohm": 1000}
 LIMIT_V = 0.05
 LIMIT_A = 100e-6
@@ -36,15 +42,24 @@ def cp_tags(plan):
     ]
 
 
-def program(method, *, reverse=False, ratio=1.0, cp_segments=2):
+def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
     """Fixed values only. Do not accept a user-supplied plan or wire command."""
-    if method not in METHODS or type(reverse) is not bool:
+    if method not in RECORDED_METHODS or type(reverse) is not bool:
         raise ValueError("请选择已核对的 WE1 低幅检查")
     if type(cp_segments) is not int or cp_segments not in (1, 2, 3, 4):
         raise ValueError("CP 固定边界探针仅支持 1 至 4 段")
     if method != "CP" and cp_segments != 2:
         raise ValueError("段数探针仅用于 CP")
     sign = -1 if reverse else 1
+    if profile is not None or method in SCANS:
+        if type(profile) is not dict or not all(type(x) is int for x in profile.values()):
+            raise ValueError("WE1 计划缺少有效的采样参数")
+        if method in SCANS and profile.keys() == {"rate"} and profile["rate"] in SCAN_RATES[method]:
+            return dummy.sweep_check(method, 10, profile["rate"], not reverse)
+        if method == "i-t" and profile.keys() == {"ms", "count"}:
+            if (profile["ms"], profile["count"]) in IT_CLOCKS:
+                return dummy.amperometry(sign * 5, profile["ms"] / 1000, profile["count"])
+        raise ValueError("WE1 计划不在已核对的短时采样范围内")
     if method == "i-t":
         return dummy.amperometry(sign * 5, 0.02, 100)
     if method == "CPCR":
@@ -79,13 +94,20 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2):
     return stripping.psa(sign * 0.01, -sign * 0.01, 0.01, 0.5, 0, 20000)
 
 
-def selection(method, *, reverse=False, cp_segments=2, rde_disconnected=False):
-    program(method, reverse=reverse, cp_segments=cp_segments)
+def selection(method, *, reverse=False, cp_segments=2, rde_disconnected=False, profile=None):
+    program(method, reverse=reverse, cp_segments=cp_segments, profile=profile)
     if rde_disconnected is not (method == "HMV"):
         raise ValueError("仅 HMV 需要额外确认背面两个 RDE 孔均空置")
-    return dict(
+    config = dict(
         method=method, reverse=reverse, cp_segments=cp_segments, rde_disconnected=rde_disconnected
     )
+    if profile is not None:
+        config["profile"] = profile.copy()
+    return config
+
+
+def configuration(config):
+    return {k: config[k] for k in ("method", "reverse", "cp_segments", "profile") if k in config}
 
 
 def check_zero_table(info):
@@ -128,8 +150,8 @@ def _guard(spec, raw, index):
     if int.from_bytes(raw[-width:], "little") > 65535 * spec.divider:
         raise ValueError("外接检查的 ADC 原码超出累加范围")
     point = spec.sample(raw, index, 0.0)
-    limit = LIMIT_A if spec.method in ("i-t", "BE") else LIMIT_V
-    value = point.value if spec.method == "i-t" else point.values[0]
+    limit = LIMIT_A if spec.method in (*ADC_METHODS, "BE") else LIMIT_V
+    value = point.value if spec.method in ADC_METHODS else point.values[0]
     if point.overflow or abs(value) > limit:
         raise IOError("WE1 读数超出低幅检查窗口，已保留异常原码")
     return value
@@ -182,9 +204,16 @@ def execute(
         request = request[:34] + plan.segments.to_bytes(2, "little") + request[36:]
         report["cp_segment_field"] = 15
     report["request_hex"] = request.hex()
-    # 21.02's external i-t branch inserts slot 2 after slot 34, before
+    # 21.02's external ADC branch inserts slot 2 after slot 34, before
     # the final filter pair. Current control and BE use their own routes.
-    if method == "i-t":
+    planned_adc = method in ADC_METHODS and link.trace.get("driver_revision") == PLAN_REVISION
+    if method in SCANS and not planned_adc:
+        raise ValueError("外接扫描要求已核对的本机 WE1 计划")
+    if planned_adc:
+        config = link.trace["configuration"]
+        if config.get("profile") is None or program(**config) != plan:
+            raise ValueError("WE1 计划与实际采集程序不一致")
+    if method in ADC_METHODS:
         if int.from_bytes(setup[16][0][:2], "little") != 34:
             raise ValueError("外接选择的原厂插入位置发生变化")
         setup = (*setup[:17], (ocpt_run._packet(2), 17), *setup[17:])
@@ -229,6 +258,8 @@ def execute(
                 report["startup_check"] = check
                 if not check["passed"]:
                     raise IOError("外接检查启动前读数异常")
+                if planned_adc and abs(check["potential_V"]) > LIMIT_V:
+                    raise IOError("WE1 启动电位超出检查窗口")
                 if method == "HMV":
                     if abs(check["potential_V"]) > LIMIT_V:
                         raise IOError("HMV 启动电位超出 WE1 窗口")
@@ -265,6 +296,8 @@ def execute(
                     delay = max(delay, 200)
                     report["range_settle_ms"] = delay
                 link.request(packet, wait_ms=delay)
+                if planned_adc and int.from_bytes(packet[:2], "little") in (34, 2):
+                    sleep(0.001)
                 if method == "HMV" and packet == ocpt_run._packet(2):
                     sleep(0.001)
         if cancel():
@@ -310,7 +343,7 @@ def execute(
     finally:
         if link.aligned:
             if launched:
-                ocpt_run._stop(link, abort=not complete or method in ("i-t", "CPCR", "BE"))
+                ocpt_run._stop(link, abort=not complete or method in (*ADC_METHODS, "CPCR", "BE"))
             for packet, delay in plan.finish:
                 link.request(packet, wait_ms=delay)
             link.trace["exit_sequence"] = "sent"
@@ -334,6 +367,7 @@ def acquire(
     trace,
     reverse=False,
     cp_segments=2,
+    profile=None,
     rde_disconnected=False,
     cancel=lambda: False,
     on_ready=None,
@@ -341,15 +375,22 @@ def acquire(
     on_monitor=None,
 ):
     """The real electrochemical cell must be disconnected, WE1 dummy attached."""
-    selection(method, reverse=reverse, cp_segments=cp_segments, rde_disconnected=rde_disconnected)
+    config = selection(
+        method,
+        reverse=reverse,
+        cp_segments=cp_segments,
+        rde_disconnected=rde_disconnected,
+        profile=profile,
+    )
+    params = configuration(config)
     if we1_connected is not True:
         raise ValueError("需确认只接照片中的 WE1 模拟电解池，黑色感测夹悬空")
     trace.update(
         opened=False,
         schema=TRACE_SCHEMA,
-        driver_revision=DRIVER_REVISION,
+        driver_revision=PLAN_REVISION if "profile" in params else DRIVER_REVISION,
         started_at=datetime.now().astimezone().isoformat(timespec="milliseconds"),
-        configuration=dict(method=method, reverse=reverse, cp_segments=cp_segments),
+        configuration=params,
     )
     if cancel():
         trace.update(closed=True, series=dict(state="cancelled"))
@@ -360,7 +401,7 @@ def acquire(
         trace["ratio"] = ratio
         if link.profile() != 0:
             raise ValueError("硬件配置与本次 WE1 检查不符")
-        plan = program(method, reverse=reverse, ratio=ratio, cp_segments=cp_segments)
+        plan = program(**params, ratio=ratio)
         coeff = dict(
             next(r for r in rows if r["channel"] == 1 and r["span"] == getattr(plan, "span", 10)),
             hold_gain=dac.scale(ratio),

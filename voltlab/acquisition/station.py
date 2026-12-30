@@ -347,6 +347,8 @@ class Station:
 
     def acquire_we1(self, port, *, confirmed, config, trace, on_ready, received, cancel):
         config = we1_check.selection(**config)
+        if "profile" in config:
+            raise ValueError("请在工作站所在电脑通过本机 USB 运行该计划")
         if confirmed is not True or port != self.port:
             raise ValueError("请确认实验电脑端口、仪器空闲且只接 WE1 模拟电解池")
         if not cancel():

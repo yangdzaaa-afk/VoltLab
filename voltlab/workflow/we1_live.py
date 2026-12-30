@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from voltlab.acquisition import we1_check
 from voltlab.acquisition.we1_record import LiveEvidence, Verified
+from voltlab.experiments import we1_plan
 
 from . import we1_data
 from .sessions import Recorder, Recording, describe_items, load
@@ -47,7 +48,7 @@ class We1Stream(Stream):
     phased = False
     independent = True
 
-    def __init__(self, *, port, config, confirmed, settings, driver=None, folder=None):
+    def __init__(self, *, port, config, confirmed, settings, driver=None, folder=None, design=None):
         self.config = we1_check.selection(**config)
         config = self.config
         if confirmed is not True:
@@ -55,9 +56,13 @@ class We1Stream(Stream):
         self.port = port
         self.driver = driver or _local
         self.location = "本机 USB" if driver is None else "实验电脑 USB"
-        plan = we1_check.program(
-            config["method"], reverse=config["reverse"], cp_segments=config["cp_segments"]
-        )
+        if design is not None or "profile" in config:
+            resolved, review = we1_plan.resolve(design)
+            if driver is not None or resolved != config:
+                raise ValueError("WE1 方案与本机 USB 采集设置不一致")
+            design = review["inputPlan"]
+        params = we1_check.configuration(config)
+        plan = we1_check.program(**params)
         spec = plan.channel(dict(channel=1, span=getattr(plan, "span", 10), gain=1.0, zero=0.0))
         self.trace, self.receipt, self.evidence = dict(opened=False), {}, None
         self.base = Verified(
@@ -65,8 +70,11 @@ class We1Stream(Stream):
                 reverse=config["reverse"],
                 series=dict(load=we1_check.LOAD),
                 firmware=dict(version="22.02"),
-                driver_revision=we1_check.DRIVER_REVISION,
-                configuration={k: config[k] for k in ("method", "reverse", "cp_segments")},
+                driver_revision=we1_check.PLAN_REVISION
+                if "profile" in params
+                else we1_check.DRIVER_REVISION,
+                configuration=params,
+                **({"design": design} if design is not None else {}),
             ),
             plan,
             spec,
@@ -74,6 +82,8 @@ class We1Stream(Stream):
             (),
         )
         self.variable = plan.method == "PSA"
+        if design is not None:
+            self.trace.update(design=design, configuration=params)
         self.limits = (
             (we1_check.MAX_STRIP - 1, int(plan.duration * 1000)) if self.variable else (spec.length,)
         )

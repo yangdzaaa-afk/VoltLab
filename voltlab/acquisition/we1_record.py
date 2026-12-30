@@ -63,17 +63,17 @@ class Verified:
             monitor_points=len(self.monitor),
             minimum=min(p.value for p in self.samples),
             maximum=max(p.value for p in self.samples),
-            unit="A" if self.plan.method in ("i-t", "BE", "HMV") else "V",
+            unit="A" if self.plan.method in (*we1_check.ADC_METHODS, "BE", "HMV") else "V",
             legacy="schema" not in self.trace,
             closed=True,
             exit_sent=True,
         )
 
 
-def physical(method, reverse, segments, ratio, calibration, *, driver_revision=None):
+def physical(method, reverse, segments, ratio, calibration, *, driver_revision=None, profile=None):
     _require(_number(ratio) and 0.98 <= ratio <= 1.02, "参考系数无效")
     calibration = checked_record(calibration)
-    plan = we1_check.program(method, reverse=reverse, ratio=ratio, cp_segments=segments)
+    plan = we1_check.program(method, reverse=reverse, ratio=ratio, cp_segments=segments, profile=profile)
     if method == "CPCR" and driver_revision == 1:
         # Preserve the first revision's cathodic-positive drive fields.
         plan = current_ramp.ramp(
@@ -103,7 +103,7 @@ def _sample(spec, row, index, prior):
     value = we1_check._guard(spec, raw, index)
     _require(_number(row["value"]) and row["value"] == value, f"第 {index} 点数值与原码不符")
     packet = spec.sample(raw, index, 0.0)
-    voltage = packet.volts if spec.method == "i-t" else packet.volts[0]
+    voltage = packet.volts if spec.method in we1_check.ADC_METHODS else packet.volts[0]
     tag = raw[0] if tag_on_wire else raw[-1] if spec.method == "HMV" else None
     if tag_on_wire:
         _require(type(row["tag"]) is int and row["tag"] == tag, "状态字节与原码不符")
@@ -143,7 +143,12 @@ class LiveEvidence:
         )
         method = config["method"]
         self.plan, coeff, self.spec = physical(
-            method, config["reverse"], config["cp_segments"], ratio, calibration
+            method,
+            config["reverse"],
+            config["cp_segments"],
+            ratio,
+            calibration,
+            profile=config.get("profile"),
         )
         _require(_same(observed, asdict(self.spec)), "采样设置与固定程序或标定不符")
         self.points, self.monitored = [], []
@@ -172,7 +177,7 @@ class LiveEvidence:
 
     def verify(self, trace):
         record = verify(trace)
-        cfg = {k: self.config[k] for k in ("method", "reverse", "cp_segments")}
+        cfg = we1_check.configuration(self.config)
         _require(
             _same(trace["configuration"], cfg)
             and _same(trace["firmware"], self.firmware)
@@ -210,7 +215,10 @@ def verify(trace):
 def _verify(trace):
     _require(type(trace) is dict, "WE1 记录必须是对象")
     method, reverse = trace["method"], trace["reverse"]
-    _require(method in we1_check.METHODS and type(reverse) is bool, "WE1 方法或方向无效")
+    _require(method in we1_check.RECORDED_METHODS and type(reverse) is bool, "WE1 方法或方向无效")
+    planned = trace.get("driver_revision") == we1_check.PLAN_REVISION
+    _require(not planned or "schema" in trace, "WE1 计划缺少版本")
+    _require(method not in we1_check.SCANS or planned, "外接扫描需要 WE1 计划记录")
     _require("error" not in trace, "记录包含采集错误")
     _require(trace.get("opened") is True and trace.get("closed") is True, "端口打开和关闭未确认")
     _require(trace.get("exit_sequence") == "sent", "退出序列未确认")
@@ -231,7 +239,10 @@ def _verify(trace):
     _require(stop.get("excess_bytes") == 0, "停止后存在额外字节")
     _require(stop.get("trailing_bytes") == len(tail), "停止尾部字节数不符")
     _require(type(stop.get("sent")) is int, "停止状态未记录")
-    _require(stop["sent"] == (2 if method in ("i-t", "CPCR", "BE") else 0), "停止方式与方法不符")
+    _require(
+        stop["sent"] == (2 if method in (*we1_check.ADC_METHODS, "CPCR", "BE") else 0),
+        "停止方式与方法不符",
+    )
     _require(tail in ((b"", ocpt_run.MARKER) if stop["sent"] else (b"",)), "停止尾部包含采样或异常数据")
     if tail:
         _require(stop.get("marker_bytes") == len(tail), "停止标记长度不符")
@@ -242,17 +253,22 @@ def _verify(trace):
         )
     raw_spec = series["spec"]
     segments = raw_spec["length"] // 25 if method == "CP" else 2
+    profile = None
     if "schema" in trace:
         _require(trace["schema"] == we1_check.TRACE_SCHEMA, "未知 WE1 记录版本")
         _require(
-            type(trace["driver_revision"]) is int and trace["driver_revision"] in (1, 2, 4, 5, 6, 7),
+            type(trace["driver_revision"]) is int
+            and trace["driver_revision"] in (1, 2, 4, 5, 6, 7, we1_check.PLAN_REVISION),
             "未知 WE1 驱动版本",
         )
         config = trace["configuration"]
         segments = config["cp_segments"]
-        _require(
-            _same(config, dict(method=method, reverse=reverse, cp_segments=segments)), "配置与记录不一致"
-        )
+        expected_config = dict(method=method, reverse=reverse, cp_segments=segments)
+        if planned:
+            profile = config["profile"]
+            _require(type(profile) is dict, "WE1 采样计划无效")
+            expected_config["profile"] = profile
+        _require(_same(config, expected_config), "配置与记录不一致")
         _require(series.get("baseline_slots") == [1, 93, 94, 95, 92, 91], "公共开关初始化不完整")
     plan, coeff, spec = physical(
         method,
@@ -261,6 +277,7 @@ def _verify(trace):
         trace["ratio"],
         trace["calibration"],
         driver_revision=trace.get("driver_revision", 1),
+        profile=profile,
     )
     _require(_same(raw_spec, asdict(spec)), "采样设置与固定程序或标定不符")
     rows = series["readings"]
@@ -279,7 +296,7 @@ def _verify(trace):
     if "schema" in trace:
         setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
         slots = [int.from_bytes(p[:2], "little") for p, _ in setup]
-        if method == "i-t":
+        if method in we1_check.ADC_METHODS:
             slots.insert(17, 2)
         elif method == "HMV":
             slots.insert(18, 2)
@@ -313,8 +330,10 @@ def _verify(trace):
     if "startup_raw_hex" in series:
         check = dummy.preflight(bytes.fromhex(series["startup_raw_hex"]), coeff, getattr(plan, "mv", 0))
         _require(_same(check, series["startup_check"]) and check["passed"], "启动电位检查复算不符")
+        if planned:
+            _require(abs(check["potential_V"]) <= we1_check.LIMIT_V, "WE1 启动电位越界")
     else:
-        _require(method not in ("i-t", "BE", "HMV"), "缺少启动电位检查")
+        _require(method not in (*we1_check.ADC_METHODS, "BE", "HMV"), "缺少启动电位检查")
     points = []
     prior = -1
     for index, row in enumerate(rows, 1):
