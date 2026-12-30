@@ -190,4 +190,8 @@ def text_bundle(path):
 
         if (items := portable_csv.read(path)) is not None:
             return items
+    from voltlab.formats import ec_lab_text
+
+    if (items := ec_lab_text.read(path)) is not None:
+        return items
     return read_text(path, TraceName)
