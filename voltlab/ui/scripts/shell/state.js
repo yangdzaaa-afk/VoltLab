@@ -84,6 +84,10 @@ function method(k, values = {}, entryBasis = null) {
     const wrap = line(label, node)
     wrap.firstChild.htmlFor = node.id
     if (['charge', 'endE'].includes(key)) node.placeholder = '选填'
+    if (key === 'charge') {
+      node.placeholder = '留空不设限'
+      node.title = '累计原始电量绝对值达到所填库仑数即满足截止条件；本版仅核对记录，实际仪器自动停止尚未验收。'
+    }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       const change = btn('编辑分步表', () => editSequence(key))
       change.className = 'editSteps'
@@ -95,6 +99,14 @@ function method(k, values = {}, entryBasis = null) {
     $('inputs').append(wrap)
   }
   desk.groupInputs(keys, values)
+  if (['it', 'be'].includes(k)) {
+    const cutoff = $('field_charge')
+    const note = el('small', k === 'it'
+      ? '时长和累计电量截止可同时设置。当前仅离线达限核对，硬件自动截止尚未验收。'
+      : '累计电量截止选填；本地仅核对，与预电解及终止电流比独立。')
+    note.className = 'cutoffNote'
+    cutoff.parentElement.after(note)
+  }
   if (currentMethod(k)) {
     const units = select([['absolute', 'mA'], ['density', 'mA cm⁻²']])
     units.id = 'currentBasis'

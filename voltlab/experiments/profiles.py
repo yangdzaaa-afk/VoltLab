@@ -70,8 +70,18 @@ class Profile:
             self.num("sens", 1e-9 if k == "ecn" else 1e-12, 0.1)
         if "el" in self.opts and self.volts("el") >= self.volts("eh"):
             raise ValueError("低电位必须小于高电位")
+        self.charge_limit = None
         if "charge" in self.opts and str(self.d.get("charge", "")).strip():
-            self.notes.append(f"电量限值 {self.num('charge'):g} C，仅标记首次达限位置")
+            # The vendored macro comparator contract admits up to 100,000 C.
+            # A user-facing zero is ambiguous and must not silently disable
+            # an enabled comparison; blank is the explicitly disabled form.
+            if isinstance(self.d["charge"], bool):
+                raise ValueError("累计电量截止需要有效数字，留空不设限")
+            self.charge_limit = self.num("charge", 1e-12, 100000)
+            self.notes.append(
+                f"累计电量截止 |Q| ≥ {self.charge_limit:g} C（含等于，留空则不设限）。"
+                "仅核对记录中首次达限位置，未验证真实仪器停止/回执。"
+            )
         if self.is_on("auto"):
             self.notes.append("自动量程，手动灵敏度仅作记录")
         if self.is_on("aux"):
@@ -918,7 +928,23 @@ class Profile:
         if self.current_density and self.axis in ("Current (mA)", "Current magnitude (mA)"):
             self.y = np.asarray(self.y) / self.area
             self.axis = self.axis.replace("(mA)", "(mA cm⁻²)").replace("Current", "Current density")
+        stop_condition = None
+        if self.charge_limit is not None:
+            stop_condition = dict(
+                chargeC=self.charge_limit,
+                timeLimitS=self.num("duration") if self.tech == "it" else None,
+                previewMaxDurationS=self.duration,
+                previewMaxSamples=self.samples,
+                verifiedHardwareStop=False,
+            )
+            if self.tech == "it":
+                self.note += f" · |Q| ≥ {self.charge_limit:g} C"
+                self.notes.append(
+                    f"计划：累计电量达限或采集时长 {self.num('duration'):g} s 到达，以先出现为目标；"
+                    "图为未提前截止的全时长预览，点数和时长是上限。离线回放不删除后续记录。"
+                )
         return dict(
+            **({"stopCondition": stop_condition} if stop_condition else {}),
             shift=self.reference_shift,
             values=(
                 self.potentials

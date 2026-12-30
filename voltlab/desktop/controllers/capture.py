@@ -14,7 +14,7 @@ from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import bench_methods, trials
 from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
-from voltlab.workflow.incoming import can_find_peaks, profile
+from voltlab.workflow.incoming import can_find_peaks, offline_profile, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
@@ -274,9 +274,7 @@ def stream(source, p, *, tags=None):
     if type(auto) is not bool or (auto and (not phased or mode != "raw")):
         raise ValueError("只有分时试读的原始曲线可跟随阶段")
     has_potential = phased or item[1][0] in ("E", "V", "ZE")
-    if source.design:
-        options = dict(options, ref=source.design["ref"], area=source.design.get("area", ""))
-    settings = profile(dict(options, basis="raw", currentSign="record"), has_potential=has_potential)
+    settings, offset = offline_profile(source, options, has_potential=has_potential)
     if source.design:
         settings["conditionsFrom"] = source.design
         if source.method == "BE" and item[0].metadata.get("电解阶段") == "正式电解":
@@ -294,7 +292,7 @@ def stream(source, p, *, tags=None):
         settings["ftView"] = view
         settings["ftMethod"] = fourier.estimator(p.get("ftMethod", "fft"), view, details["points"])
     if has_potential and not phased:
-        settings["shift"] = str(reference(settings["ref"]))
+        settings["shift"] = "" if offset is None else str(offset)
     if tags:
         settings.update(tags)
     return Stream(

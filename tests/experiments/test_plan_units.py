@@ -197,3 +197,18 @@ def test_density_area_edit_keeps_density_and_explicitly_updates_actual_current()
     np.testing.assert_allclose(program(r)["y"], program(dict(r, area="1.0"))["y"])
     assert "面积变化会重新计算实际电流" in " ".join(program(r)["notes"])
     assert r["area"] == "0.5" and r["currentBasis"] == "density"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        {"kind": "total", "offset": True},
+        {"kind": "she", "offset": False, "ph": "", "temp": 25},
+        {"kind": "ag3", "temp": 200, "ph": ""},
+        {"kind": "ag3", "temp": "", "ph": "oops"},
+        {"kind": "total", "offset": 10**1000},
+    ],
+)
+def test_present_invalid_reference_fields_are_not_silently_treated_as_missing(ref):
+    with pytest.raises(ValueError):
+        reference_offset(dict(setup_row("it"), basis="raw", ref=ref))

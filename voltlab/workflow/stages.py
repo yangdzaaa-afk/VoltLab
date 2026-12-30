@@ -170,6 +170,8 @@ def _schedule(method, meta, x, source, bench):
 def _potential_scale(bench, options):
     if bench:
         return "mV", None
+    if options.get("basis") == "original":
+        return "V vs. Ref.", None
     if options.get("ref"):
         try:
             return "V vs. RHE", reference(options["ref"])

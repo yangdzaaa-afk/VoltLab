@@ -169,11 +169,17 @@ const signalInput = (() => {
       mode.disabled = auto || (!row.peaks && !timed && !row.fourier && !row.pulseMode && row.kind !== 'Z')
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
+      const needed = kind.value === 'total' ? ['offset'] : kind.value === 'she' ? ['ph', 'temp', 'offset'] : ['ph', 'temp']
+      const complete = kind.value && needed.every((id) => $(id).value.trim() !== '')
+      const original = $('options').elements.basis.value === 'original'
       reference.hidden = !input.phaseNote && !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)
-      reference.textContent =
-        kind.value === 'total'
-          ? '按主界面总偏移 ' + $('offset').value + ' V 换算至 RHE'
-          : [electrode, 'pH ' + $('ph').value, $('temp').value + ' °C', '换算至 RHE'].join('　')
+      reference.textContent = original
+        ? '按原始电位显示，不换算 RHE'
+        : !complete
+          ? '参比条件未齐，按原始电位显示'
+          : kind.value === 'total'
+            ? '按主界面总偏移 ' + $('offset').value + ' V 换算至 RHE'
+            : [electrode, 'pH ' + $('ph').value, $('temp').value + ' °C', '换算至 RHE'].join('　')
     }
     function busy(on) {
       source.disabled = choose.disabled = on
