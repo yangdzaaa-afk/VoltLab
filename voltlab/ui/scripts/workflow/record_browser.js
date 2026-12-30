@@ -8,7 +8,7 @@ const recordBrowser = (() => {
   let folder = null, current = 'home', pending = false
   const filters = { home: empty(), directory: empty() }
   let lastImport = null
-  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : item.we1 ? '' : stampText(item.file)
+  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : item.archiveOriginal ? stampText(item.archiveOriginal) : item.we1 ? '' : stampText(item.file)
   const warning = item => item.source !== 'instrument' ? ''
     : item.closed === false ? '端口关闭未确认' : item.exitSent === false ? '退出未确认' : ''
 
@@ -224,7 +224,7 @@ const recordBrowser = (() => {
         const device = item.source === 'instrument' && item.technique
         const method = [item.technique, methodNames[item.technique]].filter(Boolean).join('　')
         const titleParts = device && item.we1 ? [item.first, item.we1] : device ? [item.sample, method] : [item.sample, item.plan, item.first]
-        const name = [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
+        const name = item.archiveOriginal ? item.file : [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
         const badge = el('span', [status === '待核对' ? '已收齐' : status, note].filter(Boolean).join(' · '))
@@ -232,7 +232,7 @@ const recordBrowser = (() => {
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
         const origin = item.we1 ? '外接 WE1 模拟电解池' : item.internal ? '内置电阻' : ['OCPT', 'ECN'].includes(item.technique) && device ? '空载检查' : sources[item.source] || '记录'
-        const parts = [stamp(item), device ? '' : item.technique, origin, item.conditions,
+        const parts = [stamp(item), item.archiveOriginal ? '已归档' : '', device ? '' : item.technique, origin, item.conditions,
           pointCount(item), item.count > 1 ? item.count + ' 路' : '',
           item.mode && item.mode !== 'raw' ? modeName(item.mode) : '', item.subfolder]
         openRecord.append(lead, el('small', parts.filter(Boolean).join('　')))
@@ -247,7 +247,7 @@ const recordBrowser = (() => {
         node.append(saveWholeRecord(item))
       }
       rows.append(node)
-      const contents = [node.textContent, title, item.first, item.plan, methodNames[item.technique], item.technique, item.source, sources[item.source]].join(' ').toLowerCase()
+      const contents = [node.textContent, title, item.archiveOriginal, item.first, item.plan, methodNames[item.technique], item.technique, item.source, sources[item.source]].join(' ').toLowerCase()
       return { node, item, status, contents }
     })
     const note = el('p', '')

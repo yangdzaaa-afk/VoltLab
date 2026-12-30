@@ -18,6 +18,7 @@ from voltlab.workflow import sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
+from voltlab.workflow.storage import archive
 from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
@@ -34,18 +35,60 @@ def record_directory_list(api, cmd, p):
     return api._record_directory.scan(api._opened_records, folder=folder, children=p["children"])
 
 
+def _archive_token(api, old_name, path):
+    entry = (path, _identity(path))
+    key = next((t for t, old in api._opened_records.items() if old == entry), None)
+    key = key or "archive:" + old_name
+    if key in api._opened_records and api._opened_records[key] != entry:
+        # Never silently rebind an old opened snapshot to unrelated bytes.
+        key = uuid4().hex
+    api._opened_records[key] = entry
+    return key
+
+
+def _follow_saved(api, key, entry):
+    path, identity = entry
+    if path.exists() or path.parent != sessions.home().absolute():
+        return entry
+    saved = archive.saved_path(sessions.home(), path.name, source_identity=identity)
+    if saved is None:
+        return entry
+    try:
+        entry = (saved, _identity(saved))
+    except OSError:
+        return entry
+    api._opened_records[key] = entry
+    api._record_directory.entries.pop(key, None)
+    return entry
+
+
 def _registered(api, options):
     key = options.get("opened")
     if key is None:
-        return sessions.home() / Path(options["file"]).name
-    entry = (
-        (api._opened_records.get(key) or api._record_directory.lookup(key))
-        if isinstance(key, str)
-        else None
-    )
-    if not entry or entry[0].name != options.get("file"):
+        name = Path(options["file"]).name
+        path = sessions.home() / name
+        if not path.exists():
+            saved = archive.saved_path(sessions.home(), name)
+            if saved is not None:
+                options["opened"] = _archive_token(api, name, saved)
+                return saved
+        return path
+    entry = None
+    if isinstance(key, str):
+        entry = api._opened_records.get(key)
+        if entry is None:
+            try:
+                entry = api._record_directory.lookup(key)
+            except FileNotFoundError:
+                # Directory.lookup already verified its selected root; only a
+                # missing owned source with an exact relocation receipt follows.
+                entry = api._record_directory.entries.get(key)
+    if entry is None:
         raise ValueError("请从本窗口重新打开这份记录")
-    path, identity = entry
+    path, identity = _follow_saved(api, key, entry)
+    name = options.get("file")
+    if path.name != name and archive.saved_path(sessions.home(), name, unchanged=True) != path:
+        raise ValueError("请从本窗口重新打开这份记录")
     if not path.is_file() or path.resolve(strict=True) != path or _identity(path) != identity:
         raise ValueError("原记录已移动或更新，请重新打开文件")
     return path
@@ -54,20 +97,45 @@ def _registered(api, options):
 def recordings(api, _cmd, _p):
     records = []
     opened = set()
-    for key, (path, identity) in reversed(api._opened_records.items()):
+    moved = {path: name for name, path in archive.saved_locations(sessions.home())}
+    for key, entry in reversed(list(api._opened_records.items())):
+        path, identity = _follow_saved(api, key, entry)
+        if path in opened or (
+            path.parent == sessions.home().absolute()
+            and not path.exists()
+            and path.name in moved.values()
+        ):
+            # A changed saved target needs a fresh token, not a second stale
+            # history row for the old filename.
+            continue
         try:
             if _identity(path) != identity:
                 raise ValueError
-            records.append(dict(sessions.describe(path), opened=key))
+            details = sessions.describe(path)
+            if path in moved:
+                details.update(archiveOriginal=moved[path])
+            records.append(dict(details, opened=key))
         except Exception:
             records.append(dict(file=path.name, opened=key, state="unavailable"))
         opened.add(path)
+    for path, name in moved.items():
+        if path not in opened:
+            try:
+                details = sessions.describe(path)
+                key = _archive_token(api, name, path)
+                records.append(dict(details, opened=key, archiveOriginal=name))
+            except Exception:
+                records.append(dict(file=path.name, state="unavailable", archiveOriginal=name))
+            opened.add(path)
     for path in sorted(sessions.home().glob("*"), reverse=True):
         if path.suffix.lower() != ".vlt":
             continue
         try:
             if path.resolve() not in opened:
-                records.append(sessions.describe(path))
+                details = sessions.describe(path)
+                if archive.can_move(path, sessions.home()):
+                    details["opened"] = _archive_token(api, path.name, path.resolve(strict=True))
+                records.append(details)
         except Exception:
             records.append(dict(file=path.name, state="unavailable"))
     return records
@@ -114,18 +182,54 @@ def export_record(api, _cmd, p):
     return "已保存到 " + str(path)
 
 
-def save_record_copy(api, _cmd, p):
+def _save_source(api, p):
     if not isinstance(p, dict) or not isinstance(p.get("file"), str):
         raise ValueError("请在历史记录中选择一份记录")
     path = _registered(api, p)
     if path.suffix.lower() != ".vlt" or not path.is_file():
         raise ValueError("找不到实验记录")
+    return path
+
+
+def save_record_options(api, _cmd, p):
+    path = _save_source(api, dict(p) if isinstance(p, dict) else p)
+    run = api._session
+    active = run is not None and run.path == path and run.thread.is_alive()
+    return dict(canMove=not active and archive.can_move(path, sessions.home()))
+
+
+def save_record_copy(api, cmd, p):
+    if not isinstance(p, dict):
+        raise ValueError("请在历史记录中选择一份记录")
+    p = dict(p)
+    path = _save_source(api, p)
     before = _identity(path)
     selected = dialogs.select_destination(path.stem + " 整份记录.vlt")
     if selected is None:
         return
     if before != _identity(path):
         raise ValueError("记录在选择保存位置时发生变化，请刷新历史记录后重试")
+    if cmd == "archiveRecord":
+        run = api._session
+        if run is not None and run.path == path and run.thread.is_alive():
+            raise ValueError("当前记录仍在写入，请使用复制另存")
+        result = archive.save_as(path, selected, sessions.home())
+        if result["moved"]:
+            dest = Path(result["path"])
+            # Preserve this window's current and directory tokens, so existing
+            # cached full/marked data remains attached to the same identity.
+            keys = {key for key, entry in api._opened_records.items() if entry == (path, before)}
+            keys.update(
+                key for key, entry in api._record_directory.entries.items() if entry == (path, before)
+            )
+            for key in keys:
+                api._opened_records[key] = (dest, _identity(dest))
+                api._record_directory.entries.pop(key, None)
+            key = p.get("opened")
+            if key not in keys:
+                key = _archive_token(api, path.name, dest)
+            result.update(opened=key, archiveOriginal=path.name)
+        return result
     info = sessions.copy_record(path, selected)
     return dict(path=str(selected), **info)
 
@@ -167,7 +271,7 @@ def restore(api, cmd, p):
     if cmd == "importRecord":
         selected = dialogs.open_files(("VoltLab 记录 (*.vlt)",))
         return open_record(api, selected[0]) if selected else None
-    options = p if isinstance(p, dict) else {"file": p}
+    options = dict(p) if isinstance(p, dict) else {"file": p}
     path = _registered(api, options)
     if path.suffix.lower() != ".vlt" or not path.is_file():
         raise ValueError("找不到实验记录")
@@ -404,6 +508,8 @@ COMMANDS = {
     "readRecordFolder": record_directory_list,
     "exportRecord": export_record,
     "copyRecord": save_record_copy,
+    "archiveRecord": save_record_copy,
+    "recordSaveOptions": save_record_options,
     "snapshot": snapshot,
     "restore": restore,
     "timeline": restore,

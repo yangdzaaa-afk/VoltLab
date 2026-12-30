@@ -13,6 +13,7 @@ from pathlib import Path
 from voltlab.data import phases
 from voltlab.workflow import we1_data
 from voltlab.workflow.prefix import visible_name
+from voltlab.workflow.storage.archive import mark_managed
 from voltlab.workflow.storage.channels import (
     create_chunks,
     describe_items,
@@ -263,6 +264,11 @@ class Recorder:
                 db.execute(
                     "insert into revisions values(?,?,?,?,?)", revision_row(0, self.counts, initial)
                 )
+                try:
+                    archive_root = home()
+                except KeyError:
+                    archive_root = None
+                mark_managed(db, path, archive_root, source)
         except Exception:
             db.close()
             raise
