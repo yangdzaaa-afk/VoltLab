@@ -318,3 +318,37 @@ def test_record_readback_failure_never_publishes_success(api, monkeypatch):
     assert run.state == "error" and "回读失败" in run.error
     items, _, state = load(run.path)
     assert state == "incomplete" and items[0][0].frames == tuple(raw)
+
+
+@pytest.mark.parametrize("case,sign,count", [("be", 1, 12), ("be-negative", -1, 12), ("charge", 1, 23)])
+def test_charge_cutoff_acceptance_tool_uses_live_marks_and_complete_raw_record(
+    api, monkeypatch, tmp_path, case, sign, count
+):
+    from tests.desktop import test_be_endpoint, test_it_charge_endpoint
+    from voltlab.desktop.controllers import capture
+
+    probe = test_it_charge_endpoint if case == "charge" else test_be_endpoint
+    wire, _ = probe.wirepoints(monkeypatch, we1_editor.design(case), [sign * 4.5e-6] * count)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    read = wire.read
+    call = we1_editor.call
+    polled = Event()
+
+    def live(api, command, **kwargs):
+        status = call(api, command, **kwargs)
+        if command == "poll" and status.get("frame"):
+            polled.set()
+        return status
+
+    def wait_for_frame(n):
+        if wire.started and len(wire.rx) <= (count - 4) * 4 and not polled.is_set():
+            assert polled.wait(5)
+        return read(n)
+
+    monkeypatch.setattr(we1_editor, "call", live)
+    wire.read = wait_for_frame
+    result = we1_editor.measure(api, case, "COM3", False, tmp_path)
+    assert result["state"] == "complete" and result["points"] == count
+    assert 2 <= result["marked"] < count and not wire.steps

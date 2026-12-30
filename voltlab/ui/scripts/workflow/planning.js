@@ -416,11 +416,14 @@ function planReport(d) {
     const a = d.nativeLongItAudit
     const detail = el('details', '')
     detail.open = true
-    detail.append(el('summary', planLabel('24 小时 i-t · 原厂离线主请求证据（不可执行）', '24 h i-t · native offline request evidence (not executable)')))
+    detail.append(el('summary', planLabel('24 小时 i-t · 离线核对', '24 h i-t · offline verification')))
     detail.append(el('p', planLabel('点数 ', 'Points ') + a.plannedCount.toLocaleString() + planLabel(' · 模式5 · 5字节读数 · 除数 ', ' · Mode 5 · 5-byte readings · Divider ') + a.adcDivider))
-    if (a.chargeRequested) detail.append(el('p', planLabel('上述证据仅匹配除库仑截止外的参数；原厂库仑终止未验证。', 'Evidence matches settings other than charge cutoff; native charge termination is unverified.')))
-    if (a.exceedsObservedCapacityField) detail.append(el('p', planLabel('点数超过原厂观察到的 60000 容量字段，不能推定完整输出。', 'Point count exceeds the observed 60,000 capacity field; complete output is unverified.')))
-    detail.append(el('p', planLabel('仅观察原厂主请求，未读取 ADC、未验证完整存储、停止或真实设备；此方案不可用于真实采集。', 'Only the native primary request was observed. ADC data, full storage, stop and hardware remain unverified; this plan cannot drive real acquisition.')))
+    if (a.chargeRequested) {
+      detail.append(el('p', planLabel('设有电量截止，实际点数可能更少。此阈值未按 24 小时方案验证。', 'A charge cutoff can reduce the number of readings. This threshold has not been verified for the 24 h plan.')))
+    } else if (a.syntheticVltRawRoundTrip) {
+      detail.append(el('p', planLabel('合成数据已逐点核对原厂计算结果。VLT 重开保留全部原码。', 'Synthetic data matched the native calculations point by point. The reopened VLT retained every raw word.')))
+    }
+    detail.append(el('p', planLabel('真机长时采集、停止和故障恢复待验证。此方案仅供预览。', 'Long runs, stop and recovery on hardware are pending verification. This plan is preview only.')))
     extra.append(detail)
   }
   for (const msg of d.notes) extra.append(el('p', msg))

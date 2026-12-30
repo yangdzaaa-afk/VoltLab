@@ -263,7 +263,11 @@ def test_24h_native_request_evidence_never_authorizes_acquisition(dt, count, div
     assert expected["plannedCount"] == count and expected["adcDivider"] == divider
     assert expected["adcWordBytes"] == expected["mode"] == 5
     assert expected["exactPrimarySettingsCaptured"] and expected["externalRouteObserved"]
-    assert expected["exceedsObservedCapacityField"] == (count > 60000)
+    assert expected["initializedDisplayRows"] == 256000
+    assert expected["initializedTimingField"] == 262120
+    assert expected["syntheticDurationRows"] == count
+    assert expected["syntheticVltRawRoundTrip"]
+    assert "exceedsObservedCapacityField" not in expected
     assert not expected["dispatchable"] and not expected["hardwareReady"]
     assert not expected["adcPayloadVerified"] and not expected["fullLengthStorageVerified"]
     assert result["benchPrimaryAudit"] is None and result["externalRequestSequence"] is None
@@ -272,6 +276,7 @@ def test_24h_native_request_evidence_never_authorizes_acquisition(dt, count, div
     audit = compile_sample_plan(row)["nativeLongItAudit"]
     assert audit["chargeRequested"] and not audit["exactPrimarySettingsCaptured"]
     assert not audit["nativeChargeStopVerified"] and not audit["dispatchable"]
+    assert audit["syntheticDurationRows"] is None and not audit["syntheticVltRawRoundTrip"]
     for field, value in [("ei", "0.004"), ("duration", "86398"), ("dt", "5"), ("sens", "0.001")]:
         other = deepcopy(row)
         other["fields"][field] = value
