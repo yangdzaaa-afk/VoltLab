@@ -14,6 +14,7 @@ from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, 
 from voltlab.experiments.station import rebase, reference_offset, upgrade_plan, validate
 from voltlab.experiments.thresholds import differences
 from voltlab.reporting.preview import waveform
+from voltlab.workflow import confirmed_conditions as conditions
 
 
 def catalog(_api, _cmd, _p):
@@ -48,6 +49,20 @@ def calculate_reference(_api, _cmd, p):
 
 def plan_reference(_api, _cmd, p):
     return reference_offset(p)
+
+
+def read_plan_conditions(api, _cmd, _p):
+    if getattr(api, "_history_of", None) is not None:
+        return None
+    return conditions.read()
+
+
+def confirm_plan_conditions(api, _cmd, p):
+    if getattr(api, "_history_of", None) is not None:
+        raise ValueError("请在实验设计窗口确认实验条件，历史分析不会更新常用条件")
+    if api._capture.pending or (api._session and api._session.thread.is_alive()):
+        raise ValueError("请结束当前记录后再确认下次实验条件")
+    return conditions.confirm(p)
 
 
 def validate_queue(_api, _cmd, p):
@@ -98,6 +113,8 @@ COMMANDS = {
     "wave": preview_wave,
     "reference": calculate_reference,
     "planReference": plan_reference,
+    "readPlanConditions": read_plan_conditions,
+    "confirmPlanConditions": confirm_plan_conditions,
     "queue": validate_queue,
     "savequeue": save_queue,
     "comparePlan": compare_plan,

@@ -4,6 +4,67 @@ let planDetails = 'full'
 let pendingScale = false
 let currentBasis = 'rhe'
 let currentEntryBasis = 'absolute'
+let lastConfirmedPlanConditions = null
+let planConditionsReadIssue = ''
+function conditionSnapshot(plan) {
+  const r = plan.ref || {}
+  const ref = Object.fromEntries(
+    ['kind', 'offset', 'ph', 'temp'].map((k) => [k, String(r[k] ?? '').trim()]),
+  )
+  if (!['total', 'she'].includes(ref.kind)) ref.offset = ''
+  return { ref, area: String(plan.area ?? '').trim(), basis: plan.basis }
+}
+function syncConfirmedPlanConditions() {
+  const note = $('confirmedPlanStatus')
+  if (!note) return
+  const current = conditionSnapshot({ ...planConditions(), basis: currentBasis })
+  const same =
+    lastConfirmedPlanConditions &&
+    JSON.stringify(current) === JSON.stringify(conditionSnapshot(lastConfirmedPlanConditions))
+  if (lastConfirmedPlanConditions) {
+    const when = lastConfirmedPlanConditions.confirmedAt.replace('T', ' ')
+    note.textContent = same ? '已记住 · ' + when : '当前条件与上次确认不同，尚未记住；旧值保留。'
+    note.title = '上次确认 ' + when + '；再次确认才更新。'
+  } else {
+    note.textContent =
+      planConditionsReadIssue || '尚未记住实验条件。原始参比可直接编排；RHE 需填写有效换算条件。'
+    note.title = '只记住明确确认的实验条件，不应用到历史数据。'
+  }
+}
+async function prepareConfirmedPlan() {
+  // New workspace starts without assuming an electrode, pH, temperature or
+  // area. Saved projects subsequently restore their own draft and numbers.
+  if (!$('kind').querySelector('option[value=""]')) $('kind').append(new Option('未指定参比', ''))
+  const blank = { ref: { kind: '', offset: '', ph: '', temp: '' }, area: '', basis: 'raw' }
+  applySettings(blank, 'wave')
+  setBasis('raw')
+  lastConfirmedPlanConditions = null
+  planConditionsReadIssue = ''
+  try {
+    const saved = await api('readPlanConditions')
+    if (saved) {
+      applySettings(saved, 'wave')
+      setBasis(saved.basis)
+      lastConfirmedPlanConditions = saved
+    }
+  } catch (e) {
+    // Don't replace or attempt to repair a bad settings file automatically.
+    planConditionsReadIssue = e.message
+  }
+  syncConfirmedPlanConditions()
+}
+async function rememberConfirmedPlan(plan) {
+  const saved = await api('confirmPlanConditions', conditionSnapshot(plan))
+  lastConfirmedPlanConditions = saved
+  planConditionsReadIssue = ''
+  syncConfirmedPlanConditions()
+  return saved
+}
+async function rememberCurrentPlanConditions() {
+  if (view !== 'wave' || pendingScale || playing) throw Error('请在实验设计页面明确确认静止的实验条件')
+  await rememberConfirmedPlan({ ...planConditions(), basis: currentBasis })
+  status('已记住本次实验条件；下次新建实验时沿用，不影响历史记录与其他项目')
+}
 const currentMethod = (k) => ['cp', 'cpcr', 'psa', 'istep'].includes(k)
 const currentFields = ['current', 'anodic', 'final', 'rate']
 function canUseRhe(r) {
@@ -96,6 +157,7 @@ function rememberPlan() {
 function setBasis(v) {
   currentBasis = v
   $('basis').value = v
+  syncConfirmedPlanConditions()
 }
 async function changeScale() {
   const target = $('basis').value

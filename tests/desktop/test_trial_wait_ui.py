@@ -223,6 +223,8 @@ vm.runInContext(`
   const time=v=>String(v)
   const text=(id,s)=>controls[id].textContent=s
   const status=()=>{}
+  const confirmations=[]
+  const rememberConfirmedPlan=async draft=>confirmations.push(draft)
   const currentDraft={tech:'it',name:'second changed',fields:{ei:'0.5'}}
   const row=()=>({...currentDraft})
   const api=async(cmd,rows)=>{
@@ -243,11 +245,13 @@ vm.runInContext(`
     assert.equal(macroOrigin,origin)
     assert.equal($('name').value,'unsaved draft')
     assert.equal($('enqueue').textContent,'保存修改')
+    assert.equal(confirmations.length,0)
     // Editing the existing experiment preserves the row's waiting gate.
     await submit()
     assert.equal(queue[1].waitBefore,'换样品')
     assert.equal(queue[1].name,'second changed')
     assert.equal(queue[1].fields.ei,'0.5')
+    assert.equal(confirmations.length,1)
     // Reordering moves the whole row and its waiting instruction.
     const up=controls.queue.rows[1].cells[4].children.find(n=>n.textContent==='↑')
     await up.click()
@@ -266,6 +270,8 @@ vm.runInContext(`
     await button('保存等待').click()
     assert.equal(queue[0].waitBefore,undefined)
     assert(errors[0].includes('已变化'))
+    // Changing only wait metadata/reordering does not confirm experiment conditions.
+    assert.equal(confirmations.length,1)
   })()`,ctx)
 })().catch(e=>{console.error(e);process.exitCode=1})
 """

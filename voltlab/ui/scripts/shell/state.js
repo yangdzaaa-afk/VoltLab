@@ -39,7 +39,9 @@ const row = () => ({
 function reflayout() {
   const k = $('kind').value
   $('manual').hidden = !['total', 'she'].includes(k)
-  $('temp').disabled = $('ph').disabled = k === 'total' || !k
+  $('temp').disabled = $('ph').disabled = k === 'total'
+  $('ph').title = !k ? '可选记录 pH；未指定参比时不换算 RHE' : 'pH'
+  $('temp').title = !k ? '可选记录温度；未指定参比时不换算 RHE' : '温度 / °C'
   $('offset').title = k === 'total' ? 'RHE 减原始电位，已含 pH 项' : '参比相对 SHE 的电位，尚未加 pH 项'
 }
 function method(k, values = {}, entryBasis = null) {
@@ -113,6 +115,16 @@ function method(k, values = {}, entryBasis = null) {
     $('inputs').append(wrap)
   }
   desk.groupInputs(keys, values)
+  // The confirmation applies only to the experimental draft, not to the
+  // condition strip when it is displaying selected analysis data.
+  const remember = btn('记住本次实验条件', rememberCurrentPlanConditions)
+  remember.id = 'rememberPlanConditions'
+  remember.title = '将当前参比、pH、温度、面积和输入标度记为下次新实验的条件'
+  const rememberStatus = el('small', '')
+  rememberStatus.id = 'confirmedPlanStatus'
+  const confirmation = line('常用条件', remember)
+  $('inputs').prepend(confirmation, rememberStatus)
+  syncConfirmedPlanConditions()
   if (['it', 'be'].includes(k)) {
     const cutoff = $('field_charge')
     const note = el(

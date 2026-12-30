@@ -5,6 +5,7 @@ import time
 from unittest.mock import patch
 
 from voltlab.desktop import dialogs
+from voltlab.workflow import confirmed_conditions as conditions
 
 
 def wait_for(test, step):
@@ -51,6 +52,12 @@ def check_project(host, path, ui, controls, peaks, loaded):
         evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'s'}));true")
         until("$('status').textContent.includes('项目已保存')", "Ctrl+S 保存")
         wait_for(lambda: path.exists() and not ui._dirty, "项目写入")
+        # Deliberately change only the global test preference before opening
+        # an older saved project. The older draft must win within its window.
+        previous_conditions = conditions.read()
+        alternative = conditions.confirm(
+            dict(basis="raw", ref=dict(kind="total", offset="0.12"), area="1.25")
+        )
         click("#project")
         click("#projectOpen")
         wait_for(lambda: len(host.listing(ui)) == 2, "打开独立窗口")
@@ -67,6 +74,9 @@ def check_project(host, path, ui, controls, peaks, loaded):
         raise RuntimeError(
             "窗口恢复后有变化的设置 " + str([key for key in expected if expected[key] != actual.get(key)])
         )
+    assert conditions.read() == alternative  # opening is not confirmation
+    if previous_conditions:
+        conditions.confirm({k: previous_conditions[k] for k in ("basis", "ref", "area")})
     press("#project")
     wait("$('projectList').querySelectorAll('button').length===2", "两个窗口的列表")
     press("#projectList button:enabled")
