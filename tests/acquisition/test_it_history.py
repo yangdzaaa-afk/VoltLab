@@ -104,3 +104,17 @@ os._exit(77)
     assert b"".join(int(i).to_bytes(5, "little") for i in name.source["raw"]) == raw
     expected, _, q = retained(spec, raw, 256000)
     assert tuple(current) == expected and name.source["charge"][-1] == q
+
+
+def test_original_binary32_timer_can_stop_before_the_wire_count():
+    from tools.verify.acquisition.we1_range_native import timer_boundary
+
+    n, axis = timer_boundary(66_000, 12)
+    assert n == 65_971
+    assert axis[n - 1] == 792.00537109375
+    assert axis[n - 1] <= 792.006 < axis[n]
+    assert axis[65_999] == 792.35406494140625
+    assert timer_boundary(86_400, 1000)[0] == 86_400
+    # Downward drift: no early exit in the captured raw data. Never
+    # extrapolate a missing reading after the real device stopped.
+    assert timer_boundary(216_000, 400)[0] == 216_001

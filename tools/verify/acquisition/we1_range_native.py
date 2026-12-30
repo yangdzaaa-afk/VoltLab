@@ -40,7 +40,65 @@ class TimedHost(InternalHost):
         return super().series({X: self.history.X, Y: self.history.Y}[address], count)
 
 
-def compare(exe, path):
+def timer_boundary(count, ms):
+    """21.02 adds dt in binary32, then compares to duration + 0.5 dt before reading."""
+    dt = np.float32(ms / 1000)
+    times = np.cumsum(np.full(count + 1, dt, dtype=np.float32))
+    limit = float(np.float32(count * float(dt))) + float(dt) / 2
+    return int(np.searchsorted(times.astype(float), limit, side="right")), times
+
+
+class TimerAudit(TimedHost):
+    """Observe the real ESC branch. Keep any unread input for a separate ADC-only audit."""
+
+    def __init__(self, exe, spec, ms):
+        from unicorn import UC_HOOK_CODE
+
+        super().__init__(exe)
+        self.spec = spec
+        self.boundary, self.times = timer_boundary(spec.length, ms)
+        self.unread = None
+        self.em.hook_add(UC_HOOK_CODE, self.before_esc, begin=0x7343A9, end=0x7343A9)
+
+    def before_esc(self, em, *_):
+        # Only the timer branch may separate the original host prefix from
+        # the remaining device data. A short read anywhere else still fails.
+        n = self.get(OBJ + 0x1340)
+        assert self.unread is None and self.payload and not self.partial
+        assert n == self.boundary and 0 < n < self.spec.length
+        assert self.get(OBJ + 0x1B88) == self.spec.length
+        self.unread = bytes(self.rx[self.cursor :])
+        assert self.unread == self.raw[n * self.spec.size :]
+        # Isolate the unread suffix from simulated exit echoes. The parent
+        # verifies the original full-count request, exact prefix and shutdown.
+        self.rx = self.rx[: self.cursor]
+        self.raw = self.raw[: n * self.spec.size]
+
+    def audit_tail(self, exe, raw, name, y):
+        from tools.verify.acquisition.adc import Numerical
+
+        if not self.unread or self.raw + self.unread != raw:
+            raise ValueError("原厂未触发预期的时钟提前退出，不能拆分核对")
+        charge = self.f(0x1814)
+        q = name.source["接收累积电量 / C"]
+        adc = Numerical(exe)
+        assert np.array_equal(name.source["原厂累加时间 / s"], self.times[:-1])
+        assert charge == q[self.boundary - 1]
+        for i in range(self.boundary, len(y)):
+            word = raw[i * self.spec.size : (i + 1) * self.spec.size]
+            result = adc.one(self.spec, word, charge)
+            assert result == (y[i], False, q[i], self.spec.sensitivity), (i + 1, result)
+            charge = result[2]
+        return dict(
+            nativeReads=self.boundary,
+            adcOnly=len(y) - self.boundary,
+            unreadBytes=len(self.unread),
+            nativeLastS=float(self.times[self.boundary - 1]),
+            nextS=float(self.times[self.boundary]),
+        )
+
+
+def compare(exe, path, *, audit_timer=False):
     if not __debug__:
         raise RuntimeError("原厂逐字节核对不能关闭断言")
     [(name, (_, x, y, _))], options, state = sessions.load(path, single_input=True)
@@ -53,7 +111,17 @@ def compare(exe, path):
     if options["plannedDeviceCheck"]["loadLimits"] != we1_range.limits(plan):
         raise ValueError("桌面审核保护与原始记录不符")
     raw = b"".join(p.raw for p in record.samples)
-    if plan.method == "i-t":
+    if audit_timer:
+        if (
+            plan.method != "i-t"
+            or stopped
+            or "time_axis" not in trace
+            or len(record.samples) != plan.count
+            or spec.length != plan.count
+        ):
+            raise ValueError("仅对收齐计划点数的新版 i-t 记录区分原厂提前退出和独立换算")
+        host = TimerAudit(exe, spec, trace["configuration"]["profile"]["ms"])
+    elif plan.method == "i-t":
         host = TimedHost(exe)
     else:
         host = Scan(exe)
@@ -70,12 +138,26 @@ def compare(exe, path):
         gain=spec.adc_gain,
         check=bytes.fromhex(trace["series"]["startup_raw_hex"]),
     )
+    # New records preserve both time axes. Verify the corrected nominal
+    # timeline independently and compare the legacy column to CHI.
+    if plan.method == "i-t" and "time_axis" in trace:
+        ms = trace["configuration"]["profile"]["ms"]
+        if not np.array_equal(x, np.arange(1, len(x) + 1) * ms / 1000):
+            raise ValueError("VLT 时间坐标与设定采样间隔不符")
+        x = name.source["原厂累加时间 / s"]
     if (
-        count != len(x)
-        or not np.array_equal(x, host.series(X, count))
-        or not np.array_equal(y, host.series(Y, count))
+        count != (host.boundary if audit_timer else len(x))
+        or not np.array_equal(x[:count], host.series(X, count))
+        or not np.array_equal(y[:count], host.series(Y, count))
     ):
         raise ValueError("VLT 坐标或读数与原厂逐点复算不符")
+    if audit_timer:
+        return (
+            plan.method,
+            state,
+            host.audit_tail(exe, raw, name, y),
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
     return plan.method, state, count, len(raw), hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -84,9 +166,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("vlt", nargs="+", type=Path)
+    parser.add_argument(
+        "--audit-timer", action="store_true", help="单独核对原厂时钟提前退出及未读尾段，默认要求全部读完"
+    )
     args = parser.parse_args()
     for path in args.vlt:
-        print(*compare(args.exe, path))
+        print(*compare(args.exe, path, audit_timer=args.audit_timer))
 
 
 if __name__ == "__main__":

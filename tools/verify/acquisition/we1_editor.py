@@ -56,6 +56,7 @@ CASES = {
     "cv-volt": ("cv", dict(ei="0", el="-1", eh="1", pn="p", cl="2", v="100", si="1", sens=".001")),
     "lsv-volt": ("lsv", dict(ei="0", ef="-1.1", v="100", si="1", sens=".001")),
     "it-continuous": ("it", dict(ei=".30", dt=".101", duration="484.8", sens=".001")),
+    "it-counter": ("it", dict(ei="-.30", dt=".012", duration="792", sens=".001", charge="")),
     "it-coulomb": ("it", dict(ei="-.35", dt=".333", duration="16.65", sens=".001", charge=".001")),
     "it-volt": ("it", dict(ei=".5", dt=".5", duration="10", sens=".01")),
     "mid": ("eis", dict(ei="0", low="100", high="1000", ppd="5")),
@@ -502,6 +503,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     deadline = monotonic() + {
         "it-extended": 225,
         "it-continuous": 540,
+        "it-counter": 850,
         "low": 75,
         "cv-automatic": 60,
     }.get(case, 40)
@@ -523,7 +525,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
                     if stop and status["points"] >= STOP_AT.get(case, 2):
                         call(api, "end")
                         break
-            sleep(0.35 if case == "it-continuous" else 0.012)
+            sleep(0.75 if case == "it-counter" else 0.35 if case == "it-continuous" else 0.012)
     finally:
         # close() always signals operator cancellation. A natural end must
         # leave that signal untouched so the queue may validate its receipt.
