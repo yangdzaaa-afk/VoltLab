@@ -61,12 +61,46 @@ def exercise(host, active, source, initial_bytes, stage_file, release):
     click("#archive")
     wait_for(lambda: len(host.listing(active)) == 2, "独立历史窗口")
     other = next(api for api in host._windows.values() if api is not active)
-    read, wait, _ = controls(other._window)
+    read, wait, press = controls(other._window)
     wait(
         "document.body.classList.contains('historyAnalysis') && $('box').open && "
         "$('recordPane')?.querySelector('.record') && !$('ports').offsetWidth",
         "历史分析模式与原生窗口",
     )
+    wait(
+        r"""(() => {
+        const row = [...$('recordPane').querySelectorAll('.record')]
+          .find(button=>button.title==='partial-imp.vlt')
+        const evidence = row?.querySelector('.recordEvidence')
+        return !!evidence && /14 \/ 21 点/.test(evidence.textContent) &&
+          evidence.textContent.includes('退出未确认') && evidence.textContent.includes('端口已关闭') &&
+          row.textContent.includes('流程已结束') && row.textContent.includes('点数不足计划') &&
+          !row.textContent.includes('已收齐') && getComputedStyle(evidence).whiteSpace==='normal'
+    })()""",
+        "14/21 记录的流程、数据与退出分开显示",
+    )
+    read("$('recordStatus').value='待核对'; $('recordStatus').onchange(); true")
+    wait(
+        """[...$('recordPane').querySelectorAll('.record')].filter(button=>!button.parentElement.hidden)
+      .map(button=>button.title).join()==='partial-imp.vlt'""",
+        "按待核对筛选",
+    )
+    read("$('recordStatus').value=''; $('recordStatus').onchange(); true")
+    read("""
+        [...$('recordPane').querySelectorAll('.record')]
+          .find(button=>button.title==='partial-imp.vlt').click()
+        true
+    """)
+    wait(
+        loaded + " && !$('box').open && files.length===1 && files[0][2]===14"
+        " && $('live').textContent.includes('点数不足计划') && $('live').textContent.includes('退出未确认')"
+        " && !$('live').textContent.includes('已收齐')",
+        "独立打开部分阻抗记录",
+    )
+    press("#clear")
+    wait("files.length===0", "只清空历史分析窗口")
+    press("#archive")
+    wait("$('recordPane')?.querySelector('.record') && $('box').open", "重新浏览旧记录")
     read("""
         [...$('recordPane').querySelectorAll('.record')]
           .find(button=>button.title==='previous.vlt').click()
@@ -93,7 +127,7 @@ def exercise(host, active, source, initial_bytes, stage_file, release):
     for key, value in snapshot[0][0].source.items():
         np.testing.assert_array_equal(value, items[0][0].source[key][:4])
     assert source.read_bytes() == initial_bytes
-    print("WebView2 验收通过：4 点独立阶段 VLT、52 点旧记录分析、模拟 USB 4→80 点，无真实设备或 SSH。")
+    print("WebView2 验收通过：14/21 历史状态、4 点阶段 VLT、52 点旧记录分析、模拟 USB 4→80 点。")
 
 
 def main():
@@ -142,6 +176,17 @@ def main():
             [(name, ("E", x, np.sin(6 * x) * 1e-4, None))], cfg, 1, destination=source
         ).save_analysis()
         initial_bytes = source.read_bytes()
+        partial = Path(temp) / "partial-imp.vlt"
+        imp = TraceName("早期阻抗记录")
+        imp.technique = "IMP"
+        imp.metadata = dict(计划点数=21, 有效点数=14, 端口关闭=True, 退出序列="未发送")
+        x_imp = np.linspace(100, 200, 14)
+        sessions.Session(
+            [(imp, ("Z", x_imp, np.linspace(1, 40, 14), np.geomspace(100, 1, 14)))],
+            cfg,
+            1,
+            destination=partial,
+        ).save_analysis(source="instrument")
         host = Windows(hidden=True)
         active = host.create()
         outcome = []

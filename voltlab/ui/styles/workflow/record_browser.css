@@ -127,6 +127,10 @@
   font-size: 12px;
   line-height: 1.5;
 }
+#body .historyList .record small.recordEvidence {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .historyList .recordLine {
   gap: 14px;
   line-height: 1.5;
@@ -136,7 +140,11 @@
   font-size: 14px;
 }
 .recordLine span {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--key);
   font-size: 12px;
 }

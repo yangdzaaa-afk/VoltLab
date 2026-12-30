@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from voltlab.data import phases
-from voltlab.workflow import we1_data
+from voltlab.workflow import record_quality, we1_data
 from voltlab.workflow.prefix import visible_name
 from voltlab.workflow.storage.archive_identity import mark_managed
 from voltlab.workflow.storage.channels import (
@@ -147,12 +147,7 @@ def describe(path):
             file=path.name,
             finish=details.get("接收状态"),
             started=details.get("开始时间") if isinstance(details.get("开始时间"), str) else "",
-            exitSent=details.get("退出序列") == "已发送" if source == "instrument" else None,
-            closed=details.get("端口关闭") is True if source == "instrument" else None,
-            points=details.get("分时总点数", details.get("有效点数")),
-            expected=(details.get("分时总点数") if state == "complete" else None)
-            if details.get("采集入口") == we1_data.LIVE and len(rows) > 1
-            else (details.get("计划点数") if type(details.get("计划点数")) is int else None),
+            **record_quality.summarize(db, source, state, rows, o),
             conditions=_acquisition_label(details) if source == "instrument" else "",
             internal=details.get("内置电阻") is True,
             **({"we1": details.get("输入文件") or "实时采集"} if "外接模拟电解池" in details else {}),

@@ -415,10 +415,12 @@ function historyRef(item) {
   return { file: item.file, ...(item.opened ? { opened: item.opened } : {}) }
 }
 function recordState(item) {
-  if (item.state === 'complete') return '已收齐'
   if (item.finish === '阶段快照（采集未结束）') return '阶段快照 · 未完成'
+  if (item.state === 'complete')
+    return item.source === 'analysis' ? '分析已保存' : item.source === 'monitor' ? '监测记录已保存' : '流程已结束'
   if (item.state === 'stopped' && ['手动停止', '已停止'].includes(item.finish)) return '手动停止'
   if (item.finish === '异常中断') return '异常中断'
+  if (item.state === 'stopped') return '记录已停止'
   return '未完成'
 }
 async function restoreRecord(config = null, item = null, draftOptions = null) {
@@ -439,7 +441,8 @@ function showVlt(data, item) {
     const receipt = data.we1
       ? (data.closed ? '串口已关闭。' : '串口关闭未确认。') + (data.exitSent ? ' 已发送退出序列。' : ' 未记录退出序列。')
       : data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'
-    pane.append(el('p', receipt))
+    pane.append(el('p', item ? recordBrowser.deviceQuality(item) || receipt : receipt))
+    if (item) pane.append(el('p', [recordState(item), recordBrowser.dataQuality(item)].filter(Boolean).join(' · ')))
     if (data.warning) pane.append(el('p', data.warning))
     if (item) pane.append(saveWholeRecord(item))
     pane.append(btn('返回历史记录', historyList))
@@ -450,11 +453,14 @@ function showVlt(data, item) {
   if ($('box').open) $('box').close()
   presentRecord(all, ids, o)
   const count = all[ids[0]]?.[2]
-  const summary = state === 'bookmark' ? '已恢复至标记点 ·'
-    : state === 'complete' ? '已恢复记录'
-    : item ? recordState(item) + ' · 已恢复' : '记录未完成 · 仅加载已保存点'
-  const warning = item && recordBrowser.warning(item)
-  text('live', (warning ? warning + ' · ' : '') + summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''))
+  const summary = state === 'bookmark' ? '已恢复至标记点'
+    : item ? recordState(item) + ' · 已恢复'
+    : state === 'complete' ? '已恢复记录 · 流程已结束' : '记录未完成 · 仅加载已保存点'
+  const points = item && state !== 'bookmark' ? recordBrowser.pointCount(item) : count ? count.toLocaleString() + ' 点' : ''
+  const quality = item && state !== 'bookmark' ? recordBrowser.dataQuality(item) : ''
+  const device = item && recordBrowser.deviceQuality(item)
+  text('live', [summary, points, quality, device && (state === 'bookmark' ? '整份记录：' : '') + device]
+    .filter(Boolean).join(' · '))
   if (item?.changes) {
     const marks = btn(item.marks ? '查看 ' + item.marks + ' 个标记' : '查看分析变更', () => timelineView(item))
     marks.className = 'recordShortcut'
@@ -538,7 +544,8 @@ async function timelineView(item) {
   }
   const box = el('div', '')
   box.id = 'eventPane'
-  box.append(el('p', [item.first, recordBrowser.stamp(item), recordBrowser.warning(item)].filter(Boolean).join('　')), table,
+  box.append(el('p', [item.first, recordBrowser.stamp(item), recordState(item), recordBrowser.pointCount(item),
+    recordBrowser.dataQuality(item), recordBrowser.deviceQuality(item)].filter(Boolean).join('　')), table,
     btn('查看整份记录', () => restoreRecord(historyRef(item), item)), saveWholeRecord(item),
     btn('返回历史记录', historyList))
   dialog('标记和分析变更', [box])
