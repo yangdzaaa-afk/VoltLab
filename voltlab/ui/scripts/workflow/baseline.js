@@ -1,7 +1,7 @@
 'use strict'
 
 // Preview only. The recipe remains untouched until the normal Apply action.
-function baselineBench(panel, journal, menu, args, apply, getStep) {
+function baselineBench(panel, journal, menu, args, apply, getStep, current = () => true) {
   const root = el('section', '')
   root.className = 'baselineBench'
   root.hidden = true
@@ -149,7 +149,7 @@ function baselineBench(panel, journal, menu, args, apply, getStep) {
     hint.textContent = '正在更新预览…'
     drag = null
     timer = setTimeout(async () => {
-      if (!root.isConnected || !$('box').open || rev !== ticket) return
+      if (!root.isConnected || !$('box').open || rev !== ticket || !current()) return
       const req = payload()
       req.o.recipe = recipe.steps
       req.step = getStep()
@@ -158,11 +158,11 @@ function baselineBench(panel, journal, menu, args, apply, getStep) {
       req.view = view
       try {
         const s = await api('baselinePreview', req)
-        if (rev !== ticket || !root.isConnected) return
+        if (rev !== ticket || !root.isConnected || !current()) return
         if (!s.ready) view = 'compare'
         redraw(s)
       } catch (e) {
-        if (rev !== ticket) return
+        if (rev !== ticket || !current()) return
         info = null
         img.removeAttribute('src')
         fail(e.message)
