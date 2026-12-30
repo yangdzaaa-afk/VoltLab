@@ -141,7 +141,7 @@ class Api:
         requested = p.get("record") if cmd == "end" and isinstance(p, dict) else None
         if requested is not None:
             run = self._session
-            if not isinstance(run, capture.InstrumentStream) or run.path.name != requested:
+            if not isinstance(run, capture.DEVICE_STREAMS) or run.path.name != requested:
                 return dict(ok=False, error="记录已变更，停止请求已取消")
             run.request_stop()
         with lock, dialogs.owner(self._window):

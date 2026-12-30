@@ -122,9 +122,9 @@ async function poll(token) {
         liveShown = { points: info.points, revision: info.revision }
       }
       livePointCount = info.points
-      const pct = Math.floor((info.points / info.total) * 100)
-      $('limit').value = Math.max(1, pct)
-      text('pct', pct + '%')
+      const pct = info.total > 0 ? Math.floor((info.points / info.total) * 100) : null
+      $('limit').value = pct == null ? 1 : Math.max(1, pct)
+      text('pct', pct == null ? info.points.toLocaleString() + ' 点' : pct + '%')
       if (info.capture) signalInput.progress(info)
       else {
         text('source', (paused ? '已暂停' : '文件回放') + ' · ' + info.points.toLocaleString() + ' 点')
@@ -206,6 +206,10 @@ function startPlayback(name) {
       status('内置电阻检查 · 电极夹保持断开')
       text('hint', '测试按设定电位显示，原码与到达时间逐点保存。')
     }
+    if (signalInput.we1) {
+      status('WE1 模拟电解池 · 采集中请保持接线')
+      text('hint', '无源模拟电解池使用原始电位。采样时间与主机收到时间分别保存。')
+    }
     text('source', '等待首批完整采样点')
     text('empty', '等待首批完整采样点…')
     text('live', signalInput.device ? '正在核对固件与标定' : '离线接收 · 未连接仪器')
@@ -252,7 +256,7 @@ async function finishReplay() {
 function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
-      const mark = await api('pin', { note: signalInput.internal ? '内置电阻检查标记' : signalInput.noise ? '断夹电流标记' : '空载采集标记' })
+      const mark = await api('pin', { note: signalInput.we1 ? 'WE1 采集标记' : signalInput.internal ? '内置电阻检查标记' : signalInput.noise ? '断夹电流标记' : '空载采集标记' })
       status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
     })
   }
@@ -360,7 +364,7 @@ function historyRef(item) {
 }
 function recordState(item) {
   if (item.state === 'complete') return '已收齐'
-  if (item.state === 'stopped' && item.finish === '手动停止') return '手动停止'
+  if (item.state === 'stopped' && ['手动停止', '已停止'].includes(item.finish)) return '手动停止'
   if (item.finish === '异常中断') return '异常中断'
   return '未完成'
 }
@@ -375,13 +379,17 @@ function showVlt(data, item) {
   if (data.single) {
     const pane = el('div', '')
     pane.className = 'benchSingle'
-    pane.append(el('strong', data.title), el('p', '只收到一个采样点，保留读数，不绘制曲线。'))
+    const explanation = data.we1 ? `收到 ${data.points} 个读数，各通道不足两个点，保留原码供核查。` : '只收到一个采样点，保留读数，不绘制曲线。'
+    pane.append(el('strong', data.title), el('p', explanation))
     for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
-    pane.append(el('p', data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'))
+    const receipt = data.we1
+      ? (data.closed ? '串口已关闭。' : '串口关闭未确认。') + (data.exitSent ? ' 已发送退出序列。' : ' 未记录退出序列。')
+      : data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'
+    pane.append(el('p', receipt))
     if (data.warning) pane.append(el('p', data.warning))
     if (item) pane.append(saveWholeRecord(item))
     pane.append(btn('返回历史记录', historyList))
-    dialog('USB 单点读数', [pane])
+    dialog(data.we1 ? 'WE1 采集记录' : 'USB 单点读数', [pane])
     return
   }
   const [[all, ids], o, state] = data

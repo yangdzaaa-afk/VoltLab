@@ -13,12 +13,13 @@ from voltlab.desktop import dialogs
 from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
-from voltlab.workflow import sessions, we1_import
+from voltlab.workflow import sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.pipeline import prepare, raw_view
 from voltlab.workflow.storage.publish import publish, staging
 from voltlab.workflow.streaming import Stream
+from voltlab.workflow.we1_live import We1Stream
 
 
 def record_directory_list(api, cmd, p):
@@ -185,6 +186,36 @@ def _read(api, path, options):
     items, o, state = sessions.load(
         path, options.get("revision"), options.get("cut", False), single_input=True
     )
+    context = o.get("capture")
+    if isinstance(context, dict) and context.get("origin") == we1_data.LIVE:
+        counts = [len(data[1]) for _, data in items]
+        chosen, present = we1_data.selected(counts, context)
+        if not present:
+            meta = items[0][0].metadata
+            cols = []
+            for name, (kind, x, y, _) in items:
+                if len(x) == 1:
+                    prefix = name.metadata["通道"] + " · "
+                    cols.extend(
+                        [
+                            [prefix + ("设定电位 / V" if kind == "E" else "采样时间 / s"), float(x[0])],
+                            [prefix + ("原始电位 / V" if kind == "V" else "电流 / A"), float(y[0])],
+                            *[[prefix + k, float(v[0])] for k, v in name.source.items()],
+                        ]
+                    )
+            return dict(
+                single=cols,
+                title=str(items[0][0]),
+                we1=True,
+                points=sum(counts),
+                warning=meta.get("恢复提示", ""),
+                closed=meta.get("端口关闭") is True,
+                exitSent=meta.get("退出序列") == "已发送",
+            )
+        if chosen != context["channel"] and not context["followPhase"]:
+            o = raw_view(o)
+        o["capture"] = dict(context, channel=present.index(chosen))
+        items = [items[i] for i in present]
     if any(len(item[1][1]) == 1 for item in items):
         if not all(len(item[1][1]) == 1 for item in items):
             raise ValueError("USB 各通道记录长度不一致")
@@ -316,7 +347,7 @@ def playback(api, cmd, p):
     if not run:
         raise ValueError("没有正在进行的记录")
     if cmd == "pause":
-        if isinstance(run, InstrumentStream):
+        if isinstance(run, (InstrumentStream, We1Stream)):
             raise ValueError("USB 采集不能暂停，请使用停止采集")
         if p:
             run.paused.set()
@@ -329,7 +360,9 @@ def playback(api, cmd, p):
     if streaming:
         items, info, all_items, options = run.view()
         if info["state"] != "running":
-            channel = options["capture"]["channel"] if run.phased else run.channel
+            channel = (
+                options["capture"]["channel"] if run.phased or isinstance(run, We1Stream) else run.channel
+            )
             info["library"] = api._capture.publish(api, all_items, channel, options)
     else:
         items, info = run.snapshot()

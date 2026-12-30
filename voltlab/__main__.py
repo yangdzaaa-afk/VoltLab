@@ -9,7 +9,17 @@ from voltlab.desktop.assets import validate_resources
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="voltlab", description="VoltLab 电化学工作站")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "--local-we1":
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from voltlab.desktop.local_we1 import local_we1
+
+        return local_we1(argv[1:])
+    parser = argparse.ArgumentParser(
+        prog="voltlab", description="VoltLab 电化学工作站", allow_abbrev=False
+    )
     parser.add_argument("--version", action="version", version=f"VoltLab {__version__}")
     verify = parser.add_mutually_exclusive_group()
     verify.add_argument(

@@ -8,7 +8,7 @@ import pytest
 
 from tools.verify.acquisition import link_check
 from tools.verify.acquisition.replies import Replies
-from voltlab.acquisition import chi660, link660, spot
+from voltlab.acquisition import chi660, device_gate, link660, spot
 
 ARGS = ["--port", "COM4", "--baud", "115200", "--isolated", "--ocp"]
 FW = b"private!".ljust(16, b"\0") + bytes([8, 154, 2, 2, 1, 0, 1, 1, 0, 0])
@@ -53,7 +53,7 @@ class Fake(Replies):
 
 
 @pytest.fixture
-def peer(monkeypatch):
+def peer(monkeypatch, tmp_path):
     port = Fake(plan())
 
     def create(**kwargs):
@@ -61,6 +61,7 @@ def peer(monkeypatch):
         return port
 
     monkeypatch.setattr(chi660.serial, "Serial", create)
+    monkeypatch.setattr(device_gate, "folder", lambda: tmp_path)
     monkeypatch.setattr(
         chi660.list_ports, "comports", lambda: [SimpleNamespace(device="COM4", vid=0x10C4, pid=0xEA60)]
     )

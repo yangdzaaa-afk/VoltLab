@@ -219,7 +219,7 @@ def serve(port, interval, points, control, emit, *, internal=None, noise_current
     return 1 if error else 0
 
 
-def stream(port, interval, points, *, internal=None, noise_current=False):
+def stdio(server, *args, **kwargs):
     control = Control()
     reader, writer = sys.stdin.fileno(), sys.stdout.fileno()
     if sys.platform == "win32":
@@ -230,8 +230,10 @@ def stream(port, interval, points, *, internal=None, noise_current=False):
     pipe = Pipe(control, writer)
     try:
         Thread(target=control.listen, args=(reader,), daemon=True).start()
-        return serve(
-            port, interval, points, control, pipe.emit, internal=internal, noise_current=noise_current
-        )
+        return server(*args, control=control, emit=pipe.emit, **kwargs)
     finally:
         pipe.close()
+
+
+def stream(port, interval, points, *, internal=None, noise_current=False):
+    return stdio(serve, port, interval, points, internal=internal, noise_current=noise_current)

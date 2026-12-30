@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from voltlab import __version__
-from voltlab.acquisition import dummy, noise_input
+from voltlab.acquisition import dummy, noise_input, we1_check
 from voltlab.acquisition.link660 import candidates, probe
 from voltlab.acquisition.ocpt_run import acquire
 from voltlab.acquisition.spot import isolated_spot
@@ -21,6 +21,14 @@ def main(argv=None):
     parser.add_argument("--port", help="Verified CP210x port")
     parser.add_argument("--baud", type=int, choices=(19200, 115200))
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--we1", choices=we1_check.METHODS, help="Fixed external WE1 stream only.")
+    parser.add_argument(
+        "--we1-connected", action="store_true", help="Confirm only the passive WE1 load is connected."
+    )
+    parser.add_argument("--reverse", action="store_true", help="Reverse the fixed WE1 program.")
+    parser.add_argument(
+        "--cp-segments", type=int, choices=(1, 2, 3, 4), help="Fixed WE1 CP segment count."
+    )
     group.add_argument(
         "--ecn-current",
         action="store_true",
@@ -136,6 +144,43 @@ def main(argv=None):
         help="Confirm the cell is disconnected, instrument is idle, and the port and speed are verified.",
     )
     args = parser.parse_args(argv)
+    if args.we1:
+        allowed = {
+            "we1",
+            "we1_connected",
+            "port",
+            "baud",
+            "stream",
+            "reverse",
+            "cp_segments",
+            "rde_disconnected",
+        }
+        if (
+            args.isolated
+            or not args.stream
+            or not args.we1_connected
+            or not args.port
+            or args.baud != 115200
+            or any(v is not None and v is not False for k, v in vars(args).items() if k not in allowed)
+            or (args.cp_segments is not None and args.we1 != "CP")
+        ):
+            parser.error(
+                "WE1 requires --stream --we1-connected, without isolated or custom waveform parameters."
+            )
+        try:
+            config = we1_check.selection(
+                args.we1,
+                reverse=args.reverse,
+                cp_segments=args.cp_segments or 2,
+                rde_disconnected=args.rde_disconnected,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        from voltlab.acquisition.we1_stream import stream
+
+        return stream(args.port, config)
+    if args.we1_connected or args.reverse or args.cp_segments is not None:
+        parser.error("Use these options only with --we1.")
     if args.sensitivity and (not args.isolated or args.baud != 115200):
         parser.error("--sensitivity requires --isolated --baud 115200.")
     if args.offsets and (not args.isolated or args.baud != 115200):

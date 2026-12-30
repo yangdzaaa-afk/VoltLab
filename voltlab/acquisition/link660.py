@@ -1,12 +1,42 @@
 """Direct CHI 660 link check. No experiment command or background polling."""
 
+import os
+import subprocess
 from datetime import date
+from pathlib import Path
 from time import perf_counter, sleep
 
 import serial
 from serial.tools import list_ports
 
+from . import device_gate
 from .calibration import check_prefix, converter_fields
+
+
+def require_idle():
+    """Check for the native Windows client, without querying or opening the port."""
+    if os.name != "nt":
+        return
+    try:
+        result = subprocess.run(
+            [
+                str(Path(os.environ["SystemRoot"]) / "System32" / "tasklist.exe"),
+                "/FO",
+                "CSV",
+                "/NH",
+                "/FI",
+                "IMAGENAME eq chi660*",
+            ],
+            capture_output=True,
+            timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IOError("无法确认本机辰华软件已退出，未打开串口") from exc
+    if result.returncode or not result.stdout.strip():
+        raise IOError("无法确认本机辰华软件已退出，未打开串口")
+    if any(row.strip().lower().startswith(b'"chi660') for row in result.stdout.splitlines()):
+        raise IOError("本机辰华软件正在运行，请先退出再连接工作站")
 
 
 def candidates():
@@ -119,28 +149,32 @@ def probe(p, *, trace=None):
         or p.get("baud") not in (19200, 115200)
     ):
         raise ValueError("请确认 CP210x 端口和波特率")
+    require_idle()
     port = serial.Serial(port=None, baudrate=p["baud"], timeout=TIMEOUT, write_timeout=TIMEOUT)
     port.dtr = False
     port.rts = False
     port.port = p["port"]
     frames = [] if trace is not None else None
-    try:
-        with port:
-            sleep(0.030)
-            result = exchange(port, frames=frames)
-            if p.get("firmware"):
-                info = _firmware(port)
-                if trace is not None:
-                    trace["firmware"] = info
-                result += f"固件 {info['version']}，修订日期 {info['revision']}。"
-            elif p.get("adc"):
-                adc = _adc_read(port, frames=frames)
-                if trace is not None:
-                    trace["adc"] = adc
-                result = "已读取 ADC、交流输出和高速电量系数，未执行校准或写回。"
-    finally:
-        if trace is not None:
-            trace.update(frames=frames, closed=not port.is_open)
-    if port.is_open:
-        raise IOError("串口未正常关闭。")
+    receipt = {} if trace is None else trace
+    with device_gate.hold(p["port"], receipt):
+        try:
+            with port:
+                sleep(0.030)
+                result = exchange(port, frames=frames)
+                if p.get("firmware"):
+                    info = _firmware(port)
+                    if trace is not None:
+                        trace["firmware"] = info
+                    result += f"固件 {info['version']}，修订日期 {info['revision']}。"
+                elif p.get("adc"):
+                    adc = _adc_read(port, frames=frames)
+                    if trace is not None:
+                        trace["adc"] = adc
+                    result = "已读取 ADC、交流输出和高速电量系数，未执行校准或写回。"
+        finally:
+            receipt["closed"] = not port.is_open
+            if trace is not None:
+                receipt["frames"] = frames
+        if port.is_open:
+            raise IOError("串口未正常关闭。")
     return result + "端口已关闭，回显不能证明型号或采集状态。"

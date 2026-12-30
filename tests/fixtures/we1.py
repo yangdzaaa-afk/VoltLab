@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from voltlab.acquisition import we1_check as w
 from voltlab.acquisition.calibration import converter_fields
+from voltlab.acquisition.we1_record import verify
 
 COEFF = dict(channel=1, span=10.0, zero=0.0, gain=1.0, hold_gain=1.02564)
 
@@ -104,4 +105,54 @@ def synthetic(simulated, method="CP", reverse=False):
         ],
         stop=dict(sent=2 if method in ("i-t", "CPCR", "BE") else 0, excess_bytes=0, trailing_bytes=0),
     )
+    if method == "PSA":
+        requests = (s for s in trace["steps"] if s["slot"] == 7)
+        for step, row in zip(requests, trace["series"]["monitor"], strict=True):
+            step.update(
+                bytes=4,
+                echo=[dict(tx=token, rx=token, ms=1.0) for token in ("55", "AA")],
+                reply_hex=row["raw_hex"],
+            )
     return json.loads(json.dumps(trace))
+
+
+def saved_driver(evidence, *, waiting=None, proceed=None, failure=None, empty=False, target="COM3"):
+    """Emit the same events as the serial driver without a COM port."""
+
+    def run(port, *, trace, on_ready, on_point, on_monitor, **p):
+        assert port == target and p["we1_connected"] is True
+        assert p["rde_disconnected"] is (evidence["method"] == "HMV")
+        assert p["method"] == evidence["method"] and p["reverse"] is evidence["reverse"]
+        series = evidence["series"]
+        trace.update(opened=True, closed=False)
+        if not on_ready(
+            evidence["firmware"], evidence["ratio"], evidence["calibration"], verify(evidence).spec
+        ):
+            trace.update(closed=True, series=dict(state="cancelled"))
+            raise InterruptedError
+        trace["exit_sequence"] = "pending"
+        try:
+            if not empty:
+                for row in series["monitor"]:
+                    on_monitor(row)
+            if waiting:
+                if not empty and not series["monitor"]:
+                    for row in series["readings"][:3]:
+                        on_point(row)
+                waiting.set()
+                while not proceed.wait(0.01):
+                    if p["cancel"]():
+                        trace.update(closed=True, exit_sequence="sent", series=dict(state="interrupted"))
+                        raise InterruptedError
+            for row in series["readings"][3 if waiting and not series["monitor"] else 0 :]:
+                on_point(dict(row, value=1.0) if failure == "raw" else row)
+            if failure == "final":
+                trace.update(evidence, closed=False)
+            else:
+                trace.update(evidence)
+        except (ValueError, OSError):
+            if not trace.get("closed") and failure == "raw":
+                trace.update(closed=True, exit_sequence="sent", series=dict(state="interrupted"))
+            raise
+
+    return run

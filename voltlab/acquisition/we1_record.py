@@ -1,6 +1,7 @@
 """Recompute external WE1 evidence without opening a port or trusting completion labels."""
 
 import json
+import re
 from dataclasses import asdict, dataclass
 from math import isfinite
 
@@ -69,6 +70,122 @@ class Verified:
         )
 
 
+def physical(method, reverse, segments, ratio, calibration, *, driver_revision=None):
+    _require(_number(ratio) and 0.98 <= ratio <= 1.02, "参考系数无效")
+    calibration = checked_record(calibration)
+    plan = we1_check.program(method, reverse=reverse, ratio=ratio, cp_segments=segments)
+    if method == "CPCR" and driver_revision == 1:
+        # Preserve the first revision's cathodic-positive drive fields.
+        plan = current_ramp.ramp(
+            0, (-1 if reverse else 1) * 0.01, 0.005, 20000, low=-we1_check.LIMIT_V, high=we1_check.LIMIT_V
+        )
+    coeff = dict(
+        next(
+            r for r in calibration["rows"] if r["channel"] == 1 and r["span"] == getattr(plan, "span", 10)
+        ),
+        hold_gain=dac.scale(ratio),
+    )
+    return plan, coeff, plan.channel(coeff)
+
+
+def _sample(spec, row, index, prior):
+    tag_on_wire = spec.method in ("CP", "PSA")
+    keys = {"raw_hex", "index", "elapsed_s", "value"} | ({"tag"} if tag_on_wire else set())
+    _require(type(row) is dict and row.keys() == keys, "采样记录列与方法不符")
+    data, arrival = row["raw_hex"], row["elapsed_s"]
+    _require(type(data) is str and re.fullmatch(f"[0-9a-f]{{{2 * spec.size}}}", data), "采样原码长度异常")
+    raw = bytes.fromhex(data)
+    _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
+    _require(
+        _number(arrival) and 0 <= arrival < (9 if spec.method == "HMV" else 5) and arrival > prior,
+        "主机接收时间不连续",
+    )
+    value = we1_check._guard(spec, raw, index)
+    _require(_number(row["value"]) and row["value"] == value, f"第 {index} 点数值与原码不符")
+    packet = spec.sample(raw, index, 0.0)
+    voltage = packet.volts if spec.method == "i-t" else packet.volts[0]
+    tag = raw[0] if tag_on_wire else raw[-1] if spec.method == "HMV" else None
+    if tag_on_wire:
+        _require(type(row["tag"]) is int and row["tag"] == tag, "状态字节与原码不符")
+    return Sample(index, single(index * spec.interval), arrival, value, voltage, raw, tag)
+
+
+def _monitor(monitor, row):
+    _require(
+        type(row) is dict and row.keys() == {"raw_hex", "elapsed_ms", "current_A", "native_charge_C"},
+        "沉积记录列与方法不符",
+    )
+    data = row["raw_hex"]
+    _require(type(data) is str and re.fullmatch("[0-9a-f]{8}", data), "沉积原码长度异常")
+    raw = bytes.fromhex(data)
+    point = monitor.append(row["elapsed_ms"], raw)
+    _require(abs(point.current) <= we1_check.LIMIT_A, "沉积电流越限")
+    _require(
+        _number(row["current_A"])
+        and _number(row["native_charge_C"])
+        and row["current_A"] == point.current
+        and row["native_charge_C"] == point.native_charge,
+        "沉积阶段数值与原码不符",
+    )
+    return Monitor(point.elapsed_ms / 1000, point.current, point.native_charge, raw)
+
+
+class LiveEvidence:
+    """Decode before display, and compare live data against the final wire evidence."""
+
+    def __init__(self, config, firmware, ratio, calibration, observed):
+        self.config = we1_check.selection(**config)
+        self.firmware, self.ratio, self.calibration = firmware, ratio, calibration
+        _require(
+            type(firmware) is dict
+            and (firmware.get("version"), firmware.get("revision")) == ("22.02", "2022-10-11"),
+            "固件不属于已验证的 WE1 台架",
+        )
+        method = config["method"]
+        self.plan, coeff, self.spec = physical(
+            method, config["reverse"], config["cp_segments"], ratio, calibration
+        )
+        _require(_same(observed, asdict(self.spec)), "采样设置与固定程序或标定不符")
+        self.points, self.monitored = [], []
+        self.decoder = stripping.DepositionMonitor(self.plan, coeff) if method == "PSA" else None
+        self.tags = we1_check.cp_tags(self.plan) if method == "CP" else None
+        self.limits = (
+            (self.spec.length,)
+            if self.decoder is None
+            else (
+                we1_check.MAX_STRIP - 1,
+                int(self.plan.duration * 1000),
+            )
+        )
+
+    def accept(self, channel, row):
+        if channel == "point":
+            index = len(self.points) + 1
+            _require(index <= self.limits[0], "实收点数超过固定程序上限")
+            sample = _sample(self.spec, row, index, self.points[-1].arrival if self.points else -1)
+            _require(self.tags is None or sample.tag == self.tags[index - 1], "CP 各段极性状态不符")
+            self.points.append(sample)
+        elif channel == "monitor" and self.decoder is not None and not self.points:
+            self.monitored.append(_monitor(self.decoder, row))
+        else:
+            raise ValueError("采样阶段与固定程序不符")
+
+    def verify(self, trace):
+        record = verify(trace)
+        cfg = {k: self.config[k] for k in ("method", "reverse", "cp_segments")}
+        _require(
+            _same(trace["configuration"], cfg)
+            and _same(trace["firmware"], self.firmware)
+            and _same(trace["calibration"], self.calibration)
+            and _same(trace["ratio"], self.ratio)
+            and record.spec == self.spec
+            and record.samples == tuple(self.points)
+            and record.monitor == tuple(self.monitored),
+            "实时数据、采样设置与最终原始记录不符",
+        )
+        return record
+
+
 def verify(trace):
     """Reject malformed, early-ended, altered and unrecovered records.
 
@@ -128,7 +245,7 @@ def _verify(trace):
     if "schema" in trace:
         _require(trace["schema"] == we1_check.TRACE_SCHEMA, "未知 WE1 记录版本")
         _require(
-            type(trace["driver_revision"]) is int and trace["driver_revision"] in (1, 2, 4, 5),
+            type(trace["driver_revision"]) is int and trace["driver_revision"] in (1, 2, 4, 5, 6, 7),
             "未知 WE1 驱动版本",
         )
         config = trace["configuration"]
@@ -137,25 +254,17 @@ def _verify(trace):
             _same(config, dict(method=method, reverse=reverse, cp_segments=segments)), "配置与记录不一致"
         )
         _require(series.get("baseline_slots") == [1, 93, 94, 95, 92, 91], "公共开关初始化不完整")
-    calibration = checked_record(trace["calibration"])
-    plan = we1_check.program(method, reverse=reverse, ratio=trace["ratio"], cp_segments=segments)
-    if method == "CPCR" and trace.get("driver_revision", 1) == 1:
-        # Revision 1 used factory cathodic-positive drive fields. Keep old
-        # evidence reproducible after the external driver's sign translation.
-        plan = current_ramp.ramp(
-            0, (-1 if reverse else 1) * 0.01, 0.005, 20000, low=-we1_check.LIMIT_V, high=we1_check.LIMIT_V
-        )
-    _require(_number(trace["ratio"]) and 0.98 <= trace["ratio"] <= 1.02, "参考系数无效")
-    coeff = dict(
-        next(
-            r for r in calibration["rows"] if r["channel"] == 1 and r["span"] == getattr(plan, "span", 10)
-        ),
-        hold_gain=dac.scale(trace["ratio"]),
+    plan, coeff, spec = physical(
+        method,
+        reverse,
+        segments,
+        trace["ratio"],
+        trace["calibration"],
+        driver_revision=trace.get("driver_revision", 1),
     )
-    spec = plan.channel(coeff)
     _require(_same(raw_spec, asdict(spec)), "采样设置与固定程序或标定不符")
     rows = series["readings"]
-    _require(type(rows) is list and 2 <= len(rows) <= 300, "有效采样点数不符")
+    _require(type(rows) is list and 2 <= len(rows) <= we1_check.MAX_STRIP, "有效采样点数不符")
     _require(type(series["received"]) is int and len(rows) == series["received"], "点数与原码记录不符")
     expected = None if method == "PSA" else spec.length
     _require(series.get("expected_points") == expected, "计划点数记录不符")
@@ -189,7 +298,7 @@ def _verify(trace):
         _require(series.get("terminal_hex") == "63", "缺少包边界结束标记")
     if method == "HMV":
         _require(
-            trace.get("driver_revision") in (4, 5)
+            trace.get("driver_revision") in (4, 5, 6, 7)
             and "schema" in trace
             and series.get("rde_disconnected") is True,
             "HMV 缺少 RDE 空置确认",
@@ -209,40 +318,27 @@ def _verify(trace):
     points = []
     prior = -1
     for index, row in enumerate(rows, 1):
-        raw, arrival = bytes.fromhex(row["raw_hex"]), row["elapsed_s"]
-        _require(type(row["index"]) is int and row["index"] == index, "采样序号不连续")
-        _require(
-            _number(arrival) and 0 <= arrival < (9 if method == "HMV" else 5) and arrival > prior,
-            "主机接收时间不连续",
-        )
-        prior = arrival
-        value = we1_check._guard(spec, raw, index)
-        _require(_number(row["value"]) and row["value"] == value, f"第 {index} 点数值与原码不符")
-        packet = spec.sample(raw, index, 0.0)
-        voltage = packet.volts if method == "i-t" else packet.volts[0]
-        tag = raw[0] if method in ("CP", "PSA") else None
-        if method == "HMV":
-            tag = raw[-1]
-        else:
-            _require(tag is None or row["tag"] == tag, "状态字节与原码不符")
-        axis = single(index * spec.interval)
-        points.append(Sample(index, axis, arrival, value, voltage, raw, tag))
+        point = _sample(spec, row, index, prior)
+        prior = point.arrival
+        points.append(point)
     monitored = []
     if method == "PSA":
         monitor = stripping.DepositionMonitor(plan, coeff)
         _require(bool(series["monitor"]), "缺少沉积阶段原码")
-        for row in series["monitor"]:
-            raw = bytes.fromhex(row["raw_hex"])
-            point = monitor.append(row["elapsed_ms"], raw)
-            _require(abs(point.current) <= we1_check.LIMIT_A, "沉积电流越限")
-            _require(
-                _number(row["current_A"])
-                and _number(row["native_charge_C"])
-                and row["current_A"] == point.current
-                and row["native_charge_C"] == point.native_charge,
-                "沉积阶段数值与原码不符",
-            )
-            monitored.append(Monitor(point.elapsed_ms / 1000, point.current, point.native_charge, raw))
+        monitored = [_monitor(monitor, row) for row in series["monitor"]]
+        if trace.get("driver_revision") == 7:
+            exchanges = [step for step in steps if step["slot"] == 7]
+            _require(len(exchanges) == len(monitored), "沉积读数与传输条数不符")
+            for step, row in zip(exchanges, series["monitor"], strict=True):
+                echo = step.get("echo", [])
+                _require(
+                    step.get("bytes") == 4
+                    and step.get("reply_hex") == row["raw_hex"]
+                    and "extra_bytes" not in step
+                    and "extra_prefix_hex" not in step
+                    and [(r["tx"], r["rx"]) for r in echo] == [("55", "55"), ("AA", "AA")],
+                    "沉积原码或回显与实际传输不符",
+                )
     else:
         _require(series["monitor"] == [], "该方法不应含沉积监测")
     return Verified(trace, plan, spec, tuple(points), tuple(monitored))

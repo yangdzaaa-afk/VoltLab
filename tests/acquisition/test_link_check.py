@@ -1,17 +1,19 @@
 """A fake serial adapter tests all exits without opening a real COM device."""
 
 import json
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from tools.verify.acquisition import link_check
-from voltlab.acquisition import link660
+from voltlab.acquisition import device_gate, link660
 
 
 @pytest.fixture
-def adapter(monkeypatch):
+def adapter(monkeypatch, tmp_path):
+    monkeypatch.setattr(device_gate, "folder", lambda: tmp_path)
     ports = [SimpleNamespace(device="COM8", vid=0x10C4, pid=0xEA60)]
     monkeypatch.setattr(link660.list_ports, "comports", lambda: ports)
     monkeypatch.setattr(link660, "sleep", lambda _: None)
@@ -130,6 +132,28 @@ def test_list_and_missing_confirmation_never_open(adapter, capsys):
     adapter.assert_not_called()
 
 
+@pytest.mark.skipif(link660.os.name != "nt", reason="Windows client check")
+@pytest.mark.parametrize("state", ["running", "empty", "exit", "timeout"])
+def test_process_check_failures_prevent_all_port_opening(adapter, monkeypatch, state):
+    from voltlab.acquisition import chi660
+
+    def tasklist(args, **kw):
+        assert args[-1] == "IMAGENAME eq chi660*" and kw["timeout"] == 5
+        if state == "timeout":
+            raise subprocess.TimeoutExpired(args, 5)
+        return SimpleNamespace(
+            returncode=1 if state == "exit" else 0,
+            stdout=b'"CHI660E.exe","1234","Console","1","100 K"' if state == "running" else b"",
+        )
+
+    monkeypatch.setattr(link660.subprocess, "run", tasklist)
+    with pytest.raises(OSError, match="辰华软件"):
+        link660.probe(dict(port="COM8", baud=115200, confirmed=True))
+    with pytest.raises(OSError, match="辰华软件"), chi660.isolated("COM8", confirmed=True, trace={}):
+        pytest.fail("opened port")
+    adapter.assert_not_called()
+
+
 def test_desktop_probe_includes_actual_timings(adapter, monkeypatch):
     from voltlab.desktop.controllers.planning import probe_port
 
@@ -145,6 +169,16 @@ def test_complete(adapter, capsys):
     assert report["ok"] and report["closed"]
     assert [(f["tx"], f["rx"]) for f in report["frames"]] == [("55", "55"), ("AA", "AA")]
     adapter.assert_called_once_with(port=None, baudrate=115200, timeout=0.110, write_timeout=0.110)
+
+
+@pytest.mark.skipif(link660.os.name != "nt", reason="Windows port lease")
+def test_firmware_probe_cannot_bypass_pending_exit(adapter):
+    with device_gate.hold("COM8", dict(closed=True, exit_sequence="pending")):
+        pass
+    assert device_gate.blocked("COM8")
+    assert link_check.main([*ARGS, "--firmware"]) == 1
+    assert not adapter.return_value.is_open and not adapter.return_value.sent
+    assert device_gate.blocked("COM8")
 
 
 @pytest.mark.parametrize(

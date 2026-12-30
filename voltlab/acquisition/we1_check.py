@@ -22,7 +22,8 @@ LOAD = {"series_ohm": 100, "parallel_ohm": 1000, "parallel_F": 100e-6, "counter_
 LIMIT_V = 0.05
 LIMIT_A = 100e-6
 TRACE_SCHEMA = "voltlab.we1/1"
-DRIVER_REVISION = 5
+DRIVER_REVISION = 7
+MAX_STRIP = 300
 
 
 def cp_tags(plan):
@@ -78,6 +79,15 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2):
     return stripping.psa(sign * 0.01, -sign * 0.01, 0.01, 0.5, 0, 20000)
 
 
+def selection(method, *, reverse=False, cp_segments=2, rde_disconnected=False):
+    program(method, reverse=reverse, cp_segments=cp_segments)
+    if rde_disconnected is not (method == "HMV"):
+        raise ValueError("仅 HMV 需要额外确认背面两个 RDE 孔均空置")
+    return dict(
+        method=method, reverse=reverse, cp_segments=cp_segments, rde_disconnected=rde_disconnected
+    )
+
+
 def check_zero_table(info):
     # The 22.02 unit returned 0x80 twice with this exact 400-byte table,
     # before switching to the external load. It is not motor feedback.
@@ -85,9 +95,12 @@ def check_zero_table(info):
         raise ValueError("HMV 零转速表回执和 WE1 台架记录不符")
 
 
-def _read(port, size, deadline, record):
+def _read(port, size, deadline, record, cancel):
     part = bytearray()
     while len(part) < size:
+        if cancel():
+            record.update(partial_hex=part.hex(), expected_bytes=size)
+            raise InterruptedError("外接检查已停止")
         if perf_counter() >= deadline:
             record.update(partial_hex=part.hex(), expected_bytes=size)
             raise TimeoutError("外接 WE1 检查收数超时，已请求停止")
@@ -122,7 +135,17 @@ def _guard(spec, raw, index):
     return value
 
 
-def execute(link, plan, coeff, *, cancel=lambda: False, rde_disconnected=False, on_point=None):
+def execute(
+    link,
+    plan,
+    coeff,
+    *,
+    cancel=lambda: False,
+    rde_disconnected=False,
+    on_ready=None,
+    on_point=None,
+    on_monitor=None,
+):
     """Called only after the load-specific factory and live calibration."""
     method = plan.method
     spec = plan.channel(coeff)
@@ -169,6 +192,9 @@ def execute(link, plan, coeff, *, cancel=lambda: False, rde_disconnected=False, 
         if int.from_bytes(setup[15][0][:2], "little") != 34:
             raise ValueError("沉积外接选择的原厂插入位置发生变化")
         setup = (*setup[:16], (ocpt_run._packet(2), 17), *setup[16:])
+    if on_ready is not None and (cancel() or not on_ready(spec) or cancel()):
+        report["state"] = "cancelled"
+        raise InterruptedError("记录未就绪，未设置工作站输出")
     launched = complete = False
     link.trace["exit_sequence"] = "pending"
     prepared = perf_counter()
@@ -222,13 +248,15 @@ def execute(link, plan, coeff, *, cancel=lambda: False, rde_disconnected=False, 
                     if ms <= monitor.prior:
                         sleep(0.001)
                         continue
-                    raw = link.request(packet, size=4, timeout=0.55)
+                    raw = link.request(packet, size=4, wait_ms=1, timeout=0.55)
                     row = dict(raw_hex=raw.hex(), elapsed_ms=ms)
                     report["monitor"].append(row)
                     point = monitor.append(ms, raw)
                     row.update(current_A=point.current, native_charge_C=point.native_charge)
                     if abs(point.current) > LIMIT_A:
                         raise IOError("沉积电流超出 WE1 检查窗口")
+                    if on_monitor is not None:
+                        on_monitor(row.copy())
             else:
                 # The external 22.02 bench missed the first echo immediately
                 # after slot 40. Keep packet bytes unchanged and let the
@@ -248,22 +276,22 @@ def execute(link, plan, coeff, *, cancel=lambda: False, rde_disconnected=False, 
         started = perf_counter()
         deadline = started + (8 if method == "HMV" else 4)
         tagged = method in ("CP", "PSA")
-        count = 300 if tagged else spec.length
+        count = MAX_STRIP if tagged else spec.length
         for i in range(count):
             if cancel():
                 raise InterruptedError("外接检查已停止")
             if tagged:
-                first = _read(link.port, 1, deadline, report)
+                first = _read(link.port, 1, deadline, report, cancel)
                 if first == b"\x63":
                     report["terminal_hex"] = "63"
                     complete = True
                     break
                 # Preserve the tag even when the remaining word is short.
                 report["pending_tag_hex"] = first.hex()
-                raw = first + _read(link.port, spec.size - 1, deadline, report)
+                raw = first + _read(link.port, spec.size - 1, deadline, report, cancel)
                 report["pending_tag_hex"] = ""
             else:
-                raw = _read(link.port, spec.size, deadline, report)
+                raw = _read(link.port, spec.size, deadline, report, cancel)
             row = dict(index=i + 1, elapsed_s=perf_counter() - started, raw_hex=raw.hex())
             if tagged:
                 row["tag"] = raw[0]
@@ -308,20 +336,24 @@ def acquire(
     cp_segments=2,
     rde_disconnected=False,
     cancel=lambda: False,
+    on_ready=None,
     on_point=None,
+    on_monitor=None,
 ):
     """The real electrochemical cell must be disconnected, WE1 dummy attached."""
-    program(method, reverse=reverse, cp_segments=cp_segments)
+    selection(method, reverse=reverse, cp_segments=cp_segments, rde_disconnected=rde_disconnected)
     if we1_connected is not True:
         raise ValueError("需确认只接照片中的 WE1 模拟电解池，黑色感测夹悬空")
-    if rde_disconnected is not (method == "HMV"):
-        raise ValueError("仅 HMV 需要额外确认背面两个 RDE 孔均空置")
     trace.update(
+        opened=False,
         schema=TRACE_SCHEMA,
         driver_revision=DRIVER_REVISION,
         started_at=datetime.now().astimezone().isoformat(timespec="milliseconds"),
         configuration=dict(method=method, reverse=reverse, cp_segments=cp_segments),
     )
+    if cancel():
+        trace.update(closed=True, series=dict(state="cancelled"))
+        return
     with isolated(port, confirmed=True, trace=trace) as link:
         trace["opened"] = True
         ratio, rows = link.read_calibration()
@@ -334,12 +366,23 @@ def acquire(
             hold_gain=dac.scale(ratio),
         )
         trace.update(calibration=link.calibration, method=method, reverse=reverse)
-        execute(link, plan, coeff, rde_disconnected=rde_disconnected, cancel=cancel, on_point=on_point)
+        execute(
+            link,
+            plan,
+            coeff,
+            rde_disconnected=rde_disconnected,
+            cancel=cancel,
+            on_ready=(lambda spec: on_ready(trace["firmware"], ratio, link.calibration, spec))
+            if on_ready is not None
+            else None,
+            on_point=on_point,
+            on_monitor=on_monitor,
+        )
 
 
 def recover(port, *, trace):
     """Verify firmware and apply the native idle sequence, without starting acquisition."""
-    with isolated(port, confirmed=True, trace=trace) as link:
+    with isolated(port, confirmed=True, trace=trace, recover=True) as link:
         trace["opened"] = True
         trace["exit_sequence"] = "pending"
         for packet, delay in galvanostatic.finish():

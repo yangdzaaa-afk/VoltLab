@@ -64,6 +64,7 @@ flowchart TD
 | 导入文件、演示 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
 | 并排对照采集条件 | [files](../voltlab/desktop/controllers/files.py) | [字段与缺失值](../voltlab/data/conditions.py) · [工作簿](../voltlab/reporting/sheets/conditions.py) · [回读测试](../tests/desktop/test_conditions.py) |
 | 离线分块接收、通道选择 | [capture](../voltlab/desktop/controllers/capture.py) | [接收线程](../voltlab/workflow/streaming.py) · [文件读取](../voltlab/acquisition/source.py) · [记录与恢复](../voltlab/workflow/) |
+| 本机 USB、WE1 实时检查和中止 | [capture](../voltlab/desktop/controllers/capture.py) | [采集](../voltlab/acquisition/we1_check.py) · [实收记录](../voltlab/workflow/we1_live.py) · [端口状态](../voltlab/acquisition/device_gate.py) |
 | 监测目录和自动存档 | [monitor](../voltlab/desktop/controllers/monitor.py) | [文件监测与历史](../voltlab/workflow/monitor.py) · [文件状态核对](../voltlab/formats/snapshot.py) |
 | 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |
 | 记录、标记、还原、回放 | [history](../voltlab/desktop/controllers/history.py) | [记录存储](../voltlab/workflow/sessions.py) |
@@ -123,6 +124,8 @@ python -X utf8 -m tools.build_windows D:\Builds\VoltLab
 
 也可用 `python -m pip wheel --no-deps . -w dist` 生成 Python wheel。包只收录运行模块和本地页面资源，独立测试及原厂核查仅存在于源码仓库中。
 
+实验电脑优先使用[本机安装](lab-installation.md)。便携版普通启动不设置 `VOLTLAB_STATION`，USB、实收数据和显示都由同一进程所在电脑处理。`--check-renderers` 是打包用离线自检，不打开端口。
+
 ## 数据边界
 
 本地记录位于 `%LOCALAPPDATA%\VoltLab\Sessions`。保留原始实验数据，分享前检查报告与截图中的样品标识。原厂程序、原始 BIN、个人设置、运行记录与密钥均不提交。独立验证所需的外部文件由本机提供。
@@ -168,3 +171,11 @@ python -X utf8 -m tools.verify.acquisition.we1_records <JSON文件...> --output 
 需要硬件检查时使用独立构建入口 tools.build_we1_check。无参数或缺接线确认不打开串口。`--firmware --we1-connected --port <已核实端口>` 只检查回显和固件，完成后关闭串口。`--suite` 已通过六种默认方法的正反向整组真机核查，详见 [WE1 外接负载核查](verification/WE1外接负载核查.md#2026-12-30-独立连接与批量复测)。
 
 整组诊断输出的 .jsonl 日志可直接作为 we1_records 的输入，逐行复算和归档，失败行保留原因。无需手工拆分或创建临时 JSON 副本。
+
+桌面成品还提供 `--local-we1`，使用与 GUI 相同的本机采集、状态锁和 VLT 保存路径，独立于 SSH 配置。拼写、端口格式、输出文件名和接线确认有误时直接停止。每次输入一个新的绝对路径 `.jsonl` 日志文件。开始前需把 WE1 无源模拟电路接线核实清楚，不能用于真实样品。
+
+~~~powershell
+& '<安装目录>\VoltLab Studio.exe' --local-we1 --port COM3 --we1-connected --method i-t --log 'C:\已存在的验收目录\we1-it.jsonl'
+~~~
+
+在已确认两个 RDE 口空置时可用 `--suite --rde-disconnected` 替换 `--method i-t`，一次运行七种固定程序的正反向。另选 `--method i-t --stop` 核对第一帧后停止。退出未确认后，`--recover-after-power-cycle` 只供已经现场断电重启、端口仍被锁定且 WE1 接线正确时执行。中断前数据、状态和失败原因按实际保存，测试命令不自动重试。

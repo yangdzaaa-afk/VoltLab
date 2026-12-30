@@ -10,9 +10,10 @@ from time import perf_counter, sleep
 import serial
 from serial.tools import list_ports
 
+from . import device_gate
 from .calibration import check_prefix, converter_fields
 from .decoders.adc import single
-from .link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, TIMEOUT, _firmware, exchange
+from .link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, TIMEOUT, _firmware, exchange, require_idle
 
 RATIO_QUERY = bytes((112, 0, 2, 0, 136, 0, 4, 0))
 PROFILE_QUERY = bytes((63, 0, 0, 0))
@@ -28,9 +29,9 @@ def ratio_value(reply):
 
 
 def _phase_reply(port, step, size, timeout):
-    """Poll for one finite, 50-byte slot 53 result, without touching the DCB.
+    """Read one finite reply with the Windows port configuration held fixed.
 
-    The original host (0x7C9E40) checks the queue and yields while integrating.
+    The original host checks the queue and yields while integrating.
     Changing pySerial's timeout on Windows also calls SetCommState, including
     when assigned the same value. Keep that out of the packet/response gap.
     Neither a quiet line nor a partial record authorizes a repeat or new echo.
@@ -62,11 +63,14 @@ class Link:
         self.calibration = None
         self.stop_reply = b""
 
-    def _exchange(self, step):
+    def _exchange(self, step, *, record_echo=False):
         # The native 0x7CA290 allows another 55/AA after waiting 200 ms.
         # Permit a single fresh attempt for internal IMP only, only when no
         # reply to the first 55 was seen and no command has been transmitted.
         series = self.trace.get("series", {})
+        if record_echo:
+            step["echo"] = []
+            return exchange(self.port, frames=step["echo"])
         if not (
             series.get("isolated")
             and series.get("internal")
@@ -159,11 +163,18 @@ class Link:
         step = {"slot": slot, "complete": False}
         self.steps.append(step)
         start = perf_counter()
+        psa_monitor = (
+            slot == 7
+            and packet == bytes.fromhex("0700020000000f27")
+            and size == 4
+            and self.trace.get("series", {}).get("external") is True
+            and self.trace["series"].get("spec", {}).get("method") == "PSA"
+        )
+        finite_reply = psa_monitor or (slot == 53 and size == 50)
         try:
-            # Re-arm the Windows port before each normal command, as on the
-            # verified startup path. Only the finite phase read keeps the
-            # existing timeout throughout, including the handshake.
-            if slot != 53 or p.timeout != TIMEOUT:
+            # Re-arm the Windows port before each normal command. Finite
+            # replies keep the existing DCB throughout, including the handshake.
+            if not finite_reply or p.timeout != TIMEOUT:
                 p.timeout = TIMEOUT
             if self.stop_reply:
                 if packet != bytes((1, 0, 0, 0)) and not (
@@ -173,7 +184,7 @@ class Link:
                     raise IOError("需先发送退出请求")
                 self._resume()
             else:
-                self._exchange(step)
+                self._exchange(step, record_echo=psa_monitor)
             if (
                 table is not None
                 and slot == 23
@@ -198,19 +209,24 @@ class Link:
                     p.write_timeout = previous
                 step["table_bytes"] = len(table)
             if size:
-                phase = slot == 53 and size == 50
-                if not phase and p.timeout != timeout:
+                if not finite_reply and p.timeout != timeout:
                     p.timeout = timeout
+                if psa_monitor and wait_ms:
+                    sleep(wait_ms / 1000)
                 began = perf_counter()
-                data = _phase_reply(p, step, size, timeout) if phase else p.read(size)
+                data = _phase_reply(p, step, size, timeout) if finite_reply else p.read(size)
                 step["bytes"] = len(data)
+                if psa_monitor:
+                    step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:
                     raise TimeoutError(f"读数超时，收到 {len(data)} / {size} 字节")
             else:
                 data = b""
-            if wait_ms:
+            if wait_ms and not psa_monitor:
                 sleep(wait_ms / 1000)
-            if not stream and p.in_waiting:
+            if not stream and (queued := p.in_waiting):
+                if psa_monitor:
+                    step.update(extra_bytes=queued, extra_prefix_hex=p.read(min(queued, 32)).hex())
                 raise IOError("发现额外数据，无法确定下一条记录的起点")
             self.aligned = True
             step["complete"] = True
@@ -237,7 +253,7 @@ class Link:
 
 
 @contextmanager
-def isolated(port_name, *, confirmed, trace):
+def isolated(port_name, *, confirmed, trace, recover=False):
     """Restrict the first hardware path to a single matching lab setup."""
     if (
         confirmed is not True
@@ -250,19 +266,21 @@ def isolated(port_name, *, confirmed, trace):
     ]
     if len(match) != 1:
         raise ValueError("未找到唯一匹配的 CP210x 端口")
+    require_idle()
     port = serial.Serial(port=None, baudrate=115200, timeout=TIMEOUT, write_timeout=TIMEOUT)
     port.dtr = port.rts = False
     port.port = port_name
-    try:
-        with port:
-            sleep(0.030)
-            exchange(port)
-            fw = _firmware(port)
-            trace["firmware"] = fw
-            if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
-                raise ValueError("固件版本或日期与已核查工作站不一致")
-            yield Link(port, trace)
-    finally:
-        trace["closed"] = not port.is_open
+    with device_gate.hold(port_name, trace, recover=recover):
+        try:
+            with port:
+                sleep(0.030)
+                exchange(port)
+                fw = _firmware(port)
+                trace["firmware"] = fw
+                if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
+                    raise ValueError("固件版本或日期与已核查工作站不一致")
+                yield Link(port, trace)
+        finally:
+            trace["closed"] = not port.is_open
     if not trace["closed"]:
         raise IOError("串口未正常关闭")

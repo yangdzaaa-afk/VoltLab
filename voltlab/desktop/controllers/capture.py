@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from voltlab.acquisition import dummy, noise_input, station
+from voltlab.acquisition import device_gate, dummy, noise_input, station, we1_check
 from voltlab.acquisition.decoders.pulse_adc import GROUPS
 from voltlab.acquisition.link660 import candidates
 from voltlab.acquisition.ocpt_run import FILTER
@@ -16,6 +16,9 @@ from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
+from voltlab.workflow.we1_live import We1Stream
+
+DEVICE_STREAMS = (InstrumentStream, We1Stream)
 
 # Until the last poll, the browser uses provisional row numbers for incoming
 # channels. Leaving the actual library unchanged makes even a zero-point abort safe.
@@ -23,6 +26,8 @@ MUTATIONS = {
     "captureInspect",
     "captureStart",
     "instrumentStart",
+    "instrumentWe1Start",
+    "instrumentWe1Recover",
     "instrumentSpot",
     "instrumentOffsets",
     "instrumentSensitivity",
@@ -129,8 +134,10 @@ def bench_info(api, cmd, p):
             available = True
         except OSError as exc:
             issue = str(exc)
+    ports = candidates()
     return dict(
-        ports=candidates(),
+        ports=ports,
+        blockedPorts=[p for p in ports if device_gate.blocked(p)],
         intervals=sorted(FILTER),
         noiseCurrent=dict(intervals=noise_input.INTERVALS, durations=noise_input.DURATIONS),
         target="本机 USB",
@@ -293,7 +300,7 @@ def _start_record(api, run):
     api._stage_sheet = api._current_stages = None
     work.pending, work.source, work.token = True, None, None
     work.ids = []
-    work.instrument = isinstance(run, InstrumentStream)
+    work.instrument = isinstance(run, DEVICE_STREAMS)
     return dict(
         record=run.path.name,
         files=files,
@@ -405,6 +412,64 @@ def bench(api, cmd, p):
     )
 
 
+def we1(api, _cmd, p):
+    _idle(api)
+    if not isinstance(p, dict) or set(p) - {
+        "target",
+        "port",
+        "we1Connected",
+        "method",
+        "reverse",
+        "cpSegments",
+        "rdeDisconnected",
+        "options",
+    }:
+        raise ValueError("WE1 台架只运行已核对的固定参数")
+    config = we1_check.selection(
+        p.get("method"),
+        reverse=p.get("reverse", False),
+        cp_segments=p.get("cpSegments", 2),
+        rde_disconnected=p.get("rdeDisconnected", False),
+    )
+    location = p.get("target", "local")
+    remote = api._capture.station if location == "remote" else None
+    if location != "local" and remote is None:
+        raise ValueError("请重新检测要使用的实验电脑")
+    if p.get("we1Connected") is not True or p.get("port") not in (
+        [remote.port] if remote else candidates()
+    ):
+        raise ValueError("请核对端口，确保仪器空闲且只接 WE1 模拟电解池")
+    if remote is None and device_gate.blocked(p["port"]):
+        raise IOError(device_gate.BLOCKED)
+    options = p.get("options", {})
+    if not isinstance(options, dict) or options.keys() - {"paper"}:
+        raise ValueError("WE1 不使用样品参比、面积或内阻修正")
+    return _start_record(
+        api,
+        We1Stream(
+            port=p["port"],
+            config=config,
+            confirmed=True,
+            settings=dict(mode="raw", recipe=[], paper=preferences(options.get("paper", {}))),
+            driver=remote.acquire_we1 if remote else None,
+        ),
+    )
+
+
+def we1_recover(api, _cmd, p):
+    _idle(api)
+    if (
+        type(p) is not dict
+        or set(p) != {"port", "powerCycled", "we1Connected"}
+        or p["powerCycled"] is not True
+        or p["we1Connected"] is not True
+        or p["port"] not in candidates()
+        or not device_gate.blocked(p["port"])
+    ):
+        raise ValueError("请现场重启工作站，并核对当前只接 WE1 模拟电解池和本机端口")
+    return diagnostics.we1_recovery(p["port"])
+
+
 COMMANDS = {
     "captureInspect": inspect,
     "captureStart": start,
@@ -414,4 +479,6 @@ COMMANDS = {
     "instrumentSensitivity": bench,
     "instrumentCalibration": bench,
     "instrumentStart": bench,
+    "instrumentWe1Start": we1,
+    "instrumentWe1Recover": we1_recover,
 }

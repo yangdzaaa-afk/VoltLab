@@ -29,6 +29,7 @@ def visible_name(name, count, *, bookmark=False):
             info.pop("分时总点数", None)
             info.pop("单独读数", None)
         if info.get("格式") == "VoltLab USB":
+            info.pop("分时总点数", None)
             for key in (
                 "退出序列",
                 "端口关闭",
@@ -37,6 +38,8 @@ def visible_name(name, count, *, bookmark=False):
                 "停止后收齐点数",
                 "重新握手（步骤、指令、首发及两次回显耗时 ms）",
                 "积分通信（步骤、首字节 ms、分段数、全程 ms）",
+                "WE1 原始记录",
+                "原始 JSON SHA-256",
             ):
                 info.pop(key, None)
             initial = info.get("启动检查")

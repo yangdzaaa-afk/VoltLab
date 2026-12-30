@@ -68,15 +68,23 @@ def _spec(message, timing):
     return c
 
 
-def _pump(reader, inbox, limit, line_limit=8192):
+def _pump(reader, inbox, limit, line_limit=8192, *, strict=False):
     try:
         for _ in range(limit + 4):
             row = reader.readline(line_limit + 1)
-            if not row or len(row) > line_limit or not row.endswith(b"\n"):
+            if not row:
+                break
+            if len(row) > line_limit or not row.endswith(b"\n"):
+                if strict:
+                    inbox.put(b"")
                 break
             inbox.put(row)
+        else:
+            if strict:
+                inbox.put(b"")
     except OSError:
-        pass
+        if strict:
+            inbox.put(b"")
     finally:
         inbox.put(None)
 

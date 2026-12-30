@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from voltlab import __version__
+from voltlab.acquisition import we1_check
 from voltlab.acquisition.checks import converters, offsets, sensitivity
 
 from . import sessions
@@ -62,6 +63,32 @@ def calibration_report(port, *, confirmed, remote=None):
         **result,
     )
     return _save(info, start, "calibration")
+
+
+def we1_recovery(port):
+    """This path sends only the fixed idle sequence, never a measurement."""
+    start = datetime.now().astimezone()
+    trace = dict(opened=False)
+    error = ""
+    try:
+        we1_check.recover(port, trace=trace)
+        if trace.get("exit_sequence") != "sent" or trace.get("closed") is not True:
+            raise IOError("未确认退出序列和端口关闭")
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = str(exc) or type(exc).__name__
+    return _save(
+        dict(
+            version=__version__,
+            time=start.isoformat(timespec="milliseconds"),
+            port=port,
+            test="WE1 恢复空闲",
+            ok=not error,
+            error=error,
+            trace=trace,
+        ),
+        start,
+        "we1-idle",
+    )
 
 
 def _save(info, start, kind):

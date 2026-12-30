@@ -28,7 +28,9 @@ def reader(path):
 def describe_items(items, *, planned=None):
     meta = []
     for index, (n, (k, x, y, f)) in enumerate(items):
-        separate = type(planned) is tuple and phases.phased(n)
+        separate = type(planned) is tuple and (
+            phases.phased(n) or (getattr(n, "metadata", None) or {}).get("采集入口") == "we1-live"
+        )
         length = planned[index] if separate else planned
         extra = getattr(n, "source", None) or {}
         cols = (2 if f is None else 3) + len(extra)
@@ -110,6 +112,7 @@ def read_channels(
     recording=False,
     single_input=False,
     split=False,
+    independent=False,
 ):
     """Decode exactly the requested prefixes after validating all recorded chunks."""
     result = []
@@ -141,7 +144,7 @@ def read_channels(
             name.scan = speed
         labels = extra[2] if len(extra) > 2 else []
         primary = 3 if k == "Z" else 2
-        separate = split and recording and phases.phased(name)
+        separate = independent or (split and recording and phases.phased(name))
         if (
             not isinstance(labels, list)
             or len(labels) > 128

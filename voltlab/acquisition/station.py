@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from voltlab import __version__
 
-from . import dummy, noise_input, remote_stream
+from . import dummy, noise_input, remote_stream, we1_check, we1_stream
 from .calibration import checked_record
 from .checks import converters, offsets, sensitivity
 from .ocpt_run import plan
@@ -188,9 +188,9 @@ class Station:
         self._ps(self._probe() + "'OK'")
 
     @contextmanager
-    def _worker(self, port, confirmed):
+    def _worker(self, port, confirmed, *, we1=False):
         if confirmed is not True or port != self.port:
-            raise ValueError("请核实实验电脑端口、仪器空闲及电极夹已断开")
+            raise ValueError("请核实实验电脑端口、仪器空闲及当前接线")
         exe = _file(self.helper)
         with exe.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest().upper() != self.sha256.upper():
@@ -212,7 +212,8 @@ class Station:
             if sent.returncode:
                 raise IOError("未能发送实验电脑采集程序")
             self._ps(var + check + self._probe() + "'OK'")
-            yield self._options() + [remote, "--port", self.port, "--baud", "115200", "--isolated"]
+            wiring = "--we1-connected" if we1 else "--isolated"
+            yield self._options() + [remote, "--port", self.port, "--baud", "115200", wiring]
         except BaseException as exc:
             failure = exc
             raise
@@ -343,6 +344,39 @@ class Station:
                 raise ValueError("实验电脑单次读数校验失败") from None
             trace.update(reply)
             return checked
+
+    def acquire_we1(self, port, *, confirmed, config, trace, on_ready, received, cancel):
+        config = we1_check.selection(**config)
+        if confirmed is not True or port != self.port:
+            raise ValueError("请确认实验电脑端口、仪器空闲且只接 WE1 模拟电解池")
+        if not cancel():
+            with self._worker(port, confirmed, we1=True) as command:
+                if not cancel():
+                    args = command + ["--stream", "--we1", config["method"]]
+                    if config["reverse"]:
+                        args.append("--reverse")
+                    if config["cp_segments"] != 2:
+                        args.extend(["--cp-segments", str(config["cp_segments"])])
+                    if config["rde_disconnected"]:
+                        args.append("--rde-disconnected")
+                    with subprocess.Popen(
+                        args,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=HIDDEN,
+                    ) as process:
+                        we1_stream.receive(
+                            process,
+                            port,
+                            config,
+                            trace=trace,
+                            on_ready=on_ready,
+                            received=received,
+                            cancel=cancel,
+                        )
+                    return
+        trace.update(opened=False, closed=True, operator_stop=True)
 
     def acquire(
         self,

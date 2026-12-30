@@ -1,0 +1,231 @@
+"""Shared curve and raw column definitions for live and imported WE1 data."""
+
+import hashlib
+import json
+
+import numpy as np
+
+from voltlab.acquisition.current_stream import Drive, drive_axis
+from voltlab.acquisition.we1_check import LOAD, METHODS
+from voltlab.acquisition.we1_record import verify
+from voltlab.data import TraceName
+
+LIVE = "we1-live"
+
+
+def items(record, *, digest=None, label="", status="已完成", live=False, retain=True, location=None):
+    """Native voltage and current only. A passive dummy has no RHE reference."""
+    spec = record.spec
+    trace = record.trace
+    finished = status == "已完成"
+    method = record.plan.method
+    info = {
+        "格式": "VoltLab USB",
+        "来源": "CHI660E · 外接 WE1 模拟电解池",
+        "方法": record.plan.method,
+        "内置电阻": False,
+        "外接模拟电解池": "100 Ω 串联 (1 kΩ ∥ 100 µF)，CE–RE 另有 1 kΩ",
+        "网络名义值": trace.get("series", {}).get("load", LOAD),
+        "电位说明": "外接无源模拟电解池的 RE–WE1 电位，不应用 RHE 换算。元件名义值不代表精度标定。",
+        "采样间隔 / s": spec.interval,
+        "接收状态": status,
+        "有效点数": len(record.samples),
+        "计划点数": len(record.samples) if finished else spec.length if method != "PSA" else None,
+        "结束方式": "包边界终止标记" if record.plan.method == "PSA" else "固定程序点数",
+        "固件": trace.get("firmware", {}).get("version", "未读取"),
+        "退出序列": "已发送" if trace.get("exit_sequence") == "sent" else "未确认",
+        "端口关闭": trace.get("closed") is True,
+        "输入文件": label,
+        "记录版本": trace.get("schema", "未标版本的诊断记录"),
+        "每点字节数": spec.size,
+        "ADC 电压列版本": 1,
+        "ADC 满标度 / V": spec.full_scale,
+        "ADC 零点 / V": spec.adc_zero,
+        "ADC 增益": spec.adc_gain,
+        "累积除数": spec.divider,
+        "坐标来源": "原厂float32电位扫轴，主机收到时间另列。"
+        if record.plan.method == "HMV"
+        else "采样序号乘仪器间隔，按原厂 float32 保存。主机收到时间另列。",
+    }
+    if retain:
+        info["WE1 原始记录"] = trace
+    if digest:
+        info["原始 JSON SHA-256"] = digest
+    if live:
+        info.update(
+            采集入口=LIVE,
+            连接位置=location,
+            通道="溶出电位" if method == "PSA" else "采集读数",
+            分时总点数=len(record.samples) + len(record.monitor),
+        )
+        if trace.get("error"):
+            info["恢复提示"] = trace["error"]
+    if trace.get("started_at"):
+        info["开始时间"] = trace["started_at"]
+    reverse = trace.get("reverse", trace.get("configuration", {}).get("reverse")) is True
+    name = TraceName(f"{record.plan.method} · WE1" + (" · 反向" if reverse else ""))
+    name.technique = record.plan.method
+    name.metadata = info
+    p = record.samples
+    name.source = {
+        "接收序号": np.array([s.index for s in p], dtype=float),
+        "仪器采样时间 / s": np.array([s.index * spec.interval for s in p]),
+        "主机收到时间 / s": np.array([s.arrival for s in p]),
+        "溢出标志": np.zeros(len(p)),
+    }
+    if record.plan.method == "HMV":
+        packets = [spec.sample(s.raw, s.index, 0.0) for s in p]
+        for j in (0, 1):
+            name.source[f"调制分量 {j + 1} / A"] = np.array([s.volts[j] * s.sensitivity for s in packets])
+            a = 5 * j
+            name.source[f"原码字节 {a + 1}–{a + 5} / LE"] = np.array(
+                [int.from_bytes(s.raw[a : a + 5], "little") for s in p], dtype=float
+            )
+            name.source[f"调制分量 {j + 1} ADC / V"] = np.array([s.volts[j] for s in packets])
+        info["电流说明"] = "两路调制电流的有符号半差，不是直流电流或转速反馈。"
+    else:
+        name.source[f"原码字节 1–{spec.size} / LE"] = np.array(
+            [int.from_bytes(s.raw, "little") for s in p], dtype=float
+        )
+        name.source["ADC 校正电压 / V"] = np.array([s.voltage for s in p])
+    if method in ("CP", "PSA", "HMV"):
+        name.source["状态字节"] = np.array([s.tag for s in p], dtype=float)
+    if record.plan.method == "CP":
+        name.source["恒流段号"] = np.arange(len(p)) // 25 + 1
+        name.source["设定电流 / mA"] = np.array([-0.01 if s.tag == 0 else 0.01 for s in p])
+    elif record.plan.method in ("CPCR", "ISTEP"):
+        drive = Drive.from_axis(spec, drive_axis(record.plan))
+        name.source.update(drive.columns(len(p)))
+        info["电位下限 / V vs. Ref."] = drive.low
+        info["电位上限 / V vs. Ref."] = drive.high
+        info["电流列说明"] = "按固定程序计算的设定值，氧化为正，未独立测量输出电流。"
+        if record.plan.method == "CPCR":
+            if record.trace.get("driver_revision", 1) == 1:
+                name.source["设定电流 / mA"] *= -1
+            info["斜坡起点 / mA"] = 0
+            info["原厂电流方向映射"] = "CPCR 驱动字段转换为氧化正约定，与 ISTEP 保持一致。"
+    k = "t" if record.plan.method in ("i-t", "BE") else "E" if record.plan.method == "HMV" else "V"
+    result = [
+        (
+            name,
+            (
+                k,
+                np.array(
+                    [
+                        record.plan.native.coordinate(s.index) if record.plan.method == "HMV" else s.time
+                        for s in p
+                    ]
+                ),
+                np.array([s.value for s in p]),
+                None,
+            ),
+        )
+    ]
+    if record.monitor or (live and method == "PSA"):
+        monitor = TraceName("PSA · WE1 · 沉积监测")
+        monitor.technique = "PSA"
+        monitor.metadata = dict(
+            info,
+            通道="沉积监测电流",
+            有效点数=len(record.monitor),
+            计划点数=len(record.monitor) if finished else None,
+            坐标来源="实际沉积监测时刻，不与溶出段共用采样时钟。",
+        )
+        monitor.source = {
+            "原码字节 1–4 / LE": np.array(
+                [int.from_bytes(s.raw, "little") for s in record.monitor], dtype=float
+            ),
+            "原厂监测电量 / C": np.array([s.native_charge for s in record.monitor]),
+        }
+        result.append(
+            (
+                monitor,
+                (
+                    "t",
+                    np.array([s.time for s in record.monitor]),
+                    np.array([s.value for s in record.monitor]),
+                    None,
+                ),
+            )
+        )
+    return result
+
+
+def digest(trace):
+    raw = json.dumps(trace, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()
+
+
+def independent(context, rows, source):
+    """Only the two independent WE1 clocks may be restored this way."""
+    if not isinstance(context, dict) or context.get("origin") != LIVE:
+        if source == "instrument" and any(
+            len(row) > 6
+            and isinstance(row[6], dict)
+            and (row[6].get("采集入口") == LIVE or "WE1 原始记录" in row[6] and "连接位置" in row[6])
+            for row in rows
+        ):
+            raise ValueError("WE1 实时记录缺少采集来源")
+        return False
+    method = context.get("method")
+    kinds = (
+        ["V", "t"]
+        if method == "PSA"
+        else ["E" if method == "HMV" else "t" if method in ("i-t", "BE") else "V"]
+    )
+    if (
+        source != "instrument"
+        or method not in METHODS
+        or len(rows) != len(kinds)
+        or type(context.get("channel")) is not int
+        or not 0 <= context["channel"] < len(rows)
+        or type(context.get("followPhase")) is not bool
+        or (context["followPhase"] and len(rows) != 2)
+        or any(
+            row[2] != kind
+            or row[5] != method
+            or not isinstance(row[6], dict)
+            or row[6].get("采集入口") != LIVE
+            or row[6].get("格式") != "VoltLab USB"
+            or "外接模拟电解池" not in row[6]
+            or row[6].get("内置电阻") is not False
+            for row, kind in zip(rows, kinds, strict=True)
+        )
+    ):
+        raise ValueError("WE1 实时记录的通道或采集条件不符")
+    return True
+
+
+def check_complete(result):
+    meta = result[0][0].metadata
+    trace = meta.get("WE1 原始记录")
+    hashed = digest(trace)
+    record = verify(trace)
+    location = meta.get("连接位置")
+    if location not in ("本机 USB", "实验电脑 USB"):
+        raise ValueError("WE1 连接位置缺失或异常")
+    original = items(record, digest=hashed, live=True, location=location)
+    for (n, (kind, x, y, _)), (a, (k, ax, ay, _)) in zip(result, original, strict=True):
+        if (
+            n.metadata != a.metadata
+            or n.metadata.get("原始 JSON SHA-256") != hashed
+            or digest(n.metadata.get("WE1 原始记录")) != hashed
+            or str(n) != str(a)
+            or n.technique != a.technique
+            or kind != k
+            or not np.array_equal(x, ax)
+            or not np.array_equal(y, ay)
+            or n.source.keys() != a.source.keys()
+            or any(not np.array_equal(n.source[key], a.source[key]) for key in a.source)
+        ):
+            raise ValueError("WE1 保存数据与独立原码复算不符")
+
+
+def selected(counts, context):
+    # The monitor is channel 1. Once two strip reads exist, the main trace
+    # (channel 0) is the current stage. No point mixes the clocks.
+    present = [i for i, c in enumerate(counts) if c >= 2]
+    requested = context["channel"]
+    if present and (context["followPhase"] or requested not in present):
+        return present[0], present
+    return requested, present

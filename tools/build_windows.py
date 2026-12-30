@@ -81,6 +81,22 @@ def build(root, portable=False):
         isolated = work / "test"
         isolated.mkdir()
         subprocess.run([str(exe), "--check-renderers"], cwd=isolated, check=True, timeout=120)
+        refused = subprocess.run(
+            [
+                str(exe),
+                "--local-we1",
+                "--port",
+                "COM3",
+                "--method",
+                "i-t",
+                "--log",
+                str(isolated / "never.jsonl"),
+            ],
+            cwd=isolated,
+            timeout=120,
+        )
+        if refused.returncode != 2 or (isolated / "never.jsonl").exists():
+            raise RuntimeError("本机验收入口未拒绝缺少接线确认的调用")
         os.replace(exe, output)
     return output
 

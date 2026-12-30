@@ -1,5 +1,15 @@
 'use strict'
 
+const we1Bench = {
+  'i-t': '恒电位 ±5 mV，每 20 ms 采样，共 100 点。',
+  CPCR: '从 0 扫到 ±10 µA，速率 5 µA/s，每 20 ms 采样。',
+  ISTEP: '依次施加 ±10 µA、反向电流和 0，每段 0.5 s。',
+  CP: '±10 µA 交替，每段 0.5 s，每 20 ms 采样。正向从阴极段开始。',
+  BE: '恒电位 ±5 mV，持续 2 s，每 100 ms 采样。',
+  PSA: '±10 mV 沉积 0.5 s，恒流溶出至反向电位。沉积和溶出分开保存。',
+  HMV: '0 至 ±12 mV，每步 1 mV，共 12 点。RDE 设为零转速，调制为零。',
+}
+
 // Pending methods have no device fields. They can enter an offline trial
 // without enumerating a port or launching the station helper.
 function showMethodLimit(pane, choose, row, detail) {
@@ -16,7 +26,8 @@ function showMethodLimit(pane, choose, row, detail) {
   trial.className = 'primary'
   trial.id = 'benchTry'
   const note = el('span', '合成数据，不连接仪器')
-  footer.append(note, trial)
+  const bench = btn('运行 WE1 固定检查…', () => instrumentDialog('WE1/' + key))
+  footer.append(note, bench, trial)
   choose.onchange = () => guard(() => instrumentDialog(choose.value))
   pane.replaceChildren(row, status, scope, footer)
 }
@@ -67,21 +78,26 @@ async function instrumentDialog(initial = code(tech)) {
   }
   const diagnostics = ['CAL', 'ZERO', 'SENSE']
   const choose = identify(select([]), 'Method')
-  const addGroup = (label, entries) => {
+  const addGroup = (label, entries, prefix = '') => {
     const section = document.createElement('optgroup')
     section.label = label
     for (const name of entries) {
       const title = types[name] || methods[Object.keys(methods).find(k => code(k) === name)]?.[0]
-      section.append(new Option(diagnostics.includes(name) ? title : name + '　' + title, name))
+      section.append(new Option(diagnostics.includes(name) ? title : name + '　' + title, prefix + name))
     }
     choose.append(section)
   }
   addGroup('断夹输入', ['OCPT', 'ECN'])
   addGroup('内置 1 kΩ 电阻', resistorChecks)
+  addGroup('外接 WE1 模拟电解池', Object.keys(we1Bench), 'WE1/')
   addGroup('仪器自检', diagnostics)
-  addGroup('待验证 · 可离线试读', Object.keys(benchLimits))
+  addGroup('方法说明与离线试读', Object.keys(benchLimits))
   choose.value = initial
   if (!choose.value) throw Error('请核对当前方法，未读取端口')
+  if (initial.startsWith('WE1/')) {
+    await showWe1Bench(pane, choose, field, initial.slice(4))
+    return
+  }
   if (Object.hasOwn(benchLimits, initial)) {
     showMethodLimit(pane, choose, field('检查方法', choose), benchLimits[initial])
     return
@@ -395,6 +411,10 @@ async function instrumentDialog(initial = code(tech)) {
   }
   function layout() {
     const method = choose.value
+    if (method.startsWith('WE1/')) {
+      isolated.checked = false
+      return guard(() => instrumentDialog(method))
+    }
     if (Object.hasOwn(benchLimits, method)) {
       isolated.checked = false
       start.disabled = one.disabled = true
@@ -594,6 +614,117 @@ async function instrumentDialog(initial = code(tech)) {
   link.previousElementSibling.htmlFor = target.id
   layout()
   target.onchange()
+}
+
+async function showWe1Bench(pane, choose, field, method) {
+  const methodRow = field('检查方法', choose)
+  pane.replaceChildren(methodRow, el('p', '正在检查 USB 连接…'))
+  choose.onchange = () => guard(() => instrumentDialog(choose.value))
+  const info = await api('instrumentInfo')
+  if (!pane.isConnected || !$('box').open) return
+  const locate = (node, id) => { node.id = 'benchWE1' + id; return node }
+  const target = locate(select([['local', '本机 USB'], ...(info.remote ? [['remote', '实验电脑 USB · 远程验收']] : [])]), 'Target')
+  if (!info.ports.length && info.remote?.available) target.value = 'remote'
+  const port = locate(select([]), 'Port')
+  const direction = locate(select([['up', '正向'], ['down', '反向']]), 'Direction')
+  const segments = locate(select([1, 2, 3, 4].map(n => [String(n), n + ' 段'])), 'Segments')
+  segments.value = '2'
+  const check = (id, message) => {
+    const row = el('label', '')
+    row.className = 'benchVerify'
+    const box = locate(el('input', ''), id)
+    box.type = 'checkbox'
+    row.append(box, el('span', message))
+    return [row, box]
+  }
+  const [wiring, connected] = check('Connected', '已核对端口。仪器空闲，只接 WE1 模拟电解池，黑色感测夹悬空。')
+  const [rde, disconnected] = check('RDE', '背面两个 RDE 接口均空置。')
+  const issue = locate(el('p', ''), 'Issue')
+  issue.setAttribute('role', 'status')
+  const blockedPorts = new Set(info.blockedPorts || [])
+  const blocked = () => target.value === 'local' && blockedPorts.has(port.value)
+  const head = el('div', '')
+  head.className = 'benchHead'
+  const detect = btn('重新检测', () => instrumentDialog('WE1/' + method))
+  head.append(el('strong', 'CHI660E'), el('span', '固件 22.02 · WE1 模拟电解池'), detect)
+  let busy = false
+  const start = locate(btn('开始 WE1 检查', async () => {
+    if (busy || !valid() || !pane.isConnected || !$('box').open) return
+    busy = true
+    valid()
+    const last = { files, view, ...payload() }
+    try {
+      const reply = await api('instrumentWe1Start', {
+        target: target.value, port: port.value, method, reverse: direction.value === 'down',
+        we1Connected: connected.checked, rdeDisconnected: method === 'HMV' && disconnected.checked,
+        ...(method === 'CP' ? { cpSegments: +segments.value } : {}), options: { paper: paper() },
+      })
+      await signalInput.present(reply, last, true)
+    } finally {
+      busy = false
+      reset()
+    }
+  }), 'Begin')
+  const recover = locate(btn('恢复工作站空闲', async () => {
+    if (busy || !blocked() || !connected.checked) return
+    if (!window.confirm('请确认你已给工作站断电再开机，且仍然只接 WE1 模拟电解池。继续后只发空闲指令。')) return
+    busy = true
+    valid()
+    try {
+      const result = await api('instrumentWe1Recover', { port: port.value, powerCycled: true, we1Connected: true })
+      if (result.ok) {
+        blockedPorts.delete(port.value)
+        issue.textContent = '已发送空闲序列并关闭串口。请重新核对接线再开始。'
+      } else {
+        issue.textContent = '仍未确认空闲。' + result.error
+      }
+    } finally {
+      busy = false
+      reset()
+    }
+  }), 'Recover')
+  start.className = 'primary'
+  function valid() {
+    const ready = !!port.value && !blocked() && connected.checked && (method !== 'HMV' || disconnected.checked)
+    start.disabled = busy || !ready
+    recover.hidden = !blocked()
+    recover.disabled = busy || !connected.checked
+    start.textContent = busy ? '正在启动…' : '开始 WE1 检查'
+    for (const node of [detect, choose, target, direction, segments, connected, disconnected]) node.disabled = busy
+    port.disabled = busy || port.options.length < 2
+    return ready
+  }
+  function reset() {
+    connected.checked = disconnected.checked = false
+    valid()
+  }
+  function updatePort() {
+    const remote = target.value === 'remote'
+    const ports = remote ? (info.remote.available ? [info.remote.port] : []) : info.ports
+    port.replaceChildren(new Option(ports.length ? '选择端口' : '未连接', ''), ...ports.map(p => new Option(p, p)))
+    if (ports.length === 1) port.value = ports[0]
+    portIssue()
+    reset()
+  }
+  function portIssue() {
+    issue.textContent = blocked() ? '工作站正在使用，或上次退出未确认。请现场核对，恢复空闲后再开始。'
+      : port.value ? '' : target.value === 'remote' ? info.remote.issue : '请选择可用的 CP210x 端口。若列表为空，请检查工作站和 USB，再点重新检测。'
+  }
+  target.onchange = updatePort
+  port.onchange = () => { portIssue(); reset() }
+  direction.onchange = segments.onchange = reset
+  connected.onchange = disconnected.onchange = valid
+  const footer = el('div', '')
+  footer.className = 'benchActions'
+  footer.append(recover, start)
+  const rows = [methodRow, field('连接位置', target), field('USB 端口', port), issue, field('方向', direction)]
+  if (method === 'CP') rows.push(field('恒流段数', segments))
+  pane.replaceChildren(
+    head, ...rows, el('p', we1Bench[method]),
+    el('p', '仅用于 WE1 无源网络（100 Ω 串联 1 kΩ ∥ 100 µF），不接真实样品。读数保留仪器原始电位，保存原码和退出记录。'),
+    wiring, ...(method === 'HMV' ? [rde] : []), footer,
+  )
+  updatePort()
 }
 
 function showOffsets(box, result) {

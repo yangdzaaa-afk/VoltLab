@@ -281,7 +281,7 @@ const signalInput = (() => {
     menu.disabled = true
     menu.replaceChildren(...choices.map(({ index, label }) => new Option(label, index)))
     const context = reply.options.capture
-    if (context.phased && choices.length > 1) menu.add(new Option('跟随阶段', -1), 0)
+    if ((context.phased || context.origin === 'we1-live') && choices.length > 1) menu.add(new Option('跟随阶段', -1), 0)
     const run = active
     run.menu = context.followPhase ? -1 : context.channel
     menu.value = String(run.menu)
@@ -318,7 +318,7 @@ const signalInput = (() => {
       for (const box of $('files').querySelectorAll('input[type="checkbox"]')) {
         box.checked = +box.value === active.offset + selected
       }
-      if (info.capture.phased || info.capture.method === 'ECN') {
+      if (info.capture.phased || info.capture.independent || info.capture.method === 'ECN') {
         plotNav.restore()
         updateSelection()
       }
@@ -331,7 +331,7 @@ const signalInput = (() => {
       active.menu = info.capture.followPhase ? -1 : info.capture.requested ?? selected
       menu.value = String(active.menu)
     }
-    if (info.capture.phased) {
+    if (info.capture.phased || info.capture.independent) {
       const s = info.capture
       if (s.counts[selected] >= 2 && !axes?.stages?.phased) {
         text('shift', s.shift === '' ? '原始电位 · 不换算 RHE' : s.shift == null ? '电流通道' : 'RHE = E参比 ' + signed(+s.shift) + ' V')
@@ -346,6 +346,7 @@ const signalInput = (() => {
   async function present(reply, last, device = false) {
     active = { last, offset: reply.offset, device, record: reply.record,
       noise: device && reply.options.capture?.method === 'ECN',
+      we1: reply.options.capture?.origin === 'we1-live',
       internal: reply.options.capture?.origin === 'internal' }
     $('box').close()
     try {
@@ -374,15 +375,16 @@ const signalInput = (() => {
     const s = info.capture
     const count = info.points.toLocaleString()
     const action = active.device
-      ? s.waiting || (active.internal ? '内置电阻' : active.noise ? '断夹电流' : 'USB 空载采集')
+      ? s.waiting || (active.we1 ? 'WE1 台架采集' : active.internal ? '内置电阻' : active.noise ? '断夹电流' : 'USB 空载采集')
       : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
-    const waiting = s.phased && !s.followPhase && s.channel !== s.requested
+    const separate = s.phased || s.independent
+    const waiting = separate && !s.followPhase && s.channel !== s.requested
     text('source', action + ' · ' + s.method + ' · ' + (waiting ? '等候' + s.labels[s.requested] : count + ' 点'))
     text(
       'live',
       [
-        '已存 ' + count + ' / ' + info.total.toLocaleString() + ' 点',
-        s.phased ? phaseSummary(s) : s.channels + ' 路',
+        '已存 ' + count + (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') + ' 点',
+        separate ? phaseSummary(s) : s.channels + ' 路',
         s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
         s.waiting && s.remaining != null && !paused ? '等待上限还剩 ' + s.remaining + ' 秒' : '',
         s.overflows ? '溢出 ' + s.overflows + ' 点' : '',
@@ -402,7 +404,7 @@ const signalInput = (() => {
 
   function finish(info) {
     if (!active) return
-    const { last, offset, device, internal, noise } = active
+    const { last, offset, device, internal, noise, we1 } = active
     active = null
     $('liveChannel').hidden = true
     $('liveChannel').replaceChildren()
@@ -422,12 +424,13 @@ const signalInput = (() => {
     const problem = info?.error || info?.capture?.issue || fallback
     const count = info?.points?.toLocaleString() || '0'
     const single = device && !data && info?.points === 1 && !info?.error
+    const we1Saved = we1 && info?.savedFile
     const summary = data
       ? (info.state === 'complete' ? '已收齐' : '保留片段') +
         ' · ' +
         count +
-        (info.capture.phased ? ' 点 · ' + phaseSummary(info.capture) : ' 点 × ' + info.capture.channels + ' 路')
-      : single ? '已保存单个读数' : '未生成记录'
+        (info.capture.phased || info.capture.independent ? ' 点 · ' + phaseSummary(info.capture) : ' 点 × ' + info.capture.channels + ' 路')
+      : single ? '已保存单个读数' : we1Saved ? '已保存检查记录' : '未生成记录'
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
     const receipt = info?.capture
@@ -435,12 +438,12 @@ const signalInput = (() => {
     const detail = stopped && info.points
       ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点' + (receipt.remainder ? '。' + receipt.remainder : '')
       : ''
-    text('live', info?.error ? '写入异常 · 请核对历史记录' : summary + warning)
-    if ((data || single) && !info.error) appendRecordCopy(info.record)
-    const label = internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
+    text('live', info?.error ? (we1Saved ? '采集需核对 · 已保留检查记录' : '记录异常 · 请核对状态') : summary + warning)
+    if (we1Saved || (data || single) && !info.error) appendRecordCopy(info.record)
+    const label = we1 ? 'WE1 台架检查' : internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
     const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
-    const empty = single ? '单点读数已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
+    const empty = single ? '单点读数已保存到历史，未形成曲线' : we1Saved ? '检查记录已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
     status(problem || detail || (data ? saved : empty), !!problem)
     if (device && problem && !info?.points && info?.capture?.diagnostic) {
       const d = info.capture.diagnostic
@@ -470,6 +473,9 @@ const signalInput = (() => {
   return {
     open,
     present,
+    get we1() {
+      return !!active?.we1
+    },
     get noise() {
       return !!active?.noise
     },

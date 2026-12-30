@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests.fixtures.we1 import COEFF, simulate, synthetic, word
+from tools.verify.acquisition.replies import Replies
+from voltlab.acquisition import chi660
 from voltlab.acquisition import we1_check as w
 from voltlab.acquisition.we1_record import verify
 from voltlab.workflow import sessions
@@ -101,6 +103,60 @@ def test_startup_cancel_and_unknown_method_never_launch(simulated, monkeypatch):
             w.acquire("COM3", method, we1_connected=connected, trace={})
 
 
+@pytest.mark.parametrize("tail", [b"", b"\xe0" * 36])
+def test_psa_monitor_keeps_port_configuration_and_retains_bad_reply(monkeypatch, tail):
+    request = w.ocpt_run._packet(7, 0, 9999)
+    body = (32768 * 9999).to_bytes(4, "little")
+
+    class FixedDcb(Replies):
+        @property
+        def timeout(self):
+            return chi660.TIMEOUT
+
+        @timeout.setter
+        def timeout(self, _):
+            pytest.fail("SetCommState during PSA monitor exchange")
+
+        def __init__(self):
+            self.steps = [(b"\x55\xaa" + request, body + tail)]
+            self.sent, self.rx, self.phase = [], bytearray(), 0
+
+        def read(self, n):
+            return super().read(1 if n <= 4 else n)
+
+    monkeypatch.setattr(chi660, "sleep", lambda _: None)
+    port = FixedDcb()
+    link = chi660.Link(port, {"series": {"external": True, "spec": {"method": "PSA"}}})
+
+    def read():
+        return link.request(request, size=4, wait_ms=1, timeout=0.55)
+
+    if tail:
+        with pytest.raises(OSError, match="额外数据"):
+            read()
+        assert not link.aligned
+        with pytest.raises(OSError, match="边界"):
+            link.request(w.ocpt_run._packet(1))
+        assert link.steps[0]["extra_bytes"] == len(tail)
+        assert link.steps[0]["extra_prefix_hex"] == tail[:32].hex()
+    else:
+        assert read() == body and link.aligned
+    assert port.sent == [b"\x55", b"\xaa", request]
+    assert link.steps[0]["chunks"] == 4
+    assert link.steps[0]["reply_hex"] == body.hex()
+    assert [r["rx"] for r in link.steps[0]["echo"]] == ["55", "AA"]
+
+
+@pytest.mark.parametrize("field", ["echo", "reply_hex", "bytes", "extra_bytes"])
+def test_psa_monitor_wire_evidence_is_checked(simulated, field):
+    trace = synthetic(simulated, "PSA")
+    verify(trace)
+    monitor = next(s for s in trace["steps"] if s["slot"] == 7)
+    monitor[field] = [] if field == "echo" else 0
+    with pytest.raises(ValueError, match="实际传输"):
+        verify(trace)
+
+
 def test_short_reversed_and_invalid_prefix_are_rejected():
     s = w.program("CP").channel(COEFF)
     with pytest.raises(ValueError):
@@ -158,8 +214,8 @@ def test_recovery_only_sends_native_idle_sequence(simulated, monkeypatch, capsys
     link, requests = make(b"")
 
     @contextmanager
-    def isolated(port, *, confirmed, trace):
-        assert port == "COM3" and confirmed is True
+    def isolated(port, *, confirmed, trace, recover):
+        assert port == "COM3" and confirmed is True and recover is True
         trace["closed"] = False
         yield link
         trace["closed"] = True

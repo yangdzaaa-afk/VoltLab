@@ -71,6 +71,29 @@ def build(root):
             or end.get("exit_sequence") is not None
         ):
             raise ValueError("FTACV 启动前取消检查未通过")
+        base = [str(binary), "--port", "COM999", "--baud", "115200", "--we1", "HMV", "--stream"]
+        blocked = subprocess.run(base, cwd=tmp, timeout=40, capture_output=True)
+        if blocked.returncode != 2 or blocked.stdout:
+            raise ValueError("冻结程序未拒绝缺少接线确认的 WE1 请求")
+        stopped = subprocess.run(
+            base + ["--we1-connected", "--rde-disconnected"],
+            check=True,
+            cwd=tmp,
+            timeout=40,
+            input=b"S",
+            capture_output=True,
+        )
+        hello, end = map(json.loads, stopped.stdout.splitlines())
+        if (
+            hello.get("event") != "hello"
+            or hello.get("format") != "voltlab.we1-stream/1"
+            or hello.get("config", {}).get("rde_disconnected") is not True
+            or end.get("event") != "done"
+            or end.get("trace") != dict(opened=False, closed=True)
+            or end.get("count") != dict(point=0, monitor=0)
+            or end.get("stopped") is not True
+        ):
+            raise ValueError("WE1 启动前取消检查未通过")
         os.replace(binary, output)
     return output
 

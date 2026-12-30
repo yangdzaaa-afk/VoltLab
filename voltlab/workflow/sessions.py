@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from voltlab.data import phases
+from voltlab.workflow import we1_data
 from voltlab.workflow.prefix import visible_name
 from voltlab.workflow.storage.channels import (
     create_chunks,
@@ -61,6 +62,7 @@ def load(path, revision=None, cut=False, *, single_input=False):
         ):
             raise ValueError("记录清单不完整")
         context = settings.get("capture")
+        independent = current and we1_data.independent(context, rows, source)
         split = (
             source == "capture"
             and current
@@ -76,7 +78,10 @@ def load(path, revision=None, cut=False, *, single_input=False):
             recording=True,
             single_input=single_input and current and source == "instrument",
             split=split,
+            independent=independent,
         )
+        if independent and state == "complete" and counts is None:
+            we1_data.check_complete(result)
         if split:
             from voltlab.workflow.phase_report import verify_background
 
@@ -144,10 +149,12 @@ def describe(path):
             exitSent=details.get("退出序列") == "已发送" if source == "instrument" else None,
             closed=details.get("端口关闭") is True if source == "instrument" else None,
             points=details.get("分时总点数", details.get("有效点数")),
-            expected=details.get("计划点数") if type(details.get("计划点数")) is int else None,
+            expected=(details.get("分时总点数") if state == "complete" else None)
+            if details.get("采集入口") == we1_data.LIVE and len(rows) > 1
+            else (details.get("计划点数") if type(details.get("计划点数")) is int else None),
             conditions=_acquisition_label(details) if source == "instrument" else "",
             internal=details.get("内置电阻") is True,
-            **({"we1": details.get("输入文件", "")} if "外接模拟电解池" in details else {}),
+            **({"we1": details.get("输入文件") or "实时采集"} if "外接模拟电解池" in details else {}),
             source=source,
             state=state,
             first=rows[0][0],
@@ -172,6 +179,7 @@ def timeline(path):
             cfg = json.loads(settings)
             n = json.loads(counts)
             capture = cfg.get("capture") or {}
+            independent = capture.get("origin") == we1_data.LIVE
             channel = capture.get("channel")
             label = None
             if type(channel) is int and 0 <= channel < len(meta) and len(meta) > 1:
@@ -181,8 +189,8 @@ def timeline(path):
                 dict(
                     seq=seq,
                     stamp=stamp,
-                    points=sum(n) if capture.get("phased") or not capture else n[0],
-                    available=(max(n) if capture.get("phased") else min(n)) >= 2,
+                    points=sum(n) if independent or capture.get("phased") or not capture else n[0],
+                    available=(max(n) if independent or capture.get("phased") else min(n)) >= 2,
                     channel="跟随阶段" if capture.get("followPhase") else label,
                     note=note,
                     mode=cfg.get("mode", "raw"),
@@ -232,8 +240,11 @@ def revision_row(seq, counts, settings, note=""):
 class Recorder:
     """One thread owns the writer. Complete batches are committed together."""
 
-    def __init__(self, path, meta, initial, source):
+    def __init__(self, path, meta, initial, source, *, flexible=()):
         self.meta = meta
+        if not all(type(i) is int and 0 <= i < len(meta) for i in flexible):
+            raise ValueError("可变采样长度的通道无效")
+        self.flexible = frozenset(flexible)
         self.counts = [0] * len(meta)
         with path.open("xb"):
             pass
@@ -267,17 +278,25 @@ class Recorder:
         db = self.db
         with db:
             next_counts = write_chunks(db, self.meta, self.counts, blocks)
-            if meta is not None:
-                db.execute("update run set meta=?", (encode(meta),))
             if revisions:
                 db.executemany("insert into revisions values(?,?,?,?,?)", revisions)
                 db.execute("update run set settings=?", (revisions[-1][4],))
             if state:
-                if state not in ("stopped", "complete") or (
-                    state == "complete" and next_counts != [r[3] for r in self.meta]
-                ):
+                if state not in ("stopped", "complete"):
                     raise ValueError("记录尚未完整，不能标为完成")
+                if state == "complete":
+                    planned = [r[3] for r in self.meta]
+                    for i in self.flexible:
+                        if not 2 <= next_counts[i] <= planned[i]:
+                            raise ValueError("可变长度的通道未收到两个有效点")
+                        planned[i] = next_counts[i]
+                    if next_counts != planned:
+                        raise ValueError("记录尚未完整，不能标为完成")
+                    if self.flexible:
+                        meta = [(*r[:3], planned[i], *r[4:]) for i, r in enumerate(meta or self.meta)]
                 db.execute("update run set state=?", (state,))
+            if meta is not None:
+                db.execute("update run set meta=?", (encode(meta),))
         self.counts = next_counts
         if meta is not None:
             self.meta = meta
@@ -345,7 +364,7 @@ class Recording:
             self.pending.append(revision_row(self.revision, self.counts, data, note))
             return self.revision
 
-    def _commit(self, rec, counts, state=None, *, items=None, meta=None):
+    def _commit(self, rec, counts, state=None, *, items=None, meta=None, publish_state=True):
         source = self.items if items is None else items
         with self.lock:
             changes, self.pending = self.pending, []
@@ -361,7 +380,7 @@ class Recording:
             if changes:
                 self.saved_revision = changes[-1][0]
                 self.published = json.loads(changes[-1][4])
-            if state:
+            if state and publish_state:
                 self.state = state
 
     def snapshot(self):
