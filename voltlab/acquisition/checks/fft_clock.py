@@ -25,6 +25,35 @@ def supported(hz):
     return type(hz) is int and 1000 < hz < 10000
 
 
+def split_band(low, high, density):
+    """One 2048-point FFT band without a discriminator or ADC gain change."""
+    return (
+        all(type(x) is int for x in (low, high, density))
+        and 1 <= density <= 100
+        and (1000 < low < high < 10_000 or 10_000 < low < high <= 80_000)
+    )
+
+
+def split_grid(low, high, density):
+    if not split_band(low, high, density):
+        raise ValueError("该参数不属于单一分路 FFT 频段")
+    scale = 1000 if high < 10_000 else 10_000
+    # 795432 / 796D8D select the *nearest* nominal frequency by absolute
+    # Hz error, preserving the lower index on ties. Do not clip at high.
+    nominal = [single(scale * single(10 ** (j / density))) for j in range(density + 1)]
+    first = min(range(len(nominal)), key=lambda j: abs(single(nominal[j] - high)))
+    for j in range(first, -1, -1):
+        # Second nearest-neighbour search over bins 0..2047, not 2048.
+        ideal = nominal[j] * N / (10 * scale)
+        k = min(N - 1, int(ideal) + int(ideal - int(ideal) > 0.5))
+        if k == (1003 if scale == 1000 else 2001):
+            k += 1
+        freq = single(k * 10 * scale / N)
+        if freq < 0.99 * low:
+            break
+        yield freq
+
+
 def tune(hz):
     # Native ordering matters. The timer uses the float32 DDS output, not
     # the user input (e.g. 2361 Hz), and 21.02 adds 0.001 before truncation.

@@ -240,6 +240,35 @@ def test_remote_crossing(band):
         receive(rows, **args)
 
 
+def test_custom_split_preserves_native_endpoint_and_internal_scope():
+    from voltlab.acquisition import external_impedance
+
+    cfg = settings((4200, 9800, 15))
+    with pytest.raises(ValueError):
+        dummy.resolve(cfg)
+    plan = external_impedance.resolve(dict(cfg, amplitude_mv=2))
+    assert plan.count == 6 and plan.tones[0].frequency == 9994.9541015625
+    assert plan.tones[-1].frequency == 4643.38818359375
+    assert all(t.frequency > 1000 and not t.high for t in plan.tones)
+    assert all(t.high for t in external_impedance.resolve(settings((68000, 73000, 100))).tones)
+    for b in (
+        (4200, 4201, 2),
+        (4200, 9800, 101),
+        (4200, 9800, 7.0),
+        (500, 7500, 7),
+        (4200, 13000, 15),
+        (4200, True, 8),
+        (10001, 81000, 7),
+    ):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(settings(b))
+    for patch in (dict(automatic=True), dict(amplitude_mv=3), dict(surprise=True)):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(dict(cfg, **patch))
+    with pytest.raises(ValueError):
+        external_impedance.resolve(cfg, points=5)
+
+
 def test_reject_extra_parameters(monkeypatch):
     p = fr.Sweep(*fr.BANDS[0])
     with pytest.raises(ValueError):

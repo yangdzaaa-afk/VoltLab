@@ -184,7 +184,13 @@ class SweepHost(SpectralHost):
         voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
         narrow_i = narrow_i or dict(zero=single(0.003), gain=single(0.998))
         narrow_v = narrow_v or dict(zero=single(0.0032), gain=single(0.999))
-        self.spec = plan.channel(current, voltage, narrow_i, narrow_v)
+        self.spec = plan.channel(
+            current,
+            voltage,
+            narrow_i,
+            narrow_v,
+            external=not internal and fr.fft_clock.split_band(plan.low, plan.high, plan.density),
+        )
         self.simulate = frames is None
         self.frames_in = [] if self.simulate else list(frames)
         self.original = []
@@ -243,6 +249,26 @@ def verify_dc(exe):
     return len(plans), total
 
 
+def verify_split(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    host = SweepHost(exe)
+    points = 0
+    bands = (
+        (1680, 7350, 7),
+        (3100, 4270, 25),
+        (4200, 9800, 15),
+        (11010, 23120, 11),
+        (68000, 73000, 100),
+        (36500, 48000, 25),
+    )
+    for band in bands:
+        p = fr.Sweep(*band, amplitude_mv=2)
+        points += host.verify(p, internal=False)
+    return len(bands), points
+
+
 def verify(exe):
     host = SweepHost(exe)
     points = 0
@@ -263,8 +289,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--dc", action="store_true", help="仅核对非零电位和 IMPE 电位网格")
+    parser.add_argument("--split", action="store_true", help="仅核对外接单频段的可变扫频")
     args = parser.parse_args()
-    if args.dc:
+    if args.split:
+        print("分路 FFT 自定义频率格 %d 组、%d 点，未连接仪器。" % verify_split(args.exe))
+    elif args.dc:
         print("外接阻抗直流电位核查 %d 组、%d 点，未连接仪器。" % verify_dc(args.exe))
     else:
         print("扫频核查 %d 组、%d 点，未连接仪器。" % verify(args.exe))

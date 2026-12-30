@@ -500,9 +500,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("内阻路径未核对自定义阻抗起点")
     automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
     if plan.method == "IMP" and (automatic or plan.amplitude_mv != 5) and (
-        not external or (plan.low, plan.high, plan.density) not in imp_range.BANDS or plan.amplitude_mv not in (2, 5)
+        not external or plan.amplitude_mv not in (2, 5)
+        or (plan.low, plan.high, plan.density) not in imp_range.BANDS
+        and (automatic or not fft_clock.split_band(plan.low, plan.high, plan.density))
     ):
-        raise ValueError("交织扫频自动量程及低幅激励尚未核对该路径")
+        raise ValueError("扫频自动量程及低幅激励尚未核对该路径")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
     spec = plan.from_adc(rows, external=external)
     link.trace["dac"] = plan.verification(ratio)

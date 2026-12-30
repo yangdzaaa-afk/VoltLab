@@ -91,7 +91,7 @@ class Tone:
         if (
             type(amplitude_mv) is not int
             or amplitude_mv not in (2, 5)
-            or (not self.interleaved and (pilot or amplitude_mv != 5))
+            or (not self.interleaved and pilot)
         ):
             raise ValueError("该采样方式未核对激励幅值或试读")
         hi, lo = divmod(self.word, 16384)
@@ -123,7 +123,7 @@ class Tone:
             1,
             lo,
             hi,
-            28 if self.high else 289,
+            (11 if self.high else 115) if amplitude_mv == 2 else (28 if self.high else 289),
             int(self.high),
             spectral.N,
             65486 if self.high else 65516,
@@ -140,6 +140,14 @@ class Tone:
 
 @lru_cache(maxsize=len(BANDS))
 def tones(low, high, density):
+    if fft_clock.split_band(low, high, density):
+        result = []
+        for target in fft_clock.split_grid(low, high, density):
+            word, f, ticks = fft_clock.tune(target)
+            result.append(Tone(f, word, ticks, high > 10_000))
+        if len(result) < 3:
+            raise ValueError("所选区间不足三个原厂频点，请增大频率范围或每十倍频点数")
+        return tuple(result)
     if (low, high, density) not in BANDS:
         raise ValueError("请核对已验证的阻抗频段和密度")
     result = []
@@ -309,7 +317,7 @@ class Sweep:
         return data
 
 
-def resolve(settings):
+def resolve(settings, *, external=False):
     if (
         set(settings) != {"method", "low", "high", "density"}
         or settings["method"] != "IMP"
@@ -321,7 +329,11 @@ def resolve(settings):
     ):
         raise ValueError("请核对内置电阻扫频参数")
     p = Sweep(settings["low"], settings["high"], settings["density"])
-    if not 3 <= p.count <= 60:
+    if (p.low, p.high, p.density) not in BANDS and not (
+        external and fft_clock.split_band(p.low, p.high, p.density)
+    ):
+        raise ValueError("请核对已验证的阻抗频段和密度")
+    if not 3 <= p.count <= (101 if external else 60):
         raise ValueError("阻抗扫描点数不符")
     return p
 
@@ -392,7 +404,10 @@ class Input(spectral.WindowInput):
         return raw, tone.n, tone.divider
 
     def __post_init__(self):
-        p = resolve(dict(method=self.method, low=self.low, high=self.high, density=self.density))
+        p = resolve(
+            dict(method=self.method, low=self.low, high=self.high, density=self.density),
+            external=self.external,
+        )
         if type(self.external) is not bool or (
             self.external and p.low < 100 and (p.low, p.high, p.density) not in EXTERNAL_LOW_BANDS
         ):

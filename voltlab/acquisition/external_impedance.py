@@ -31,6 +31,10 @@ def require_plan(plan):
     _dc(plan.mv)
     if isinstance(plan, spectral.Check):
         check_fixed_load(plan)
+    if (type(plan) is frequency.Sweep and plan.automatic is False
+            and type(plan.amplitude_mv) is int and plan.amplitude_mv in (2, 5)
+            and fft_clock.split_band(plan.low, plan.high, plan.density) and 3 <= plan.count <= 101):
+        return plan
     if (type(plan) is frequency.Sweep and
             type(plan.automatic) is bool and type(plan.amplitude_mv) is int and
             (not plan.automatic and plan.amplitude_mv == 5 or plan.amplitude_mv in (2, 5)
@@ -120,6 +124,13 @@ def resolve(config, interval=None, points=None):
             raise ValueError("IMPT 不能把设定时长转换为固定点数")
         return require_plan(spectral.Timed("IMPT", config["frequency"], windows, 0, True,
                                           config["spacing_ms"], config["duration_ms"]))
+    if type(config) is dict and config.get("method") == "IMP" and fft_clock.split_band(
+            config.get("low"), config.get("high"), config.get("density")):
+        plan = frequency.resolve(config, external=True)
+        if (interval is not None and (type(interval) not in (int, float) or interval != plan.interval)
+                or points is not None and (type(points) is not int or points != plan.count)):
+            raise ValueError("阻抗实际频点数或间隔和已审核设置不一致")
+        return require_plan(plan)
     return require_plan(dummy.resolve(config, interval, points))
 
 

@@ -1027,6 +1027,15 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
   if (reviewed.frequencyHz) {
+    const first = reviewed.frequencyHz[0]
+    const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]
+    const high = Number(reviewed.raw?.high)
+    const low = Number(reviewed.raw?.low)
+    if (Number.isFinite(high) && Number.isFinite(low)) {
+      const actual = Number(first.toPrecision(7)) + ' → ' + Number(last.toPrecision(7)) + ' Hz'
+      box.append(el('p', instrumentLabel('设定 ', 'Requested ') + high + ' → ' + low + ' Hz · ' + instrumentLabel('原厂频点 ', 'Native grid ') + actual))
+      if (first > high || last < low) box.append(el('strong', instrumentLabel('取整后有频点超出设定区间。请核对首末频点。', 'The native grid extends beyond the requested range. Check the first and last frequencies.')))
+    }
     box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints + instrumentLabel(' 点；已核对原厂频率格实际 ', ' points; checked native grid ') + program.points + instrumentLabel(' 点。原厂图上频点 Hz：', ' points. Native plotted grid, Hz: ')))
     box.append(el('p', reviewed.frequencyHz.map(f => Number(f.toPrecision(7))).join(', ')))
     box.append(el('p', instrumentLabel('合成器实际频率 Hz：', 'Synthesized frequencies, Hz: ') + reviewed.synthesizedHz.map(f => Number(f.toPrecision(7))).join(', ')))
