@@ -254,3 +254,177 @@ def test_safe_cancel():
     job.thread.join(2)
     snapshot = job.status()
     assert snapshot["cancelled"] and not snapshot["active"] and not snapshot["result"]
+
+
+@pytest.mark.parametrize("key", ["rc", "rq", "rw", "rqw"])
+def test_common_circuits_fit_independent_complex_closed_form(key):
+    # Independent analytical expression, not Circuit.solve() fed back into its
+    # own optimizer. Frequencies represent the usual electrochemical range.
+    f = np.geomspace(1e5, 0.001, 100)
+    jw = 2j * np.pi * f
+    if key in ("rc", "rq"):
+        rct = 120.0
+        faradaic = rct
+    else:
+        rct = 100.0
+        faradaic = rct + 1 / (0.01 * np.sqrt(jw))
+    shunt = 2e-5 * jw if key in ("rc", "rw") else 8e-5 * jw**0.86
+    reference = 8.0 + 1 / (1 / faradaic + shunt)
+    expected = preset(key)
+    np.testing.assert_allclose(Circuit(expected).solve(f), reference, rtol=1e-12, atol=1e-10)
+    item = (key, ("Z", reference.real, -reference.imag, f))
+    initial = estimate(item, key)
+    estimate_result = fit(item, initial, dict(starts=1, limit=350))
+    assert estimate_result["score"] < 1e-9
+    np.testing.assert_allclose(
+        Circuit(estimate_result["model"]).values("values"),
+        Circuit(expected).values("values"),
+        rtol=1e-7,
+    )
+    for view in ("nyquist", "bode", "phase"):
+        _, rows, _ = evaluate([item], dict(model=estimate_result["model"], view=view))
+        _, x, y, _ = rows[0]
+        if view == "nyquist":
+            np.testing.assert_allclose(x, reference.real)
+            np.testing.assert_allclose(y, -reference.imag)
+        elif view == "bode":
+            np.testing.assert_allclose(x, f)
+            np.testing.assert_allclose(y, np.abs(reference))
+        else:
+            np.testing.assert_allclose(x, f)
+            np.testing.assert_allclose(y, -np.angle(reference, deg=True))
+
+
+def test_excluded_zero_observation_does_not_break_relative_residual_or_workbook():
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from voltlab.desktop.app import Api
+    from voltlab.reporting.workbook import book
+    from voltlab.workflow.pipeline import prepare
+
+    f = np.geomspace(1e5, 0.01, 85)
+    jw = 2j * np.pi * f
+    ideal = 8.0 + 1 / (1 / 120.0 + 2e-5 * jw)
+    measured = ideal.copy()
+    measured[5] = 0.0
+    measured[10] += 0.02 - 0.01j
+    original = measured.copy()
+    item = ("RC-with-zero", ("Z", measured.real.copy(), -measured.imag.copy(), f.copy()))
+    api = Api()
+    api._add([item])
+    options = dict(model=preset(), view="nyquist", skip="6", weight="unit")
+    # Use the real cancellable fit interface; a manually excluded measurement
+    # must not invalidate the fitted result when only changing diagnostic view.
+    assert api.call("eisStart", dict(id=0, circuit=options))["ok"]
+    api._eis.job.thread.join(5)
+    answer = api.call("eisPoll", {})["value"]
+    assert not answer["active"] and not answer["error"]
+    options.update(answer["result"], view="relative")
+    result = api.call("eisPreview", dict(id=0, circuit=options))["value"]
+    assert result[-1]["fitted"] and result[-1]["circuits"][0]["n"] == 84
+
+    o = dict(mode="circuit", circuit=options)
+    processed = prepare([item], o)
+    rows = processed[1]
+    assert rows.fitted
+    used = np.arange(len(f)) != 5
+    prediction = Circuit(options["model"]).solve(f)
+    delta = 100 * (prediction[used] - original[used]) / np.abs(original[used])
+    np.testing.assert_array_equal(rows[0][1], f[used])
+    np.testing.assert_allclose(rows[0][2], delta.real)
+    np.testing.assert_allclose(rows[1][2], delta.imag)
+    np.testing.assert_array_equal(rows.spectra[0][2], original)
+
+    wb = load_workbook(BytesIO(book(processed, [item], o)), read_only=True, data_only=True)
+    try:
+        all_rows = list(wb["阻抗残差1"].iter_rows(max_col=11, values_only=True))
+        assert len(all_rows) == len(f) + 2
+        zero = all_rows[7]  # Two header rows, original 1-based point 6.
+        assert zero[0] == 6 and zero[2] is False
+        assert zero[3:5] == (0, 0)
+        assert zero[9:11] == (None, None)
+        expected = 100 * (prediction[10] - measured[10]) / abs(measured[10])
+        assert all_rows[12][9] == pytest.approx(expected.real)
+        assert all_rows[12][10] == pytest.approx(expected.imag)
+    finally:
+        wb.close()
+    np.testing.assert_array_equal(item[1][1], original.real)
+    np.testing.assert_array_equal(item[1][2], -original.imag)
+    with pytest.raises(ValueError, match="原始点号 6"):
+        evaluate([item], dict(options, skip=""))
+    # Frequency-range exclusion is equivalent to intentional point exclusion.
+    freq_filtered = evaluate([item], dict(options, skip="", high=float(f[6])))
+    np.testing.assert_array_equal(freq_filtered[1][0][1], f[6:])
+
+
+@pytest.mark.parametrize("n", [30, 97, 100, 101])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_randles_cpe_estimate_uses_visible_arc_before_low_frequency_tail(n, reverse):
+    f = np.geomspace(1e5, 0.001, n)
+    if reverse:
+        f = f[::-1]
+    jw = 2j * np.pi * f
+    z = 8.0 + 1 / (1 / (100.0 + 1 / (0.01 * np.sqrt(jw))) + 8e-5 * jw**0.86)
+    measured = ("diffusion", ("Z", z.real, -z.imag, f))
+    init = estimate(measured, "rqw")
+    # The previous whole-range heuristic misidentified the much larger
+    # diffusion tail as the arc peak and landed in a poor local solution.
+    assert 50 < init["elements"][1]["values"][0] < 200
+    result = fit(measured, init, dict(starts=1))
+    assert result["score"] < 1e-9
+    np.testing.assert_allclose(
+        Circuit(result["model"]).values("values"),
+        Circuit(preset("rqw")).values("values"),
+        rtol=1e-7,
+    )
+    np.testing.assert_array_equal(measured[1][3], f)
+
+
+def test_diffusion_without_visible_arc_retains_whole_spectrum_fallback():
+    from voltlab.analysis.impedance.model import _diffusion_arc_seed
+
+    f = np.geomspace(1000.0, 0.01, 20)
+    z = 8.0 + 1 / (0.01 * np.sqrt(2j * np.pi * f))  # Pure Warburg, no arc peak.
+    assert _diffusion_arc_seed(f, z, 8.0) is None
+    item = ("limited", ("Z", z.real, -z.imag, f))
+    initial = estimate(item, "rw")
+    rs = float(np.min(z.real))
+    width = max(float(z.real.max() - rs), 2.0 * float((-z.imag).max()), 0.01)
+    assert initial["elements"][1]["values"][0] == pytest.approx(width)
+    assert initial["elements"][-1]["values"][0] == pytest.approx(
+        1 / (width * 2 * np.pi * f[np.argmin(z.imag)])
+    )
+
+
+@pytest.mark.parametrize("high,low,n", [(1e5, 0.001, 100), (1e4, 0.1, 81), (1e3, 1.0, 61)])
+def test_randles_arc_seed_under_moderate_noise_and_varied_frequency_limits(high, low, n):
+    f = np.geomspace(high, low, n)
+    jw = 2j * np.pi * f
+    clean = 8.0 + 1 / (1 / (100.0 + 1 / (0.01 * np.sqrt(jw))) + 8e-5 * jw**0.86)
+    rng = np.random.default_rng(660)
+    z = clean + 0.1 * (rng.normal(size=n) + 1j * rng.normal(size=n))
+    item = ("moderate-noise", ("Z", z.real, -z.imag, f))
+    result = fit(item, estimate(item, "rqw"), dict(starts=1))
+    assert result["score"] < 0.01
+    np.testing.assert_allclose(
+        Circuit(result["model"]).values("values"), Circuit(preset("rqw")).values("values"), rtol=0.05
+    )
+
+
+def test_noisy_diffusion_only_spectrum_does_not_trigger_arc_estimate():
+    from voltlab.analysis.impedance.model import _diffusion_arc_seed
+
+    f = np.geomspace(1000.0, 0.01, 80)
+    z = 8.0 + 1 / (0.01 * np.sqrt(2j * np.pi * f))
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        noisy = z + 0.5 * (rng.normal(size=len(f)) + 1j * rng.normal(size=len(f)))
+        assert _diffusion_arc_seed(f, noisy, max(float(noisy.real.min()), 0.001)) is None
+    # A measured frequency interval that only sees the diffusion tail is
+    # insufficient to estimate a separate arc from the Randles circuit.
+    tail = f[f <= 0.1]
+    jw = 2j * np.pi * tail
+    reduced = 8 + 1 / (1 / (100 + 1 / (0.01 * np.sqrt(jw))) + 8e-5 * jw**0.86)
+    assert _diffusion_arc_seed(tail, reduced, float(reduced.real.min())) is None

@@ -403,6 +403,41 @@ def weights(z, kind):
     return 1 / np.maximum(np.abs(np.r_[z.real, z.imag]), 1e-5 * scale)
 
 
+def _diffusion_arc_seed(f, z, rs):
+    """Prefer an evident arc over a low-frequency diffusion tail for initial values.
+
+    This is a conservative starting-value heuristic for the two Randles+W
+    presets, not a mechanism classifier. With no resolved peak, preserve the
+    whole-spectrum fallback. Sorting is local and never mutates observations.
+    """
+    if len(f) < 7 or len(np.unique(f)) != len(f):
+        return None
+    from scipy.signal import find_peaks
+
+    order = np.argsort(-f, kind="stable")
+    h = -z.imag[order]
+    # A robust second-difference roughness estimate is deliberately stricter
+    # than a height threshold alone on noisy monotonic diffusion tails. It is
+    # only an initial-guess gate, not a measurement uncertainty estimate.
+    curvature = np.diff(h, 2)
+    roughness = float(np.median(np.abs(curvature - np.median(curvature)))) / (0.67449 * np.sqrt(6))
+    peaks, info = find_peaks(h, prominence=(None, None), width=(2, None))
+    candidates = [
+        (float(prom), int(j))
+        for j, prom in zip(peaks, info["prominences"], strict=True)
+        if h[j] > 0 and prom >= max(0.08 * h[j], 5 * roughness)
+    ]
+    if not candidates:
+        return None
+    j = order[max(candidates)[1]]
+    # For a simple R||C arc, 2(Re(Z_peak)-Rs) and 2(-Im Z_peak)
+    # both estimate Rct. The depressed arc need not attain Rct/2 in Im.
+    # Use these only as order-of-magnitude estimates, with the user's
+    # original parameter bounds still enforced by estimate().
+    width = max(2 * float(-z.imag[j]), 2 * float(z.real[j] - rs), 0.01)
+    return width, float(f[j])
+
+
 def estimate(item, key="rc"):
     """Initial values only. Avoid inferring a unique mechanism from a spectrum."""
     _, f, z = spectrum(item)
@@ -412,6 +447,8 @@ def estimate(item, key="rc"):
     rs = max(float(z.real.min()), 0.001)
     width = max(float(z.real.max() - rs), 2 * float((-z.imag).max()), 0.01)
     fs = float(f[np.argmin(z.imag)])
+    if key in ("rw", "rqw") and (arc := _diffusion_arc_seed(f, z, rs)) is not None:
+        width, fs = arc
     for e in model["elements"]:
         q = e["name"]
         if q == "Rs":
@@ -631,13 +668,23 @@ def evaluate(items, options):
 
         order = np.argsort(-f, kind="stable")
         if view in ("relative", "residual"):
-            d = pred - z
+            # The residual plot and fitting diagnostics share the selected
+            # points. An excluded invalid measurement must not prevent the
+            # user from inspecting the relative residuals of valid points.
+            included = z[used]
+            d = pred[used] - included
             if view == "relative":
-                if np.any(np.abs(z) == 0):
-                    raise ValueError("存在零阻抗点，请查看 Ω 残差")
-                d = d * 100 / np.abs(z)
+                magnitude = np.abs(included)
+                zero = magnitude == 0
+                if np.any(zero):
+                    points = np.flatnonzero(used)[zero] + 1
+                    shown = "、".join(str(i) for i in points[:5]) + (" …" if len(points) > 5 else "")
+                    raise ValueError(
+                        f"纳入的零阻抗点（原始点号 {shown}）无法计算相对残差，请排除这些点或查看 Ω 残差"
+                    )
+                d = d * 100 / magnitude
             for label, v in [(" Re", d.real), (" Im", d.imag)]:
-                rows.append((str(name) + label, f[used], v[used], None))
+                rows.append((str(name) + label, f[used], v, None))
                 rows.styles.append("residual")
         else:
             add(str(name), z, used, "observed")
