@@ -73,6 +73,8 @@ def parse_template(raw):
         elif re.fullmatch(r"Note:.*", line) and phase == "header":
             key = "note"
             phase = "parameters"
+        elif phase == "parameters" and line == "Imp FT":
+            key = "Imp FT"
         elif phase == "parameters" and re.fullmatch(r"Results?\s*:\s*", line):
             key = "results"
             phase = "results"
@@ -166,6 +168,8 @@ def verify_pair(binary, template):
     # Exact zero sign may be meaningful only in the original BIN; never
     # manufacture or overwrite it based on a text value.
     half = np.minimum(quantum * 0.5000001, np.abs(expected) * 5e-4)
+    # The actual 21.02 file prints the phase with one decimal degree.
+    half[:, 4] = np.minimum(quantum[:, 4] * 0.5000001, 0.05000001)
     allowed = half + np.abs(expected) * 1e-14
     errors = np.argwhere(delta > allowed)
     if len(errors):

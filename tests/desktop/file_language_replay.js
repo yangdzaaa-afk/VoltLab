@@ -148,7 +148,7 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   assert(chiExchangeAvailable())
   modal.close();await exportChiCvDialog()
   assert.match(modal.title,/Matching template required/)
-  assert(nodes().some(n=>n.textContent.includes("Other scan layouts and methods remain unverified")))
+  assert(nodes().some(n=>n.textContent.includes("EIS is restricted to the verified 60-point Imp FT template layout")))
   assert(nodes().some(n=>n.textContent.includes('原始CV样品')))
   assert.deepEqual(calls.at(-1),['chiExportPreview',{ids:[1]}])
   assert(!calls.some(([cmd])=>cmd==='chiExport'))
@@ -160,7 +160,8 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   selected=[0,1];await assert.rejects(exchange.click(),/Selection changed/)
   selected=[1];chiReply='已保存到 用户原始CV.txt';await exchange.click()
   assert(messages.at(-1).text.includes('用户原始CV.txt'))
-  selected=[0,1];files[1][4]='LSV'
+  selected=[1];files[1][4]='IMP';assert(chiExchangeAvailable())
+  selected=[0,1];assert(!chiExchangeAvailable());files[1][4]='LSV'
   // Chinese remains the default and reversible for the same controls.
   language='zh-CN';modal.close();await recordBrowser.open()
   assert.equal(modal.title,'历史记录')

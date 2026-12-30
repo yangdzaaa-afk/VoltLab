@@ -36,7 +36,7 @@ def fingerprint(item, source):
     h.update(str(item[0]).encode("utf-8"))
     for f in fields(source):
         value = getattr(source, f.name)
-        if f.name in ("x", "y"):
+        if f.name in ("x", "y", "f"):
             h.update(np.asarray(value, dtype="<f8").tobytes())
         else:
             h.update(repr((f.name, value)).encode("utf-8"))

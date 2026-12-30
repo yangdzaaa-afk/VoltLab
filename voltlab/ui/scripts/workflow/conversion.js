@@ -208,13 +208,13 @@ async function convertBin() {
 // direct BIN writing, no replacement of the original file or instrument run.
 function chiExchangeAvailable() {
   const ids = checked()
-  return !playing && ids.length === 1 && files[ids[0]]?.[4] === 'CV'
+  return !playing && ids.length === 1 && ['CV', 'IMP'].includes(files[ids[0]]?.[4])
 }
 async function exportChiCvDialog() {
   if (!chiExchangeAvailable())
     throw Error(conversionLabel(
-      '请先结束采集或回放，再单独选中一条完整的原始 CV。',
-      'Finish acquisition or playback, then select exactly one complete original CV trace.'))
+      '请先结束采集或回放，再单独选中一条完整的原始 CV 或 EIS (IMP)。',
+      'Finish acquisition or playback, then select exactly one complete original CV or EIS (IMP) trace.'))
   const ids = checked()
   const preview = await api('chiExportPreview', { ids })
   if (!preview) return
@@ -227,7 +227,7 @@ async function exportChiCvDialog() {
     try {
       const result = await api('chiExport', { ids, token: preview.token })
       if (result == null || result === '已取消') {
-        status(conversionLabel('已取消 CHI CV TXT 交换', 'CHI CV TXT exchange cancelled'))
+        status(conversionLabel('已取消 CHI TXT 交换', 'CHI TXT exchange cancelled'))
         return
       }
       $('box').close()
@@ -237,15 +237,15 @@ async function exportChiCvDialog() {
     }
   })
   choose.className = 'primary'
-  dialog(conversionLabel('CHI CV TXT 交换 · 需匹配模板', 'CHI CV TXT exchange · Matching template required'), [
+  dialog(conversionLabel('CHI TXT 交换 · 需匹配模板', 'CHI TXT exchange · Matching template required'), [
     el('strong', preview.name),
     el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
     el('p', conversionLabel(
-      '仅导出所选完整原始 CV，不应用参比换算、面积归一化或分析处理。需提供扫描条件及逐点电位完全匹配的辰华原厂 CV TXT 模板。不会覆盖原始文件，也不直接写入 BIN。',
-      'Export only the selected complete original CV, without reference conversion, area normalization or analysis processing. A CHI CV TXT template with matching scan conditions and point-by-point potentials is required. Original files are not overwritten, and BIN is not written directly.')),
+      '仅导出所选完整原始 CV 或 IMP，不应用参比换算、面积归一化或分析处理。须提供逐点原始坐标和实验条件一致的原厂 TXT 模板。不会覆盖原始文件，也不直接写入 BIN。',
+      'Export the selected complete CV or IMP without reference conversion, area normalization or analysis processing. A matching original CHI TXT template with the same conditions and raw point-by-point coordinates is required. Files are not overwritten; BIN is not written directly.')),
     el('p', conversionLabel(
-      'CHI660E 21.02 已读回一份 1,200 点合成 CV。其他扫描布局和方法尚未验证，请保留 VLT 原始记录。',
-      'CHI660E 21.02 read back one 1,200-point synthetic CV. Other scan layouts and methods remain unverified. Keep the original VLT record.')),
+      'CHI660E 21.02 已读回一份 1,200 点合成 CV。EIS 仅核对一份原厂 60 点 Imp FT 模板，原厂接收待验证；请保留 VLT 原始记录。',
+      'CHI660E 21.02 read back one 1,200-point synthetic CV. EIS is restricted to the verified 60-point Imp FT template layout; native receiving is pending. Keep the original VLT record.')),
     el('p', preview.warning),
     choose,
     btn(conversionLabel('返回工作台设置', 'Back to workbench settings'), tools),

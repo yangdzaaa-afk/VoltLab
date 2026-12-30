@@ -61,19 +61,23 @@ def _publish(path, payload):
 PREFLIGHT = "OPJU 导出前检查未通过："
 
 
-def export(selection, render_lock=None):
-    if reason := runtime.unavailable():
-        raise ValueError(PREFLIGHT + reason)
-    items, options = selection
+def _partial(items):
     # Stage snapshots and portable CSV prefixes are legitimate independent
     # records, but exporting their complete saved length does not make them
     # a complete original acquisition.
-    partial = any(
+    return any(
         (meta := getattr(name, "metadata", None) or {}).get("阶段快照") is True
         or meta.get("数据范围") == "导出片段"
         or meta.get("接收状态") in ("标记时刻", "已读片段")
         for name, _ in items
     )
+
+
+def export(selection, render_lock=None):
+    if reason := runtime.unavailable():
+        raise ValueError(PREFLIGHT + reason)
+    items, options = selection
+    partial = _partial(items)
     # Matplotlib's renderer changes process-wide rcParams. Share the desktop's
     # existing render lock for this preparation only; the picker, potentially
     # long COM subprocess and publication must not block acquisition/UI calls.
@@ -95,3 +99,36 @@ def export(selection, render_lock=None):
     data = runtime.encode(spec)
     _publish(target, data)
     return "已保存到 " + str(target) + "（首次用 Origin 打开需允许工程事件生成原生图）"
+
+
+def preview_pair(selection, render_lock=None):
+    """Internal candidate: two real previews, no destination, template or COM.
+
+    The same freeze contract as the verified single-graph export prevents
+    another selection or edited analysis interval leaking into either view.
+    """
+    import base64
+
+    from voltlab.reporting.origin import pair
+
+    items, options = selection
+    with render_lock if render_lock is not None else nullcontext():
+        specs, pngs = pair.prepare_views(items, options, partial=_partial(items))
+    pair.workbook(*specs)  # validate both before returning a candidate preview
+    return dict(
+        nativeAvailable=False,
+        reason="双原生图窗需 Windows/Origin 宿主复验，尚不能导出 OPJU。",
+        views=[
+            dict(
+                role=role,
+                mode=spec["metadata"]["parameters"]["mode"],
+                labels=spec["metadata"]["display_labels"],
+                limits=[spec["native"][axis]["limits"] for axis in "xy"],
+                curves=len(spec["native"]["lines"]),
+                sources=spec["metadata"]["sources"],
+                partial=spec["metadata"]["partial"],
+                image=base64.b64encode(png).decode("ascii"),
+            )
+            for role, spec, png in zip(("source", "fit"), specs, pngs, strict=True)
+        ],
+    )

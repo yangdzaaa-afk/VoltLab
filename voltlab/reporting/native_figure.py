@@ -20,8 +20,12 @@ def _text(artist):
     )
 
 
-def capture(ax, divisor=1.0):
-    """Return independent arrays and plain values for native XY export."""
+def capture(ax, divisor=1.0, *, candidate_multicolumn=False):
+    """Return independent arrays and plain values for native XY export.
+
+    Only the isolated verification tool opts into candidate_multicolumn.
+    The formal chart renderer does not pass that flag.
+    """
     if ax.name != "rectilinear" or not ax.axison:
         raise ValueError("此图型暂不支持原生 OPJU，请保留原始 VLT 并选择 PNG、SVG 或 PDF")
     if ax.collections or ax.patches or ax.images or ax.artists or ax.texts:
@@ -112,7 +116,7 @@ def capture(ax, divisor=1.0):
         inverse = ax.transAxes.inverted()
         bounds = inverse.transform_bbox(legend.get_window_extent()).bounds
         columns = math.ceil(len(legend.get_texts()) / 7)
-        if columns > 1:
+        if columns > 1 and not candidate_multicolumn:
             # The attached event currently creates a single-column legend.
             raise ValueError("多栏图例尚未通过 OPJU 验证，请关闭图例或选择 PNG、SVG、PDF")
         result["legend"] = dict(

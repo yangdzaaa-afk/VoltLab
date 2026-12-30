@@ -272,11 +272,11 @@ async function recordRetentionSettings() {
   dialog(toolsLabel('记录与恢复设置', "Record and recovery settings"), nodes)
 }
 function tools() {
-  const exchange = btn(uiLanguage.label('CHI CV TXT 交换…（需原厂模板）', 'CHI CV TXT exchange… (template required)'), exportChiCvDialog)
+  const exchange = btn(uiLanguage.label('CHI CV / EIS TXT 交换…（需原厂模板）', 'CHI CV / EIS TXT exchange… (template required)'), exportChiCvDialog)
   exchange.disabled = !chiExchangeAvailable()
   exchange.title = uiLanguage.label(
-    '仅完整原始 CV，单选，非实时；需匹配原厂模板，原厂读取待验收',
-    'Exactly one complete original CV, not live; matching CHI template required, CHI read-back pending')
+    '仅完整原始 CV 或限定 IMP，单选，非实时；需匹配原厂模板',
+    'Exactly one complete original CV or supported IMP, not live; matching CHI template required')
   dialog(uiLanguage.label('工作台设置', 'Workbench settings'), [
     btn('界面语言 / Navigation language…', uiLanguage.settings),
     btn(uiLanguage.label('记录与恢复设置…', 'Record and recovery settings…'), recordRetentionSettings),

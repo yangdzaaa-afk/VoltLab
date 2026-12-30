@@ -110,7 +110,7 @@ ARTICLES = {
             ),
             (
                 "CHI file exchange",
-                "Tools → Batch convert BIN creates generic TXT/CSV, not native CHI format. CHI CV TXT exchange accepts only an eligible complete original CV and its matching original CHI TXT template, checking conditions, potential axis and point count. The CHI program can save it as BIN. CHI660E 21.02 successfully read back one 1,200-point test with synthetic current; this does not establish other methods, template-free writing or direct BIN writing. Retain originals; VLT remains the default native record.",
+                "Tools → Batch convert BIN creates generic TXT/CSV, not native CHI format. CHI CV TXT exchange accepts an eligible complete original CV and its matching original CHI TXT template, checking conditions, potential axis and point count. CHI660E 21.02 read back one 1,200-point synthetic CV. The same menu also offers EIS (IMP) TXT candidates only for the confirmed CHI920D 60-point Imp FT layout and matching original template; native EIS reception has not yet been verified. Neither path supports template-free writing or direct BIN writing. Retain originals; VLT remains the default native record.",
             ),
         ],
     ),

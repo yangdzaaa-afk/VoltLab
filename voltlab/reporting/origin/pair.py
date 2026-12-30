@@ -17,3 +17,28 @@ def workbook(source, fit):
     result.update({name + "2": columns for name, columns in sheets.sheets(fit).items()})
     assert tuple(result) == SHEETS
     return result
+
+
+def prepare_views(items, options, *, partial=False):
+    """Freeze associated source and currently selected fit, with real chart renders.
+
+    The current fit is always rendered exactly as single-graph export would be.
+    Its analysis-specific limits/annotations must not be applied to a different
+    physical coordinate system. Source is the existing raw-view convention.
+    """
+    from copy import deepcopy
+
+    from voltlab.reporting.origin import specification
+    from voltlab.workflow.pipeline import prepare, raw_view
+
+    if options.get("mode") not in ("tafel", "cap"):
+        raise ValueError("双图窗候选只支持有明确原始曲线关联的 Tafel 或 Cdl 拟合")
+    fit_options = deepcopy(options)
+    source_options = raw_view(deepcopy(options))
+    # Fit-only iR correction / selected cycles or recipes remain in the
+    # analysis parameters. The raw view intentionally preserves full sources.
+    fit_result = prepare(items, fit_options)
+    fit, fit_png = specification.build(fit_result, items, fit_options, partial=partial)
+    source_result = prepare(items, source_options)
+    source, source_png = specification.build(source_result, items, source_options, partial=partial)
+    return (source, fit), (source_png, fit_png)
