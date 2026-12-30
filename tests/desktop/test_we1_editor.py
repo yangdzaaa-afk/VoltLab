@@ -431,7 +431,6 @@ def test_ratio_before_live_frame_requires_raw_endpoint(api, monkeypatch, tmp_pat
     assert 79 < result["ratio_pct"] < 81 and not wire.steps
 
 
-
 @pytest.mark.parametrize("case", ["bias", "bias-2mv"])
 def test_pilot_limit_does_not_automatically_reduce_amplitude(api, monkeypatch, case):
     q = we1_editor.review(api, case)
@@ -448,3 +447,87 @@ def test_pilot_limit_does_not_automatically_reduce_amplitude(api, monkeypatch, c
     assert ("选择 2 mV" in run.error) == (case == "bias")
     assert run.trace["exit_sequence"] == "sent" and not wire.steps
     assert run.diagnostic["拒绝的阻抗原码"]["pilot"] == pilot.hex()
+
+
+@pytest.mark.parametrize("wrong_first_exit", [False, True])
+def test_local_queue_requires_both_independent_receipts(monkeypatch, tmp_path, wrong_first_exit):
+    from tests.desktop import test_it_charge_endpoint as probe
+    from voltlab.desktop.controllers import capture
+
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    api = we1_editor.Api()
+    call = we1_editor.call
+    wires = []
+    polled = Event()
+
+    def test_call(a, command, **params):
+        if command == "deviceQueueAdvance":
+            i = len(wires)
+            values = [0.0] * 6 if i else ([0.0] * 15 if wrong_first_exit else [-4.5e-6] * 9)
+            wire, _ = probe.wirepoints(monkeypatch, we1_editor.design(we1_editor.QUEUE[i]), values)
+            wires.append(wire)
+            polled.clear()
+            read = wire.read
+
+            def wait_for_frame(n):
+                if wire.started and len(wire.rx) <= (len(values) - 3) * 4 and not polled.is_set():
+                    assert polled.wait(5)
+                return read(n)
+
+            wire.read = wait_for_frame
+        status = call(a, command, **params)
+        if command == "poll" and status.get("frame"):
+            polled.set()
+        return status
+
+    monkeypatch.setattr(we1_editor, "call", test_call)
+    try:
+        if wrong_first_exit:
+            with pytest.raises(ValueError, match="截止原因"):
+                we1_editor.queue(api, "COM3", tmp_path)
+            assert len(wires) == 1
+            return
+        result = we1_editor.queue(api, "COM3", tmp_path)
+        assert len(wires) == 2 and all(not w.steps for w in wires)
+        assert [r["points"] for r in result["records"]] == [9, 6]
+    finally:
+        api._shutdown()
+    we1_editor.check_queue(tmp_path, result["key"], result["records"])
+
+
+def test_guard_queue_preserves_twenty_words_and_no_second_launch(api, monkeypatch, tmp_path):
+    from tests.desktop import test_be_endpoint
+    from voltlab.desktop.controllers import capture
+
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    wire, _ = test_be_endpoint.wirepoints(monkeypatch, we1_editor.design("be-limit"), [4e-6] * 20)
+    result = we1_editor.guard_queue(api, "COM3", tmp_path)
+    assert result["state"] == "incomplete" and result["pending"]
+    assert result["points"] == 20 and not wire.steps and wire.stops == 2
+
+
+@pytest.mark.parametrize("case", we1_editor.STOP_AT)
+def test_operator_stop_after_first_transition(api, monkeypatch, tmp_path, case):
+    from tests.desktop import test_we1_plan
+    from voltlab.desktop.controllers import capture
+    from voltlab.experiments.operating_plan import compile_operating_plan
+
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    plan = compile_operating_plan(we1_editor.design(case))["operationalPlan"]
+    wire, _, _ = test_we1_plan.substitute(monkeypatch, plan)
+    n = we1_editor.STOP_AT[case]
+    size = 5 if case == "timed-cp" else 4
+    idx = next(i for i, (pkt, _) in enumerate(wire.steps) if pkt[2:] == wire.launch)
+    packet, data = wire.steps[idx]
+    wire.steps[idx] = packet, data[: size * n]
+    wire.fault = "stop"
+    result = we1_editor.measure(api, case, "COM3", True, tmp_path)
+    assert result["state"] == "stopped" and result["points"] == n
+    assert wire.stops == 2 and not wire.steps

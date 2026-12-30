@@ -1,4 +1,4 @@
-"""One supervised, finite, local WE1 editor run. No automatic retry or sample mode."""
+"""Supervised, finite local WE1 editor checks. No automatic retry or sample mode."""
 
 import argparse
 import hashlib
@@ -28,6 +28,10 @@ CASES = {
     "time-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="5", amp="2")),
     "spaced-2mv": ("impt", dict(ei="0", freq="2000", zdt="3", duration="9", amp="2")),
     "longer-2mv": ("impt", dict(ei="0", freq="2000", zdt="1", duration="9", amp="2")),
+    "be-limit": (
+        "be",
+        dict(ei=".005", pre="0", preTime="0", dt=".1", duration="2", ratio="20", charge=""),
+    ),
     "be-ratio": (
         "be",
         dict(ei=".005", pre="0", preTime="0", dt=".1", duration="2", ratio="90", charge=".000005"),
@@ -41,6 +45,8 @@ CASES = {
         dict(ei="-.005", pre="0", preTime="0", dt=".1", duration="2", ratio="0", charge=".000005"),
     ),
     "charge": ("it", dict(ei=".005", dt=".05", duration="2", charge=".000005")),
+    "negative-charge": ("it", dict(ei="-.005", dt=".125", duration="1.875", charge=".000005")),
+    "zero-time": ("it", dict(ei="0", dt=".25", duration="1.5", charge=".000005")),
     "asymmetric": ("cv", dict(ei=".002", el="-.008", eh=".010", pn="p", cl="3", v="50")),
     "linear": ("lsv", dict(ei=".007", ef="-.009", v="20")),
     "timed-cp": (
@@ -97,6 +103,13 @@ def check_record(path, case, stop, mark):
         or plan["scope"] != SCOPE
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    if stop and case in STOP_AT:
+        from voltlab.acquisition.we1_record import verify_stopped
+
+        saved = items[0][0].metadata["WE1 原始记录"]
+        n = len(verify_stopped(saved).samples)
+        if not STOP_AT[case] <= n < plan["program"]["points"] or n != len(items[0][1][1]):
+            raise ValueError("提前停止未包含指定的换向或分段读数")
     # A two-point BE endpoint may precede the first live frame. Require
     # independent raw verification instead of inventing a live bookmark.
     if case == "be-ratio" and not stop:
@@ -171,6 +184,14 @@ def measure(api, case, port, stop, folder):
         acceptNativeFrequencyGrid=offer["row"]["tech"] == "eis",
         acceptVariableEndpoint=offer["program"]["points"] is None,
     )
+    return observe(api, case, port, stop, folder, started)
+
+
+# Include the first reversal or segment switch in the retained prefix.
+STOP_AT = {"asymmetric": 11, "linear": 9, "timed-cp": 24}
+
+
+def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     run = api._session
     mark, frames = None, []
     terminal_only = case == "be-ratio" and not stop
@@ -190,13 +211,18 @@ def measure(api, case, port, stop, folder):
                 status = call(api, "poll")
                 if status.get("frame") and status["state"] == "running":
                     frames.append(status["points"])
-                    if stop:
+                    if stop and status["points"] >= STOP_AT.get(case, 2):
                         call(api, "end")
                         break
             sleep(0.012)
     finally:
-        run.close()
-        with (folder / "trace.json").open("x", encoding="utf-8") as fp:
+        # close() always signals operator cancellation. A natural end must
+        # leave that signal untouched so the queue may validate its receipt.
+        if run.thread.is_alive():
+            run.close()
+        else:
+            run.thread.join()
+        with (folder / log).open("x", encoding="utf-8") as fp:
             json.dump(run.trace, fp, allow_nan=False)
     terminal = call(api, "poll")
     if run.error or getattr(run, "message", ""):
@@ -216,9 +242,172 @@ def measure(api, case, port, stop, folder):
     return dict(**checked, frames=frames, mark=mark, closed=True, exit_sent=True, lock_released=True)
 
 
+QUEUE = ("negative-charge", "zero-time")
+
+
+def check_cutoff(case, items):
+    name, (_, x, _, _) = items[0]
+    endpoint = name.metadata["截止证据"]
+    q = name.source["接收累积电量 / C"]
+    limit = float(np.float32(5e-6))
+    if (
+        len(q) != len(x)
+        or endpoint["index"] != len(q)
+        or endpoint["charge_C"] != q[-1]
+        or np.any(abs(q[:-1]) >= limit)
+        or (case == QUEUE[0] and (endpoint["reasons"] != ["charge"] or q[-1] > -limit))
+        or (case == QUEUE[1] and (endpoint["reasons"] != ["time"] or len(q) != 6 or abs(q[-1]) >= limit))
+    ):
+        raise ValueError("连续 i-t 截止原因或原始带符号电量不符")
+    return endpoint
+
+
+def check_queue(folder, key, records):
+    from voltlab.workflow import sequence_receipt, worklist
+
+    with patch.object(sessions, "home", return_value=folder):
+        group = worklist.load(key)
+        if group["state"] != "complete" or len({r["file"] for r in records}) != len(QUEUE):
+            raise ValueError("连续 i-t 未全部完成或文件重复")
+        for case, step, record in zip(QUEUE, group["steps"], records, strict=True):
+            path = worklist.record_path(step)
+            items, _, state = sequence_receipt.inspect(group, step, path)
+            if (
+                state != "complete"
+                or path.name != record["file"]
+                or step["plan"] != design(case)
+                or check_cutoff(case, items) != record["endpoint"]
+                or check_record(path, case, False, record["mark"])["sha256"] != record["sha256"]
+            ):
+                raise ValueError("连续 i-t 重开记录不符")
+
+
+def authorize_queue(api, port, cases):
+    steps = [dict(row=design(case), scope=SCOPE) for case in cases]
+    group = call(api, "deviceQueueReview", title="WE1 " + steps[0]["row"]["tech"], port=port, steps=steps)
+    if (
+        group["port"] != port
+        or group["parent"]
+        or [dict(row=s["plan"]["row"], scope=s["scope"]) for s in group["steps"]] != steps
+    ):
+        raise ValueError("WE1 队列审核计划不符")
+    return call(
+        api,
+        "deviceQueueConfirm",
+        key=group["key"],
+        port=port,
+        firstScope=SCOPE,
+        confirmed=True,
+        recoveryConfirmed=False,
+        **(dict(acceptChargeEndpoint=True) if cases == QUEUE else {}),
+    )
+
+
+def queue(api, port, folder):
+    auth = authorize_queue(api, port, QUEUE)
+    records = []
+    for i, case in enumerate(QUEUE):
+        if auth["index"] != i or link660.candidates() != [port] or device_gate.blocked(port):
+            raise ValueError("序号或设备状态异常，未启动下一段")
+        link660.require_idle()
+        started = call(api, "deviceQueueAdvance", **auth)
+        result = observe(api, case, port, False, folder, started, log=f"{case}.json")
+        items, _, _ = sessions.load(folder / result["file"])
+        result["endpoint"] = check_cutoff(case, items)
+        receipt = call(api, "deviceQueueFinish", **auth, record=result["file"])
+        more = i + 1 < len(QUEUE)
+        if receipt["state"] != ("running" if more else "complete") or receipt["done"] != i + 1:
+            raise ValueError("连续 i-t 结束回执异常，未授权下一段")
+        records.append(result)
+        if more:
+            auth.update(index=receipt["index"], permit=receipt["permit"])
+    check_queue(folder, auth["key"], records)
+    return dict(key=auth["key"], records=records)
+
+
+def check_guard(folder, key):
+    from voltlab.acquisition.trailer import MARKER
+    from voltlab.workflow import sequence_receipt, worklist
+
+    with patch.object(sessions, "home", return_value=folder):
+        group = worklist.load(key)
+        first, pending = group["steps"]
+        path = worklist.record_path(first)
+        items, _, state = sequence_receipt.inspect(group, first, path)
+        [(name, (_, x, y, _))] = items
+        trace = json.loads((folder / "trace.json").read_bytes())
+        marker = trace["stop"]
+        series = trace["series"]
+        if (
+            group["state"] != "stopped"
+            or pending["state"] != "pending"
+            or pending["file"]
+            or pending["plan"] != design("be")
+            or any(step["scope"] != SCOPE for step in group["steps"])
+            or state != "incomplete"
+            or first["state"] != state
+            or first["plan"] != design("be-limit")
+            or "20 点保护" not in first["error"]
+            or list(folder.glob("*.vlt")) != [path]
+            or "截止证据" in name.metadata
+            or "endpoint" in series
+            or len(x) != 20
+            or series["received"] != 20
+            or series["state"] != "interrupted"
+            or not np.array_equal(y, [r["value"] for r in series["readings"]])
+            or not y[0]
+            or not np.all(abs(y / y[0]) >= 0.2)
+            or marker["sent"] != 2
+            or marker["format"] != 1
+            or marker["marker_bytes"] != len(MARKER)
+            or marker["excess_bytes"] != 0
+            or trace["closed"] is not True
+            or trace["exit_sequence"] != "sent"
+            or not all(s["complete"] for s in trace["steps"])
+        ):
+            raise ValueError("BE 未达限保护、原始数据或队列暂停证据不完整")
+        return dict(
+            key=key,
+            points=len(x),
+            state=state,
+            pending=True,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+
+
+def guard_queue(api, port, folder):
+    # Deliberately issue only one advance. A second pending BE row must not run.
+    auth = authorize_queue(api, port, ("be-limit", "be"))
+    if auth["index"] != 0 or link660.candidates() != [port] or device_gate.blocked(port):
+        raise ValueError("BE 未达限核查的端口或计划异常")
+    link660.require_idle()
+    started = call(api, "deviceQueueAdvance", **auth)
+    run = api._session
+    try:
+        run.thread.join(15)
+        if run.thread.is_alive():
+            run.close()
+            raise TimeoutError("未能在规定时间内观察到 BE 保护")
+    finally:
+        with (folder / "trace.json").open("x", encoding="utf-8") as fp:
+            json.dump(run.trace, fp, allow_nan=False)
+    status = call(api, "poll")
+    receipt = call(api, "deviceQueueFinish", **auth, record=started["record"])
+    if (
+        status["state"] != "error"
+        or receipt["state"] != "stopped"
+        or receipt["done"] != 0
+        or "permit" in receipt
+        or device_gate.blocked(port)
+    ):
+        raise ValueError("BE 未达限保护或队列停止未确认")
+    return check_guard(folder, auth["key"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--case", choices=tuple(CASES), required=True)
+    choices = [case for case in CASES if case != "be-limit"]
+    parser.add_argument("--case", choices=(*choices, "it-queue", "be-guard-queue"), required=True)
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--port", required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -230,6 +419,8 @@ def main(argv=None):
         or args.output.exists()
     ):
         parser.error("须指定有效端口与未使用的绝对路径")
+    if args.case in ("it-queue", "be-guard-queue", "be-ratio") and args.stop:
+        parser.error("本项核查需要观察自动截止，不能指定提前停止")
     args.output.mkdir()
     with (
         patch.object(sessions, "home", return_value=args.output),
@@ -237,7 +428,12 @@ def main(argv=None):
     ):
         api = Api()
         try:
-            result = measure(api, args.case, args.port, args.stop, args.output)
+            if args.case == "be-guard-queue":
+                result = guard_queue(api, args.port, args.output)
+            elif args.case == "it-queue":
+                result = queue(api, args.port, args.output)
+            else:
+                result = measure(api, args.case, args.port, args.stop, args.output)
         except Exception as exc:
             result = dict(error=str(exc) or type(exc).__name__, blocked=device_gate.blocked(args.port))
         finally:
