@@ -60,6 +60,9 @@ class Api:
         self._window = None
         self._host = None
         self._initial = None
+        # Only this window's state can control acquisition. A history workspace
+        # belongs to an originating project but has no device access.
+        self._history_of = None
         self._dirty = False
         self._minimized = False
         self._name = ""
@@ -179,6 +182,8 @@ class Api:
         # A chart render in any project may hold the global lock. Wake the
         # matching USB worker immediately. Publishing still happens under lock.
         requested = p.get("record") if cmd == "end" and isinstance(p, dict) else None
+        if requested is not None and self._history_of is not None:
+            return dict(ok=False, error="此窗口仅用于历史分析，请回到采集窗口操作仪器")
         if requested is not None:
             run = self._session
             if not isinstance(run, capture.DEVICE_STREAMS) or run.path.name != requested:
@@ -195,6 +200,10 @@ class Api:
                 return dict(ok=False, error=str(e) or type(e).__name__)
 
     def _dispatch(self, cmd, p):
+        if self._history_of is not None and (
+            cmd in capture.DEVICE_COMMANDS or cmd in ("instrumentInfo", "ports")
+        ):
+            raise ValueError("此窗口仅用于历史分析，请回到采集窗口操作仪器")
         self._capture.check(cmd)
         action = COMMANDS.get(cmd)
         if action is not None:

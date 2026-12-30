@@ -18,7 +18,8 @@ CLOSE_NOTE = (
 
 def title(api):
     mark = " *" if api._dirty else ""
-    return f"{api._name}{mark}  ·  VoltLab {__version__}  ·  CHI660E"
+    role = "  ·  历史分析（不连接仪器）" if api._history_of is not None else ""
+    return f"{api._name}{mark}{role}  ·  VoltLab {__version__}  ·  CHI660E"
 
 
 class Windows:
@@ -52,14 +53,34 @@ class Windows:
         except (ValueError, OSError) as exc:
             return self.create(problem=str(exc))
 
-    def create(self, name=None, project=None, *, problem=None, record=None, signals=None):
+    def open_history(self, owner):
+        """Open or focus one offline analysis window for the active project."""
+        with self._lock:
+            existing = next(
+                (
+                    key
+                    for key, api in self._windows.items()
+                    if api._history_of == owner._number and not api._retired
+                ),
+                None,
+            )
+        if existing is not None:
+            return self.focus(existing)
+        return self.create(history_of=owner._number)._name
+
+    def create(
+        self, name=None, project=None, *, problem=None, record=None, signals=None, history_of=None
+    ):
         with self._lock:
             self._counter += 1
             key = self._counter
         api = Api()
         api._host = self
         api._number = key
-        api._name = name or f"未命名项目 {key}"
+        api._history_of = history_of
+        api._name = name or (f"历史分析 {key}" if history_of is not None else f"未命名项目 {key}")
+        if history_of is not None:
+            api._initial = dict(historyAnalysis=True, name=api._name)
         if record is not None:
             try:
                 api._initial = open_record(api, record)

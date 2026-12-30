@@ -9,7 +9,8 @@ const projectMenu = (() => {
     timer,
     syncId = 0,
     generation = 0
-  let label = '未命名项目'
+  let label = '未命名项目',
+    historyAnalysis = false
   // A different file may have exactly the same name, point count and settings.
   // Clearing the library invalidates its identity even if the selection is reconstructed.
   function cleared() {
@@ -34,7 +35,9 @@ const projectMenu = (() => {
       'projectHint',
       playing
         ? '回放和接收期间请用“标记当前时刻”'
-        : '项目包含当前草稿、实验序列、全部数据和处理设置。打开时使用独立窗口。',
+        : historyAnalysis
+          ? '此窗口仅用于历史分析，不连接仪器；关闭窗口不影响正在进行的采集。'
+          : '项目包含当前草稿、实验序列、全部数据和处理设置。打开时使用独立窗口。',
     )
     trigger.classList.toggle('changed', dirty)
   }
@@ -156,6 +159,11 @@ const projectMenu = (() => {
       label = opened.name
       if (opened.record.single) switchView('wave')
       showVlt(opened.record, opened.item)
+    } else if (opened?.historyAnalysis) {
+      historyAnalysis = true
+      label = opened.name
+      document.body.classList.add('historyAnalysis')
+      switchView('curve')
     } else if (opened) {
       label = opened.name
       projectState.restore(opened)
@@ -181,6 +189,7 @@ const projectMenu = (() => {
         true,
       )
     }
+    if (historyAnalysis) await historyList()
   }
   return { start, check, cleared }
 })()
