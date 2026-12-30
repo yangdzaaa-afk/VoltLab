@@ -186,6 +186,11 @@ def book(result, items, o):
             audit.append([literal(v) for v in row])
     if hasattr(rows, "corrosion"):
         corrosion.spreadsheet(wb, rows)
+    if getattr(rows, "tafel", None):
+        sheet = wb.create_sheet("Tafel 拟合")
+        sheet.append(["文件", "斜率 / mV/dec", "截距 / mV", "R²", "拟合点数"])
+        for (name, x, _, _), fit in zip(rows, rows.tafel, strict=True):
+            sheet.append([literal(str(name)), *fit, len(x)])
     if hasattr(rows, "entries"):
         quantitation.spreadsheet(wb, result)
     if hasattr(rows, "spectra"):

@@ -1,0 +1,161 @@
+[AfterOpenDoc]
+{
+    range vlView = [VoltLab]View!1;
+    if (vlView[1] == 1 && vlView[2] == 0)
+    {
+    range vlText = [VoltLab]Text!1;
+    int vlCount = vlView[3];
+    if (vlCount < 1 || vlCount > 2000) return;
+    range vlType = [VoltLab]Style!3;
+    range vlLine = [VoltLab]Style!4;
+    range vlColor = [VoltLab]Style!5;
+    range vlWidth = [VoltLab]Style!6;
+    range vlMarker = [VoltLab]Style!7;
+    range vlFill = [VoltLab]Style!8;
+    range vlSize = [VoltLab]Style!9;
+    range vlEdge = [VoltLab]Style!10;
+    range vlFace = [VoltLab]Style!11;
+    range vlEdgePt = [VoltLab]Style!12;
+    range vlTransparency = [VoltLab]Style!13;
+    for (int vlI = 1; vlI <= vlCount; vlI++)
+    {
+        int vlX = 2*vlI-1;
+        int vlY = 2*vlI;
+        int vlP = vlType[vlI];
+        if (vlP < 200 || vlP > 202) return;
+        if (vlI == 1)
+        {
+            plotxy iy:=[VoltLab]Plot!($(vlX),$(vlY)) plot:=$(vlP);
+        }
+        else
+        {
+            plotxy iy:=[VoltLab]Plot!($(vlX),$(vlY)) plot:=$(vlP) ogl:=1!;
+        }
+        layer.plot$(vlI).color = vlColor[vlI];
+        layer.plot$(vlI).transparency = vlTransparency[vlI];
+        if (vlP != 201)
+        {
+            layer.plot$(vlI).line.type = vlLine[vlI];
+            layer.plot$(vlI).line.width = vlWidth[vlI];
+        }
+        if (vlP != 200)
+        {
+            layer.plot = vlI;
+            layer.plot$(vlI).symbol.kind = vlMarker[vlI];
+            layer.plot$(vlI).symbol.interior = vlFill[vlI];
+            layer.plot$(vlI).symbol.size = vlSize[vlI];
+            int vlEdgeColor = vlEdge[vlI];
+            int vlFaceColor = vlFace[vlI];
+            double vlThickness = vlEdgePt[vlI];
+            set %C -kh $(vlThickness);
+            set %C -csf $(vlFaceColor);
+            set %C -cse $(vlEdgeColor);
+        }
+    }
+    layer.unit = 1;
+    double vlFraction = layer.width/100;
+    layer.unit = 4;
+    double vlResolution = page.width*vlFraction/layer.width;
+    page.kar = 0;
+    page.width = vlResolution*vlView[4];
+    page.height = vlResolution*vlView[5];
+    layer.unit = 1;
+    layer.left = 100*vlView[6];
+    layer.top = 100*(1-vlView[7]-vlView[9]);
+    layer.width = 100*vlView[8];
+    layer.height = 100*vlView[9];
+    layer.factor = 1;
+    layer.x.type = 1 + vlView[13];
+    layer.y.type = 1;
+    layer.x.rescale = 1;
+    layer.y.rescale = 1;
+    layer.x.from = vlView[10+vlView[12]];
+    layer.x.to = vlView[11-vlView[12]];
+    layer.x.inc = vlView[14];
+    layer.y.from = vlView[15+vlView[17]];
+    layer.y.to = vlView[16-vlView[17]];
+    layer.y.inc = vlView[18];
+    int vlFont = font(Arial);
+    if (vlView[19]==2) vlFont = font(Times New Roman);
+    if (vlView[19]==3) vlFont = font(Calibri);
+    if (vlView[19]==4) vlFont = font(Microsoft YaHei);
+    layer.x.showAxes = 3;
+    layer.y.showAxes = 3;
+    layer.x.showLabels = 1;
+    layer.y.showLabels = 1;
+    layer.x2.ticks = 0;
+    layer.y2.ticks = 0;
+    layer.x.label.font = vlFont;
+    layer.y.label.font = vlFont;
+    layer.x.label.pt = vlView[20];
+    layer.y.label.pt = vlView[21];
+    layer.x.thickness = vlView[24];
+    layer.y.thickness = vlView[25];
+    layer.x2.thickness = vlView[24];
+    layer.y2.thickness = vlView[25];
+    layer.x.tickthickness = vlView[24];
+    layer.y.tickthickness = vlView[25];
+    layer.x.mtickthickness = vlView[24];
+    layer.y.mtickthickness = vlView[25];
+    layer.x.ticks = vlView[26];
+    layer.y.ticks = vlView[27];
+    layer.x.ticklength = vlView[28];
+    layer.y.ticklength = vlView[29];
+    layer.x.mticklength = vlView[30];
+    layer.y.mticklength = vlView[31];
+    layer.x.showGrids = vlView[32];
+    layer.y.showGrids = vlView[33];
+    if (vlView[13]==0)
+    {
+        layer.x.decPlaces = vlView[41];
+        layer.x.firstTick = vlView[43];
+        layer.x.minorTicks = 1;
+    }
+    layer.y.decPlaces = vlView[42];
+    layer.y.firstTick = vlView[44];
+    layer.y.minorTicks = 1;
+    xb.link = 0;
+    yl.link = 0;
+    xb.text$ = vlText[2]$;
+    yl.text$ = vlText[3]$;
+    xb.font = vlFont;
+    yl.font = vlFont;
+    xb.fsize = vlView[22];
+    yl.fsize = vlView[23];
+    if (vlView[45] == 1)
+    {
+        label -n VoltLabTitle Title;
+        VoltLabTitle.link = 0;
+        VoltLabTitle.text$ = vlText[4]$;
+        VoltLabTitle.font = vlFont;
+        VoltLabTitle.fsize = vlView[40];
+        doc -uw;
+        VoltLabTitle.left = (vlView[6]+vlView[8]/2)*page.width-VoltLabTitle.width/2;
+        VoltLabTitle.top = (1-vlView[7]-vlView[9])*page.height-VoltLabTitle.height*1.35;
+    }
+    if (vlView[34]==1)
+    {
+        legend.text$ = vlText[5]$;
+        legend.link = 1;
+        legend.font = vlFont;
+        legend.fsize = vlView[35];
+        legend.background = 0;
+        doc -uw;
+        double vlMargin = 0.02*vlView[8]*page.width;
+        double vlLeft = page.width*(vlView[6]+vlView[36]*vlView[8]);
+        double vlTop = page.height*(1-vlView[7]-(vlView[37]+vlView[39])*vlView[9]);
+        legend.left = min(vlLeft,page.width*(vlView[6]+vlView[8])-legend.width-vlMargin);
+        legend.top = min(vlTop,page.height*(1-vlView[7])-legend.height-vlMargin);
+    }
+    else
+    {
+        label -r Legend;
+    }
+    vlView[2] = 1;
+    doc -uw;
+    }
+}
+
+[BeforeCloseDoc]
+
+[BeforeSaveDoc]

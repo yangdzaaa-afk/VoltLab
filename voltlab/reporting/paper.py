@@ -108,6 +108,10 @@ def get_bounds(result, cfg=None, *, time_display=None):
             ends = rows[0][1] * m + b
             lo = min(lo, min(ends))
             hi = max(hi, max(ends))
+        if idx == 2 and getattr(rows, "tafel", None):
+            for (_, x, _, _), (m, b, _) in zip(rows, rows.tafel, strict=True):
+                ends = np.array([min(x), max(x)]) * m + b
+                lo, hi = min(lo, min(ends)), max(hi, max(ends))
         if labels[idx - 1] == "Frequency (Hz)" and not getattr(rows, "linear_frequency", False):
             if not (0 < lo <= hi and math.isfinite(hi)):
                 raise ValueError("对数频率轴需要有限正数")
@@ -205,6 +209,7 @@ def chart(
     panel=None,
     editing=False,
     fixed_axes=(),
+    native=None,
 ):
     labels, rows, _ = result
     cfg = range_config(labels, settings, geometry)
@@ -351,6 +356,12 @@ def chart(
             )
             if hasattr(rows, "baseline"):
                 layers.baseline(ax, rows, i, x, y, name)
+                continue
+            if getattr(rows, "tafel", None):
+                m, b, _ = rows.tafel[i]
+                xx = np.array([min(x), max(x)])
+                ax.plot(xx, xx * m + b, color=color, linewidth=1.8)
+                appearance.draw_line(ax, x, y, traces[i], True, True)
                 continue
             if hasattr(rows, "cv"):
                 layers.simulation(ax, rows, i, x, y, color, label)
@@ -600,4 +611,8 @@ def chart(
             pages.savefig(fig, dpi=160)
         else:
             fig.savefig(buf, format=ext, dpi=STYLE["exportDpi"] if ext == "png" else 160)
+        if native is not None:
+            from voltlab.reporting.native_figure import capture
+
+            native.update(capture(ax, time_display.divisor if time_display else 1.0))
     return buf.getvalue()

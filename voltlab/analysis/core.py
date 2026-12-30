@@ -7,6 +7,14 @@ from voltlab.data import phases
 from voltlab.data.units import impedance_axis
 
 
+class TafelRows(list):
+    """Selected measured points and one independent regression per source."""
+
+    def __init__(self):
+        super().__init__()
+        self.tafel = []
+
+
 def small_value(q, symbol):
     if q == 0:
         return "0 " + symbol
@@ -83,6 +91,8 @@ def process(items, o, *, trace_conditions=None):
         labels = labels[0], impedance_axis(n for n, _ in items)
     out, notes, caps = [], [], []
     mode = o.get("mode", "raw")
+    if mode == "tafel":
+        out = TafelRows()
     methods = {n.technique for n, _ in items if getattr(n, "technique", None)}
     if (mode == "cap" or o.get("cycle")) and methods - {"CV"}:
         raise ValueError("圈号和双电层电容只适用于循环伏安数据")
@@ -148,7 +158,12 @@ def process(items, o, *, trace_conditions=None):
             if len(a) < 3 or np.ptp(np.sign(b)) or (np.diff(a).min() < 0 < np.diff(a).max()):
                 raise ValueError("请选择单向、同号的拟合段，至少 3 点")
             x, y = np.log10(abs(b)), 1000 * (a - eq)
+            if not np.isfinite(x).all() or not np.isfinite(y).all() or np.ptp(x) == 0:
+                raise ValueError("拟合区间内的电流密度需有可辨识的变化")
             fit = linregress(x, y)
+            if not np.isfinite([fit.slope, fit.intercept, fit.rvalue]).all():
+                raise ValueError("Tafel 拟合结果无效，请检查区间和数据")
+            out.tafel.append((float(fit.slope), float(fit.intercept), float(fit.rvalue**2)))
             notes.append(prefix + f"{fit.slope:.4g} mV/dec  ·  R² {fit.rvalue**2:.5f}")
             labels = ("log₁₀ |j / (mA cm⁻²)|", "η (mV)")
         elif mode in ("bode", "phase", "negative"):
