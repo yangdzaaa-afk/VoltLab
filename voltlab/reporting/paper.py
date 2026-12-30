@@ -49,13 +49,19 @@ def nice_step(lo, hi):
     return min((power * i for i in (1, 2, 5, 10)), key=lambda v: abs(math.log(v / target)))
 
 
+def flat_margin(center):
+    # A constant nonzero signal needs relative padding in its display unit,
+    # not a fixed 0.05 A/V/C floor. Zero alone has no measurable scale.
+    return abs(center) * 0.05 if center else 0.05
+
+
 def limits(lo, hi, step=None):
     if not math.isfinite(lo) or not math.isfinite(hi):
         raise ValueError("坐标中有非有限值")
     if step is not None and (not math.isfinite(step) or step < 0):
         raise ValueError("刻度间隔必须为正")
     if lo == hi:
-        delta = max(0.05, abs(lo) * 0.05)
+        delta = flat_margin(lo)
         lo, hi = lo - delta, hi + delta
     step = step or nice_step(lo, hi)
     if not math.isfinite(step) or step <= 0 or (hi - lo) / step > 40:
@@ -67,10 +73,19 @@ def limits(lo, hi, step=None):
 
 def range_config(labels, cfg, geometry=None):
     cfg = cfg or {}
-    if any(cfg.get("range" + axis) and cfg["range" + axis] != label for axis, label in zip("XY", labels)):
-        hidden = {a + b for a in "xy" for b in ("min", "max", "step", "Label")}
-        if geometry is not None and any(cfg.get(k) for k in hidden):
+    tags = dict(zip("xy", labels))
+    stale = {
+        axis for axis, label in tags.items() if cfg.get("range" + axis.upper()) not in (None, "", label)
+    }
+    if stale:
+        # An explicitly tagged, unchanged axis is still the same physical
+        # coordinates. Untagged legacy ranges cannot safely be carried over
+        # when at least one quantity changes.
+        stale.update(axis for axis in tags if not cfg.get("range" + axis.upper()))
+        hidden = {axis + key for axis in stale for key in ("min", "max", "step", "Label")}
+        if geometry is not None and any(cfg.get(k) not in (None, "") for k in hidden):
             geometry["rangeReset"] = True
+            geometry["rangeResetAxes"] = sorted(stale)
         return {k: v for k, v in cfg.items() if k not in hidden}
     return cfg
 
