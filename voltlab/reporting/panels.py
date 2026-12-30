@@ -31,6 +31,7 @@ class Panel:
     bounds: list
     source: str
     shift: str
+    fixed_axes: tuple[str, ...] = ()
 
 
 def common_current(items, area):
@@ -141,6 +142,10 @@ def panel_data(config, items, prepare):
         limits = get_bounds((output[ids[0]].data[0], temp, []))[idx]
         for i in ids:
             output[i].bounds[idx] = limits
+            # The Nyquist renderer may enlarge an otherwise too-flat axis.
+            # An explicitly shared range is fixed; equal physical aspect is
+            # achieved with the panel's drawing box instead.
+            output[i].fixed_axes += ("xy"[idx],)
     return output
 
 
@@ -169,6 +174,7 @@ def draw(panels, cols, rows):
                 bounds=entry.bounds,
                 caption=entry.title,
                 panel=(fig, rect, scale),
+                fixed_axes=entry.fixed_axes,
             )
         return fig
 
@@ -184,18 +190,22 @@ def export(data, cols, rows, fmt, page):
         return draw(panels, cols, rows if pages > 1 else math.ceil(len(panels) / cols))
 
     buf = io.BytesIO()
-    if fmt == "pdf":
-        with PdfPages(buf) as pdf:
-            for i in range(pages):
-                f = render(i)
-                pdf.savefig(f)
-                f.clear()
-    elif fmt in ("svg", "png"):
-        f = render(page)
-        f.savefig(buf, format=fmt, dpi=STYLE["exportDpi"] if fmt == "png" else 160)
-        f.clear()
-    else:
-        raise ValueError("请选择 PDF、SVG 或 PNG")
+    # Backend-specific options (PDF font embedding, SVG text/paths,
+    # facecolor) are consumed at save time, not at Figure construction.
+    # Keep the same journal preset active as in the single-figure renderer.
+    with chart_style(layout="single"):
+        if fmt == "pdf":
+            with PdfPages(buf) as pdf:
+                for i in range(pages):
+                    f = render(i)
+                    pdf.savefig(f)
+                    f.clear()
+        elif fmt in ("svg", "png"):
+            f = render(page)
+            f.savefig(buf, format=fmt, dpi=STYLE["exportDpi"] if fmt == "png" else 160)
+            f.clear()
+        else:
+            raise ValueError("请选择 PDF、SVG 或 PNG")
     return buf.getvalue()
 
 

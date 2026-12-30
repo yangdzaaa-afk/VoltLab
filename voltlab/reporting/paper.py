@@ -190,6 +190,7 @@ def chart(
     caption=None,
     panel=None,
     editing=False,
+    fixed_axes=(),
 ):
     labels, rows, _ = result
     cfg = range_config(labels, settings, geometry)
@@ -268,8 +269,10 @@ def chart(
             # Equal physical units. Keep very flat spectra readable and allow manual override.
             spans = [np.ptp(ax.get_xlim()), np.ptp(ax.get_ylim())]
             for i, key in enumerate(("x", "y")):
-                if spans[i] < 0.58 * spans[1 - i] and not any(
-                    cfg.get(key + k) for k in ("min", "max", "step")
+                if (
+                    key not in fixed_axes
+                    and spans[i] < 0.58 * spans[1 - i]
+                    and not any(cfg.get(key + k) for k in ("min", "max", "step"))
                 ):
                     lo, hi = getattr(ax, "get_" + key + "lim")()
                     gap = (0.58 * spans[1 - i] - spans[i]) / 2
