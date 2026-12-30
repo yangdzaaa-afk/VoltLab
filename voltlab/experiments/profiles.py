@@ -14,21 +14,7 @@ from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
 from voltlab.experiments.current_units import current_rebase
 from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
-
-
-def steps(text, columns, limit):
-    rows = []
-    for part in str(text).strip().replace("，", ",").replace("：", ":").replace("\n", ",").split(","):
-        try:
-            values = [float(v) for v in part.split(":")]
-            if len(values) != columns or not np.isfinite(values).all():
-                raise ValueError
-        except ValueError:
-            raise ValueError(f"第 {len(rows) + 1} 行需要 {columns} 个有效数字，请检查分步表") from None
-        rows.append(values)
-        if len(rows) > limit:
-            raise ValueError(f"分步表最多允许 {limit} 行")
-    return rows
+from voltlab.experiments.step_values import steps
 
 
 class Profile:

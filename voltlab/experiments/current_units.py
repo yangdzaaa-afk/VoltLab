@@ -44,7 +44,7 @@ def current_rebase(row, target):
     for key in SCALARS & data.keys():
         data[key] = _scaled(data[key], factor)
     if "currents" in data:
-        from voltlab.experiments.profiles import steps
+        from voltlab.experiments.step_values import steps
 
         # Reuse the existing parser but preserve time text rather than
         # changing the numerical duration or its unit during rebase.
