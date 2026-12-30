@@ -70,6 +70,8 @@ python -X utf8 -m tools.verify.acquisition.we1_records <全部历史JSON...> --o
 
 对整组 JSONL 从原码复算并回读，12 份 VLT、14 张 CSV 和 14 个桌面预览通道全部通过。数据及摘要存于本地现场验收目录。原始 JSONL SHA-256 为 `2199e56557805d88b669f9b9a295ed566056e2dd1144ec15798fc8a471daef7d`，独立固件检查 JSON 的 SHA-256 为 `fbba042d144bb1918185b24d7f9dce3c7c62c35a3b064c5aa1b9ea5399497046`。
 
+用户确认两个 RDE 接口空置后，补做 HMV 固定零转速正反向检查，各收到 12 点，400 字节零转速表均回执 `0x80`。两次完整退出并关闭串口，复查 COM3 正常。将两份 HMV 原码与默认整组记录一起执行 `--vlt --preview --require-pairs`，七种方法的正反配对全部通过，共 14 份 VLT、16 张 CSV 和 16 个桌面预览通道。HMV 正反向原始 JSON 的 SHA-256 分别为 `a9b7ada16ae2aadeda65fe3fc4e2a18f1b7c6583e1ff049baefb0ca035db2f95` 和 `d07e8795b558abf4ba124840535d5c50fb6f9c50216758f8eb9c09e70807957f`。零转速回执仅证明指令被接受，这次未接电机或实测转速。
+
 ## 本次选定记录
 
 下表只记录本地证据的文件名与摘要，不提交原始实验数据或私有 SSH 配置。
