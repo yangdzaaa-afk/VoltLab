@@ -167,12 +167,30 @@ def test_wide_review_missing_guard_or_queued(api, monkeypatch):
     assert not result["ok"] and "负载保护" in result["error"]
 
 
-def test_final_cv_notifications_follow_stop_and_preserve_raw_order(api, monkeypatch, tmp_path):
+@pytest.mark.parametrize("queued_tail", [False, True])
+def test_final_cv_notifications_follow_stop_and_preserve_raw_order(
+    api, monkeypatch, tmp_path, queued_tail
+):
     from tools.verify.acquisition.we1_editor import design as bench_design
     from voltlab.acquisition.we1_record import LiveEvidence
 
     d = bench_design("cv-tail")
     wire, plan = simulate(monkeypatch, d, [30e-6] * 1400)
+    if queued_tail:
+        # CHI660E 22.02: 9 bytes queued at the last read, 3 more after ESC.
+        tail = bytes.fromhex("5912cb049975cc048c44cd04")
+        i = next(i for i, (cmd, _) in enumerate(wire.steps) if cmd[2:] == wire.launch)
+        packet, data = wire.steps[i]
+        wire.steps[i] = packet, data + tail[:9]
+        write = wire.write
+
+        def inject(data):
+            n = write(data)
+            if data == b"\x1b" and wire.stops == 1:
+                wire.rx += tail[9:]
+            return n
+
+        wire.write = inject
     seen = []
     accept = LiveEvidence.accept
 
@@ -183,12 +201,23 @@ def test_final_cv_notifications_follow_stop_and_preserve_raw_order(api, monkeypa
     monkeypatch.setattr(LiveEvidence, "accept", observe)
     started = endpoint.start(api, endpoint.review(api, d))
     api._session.thread.join(6)
-    assert api._session.state == "complete", api._session.error
+    assert api._session.state == ("error" if queued_tail else "complete"), api._session.error
     assert seen[-5:] == [(1396, 0), (1397, 2), (1398, 2), (1399, 2), (1400, 2)]
     [(name, _)], _, state = sessions.load(tmp_path / started["record"])
     trace = name.metadata["WE1 原始记录"]
-    assert state == "complete" and len(verify(trace).samples) == plan.count == 1400
     assert trace["series"]["last_read_to_stop_ms"] >= 0 and trace["stop"]["first_esc_write_ms"] >= 0
+    if queued_tail:
+        stop = trace["stop"]
+        assert state == "incomplete" and trace["series"]["state"] == "review"
+        assert len(name.source["接收序号"]) == trace["series"]["received"] == 1400
+        assert stop["before_esc"] == 9 and stop["after_esc"] == [12, 23]
+        assert bytes.fromhex(stop["tail_hex"]) == tail + we1_check.ocpt_run.MARKER
+        assert "接收队列已有 9 字节" in name.metadata["恢复提示"]
+        assert trace["closed"] and trace["exit_sequence"] == "sent"
+        with pytest.raises(ValueError):
+            verify(trace)
+    else:
+        assert state == "complete" and len(verify(trace).samples) == plan.count == 1400
 
 
 @pytest.mark.parametrize("where", ["before", "during", "whole", "between-esc"])

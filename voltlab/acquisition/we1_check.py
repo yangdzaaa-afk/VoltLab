@@ -519,10 +519,14 @@ def execute(
                 extra = link.trace["stop"]["excess_bytes"]
                 width = spec.size // spec.reads
                 words, remainder = divmod(extra, width)
+                before = link.trace["stop"].get("before_esc")
+                queued = ""
+                if type(before) is int and before > 0:
+                    queued = f"首次发出停止指令前，串口接收队列已有 {before} 字节。"
+                shape = f"{words} 个完整转换" + (f"另余 {remainder} 字节" if remainder else "")
                 raise IOError(
                     f"{method} 已收齐 {spec.length} 个计划点。停止时有 {extra} 个额外字节，"
-                    f"长度相当于 {words} 个完整转换另余 {remainder} 字节。"
-                    "原码已保留，未计入曲线，记录需核对"
+                    f"长度相当于 {shape}。{queued}原码已保留，未计入曲线，记录需核对"
                 )
             raise IOError("WE1 结束后有额外字节，需复核")
     if endpoint is not None or it_stop is not None:
