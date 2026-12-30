@@ -53,7 +53,10 @@ function renderHarmonics(s, colors) {
   const box = el('section', '')
   box.className = 'driveResults harmonics'
   const header = el('div', '')
-  header.append(el('b', s.fit ? '联合拟合 · 峰值振幅' : '周期内峰值振幅'), el('span', s.cycles.toLocaleString() + ' 个周期'))
+  header.append(
+    el('b', s.fit ? '联合拟合 · 峰值振幅' : '周期内峰值振幅'),
+    el('span', s.cycles.toLocaleString() + ' 个周期'),
+  )
   box.append(header)
   const table = el('table', '')
   const head = table.createTHead().insertRow()
@@ -71,9 +74,18 @@ function renderHarmonics(s, colors) {
   box.append(table, el('small', '振幅 / ' + s.unit + '　' + (bias ? s.basis : '电位相对 ' + s.basis)))
   if (s.fit) {
     const f = s.fit
-    const note = el('small', '末周期漂移 ' + +f.lastDrift.toPrecision(4) + ' µA/周期。残差 RMS 最大 ' +
-      +f.residual.toPrecision(4) + ' nA（第 ' + f.index + ' 周期）。')
-    note.title = '每个周期单独拟合，残差自由度 ' + f.dof + '。漂移和残差按电流原值计算。残差小也不能排除模型偏差。'
+    const note = el(
+      'small',
+      '末周期漂移 ' +
+        +f.lastDrift.toPrecision(4) +
+        ' µA/周期。残差 RMS 最大 ' +
+        +f.residual.toPrecision(4) +
+        ' nA（第 ' +
+        f.index +
+        ' 周期）。',
+    )
+    note.title =
+      '每个周期单独拟合，残差自由度 ' + f.dof + '。漂移和残差按电流原值计算。残差小也不能排除模型偏差。'
     box.append(note)
     if (f.dof < 4) box.append(el('small', '每周期只有 ' + f.dof + ' 个残差自由度，请与 FFT 对照。'))
   }
@@ -86,17 +98,19 @@ function renderDrive(s) {
   const line = el('div', '')
   const last = s.steps.at(-1)
   const label = s.method === 'ISTEP' ? '第 ' + last.cycle + ' 轮 · 阶跃 ' + last.step : '电流斜坡'
-  const fmt = v => String(Number(v.toPrecision(5)))
-  const volts = v => Math.abs(v) < 1e-10 ? '0' : fmt(v)
+  const fmt = (v) => String(Number(v.toPrecision(5)))
+  const volts = (v) => (Math.abs(v) < 1e-10 ? '0' : fmt(v))
   line.append(el('b', label), el('span', s.n.toLocaleString() + ' 点'))
   box.append(line)
   if (s.trip) {
     const t = s.trip
     const alert = el('div', '')
     alert.className = 'driveTrip'
-    alert.append(el('b', '第 ' + t.index + ' 点越过' + t.side),
+    alert.append(
+      el('b', '第 ' + t.index + ' 点越过' + t.side),
       el('span', fmt(t.time) + ' s　' + fmt(t.value) + ' V vs. ' + s.basis),
-      el('small', '越限点已单独记录，未计入曲线和统计'))
+      el('small', '越限点已单独记录，未计入曲线和统计'),
+    )
     alert.title = 'ADC 原码 ' + t.raw + '　' + t.value.toPrecision(12) + ' V'
     box.append(alert)
   }
@@ -107,7 +121,8 @@ function renderDrive(s) {
     ['电位窗口 / V', volts(s.low) + ' 至 ' + volts(s.high)],
     ['最小限位余量', fmt(s.margin * 1000) + ' mV'],
     ['设定净电量', fmt(s.charge) + ' mC'],
-  ]) fields.append(el('dt', k), el('dd', v))
+  ])
+    fields.append(el('dt', k), el('dd', v))
   fields.title = '余量按有效点计算。电量按设定电流和有效点对应的采样周期计算，不代表测得的电量。'
   box.append(fields)
   if (s.method === 'ISTEP') {
@@ -124,14 +139,19 @@ function renderDrive(s) {
     if (s.segments > s.steps.length)
       box.append(el('small', '最近 6 段，共 ' + s.segments + ' 段。导出 Excel 可查看全部。'))
   }
-  box.append(el('small', '电流与电量为设定值。统计仅含' + (s.window ? '选区内' : '') + '已接收的有效点。'))
+  box.append(
+    el('small', '电流与电量为设定值。统计仅含' + (s.window ? '选区内' : '') + '已接收的有效点。'),
+  )
   $('notes').append(box)
 }
 function renderNoise(s) {
   const box = el('section', '')
   box.className = 'noiseResults'
   const top = el('div', '')
-  top.append(el('b', s.paired ? '双路同步' : s.series.i ? '电流' : s.issue ? '单路' : '电压'), el('small', s.n.toLocaleString() + ' 点'))
+  top.append(
+    el('b', s.paired ? '双路同步' : s.series.i ? '电流' : s.issue ? '单路' : '电压'),
+    el('small', s.n.toLocaleString() + ' 点'),
+  )
   box.append(top)
   $('notes').append(box)
   if (s.issue) {
@@ -146,13 +166,21 @@ function renderNoise(s) {
     if (v == null) return '—'
     let p = v ? Math.floor(Math.log10(Math.abs(v)) / 3) : 0
     if (p < -4 || p > 3) return v.toExponential(3) + ' ' + suffix
-    return Number((v / 10 ** (3 * p)).toPrecision(4)) + ' ' + ['p', 'n', 'µ', 'm', '', 'k', 'M', 'G'][p + 4] + suffix
+    return (
+      Number((v / 10 ** (3 * p)).toPrecision(4)) +
+      ' ' +
+      ['p', 'n', 'µ', 'm', '', 'k', 'M', 'G'][p + 4] +
+      suffix
+    )
   }
   const table = el('table', '')
   const header = table.createTHead().insertRow()
   header.append(el('th', '原始值'))
   for (const k of keys) header.append(el('th', labels[k]))
-  const raw = [['有效点数', s.n], ['指标', ...keys.map((key) => labels[key] + (key === 'i' ? ' / A' : ' / V'))]]
+  const raw = [
+    ['有效点数', s.n],
+    ['指标', ...keys.map((key) => labels[key] + (key === 'i' ? ' / A' : ' / V'))],
+  ]
   if (s.detached) raw.unshift(['来源', '断夹电流检查，未接样品'])
   if (s.window) raw.splice(s.detached ? 2 : 1, 0, ['开始 / s', s.window[0]], ['结束 / s', s.window[1]])
   const body = table.createTBody()
@@ -171,16 +199,25 @@ function renderNoise(s) {
   box.append(table)
   if (s.paired) {
     const resistance = el('dl', '')
-    for (const [title, v] of [['噪声电阻 Rₙ', s.ratio], ['线性去趋势后', s.detrendedRatio]]) {
+    for (const [title, v] of [
+      ['噪声电阻 Rₙ', s.ratio],
+      ['线性去趋势后', s.detrendedRatio],
+    ]) {
       resistance.append(el('dt', title), el('dd', pretty(v, 'Ω')))
       raw.push([title + ' / Ω', v ?? ''])
     }
     box.append(resistance)
   }
   const note = el('details', '')
-  note.append(el('summary', '计算方法'), el('p', '按选中片段中的实收点计算样本标准差，不插值。去趋势后指扣除各通道随时间的直线拟合，再计算样本标准差。' +
-    (s.paired ? 'Rₙ = σU / σI，未按面积归一化。电流无波动时留空。' : '') +
-    '少于 3 点时不去趋势。原始曲线保持不变。'))
+  note.append(
+    el('summary', '计算方法'),
+    el(
+      'p',
+      '按选中片段中的实收点计算样本标准差，不插值。去趋势后指扣除各通道随时间的直线拟合，再计算样本标准差。' +
+        (s.paired ? 'Rₙ = σU / σI，未按面积归一化。电流无波动时留空。' : '') +
+        '少于 3 点时不去趋势。原始曲线保持不变。',
+    ),
+  )
   const copy = btn('复制统计', async () => {
     await navigator.clipboard.writeText(raw.map((r) => r.join('\t')).join('\r\n'))
     status('已复制噪声统计，电流用 A，电压用 V。')
@@ -191,7 +228,9 @@ function renderNoise(s) {
 }
 function showResistorStats(s) {
   if (!s || !internalSelection()) return
-  const plan = s.rate ? s.width + ' mV · ' + s.rate + ' mV/s' : s.start + ' mV · ' + +(s.step * 1000).toFixed(3) + ' ms'
+  const plan = s.rate
+    ? s.width + ' mV · ' + s.rate + ' mV/s'
+    : s.start + ' mV · ' + +(s.step * 1000).toFixed(3) + ' ms'
   text('resistorPlan', s.traces > 1 ? s.traces + ' 组检查' : s.method + '　' + plan)
   const value = $('resistorStats')
   value.title = ''
@@ -200,20 +239,32 @@ function showResistorStats(s) {
     value.textContent = s.channels.join(' · ')
     value.title = '来自同一次检查，按相同的点号对齐。'
   } else if (s.real != null && s.impedance != null) {
-    const freq = s.frequency >= 1000 ? +(s.frequency / 1000).toFixed(3) + ' kHz' : +s.frequency.toPrecision(5) + ' Hz'
+    const freq =
+      s.frequency >= 1000
+        ? +(s.frequency / 1000).toFixed(3) + ' kHz'
+        : +s.frequency.toPrecision(5) + ' Hz'
     text('resistorPlan', 'IMP　' + freq)
     value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'
     value.title = '最新点实部 ' + s.real.toFixed(3) + ' Ω，虚部 ' + s.imaginary.toFixed(3) + ' Ω。'
   } else if (s.impedance != null) {
     text('resistorPlan', s.method + '　' + s.frequency / 1000 + ' kHz · ' + s.label)
     value.textContent = '阻抗 ' + s.impedance.toFixed(2) + ' Ω　相位 ' + s.angle.toFixed(3) + '°'
-    value.title = '最新 ' + s.label + ' 为 ' + s.last.toFixed(3) + ' Ω，当前 ' + s.n + ' 点均值 ' + s.mean.toFixed(3) + ' Ω。'
+    value.title =
+      '最新 ' +
+      s.label +
+      ' 为 ' +
+      s.last.toFixed(3) +
+      ' Ω，当前 ' +
+      s.n +
+      ' 点均值 ' +
+      s.mean.toFixed(3) +
+      ' Ω。'
   } else if (s.pulse) {
     const speed = s.frequency ? s.frequency + ' Hz' : s.pulse + ' ms'
     const span = s.sequence ? s.sequence.join(' → ') : s.width
     text('resistorPlan', s.method + '　' + span + ' mV · ' + speed + (s.label ? ' · ' + s.label : ''))
     const small = s.harmonic && Math.max(Math.abs(s.last), Math.abs(s.mean)) < 0.1
-    const current = (v) => small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA'
+    const current = (v) => (small ? (v * 1000).toFixed(2) + ' nA' : v.toFixed(3) + ' µA')
     value.textContent = '最新 ' + current(s.last) + '　均值 ' + current(s.mean)
     value.title = '按当前通道已收到的原始电流计算，包含全部可见点。'
   } else if (s.hmv) {
@@ -223,40 +274,102 @@ function showResistorStats(s) {
   } else if (s.ft) {
     const order = s.turn ? (s.aligned ? ' · 已对齐' : ' · 原序') : ''
     text('resistorPlan', 'FTACV　' + s.frequency + ' Hz · ' + s.cycles + ' 个完整周期' + order)
-    value.textContent = s.fundamental == null ? '等待首个完整周期' :
-      (s.fitted ? '拟合基波 ' : '基波 ') + s.fundamental.toFixed(3) + ' µA　直流 ' + s.dc.toFixed(3) + ' µA'
-    value.title = (s.turn ? '两段基波相位差折合 ' + (s.aligned ? s.turn.aligned_lag : s.turn.native_lag).toFixed(3) + ' 个采样点。' : '') +
-      '最近一个完整周期的基波峰值和电流均值。末尾 ' + s.tail + ' 点保留在原始记录。' +
-      (s.fitted ? '漂移 ' + +s.drift.toPrecision(4) + ' µA/周期，残差 RMS ' + +s.residual.toPrecision(4) + ' nA。' : '')
+    value.textContent =
+      s.fundamental == null
+        ? '等待首个完整周期'
+        : (s.fitted ? '拟合基波 ' : '基波 ') +
+          s.fundamental.toFixed(3) +
+          ' µA　直流 ' +
+          s.dc.toFixed(3) +
+          ' µA'
+    value.title =
+      (s.turn
+        ? '两段基波相位差折合 ' +
+          (s.aligned ? s.turn.aligned_lag : s.turn.native_lag).toFixed(3) +
+          ' 个采样点。'
+        : '') +
+      '最近一个完整周期的基波峰值和电流均值。末尾 ' +
+      s.tail +
+      ' 点保留在原始记录。' +
+      (s.fitted
+        ? '漂移 ' + +s.drift.toPrecision(4) + ' µA/周期，残差 RMS ' + +s.residual.toPrecision(4) + ' nA。'
+        : '')
   } else if (s.ssf) {
     const section = s.sweep ? '扫描' : '阶跃'
     text('resistorPlan', 'SSF　最新点 · ' + section + ' ' + s.phase + ' · ' + s.stepMv + ' mV')
-    value.textContent = '段均值 ' + s.segmentMean.toFixed(3) + ' µA　' +
+    value.textContent =
+      '段均值 ' +
+      s.segmentMean.toFixed(3) +
+      ' µA　' +
       (s.sweep ? '最新 ' + s.last.toFixed(3) + ' µA' : '段电量 ' + s.charge.toFixed(3) + ' µC')
-    value.title = '本段已有 ' + s.segmentCount + ' 点，间隔 ' + +(s.step * 1000).toFixed(3) +
+    value.title =
+      '本段已有 ' +
+      s.segmentCount +
+      ' 点，间隔 ' +
+      +(s.step * 1000).toFixed(3) +
       ' ms。电位按程序设定，均值只计算本段已收点。'
   } else if (s.cycle && s.levels) {
-    text('resistorPlan', s.method + '　' + s.cycle + '/' + s.cycles + ' 轮 · ' + s.phase + '/' + s.levels.length +
-      ' 段 · ' + s.stepMv + ' mV')
-    value.textContent = '本段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
-    value.title = '本段设定 ' + s.hold + ' ms，已收 ' + s.segmentCount + '/' + s.segmentSize +
+    text(
+      'resistorPlan',
+      s.method +
+        '　' +
+        s.cycle +
+        '/' +
+        s.cycles +
+        ' 轮 · ' +
+        s.phase +
+        '/' +
+        s.levels.length +
+        ' 段 · ' +
+        s.stepMv +
+        ' mV',
+    )
+    value.textContent =
+      '本段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
+    value.title =
+      '本段设定 ' +
+      s.hold +
+      ' ms，已收 ' +
+      s.segmentCount +
+      '/' +
+      s.segmentSize +
       ' 点。均值只含本轮本段的有效点，累积电量从第 1 轮起算。'
   } else if (s.levels) {
     text('resistorPlan', s.method + '　' + [0, ...s.levels].join(' → ') + ' mV · ' + s.hold + ' ms/段')
-    value.textContent = '第 ' + s.phase + ' 段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
+    value.textContent =
+      '第 ' + s.phase + ' 段均值 ' + s.segmentMean.toFixed(3) + ' µA　累计 ' + s.charge.toFixed(3) + ' µC'
     value.title = '分段均值包括当前段已经收到的全部原始点。累计电量从第一段起点算起。'
   } else if (s.resistance != null) {
-    value.textContent = '拟合电阻 ' + s.resistance.toFixed(1) + ' Ω　截距 ' + s.intercept.toFixed(3) + ' µA'
-    value.title = '按当前可见的 ' + s.n + ' 个原始点拟合 I = G × E + b，电阻取 1/G。含仪器响应与扫描滞后，仅用于检查。'
+    value.textContent =
+      '拟合电阻 ' + s.resistance.toFixed(1) + ' Ω　截距 ' + s.intercept.toFixed(3) + ' µA'
+    value.title =
+      '按当前可见的 ' +
+      s.n +
+      ' 个原始点拟合 I = G × E + b，电阻取 1/G。含仪器响应与扫描滞后，仅用于检查。'
   } else if (s.mean != null) {
-    value.textContent = '平均电流 ' + s.mean.toFixed(3) + ' µA' + (s.sigma == null ? '' : '　标准差 ' + s.sigma.toFixed(3) + ' µA')
+    value.textContent =
+      '平均电流 ' +
+      s.mean.toFixed(3) +
+      ' µA' +
+      (s.sigma == null ? '' : '　标准差 ' + s.sigma.toFixed(3) + ' µA')
     value.title = '按当前可见的 ' + s.n + ' 个原始点计算平均值和样本标准差。'
   } else {
     value.textContent = s.target || ''
   }
 }
 function display([img, notes, names, last, labels, geometry]) {
-  text('resultTitle', geometry.stages ? '分段响应' : geometry.drive ? '恒流程序 · 电位响应' : geometry.noise ? 'ECN 噪声统计' : $('mode').value === 'window' ? '区间结果' : '分析结果')
+  text(
+    'resultTitle',
+    geometry.stages
+      ? '分段响应'
+      : geometry.drive
+        ? '恒流程序 · 电位响应'
+        : geometry.noise
+          ? 'ECN 噪声统计'
+          : $('mode').value === 'window'
+            ? '区间结果'
+            : '分析结果',
+  )
   showResistorStats(geometry.bench)
   renderChecks(geometry.checks)
   plotNav.shown(geometry, labels)
@@ -264,14 +377,19 @@ function display([img, notes, names, last, labels, geometry]) {
   clearMetrics(!!geometry.stages)
   const measuring = $('mode').value === 'window'
   if (activeKind === 'Z') {
-    const title = { raw: 'Nyquist', bode: 'Bode 幅值', phase: 'Bode 相位', negative: 'Bode 负相位' }[$('mode').value]
+    const title = { raw: 'Nyquist', bode: 'Bode 幅值', phase: 'Bode 相位', negative: 'Bode 负相位' }[
+      $('mode').value
+    ]
     if (title) text('plotName', title)
   }
   if ($('mode').value === 'ssfSweep') text('plotName', '扫描段 · 电流–电位')
   if ($('mode').value === 'ssfHold') text('plotName', '阶跃段 · 电流–时间')
   if (geometry.ftView) {
     const shown = Array.from($('ftView').options).find((v) => v.value === geometry.ftView)
-    text('plotName', (geometry.ftMethod === 'joint' ? '联合拟合 · ' : 'FTACV · ') + (shown?.textContent || '谐波与频谱'))
+    text(
+      'plotName',
+      (geometry.ftMethod === 'joint' ? '联合拟合 · ' : 'FTACV · ') + (shown?.textContent || '谐波与频谱'),
+    )
   }
   if ($('mode').value === 'chargeTime') text('plotName', '时间–电量')
   if ($('mode').value === 'netCharge') text('plotName', '原电量与净电量')
@@ -378,11 +496,17 @@ function display([img, notes, names, last, labels, geometry]) {
     )
     return
   }
-  const pairNames = { netCharge: ['原电量', '净电量'], pulsePairs: ['1−2', '3−4'], pulseCharge: ['积分窗', '整周期'] }[$('mode').value]
+  const pairNames = {
+    netCharge: ['原电量', '净电量'],
+    pulsePairs: ['1−2', '3−4'],
+    pulseCharge: ['积分窗', '整周期'],
+  }[$('mode').value]
   if (pairNames && last.length === 2) {
     const unit = labels[1].match(/\(([^()]*)\)$/)?.[1] || ''
     $('readout').append(el('span', '末点'), el('b', fmt(last[0][0]) + ' s'))
-    last.forEach((point, i) => $('readout').append(el('span', pairNames[i]), el('b', fmt(point[1]) + ' ' + unit)))
+    last.forEach((point, i) =>
+      $('readout').append(el('span', pairNames[i]), el('b', fmt(point[1]) + ' ' + unit)),
+    )
     return
   }
   $('readout').append(el('span', last.length > 1 ? '首条曲线末点' : '末点'))
@@ -621,7 +745,11 @@ function setupInterval() {
 }
 
 function autoResults(metrics, names, colors) {
-  const potentialScale = internalSelection() ? '内置电阻设定电位' : $('options').elements.basis.value === 'original' ? '原始电位' : 'RHE'
+  const potentialScale = internalSelection()
+    ? '内置电阻设定电位'
+    : $('options').elements.basis.value === 'original'
+      ? '原始电位'
+      : 'RHE'
   const partial = playing || +$('limit').value < 100
   const timed = files[checked()[0]]?.[1] === 't'
   const waves = metrics.some((m) => m['Ew / V'] != null)

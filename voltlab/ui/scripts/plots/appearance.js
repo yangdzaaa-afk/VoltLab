@@ -24,7 +24,8 @@ const appearanceUI = (() => {
   function show(g, labels) {
     $('chargeUnits').hidden = !labels[1].startsWith('Charge (')
     $('voltageUnits').hidden = !labels[1].startsWith('Voltage (')
-    $('currentUnits').hidden = !$('chargeUnits').hidden || !$('voltageUnits').hidden || $('mode').value === 'currentRatio'
+    $('currentUnits').hidden =
+      !$('chargeUnits').hidden || !$('voltageUnits').hidden || $('mode').value === 'currentRatio'
     field('xLabel').placeholder = labels[0]
     field('yLabel').placeholder = labels[1]
     $('curveAppearance').disabled = !!g.managed || !g.traces?.length
@@ -94,7 +95,10 @@ const appearanceUI = (() => {
     apply.className = 'primary'
     const crowded = axes.traces.length > 7 || axes.traces.some((t) => t.label.length > 38)
     dialog('曲线和图例', [
-      el('p', '标签只用于图形，不改原文件名和数值。清空标签后使用文件名，未命名曲线按方法与序号标记；可在图形设置中显式选择扫速图例，或逐条填写别名。'),
+      el(
+        'p',
+        '标签只用于图形，不改原文件名和数值。清空标签后使用文件名，未命名曲线按方法与序号标记；可在图形设置中显式选择扫速图例，或逐条填写别名。',
+      ),
       ...(crowded ? [el('p', '长名称会自动分行。若图例覆盖数据，可填写简短别名或调整图例位置。')] : []),
       rows,
       apply,

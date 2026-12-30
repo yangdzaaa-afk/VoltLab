@@ -47,7 +47,13 @@ def check_we1_history(inbox, api, ev, until, click, loaded):
             until("$('we1Totals')?.textContent==='新导入 0　已有 14　需核对 1'", "重复导入复核")
             assert len(list(home.glob("*.vlt"))) == 14
             click("#we1Home")
-            until("$('recordCount')?.textContent.includes('14 份记录')", "进入本机历史")
+            # Earlier project windows may have explicitly opened external
+            # records. Those remain visible when this test swaps its home.
+            until(
+                "[...document.querySelectorAll('#recordPane .record')]"
+                ".filter(n=>n.title.startsWith('WE1-')).length===14",
+                "进入本机历史并列出全部 14 份导入记录",
+            )
             click("#lastWe1")
             until("$('we1Totals')", "返回导入结果")
             # PSA is the sixth method. Its monitor has a separate instrument clock.
@@ -59,7 +65,12 @@ def check_we1_history(inbox, api, ev, until, click, loaded):
             assert ev("payload().o.ref==null && payload().o.area===''")
             ev("$('area').value='7.5';$('ph').value='13';$('temp').value='60';selectFiles([1]);true")
             until(loaded + " && activeKind==='t'", "选择沉积电流")
-            assert ev("$('area').value==='7.5' && payload().o.area===''")
+            # Neither channel records these conditions. Switching source must
+            # clear unrelated form values and keep the original scale.
+            assert ev(
+                "$('area').value==='' && $('ph').value==='' && $('temp').value===''"
+                " && payload().o.area==='' && payload().o.ref==null"
+            )
             click("#play")
             until("playing && !$('box').open", "启动沉积回放")
             click("#finish")
@@ -74,7 +85,9 @@ def check_we1_history(inbox, api, ev, until, click, loaded):
             ev("selectFiles([0]);true")
             until(loaded + " && activeKind==='V'", "重新选择溶出电位")
             assert ev(
-                "payload().o.basis==='original' && payload().o.shift==='' && $('area').value==='7.5' && $('ph').value==='13' && $('temp').value==='60'"
+                "payload().o.basis==='original' && payload().o.shift===''"
+                " && $('area').value==='' && $('ph').value==='' && $('temp').value===''"
+                " && payload().o.area==='' && payload().o.ref==null"
             )
             click("#clear")
             until("files.length===0", "退出 WE1 离线测试")

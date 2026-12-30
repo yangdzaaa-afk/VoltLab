@@ -7,6 +7,8 @@
 | 操作 | 命令 |
 |---|---|
 | [Windows 桌面自检](check_desktop.py)，模拟数据、[独立项目窗口](verify/desktop/projects.py)、临时历史、目录监测、转换回读及追加文件的分块接收 | `python -X utf8 -m tools.check_desktop` |
+| [实时视图](verify/desktop/live_view.py)，隐藏 WebView2 中的缩放保持、自动单位、CSV/Excel 数值及归档移动重开 | `python -X utf8 -m tools.verify.desktop.live_view` |
+| [历史隔离与阶段快照](verify/desktop/history_isolation.py)，只用模拟 USB 和合成记录 | `python -X utf8 -m tools.verify.desktop.history_isolation` |
 | 检查脚本、测试、渲染 | `python -X utf8 -m tools.check` |
 | BIN 批量转换与文本回读，省略 `--samples` 时只使用构造数据 | `python -X utf8 -m tools.verify.formats.conversion --samples <BIN目录>` |
 | 构建 Windows 便携版 | `python -X utf8 -m tools.build_windows --portable` |

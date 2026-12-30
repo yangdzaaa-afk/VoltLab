@@ -227,6 +227,13 @@ def check_folder_workflow(inbox, evaluate, until, click, loaded):
 
     click("#clear")
     until("files.length === 0 && !$('box').open", "准备监测")
+    # This scenario deliberately archives with a known reference. Earlier
+    # imported records now correctly clear their unknown source conditions.
+    evaluate("""
+        applySettings({ref:{kind:'total',offset:'0.8',ph:'7',temp:'25'},area:''})
+        $('options').elements.basis.value='raw'
+        true
+    """)
     click("#watch")
     until("$('monitorSave')", "监测设置")
     evaluate("$('monitorSave').value='autopeak'; true")

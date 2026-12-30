@@ -31,9 +31,10 @@ function freeze(on) {
   for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt']) $(id).disabled = on
   stageSnapshotReady = false
   text('vlt', on && signalInput.active ? '阶段 VLT' : 'VLT')
-  $('vlt').title = on && signalInput.active
-    ? '另存已落盘的全部原始通道；不停止采集，不含临时分析，记录标为未完成'
-    : '保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。'
+  $('vlt').title =
+    on && signalInput.active
+      ? '另存已落盘的全部原始通道；不停止采集，不含临时分析，记录标为未完成'
+      : '保存当前选中曲线、原始点和分析设置。需要保留全部标记时，请到历史记录另存整份记录。'
   $('snapshot').disabled = false
   text('snapshot', on ? '标记当前时刻' : '保存分析到历史记录')
   $('limit').disabled = on
@@ -193,8 +194,10 @@ async function exportVisibleRecord() {
     const saved = await api('snapshotLive', { record })
     if (saved)
       status(
-        '阶段 VLT 已保存 · ' + saved.counts.map((n) => n.toLocaleString()).join(' / ') +
-          ' 点 · 原始采集不受影响 · ' + saved.path,
+        '阶段 VLT 已保存 · ' +
+          saved.counts.map((n) => n.toLocaleString()).join(' / ') +
+          ' 点 · 原始采集不受影响 · ' +
+          saved.path,
       )
   } finally {
     stageSnapshotPending = false

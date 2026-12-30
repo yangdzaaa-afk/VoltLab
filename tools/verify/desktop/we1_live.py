@@ -63,7 +63,19 @@ def check_we1_live(inbox, ev, until, click, loaded):
                 assert sessions.timeline(saved)[0]["points"] == len(items[1][1][1])
                 click("#archive")
                 until("$('recordPane')?.querySelector('.eventLink')", "本机采集归档")
-                click("#recordPane .eventLink")
+                # Other scenarios explicitly opened external records. Select
+                # this run by its actual filename before opening its timeline.
+                ev(
+                    "$('historyQuery').value="
+                    + repr(saved.name)
+                    + ";$('historyQuery').dispatchEvent(new Event('input'));true"
+                )
+                until(
+                    "[...document.querySelectorAll('#recordPane .historyList > div')]"
+                    ".filter(n=>!n.hidden).length===1",
+                    "定位本次 WE1 采集记录",
+                )
+                click("#recordPane .historyList > div:not([hidden]) .eventLink")
                 until("$('eventPane')?.textContent.includes('WE1 采集标记')", "从历史查看 WE1 标记")
                 ev("$('box').close();true")
                 click("#clear")

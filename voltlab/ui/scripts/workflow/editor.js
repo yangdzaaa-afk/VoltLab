@@ -99,7 +99,8 @@ function recipeCurrent(context) {
   )
 }
 function recipeStale(context) {
-  if (recipeDialogAlive(context)) text('feedback', '曲线或分析条件已变化，本次未应用。请关闭后重新打开数据处理。')
+  if (recipeDialogAlive(context))
+    text('feedback', '曲线或分析条件已变化，本次未应用。请关闭后重新打开数据处理。')
   return false
 }
 function recipeSignature(request) {

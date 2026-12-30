@@ -15,7 +15,10 @@ def check_steps(evaluate, until, click, loaded):
 
     ready = "document.querySelector('.stepEstimate strong') && !document.querySelector('.stepActions .primary').disabled"
     first = "document.querySelector('.stepEditor input').value"
-    evaluate("pick('istep');true")
+    # This editor scenario asserts absolute mA and mC. Keep it independent of
+    # an earlier project's area, which now correctly defaults new plans to
+    # current-density entry when present.
+    evaluate("applySettings({...planConditions(),area:''},'wave'); pick('istep');true")
     until(loaded + " && tech==='istep' && document.querySelector('.planRecording')", "多电流阶跃")
     click(".editSteps")
     until(ready, "表格时序")

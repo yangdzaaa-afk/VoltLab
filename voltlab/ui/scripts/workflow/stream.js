@@ -12,9 +12,16 @@ const signalInput = (() => {
   const impedanceMethods = { eis: '扫频与相位', impe: '偏置与阻抗', impt: '时间与阻抗' }
   const pulseMethods = { dpa: '两路与差值', ddpa: '双差分四路', tpa: '第三脉冲', ipad: '积分窗与电量' }
   const scanMethods = {
-    cv: '循环与寻峰', lsv: '扫描与寻峰', scv: '阶梯与寻峰', tafel: '去程与回程',
-    dpv: '脉冲差值', npv: '末端采样', dnpv: '双脉冲差值', swv: '正向、反向与差值',
-    acv: '基频与分量', shacv: '二次谐波与分量',
+    cv: '循环与寻峰',
+    lsv: '扫描与寻峰',
+    scv: '阶梯与寻峰',
+    tafel: '去程与回程',
+    dpv: '脉冲差值',
+    npv: '末端采样',
+    dnpv: '双脉冲差值',
+    swv: '正向、反向与差值',
+    acv: '基频与分量',
+    shacv: '二次谐波与分量',
   }
   const trialKey = () => {
     if (tech in impedanceMethods) return 'impedance'
@@ -28,10 +35,14 @@ const signalInput = (() => {
 
   function sourceMenu() {
     const source = select([['file', '打开 VLRX 文件…']])
-    if (tech in impedanceMethods) source.add(new Option(code(tech) + ' · 本次设定　' + impedanceMethods[tech], 'impedance'))
-    if (tech in pulseMethods) source.add(new Option(code(tech) + ' · 本次设定　' + pulseMethods[tech], 'pulses'))
-    if (tech in scanMethods) source.add(new Option(code(tech) + ' · 本次设定　' + scanMethods[tech], 'sweeps'))
-    if (tech in timedMethods) source.add(new Option(code(tech) + ' · 本次设定　' + timedMethods[tech], 'timed'))
+    if (tech in impedanceMethods)
+      source.add(new Option(code(tech) + ' · 本次设定　' + impedanceMethods[tech], 'impedance'))
+    if (tech in pulseMethods)
+      source.add(new Option(code(tech) + ' · 本次设定　' + pulseMethods[tech], 'pulses'))
+    if (tech in scanMethods)
+      source.add(new Option(code(tech) + ' · 本次设定　' + scanMethods[tech], 'sweeps'))
+    if (tech in timedMethods)
+      source.add(new Option(code(tech) + ' · 本次设定　' + timedMethods[tech], 'timed'))
     if (staged.includes(tech)) {
       source.add(new Option(code(tech) + ' · 本次设定　分段试读', 'stages'))
     }
@@ -44,7 +55,12 @@ const signalInput = (() => {
       source.add(new Option(name + '　模拟越限', 'driveLimit'))
     }
     if (['ftacv', 'hmv'].includes(tech)) {
-      source.add(new Option(code(tech) + ' · 本次设定　' + (tech === 'hmv' ? '转速调制' : '已知谐波'), 'modulation'))
+      source.add(
+        new Option(
+          code(tech) + ' · 本次设定　' + (tech === 'hmv' ? '转速调制' : '已知谐波'),
+          'modulation',
+        ),
+      )
     }
     for (const [group, rows] of Object.entries(groups)) {
       const section = document.createElement('optgroup')
@@ -62,7 +78,8 @@ const signalInput = (() => {
     impedance: '用已知电路生成电流和电压采样窗，逐点检查阻抗、相位与保存结果。试读不连接仪器。',
     modulation: '按本次设定生成模拟电流，核对采样顺序与分析结果。不会启动工作站或旋转电极。',
     drive: '使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。',
-    driveLimit: '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
+    driveLimit:
+      '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
     SWV: '可分别查看正向、反向电流或差值。所有通道会同步保存。',
     'i-t': '第 351 点带有溢出标志，可在原始数据表中检查。',
     truncated: '合成信号在第 751 点中断。程序只保留此前完整的采样点。',
@@ -140,9 +157,22 @@ const signalInput = (() => {
       mode.options[2].hidden = mode.options[2].disabled = !timed
       mode.options[3].hidden = mode.options[3].disabled = !timed || !['i-t', 'BE'].includes(input.method)
       const peakTrial = previous === 'sweeps' && !['tafel', 'npv'].includes(tech) && input.planned >= 16
-      const rawTrial = input.phaseNote || input.stageNote || (input.trialNote && !peakTrial) || input.method === 'ECN'
-      mode.value = rawTrial ? 'raw' : timed && input.method === 'BE' ? 'chargeTime' : row.peaks ? 'autopeak' : 'raw'
-      mode.options[0].textContent = input.phaseNote ? '曲线与阶段统计' : input.stageNote ? '曲线与分段响应' : input.method === 'ECN' ? '曲线与噪声统计' : '曲线与极值'
+      const rawTrial =
+        input.phaseNote || input.stageNote || (input.trialNote && !peakTrial) || input.method === 'ECN'
+      mode.value = rawTrial
+        ? 'raw'
+        : timed && input.method === 'BE'
+          ? 'chargeTime'
+          : row.peaks
+            ? 'autopeak'
+            : 'raw'
+      mode.options[0].textContent = input.phaseNote
+        ? '曲线与阶段统计'
+        : input.stageNote
+          ? '曲线与分段响应'
+          : input.method === 'ECN'
+            ? '曲线与噪声统计'
+            : '曲线与极值'
       while (mode.options.length > 4) mode.remove(4)
       if (row.kind === 'Z') {
         mode.options[0].textContent = 'Nyquist · 复平面'
@@ -152,7 +182,9 @@ const signalInput = (() => {
       }
       if (row.net) mode.add(new Option('原电量与净电量', 'netCharge'))
       if (row.pulseMode) {
-        mode.add(new Option(row.pulseMode === 'pulsePairs' ? '两组差值' : '采样窗与整周期电量', row.pulseMode))
+        mode.add(
+          new Option(row.pulseMode === 'pulsePairs' ? '两组差值' : '采样窗与整周期电量', row.pulseMode),
+        )
         if (previous === 'pulses') mode.value = row.pulseMode
       }
       if (row.fourier) {
@@ -162,14 +194,23 @@ const signalInput = (() => {
           const hz = +(row.fourier.hz * k).toPrecision(6)
           mode.add(new Option(k + 'f · ' + hz + ' Hz 峰值', 'ft/h' + k))
         }
-        for (const [id, label] of [['dc', '直流均值'], ['rms', '交流有效值'], ['spectrum', '单边频谱']])
+        for (const [id, label] of [
+          ['dc', '直流均值'],
+          ['rms', '交流有效值'],
+          ['spectrum', '单边频谱'],
+        ])
           mode.add(new Option(label, 'ft/' + id))
         mode.value = row.fourier.bands > 1 ? 'ft/all' : 'ft/h1'
       }
       mode.disabled = auto || (!row.peaks && !timed && !row.fourier && !row.pulseMode && row.kind !== 'Z')
       const kind = $('kind')
       const electrode = kind.selectedOptions[0]?.textContent
-      const needed = kind.value === 'total' ? ['offset'] : kind.value === 'she' ? ['ph', 'temp', 'offset'] : ['ph', 'temp']
+      const needed =
+        kind.value === 'total'
+          ? ['offset']
+          : kind.value === 'she'
+            ? ['ph', 'temp', 'offset']
+            : ['ph', 'temp']
       const complete = kind.value && needed.every((id) => $(id).value.trim() !== '')
       const original = $('options').elements.basis.value === 'original'
       reference.hidden = !input.phaseNote && !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)
@@ -202,17 +243,25 @@ const signalInput = (() => {
         ].join('　')
         choose.hidden = !input.file
         const explanation = input.phaseNote || input.stageNote || input.trialNote
-        note.textContent = explanation ? explanation + ' 仅用于检查时序和分析，不预测样品响应。' : custom ? descriptions[key] : input.file
-          ? descriptions.file
-          : [
-              descriptions[key === 'truncated' ? key : input.method],
-              '示例使用固定采样参数，不预测当前实验的结果。',
-            ].filter(Boolean).join(' ')
+        note.textContent = explanation
+          ? explanation + ' 仅用于检查时序和分析，不预测样品响应。'
+          : custom
+            ? descriptions[key]
+            : input.file
+              ? descriptions.file
+              : [
+                  descriptions[key === 'truncated' ? key : input.method],
+                  '示例使用固定采样参数，不预测当前实验的结果。',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
         channel.replaceChildren()
         if (input.phaseNote && input.channels.length > 1) channel.add(new Option('跟随阶段自动切换', -1))
         input.channels.forEach(({ label, kind }, i) => {
           const count = input.lengths?.[i]
-          const title = [label, types[kind] || kind, count && count.toLocaleString() + ' 点'].filter(Boolean).join(' · ')
+          const title = [label, types[kind] || kind, count && count.toLocaleString() + ' 点']
+            .filter(Boolean)
+            .join(' · ')
           const option = new Option(title, i)
           option.disabled = count < 2
           channel.add(option)
@@ -243,9 +292,11 @@ const signalInput = (() => {
           token: input.token,
           channel: Math.max(0, +channel.value),
           followPhase: channel.value === '-1',
-          ...(mode.value === 'ft/joint' ? { mode: 'fourier', ftView: 'all', ftMethod: 'joint' }
-            : mode.value.startsWith('ft/') ? { mode: 'fourier', ftView: mode.value.slice(3) }
-            : { mode: mode.value }),
+          ...(mode.value === 'ft/joint'
+            ? { mode: 'fourier', ftView: 'all', ftMethod: 'joint' }
+            : mode.value.startsWith('ft/')
+              ? { mode: 'fourier', ftView: mode.value.slice(3) }
+              : { mode: mode.value }),
           follow,
           idle: follow ? +idle.value : 0,
           seconds: follow ? 0 : +speed.value,
@@ -287,31 +338,33 @@ const signalInput = (() => {
     menu.disabled = true
     menu.replaceChildren(...choices.map(({ index, label }) => new Option(label, index)))
     const context = reply.options.capture
-    if ((context.phased || context.origin === 'we1-live') && choices.length > 1) menu.add(new Option('跟随阶段', -1), 0)
+    if ((context.phased || context.origin === 'we1-live') && choices.length > 1)
+      menu.add(new Option('跟随阶段', -1), 0)
     const run = active
     run.menu = context.followPhase ? -1 : context.channel
     menu.value = String(run.menu)
-    menu.onchange = () => guard(async () => {
-      if (!active || active !== run || menu.disabled) return
-      menu.disabled = true
-      $('snapshot').disabled = true
-      run.pending = true
-      try {
-        const next = +menu.value
-        const seq = await api('channelLive', { record: run.record, channel: next })
-        if (active !== run) return
-        run.until = seq
-        if (run.applied !== next) status('正在切换显示通道 · 全部通道继续记录')
-      } catch (error) {
-        if (active === run) {
-          menu.value = String(run.menu)
-          run.until = 0
-          issue(error)
+    menu.onchange = () =>
+      guard(async () => {
+        if (!active || active !== run || menu.disabled) return
+        menu.disabled = true
+        $('snapshot').disabled = true
+        run.pending = true
+        try {
+          const next = +menu.value
+          const seq = await api('channelLive', { record: run.record, channel: next })
+          if (active !== run) return
+          run.until = seq
+          if (run.applied !== next) status('正在切换显示通道 · 全部通道继续记录')
+        } catch (error) {
+          if (active === run) {
+            menu.value = String(run.menu)
+            run.until = 0
+            issue(error)
+          }
+        } finally {
+          run.pending = false
         }
-      } finally {
-        run.pending = false
-      }
-    })
+      })
     run.applied = reply.options.capture.channel
   }
 
@@ -329,31 +382,44 @@ const signalInput = (() => {
         updateSelection()
       }
       $('files').children[active.offset + selected]?.scrollIntoView({ block: 'nearest' })
-      const label = [...menu.options].find(item => +item.value === selected)?.textContent
+      const label = [...menu.options].find((item) => +item.value === selected)?.textContent
       status('正在显示 ' + label + ' · 全部通道继续记录')
     }
     if (info.revision >= active.until) active.until = 0
     if (!active.pending && !active.until) {
-      active.menu = info.capture.followPhase ? -1 : info.capture.requested ?? selected
+      active.menu = info.capture.followPhase ? -1 : (info.capture.requested ?? selected)
       menu.value = String(active.menu)
     }
     if (info.capture.phased || info.capture.independent) {
       const s = info.capture
       if (s.counts[selected] >= 2 && !axes?.stages?.phased) {
-        text('shift', s.shift === '' ? '原始电位 · 不换算 RHE' : s.shift == null ? '电流通道' : 'RHE = E参比 ' + signed(+s.shift) + ' V')
+        text(
+          'shift',
+          s.shift === ''
+            ? '原始电位 · 不换算 RHE'
+            : s.shift == null
+              ? '电流通道'
+              : 'RHE = E参比 ' + signed(+s.shift) + ' V',
+        )
       }
       for (const option of menu.options) {
         option.disabled = +option.value >= 0 && info.capture.counts[+option.value] < 2
       }
     }
-    menu.disabled = !!active.pending || !!active.until || info.points < 2 || paused || livePending || !!liveIssue
+    menu.disabled =
+      !!active.pending || !!active.until || info.points < 2 || paused || livePending || !!liveIssue
   }
 
   async function present(reply, last, device = false) {
-    active = { last, offset: reply.offset, device, record: reply.record,
+    active = {
+      last,
+      offset: reply.offset,
+      device,
+      record: reply.record,
       noise: device && reply.options.capture?.method === 'ECN',
       we1: reply.options.capture?.origin === 'we1-live',
-      internal: reply.options.capture?.origin === 'internal' }
+      internal: reply.options.capture?.origin === 'internal',
+    }
     $('box').close()
     try {
       presentRecord(reply.files, reply.ids, reply.options)
@@ -361,9 +427,13 @@ const signalInput = (() => {
       startPlayback(reply.record)
       text(
         'shift',
-        active.internal ? '内置电阻 · 不换算 RHE' : reply.options.basis === 'original' ? '原始电位 · 不换算 RHE' : !reply.options.shift
-          ? '当前数据不换算电位'
-          : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
+        active.internal
+          ? '内置电阻 · 不换算 RHE'
+          : reply.options.basis === 'original'
+            ? '原始电位 · 不换算 RHE'
+            : !reply.options.shift
+              ? '当前数据不换算电位'
+              : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
       )
       $('files').children[reply.ids[0]]?.scrollIntoView({ block: 'nearest' })
     } catch (e) {
@@ -381,15 +451,32 @@ const signalInput = (() => {
     const s = info.capture
     const count = info.points.toLocaleString()
     const action = active.device
-      ? s.waiting || (active.we1 ? 'WE1 台架采集' : active.internal ? '内置电阻' : active.noise ? '断夹电流' : 'USB 空载采集')
-      : paused ? '读取暂停' : s.waiting ? '等待写入' : '离线接收'
+      ? s.waiting ||
+        (active.we1
+          ? 'WE1 台架采集'
+          : active.internal
+            ? '内置电阻'
+            : active.noise
+              ? '断夹电流'
+              : 'USB 空载采集')
+      : paused
+        ? '读取暂停'
+        : s.waiting
+          ? '等待写入'
+          : '离线接收'
     const separate = s.phased || s.independent
     const waiting = separate && !s.followPhase && s.channel !== s.requested
-    text('source', action + ' · ' + s.method + ' · ' + (waiting ? '等候' + s.labels[s.requested] : count + ' 点'))
+    text(
+      'source',
+      action + ' · ' + s.method + ' · ' + (waiting ? '等候' + s.labels[s.requested] : count + ' 点'),
+    )
     text(
       'live',
       [
-        '已存 ' + count + (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') + ' 点',
+        '已存 ' +
+          count +
+          (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') +
+          ' 点',
         separate ? phaseSummary(s) : s.channels + ' 路',
         s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
         s.waiting && s.remaining != null && !paused ? '等待上限还剩 ' + s.remaining + ' 秒' : '',
@@ -399,8 +486,10 @@ const signalInput = (() => {
         .filter(Boolean)
         .join(' · '),
     )
-    $('live').title = s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
-    $('snapshot').disabled = info.points < 2 || livePending || !!liveIssue || !!active.pending || !!active.until
+    $('live').title =
+      s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块')
+    $('snapshot').disabled =
+      info.points < 2 || livePending || !!liveIssue || !!active.pending || !!active.until
     for (let i = active.offset; i < files.length; ++i) {
       files[i][2] = s.counts?.[i - active.offset] ?? info.points
       const line = $('files').children[i].querySelector('small')
@@ -435,21 +524,48 @@ const signalInput = (() => {
       ? (info.state === 'complete' ? '已收齐' : '保留片段') +
         ' · ' +
         count +
-        (info.capture.phased || info.capture.independent ? ' 点 · ' + phaseSummary(info.capture) : ' 点 × ' + info.capture.channels + ' 路')
-      : single ? '已保存单个读数' : we1Saved ? '已保存检查记录' : '未生成记录'
+        (info.capture.phased || info.capture.independent
+          ? ' 点 · ' + phaseSummary(info.capture)
+          : ' 点 × ' + info.capture.channels + ' 路')
+      : single
+        ? '已保存单个读数'
+        : we1Saved
+          ? '已保存检查记录'
+          : '未生成记录'
     const overflow = info?.capture?.overflows
     const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
     const receipt = info?.capture
     const stopped = device && Number.isInteger(receipt?.stopAt) && Number.isInteger(receipt?.afterStop)
-    const detail = stopped && info.points
-      ? '请求停止时已收 ' + receipt.stopAt.toLocaleString() + ' 点，收尾补收 ' + receipt.afterStop.toLocaleString() + ' 点，共保存 ' + count + ' 点' + (receipt.remainder ? '。' + receipt.remainder : '')
-      : ''
-    text('live', info?.error ? (we1Saved ? '采集需核对 · 已保留检查记录' : '记录异常 · 请核对状态') : summary + warning)
-    if (we1Saved || (data || single) && !info.error) appendRecordCopy(info.record)
+    const detail =
+      stopped && info.points
+        ? '请求停止时已收 ' +
+          receipt.stopAt.toLocaleString() +
+          ' 点，收尾补收 ' +
+          receipt.afterStop.toLocaleString() +
+          ' 点，共保存 ' +
+          count +
+          ' 点' +
+          (receipt.remainder ? '。' + receipt.remainder : '')
+        : ''
+    text(
+      'live',
+      info?.error
+        ? we1Saved
+          ? '采集需核对 · 已保留检查记录'
+          : '记录异常 · 请核对状态'
+        : summary + warning,
+    )
+    if (we1Saved || ((data || single) && !info.error)) appendRecordCopy(info.record)
     const label = we1 ? 'WE1 台架检查' : internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
     $('live').title = problem || (device ? label + '已写入历史记录' : '离线接收记录已保存到历史')
-    const saved = device ? label + '已结束 · 可在历史记录中查看原码和到达时间' : '各通道已保存，可在历史记录中查看标记和分析条件'
-    const empty = single ? '单点读数已保存到历史，未形成曲线' : we1Saved ? '检查记录已保存到历史，未形成曲线' : '接收已结束，未形成曲线'
+    const saved = device
+      ? label + '已结束 · 可在历史记录中查看原码和到达时间'
+      : '各通道已保存，可在历史记录中查看标记和分析条件'
+    const empty = single
+      ? '单点读数已保存到历史，未形成曲线'
+      : we1Saved
+        ? '检查记录已保存到历史，未形成曲线'
+        : '接收已结束，未形成曲线'
     status(problem || detail || (data ? saved : empty), !!problem)
     if (device && problem && !info?.points && info?.capture?.diagnostic) {
       const d = info.capture.diagnostic
@@ -458,15 +574,20 @@ const signalInput = (() => {
       headline.setAttribute('role', 'alert')
       const result = el('p', d.方法 + '　·　' + d.位置 + '　·　未收到完整点')
       const controls = el('p', '退出指令' + d.退出指令 + '　·　端口关闭' + d.端口关闭)
-      const file = el('small', d.诊断文件 ? '诊断文件　' + d.诊断文件 : '诊断文件未写入，请保留本窗口信息。')
+      const file = el(
+        'small',
+        d.诊断文件 ? '诊断文件　' + d.诊断文件 : '诊断文件未写入，请保留本窗口信息。',
+      )
       file.style.overflowWrap = 'anywhere'
       file.style.userSelect = 'text'
       const checks = []
       const c = d.启动检查
       if (c?.kind === 'internal-1k') {
         const details = [d.失败环节]
-        if (Number.isFinite(c.resistance_ohm)) details.push('内阻估算 ' + c.resistance_ohm.toFixed(1) + ' Ω')
-        if (Number.isFinite(c.zero_current_uA)) details.push('采集档零点 ' + c.zero_current_uA.toFixed(3) + ' µA')
+        if (Number.isFinite(c.resistance_ohm))
+          details.push('内阻估算 ' + c.resistance_ohm.toFixed(1) + ' Ω')
+        if (Number.isFinite(c.zero_current_uA))
+          details.push('采集档零点 ' + c.zero_current_uA.toFixed(3) + ' µA')
         checks.push(el('p', details.join('　·　')))
       }
       if (c?.kind === 'ecn-current' && Number.isFinite(c.largest_mV)) {
