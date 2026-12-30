@@ -21,7 +21,7 @@ def verify(items, settings, state, *, prefix=False):
     cfg = audit["program"]
     p = passive_program.resolve(cfg["externalProgram"], cfg["interval"], cfg["points"])
     meta = items[0][0].metadata
-    if isinstance(p, dummy.pulse_scan.Scan) and any(
+    if isinstance(p, (dummy.pulse_scan.Scan, dummy.amperometric.Sequence)) and any(
         name.metadata.get(key) != value for name, _ in items for key, value in p.metadata().items()
     ):
         raise ValueError("脉冲参数与原始计划不符")

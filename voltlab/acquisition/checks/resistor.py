@@ -38,8 +38,11 @@ def supported(plan):
     if getattr(plan, "method", None) not in PROGRAMS:
         return False
     module, slot = PROGRAMS[plan.method]
+    allowed = (
+        (amperometric.Program, amperometric.Sequence) if module is amperometric else (module.Program,)
+    )
     if (
-        type(plan) is not module.Program
+        type(plan) not in allowed
         or plan.mv != 0
         or plan.range_code != RANGE
         or plan.sensitivity != SENSITIVITY

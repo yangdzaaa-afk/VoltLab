@@ -214,6 +214,36 @@ def test_variable_pulses(api, monkeypatch, tech, fields, key, value):
         verify(items, settings, state)
 
 
+@pytest.mark.parametrize(
+    "tech,fields,levels,times,channels",
+    [
+        ("dpa", dict(cleanT="0.1", t1="0.077", t2="0.13", e1="0.006"), [0, 6, -10], [100, 77, 130], 3),
+        (
+            "ddpa",
+            dict(t1="0.029", t2="0.25", t3="0.45", t4="0.387", e3="-0.007"),
+            [0, 10, -10, 0, -7, 10],
+            [50, 29, 250, 50, 450, 387],
+            4,
+        ),
+        ("tpa", dict(t1="0.1", t2="0.47", t3="0.55", e2="0.003"), [0, 3, 10], [100, 470, 550], 1),
+    ],
+)
+def test_programmed_phases(api, monkeypatch, tech, fields, levels, times, channels):
+    session, wire = run(api, monkeypatch, tech, fields=dict(fields, repeat="11"))
+    assert not session.error and wire.stops == 2
+    items, settings, state = sessions.load(session.path)
+    assert state == "complete" and len(items) == channels
+    verify(items, settings, state)
+    for title, (_, x, y, _) in items:
+        assert len(x) == len(y) == 11 and x[-1] == pytest.approx(11 * sum(times) / 1000)
+        assert title.metadata["每步时长 / ms"] == times
+        assert title.metadata["电位序列 / mV"] == levels
+        assert title.metadata["周期 / ms"] == sum(times)
+    items[-1][0].metadata["各分量累积除数"][0] += 1
+    with pytest.raises(ValueError, match="脉冲参数"):
+        verify(items, settings, state)
+
+
 def test_variable_scan_preview_independent_of_load():
     from voltlab.experiments.bench_program import configuration
     from voltlab.experiments.native_program import compile_requests
@@ -231,6 +261,47 @@ def test_variable_scan_preview_independent_of_load():
     row["fields"].update(freq="15", amp="25")
     with pytest.raises(ValueError, match="电流保护"):
         adapter.resolve(configuration("swv", row["fields"]))
+
+
+@pytest.mark.parametrize("fault", ["short", "stop", "guard"])
+def test_incomplete_multiwindow_cycle(api, monkeypatch, fault):
+    session, wire = run(
+        api, monkeypatch, "ddpa", fault, fields=dict(t1="0.029", t2="0.25", t3="0.45", t4="0.387")
+    )
+    items, _, state = sessions.load(session.path)
+    assert session.count == 4 and wire.stops == 2
+    assert len(items) == 4 and all(len(d[1]) == 4 for _, d in items)
+    if fault == "stop":
+        assert state == "stopped" and session.trace["stop"]["partial_hex"] == "71"
+    else:
+        assert state != "complete" and session.error
+
+
+def test_sequence_rechecks_physical_envelope_and_bytes():
+    from dataclasses import replace
+
+    from voltlab.acquisition import dummy
+
+    cfg = dict(
+        method="DDPA", levels_mv=[0, 10, -10, 0, -7, 10], times_ms=[50, 29, 250, 50, 450, 387], cycles=11
+    )
+    plan = adapter.resolve(cfg)
+    assert dummy.resistor.supported(plan) and plan.settings() == cfg
+    assert len(set(plan.divisors)) == 4 and max(plan.divisors) > 65535
+    with pytest.raises(ValueError):
+        dummy.resistor.supported(replace(plan, request=plan.request[:-2] + bytes([1, 0])))
+    cfg["levels_mv"][1] = 500
+    assert plan.settings()["levels_mv"][1] == 10
+    preview = dummy.amperometric.sequence(cfg)
+    assert preview.width == 500
+    for resolve in (adapter.resolve, dummy.resolve):
+        with pytest.raises(ValueError, match="夹具"):
+            resolve(cfg)
+    with pytest.raises(ValueError, match="夹具"):
+        dummy.resistor.supported(preview)
+    for bad in [dict(times_ms=[10, 20, 30]), dict(times_ms=[50] * 5 + [True]), dict(cycles=False)]:
+        with pytest.raises(ValueError):
+            adapter.resolve(dict(plan.settings(), **bad))
 
 
 def test_reject_wrong_family():

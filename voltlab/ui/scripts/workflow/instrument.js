@@ -988,6 +988,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ') + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
+  if (['DPA', 'DDPA', 'TPA'].includes(label) && pulse?.times_ms) {
+    const phases = pulse.levels_mv.map((v, i) => v + ' mV × ' + pulse.times_ms[i] + ' ms')
+    box.append(el('p', phases.join(' → ') + ' · ' + pulse.cycles + instrumentLabel(' 周期', ' cycles')))
+    box.append(el('p', instrumentLabel('逐段时钟已核对原厂回放，新增参数组合尚未实测。', 'Per-phase timing checked by native replay. New combinations await device verification.')))
+  }
   if (['DPV', 'NPV', 'SWV'].includes(label) && pulse?.start_mv !== undefined) {
     const step = instrumentLabel('步长', 'Step')
     const amp = label === 'NPV' ? '' : ' · ' + instrumentLabel('幅度', 'Amplitude') + ' ' + pulse.amplitude_mv + ' mV'

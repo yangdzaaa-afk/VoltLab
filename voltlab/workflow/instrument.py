@@ -104,6 +104,7 @@ class InstrumentStream(Stream):
         if isinstance(
             self.check,
             (
+                dummy.amperometric.Sequence,
                 dummy.integrated.Program,
                 dummy.sweep_step.Program,
                 dummy.ft_resistor.Program,
@@ -300,11 +301,12 @@ class InstrumentStream(Stream):
                     )
             elif self.method in dummy.amperometric.MEASURED:
                 p = self.check
-                values = dummy.amperometric.levels(p.method, p.width, p.up)
+                custom = isinstance(p, dummy.amperometric.Sequence)
+                values = p.levels_mv if custom else dummy.amperometric.levels(p.method, p.width, p.up)
                 self.info.update(
                     {
                         "电位序列 / mV": list(values),
-                        "每步时长 / ms": p.hold_ms,
+                        "每步时长 / ms": list(p.times_ms) if custom else p.hold_ms,
                         "周期 / ms": p.period_ms,
                         "每点读数": len(self.compound.widths),
                         "采样步骤": [v + 1 for v in dummy.amperometric.MEASURED[p.method]],
@@ -511,7 +513,13 @@ class InstrumentStream(Stream):
             or spec.method != self.method
             or spec.length != self.total
             or spec.interval
-            != (self.check.timing.interval if self.method in ("IPAD", "FTACV") else single(self.interval))
+            != (
+                # The host rounds every programmed phase to binary32 before
+                # summing. Rounding the sum alone differs for e.g. 100+77+130 ms.
+                self.check.timing.interval
+                if self.method in ("IPAD", "FTACV") or isinstance(self.check, dummy.amperometric.Sequence)
+                else single(self.interval)
+            )
             or spec.size != self.source.sample_bytes
         ):
             raise ValueError("仪器采样设置与已选计划不符")

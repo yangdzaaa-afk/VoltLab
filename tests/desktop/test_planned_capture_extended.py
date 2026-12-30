@@ -157,6 +157,9 @@ def words(checked, spec, n):
         ("dpv", dict(amp="25", si="2")),
         ("npv", dict(width="0.04", sample="0.0079")),
         ("swv", dict(freq="15")),
+        ("dpa", dict(cleanT="0.1", t1="0.077", t2="0.13", repeat="11")),
+        ("ddpa", dict(t1="0.029", t2="0.25", t3="0.45", t4="0.387")),
+        ("tpa", dict(t1="0.1", t2="0.47", t3="0.55")),
     ],
 )
 def test_real_editor_route_new_internal_profiles(monkeypatch, tmp_path, method, fields):
@@ -280,7 +283,7 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
         ("swv", {"freq": "15.5"}),
         ("acv", {"bias": "on"}),
         ("shacv", {"period": "0.3"}),
-        ("dpa", {"cleanT": "0.1"}),
+        ("dpa", {"cleanT": "0.1005"}),
         ("ddpa", {"clean2": "0.001"}),
         ("tpa", {"incr": "1"}),
         ("ipad", {"peak": "0.011"}),

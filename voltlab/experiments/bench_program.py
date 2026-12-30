@@ -143,33 +143,33 @@ def pulse_timed(method, raw):
     if number(raw["ei"]) != 0 or raw["scales"] != "1" or raw["open1"] != "off":
         raise ValueError("计时脉冲内阻只支持 0 V 起始、单显示量程和无开路清洗")
     if method == "tpa":
-        first, other = number(raw["e2"]), number(raw["e3"])
-        if number(raw["e1"]) != 0 or number(raw["incr"]) != 0 or number(raw["ef"]) != other:
-            raise ValueError("TPA 内阻只支持首段 0 V、第三段固定、不扫掠终点")
-        times = [number(raw[k]) for k in ("t1", "t2", "t3")]
+        if number(raw["incr"]) != 0 or number(raw["ef"]) != number(raw["e3"]):
+            raise ValueError("TPA 第三段仅支持固定电位，不扫掠终点")
+        potentials = ("e1", "e2", "e3")
+        durations = ("t1", "t2", "t3")
     else:
-        first, other = number(raw["e1"]), number(raw["e2"])
-        if number(raw["clean"]) != 0:
-            raise ValueError("内阻清洗段只支持 0 V")
-        times = [number(raw[k]) for k in ("cleanT", "t1", "t2")]
+        potentials = ("clean", "e1", "e2")
+        durations = ("cleanT", "t1", "t2")
         if method == "ddpa":
-            if (
-                number(raw["clean2"]) != 0
-                or number(raw["e3"]) != other
-                or number(raw["e4"]) != first
-                or raw["open2"] != "off"
-            ):
-                raise ValueError("DDPA 第二组须为 0 V 清洗、反序两脉冲，不支持开路")
-            times += [number(raw[k]) for k in ("cleanT2", "t3", "t4")]
-    if first != -other or abs(first) * 1000 not in dummy.amperometric.WIDTHS or len(set(times)) != 1:
-        raise ValueError("计时脉冲内阻仅支持 ±5/10 mV 等幅反向、所有阶段相同时长")
-    return dict(
-        method=method.upper(),
-        width=int(abs(first) * 1000),
-        phase_ms=integer(times[0] * 1000, "阶段 ms"),
-        cycles=integer(raw["repeat"], "重复次数"),
-        up=first > 0,
-    )
+            if raw["open2"] != "off":
+                raise ValueError("DDPA 第二清洗段不支持开路")
+            potentials += ("clean2", "e3", "e4")
+            durations += ("cleanT2", "t3", "t4")
+    phases = [integer(number(raw[k]) * 1000, "阶段电位 mV") for k in potentials]
+    times = [integer(number(raw[k]) * 1000, "阶段 ms") for k in durations]
+    cycles = integer(raw["repeat"], "重复次数")
+    k = method.upper()
+    legacy = dummy.amperometric
+    width, up = abs(phases[1]), phases[1] > 0
+    if (
+        width in legacy.WIDTHS
+        and tuple(phases) == legacy.levels(k, width, up)
+        and len(set(times)) == 1
+        and times[0] in legacy.HOLD_MS
+        and cycles in legacy.REPEATS
+    ):
+        return dict(method=k, width=width, phase_ms=times[0], cycles=cycles, up=up)
+    return dict(method=k, levels_mv=phases, times_ms=times, cycles=cycles)
 
 
 def complex_inner(method, raw):

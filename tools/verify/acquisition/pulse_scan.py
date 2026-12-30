@@ -3,11 +3,22 @@
 import argparse
 from pathlib import Path
 
-from voltlab.acquisition.checks import pulse_scan
+from voltlab.acquisition.checks import amperometric, pulse_scan
 from voltlab.acquisition.decoders.adc import single
 
 from .daily_native import forbid_serial
-from .dummy import InternalHost
+from .dummy import InternalHost, X, Y
+from .we1_range_native import TimedHost
+
+
+class PulseHost(TimedHost):
+    """Use the constructor capacity even for a multi-channel 4000-cycle run."""
+
+    def series(self, address, count):
+        if address == X:
+            return super().series(X, count)
+        assert Y <= address and address + 4 * count <= Y + 4 * self.history.INITIAL[0]
+        return InternalHost.series(self, self.history.Y + (address - Y), count)
 
 
 def cases():
@@ -50,14 +61,34 @@ def cases():
     )
 
 
+def timed_cases():
+    for method, levels in (("DPA", [0, 6, -10]), ("TPA", [0, 3, 10]), ("DDPA", [0, 10, -10, 0, -7, 10])):
+        edge = 30 if method == "DDPA" else 45
+        for ms in (edge - 1, edge, 10 * edge - 1, 10 * edge):
+            times = [100, ms, 550] + ([50, 450, 600] if method == "DDPA" else [])
+            yield dict(method=method, levels_mv=levels, times_ms=times, cycles=11)
+    yield dict(method="DPA", levels_mv=[0, 6, -10], times_ms=[100, 77, 130], cycles=11)
+    yield dict(
+        method="DDPA", levels_mv=[0, 10, -10, 0, -7, 10], times_ms=[50, 29, 250, 50, 450, 387], cycles=11
+    )
+    yield dict(method="TPA", levels_mv=[0, 3, 10], times_ms=[100, 470, 550], cycles=11)
+
+
+def long_cases():
+    # The small default emulator arrays trigger display decimation well
+    # before the acquisition limit, particularly with four DDPA columns.
+    for cfg in list(timed_cases())[-3:]:
+        yield dict(cfg, cycles=4000)
+
+
 def verify(exe):
     if not __debug__:
         raise RuntimeError("原厂逐字节核对不能关闭断言")
     forbid_serial()
-    host = InternalHost(exe)
+    host = PulseHost(exe)
     runs = points = 0
-    for cfg in cases():
-        plan = pulse_scan.resolve(cfg)
+    for cfg in (*cases(), *timed_cases(), *long_cases()):
+        plan = amperometric.sequence(cfg) if "times_ms" in cfg else pulse_scan.resolve(cfg)
         check = round((32768 - plan.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
         for internal in (True, False):
             zero = 0.0 if plan.frequency == 56 else single(0.007)

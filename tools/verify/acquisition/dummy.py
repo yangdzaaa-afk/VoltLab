@@ -151,14 +151,18 @@ class InternalHost(Host):
             p = self.plan
             first = p.width / 1000 if p.up else -p.width / 1000
             values = (0, first, -first, 0, -first, first) if p.method == "DDPA" else (0, first, -first)
+            durations = (p.hold_ms,) * len(values)
+            if isinstance(p, dummy.amperometric.Sequence):
+                values = [v / 1000 for v in p.levels_mv]
+                durations = p.times_ms
             self.put(OBJ + 0xFFC, 0)
             self.floats(
                 {
                     0x15EC: 0,
-                    0x15D8: 0,
+                    0x15D8: values[2] if p.method == "TPA" else 0,
                     0x15F4: p.count,
                     **{0x16F8 + 4 * j: value for j, value in enumerate(values)},
-                    **{0x1728 + 4 * j: p.hold_ms / 1000 for j in range(len(values))},
+                    **{0x1728 + 4 * j: ms / 1000 for j, ms in enumerate(durations)},
                 }
             )
         if self.plan.method in dummy.pulses.PERIODS:
@@ -233,7 +237,11 @@ class InternalHost(Host):
             offsets = {"DPA": (35, 37), "DDPA": (35, 37, 41, 43), "TPA": (37,)}[self.plan.method]
             parts = len(offsets)
             divisors = tuple(words[j] + 65536 * words[j + 1] for j in offsets)
-            assert divisors == self.plan.divisors and len(set(divisors)) == 1
+            assert divisors == self.plan.divisors
+            if self.raw is None and isinstance(self.plan, dummy.amperometric.Sequence):
+                self.raw = b"".join(
+                    (d * (32760 + (i % 30)) + i).to_bytes(5, "little") for i in range(n) for d in divisors
+                )
             divider = divisors[0]
         if self.plan.method in ("CV", "LSV"):
             parts = getattr(self.plan, "step_mv", 1)
@@ -305,12 +313,21 @@ class InternalHost(Host):
         expected = [*plan.setup, (plan.request, 0)]
         if not self.partial:
             expected.extend(plan.finish)
-        external_adc = not self.internal and plan.method in ("CV", "LSV", "i-t", "DPV", "NPV", "SWV")
+        external_adc = not self.internal and plan.method in (
+            "CV",
+            "LSV",
+            "i-t",
+            "DPV",
+            "NPV",
+            "SWV",
+            *dummy.amperometric.MEASURED,
+        )
+        switch = 19 if plan.method in dummy.amperometric.MEASURED else 17
         if external_adc:
             # Check the independent host transcript, including the two
             # separate 1 ms sleeps around the external switch.
             assert expected[16][0][:2] == b"\x22\0"
-            expected.insert(17, (b"\x02\0\0\0", 17))
+            expected.insert(switch, (b"\x02\0\0\0", 17))
         elif not self.internal:
             assert [k for k, _ in self.frames].count(2) == 1
             assert len(self.records) == len(expected) + 1
@@ -329,7 +346,7 @@ class InternalHost(Host):
             assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
             if delay:
                 waits.append((i, delay))
-            if external_adc and i in (17, 18):
+            if external_adc and i in (switch, switch + 1):
                 waits.append((i, 1))
             if i == launch:
                 waits.extend([(i, 100), (i, 100)])

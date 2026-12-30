@@ -318,6 +318,8 @@ def compile_requests(audit, *, coeff=None):
             cfg = configuration(tech, f)
             if tech in ("dpv", "npv", "swv") and "start_mv" in cfg:
                 plan = dummy.pulse_scan.resolve(cfg)
+            elif tech in ("dpa", "ddpa", "tpa") and "times_ms" in cfg:
+                plan = dummy.amperometric.sequence(cfg)
             else:
                 plan = dummy.resolve(cfg, None, None)
             if plan.count != audit["nominalPoints"]:

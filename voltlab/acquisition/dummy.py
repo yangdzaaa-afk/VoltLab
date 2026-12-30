@@ -468,7 +468,10 @@ def resolve(settings, interval=None, points=None):
         p = step_check(**settings)
     elif set(settings) == {"method", "width", "frequency", "up"}:
         p = alternating.alternating_check(**settings)
-    elif set(settings) == {"method", "width", "phase_ms", "cycles", "up"}:
+    elif set(settings) in (
+        {"method", "levels_mv", "times_ms", "cycles"},
+        {"method", "width", "phase_ms", "cycles", "up"},
+    ):
         p = amperometric.resolve(settings)
     elif set(settings) == {"method", "width", "period_ms", "up"}:
         p = pulses.pulse_check(**settings)
