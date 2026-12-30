@@ -3,19 +3,36 @@
 // Browsing holds only the current window's opaque record tokens. Opening the
 // timeline or returning from a saved view keeps the last query and position.
 const recordBrowser = (() => {
-  const sources = { analysis: '分析', replay: '回放', monitor: '目录监测', capture: '离线接收', instrument: '工作站' }
+  const sources = {
+    analysis: '分析',
+    replay: '回放',
+    monitor: '目录监测',
+    capture: '离线接收',
+    instrument: '工作站',
+  }
   const empty = () => ({ query: '', method: '', status: '', source: '', offset: 0 })
-  let folder = null, current = 'home', pending = false
+  let folder = null,
+    current = 'home',
+    pending = false
   const filters = { home: empty(), directory: empty() }
   let lastImport = null
-  const stamp = item => item.started ? item.started.slice(0, 19).replace('T', ' ') : item.we1 ? '' : stampText(item.file)
-  const warning = item => item.source !== 'instrument' ? ''
-    : item.closed === false ? '端口关闭未确认' : item.exitSent === false ? '退出未确认' : ''
+  const stamp = (item) =>
+    item.started ? item.started.slice(0, 19).replace('T', ' ') : item.we1 ? '' : stampText(item.file)
+  const warning = (item) =>
+    item.source !== 'instrument'
+      ? ''
+      : item.closed === false
+        ? '端口关闭未确认'
+        : item.exitSent === false
+          ? '退出未确认'
+          : ''
 
   function pointCount(item) {
     if (!Number.isSafeInteger(item.points)) return ''
     const n = item.points.toLocaleString()
-    return item.expected && item.expected !== item.points ? n + ' / ' + item.expected.toLocaleString() + ' 点' : n + ' 点'
+    return item.expected && item.expected !== item.points
+      ? n + ' / ' + item.expected.toLocaleString() + ' 点'
+      : n + ' 点'
   }
 
   function statusOf(item) {
@@ -35,7 +52,9 @@ const recordBrowser = (() => {
       let list
       if (action === 'home') list = await api('recordings')
       else {
-        const selected = await api(action === 'choose' ? 'chooseRecordFolder' : 'readRecordFolder', { children })
+        const selected = await api(action === 'choose' ? 'chooseRecordFolder' : 'readRecordFolder', {
+          children,
+        })
         if (!selected) return
         if (action === 'choose') filters.directory = empty()
         folder = { directory: selected.directory, children: selected.children }
@@ -96,15 +115,27 @@ const recordBrowser = (() => {
       const detail = el('div', '')
       const file = row.file + (row.line ? ' · 第 ' + row.line + ' 行' : '')
       const direction = row.reverse ? '反向' : '正向'
-      const method = row.method ? row.method + ' · ' + direction + (row.segments ? ' · ' + row.segments + ' 段' : '') : ''
-      const points = row.monitor_points ? '溶出 ' + row.points + ' 点，沉积 ' + row.monitor_points + ' 点' : row.points + ' 点'
-      const summary = row.record ? [method, points, row.legacy ? '旧版记录' : ''] : [method, row.reason, row.device_error]
+      const method = row.method
+        ? row.method + ' · ' + direction + (row.segments ? ' · ' + row.segments + ' 段' : '')
+        : ''
+      const points = row.monitor_points
+        ? '溶出 ' + row.points + ' 点，沉积 ' + row.monitor_points + ' 点'
+        : row.points + ' 点'
+      const summary = row.record
+        ? [method, points, row.legacy ? '旧版记录' : '']
+        : [method, row.reason, row.device_error]
       detail.append(el('strong', file), el('small', summary.filter(Boolean).join('　')))
       node.append(el('span', names[row.status]), detail)
-      if (row.record) node.append(btn('打开分析', () => restoreRecord(historyRef(row.record), row.record)))
+      if (row.record)
+        node.append(btn('打开分析', () => restoreRecord(historyRef(row.record), row.record)))
       rows.append(node)
     }
-    const count = el('span', Object.keys(counts).map(key => names[key] + ' ' + counts[key]).join('　'))
+    const count = el(
+      'span',
+      Object.keys(counts)
+        .map((key) => names[key] + ' ' + counts[key])
+        .join('　'),
+    )
     count.id = 'we1Totals'
     totals.append(count)
     if (counts.review) {
@@ -112,7 +143,8 @@ const recordBrowser = (() => {
       check.type = 'checkbox'
       check.id = 'we1Review'
       check.onchange = () => {
-        for (const entry of rows.children) entry.hidden = check.checked && entry.dataset.result !== 'review'
+        for (const entry of rows.children)
+          entry.hidden = check.checked && entry.dataset.result !== 'review'
         rows.scrollTop = 0
       }
       const only = el('label', '')
@@ -121,12 +153,20 @@ const recordBrowser = (() => {
     }
     const foot = el('div', '')
     foot.className = 'recordLinks'
-    const back = btn('返回本机历史', () => { filters.home = empty(); return open('home') })
+    const back = btn('返回本机历史', () => {
+      filters.home = empty()
+      return open('home')
+    })
     back.id = 'we1Home'
     const save = btn('导出核查报告…', async () => text('feedback', await api('exportWe1ImportReport')))
     save.id = 'we1Report'
     foot.append(back, importButton(), save)
-    pane.append(totals, rows, el('small', '核查通过的记录已存入本机历史。需核对的记录保留原文件，未写入历史。'), foot)
+    pane.append(
+      totals,
+      rows,
+      el('small', '核查通过的记录已存入本机历史。需核对的记录保留原文件，未写入历史。'),
+      foot,
+    )
     dialog('WE1 外接模拟电解池 · 导入结果', [pane])
   }
 
@@ -137,7 +177,10 @@ const recordBrowser = (() => {
     pane.id = 'recordPane'
     const locations = el('div', '')
     locations.className = 'historyLocations'
-    for (const [key, title] of [['home', '本机历史'], ...(folder ? [['directory', folder.directory]] : [])]) {
+    for (const [key, title] of [
+      ['home', '本机历史'],
+      ...(folder ? [['directory', folder.directory]] : []),
+    ]) {
       const node = btn(title, () => open(key))
       node.id = key === 'home' ? 'recordsHome' : 'recordsFolder'
       node.title = title
@@ -151,11 +194,12 @@ const recordBrowser = (() => {
       check.type = 'checkbox'
       check.id = 'recordsChildren'
       check.checked = folder.children
-      check.onchange = () => guard(async () => {
-        const next = check.checked
-        check.checked = folder.children
-        await open('directory', next)
-      })
+      check.onchange = () =>
+        guard(async () => {
+          const next = check.checked
+          check.checked = folder.children
+          await open('directory', next)
+        })
       const label = el('label', '')
       label.append(check, el('span', '包含一级子目录'))
       tools.append(label)
@@ -173,9 +217,11 @@ const recordBrowser = (() => {
     search.setAttribute('aria-label', '搜索记录')
     search.value = state.query
 
-    const methodNames = Object.fromEntries(Object.entries(methods).map(([key, data]) => [code(key), data[0]]))
-    const byMethod = [...new Set(list.map(i => i.technique).filter(Boolean))].sort()
-    const bySource = [...new Set(list.map(i => i.source).filter(Boolean))]
+    const methodNames = Object.fromEntries(
+      Object.entries(methods).map(([key, data]) => [code(key), data[0]]),
+    )
+    const byMethod = [...new Set(list.map((i) => i.technique).filter(Boolean))].sort()
+    const bySource = [...new Set(list.map((i) => i.source).filter(Boolean))]
     const statuses = list.map(statusOf)
     const byStatus = [...new Set(statuses)]
     if (list.some(warning)) byStatus.push('退出待核对')
@@ -188,28 +234,55 @@ const recordBrowser = (() => {
       control.setAttribute('aria-label', all)
       if (!pairs.some(([value]) => value === state[key])) state[key] = ''
       control.value = state[key]
-      control.onchange = () => { state[key] = control.value; update(true) }
+      control.onchange = () => {
+        state[key] = control.value
+        update(true)
+      }
       toolbar.append(control)
     }
     function countText(name, values, key) {
-      const n = values.filter(value => value === key).length
+      const n = values.filter((value) => value === key).length
       return name + ' (' + n + ')'
     }
-    filter('recordMethod', 'method', '全部方法', byMethod.map(key => [key, key + (methodNames[key] ? '　' + methodNames[key] : '')]))
-    filter('recordSource', 'source', '全部来源', bySource.map(key => [key, sources[key] || key]))
-    filter('recordStatus', 'status', '全部状态', byStatus.map(key => [key, key === '退出待核对'
-      ? key + ' (' + list.filter(warning).length + ')' : countText(key, statuses, key)]))
+    filter(
+      'recordMethod',
+      'method',
+      '全部方法',
+      byMethod.map((key) => [key, key + (methodNames[key] ? '　' + methodNames[key] : '')]),
+    )
+    filter(
+      'recordSource',
+      'source',
+      '全部来源',
+      bySource.map((key) => [key, sources[key] || key]),
+    )
+    filter(
+      'recordStatus',
+      'status',
+      '全部状态',
+      byStatus.map((key) => [
+        key,
+        key === '退出待核对'
+          ? key + ' (' + list.filter(warning).length + ')'
+          : countText(key, statuses, key),
+      ]),
+    )
     const label = el('div', '')
     label.className = 'recordTotals'
     const info = el('span', '')
     info.id = 'recordCount'
     info.setAttribute('aria-live', 'polite')
-    const reset = btn('清空筛选', () => { filters[current] = empty(); render(list) })
+    const reset = btn('清空筛选', () => {
+      filters[current] = empty()
+      render(list)
+    })
     label.append(info, reset)
     const rows = el('div', '')
     rows.className = 'historyList'
-    rows.onscroll = () => { state.offset = rows.scrollTop }
-    const entries = list.map(item => {
+    rows.onscroll = () => {
+      state.offset = rows.scrollTop
+    }
+    const entries = list.map((item) => {
       const node = el('div', '')
       const title = [item.subfolder, item.file].filter(Boolean).join(' / ')
       const status = statusOf(item)
@@ -223,23 +296,46 @@ const recordBrowser = (() => {
         openRecord.title = title
         const device = item.source === 'instrument' && item.technique
         const method = [item.technique, methodNames[item.technique]].filter(Boolean).join('　')
-        const titleParts = device && item.we1 ? [item.first, item.we1] : device ? [item.sample, method] : [item.sample, item.plan, item.first]
+        const titleParts =
+          device && item.we1
+            ? [item.first, item.we1]
+            : device
+              ? [item.sample, method]
+              : [item.sample, item.plan, item.first]
         const name = [...new Set(titleParts.filter(Boolean))].join(' · ') || item.file
         const lead = el('div', '')
         lead.className = 'recordLine'
-        const badge = el('span', [status === '待核对' ? '已收齐' : status, note].filter(Boolean).join(' · '))
+        const badge = el(
+          'span',
+          [status === '待核对' ? '已收齐' : status, note].filter(Boolean).join(' · '),
+        )
         if (note || status === '异常中断' || status === '未完成') badge.className = 'recordWarning'
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
-        const origin = item.we1 ? '外接 WE1 模拟电解池' : item.internal ? '内置电阻' : ['OCPT', 'ECN'].includes(item.technique) && device ? '空载检查' : sources[item.source] || '记录'
-        const parts = [stamp(item), device ? '' : item.technique, origin, item.conditions,
-          pointCount(item), item.count > 1 ? item.count + ' 路' : '',
-          item.mode && item.mode !== 'raw' ? modeName(item.mode) : '', item.subfolder]
+        const origin = item.we1
+          ? '外接 WE1 模拟电解池'
+          : item.internal
+            ? '内置电阻'
+            : ['OCPT', 'ECN'].includes(item.technique) && device
+              ? '空载检查'
+              : sources[item.source] || '记录'
+        const parts = [
+          stamp(item),
+          device ? '' : item.technique,
+          origin,
+          item.conditions,
+          pointCount(item),
+          item.count > 1 ? item.count + ' 路' : '',
+          item.mode && item.mode !== 'raw' ? modeName(item.mode) : '',
+          item.subfolder,
+        ]
         openRecord.append(lead, el('small', parts.filter(Boolean).join('　')))
         node.append(openRecord)
         if (item.changes) {
           const changes = item.changes - item.marks
-          const text = [item.marks ? '标记 ' + item.marks : '', changes ? '变更 ' + changes : ''].filter(Boolean).join(' · ')
+          const text = [item.marks ? '标记 ' + item.marks : '', changes ? '变更 ' + changes : '']
+            .filter(Boolean)
+            .join(' · ')
           const events = btn(text, () => timelineView(item))
           events.className = 'eventLink'
           node.append(events)
@@ -247,7 +343,18 @@ const recordBrowser = (() => {
         node.append(saveWholeRecord(item))
       }
       rows.append(node)
-      const contents = [node.textContent, title, item.first, item.plan, methodNames[item.technique], item.technique, item.source, sources[item.source]].join(' ').toLowerCase()
+      const contents = [
+        node.textContent,
+        title,
+        item.first,
+        item.plan,
+        methodNames[item.technique],
+        item.technique,
+        item.source,
+        sources[item.source],
+      ]
+        .join(' ')
+        .toLowerCase()
       return { node, item, status, contents }
     })
     const note = el('p', '')
@@ -255,10 +362,15 @@ const recordBrowser = (() => {
     function update(clearPosition = false) {
       const terms = state.query.toLowerCase().trim().split(/\s+/)
       const methods = new Set()
-      let n = 0, marks = 0
+      let n = 0,
+        marks = 0
       for (const { node, item, status, contents } of entries) {
-        node.hidden = !!((state.method && item.technique !== state.method) || (state.source && item.source !== state.source) ||
-          (state.status === '退出待核对' ? !warning(item) : state.status && status !== state.status) || !terms.every(t => contents.includes(t)))
+        node.hidden = !!(
+          (state.method && item.technique !== state.method) ||
+          (state.source && item.source !== state.source) ||
+          (state.status === '退出待核对' ? !warning(item) : state.status && status !== state.status) ||
+          !terms.every((t) => contents.includes(t))
+        )
         if (!node.hidden) {
           n++
           marks += item.marks || 0
@@ -266,16 +378,26 @@ const recordBrowser = (() => {
         }
       }
       reset.hidden = !(state.method || state.source || state.status || state.query)
-      info.textContent = [n + (n < list.length ? ' / ' + list.length : '') + ' 份记录', methods.size ? methods.size + ' 种方法' : '',
-        marks ? marks + ' 处标记' : ''].filter(Boolean).join('　')
+      info.textContent = [
+        n + (n < list.length ? ' / ' + list.length : '') + ' 份记录',
+        methods.size ? methods.size + ' 种方法' : '',
+        marks ? marks + ' 处标记' : '',
+      ]
+        .filter(Boolean)
+        .join('　')
       note.textContent = !list.length
-        ? external ? '当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。' : '这里会保留保存的分析、试读和工作站记录。'
+        ? external
+          ? '当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。'
+          : '这里会保留保存的分析、试读和工作站记录。'
         : '没有符合条件的记录，请调整筛选或搜索内容。'
       note.hidden = n > 0
       rows.hidden = !n
       if (clearPosition) rows.scrollTop = state.offset = 0
     }
-    search.oninput = () => { state.query = search.value; update(true) }
+    search.oninput = () => {
+      state.query = search.value
+      update(true)
+    }
     update()
     const foot = el('div', '')
     foot.className = 'recordLinks'
@@ -285,7 +407,10 @@ const recordBrowser = (() => {
       report.id = 'lastWe1'
       foot.append(report)
     }
-    foot.append(importButton(), btn('打开单份 VLT…', () => restoreRecord()))
+    foot.append(
+      importButton(),
+      btn('打开单份 VLT…', () => restoreRecord()),
+    )
     pane.append(locations, toolbar, label, rows, note, foot)
     dialog('历史记录', [pane])
     search.focus({ preventScroll: true })

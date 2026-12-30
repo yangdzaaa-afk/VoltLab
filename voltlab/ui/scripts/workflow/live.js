@@ -25,9 +25,7 @@ function freeze(on) {
     'demo',
   ])
     $(id).inert = on
-  $('archive').title = on
-    ? '在独立窗口浏览历史记录，当前记录保持原状态'
-    : '浏览已保存的实验与分析记录'
+  $('archive').title = on ? '在独立窗口浏览历史记录，当前记录保持原状态' : '浏览已保存的实验与分析记录'
   for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt']) $(id).disabled = on
   $('snapshot').disabled = false
   text('snapshot', on ? '标记当前时刻' : '保存分析到历史记录')
@@ -199,7 +197,12 @@ function startPlayback(name) {
   freeze(true)
   if (signalInput.active) {
     status(signalInput.device ? 'USB 采集 · 电极夹保持断开' : '离线分块接收 · 完整采样点自动保存')
-    text('hint', signalInput.device ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。' : '接收时可调整分析和标记时刻。暂停只影响文件读取。')
+    text(
+      'hint',
+      signalInput.device
+        ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。'
+        : '接收时可调整分析和标记时刻。暂停只影响文件读取。',
+    )
     if (signalInput.noise) {
       status('ECN 电流输入检查 · 电极夹保持断开')
       text('hint', '显示断夹输入的电流统计。逐点保存原码和到达时间，不代表真实样品。')
@@ -258,7 +261,15 @@ async function finishReplay() {
 function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
-      const mark = await api('pin', { note: signalInput.we1 ? 'WE1 采集标记' : signalInput.internal ? '内置电阻检查标记' : signalInput.noise ? '断夹电流标记' : '空载采集标记' })
+      const mark = await api('pin', {
+        note: signalInput.we1
+          ? 'WE1 采集标记'
+          : signalInput.internal
+            ? '内置电阻检查标记'
+            : signalInput.noise
+              ? '断夹电流标记'
+              : '空载采集标记',
+      })
       status('已保存标记 ' + mark + ' · 采集继续，可从历史记录回到该点')
     })
   }
@@ -381,12 +392,17 @@ function showVlt(data, item) {
   if (data.single) {
     const pane = el('div', '')
     pane.className = 'benchSingle'
-    const explanation = data.we1 ? `收到 ${data.points} 个读数，各通道不足两个点，保留原码供核查。` : '只收到一个采样点，保留读数，不绘制曲线。'
+    const explanation = data.we1
+      ? `收到 ${data.points} 个读数，各通道不足两个点，保留原码供核查。`
+      : '只收到一个采样点，保留读数，不绘制曲线。'
     pane.append(el('strong', data.title), el('p', explanation))
     for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
     const receipt = data.we1
-      ? (data.closed ? '串口已关闭。' : '串口关闭未确认。') + (data.exitSent ? ' 已发送退出序列。' : ' 未记录退出序列。')
-      : data.closed ? '退出序列已发送，端口已关闭。' : '未确认退出，请核实仪器状态。'
+      ? (data.closed ? '串口已关闭。' : '串口关闭未确认。') +
+        (data.exitSent ? ' 已发送退出序列。' : ' 未记录退出序列。')
+      : data.closed
+        ? '退出序列已发送，端口已关闭。'
+        : '未确认退出，请核实仪器状态。'
     pane.append(el('p', receipt))
     if (data.warning) pane.append(el('p', data.warning))
     if (item) pane.append(saveWholeRecord(item))
@@ -398,13 +414,23 @@ function showVlt(data, item) {
   if ($('box').open) $('box').close()
   presentRecord(all, ids, o)
   const count = all[ids[0]]?.[2]
-  const summary = state === 'bookmark' ? '已恢复至标记点 ·'
-    : state === 'complete' ? '已恢复记录'
-    : item ? recordState(item) + ' · 已恢复' : '记录未完成 · 仅加载已保存点'
+  const summary =
+    state === 'bookmark'
+      ? '已恢复至标记点 ·'
+      : state === 'complete'
+        ? '已恢复记录'
+        : item
+          ? recordState(item) + ' · 已恢复'
+          : '记录未完成 · 仅加载已保存点'
   const warning = item && recordBrowser.warning(item)
-  text('live', (warning ? warning + ' · ' : '') + summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''))
+  text(
+    'live',
+    (warning ? warning + ' · ' : '') + summary + (count ? ' ' + count.toLocaleString() + ' 点' : ''),
+  )
   if (item?.changes) {
-    const marks = btn(item.marks ? '查看 ' + item.marks + ' 个标记' : '查看分析变更', () => timelineView(item))
+    const marks = btn(item.marks ? '查看 ' + item.marks + ' 个标记' : '查看分析变更', () =>
+      timelineView(item),
+    )
     marks.className = 'recordShortcut'
     marks.title = item.file
     $('live').append(marks)
@@ -423,12 +449,21 @@ function saveWholeRecord(item) {
     try {
       const saved = await api('copyRecord', historyRef(item))
       if (!saved) return
-      const desc = [recordBrowser.warning(saved), recordState(saved), saved.count + ' 条曲线', saved.marks + ' 个标记',
-        saved.changes > saved.marks ? saved.changes - saved.marks + ' 次变更' : ''].filter(Boolean)
+      const desc = [
+        recordBrowser.warning(saved),
+        recordState(saved),
+        saved.count + ' 条曲线',
+        saved.marks + ' 个标记',
+        saved.changes > saved.marks ? saved.changes - saved.marks + ' 次变更' : '',
+      ].filter(Boolean)
       const message = el('p', saved.path)
       message.className = 'recordLocation'
-      dialog('已另存整份记录', [el('strong', desc.join(' · ')), message,
-        btn('返回历史记录', historyList), btn('完成', () => $('box').close())])
+      dialog('已另存整份记录', [
+        el('strong', desc.join(' · ')),
+        message,
+        btn('返回历史记录', historyList),
+        btn('完成', () => $('box').close()),
+      ])
     } finally {
       save.disabled = false
     }
@@ -468,8 +503,15 @@ async function timelineView(item) {
   }
   const box = el('div', '')
   box.id = 'eventPane'
-  box.append(el('p', [item.first, recordBrowser.stamp(item), recordBrowser.warning(item)].filter(Boolean).join('　')), table,
-    btn('查看整份记录', () => restoreRecord(historyRef(item), item)), saveWholeRecord(item),
-    btn('返回历史记录', historyList))
+  box.append(
+    el(
+      'p',
+      [item.first, recordBrowser.stamp(item), recordBrowser.warning(item)].filter(Boolean).join('　'),
+    ),
+    table,
+    btn('查看整份记录', () => restoreRecord(historyRef(item), item)),
+    saveWholeRecord(item),
+    btn('返回历史记录', historyList),
+  )
   dialog('标记和分析变更', [box])
 }
