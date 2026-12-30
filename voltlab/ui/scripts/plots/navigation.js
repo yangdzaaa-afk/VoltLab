@@ -22,7 +22,7 @@ const plotNav = (() => {
       $('transform').value,
       $('relationship').value,
       o.basis.value,
-      $('area').value.trim(),
+      conditionScope.area().trim(),
       val('unit').value,
       val('chargeUnit').value,
       val('voltageUnit').value,

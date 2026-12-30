@@ -38,12 +38,21 @@ const conditionScope = (() => {
   let plan = null,
     active = null,
     kind = 'recorded',
-    serial = 0
+    serial = 0,
+    recordedArea = false,
+    areaAvailable = false,
+    refAvailable = false
   const read = () => ({ ref: ref(), area: $('area').value })
+  const area = () => (view === 'curve' && recordedArea ? 'recorded' : $('area').value)
+  const individual = () =>
+    view === 'curve' && (recordedArea || $('options').elements.basis.value === 'recorded')
   const entry = () => ({
     ...read(),
+    area: area(),
     basis: $('options').elements.basis.value,
     conditionMode: kind,
+    areaAvailable,
+    refAvailable,
   })
   const key = (ids) => [...ids].sort((a, b) => a - b).join(',')
   function blank() {
@@ -52,21 +61,49 @@ const conditionScope = (() => {
   function write(r) {
     const values = r.ref || {}
     for (const k of ['kind', 'offset', 'temp', 'ph']) $(k).value = values[k] ?? ''
-    $('area').value = r.area ?? ''
+    $('area').value = r.area === 'recorded' ? '' : r.area ?? ''
     reflayout()
+  }
+  function displayModes(active = true) {
+    const scale = $('options').elements.basis
+    const option = scale.querySelector?.('[value="recorded"]')
+    if (option) option.hidden = !active || !refAvailable
+    const ownRef = active && scale.value === 'recorded'
+    const unknown = $('kind').querySelector?.('[value=""]')
+    if (unknown) unknown.textContent = ownRef ? '按各记录参比' : '参比未确认'
+    $('kind').disabled = $('offset').disabled = ownRef
+    if (ownRef) $('temp').disabled = $('ph').disabled = true
+    else reflayout()
+    const toggle = $('recordedArea')
+    if (toggle) {
+      toggle.hidden = !active || !areaAvailable
+      toggle.textContent = recordedArea && active ? '各自面积 ✓' : '按各自面积'
+      toggle.setAttribute('aria-pressed', String(recordedArea && active))
+    }
+    $('area').placeholder = recordedArea && active ? '各自面积' : '选填'
+    $('area').title =
+      recordedArea && active
+        ? '各曲线使用自己的已记录面积；点击按钮切回绝对电流'
+        : '电极面积；未填时显示绝对电流'
   }
   function install(r) {
     write(r)
     $('options').elements.basis.value = r.basis ?? 'original'
+    recordedArea = r.area === 'recorded'
+    areaAvailable = recordedArea || r.areaAvailable === true
+    refAvailable = r.basis === 'recorded' || r.refAvailable === true
     kind = r.conditionMode ?? 'recorded'
+    displayModes()
   }
   function remember() {
     if (active && kind !== 'recorded') groups.set(active, entry())
   }
-  function confirm() {
-    if (view !== 'curve' || !active || playing) return
+  function confirm(event) {
+    if (view !== 'curve' || !active || (playing && signalInput.active)) return
     ++serial
+    if (event?.target === $('area')) recordedArea = false
     kind = 'confirmed'
+    displayModes()
     remember()
   }
   function switchTo(target) {
@@ -78,6 +115,7 @@ const conditionScope = (() => {
     } else {
       active = null
       if (plan) write(plan)
+      displayModes(false)
     }
   }
   function select(ids) {
@@ -134,6 +172,8 @@ const conditionScope = (() => {
       area: String(settings.area ?? ''),
       basis: basis === 'raw' && !source ? 'original' : basis,
       conditionMode: 'saved',
+      areaAvailable: settings.area === 'recorded' || settings.areaAvailable === true,
+      refAvailable: basis === 'recorded' || settings.refAvailable === true,
     }
     saved.ref = Object.fromEntries(Object.entries(saved.ref).map(([k, v]) => [k, String(v ?? '')]))
     groups.set(selected, saved)
@@ -143,6 +183,8 @@ const conditionScope = (() => {
     groups.clear()
     active = null
     kind = 'recorded'
+    recordedArea = areaAvailable = refAvailable = false
+    displayModes(false)
   }
   function apply(r, target) {
     if (target === 'wave' && view === 'curve') {
@@ -150,12 +192,29 @@ const conditionScope = (() => {
       return
     }
     write(r)
-    if (view === 'curve') confirm()
+    if (view === 'curve') {
+      recordedArea = r.area === 'recorded'
+      confirm()
+    }
   }
   function attach() {
     const current = $('kind').value
     $('kind').insertBefore(new Option('参比未确认', ''), $('kind').firstChild)
     $('kind').value = current
+    const opt = new Option('按各记录参比 → RHE', 'recorded')
+    opt.hidden = true
+    $('options').elements.basis.add(opt)
+    const toggle = btn('按各自面积', () => {
+      if (!areaAvailable || view !== 'curve' || (playing && signalInput.active)) return
+      recordedArea = !recordedArea
+      $('area').value = ''
+      confirm()
+      schedule(0)
+    })
+    toggle.id = 'recordedArea'
+    toggle.title = '切换每条曲线的已记录面积归一化 / 绝对电流'
+    toggle.hidden = true
+    $('area').parentElement.insertAdjacentElement('afterend', toggle)
     $('strip').addEventListener('input', confirm, true)
     $('options').elements.basis.addEventListener('input', confirm, true)
   }
@@ -167,6 +226,8 @@ const conditionScope = (() => {
     switch: switchTo,
     attach,
     mode: () => kind,
+    area,
+    individual,
     plan: () => view === 'wave' || !plan ? read() : structuredClone(plan),
     save() {
       remember()
@@ -231,7 +292,11 @@ function conditions() {
     btn('应用并更新曲线', () => {
       associate(queue[+pick.value])
       const scale = $('options').elements.basis
-      if (['E', 'V', 'ZE'].includes(activeKind) && scale.value === 'original' && linked.ref?.kind)
+      if (
+        ['E', 'V', 'ZE'].includes(activeKind) &&
+        ['original', 'recorded'].includes(scale.value) &&
+        linked.ref?.kind
+      )
         scale.value = 'raw'
       applySettings(linked)
       text('connect', '条件 · ' + linked.name)
@@ -375,6 +440,7 @@ function selectFiles(ids) {
   $('limit').value = 100
   text('pct', '100%')
   switchView('curve')
+  libraryFilter.apply()
 }
 function benchParts(name) {
   const match = name.match(/^(.+?) · 内置电阻 (\d{2}-\d{2}-\d{2})(?: · (.+))?$/)
@@ -411,6 +477,8 @@ function addTraceLine(item, i, selected) {
   const body = btn('', () => selectFiles([i]))
   body.title = '单独查看 ' + name
   body.append(el('strong', title), el('small', channelLine(item)))
+  const received = libraryFilter.label(item)
+  if (received) body.append(el('small', received))
   c.type = 'checkbox'
   c.checked = selected
   c.value = i
@@ -418,7 +486,7 @@ function addTraceLine(item, i, selected) {
   c.onchange = () => {
     graphs.resetSpeeds()
     $('options').elements.beResidual.value = ''
-    selectFiles(checked().filter((j) => files[j][1] === k && files[j][5] === files[i][5]))
+    selectFiles(checked().filter((j) => files[j][1] === k && (files[j][5] ?? null) === (files[i][5] ?? null)))
   }
   line.append(c, body)
   $('files').append(line)
@@ -438,6 +506,7 @@ function drawFiles(list, ids, errors, restore = false, settings = null) {
   if (!list.length) $('files').append(el('p', '导入数据后，点文件名单独查看，勾选多条曲线叠加。'))
   list.forEach((item, i) => addTraceLine(item, i, ids.includes(i)))
   text('errors', errors.join('\n'))
+  libraryFilter.refresh(ids)
   if (restore) conditionScope.restored(ids, settings)
   switchView('curve')
   $('library').querySelector('.scroll').scrollTop = 0
@@ -447,7 +516,11 @@ function setupLibrary() {
   conditionScope.attach()
   bind('gridOpen', openGrid)
   bind('compareConditions', showConditions)
-  bind('panelsOpen', panelView.open)
+  bind('panelsOpen', () => {
+    if (conditionScope.individual())
+      throw Error('按各记录换算当前支持叠图及导出；分图请分别选择曲线的实际条件或使用原始单位。')
+    panelView.open()
+  })
   bind('connect', conditions)
   bind('reuseTrial', async () => {
     const ids = checked()
@@ -472,7 +545,7 @@ function setupLibrary() {
     }
     const ids = files.flatMap((item, i) => {
       const match =
-        item[5] === first[5] &&
+        (item[5] ?? null) === (first[5] ?? null) &&
         item[1] === first[1] &&
         item[4] === first[4] &&
         channel(item) === channel(first)
@@ -481,10 +554,8 @@ function setupLibrary() {
     if (!ids.length) throw Error('筛选结果中没有同类曲线')
     selectFiles(ids)
   })
-  $('filter').oninput = () => {
-    const q = $('filter').value.toLowerCase().trim()
-    for (const line of $('files').children) line.hidden = !line.textContent.toLowerCase().includes(q)
-  }
+  $('filter').oninput = libraryFilter.apply
+  $('libraryScope').onchange = libraryFilter.apply
 }
 function mode(v, allowed = null) {
   $('mode').value = v

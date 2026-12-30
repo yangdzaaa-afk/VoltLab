@@ -111,6 +111,12 @@
       </div>
       <div id="find">
         <input id="filter" placeholder="搜索文件或通道" type="search" />
+        <select id="libraryScope" aria-label="数据来源筛选" title="本次接收仅统计当前窗口中已结束的采集或离线接收">
+          <option value="all">全部曲线</option>
+          <option value="received">本次接收</option>
+          <option value="other">导入及其他</option>
+        </select>
+        <small id="libraryFilterStatus" aria-live="polite" hidden></small>
         <div class="foot">
           <button id="same">叠加同类</button><button id="single" title="仅保留首条">只看首条</button
           ><button id="panelsOpen" title="跨方法并排比较">并排比较</button>
@@ -1138,6 +1144,7 @@
   <script src="scripts/shell/state.js"></script>
   <script src="scripts/shell/preview.js"></script>
   <script src="scripts/workflow/sequence.js"></script>
+  <script src="scripts/shell/library_filter.js"></script>
   <script src="scripts/shell/library.js"></script>
   <script src="scripts/shell/tools.js"></script>
   <script src="scripts/shell/guide.js"></script>

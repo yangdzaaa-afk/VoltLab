@@ -50,22 +50,28 @@ def number(options, key, default=0):
     return value
 
 
-def process(items, o):
+def process(items, o, *, trace_conditions=None):
     if len({d[0] for _, d in items}) != 1:
         raise ValueError("请选择同类数据叠加")
     k = items[0][1][0]
-    area, r, shift = [number(o, key) for key in ("area", "r", "shift")]
+    r = number(o, "r")
+    if trace_conditions:
+        area, shift = trace_conditions["values"][0]
+        rhe = trace_conditions["rhe"]
+    else:
+        area, shift = [number(o, key) for key in ("area", "shift")]
+        rhe = bool(o.get("shift"))
     if area < 0 or r < 0 or (o.get("area") and not area):
         raise ValueError("面积需为正，电阻不能为负")
     if k != "E" and (r or (k not in ("V", "ZE") and o.get("shift")) or o.get("cycle")):
         raise ValueError("请清空电位修正和圈号")
     labels = {
-        "E": ("Potential (V vs. RHE)" if o.get("shift") else "Potential (V, raw ref)", "Current (A)"),
+        "E": ("Potential (V vs. RHE)" if rhe else "Potential (V, raw ref)", "Current (A)"),
         "index": ("Point", "Current (A)"),
-        "ZE": ("Potential (V vs. RHE)" if o.get("shift") else "Potential (V, raw ref)", "Z (Ω)"),
+        "ZE": ("Potential (V vs. RHE)" if rhe else "Potential (V, raw ref)", "Z (Ω)"),
         "ZT": ("Time (s)", "Z (Ω)"),
         "U": ("Time (s)", "Voltage (V)"),
-        "V": ("Time (s)", "Potential (V vs. RHE)" if o.get("shift") else "Potential (V, raw ref)"),
+        "V": ("Time (s)", "Potential (V vs. RHE)" if rhe else "Potential (V, raw ref)"),
         "C": ("Time (s)", "Charge (C)"),
         "t": ("Time (s)", "Current (A)"),
         "Q": ("Time (s)", "Δf (Hz)"),
@@ -99,6 +105,8 @@ def process(items, o):
     ):
         raise ValueError("请按文件顺序填入正扫速，至少三种，清空 iR 修正")
     for idx, (name, (kind, x, y, f)) in enumerate(items):
+        if trace_conditions:
+            area, shift = trace_conditions["values"][idx]
         prefix = f"{idx + 1:02}  {name}  ·  "
         if k == "ZE":
             x = x + shift

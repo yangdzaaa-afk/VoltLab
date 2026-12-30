@@ -101,3 +101,37 @@ const graphs = (() => {
   for (const id of ['graphKind', 'graphSource']) $(id).addEventListener('input', () => sync(false))
   return { choose, sync, resetSpeeds, render }
 })()
+
+// Lightweight Cdl sampling helper: no automatic choice or change of the
+// measured data, and no claim that the geometrically available window is inert.
+;(() => {
+  const target = $('options').elements.target
+  const button = el('button', '推荐目标电位…')
+  button.type = 'button'
+  button.className = 'cap'
+  button.hidden = true
+  target.closest('.cap').after(button)
+  button.onclick = () => guard(async () => {
+    if (playing) throw Error('请先选择已完成的 CV 数据')
+    const request = payload(), snapshot = JSON.stringify(request)
+    const suggestion = await api('capTarget', request)
+    if (playing || JSON.stringify(payload()) !== snapshot)
+      throw Error('选择或条件已更新，请重新推荐')
+    const short = (v) => String(+v.toPrecision(12))
+    const fmt = Number(short(suggestion.low)) < suggestion.target &&
+      suggestion.target < Number(short(suggestion.high)) ? short : String
+    const message = [
+      '共同取点区间（不含端点）：' + fmt(suggestion.low) + ' 至 ' + fmt(suggestion.high) + ' V',
+      '电位标度：' + (suggestion.axis.includes('RHE') ? 'V vs RHE' : 'V，已确认共同原始参比'),
+      '建议中点：' + String(suggestion.target) + ' V（' + suggestion.count + ' 条 CV）',
+      '仅表示两支扫描都有可插值数据；不代表无 Faradaic 反应。请结合原始 CV 选取非反应区。',
+      '采用此电位？之后可在目标输入框修改。'
+    ].join('\n')
+    if (confirm(message)) {
+      if (playing || JSON.stringify(payload()) !== snapshot)
+        throw Error('选择或条件已更新，请重新推荐')
+      target.value = String(suggestion.target)
+      target.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+})()

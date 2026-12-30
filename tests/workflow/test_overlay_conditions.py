@@ -74,12 +74,8 @@ def test_complete_matching_native_conditions_default_rhe_and_density():
     assert items[0][0].metadata["测量条件"] == known()
 
 
-@pytest.mark.parametrize(
-    "other",
-    [None, known("0.7", 2), {"basis": "rhe", "area": "2"}],
-)
-def test_mixed_or_missing_conditions_never_fake_one_scale(other):
-    items = [curve("one", known()), curve("other", other)]
+def test_missing_conditions_never_fake_one_scale():
+    items = [curve("one", known()), curve("other")]
     o = settings()
     labels, rows, notes = prepare(items, o)
     assert labels == ("Potential (V, source scales)", "Current (mA)")

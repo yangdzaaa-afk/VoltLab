@@ -12,7 +12,20 @@ vm.runInContext(`
 const nodes = Object.fromEntries(Object.entries({
   kind:'ag3', offset:'', ph:'14', temp:'25', area:'0.196',
 }).map(([key, value]) => [key,{value}]))
-nodes.options = {elements:{basis:{value:'raw'}}}
+const options = []
+nodes.options = {elements:{basis:{
+  value:'raw',
+  add:o=>options.push(o),
+  querySelector:()=>options.find(o=>o.value==='recorded'),
+  addEventListener(){},
+}}}
+const unknown={value:'',textContent:''}
+nodes.kind.insertBefore=()=>{}
+nodes.kind.querySelector=()=>unknown
+nodes.area.parentElement={insertAdjacentElement:(_,node)=>nodes[node.id]=node}
+nodes.strip={listeners:{},addEventListener(name,fn){this.listeners[name]=fn}}
+function Option(textContent,value){this.textContent=textContent;this.value=value}
+const btn=(label,fn)=>({textContent:label,fn,setAttribute(name,value){this[name]=value}})
 const $ = (id) => nodes[id]
 const ref = () => Object.fromEntries(['kind','offset','temp','ph'].map(k=>[k,nodes[k].value]))
 const reflayout = () => {}
@@ -27,6 +40,7 @@ vm.runInContext(code, context)
 vm.runInContext(`
 const selectCurve = ids => { selection=ids;conditionScope.select(ids) }
 const planBefore = conditionScope.plan()
+conditionScope.attach()
 conditionScope.switch('curve');view='curve';selectCurve([0])
 assert.equal(nodes.options.elements.basis.value,'original')
 assert.equal(nodes.area.value,'')
@@ -87,5 +101,32 @@ requests[0].resolve({plot:{settings:{basis:'raw',ref:{kind:'total',offset:'0.8'}
     assert.equal(nodes.options.elements.basis.value,'original')
     assert.equal(nodes.kind.value,'')
     assert.equal(nodes.area.value,'')
+    selectCurve([1,2])
+    requests.at(-1).resolve({plot:{settings:{basis:'recorded',area:'recorded'}}})
   `, context)
+  await new Promise(resolve=>setImmediate(resolve))
+  vm.runInContext(`
+    assert.equal(nodes.options.elements.basis.value,'recorded')
+    assert.equal(nodes.kind.disabled,true)
+    assert.equal(nodes.area.value,'') // Never place a text sentinel in the shared experimental input.
+    assert.equal(conditionScope.area(),'recorded')
+    assert.equal(nodes.recordedArea.hidden,false)
+    assert.equal(nodes.recordedArea['aria-pressed'],'true')
+    nodes.recordedArea.fn()
+    assert.equal(conditionScope.area(),'')
+    assert.equal(nodes.options.elements.basis.value,'recorded')
+    nodes.recordedArea.fn()
+    assert.equal(conditionScope.area(),'recorded')
+    nodes.area.value='0.75'
+    nodes.strip.listeners.input({target:nodes.area})
+    assert.equal(conditionScope.area(),'0.75')
+    conditionScope.switch('wave');view='wave'
+    assert.equal(conditionScope.plan().area,'0.196')
+    assert.equal(nodes.kind.disabled,false)
+    assert.equal(nodes.recordedArea.hidden,true)
+    conditionScope.switch('curve');view='curve';selectCurve([1,2])
+    assert.equal(conditionScope.area(),'0.75')
+    assert.equal(nodes.recordedArea.hidden,false)
+    assert.equal(nodes.options.elements.basis.value,'recorded')
+  `,context)
 })().catch(err=>{console.error(err);process.exitCode=1})
