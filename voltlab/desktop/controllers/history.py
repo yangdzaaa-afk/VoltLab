@@ -491,6 +491,14 @@ def playback(api, cmd, p):
                 options["capture"]["channel"] if run.phased or isinstance(run, We1Stream) else run.channel
             )
             info["library"] = api._capture.publish(api, all_items, channel, options)
+            # A finished flow does not imply every planned sample was stored.
+            # Use the same persisted evidence as the history browser; failure
+            # to read its summary must not conceal a published raw curve.
+            if run.path.is_file():
+                try:
+                    info["recordSummary"] = sessions.describe(run.path)
+                except Exception:
+                    info["recordSummaryIssue"] = "记录完整性暂无法核对，请在历史记录重试"
     else:
         items, info = run.snapshot()
         if info["state"] != "running" and info["draft"]:

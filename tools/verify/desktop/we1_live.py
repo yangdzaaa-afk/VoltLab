@@ -52,7 +52,7 @@ def check_we1_live(inbox, ev, until, click, loaded):
                 finish.set()
                 until(
                     loaded + " && !playing && !signalInput.active && activeKind==='V'"
-                    " && $('live').textContent.includes('已收齐') && files.length===2",
+                    " && $('live').textContent.includes('流程已结束') && $('live').textContent.includes('变长记录') && files.length===2",
                     "完成后查看溶出电位",
                 )
                 (saved,) = home.glob("*.vlt")
