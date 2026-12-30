@@ -92,19 +92,19 @@ def build(method, profile, *, up):
         (
             code not in we1_range.CODES
             or not -we1_range.PEAK_MV <= lo <= start <= hi <= we1_range.PEAK_MV
-            or count > 4000
+            or count > native_adc.MAX_SCAN_POINTS
             if "range_code" in profile
             else not (-10 <= lo <= start <= hi <= 10 or wider) or count > 100 or count > 2 * rate
         )
         or span <= 10  # smaller/equal spans failed the native input branch
         or first < 1
-        or not 1 <= legs <= (4000 if "range_code" in profile else 4)
+        or not 1 <= legs <= (65535 if "range_code" in profile else 4)
         or (not 1 <= rate <= 200 if "range_code" in profile else rate not in RATES[method])
         or method == "LSV"
         and (legs != 1 or first != span)
     ):
         raise ValueError(
-            "WE1 扫描需跨度大于 10 mV、完整采样窗。100 µA/V 仅限原低幅方案，1 或 10 mA/V 支持整数 1–200 mV/s、最多 4000 点，LSV 为单向整跨度"
+            "WE1 扫描需跨度大于 10 mV、完整采样窗。100 µA/V 仅限原低幅方案，1 或 10 mA/V 支持整数 1–200 mV/s、最多 256000 点，须与原厂计数一致，LSV 为单向整跨度"
         )
     period = step / rate
     encoded = native_adc.sweep(method, start, lo, hi, legs, up, rate, step, code, automatic=automatic)

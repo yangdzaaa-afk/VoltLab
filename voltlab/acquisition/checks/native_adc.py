@@ -1,7 +1,7 @@
 """Physical CHI660E 21.02 ADC programs. These functions never choose a load.
 
 Generate the fixed-range primary and settings *before* either relay path.
-Do not silently thin a sweep to fit the host's 4000-point recording buffer.
+Do not silently thin a sweep or round away its last sample.
 """
 
 from dataclasses import dataclass, replace
@@ -32,6 +32,37 @@ def _range(mv, code):
     return 32768 + 10 * mv, min(code, 9)
 
 
+# The constructor's smaller history buffer is 256000. The old 4000
+# boundary came from the reduced emulator, not the physical scan counter.
+MAX_SCAN_POINTS = 256_000
+
+
+def scan_count(start, lo, hi, legs, up, step):
+    """The editor grid and 21.02 slot 13 must agree without losing points."""
+    first = hi - start if up else start - lo
+    span = hi - lo
+    count = (first + span * (legs - 1)) // step
+    if count < 2 or first % step or span % step:
+        raise ValueError("首段和整段需匹配整数采样步长，至少两点")
+    # 0x713D79–0x713E3A stores the first leg and total in binary32.
+    # 0x715C75–0x715CFA divides by the effective grouped ADC increment
+    # and truncates after adding 0.001, not half a point.
+    a, low, high = (single(v / 1000) for v in (start, lo, hi))
+    lead = single(high - a if up else a - low)
+    width = high - low
+    if count > MAX_SCAN_POINTS or single(lead + width * (legs - 1)) > MAX_SCAN_POINTS * single(
+        step / 1000
+    ):
+        raise ValueError("扫描超过原厂未合并缓冲区，未改动输入。请明确调整步长或段数")
+    delta = single(single(0.001) * step)
+    native = int(lead / delta + width / delta * (legs - 1) + single(0.001))
+    if native != count:
+        raise ValueError(
+            f"原厂单精度请求为 {native} 点，输入需要 {count} 点。请调整步长或段数以保留完整末段"
+        )
+    return count
+
+
 def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False):
     if (
         method not in ("CV", "LSV")
@@ -43,30 +74,28 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False)
         or not 1 <= step <= min(hi - lo, 65535)
     ):
         raise ValueError("当前已核对整数毫伏、1–200 mV/s 整数扫速及有效方向和段数")
-    if type(automatic) is not bool or automatic and method == "LSV" and rate > 10:
-        raise ValueError("LSV 自动量程要求扫速不超过 10 mV/s")
+    # CHI660E Auto Sens is documented below 0.01 V/s. The 10 mV/s
+    # boundary was measured on this bench for both methods. Generating
+    # a mode-14 body at a faster rate does not establish the actual clock.
+    if type(automatic) is not bool or automatic and rate > 10:
+        raise ValueError(f"{method} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
     dac, relay = _range(start, code)
     # 21.02 always starts slow auto scans on relay 3. This is independent
     # of the last manual selection in the editor.
-    if automatic and rate <= 10:
+    if automatic:
         code = relay = 3
     first = hi - start if up else start - lo
     span = hi - lo
     if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span):
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
-    total = first + span * (legs - 1)
-    if total > 4000 * step:
-        raise ValueError("21.02 在此路径会自动增大采样间隔，未改动输入。请明确调整步长或段数")
-    count = total // step
-    if count < 2 or first % step or span % step:
-        raise ValueError("首段和整段需匹配整数采样步长，至少两点")
+    count = scan_count(start, lo, hi, legs, up, step)
     clock, prescale, factor = _clock(single(single(0.0001) / single(rate / 1000)))
     mode = 5 if rate <= 7 else 4
     words = [0] * 37
     words[0], words[1], words[7] = dac, 32768, relay
     words[8] = int(code == 12)
     words[9:12] = [clock, prescale, factor or 0]
-    words[15] = count
+    words[15:17] = [count & 0xFFFF, count >> 16]
     words[17:22] = [first, span, mode, 10, 50000 // rate]
     words[24:26] = [legs, int(up)]
 
@@ -78,8 +107,7 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False)
         mode = 14
         power = 15 - sum(rate >= edge for edge in (2, 3, 6, 12, 22, 52))
         words[19], words[21], words[22] = mode, 1 << power, power
-        if rate <= 10:
-            setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
+        setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
         setup[6] = (ocpt_run._packet(145, 1), 0)
         setup.append((ocpt_run._packet(6, pole, 4, 5), 100))
     timing = Timing(

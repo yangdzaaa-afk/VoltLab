@@ -40,6 +40,10 @@ class TimedHost(InternalHost):
         return super().series({X: self.history.X, Y: self.history.Y}[address], count)
 
 
+class ScanHost(TimedHost, Scan):
+    """Use the constructor's independent X/Y arrays and the actual scan form."""
+
+
 def timer_boundary(count, ms):
     """21.02 adds dt in binary32, then compares to duration + 0.5 dt before reading."""
     dt = np.float32(ms / 1000)
@@ -124,7 +128,7 @@ def compare(exe, path, *, audit_timer=False):
     elif plan.method == "i-t":
         host = TimedHost(exe)
     else:
-        host = Scan(exe)
+        host = ScanHost(exe) if plan.count > 4000 else Scan(exe)
         host.a, host.lo, host.hi = plan.mv, plan.low_mv, plan.high_mv
         host.legs, host.up, host.rate = plan.segments, plan.up, plan.rate
     count = host.verify(

@@ -112,11 +112,7 @@ def resolve(row):
             rate = int(f["v"])
             step = int(f["si"])
             if f["auto"] == "on":
-                if rate <= 10:
-                    extra = dict(range_code=3)
-                if not extra:
-                    raise ValueError("此扫速的自动量程启动档需 1 或 10 mA/V")
-                extra["auto"] = 1
+                extra = dict(range_code=3, auto=1)
             def mv_value(key):
                 value = Decimal(str(fields[key])) * 1000
                 if not value.is_finite() or value != value.to_integral_value():

@@ -12,7 +12,7 @@ from voltlab.acquisition.we1_record import LiveEvidence, Verified
 from voltlab.experiments import we1_plan
 
 from . import we1_data
-from .it_columns import CLOCK, TimedColumns, storage_meta
+from .it_columns import CLOCK, ScanColumns, TimedColumns, storage_meta
 from .sessions import Recorder, Recording, describe_items, load
 from .streaming import Stream
 
@@ -306,6 +306,8 @@ class We1Stream(Stream):
                     data = self._items(initial, "等待采样")
                     if initial.plan.method == "i-t" and it_endpoint.extended(self.config.get("profile")):
                         columns = TimedColumns(data, initial.spec)
+                    elif initial.plan.method in ("CV", "LSV") and initial.spec.length > 4000:
+                        columns = ScanColumns(data, initial.spec, initial.plan)
                     create(data)
                     with self.lock:
                         self.waiting = "等待第一组读数"

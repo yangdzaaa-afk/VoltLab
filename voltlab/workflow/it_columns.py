@@ -1,4 +1,4 @@
-"""Append-only, calibrated i-t columns for a running WE1 measurement.
+"""Append-only, calibrated i-t and scan columns for a running WE1 measurement.
 
 The VLT writer consumes only new slices. Snapshot lengths are immutable:
 neither a later receive nor a resize can mutate an already published row.
@@ -29,7 +29,31 @@ def clocks(name, ms, native, current):
     return axis
 
 
-class TimedColumns:
+class _Columns:
+    def reserve(self, samples):
+        n = self.n
+        end = n + len(samples)
+        if end > self.spec.length:
+            raise ValueError("接收增量超出计划点数")
+        if end > len(self.data["x"]):
+            capacity = min(self.spec.length, max(end, 1024, 2 * len(self.data["x"])))
+            for key, old in self.data.items():
+                new = np.empty(capacity)
+                new[:n] = old[:n]
+                self.data[key] = new
+        return n, end
+
+    def publish(self, end, kind):
+        d = self.data
+        self.n = end
+        name = TraceName(str(self.template))
+        name.technique = self.template.technique
+        name.metadata = dict(self.template.metadata, 有效点数=end, 分时总点数=end, 接收状态="正在接收")
+        name.source = {key: d[key][:end] for key in self.template.source}
+        return [(name, (kind, d["x"][:end], d["y"][:end], None))]
+
+
+class TimedColumns(_Columns):
     def __init__(self, items, spec):
         [(name, (kind, x, _, _))] = items
         if spec.method != "i-t" or spec.mode not in (4, 5) or kind != "t" or len(x):
@@ -60,16 +84,7 @@ class TimedColumns:
         self.data = {key: np.empty(0) for key in self.columns}
 
     def append(self, samples):
-        n = self.n
-        end = n + len(samples)
-        if end > self.spec.length:
-            raise ValueError("i-t 增量超出计划点数")
-        if end > len(self.data["x"]):
-            capacity = min(self.spec.length, max(end, 1024, 2 * len(self.data["x"])))
-            for key, old in self.data.items():
-                new = np.empty(capacity)
-                new[:n] = old[:n]
-                self.data[key] = new
+        n, end = self.reserve(samples)
         d = self.data
         pos = float(d[VENDOR_TIME if self.ms else "x"][n - 1]) if n else 0.0
         integral = float(d[INTEGRAL][n - 1]) if self.ms and n else 0.0
@@ -96,12 +111,7 @@ class TimedColumns:
             d["ADC 校正电压 / V"][i] = sample.voltage
             if self.area:
                 d["方案折算电流密度 / (mA/cm²)"][i] = sample.value * 1000 / self.area
-        self.n = end
-        name = TraceName(str(self.template))
-        name.technique = self.template.technique
-        name.metadata = dict(self.template.metadata, 有效点数=end, 分时总点数=end, 接收状态="正在接收")
-        name.source = {key: d[key][:end] for key in self.template.source}
-        return [(name, ("t", d["x"][:end], d["y"][:end], None))]
+        return self.publish(end, "t")
 
 
 # Only compact terminal records. Incomplete and older captures may carry
@@ -176,3 +186,71 @@ def restore_trace(name, y):
         for i, (t, code, v) in enumerate(zip(times, codes, y, strict=True), 1)
     ]
     return dict(trace, series=dict(series, readings=readings))
+
+
+class ScanColumns(_Columns):
+    """Only decode appended scan windows. Retain separate LE words and the final actual range."""
+
+    def __init__(self, items, spec, plan):
+        [(name, (kind, x, _, _))] = items
+        if spec.method not in ("CV", "LSV") or kind != "E" or len(x):
+            raise ValueError("扫描追加列需要已标定的空通道")
+        self.n = 0
+        self.template = name
+        self.spec = spec
+        self.plan = plan
+        self.axis = plan.coordinates(spec)
+        self.area = name.metadata.get("方案面积 / cm²")
+        self.width = width = spec.size // spec.reads
+        self.codes = [(a, f"原码字节 {a + 1}–{a + width} / LE") for a in range(0, spec.size, width)]
+        expected = {
+            "接收序号",
+            "仪器采样时间 / s",
+            "主机收到时间 / s",
+            "溢出标志",
+            "扫描段号",
+            "ADC 校正电压 / V",
+        }
+        expected.update(k for _, k in self.codes)
+        if spec.mode == 14:
+            expected.update(("量程码", "实际灵敏度 / (A/V)"))
+        if spec.mode == 14 or spec.reads > 1:
+            expected.add("接收累积电量 / C")
+        if self.area:
+            expected.add("方案折算电流密度 / (mA/cm²)")
+            if name.metadata["输入方案标度审核（非样品校正）"].get("sourcePotentialBasis") == "rhe":
+                expected.add("方案折算电位 / V vs. RHE")
+        if expected != set(name.source) or width not in (3, 4, 5):
+            raise ValueError("扫描实时列与归档列不一致")
+        self.data = {key: np.empty(0) for key in ("x", "y", *name.source)}
+
+    def append(self, samples):
+        n, end = self.reserve(samples)
+        d = self.data
+        cumulative = d.get("接收累积电量 / C")
+        charge = float(cumulative[n - 1]) if n and cumulative is not None else 0.0
+        for i, sample in enumerate(samples, n):
+            if sample.index != i + 1 or len(sample.raw) != self.spec.size:
+                raise ValueError("扫描追加序号或原码长度不符")
+            d["x"][i] = next(self.axis)
+            d["y"][i] = sample.value
+            d["接收序号"][i] = sample.index
+            d["仪器采样时间 / s"][i] = sample.index * self.spec.interval
+            d["主机收到时间 / s"][i] = sample.arrival
+            d["溢出标志"][i] = 0
+            d["扫描段号"][i] = self.plan.segment(i)
+            d["ADC 校正电压 / V"][i] = sample.voltage
+            for a, key in self.codes:
+                d[key][i] = int.from_bytes(sample.raw[a : a + self.width], "little")
+            if cumulative is not None:
+                decoded = self.spec.sample(sample.raw, i, charge)
+                charge = cumulative[i] = decoded.charge
+                if self.spec.mode == 14:
+                    d["量程码"][i] = sample.raw[-3]
+                    d["实际灵敏度 / (A/V)"][i] = decoded.sensitivity
+            if self.area:
+                d["方案折算电流密度 / (mA/cm²)"][i] = sample.value * 1000 / self.area
+                if "方案折算电位 / V vs. RHE" in d:
+                    shift = self.template.metadata["输入方案标度审核（非样品校正）"]["referenceOffsetV"]
+                    d["方案折算电位 / V vs. RHE"][i] = d["x"][i] + shift
+        return self.publish(end, "E")

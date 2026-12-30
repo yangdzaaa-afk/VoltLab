@@ -53,6 +53,10 @@ CASES = {
         dict(ei="0", el="-.1", eh=".1", pn="p", cl="2", v="10", si="2", sens=".001", auto="on"),
     ),
     "lsv-automatic": ("lsv", dict(ei="-.05", ef=".05", v="10", si="1", sens=".001", auto="on")),
+    "cv-cycles": (
+        "cv",
+        dict(ei="0", el="-.2", eh=".2", pn="p", cl="20", v="200", si="1", sens=".001", auto="off"),
+    ),
     "cv-volt": ("cv", dict(ei="0", el="-1", eh="1", pn="p", cl="2", v="100", si="1", sens=".001")),
     "lsv-volt": ("lsv", dict(ei="0", ef="-1.1", v="100", si="1", sens=".001")),
     "it-continuous": ("it", dict(ei=".30", dt=".101", duration="484.8", sens=".001")),
@@ -506,6 +510,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
         "it-counter": 850,
         "low": 75,
         "cv-automatic": 60,
+        "cv-cycles": 65,
     }.get(case, 40)
     try:
         while run.thread.is_alive():

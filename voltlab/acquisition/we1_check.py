@@ -505,6 +505,12 @@ def execute(
             report["post_stop_bytes"]=link.trace["stop"]["excess_bytes"]
         else:
             report["state"] = "review"
+            if complete and method in SCANS and report["received"] == spec.length:
+                extra = link.trace["stop"]["excess_bytes"]
+                raise IOError(
+                    f"{method} 已收齐 {spec.length} 个计划点。停止时有 {extra} 个额外字节，"
+                    "原码已保留，未计入曲线，记录需核对"
+                )
             raise IOError("WE1 结束后有额外字节，需复核")
     if endpoint is not None or it_stop is not None:
         stop = link.trace.get("stop", {})

@@ -30,6 +30,7 @@ def simulate(monkeypatch, row, samples):
 @pytest.mark.parametrize(
     "tech,fields,count,current,code",
     [
+        ("cv", dict(el="-.2", eh=".2", cl="20", v="200"), 7800, 0.0001, 3),
         ("cv", dict(el="-.5", eh=".5", v="100"), 1500, 0.0004, 3),
         ("cv", dict(ei="-.4", el="-.4", eh=".4", cl="5", v="173"), 4000, 0.00036, 3),
         ("lsv", dict(ei="-.025", ef=".025", v="7"), 50, 0.00002, 3),
@@ -166,7 +167,7 @@ def test_wide_review_missing_guard_or_queued(api, monkeypatch):
     assert not result["ok"] and "负载保护" in result["error"]
 
 
-@pytest.mark.parametrize("where", ["before", "during", "whole"])
+@pytest.mark.parametrize("where", ["before", "during", "whole", "between-esc"])
 @pytest.mark.parametrize("step", [1, 10])
 def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, step):
     d = design("lsv", ei="0", ef=".1", sens=".001", v="173", si=str(step))
@@ -176,7 +177,11 @@ def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, ste
     def inject(data):
         result = write(data)
         if data == b"\x1b" and wire.stops == 1 and where != "before":
-            wire.rx += b"\x01\x7a" if where == "during" else bytes(4)
+            wire.rx += {
+                "during": bytes.fromhex("017a"),
+                "whole": bytes(4),
+                "between-esc": bytes.fromhex("3c14cb04b977"),
+            }[where]
         return result
 
     wire.write = inject
@@ -190,6 +195,14 @@ def test_confirmed_post_stop_pending_only(api, monkeypatch, tmp_path, where, ste
     if where != "during":
         assert api._session.error or api._session.message
         assert api._session.trace["series"]["state"] == "review"
+        if where == "between-esc":
+            [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
+            assert state == "incomplete" and len(x) == 100 // step
+            assert "6 个额外字节" in name.metadata["恢复提示"]
+            trace = name.metadata["WE1 原始记录"]
+            assert trace["stop"]["tail_hex"].startswith("3c14cb04b97755")
+            with pytest.raises(ValueError):
+                verify(trace)
         return
     [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
     assert state == "complete" and len(x) == 100 // step and "排空 2 字节" in name.metadata["结束方式"]
@@ -235,6 +248,7 @@ def test_grouped_reads_reopen_all_words(api, monkeypatch, tmp_path, case, count,
     assert len(x) == count and x[0] == pytest.approx(x0) and state == "complete"
     assert name.metadata["每点原始读数"] == reads
     record = verify(name.metadata["WE1 原始记录"])
+    check_scan_chunks(record, name, x, y)
     charge = 0.0
     for i, p in enumerate(record.samples):
         original = b"".join(word(spec, v) for v in values[i * reads : (i + 1) * reads])
@@ -333,12 +347,14 @@ def test_grouped_stop_within_word(api, monkeypatch, tmp_path, length):
             verify_stopped(altered)
 
 
-@pytest.mark.parametrize("case", ["cv-automatic", "lsv-automatic"])
+@pytest.mark.parametrize("case", ["cv-automatic", "lsv-automatic", "cv-cycles"])
 def test_tagged_auto_range_is_recorded_and_checked(api, monkeypatch, tmp_path, case):
     from tools.verify.acquisition.we1_editor import design as example
 
     row = example(case)
-    n = 150 if case == "cv-automatic" else 100
+    if case == "cv-cycles":
+        row["fields"].update(auto="on", v="10")
+    n = {"cv-automatic": 150, "lsv-automatic": 100, "cv-cycles": 7800}[case]
     wire, plan = simulate(monkeypatch, row, [0] * n)
     spec = plan.channel(COEFF)
     assert spec.mode == 14 and spec.size == 3 * spec.reads
@@ -360,6 +376,7 @@ def test_tagged_auto_range_is_recorded_and_checked(api, monkeypatch, tmp_path, c
     record = verify(trace)
     assert b"".join(p.raw for p in record.samples) == b"".join(packets)
     tags = [p[0] for p in packets[spec.reads - 1 :: spec.reads]]
+    check_scan_chunks(record, name, x, y)
     assert name.source["量程码"].tolist() == tags
     assert name.source["实际灵敏度 / (A/V)"] == pytest.approx([10.0**-c for c in tags])
     assert y == pytest.approx([20 * 10 / 32768 * 10.0**-c for c in tags])
@@ -396,3 +413,79 @@ def test_auto_range_tag_between_esc(api, monkeypatch, tmp_path, late):
     [(name, (_, x, _, _))], _, state = sessions.load(tmp_path / started["record"])
     assert state == "complete" and len(x) == 150 and "排空 1 字节" in name.metadata["结束方式"]
     assert len(verify(name.metadata["WE1 原始记录"]).samples) == 150
+
+
+def test_full_scan_host_count_and_rounding_guard():
+    from hashlib import sha256
+
+    from voltlab.acquisition.checks import native_adc
+
+    for a, legs, rate, step, auto, up, n, digest in [
+        (
+            200,
+            20,
+            200,
+            1,
+            False,
+            True,
+            7800,
+            "ea67bd3fc0c94ede5e4ca72241676655817fd4933ae7f0147010b759c6d6fae3",
+        ),
+        (
+            200,
+            20,
+            10,
+            1,
+            True,
+            True,
+            7800,
+            "c8183f7a2a712212bb7147f63021cab5a02f04a746b7f22dd5e2330fe756c613",
+        ),
+        (
+            535,
+            64,
+            200,
+            1,
+            False,
+            False,
+            67945,
+            "51b95ba3fc42037d558e72b7dd246a7af20732159788b16fff798b38510cb54d",
+        ),
+        (
+            500,
+            25,
+            150,
+            2,
+            False,
+            True,
+            12250,
+            "968f150b97da614296671c996b1e9c241ec176da2f7c2c786ba7215291f52b9f",
+        ),
+    ]:
+        p = native_adc.sweep("CV", 0, -a, a, legs, up, rate, step, 3, automatic=auto)
+        assert int.from_bytes(p.request[34:38], "little") == p.timing.count == n
+        assert sha256(p.request).hexdigest() == digest
+    with pytest.raises(ValueError, match="78999.*79000"):
+        native_adc.sweep("CV", 0, -1000, 1000, 40, True, 200, 1, 3)
+    with pytest.raises(ValueError, match="缓冲区"):
+        native_adc.sweep("CV", 0, -1000, 1000, 200, True, 200, 1, 3)
+
+
+def check_scan_chunks(record, name, x, y):
+    import numpy as np
+
+    from voltlab.workflow import we1_data
+    from voltlab.workflow.it_columns import ScanColumns
+
+    initial = we1_data.items(replace(record, samples=()), status="正在接收", live=True, retain=False)
+    buffer = ScanColumns(initial, record.spec, record.plan)
+    [(prefix, (_, early, _, _))] = buffer.append(record.samples[:5])
+    buffer.append(record.samples[5:-3])
+    [(final, (_, ax, ay, _))] = buffer.append(record.samples[-3:])
+    np.testing.assert_array_equal(early, x[:5])
+    np.testing.assert_array_equal(ax, x)
+    np.testing.assert_array_equal(ay, y)
+    assert final.source.keys() == name.source.keys()
+    for key, column in name.source.items():
+        np.testing.assert_array_equal(prefix.source[key], column[:5])
+        np.testing.assert_array_equal(final.source[key], column)

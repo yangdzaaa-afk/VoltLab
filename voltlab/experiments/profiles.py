@@ -227,8 +227,8 @@ class Profile:
             self.phase("折返停留", hold)
         self.note = f"{rate * 1000:g} mV/s · {n} 段"
         self.notes.append(f"名义点间隔 {step / rate:.6g} s")
-        if self.is_on("auto") and k == "lsv" and rate > 0.01:
-            self.warnings.append("手册仅在 LSV 扫速 ≤10 mV/s 时支持自动量程")
+        if self.is_on("auto") and k in ("cv", "lsv") and rate > 0.01:
+            self.warnings.append(f"{k.upper()} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
         if self.is_on("aux") and rate >= 0.25:
             self.warnings.append("高速扫描下需核对辅助输入及延迟传输")
 

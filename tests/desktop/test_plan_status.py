@@ -29,6 +29,14 @@ def preview(row):
     return report
 
 
+def test_six_scan_segments_keep_the_user_step_instead_of_the_small_fixture_limit():
+    row = design("cv-rate")
+    row["fields"]["cl"] = "6"
+    result = preview(row)
+    assert result["encoding"] == "primary" and result["points"] == 4800
+    assert any(x["scope"] == "external-we1-only" and x["matches"] for x in result["routes"])
+
+
 def test_method_evidence_is_explicit_and_scope_is_not_inferred(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Preview tried to access a device or issue an offer")
@@ -104,7 +112,9 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
     "key,fields",
     [
         ("lsv-automatic", dict(v="11")),
-        ("cv-rate", dict(cl="6")),
+        ("cv-cycles", dict(auto="on")),
+        ("cv-automatic", dict(v="11")),
+        ("cv-rate", dict(cl="321")),
         ("cv-rate", dict(v="201")),
         ("bias", dict(freq="2500")),
         ("be-limit", dict(preTime="0.5")),
