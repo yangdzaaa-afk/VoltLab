@@ -220,7 +220,20 @@ def compact_lsv(raw):
     y = a[363:].astype(float).reshape(n, 1)
     if not np.isfinite(y).all():
         raise ValueError("记录中存在非法数值")
-    return Record("LSV", p, y, {"格式": "精简 LSV", "每通道点数": n, "核验范围": "无完整实验时间"})
+    return Record(
+        "LSV",
+        p,
+        y,
+        {
+            "格式": "精简 LSV",
+            "方法": "LSV",
+            "实验年份": int(u[127]),
+            "每通道点数": n,
+            "坐标来源": "原始采样参数（精简布局）",
+            "SHA-256": hashlib.sha256(raw).hexdigest(),
+            "核验范围": "无完整实验时间",
+        },
+    )
 
 
 def unpack(raw):

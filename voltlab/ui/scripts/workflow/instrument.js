@@ -1,18 +1,22 @@
 'use strict'
 
+// Keep the original strings and scientific/state values unchanged.
+const instrumentLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+const instrumentNotice = value => typeof runtimeNotice === 'function' ? runtimeNotice(value) : value
+
 const we1Bench = {
-  'i-t': '恒电位 ±5 mV，每 20 ms 采样，共 100 点。',
-  CPCR: '从 0 扫到 ±10 µA，速率 5 µA/s，每 20 ms 采样。',
-  ISTEP: '依次施加 ±10 µA、反向电流和 0，每段 0.5 s。',
-  CP: '±10 µA 交替，每段 0.5 s，每 20 ms 采样。正向从阴极段开始。',
-  BE: '恒电位 ±5 mV，持续 2 s，每 100 ms 采样。',
-  PSA: '±10 mV 沉积 0.5 s，恒流溶出至反向电位。沉积和溶出分开保存。',
-  HMV: '0 至 ±12 mV，每步 1 mV，共 12 点。RDE 设为零转速，调制为零。',
+  'i-t': ['恒电位 ±5 mV，每 20 ms 采样，共 100 点。', "Constant potential ±5 mV, sampled every 20 ms, 100 points."],
+  CPCR: ['从 0 扫到 ±10 µA，速率 5 µA/s，每 20 ms 采样。', "Sweep from 0 to ±10 µA at 5 µA/s; sample every 20 ms."],
+  ISTEP: ['依次施加 ±10 µA、反向电流和 0，每段 0.5 s。', "Apply ±10 µA, reverse current and zero in sequence, 0.5 s per segment."],
+  CP: ['±10 µA 交替，每段 0.5 s，每 20 ms 采样。正向从阴极段开始。', "Alternate ±10 µA, 0.5 s per segment, sampled every 20 ms. Forward starts with the cathodic segment."],
+  BE: ['恒电位 ±5 mV，持续 2 s，每 100 ms 采样。', "Constant potential ±5 mV for 2 s; sample every 100 ms."],
+  PSA: ['±10 mV 沉积 0.5 s，恒流溶出至反向电位。沉积和溶出分开保存。', "Deposit at ±10 mV for 0.5 s, then constant-current stripping to the reverse potential. Save deposition and stripping separately."],
+  HMV: ['0 至 ±12 mV，每步 1 mV，共 12 点。RDE 设为零转速，调制为零。', "0 to ±12 mV in 1 mV steps, 12 points. RDE speed and modulation are set to zero."],
 }
 
 function setBenchPorts(info, target, port, preferred = '') {
   const ports = target.value === 'local' ? info.ports : info.remote?.available ? [info.remote.port] : []
-  port.replaceChildren(new Option(ports.length ? '选择端口' : '未连接', ''), ...ports.map(p => new Option(p, p)))
+  port.replaceChildren(new Option(ports.length ? instrumentLabel('选择端口', "Choose port") : instrumentLabel('未连接', "Not connected"), ''), ...ports.map(p => new Option(p, p)))
   if (ports.includes(preferred)) port.value = preferred
   else if (ports.length === 1) port.value = ports[0]
 }
@@ -22,12 +26,12 @@ function benchPortBlocked(info, target, port) {
 }
 
 function benchPortIssue(info, target, port) {
-  if (benchPortBlocked(info, target, port)) return '工作站正在使用，或上次退出未确认。' +
-    '请现场核对。若上次退出未确认，验收人员需按接线对应的恢复步骤操作。'
+  if (benchPortBlocked(info, target, port)) return instrumentLabel('工作站正在使用，或上次退出未确认。', "The workstation is in use or the previous exit is unconfirmed. ") +
+    instrumentLabel('请现场核对。若上次退出未确认，验收人员需按接线对应的恢复步骤操作。', "Check on site. If the last exit was unconfirmed, follow the recovery procedure for the actual wiring.")
   if (port.value) return ''
-  if (target.value === 'remote') return info.remote?.issue || '远程验收端口未确认，请重新检测。'
-  return info.ports.length ? '请选择设备管理器中对应的 CP210x 端口。'
-    : '未发现可用的 CP210x。请检查工作站供电和 USB 连接，再点重新检测。'
+  if (target.value === 'remote') return instrumentNotice(info.remote?.issue) || instrumentLabel('远程验收端口未确认，请重新检测。', "Remote test port unconfirmed; detect again.")
+  return info.ports.length ? instrumentLabel('请选择设备管理器中对应的 CP210x 端口。', "Choose the corresponding CP210x port in Device Manager.")
+    : instrumentLabel('未发现可用的 CP210x。请检查工作站供电和 USB 连接，再点重新检测。', "No available CP210x. Check workstation power and USB, then detect again.")
 }
 
 // Pending methods have no device fields. They can enter an offline trial
@@ -39,53 +43,53 @@ function showMethodLimit(pane, choose, row, detail) {
   status.id = 'benchLimit'
   status.append(el('strong', detail.title), el('p', detail.why))
   const scope = el('div', '')
-  scope.append(el('b', '离线试读'), el('p', detail.trial))
+  scope.append(el('b', instrumentLabel('离线试读', "Offline trial")), el('p', detail.trial))
   const footer = el('div', '')
   footer.className = 'benchActions'
-  const trial = btn(key === code(tech) ? '按本次设定试读 ' + key : '试读 ' + key + ' 示例', () => signalInput.open(key))
+  const trial = btn(key === code(tech) ? instrumentLabel('按本次设定试读 ', "Try current settings: ") + key : instrumentLabel('试读 ', "Try ") + key + instrumentLabel(' 示例', " example"), () => signalInput.open(key))
   trial.className = 'primary'
   trial.id = 'benchTry'
-  const note = el('span', '合成数据，不连接仪器')
-  const bench = btn('运行 WE1 固定检查…', () => instrumentDialog('WE1/' + key))
+  const note = el('span', instrumentLabel('合成数据，不连接仪器', "Synthetic data; no instrument connection"))
+  const bench = btn(instrumentLabel('运行 WE1 固定检查…', "Run fixed WE1 check…"), () => instrumentDialog('WE1/' + key))
   footer.append(note, bench, trial)
   choose.onchange = () => guard(() => instrumentDialog(choose.value))
   pane.replaceChildren(row, status, scope, footer)
 }
 
 async function instrumentDialog(initial = code(tech)) {
-  if (playing || watching) throw Error('请先结束当前记录或目录监测')
+  if (playing || watching) throw Error(instrumentLabel('请先结束当前记录或目录监测', "Finish the current record or folder monitor first"))
   const pane = el('div', '')
   pane.id = 'benchPane'
-  dialog('工作站检查', [pane])
+  dialog(instrumentLabel('工作站检查', "Workstation check"), [pane])
   const types = {
-    OCPT: '开路电位',
-    ECN: '断夹检查 · 电流噪声',
-    ZERO: '硬件自检 · 零偏',
-    SENSE: '硬件自检 · 首档灵敏度',
-    CAL: '查看标定记录 · 只读',
-    'i-t': '计时电流',
-    CA: '计时电流 · 阶跃',
-    CC: '计时电量',
-    STEP: '多电位阶跃',
-    IPAD: '积分脉冲安培检测',
-    FTACV: '傅里叶交流伏安',
-    SSF: '扫描与阶跃',
-    CV: '循环伏安',
-    LSV: '线性扫描伏安',
-    SCV: '阶梯伏安',
-    TAFEL: 'Tafel 扫描',
-    DPV: '差分脉冲伏安',
-    NPV: '常规脉冲伏安',
-    SWV: '方波伏安',
-    DNPV: '差分常规脉冲伏安',
-    DPA: '差分脉冲电流',
-    DDPA: '双差分脉冲电流',
-    TPA: '三脉冲电流',
-    ACV: '交流伏安',
-    SHACV: '二次谐波交流伏安',
-    IMP: '交流阻抗 · 扫频',
-    IMPE: '定频阻抗 · 电位扫描',
-    IMPT: '定频阻抗 · 时间跟踪',
+    OCPT: instrumentLabel('开路电位', "Open-circuit potential"),
+    ECN: instrumentLabel('断夹检查 · 电流噪声', "Disconnected clips · Current noise"),
+    ZERO: instrumentLabel('硬件自检 · 零偏', "Hardware check · Zero offset"),
+    SENSE: instrumentLabel('硬件自检 · 首档灵敏度', "Hardware check · First-range sensitivity"),
+    CAL: instrumentLabel('查看标定记录 · 只读', "Calibration readout · Read-only"),
+    'i-t': instrumentLabel('计时电流', "Chronoamperometry"),
+    CA: instrumentLabel('计时电流 · 阶跃', "Chronoamperometry · Step"),
+    CC: instrumentLabel('计时电量', "Chronocoulometry"),
+    STEP: instrumentLabel('多电位阶跃', "Multi-potential step"),
+    IPAD: instrumentLabel('积分脉冲安培检测', "Integrated pulsed amperometric detection"),
+    FTACV: instrumentLabel('傅里叶交流伏安', "Fourier transform AC voltammetry"),
+    SSF: instrumentLabel('扫描与阶跃', "Sweep and step"),
+    CV: instrumentLabel('循环伏安', "Cyclic voltammetry"),
+    LSV: instrumentLabel('线性扫描伏安', "Linear sweep voltammetry"),
+    SCV: instrumentLabel('阶梯伏安', "Staircase voltammetry"),
+    TAFEL: instrumentLabel('Tafel 扫描', "Tafel sweep"),
+    DPV: instrumentLabel('差分脉冲伏安', "Differential pulse voltammetry"),
+    NPV: instrumentLabel('常规脉冲伏安', "Normal pulse voltammetry"),
+    SWV: instrumentLabel('方波伏安', "Square wave voltammetry"),
+    DNPV: instrumentLabel('差分常规脉冲伏安', "Differential normal pulse voltammetry"),
+    DPA: instrumentLabel('差分脉冲电流', "Differential pulse amperometry"),
+    DDPA: instrumentLabel('双差分脉冲电流', "Double differential pulse amperometry"),
+    TPA: instrumentLabel('三脉冲电流', "Triple pulse amperometry"),
+    ACV: instrumentLabel('交流伏安', "AC voltammetry"),
+    SHACV: instrumentLabel('二次谐波交流伏安', "Second harmonic AC voltammetry"),
+    IMP: instrumentLabel('交流阻抗 · 扫频', "AC impedance · Frequency sweep"),
+    IMPE: instrumentLabel('定频阻抗 · 电位扫描', "Fixed-frequency impedance · Potential sweep"),
+    IMPT: instrumentLabel('定频阻抗 · 时间跟踪', "Fixed-frequency impedance · Time tracking"),
   }
   const identify = (node, id) => {
     node.id = 'bench' + id
@@ -102,35 +106,40 @@ async function instrumentDialog(initial = code(tech)) {
     const section = document.createElement('optgroup')
     section.label = label
     for (const name of entries) {
-      const title = types[name] || methods[Object.keys(methods).find(k => code(k) === name)]?.[0]
+      let title = types[name]
+      if (!title) {
+        const key = Object.keys(methods).find(k => code(k) === name)
+        const rawTitle = methods[key]?.[0]
+        title = typeof uiLanguage !== 'undefined' ? uiLanguage.methodName(key, rawTitle) : rawTitle
+      }
       section.append(new Option(diagnostics.includes(name) ? title : name + '　' + title, prefix + name))
     }
     choose.append(section)
   }
-  addGroup('断夹输入', ['OCPT', 'ECN'])
-  addGroup('内置 1 kΩ 电阻', resistorChecks)
-  addGroup('外接 WE1 模拟电解池', Object.keys(we1Bench), 'WE1/')
-  addGroup('仪器自检', diagnostics)
-  addGroup('方法说明与离线试读', Object.keys(benchLimits))
+  addGroup(instrumentLabel('断夹输入', "Disconnected clips"), ['OCPT', 'ECN'])
+  addGroup(instrumentLabel('内置 1 kΩ 电阻', "Internal 1 kΩ resistor"), resistorChecks)
+  addGroup(instrumentLabel('外接 WE1 模拟电解池', "External WE1 dummy cell"), Object.keys(we1Bench), 'WE1/')
+  addGroup(instrumentLabel('仪器自检', "Instrument self-test"), diagnostics)
+  addGroup(instrumentLabel('方法说明与离线试读', "Method notes and offline trials"), Object.keys(benchLimits))
   choose.value = initial
-  if (!choose.value) throw Error('请核对当前方法，未读取端口')
+  if (!choose.value) throw Error(instrumentLabel('请核对当前方法，未读取端口', "Check the method. Ports have not been read."))
   if (initial.startsWith('WE1/')) {
     await showWe1Bench(pane, choose, field, initial.slice(4))
     return
   }
   if (Object.hasOwn(benchLimits, initial)) {
-    showMethodLimit(pane, choose, field('检查方法', choose), benchLimits[initial])
+    showMethodLimit(pane, choose, field(instrumentLabel('检查方法', "Check method"), choose), benchLimits[initial])
     return
   }
-  pane.append(el('p', '正在读取可用端口…'))
+  pane.append(el('p', instrumentLabel('正在读取可用端口…', "Reading available ports…")))
   const info = await api('instrumentInfo')
   if (!pane.isConnected || !$('box').open) return
   const head = el('div', '')
   head.className = 'benchHead'
-  const detect = identify(btn('重新检测', redetect), 'Detect')
-  detect.title = '只更新连接状态，保留本次填写的程序'
-  head.append(el('strong', 'CHI660E'), el('span', '固件 22.02　·　115200 baud　·　50 Hz'), detect)
-  const target = identify(select([['local', info.target], ...(info.remote ? [['remote', '实验电脑 USB · 远程验收']] : [])]), 'Target')
+  const detect = identify(btn(instrumentLabel('重新检测', "Detect again"), redetect), 'Detect')
+  detect.title = instrumentLabel('只更新连接状态，保留本次填写的程序', "Update connection status only; keep the configured program")
+  head.append(el('strong', 'CHI660E'), el('span', instrumentLabel('固件 22.02　·　115200 baud　·　50 Hz', "Firmware 22.02　·　115200 baud　·　50 Hz")), detect)
+  const target = identify(select([['local', info.target === '本机 USB' ? instrumentLabel('本机 USB', 'Local USB') : info.target], ...(info.remote ? [['remote', instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification")]] : [])]), 'Target')
   const port = identify(select([]), 'Port')
   const dt = identify(select([]), 'Interval')
   const duration = identify(el('input', ''), 'Duration')
@@ -147,12 +156,12 @@ async function instrumentDialog(initial = code(tech)) {
   const amplitude = identify(select([]), 'Amplitude')
   const hold = identify(numbers(info.internal.holds, 'ms'), 'Hold')
   hold.value = '1000'
-  const segments = identify(select([['2', '双阶跃'], ['1', '单阶跃']]), 'Segments')
-  const polarity = identify(select([['up', '先正向'], ['down', '先负向']]), 'Polarity')
+  const segments = identify(select([['2', instrumentLabel('双阶跃', "Double step")], ['1', instrumentLabel('单阶跃', "Single step")]]), 'Segments')
+  const polarity = identify(select([['up', instrumentLabel('先正向', "Positive first")], ['down', instrumentLabel('先负向', "Negative first")]]), 'Polarity')
   const width = identify(select(info.internal.widths.map((v) => [String(v), '±' + v + ' mV'])), 'Width')
   const rate = identify(numbers(info.internal.rates, 'mV/s'), 'Rate')
   rate.value = '20'
-  const direction = identify(select([['up', '先正扫'], ['down', '先负扫']]), 'Direction')
+  const direction = identify(select([['up', instrumentLabel('先正扫', "Positive scan first")], ['down', instrumentLabel('先负扫', "Negative scan first")]]), 'Direction')
   const pulseWidth = identify(select(info.internal.pulseWidths.map((v) => [String(v), '±' + v + ' mV'])), 'PulseWidth')
   const period = identify(select([]), 'Period')
   const hz = (v) => v >= 1000 ? +(v / 1000).toFixed(3) + ' kHz' : +v.toFixed(2) + ' Hz'
@@ -168,41 +177,41 @@ async function instrumentDialog(initial = code(tech)) {
   function selectBand() {
     const values = bands.get(band.value)
     const prev = +sampling.value
-    sampling.replaceChildren(...values.map((s) => new Option(s.density + ' 点 / 十倍频程', s.density)))
+    sampling.replaceChildren(...values.map((s) => new Option(s.density + instrumentLabel(' 点 / 十倍频程', " points/decade"), s.density)))
     if (values.some((s) => s.density === prev)) sampling.value = String(prev)
   }
   const plot = identify(select([
-    ['raw', 'Nyquist · 复平面'], ['bode', 'Bode · 幅值'], ['phase', 'Bode · 相位'], ['negative', 'Bode · 负相位'],
+    ['raw', instrumentLabel('Nyquist · 复平面', "Nyquist · Complex plane")], ['bode', instrumentLabel('Bode · 幅值', "Bode · Magnitude")], ['phase', instrumentLabel('Bode · 相位', "Bode · Phase")], ['negative', instrumentLabel('Bode · 负相位', "Bode · Negative phase")],
   ]), 'Plot')
-  const ddpaPlot = identify(select([['raw', '单路电流'], ['pulsePairs', '两组差值']]), 'PairPlot')
-  const ipadPlot = identify(select([['raw', '积分平均电流'], ['pulseCharge', '采样窗与整周期电量']]), 'IpadPlot')
+  const ddpaPlot = identify(select([['raw', instrumentLabel('单路电流', "Single-channel current")], ['pulsePairs', instrumentLabel('两组差值', "Two difference channels")]]), 'PairPlot')
+  const ipadPlot = identify(select([['raw', instrumentLabel('积分平均电流', "Integrated mean current")], ['pulseCharge', instrumentLabel('采样窗与整周期电量', "Sampling-window and full-cycle charge")]]), 'IpadPlot')
   const timePlot = identify(select([
-    ['raw', '电流'], ['chargeTime', '累积电量'], ['currentRatio', '电流比'],
+    ['raw', instrumentLabel('电流', "Current")], ['chargeTime', instrumentLabel('累积电量', "Accumulated charge")], ['currentRatio', instrumentLabel('电流比', "Current ratio")],
   ]), 'TimePlot')
   const probeFrequency = identify(select(info.internal.probeFrequencies.map((v) => [String(v), (v / 1000) + ' kHz'])), 'ProbeFrequency')
   const probeStep = identify(numbers(info.internal.probeSteps, 'mV'), 'ProbeStep')
-  const probeCount = identify(numbers(info.internal.probeCounts, '点'), 'ProbeCount')
+  const probeCount = identify(numbers(info.internal.probeCounts, instrumentLabel('点', "points")), 'ProbeCount')
   const frequency = identify(numbers(info.internal.frequencies, 'Hz'), 'Frequency')
   const ft = info.internal.fourier
   const ftBias = identify(select(ft.widths.flatMap((w) => [[String(w), '+' + w + ' mV'], [String(-w), '−' + w + ' mV']])), 'FtEnd')
-  const ftScan = identify(select([['2', '往返扫描'], ['1', '单向扫描']]), 'FtScan')
+  const ftScan = identify(select([['2', instrumentLabel('往返扫描', "Forward and reverse scan")], ['1', instrumentLabel('单向扫描', "One-way scan")]]), 'FtScan')
   const ftHz = identify(numbers(Object.keys(ft.rates), 'Hz'), 'FtHz')
   const ftSamples = identify(select([]), 'FtSamples')
   const ftPlot = identify(select([
-    ['all', '1–6 次谐波'], ['joint', '1–6 次 · 联合拟合'], ['h1', '基波'], ['spectrum', '频谱'], ['dc', '直流分量'],
-    ['rms', '交流有效值'], ['raw', '原始电流'],
+    ['all', instrumentLabel('1–6 次谐波', "1–6 harmonics")], ['joint', instrumentLabel('1–6 次 · 联合拟合', "1–6 harmonics · Joint fit")], ['h1', instrumentLabel('基波', "Fundamental")], ['spectrum', instrumentLabel('频谱', "Spectrum")], ['dc', instrumentLabel('直流分量', "DC component")],
+    ['rms', instrumentLabel('交流有效值', "AC RMS")], ['raw', instrumentLabel('原始电流', "Raw current")],
   ]), 'FtPlot')
   ftHz.value = '5'
   function ftGrid() {
     const last = +ftSamples.value || 128
     const options = ft.rates[ftHz.value]
-    ftSamples.replaceChildren(...options.map((k) => new Option(k + ' 点 · ' + k * +ftHz.value + ' 点/s', String(k))))
+    ftSamples.replaceChildren(...options.map((k) => new Option(k + instrumentLabel(' 点 · ', " points · ") + k * +ftHz.value + instrumentLabel(' 点/s', " points/s"), String(k))))
     if (options.includes(last)) ftSamples.value = String(last)
   }
   const channel = identify(select([]), 'Channel')
   const phaseWidth = identify(numbers(info.internal.phaseWidths, 'mV'), 'PhaseWidth')
   const phase = identify(numbers(info.internal.phaseMs, 'ms'), 'Phase')
-  const cycles = identify(numbers(info.internal.cycleCounts, '次'), 'Cycles')
+  const cycles = identify(numbers(info.internal.cycleCounts, instrumentLabel('次', "cycles")), 'Cycles')
   cycles.value = '10'
   phase.value = '100'
   const ssf = sweepStepEditor(info.internal.ssf, reset)
@@ -218,18 +227,18 @@ async function instrumentDialog(initial = code(tech)) {
   const isolated = identify(el('input', ''), 'Isolated')
   isolated.type = 'checkbox'
   confirm.className = 'benchVerify'
-  confirm.append(isolated, el('span', '端口正确、仪器空闲，电极夹已脱离电解池'))
+  confirm.append(isolated, el('span', instrumentLabel('端口正确、仪器空闲，电极夹已脱离电解池', "Correct port; instrument idle; electrode clips disconnected from the cell")))
   const report = identify(el('div', ''), 'ZeroReport')
   const feedback = identify(el('output', ''), 'Value')
   feedback.setAttribute('aria-live', 'polite')
-  const one = identify(btn('单次读数', () => begin(false)), 'Spot')
+  const one = identify(btn(instrumentLabel('单次读数', "Single reading"), () => begin(false)), 'Spot')
   const start = identify(btn('', () => begin(true)), 'Begin')
   start.className = 'primary'
   const footer = el('div', '')
   footer.className = 'benchActions'
   footer.append(one, start)
   const reference = $('kind').value === 'total'
-    ? 'RHE 总偏移 ' + $('offset').value + ' V'
+    ? instrumentLabel('RHE 总偏移 ', "Total RHE offset ") + $('offset').value + ' V'
     : [$('kind').selectedOptions[0]?.textContent, 'pH ' + $('ph').value, $('temp').value + ' °C'].join(' · ')
   let busy = false
   let inspection = null
@@ -326,15 +335,15 @@ async function instrumentDialog(initial = code(tech)) {
     if (diagnostics.includes(choose.value)) {
       const cal = choose.value === 'CAL'
       const sense = choose.value === 'SENSE'
-      summary.textContent = cal ? '4 档输入　·　4 档交流输出　·　高速计时电量' : '0 mV　·　6 档电流通道和 1 个电位通道'
+      summary.textContent = cal ? instrumentLabel('4 档输入　·　4 档交流输出　·　高速计时电量', "4 input ranges　·　4 AC output ranges　·　High-speed charge") : instrumentLabel('0 mV　·　6 档电流通道和 1 个电位通道', "0 mV　·　6 current ranges and 1 potential channel")
       summary.classList.remove('invalid')
       if (sense) {
-        summary.textContent = '1 µA/V 档　·　−8.1 和 −0.1 mV'
+        summary.textContent = instrumentLabel('1 µA/V 档　·　−8.1 和 −0.1 mV', "1 µA/V range　·　−8.1 and −0.1 mV")
         explainSensitivity(description, inspection)
       } else if (cal) explainCalibration(description, inspection)
-      else description.textContent = '检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。'
+      else description.textContent = instrumentLabel('检查内部读数在零输入时的偏差，判限 ±10 mV。不执行增益测试，不改写标定。通过后仍需单独核对接线。', "Check internal reading deviation at zero input against ±10 mV. No gain test or calibration changes. Wiring still requires a separate check even if this passes.")
       one.hidden = one.disabled = true
-      start.textContent = busy ? '正在检查…' : cal ? '读取标定' : sense ? '检查灵敏度' : '开始零偏检查'
+      start.textContent = busy ? instrumentLabel('正在检查…', "Checking…") : cal ? instrumentLabel('读取标定', "Read calibration") : sense ? instrumentLabel('检查灵敏度', "Check sensitivity") : instrumentLabel('开始零偏检查', "Start zero-offset check")
       start.disabled = busy || !isolated.checked || !canUsePort
       choose.disabled = detect.disabled = busy
       target.disabled = busy || target.options.length < 2
@@ -350,69 +359,69 @@ async function instrumentDialog(initial = code(tech)) {
       : ['STEP', 'IPAD', 'SSF', 'FTACV'].includes(choose.value) ? !p.problem : impedance || isAlternating() || isScan() || isStep() || isPulse() || isTimedPulse() || (p.points >= 2 && p.points <= max && seconds <= +duration.max &&
       Math.abs(+duration.value / p.interval - p.points) < 1e-6)
     const method = choose.value
-    const load = p.noiseCurrent ? '断夹电流 · 100 µA/V' : p.internal ? '内置 1 kΩ 电阻' : '开路输入'
+    const load = p.noiseCurrent ? instrumentLabel('断夹电流 · 100 µA/V', "Disconnected-clip current · 100 µA/V") : p.internal ? instrumentLabel('内置 1 kΩ 电阻', "Internal 1 kΩ resistor") : instrumentLabel('开路输入', "Open-circuit input")
     summary.textContent = p.problem || (impedance
-      ? load + '　·　' + p.points + ' 点　·　' + (method === 'IMP' ? '采集约 ' + sweep().estimate + ' 秒' : '约 2 秒 / 点')
+      ? load + '　·　' + p.points + instrumentLabel(' 点　·　', " points　·　") + (method === 'IMP' ? instrumentLabel('采集约 ', "About ") + sweep().estimate + instrumentLabel(' 秒', " s") : instrumentLabel('约 2 秒 / 点', "About 2 s/point"))
       : valid
-        ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + ' 点'
-      : '时长应为间隔的整数倍，2 至 ' + max + ' 点，最多 ' + duration.max + ' 秒。')
+        ? load + '　·　' + seconds + ' s　·　' + p.points.toLocaleString() + instrumentLabel(' 点', " points")
+      : instrumentLabel('时长应为间隔的整数倍，2 至 ', "Duration must be an integer multiple of the interval, 2 to ") + max + instrumentLabel(' 点，最多 ', " points, at most ") + duration.max + instrumentLabel(' 秒。', " s."))
     summary.classList.toggle('invalid', !valid)
     let path = ''
     if (method === 'FTACV') {
       const seq = '0 → ' + ftBias.value + (ftScan.value === '2' ? ' → 0' : '')
-      path = seq + ' mV，叠加 ' + ft.amplitude + ' mV 正弦波。共 ' + ft.total / +ftSamples.value + ' 个周期。'
+      path = seq + instrumentLabel(' mV，叠加 ', " mV with a ") + ft.amplitude + instrumentLabel(' mV 正弦波。共 ', " mV sine wave. Total ") + ft.total / +ftSamples.value + instrumentLabel(' 个周期。', " cycles.")
       ftSamples.disabled = busy || ftSamples.options.length < 2
     } else if (method === 'SSF') {
       ssf.lock(busy)
-      path = (p.internal.increment === 1 ? '每 1 mV 记录一个扫描点。' : '每个扫描点取 ' + p.internal.increment + ' 次读数的均值。') + '阶跃电量按段重新起算。'
+      path = (p.internal.increment === 1 ? instrumentLabel('每 1 mV 记录一个扫描点。', "Record one scan point per 1 mV. ") : instrumentLabel('每个扫描点取 ', "Each scan point averages ") + p.internal.increment + instrumentLabel(' 次读数的均值。', " readings. ")) + instrumentLabel('阶跃电量按段重新起算。', "Step charge restarts for each segment.")
     } else if (method === 'IPAD') {
-      path = '每轮记录一个平均电流，另存过载检测读数。'
+      path = instrumentLabel('每轮记录一个平均电流，另存过载检测读数。', "Record one mean current per cycle; save overload detection readings separately.")
       ipad.lock(busy)
     } else if (method === 'STEP') {
-      path = '初始 0 mV。每轮 ' + p.internal.levels.length + ' 段，按原始点计算分段均值和累积电量。'
+      path = instrumentLabel('初始 0 mV。每轮 ', "Initial 0 mV. Each cycle has ") + p.internal.levels.length + instrumentLabel(' 段，按原始点计算分段均值和累积电量。', " segments; calculate segment mean and accumulated charge from raw points.")
       program.lock(busy)
     } else if (isStep()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       const sequence = [0, v, method === 'CC' ? 0 : -v].slice(0, 1 + p.internal.segments)
-      path = sequence.join(' → ') + ' mV，每段 100 点，间隔 ' + (p.interval * 1000) + ' ms。'
+      path = sequence.join(' → ') + instrumentLabel(' mV，每段 100 点，间隔 ', " mV, 100 points per segment, interval ") + (p.interval * 1000) + instrumentLabel(' ms。', " ms.")
     } else if (isScan()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +
-        (method === 'SCV' ? '4' : '1') + ' mV / 点。'
+        (method === 'SCV' ? '4' : '1') + instrumentLabel(' mV / 点。', " mV/point.")
     } else if (method === 'IMP') {
       const { first, last } = sweep()
-      path = '图中频率 ' + hz(first) + ' → ' + hz(last) + '。直流 0 mV，正弦 5 mV。'
+      path = instrumentLabel('图中频率 ', "Plot frequencies ") + hz(first) + ' → ' + hz(last) + instrumentLabel('。直流 0 mV，正弦 5 mV。', ". DC 0 mV, sine 5 mV.")
       path += p.internal.low < 100
-        ? '首次载入波形约 12 秒。低频段保留两路相位累加值。'
-        : '保存两路原码和合成器频率。'
+        ? instrumentLabel('首次载入波形约 12 秒。低频段保留两路相位累加值。', "Initial waveform loading takes about 12 s. Two phase accumulators are retained at low frequencies.")
+        : instrumentLabel('保存两路原码和合成器频率。', "Save two raw-code channels and synthesizer frequency.")
     } else if (isSpectral()) {
       const dc = method === 'IMPT' ? '0 mV' : p.internal.up ? '−10 → 10 mV' : '10 → −10 mV'
-      path = dc + '，叠加 5 mV 正弦波。同步保存阻抗、相位、实收时间和原始波形。'
+      path = dc + instrumentLabel('，叠加 5 mV 正弦波。同步保存阻抗、相位、实收时间和原始波形。', " with a 5 mV sine wave. Save impedance, phase, actual arrival time and raw waveform together.")
     } else if (isAlternating()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
-      path = [-v, v].join(' → ') + ' mV，步长 2 mV，叠加 5 mV 正弦波。幅值、同相和正交同步保存。'
+      path = [-v, v].join(' → ') + instrumentLabel(' mV，步长 2 mV，叠加 5 mV 正弦波。幅值、同相和正交同步保存。', " mV, 2 mV step with a 5 mV sine wave. Save magnitude, in-phase and quadrature together.")
     } else if (isTimedPulse()) {
       const a = p.internal.width * (p.internal.up ? 1 : -1)
       const sequence = method === 'DDPA' ? [0, a, -a, 0, -a, a] : [0, a, -a]
-      path = sequence.join(' → ') + ' mV。'
-      path += method === 'DDPA' ? '每周期 4 路。' : method === 'TPA' ? '采第 3 步电流。' : '保存两次读数和差值。'
+      path = sequence.join(' → ') + instrumentLabel(' mV。', " mV.")
+      path += method === 'DDPA' ? instrumentLabel('每周期 4 路。', "Four channels per cycle.") : method === 'TPA' ? instrumentLabel('采第 3 步电流。', "Sample the current in step 3.") : instrumentLabel('保存两次读数和差值。', "Save both readings and the difference.")
     } else if (isPulse()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
-      path = [-v, v].join(' → ') + ' mV，步长 1 mV'
-      path += method === 'NPV' ? '，脉宽 50 ms。' : '，脉冲幅度 5 mV。'
-      if (method === 'SWV') path += '三路同时保存。'
+      path = [-v, v].join(' → ') + instrumentLabel(' mV，步长 1 mV', " mV, 1 mV step")
+      path += method === 'NPV' ? instrumentLabel('，脉宽 50 ms。', ", 50 ms pulse width.") : instrumentLabel('，脉冲幅度 5 mV。', ", 5 mV pulse amplitude.")
+      if (method === 'SWV') path += instrumentLabel('三路同时保存。', "Save all three channels.")
     } else if (p.internal) {
-      path = '恒电位 ' + p.internal.mv + ' mV。'
+      path = instrumentLabel('恒电位 ', "Constant potential ") + p.internal.mv + instrumentLabel(' mV。', " mV.")
     }
     const proof = info.internal.loadTests.includes(method)
     description.textContent = p.noiseCurrent
-      ? '先检查七个零偏读数，再记录电流和噪声统计。电极夹保持断开，不施加激励波形。此处读数不能用于评价样品。'
+      ? instrumentLabel('先检查七个零偏读数，再记录电流和噪声统计。电极夹保持断开，不施加激励波形。此处读数不能用于评价样品。', "Check seven zero-offset readings first, then record current and noise statistics. Keep clips disconnected; no excitation waveform is applied. These readings cannot evaluate samples.")
       : p.internal
-      ? path + (proof ? '先核对 1 kΩ 内阻响应和采集档零点。仅作自检，不换算 RHE。' : '不套用样品条件，不换算 RHE 或电流密度。')
-      : '显示换算　' + reference + '。悬空读数不能作为样品电位。'
+      ? path + (proof ? instrumentLabel('先核对 1 kΩ 内阻响应和采集档零点。仅作自检，不换算 RHE。', "First check the internal 1 kΩ resistor response and acquisition-range zero. Self-test only; no RHE conversion.") : instrumentLabel('不套用样品条件，不换算 RHE 或电流密度。', "No sample conditions, RHE conversion or current-density normalization."))
+      : instrumentLabel('显示换算　', "Display conversion　") + reference + instrumentLabel('。悬空读数不能作为样品电位。', ". Floating-input readings are not sample potentials.")
     one.hidden = !!p.internal || !!p.noiseCurrent
     one.disabled = busy || !isolated.checked || !canUsePort || one.hidden
-    start.textContent = p.noiseCurrent ? '开始电流检查' : p.internal ? '开始内置电阻检查' : '开始连续采集'
+    start.textContent = p.noiseCurrent ? instrumentLabel('开始电流检查', "Start current check") : p.internal ? instrumentLabel('开始内置电阻检查', "Start internal-resistor check") : instrumentLabel('开始连续采集', "Start continuous acquisition")
     start.disabled = busy || !isolated.checked || !canUsePort || !valid
     for (const control of [choose, noiseDT, noiseSeconds, dt, duration, width, rate, direction, level, amplitude, hold, segments, polarity, pulseWidth, period, channel, phase, phaseWidth, cycles, frequency, band, sampling, plot, timePlot, probeFrequency, probeCount, probeStep, ftBias, ftScan, ftPlot, ftHz, detect]) control.disabled = busy
     sampling.disabled = busy || sampling.options.length < 2
@@ -437,10 +446,10 @@ async function instrumentDialog(initial = code(tech)) {
     if (Object.hasOwn(benchLimits, method)) {
       isolated.checked = false
       start.disabled = one.disabled = true
-      showMethodLimit(pane, choose, field('检查方法', choose), benchLimits[method])
+      showMethodLimit(pane, choose, field(instrumentLabel('检查方法', "Check method"), choose), benchLimits[method])
       return
     }
-    const rows = [field('检查方法', choose)]
+    const rows = [field(instrumentLabel('检查方法', "Check method"), choose)]
     if (diagnostics.includes(method)) {
       settings.replaceChildren(...rows)
       reset()
@@ -448,42 +457,42 @@ async function instrumentDialog(initial = code(tech)) {
     }
     if (method === 'FTACV') {
       ftGrid()
-      rows.push(field('扫描方式', ftScan), field('终点电位', ftBias), field('基频', ftHz), field('每周期', ftSamples), field('实时图', ftPlot))
+      rows.push(field(instrumentLabel('扫描方式', "Scan mode"), ftScan), field(instrumentLabel('终点电位', "End potential"), ftBias), field(instrumentLabel('基频', "Fundamental frequency"), ftHz), field(instrumentLabel('每周期', "Per cycle"), ftSamples), field(instrumentLabel('实时图', "Live plot"), ftPlot))
     } else if (method === 'SSF') {
-      rows.push(field('扫描增量', ssf.increment), field('阶跃采样', ssf.interval))
+      rows.push(field(instrumentLabel('扫描增量', "Scan increment"), ssf.increment), field(instrumentLabel('阶跃采样', "Step sampling"), ssf.interval))
     } else if (method === 'IPAD') {
-      rows.push(field('循环次数', ipad.cycles))
+      rows.push(field(instrumentLabel('循环次数', "Cycles"), ipad.cycles))
     } else if (method === 'STEP') {
-      rows.push(field('采样间隔', program.interval), field('循环次数', program.cycles))
+      rows.push(field(instrumentLabel('采样间隔', "Sampling interval"), program.interval), field(instrumentLabel('循环次数', "Cycles"), program.cycles))
     } else if (isStep()) {
       const last = +amplitude.value
       const options = info.internal.steps[method]
       amplitude.replaceChildren(...options.map((v) => new Option(v + ' mV', String(v))))
       if (options.includes(last)) amplitude.value = String(last)
-      rows.push(field('阶跃方式', segments), field('幅度', amplitude), field('每段时长', hold), field('第一段', polarity))
+      rows.push(field(instrumentLabel('阶跃方式', "Step mode"), segments), field(instrumentLabel('幅度', "Amplitude"), amplitude), field(instrumentLabel('每段时长', "Segment duration"), hold), field(instrumentLabel('第一段', "First segment"), polarity))
     } else if (isScan()) {
       if (method === 'SCV') rate.value = '20'
-      rows.push(field('电位范围', width), field('扫速', rate), field('扫描方向', direction))
+      rows.push(field(instrumentLabel('电位范围', "Potential range"), width), field(instrumentLabel('扫速', "Scan rate"), rate), field(instrumentLabel('扫描方向', "Scan direction"), direction))
     } else if (method === 'IMP') {
       selectBand()
-      rows.push(field('扫描频段', band), field('取点密度', sampling), field('实时图', plot))
+      rows.push(field(instrumentLabel('扫描频段', "Frequency band"), band), field(instrumentLabel('取点密度', "Point density"), sampling), field(instrumentLabel('实时图', "Live plot"), plot))
     } else if (isSpectral()) {
-      rows.push(field('正弦频率', probeFrequency))
-      if (method === 'IMPE') rows.push(field('电位步长', probeStep), field('扫描方向', direction))
-      else rows.push(field('采集点数', probeCount))
+      rows.push(field(instrumentLabel('正弦频率', "Sine frequency"), probeFrequency))
+      if (method === 'IMPE') rows.push(field(instrumentLabel('电位步长', "Potential step"), probeStep), field(instrumentLabel('扫描方向', "Scan direction"), direction))
+      else rows.push(field(instrumentLabel('采集点数', "Points to acquire"), probeCount))
     } else if (isAlternating()) {
-      rows.push(field('电位范围', width), field('正弦频率', frequency), field('扫描方向', direction))
+      rows.push(field(instrumentLabel('电位范围', "Potential range"), width), field(instrumentLabel('正弦频率', "Sine frequency"), frequency), field(instrumentLabel('扫描方向', "Scan direction"), direction))
     } else if (isTimedPulse()) {
-      rows.push(field('幅度', phaseWidth), field('脉冲顺序', polarity), field('每步时长', phase), field('循环次数', cycles))
+      rows.push(field(instrumentLabel('幅度', "Amplitude"), phaseWidth), field(instrumentLabel('脉冲顺序', "Pulse order"), polarity), field(instrumentLabel('每步时长', "Step duration"), phase), field(instrumentLabel('循环次数', "Cycles"), cycles))
     } else if (isPulse()) {
       const square = method === 'SWV'
       const options = info.internal.pulses[method]
       const previous = +period.value
       period.replaceChildren(...options.map((v) => new Option(square ? 1000 / v + ' Hz' : v + ' ms', String(v))))
       period.value = options.includes(previous) ? String(previous) : '200'
-      rows.push(field('电位范围', pulseWidth), field(square ? '频率' : '周期', period), field('扫描方向', direction))
+      rows.push(field(instrumentLabel('电位范围', "Potential range"), pulseWidth), field(square ? instrumentLabel('频率', "Frequency") : instrumentLabel('周期', "Period"), period), field(instrumentLabel('扫描方向', "Scan direction"), direction))
     } else if (method === 'ECN') {
-      rows.push(field('采样间隔', noiseDT), field('时长', noiseSeconds))
+      rows.push(field(instrumentLabel('采样间隔', "Sampling interval"), noiseDT), field(instrumentLabel('时长', "Duration"), noiseSeconds))
     } else {
       const current = dt.value || (tech === 'ocp' ? fields().dt : '')
       const it = method === 'i-t'
@@ -491,20 +500,20 @@ async function instrumentDialog(initial = code(tech)) {
       dt.replaceChildren(...values.map((v) => new Option(v >= 1 ? v + ' s' : Math.round(v * 1000) + ' ms', String(v))))
       dt.value = values.includes(+current) ? String(+current) : '0.1'
       duration.max = it ? '30' : '300'
-      if (it) rows.push(field('测试电位', level))
-      rows.push(field('采样间隔', dt), field('时长 / s', duration))
+      if (it) rows.push(field(instrumentLabel('测试电位', "Test potential"), level))
+      rows.push(field(instrumentLabel('采样间隔', "Sampling interval"), dt), field(instrumentLabel('时长 / s', "Duration / s"), duration))
     }
-    if (method === 'DDPA') rows.push(field('实时图', ddpaPlot))
-    if (method === 'IPAD') rows.push(field('实时图', ipadPlot))
+    if (method === 'DDPA') rows.push(field(instrumentLabel('实时图', "Live plot"), ddpaPlot))
+    if (method === 'IPAD') rows.push(field(instrumentLabel('实时图', "Live plot"), ipadPlot))
     if (['i-t', 'CA', 'STEP'].includes(method)) {
       timePlot.options[2].disabled = timePlot.options[2].hidden = method !== 'i-t'
       if (method !== 'i-t' && timePlot.value === 'currentRatio') timePlot.value = 'raw'
-      rows.push(field('实时图', timePlot))
+      rows.push(field(instrumentLabel('实时图', "Live plot"), timePlot))
     }
     const labels = info.internal.channels[method]
     if (labels) {
       channel.replaceChildren(...labels.map((s, i) => new Option(s, i)))
-      rows.push(field('显示通道', channel))
+      rows.push(field(instrumentLabel('显示通道', "Display channel"), channel))
     }
     if (method === 'SSF') {
       const form = el('div', '')
@@ -519,7 +528,7 @@ async function instrumentDialog(initial = code(tech)) {
     } else if (method === 'STEP') {
       const form = el('div', '')
       form.className = 'programForm'
-      form.append(...rows, el('p', '每段可设 −' + info.internal.stepProgram.maxMv + ' 到 ' + info.internal.stepProgram.maxMv + ' mV 的整数电位。时长按采样间隔的倍数填写。'))
+      form.append(...rows, el('p', instrumentLabel('每段可设 −', "Each segment allows an integer potential from −") + info.internal.stepProgram.maxMv + instrumentLabel(' 到 ', " to ") + info.internal.stepProgram.maxMv + instrumentLabel(' mV 的整数电位。时长按采样间隔的倍数填写。', " mV. Enter duration in whole multiples of the sampling interval.")))
       settings.replaceChildren(form, program.panel)
     } else settings.replaceChildren(...rows)
     reset()
@@ -529,21 +538,21 @@ async function instrumentDialog(initial = code(tech)) {
     busy = true
     const current = target.value
     const previous = port.value
-    port.replaceChildren(new Option('检测中…', ''))
-    issueRow.textContent = current === 'remote' ? '正在连接实验电脑并检查 USB 端口…' : '正在读取可用端口…'
+    port.replaceChildren(new Option(instrumentLabel('检测中…', "Detecting…"), ''))
+    issueRow.textContent = current === 'remote' ? instrumentLabel('正在连接实验电脑并检查 USB 端口…', "Connecting to the lab PC and checking USB ports…") : instrumentLabel('正在读取可用端口…', "Reading available ports…")
     reset()
     try {
       const fresh = await api('instrumentInfo', { target: current })
       if (!pane.isConnected || !$('box').open) return
       Object.assign(info, fresh)
-      if (info.remote && target.options.length === 1) target.add(new Option('实验电脑 USB · 远程验收', 'remote'))
+      if (info.remote && target.options.length === 1) target.add(new Option(instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification"), 'remote'))
       setBenchPorts(info, target, port, previous)
       issueRow.textContent = benchPortIssue(info, target, port)
     } catch (e) {
       info.ports = []
-      if (info.remote) info.remote = { available: false, issue: '检测失败，请重新检测。' }
-      port.replaceChildren(new Option('未连接', ''))
-      issueRow.textContent = e.message || '检测失败，请重新检测。'
+      if (info.remote) info.remote = { available: false, issue: instrumentLabel('检测失败，请重新检测。', "Detection failed; detect again.") }
+      port.replaceChildren(new Option(instrumentLabel('未连接', "Not connected"), ''))
+      issueRow.textContent = instrumentNotice(e.message) || instrumentLabel('检测失败，请重新检测。', "Detection failed; detect again.")
     } finally {
       busy = false
       reset()
@@ -563,25 +572,25 @@ async function instrumentDialog(initial = code(tech)) {
         report.replaceChildren()
         inspection = null
         if (choose.value === 'CAL') {
-          feedback.textContent = '正在核对固件和读取标定…'
+          feedback.textContent = instrumentLabel('正在核对固件和读取标定…', "Checking firmware and reading calibration…")
           inspection = await api('instrumentCalibration', common)
           showCalibration(report, inspection)
         } else if (choose.value === 'SENSE') {
-          feedback.textContent = '正在检查零偏和首档灵敏度…'
+          feedback.textContent = instrumentLabel('正在检查零偏和首档灵敏度…', "Checking zero offset and first-range sensitivity…")
           inspection = await api('instrumentSensitivity', common)
           showOffsets(report, inspection)
         } else {
-          feedback.textContent = '正在核对固件、读取标定和测量零偏…'
+          feedback.textContent = instrumentLabel('正在核对固件、读取标定和测量零偏…', "Checking firmware, reading calibration and measuring zero offset…")
           showOffsets(report, await api('instrumentOffsets', common))
         }
         feedback.textContent = ''
         return
       }
       if (!series) {
-        feedback.textContent = target.value === 'remote' ? '正在连接实验电脑并读取…' : '正在读取…'
+        feedback.textContent = target.value === 'remote' ? instrumentLabel('正在连接实验电脑并读取…', "Connecting to lab PC and reading…") : instrumentLabel('正在读取…', "Reading…")
         const r = await api('instrumentSpot', common)
-        feedback.textContent = '空载输入　' + (r.potential_V * 1000).toFixed(3) + ' mV' +
-          (r.near_limit ? '　接近量程上限' : '') + '　·　端口已关闭'
+        feedback.textContent = instrumentLabel('空载输入　', "Unloaded input　") + (r.potential_V * 1000).toFixed(3) + ' mV' +
+          (r.near_limit ? instrumentLabel('　接近量程上限', "　Near range limit") : '') + instrumentLabel('　·　端口已关闭', "　·　Port closed")
         return
       }
       const last = { files, view, ...payload() }
@@ -618,7 +627,7 @@ async function instrumentDialog(initial = code(tech)) {
   const link = el('div', '')
   link.className = 'benchLink'
   link.append(target, port)
-  pane.replaceChildren(head, field('连接', link), issueRow, settings, summary, description, report, confirm, feedback, footer)
+  pane.replaceChildren(head, field(instrumentLabel('连接', "Connection"), link), issueRow, settings, summary, description, report, confirm, feedback, footer)
   link.previousElementSibling.htmlFor = target.id
   layout()
   setBenchPorts(info, target, port)
@@ -627,16 +636,16 @@ async function instrumentDialog(initial = code(tech)) {
 }
 
 async function showWe1Bench(pane, choose, field, method) {
-  const methodRow = field('检查方法', choose)
-  pane.replaceChildren(methodRow, el('p', '正在检查 USB 连接…'))
+  const methodRow = field(instrumentLabel('检查方法', "Check method"), choose)
+  pane.replaceChildren(methodRow, el('p', instrumentLabel('正在检查 USB 连接…', "Checking USB connection…")))
   choose.onchange = () => guard(() => instrumentDialog(choose.value))
   const info = await api('instrumentInfo')
   if (!pane.isConnected || !$('box').open) return
   const locate = (node, id) => { node.id = 'benchWE1' + id; return node }
-  const target = locate(select([['local', '本机 USB'], ...(info.remote ? [['remote', '实验电脑 USB · 远程验收']] : [])]), 'Target')
+  const target = locate(select([['local', instrumentLabel('本机 USB', "Local USB")], ...(info.remote ? [['remote', instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification")]] : [])]), 'Target')
   const port = locate(select([]), 'Port')
-  const direction = locate(select([['up', '正向'], ['down', '反向']]), 'Direction')
-  const segments = locate(select([1, 2, 3, 4].map(n => [String(n), n + ' 段'])), 'Segments')
+  const direction = locate(select([['up', instrumentLabel('正向', "Forward")], ['down', instrumentLabel('反向', "Reverse")]]), 'Direction')
+  const segments = locate(select([1, 2, 3, 4].map(n => [String(n), n + instrumentLabel(' 段', " segments")])), 'Segments')
   segments.value = '2'
   const check = (id, message) => {
     const row = el('label', '')
@@ -646,17 +655,17 @@ async function showWe1Bench(pane, choose, field, method) {
     row.append(box, el('span', message))
     return [row, box]
   }
-  const [wiring, connected] = check('Connected', '已核对端口。仪器空闲，只接 WE1 模拟电解池，黑色感测夹悬空。')
-  const [rde, disconnected] = check('RDE', '背面两个 RDE 接口均空置。')
+  const [wiring, connected] = check('Connected', instrumentLabel('已核对端口。仪器空闲，只接 WE1 模拟电解池，黑色感测夹悬空。', "Port checked. Instrument idle. Connect only the WE1 dummy cell; leave the black sense clip floating."))
+  const [rde, disconnected] = check('RDE', instrumentLabel('背面两个 RDE 接口均空置。', "Both rear RDE connectors are unused."))
   const issue = locate(el('p', ''), 'Issue')
   issue.setAttribute('role', 'status')
   const blocked = () => benchPortBlocked(info, target, port)
   const head = el('div', '')
   head.className = 'benchHead'
-  const detect = btn('重新检测', redetect)
-  head.append(el('strong', 'CHI660E'), el('span', '固件 22.02 · WE1 模拟电解池'), detect)
+  const detect = btn(instrumentLabel('重新检测', "Detect again"), redetect)
+  head.append(el('strong', 'CHI660E'), el('span', instrumentLabel('固件 22.02 · WE1 模拟电解池', "Firmware 22.02 · WE1 dummy cell")), detect)
   let busy = false
-  const start = locate(btn('开始 WE1 检查', async () => {
+  const start = locate(btn(instrumentLabel('开始 WE1 检查', "Start WE1 check"), async () => {
     if (busy || !valid() || !pane.isConnected || !$('box').open) return
     busy = true
     valid()
@@ -673,18 +682,18 @@ async function showWe1Bench(pane, choose, field, method) {
       reset()
     }
   }), 'Begin')
-  const recover = locate(btn('恢复工作站空闲', async () => {
+  const recover = locate(btn(instrumentLabel('恢复工作站空闲', "Restore workstation idle state"), async () => {
     if (busy || !blocked() || !connected.checked) return
-    if (!window.confirm('请确认你已给工作站断电再开机，且仍然只接 WE1 模拟电解池。继续后只发空闲指令。')) return
+    if (!window.confirm(instrumentLabel('请确认你已给工作站断电再开机，且仍然只接 WE1 模拟电解池。继续后只发空闲指令。', "Confirm the workstation was powered off and on again and remains connected only to the WE1 dummy cell. Continuing sends only the idle command."))) return
     busy = true
     valid()
     try {
       const result = await api('instrumentWe1Recover', { port: port.value, powerCycled: true, we1Connected: true })
       if (result.ok) {
         info.blockedPorts = (info.blockedPorts || []).filter(p => p !== port.value)
-        issue.textContent = '已发送空闲序列并关闭串口。请重新核对接线再开始。'
+        issue.textContent = instrumentLabel('已发送空闲序列并关闭串口。请重新核对接线再开始。', "Idle sequence sent and serial port closed. Check the wiring again before starting.")
       } else {
-        issue.textContent = '仍未确认空闲。' + result.error
+        issue.textContent = instrumentLabel('仍未确认空闲。', "Idle state remains unconfirmed. ") + instrumentNotice(result.error)
       }
     } finally {
       busy = false
@@ -697,7 +706,7 @@ async function showWe1Bench(pane, choose, field, method) {
     start.disabled = busy || !ready
     recover.hidden = !blocked()
     recover.disabled = busy || !connected.checked
-    start.textContent = busy ? '正在启动…' : '开始 WE1 检查'
+    start.textContent = busy ? instrumentLabel('正在启动…', "Starting…") : instrumentLabel('开始 WE1 检查', "Start WE1 check")
     for (const node of [detect, choose, target, direction, segments, connected, disconnected]) node.disabled = busy
     target.disabled = busy || target.options.length < 2
     port.disabled = busy || port.options.length < 2
@@ -711,19 +720,19 @@ async function showWe1Bench(pane, choose, field, method) {
     if (busy) return
     busy = true
     const previous = port.value
-    port.replaceChildren(new Option('检测中…', ''))
-    issue.textContent = '正在检测所选的连接…'
+    port.replaceChildren(new Option(instrumentLabel('检测中…', "Detecting…"), ''))
+    issue.textContent = instrumentLabel('正在检测所选的连接…', "Detecting the selected connection…")
     reset()
     try {
       const fresh = await api('instrumentInfo', { target: target.value })
       if (!pane.isConnected || !$('box').open) return
       Object.assign(info, fresh)
-      if (info.remote && target.options.length === 1) target.add(new Option('实验电脑 USB · 远程验收', 'remote'))
+      if (info.remote && target.options.length === 1) target.add(new Option(instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification"), 'remote'))
       setBenchPorts(info, target, port, previous)
       portIssue()
     } catch (e) {
-      port.replaceChildren(new Option('未连接', ''))
-      issue.textContent = e.message || '检测失败，请重新检测。'
+      port.replaceChildren(new Option(instrumentLabel('未连接', "Not connected"), ''))
+      issue.textContent = instrumentNotice(e.message) || instrumentLabel('检测失败，请重新检测。', "Detection failed; detect again.")
     } finally {
       busy = false
       reset()
@@ -739,11 +748,11 @@ async function showWe1Bench(pane, choose, field, method) {
   const footer = el('div', '')
   footer.className = 'benchActions'
   footer.append(recover, start)
-  const rows = [methodRow, field('连接位置', target), field('USB 端口', port), issue, field('方向', direction)]
-  if (method === 'CP') rows.push(field('恒流段数', segments))
+  const rows = [methodRow, field(instrumentLabel('连接位置', "Connection location"), target), field(instrumentLabel('USB 端口', "USB port"), port), issue, field(instrumentLabel('方向', "Direction"), direction)]
+  if (method === 'CP') rows.push(field(instrumentLabel('恒流段数', "Constant-current segments"), segments))
   pane.replaceChildren(
-    head, ...rows, el('p', we1Bench[method]),
-    el('p', '仅用于 WE1 无源网络（100 Ω 串联 1 kΩ ∥ 100 µF），不接真实样品。读数保留仪器原始电位，保存原码和退出记录。'),
+    head, ...rows, el('p', instrumentLabel(...we1Bench[method])),
+    el('p', instrumentLabel('仅用于 WE1 无源网络（100 Ω 串联 1 kΩ ∥ 100 µF），不接真实样品。读数保留仪器原始电位，保存原码和退出记录。', "For the passive WE1 network only (100 Ω in series with 1 kΩ ∥ 100 µF); no real sample. Readings retain the raw instrument potential, raw codes and exit record.")),
     wiring, ...(method === 'HMV' ? [rde] : []), footer,
   )
   setBenchPorts(info, target, port)
@@ -754,11 +763,11 @@ async function showWe1Bench(pane, choose, field, method) {
 function showOffsets(box, result) {
   const { readings, passed } = result.offsets
   const bad = readings.filter((row) => !row.passed).length
-  const title = el('strong', passed ? '7 项零偏均在限内' : bad + ' 项超限，请现场检查')
+  const title = el('strong', passed ? instrumentLabel('7 项零偏均在限内', "All 7 zero offsets within limits") : bad + instrumentLabel(' 项超限，请现场检查', " above limits; check on site"))
   if (bad) title.className = 'outOfRange'
   const table = el('table', '')
   const header = table.createTHead().insertRow()
-  const columns = ['通道与灵敏度', '偏差 / mV', '判定']
+  const columns = [instrumentLabel('通道与灵敏度', "Channel and sensitivity"), instrumentLabel('偏差 / mV', "Deviation / mV"), instrumentLabel('判定', "Assessment")]
   const powers = '⁰¹²³⁴⁵⁶'
   for (const name of columns) header.append(el('th', name))
   const data = [columns.join('\t')]
@@ -766,11 +775,11 @@ function showOffsets(box, result) {
   for (const row of readings) {
     const line = body.insertRow()
     const value = row.offset_V * 1000
-    const fields = [row.range == null ? '电位' : '电流 · 10⁻' + powers[row.range] + ' A/V',
-      (value > 0 ? '+' : '') + value.toFixed(4), row.passed ? '正常' : '超限']
+    const fields = [row.range == null ? instrumentLabel('电位', "Potential") : instrumentLabel('电流 · 10⁻', "Current · 10⁻") + powers[row.range] + ' A/V',
+      (value > 0 ? '+' : '') + value.toFixed(4), row.passed ? instrumentLabel('正常', "Within limits") : instrumentLabel('超限', "Out of limits")]
     if (!row.passed) line.className = 'outOfRange'
     for (const s of fields) line.insertCell().textContent = s
-    line.title = '累积原码 ' + row.raw + '，未四舍五入的零偏 ' + value.toPrecision(9) + ' mV'
+    line.title = instrumentLabel('累积原码 ', "Accumulated raw code ") + row.raw + instrumentLabel('，未四舍五入的零偏 ', "; unrounded zero offset ") + value.toPrecision(9) + ' mV'
     data.push([fields[0], value.toPrecision(10), fields[2]].join('\t'))
   }
   if (result.sensitivity) {
@@ -778,20 +787,20 @@ function showOffsets(box, result) {
     data.push([], ['目标 / mV', 'DAC 码', '放大后读数 / V', '累积原码'].join('\t'))
     for (const s of detail.samples) data.push([s.target_mV, s.code, s.volts, s.raw].join('\t'))
     data.push(['首档检查', sensitivityStatus(detail)].join('\t'))
-    if (detail.result) data.push(['系数', detail.result.factor, '偏差 / %', detail.result.error_pct].join('\t'))
+    if (detail.result) data.push([instrumentLabel('系数', "Factor"), detail.result.factor, '偏差 / %', detail.result.error_pct].join('\t'))
   }
   finishInspection(box, result, title, table, data)
 }
 
 function sensitivityStatus(d) {
-  return { ok: '首档灵敏度通过', offset: '零偏超限，未施加测试信号',
-    deviation: '灵敏度偏差超限', clipped: '输入过载，检查已停止' }[d.state]
+  return { ok: instrumentLabel('首档灵敏度通过', "First-range sensitivity passed"), offset: instrumentLabel('零偏超限，未施加测试信号', "Zero offset exceeded; no test signal applied"),
+    deviation: instrumentLabel('灵敏度偏差超限', "Sensitivity deviation exceeded"), clipped: instrumentLabel('输入过载，检查已停止', "Input overloaded; check stopped") }[d.state]
 }
 
 function explainSensitivity(box, report) {
   box.replaceChildren()
   if (!report) {
-    box.textContent = '先检查 7 项零偏，全部通过后施加两个固定的小信号。只核对 1 µA/V 档，要求偏差在 ±10% 内。发现过载立即停止，不自动换点。'
+    box.textContent = instrumentLabel('先检查 7 项零偏，全部通过后施加两个固定的小信号。只核对 1 µA/V 档，要求偏差在 ±10% 内。发现过载立即停止，不自动换点。', "Check 7 zero offsets first. Only if all pass, apply two fixed small signals. Check only the 1 µA/V range against ±10% deviation. Stop immediately on overload; do not switch points automatically.")
     return
   }
   const d = report.sensitivity
@@ -800,28 +809,28 @@ function explainSensitivity(box, report) {
   box.append(status)
   if (d.result && d.state !== 'clipped') {
     const v = d.result.error_pct
-    box.append(el('br', ''), '偏差 ' + (v > 0 ? '+' : '') + v.toFixed(4) +
-      '%　·　限值 ±10%　·　系数 ' + d.result.factor.toFixed(6))
+    box.append(el('br', ''), instrumentLabel('偏差 ', "Deviation ") + (v > 0 ? '+' : '') + v.toFixed(4) +
+      instrumentLabel('%　·　限值 ±10%　·　系数 ', "%　·　Limit ±10%　·　Factor ") + d.result.factor.toFixed(6))
   }
   if (d.samples.length) {
-    box.append(el('br', ''), '放大后读数　' + d.samples.map((s) => s.volts.toFixed(5)).join(' / ') + ' V')
+    box.append(el('br', ''), instrumentLabel('放大后读数　', "Amplified reading　") + d.samples.map((s) => s.volts.toFixed(5)).join(' / ') + ' V')
   }
-  box.append(el('br', ''), d.passed ? '已发送归零和退出指令。结果仅适用于此档。' : '已发送归零和退出指令。请先核对仪器状态。')
+  box.append(el('br', ''), d.passed ? instrumentLabel('已发送归零和退出指令。结果仅适用于此档。', "Zero and exit commands sent. Result applies only to this range.") : instrumentLabel('已发送归零和退出指令。请先核对仪器状态。', "Zero and exit commands sent. Check instrument status first."))
 }
 
 function finishInspection(box, result, title, table, data) {
   const top = el('div', '')
-  const copy = btn('复制表格', async () => {
+  const copy = btn(instrumentLabel('复制表格', "Copy table"), async () => {
     await navigator.clipboard.writeText(data.join('\r\n'))
-    copy.textContent = '已复制'
+    copy.textContent = instrumentLabel('已复制', "Copied")
   })
   top.append(title, copy)
-  const saved = el('p', '串口已关闭　·　' + (result.path ? '诊断已保存' : '写入失败，请复制表格'))
+  const saved = el('p', instrumentLabel('串口已关闭　·　', "Serial port closed　·　") + (result.path ? instrumentLabel('诊断已保存', "Diagnostics saved") : instrumentLabel('写入失败，请复制表格', "Write failed; copy the table")))
   if (!result.path) saved.className = 'outOfRange'
   box.replaceChildren(top, table, saved)
   if (result.path) {
     const where = el('details', '')
-    where.append(el('summary', '查看文件路径'), el('p', result.path))
+    where.append(el('summary', instrumentLabel('查看文件路径', "View file path")), el('p', result.path))
     box.append(where)
   }
 }
@@ -830,20 +839,20 @@ function finishInspection(box, result, title, table, data) {
 function explainCalibration(description, result) {
   description.replaceChildren()
   if (!result) {
-    description.textContent = '核对工作站内保存的系数。不会施加电位或写入仪器。检查结果单独保存在诊断目录。'
+    description.textContent = instrumentLabel('核对工作站内保存的系数。不会施加电位或写入仪器。检查结果单独保存在诊断目录。', "Check coefficients stored in the workstation. No potential is applied and no instrument writes occur. Results are saved separately in the diagnostics folder.")
     return
   }
   const { comparison: c } = result
   if (c.status === 'polarity') {
-    description.append(el('strong', '高速 CC 的两种算法有差异'), el('br', ''),
-      '标定时按绝对值计算为 ' + c.creation.toFixed(6) + '，重新加载时原厂改用 1。用标定值作除数，电量绝对值' +
-      (c.relative_pct > 0 ? '增大 ' : c.relative_pct < 0 ? '减小 ' : '变化 ') +
-      Math.abs(c.relative_pct).toFixed(2) + '%。这是算法差异，实际精度需另测。', el('br', ''),
-      '普通积分档不受影响。未自动修正实验数据。')
+    description.append(el('strong', instrumentLabel('高速 CC 的两种算法有差异', "High-speed CC algorithms differ")), el('br', ''),
+      instrumentLabel('标定时按绝对值计算为 ', "Absolute calibration value: ") + c.creation.toFixed(6) + instrumentLabel('，重新加载时原厂改用 1。用标定值作除数，电量绝对值', "; vendor reload uses 1 instead. Dividing by the calibration value makes the absolute charge ") +
+      (c.relative_pct > 0 ? instrumentLabel('增大 ', "increase by ") : c.relative_pct < 0 ? instrumentLabel('减小 ', "decrease by ") : instrumentLabel('变化 ', "change by ")) +
+      Math.abs(c.relative_pct).toFixed(2) + instrumentLabel('%。这是算法差异，实际精度需另测。', "%. This is an algorithm difference; actual accuracy requires a separate measurement."), el('br', ''),
+      instrumentLabel('普通积分档不受影响。未自动修正实验数据。', "The regular integration range is unaffected. Experimental data are not automatically corrected."))
   } else if (c.status === 'outside') {
-    description.textContent = '高速 CC 标定值异常，未套用默认值。请先用已知信号复核。普通积分档不使用这项系数。'
+    description.textContent = instrumentLabel('高速 CC 标定值异常，未套用默认值。请先用已知信号复核。普通积分档不使用这项系数。', "High-speed CC calibration is abnormal; no default was substituted. Verify using a known signal first. The regular integration range does not use this coefficient.")
   } else {
-    description.textContent = '原厂高速 CC 的标定和重载系数一致。本页仅核对存储数值，测量精度需用已知信号另行验证。'
+    description.textContent = instrumentLabel('原厂高速 CC 的标定和重载系数一致。本页仅核对存储数值，测量精度需用已知信号另行验证。', "Vendor high-speed CC calibration and reload coefficients agree. This page only checks stored values; accuracy requires separate verification using known signals.")
   }
 }
 
@@ -851,26 +860,26 @@ function showCalibration(box, result) {
   const { rows, dac, charge } = result.converters
   const c = result.comparison
   const issues = dac.filter((r) => !r.valid).length + Number(c.status !== 'consistent')
-  const title = el('strong', issues ? issues + ' 项需要复核' : '9 项系数均在限内')
+  const title = el('strong', issues ? issues + instrumentLabel(' 项需要复核', " require review") : instrumentLabel('9 项系数均在限内', "All 9 coefficients within limits"))
   if (issues) title.className = 'outOfRange'
   const table = el('table', '')
   const header = table.createTHead().insertRow()
-  const columns = ['通道与档位', '零点 / mV', '系数', '核对']
+  const columns = [instrumentLabel('通道与档位', "Channel and range"), instrumentLabel('零点 / mV', "Zero / mV"), instrumentLabel('系数', "Factor"), instrumentLabel('核对', "Review")]
   const data = [columns.join('\t')]
   for (const name of columns) header.append(el('th', name))
   const body = table.createTBody()
   function row(name, zero, factor, status) {
     const line = body.insertRow()
     if (status) line.className = 'outOfRange'
-    line.title = name + '　系数 ' + factor.toPrecision(10)
-    for (const v of [name, zero == null ? '—' : zero.toFixed(3), factor.toFixed(6), status || '限内']) {
+    line.title = name + instrumentLabel('　系数 ', "　Factor ") + factor.toPrecision(10)
+    for (const v of [name, zero == null ? '—' : zero.toFixed(3), factor.toFixed(6), status || instrumentLabel('限内', "Within limits")]) {
       line.insertCell().textContent = v
     }
-    data.push([name, zero ?? '', factor, status || '限内'].join('\t'))
+    data.push([name, zero ?? '', factor, status || instrumentLabel('限内', "Within limits")].join('\t'))
   }
-  for (const r of rows) row('输入 ' + r.channel + ' · ' + r.span + ' V', r.zero * 1000, r.gain)
-  for (const r of dac) row('交流 ' + (r.span * 1000).toFixed(2).replace(/\.00$/, '') + ' mV', null, r.factor, r.valid ? '' : '异常')
-  row('高速 CC', null, charge.factor, { polarity: '异号', outside: '异常' }[c.status])
+  for (const r of rows) row(instrumentLabel('输入 ', "Input ") + r.channel + ' · ' + r.span + ' V', r.zero * 1000, r.gain)
+  for (const r of dac) row(instrumentLabel('交流 ', "AC ") + (r.span * 1000).toFixed(2).replace(/\.00$/, '') + ' mV', null, r.factor, r.valid ? '' : instrumentLabel('异常', "Abnormal"))
+  row(instrumentLabel('高速 CC', "High-speed CC"), null, charge.factor, { polarity: instrumentLabel('异号', "Opposite signs"), outside: instrumentLabel('异常', "Abnormal") }[c.status])
   data.push(['高速 CC 标定计算', '', c.creation, '标定时'].join('\t'))
   data.push(['高速 CC 重新加载', '', c.loaded, '原厂采用'].join('\t'))
   if (c.relative_pct != null) data.push(['直接相除的电量差 / %', '', c.relative_pct, '非仪器误差'].join('\t'))

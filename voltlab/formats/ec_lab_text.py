@@ -13,13 +13,21 @@ from dataclasses import dataclass
 import numpy as np
 
 from voltlab.data import TraceName
-from voltlab.formats.chi_text import CURRENT, IMP_IMAG, IMP_REAL, TIME, VOLT, norm
+from voltlab.formats.chi_text import (
+    CURRENT,
+    IMP_FREQ_KEYS,
+    IMP_IMAG_KEYS,
+    IMP_REAL_KEYS,
+    TIME,
+    VOLT,
+    norm,
+)
 
 PROBE = 256 * 1024
 MAX_HEADER_LINES = 20_000
 MAX_COLUMNS = 128
 KEYS = frozenset(("ewe", "<ewe>", "iwe", "<iwe>", "<i>"))
-IMPEDANCE_KEYS = frozenset(s.partition("/")[0] for s in (*IMP_REAL, *IMP_IMAG)) | {"|z|", "phase(z)"}
+IMPEDANCE_KEYS = IMP_REAL_KEYS | IMP_IMAG_KEYS | {"|z|", "phase(z)"}
 DECIMAL_COMMA = re.compile(r"[+-]?(?:\d+,\d+|,\d+)(?:[eE][+-]?\d+)?\Z")
 
 
@@ -61,7 +69,12 @@ def _cells(line, separator):
 def _is_impedance(names):
     # Impedance files often also contain DC Ewe and I. Never turn these
     # auxiliary values into a spurious polarization/current-time result.
-    return any(norm(v).lstrip("-").partition("/")[0] in IMPEDANCE_KEYS for v in names)
+    keys = {norm(v).lstrip("-").partition("/")[0] for v in names}
+    # Bare Im can also be a current signal in non-impedance tables; only
+    # the new short Re/Im aliases paired with a frequency identify impedance.
+    return bool(keys & (IMPEDANCE_KEYS - {"re", "im"})) or bool(
+        keys & IMP_FREQ_KEYS and keys & {"re", "im"}
+    )
 
 
 def _header(lines):

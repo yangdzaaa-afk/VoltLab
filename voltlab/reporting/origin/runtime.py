@@ -46,6 +46,15 @@ def unavailable():
     return ""
 
 
+def validate(spec):
+    """Check the complete data-only worksheet contract before asking for a path.
+
+    No worker, disk output or user script is involved. encode() independently
+    maps the same frozen spec again at its trust boundary; neither step redraws.
+    """
+    sheets.sheets(spec)
+
+
 def encode(spec):
     if reason := unavailable():
         raise ValueError(reason)

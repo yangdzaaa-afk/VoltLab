@@ -49,16 +49,62 @@ async function exportPreferenceSettings() {
 }
 
 let exportInProgress = false
-async function exportChosenFormats(formats) {
+const opjuPreflightPrefix = 'OPJU 导出前检查未通过：'
+
+// Alternative formats are offered explicitly and for this export only. They
+// never change the saved preferences or silently produce a different file.
+function exportAlternativeButtons(available, action) {
+  const labels = exportLabels()
+  return ['png', 'svg', 'pdf', 'xlsx'].filter(fmt => available.includes(fmt)).map(fmt =>
+    btn(exportLabel('本次另选：', 'Choose for this export: ') + labels[fmt], () => action([fmt])))
+}
+function exportChoiceDialog(title, nodes, formats, available, action) {
+  if (formats.length) {
+    nodes.push(btn(exportLabel('仅导出已选可用格式：', 'Export only selected available formats: ') + formats.map(fmt => fmt.toUpperCase()).join('、'), () => action(formats)))
+  }
+  const other = available.filter(fmt => fmt !== 'opju' && !(formats.length === 1 && formats[0] === fmt))
+  if (other.length) {
+    nodes.push(el('p', exportLabel('也可仅为本次另选格式，不修改默认设置。', 'You can also choose another format for this export without changing defaults.')))
+    nodes.push(...exportAlternativeButtons(other, action))
+  }
+  nodes.push(btn(exportLabel('修改默认导出格式…', 'Change default export formats…'), exportPreferenceSettings))
+  nodes.push(btn(exportLabel('返回当前图调整', 'Back to current figure'), () => $('box').close()))
+  dialog(title, nodes)
+}
+
+function opjuPreflightDialog(reason, formats, available, completed, snapshot) {
+  const nodes = [
+    el('p', exportLabel('OPJU 未写入，也未打开保存位置选择。', 'No OPJU file was written and no save location was requested.')),
+    el('p', exportLabel(reason, 'Details: ' + reason)),
+    el('p', exportLabel('可以返回当前图调整图例、坐标或其他不受支持的图形设置，再尝试 OPJU；也可以明确选择其他格式。', 'You can return to the figure, adjust unsupported legend, axes or other figure settings, and retry OPJU; or explicitly choose another format.')),
+  ]
+  if (completed.length) nodes.push(el('p', exportLabel('此前已保存：', 'Previously saved: ') + completed.join('；')))
+  exportChoiceDialog(
+    exportLabel('OPJU 当前图兼容性', 'OPJU compatibility for current figure'),
+    nodes,
+    formats.filter(fmt => fmt !== 'opju' && available.includes(fmt)),
+    available,
+    async choices => {
+      $('box').close()
+      await exportChosenFormats(choices, available, snapshot)
+    },
+  )
+}
+
+async function exportChosenFormats(formats, available = formats, expectedSnapshot = null) {
   if (exportInProgress) return
   exportInProgress = true
   const completed = []
+  let current = null, p = null
   try {
     // Recheck the visible chart's export state at the time of the explicit
     // request. Use the same snapshot of chart/selection for every format.
     if ($('preferredExport').disabled) throw Error(exportLabel('请等待当前图更新完成后再导出', "Wait for the current figure to finish updating before exporting"))
-    const p = payload()
+    p = payload()
+    if (expectedSnapshot !== null && JSON.stringify(p) !== expectedSnapshot)
+      throw Error(exportLabel('当前图已变化，请确认图形后重新导出。', 'The current figure changed. Confirm the figure and export again.'))
     for (const format of formats) {
+      current = format
       const reply = await api(format, p)
       if (reply === '已取消') {
         status((completed.length ? completed.join('；') + '；' : '') + exportLabel('已取消后续导出', "Remaining exports cancelled"))
@@ -69,6 +115,12 @@ async function exportChosenFormats(formats) {
     status(completed.join('；'))
   } catch (e) {
     status((completed.length ? completed.join('；') + '；' : '') + e.message, true)
+    // Only the backend's explicit preflight rejection guarantees that no
+    // picker was opened. Do not present COM or disk failures as compatibility.
+    if (current === 'opju' && typeof e.message === 'string' && e.message.startsWith(opjuPreflightPrefix)) {
+      const remaining = formats.slice(formats.indexOf(current) + 1)
+      opjuPreflightDialog(e.message.slice(opjuPreflightPrefix.length), remaining, available, completed, JSON.stringify(p))
+    }
   } finally {
     exportInProgress = false
   }
@@ -89,15 +141,16 @@ async function preferredExport() {
     ]
     nodes.push(...exportNotes(settings))
     if (settings.warning) nodes.push(el('p', settings.warning))
-    if (formats.length) {
-      nodes.push(btn(exportLabel('仅导出已选可用格式：', "Export only selected available formats: ") + formats.map((fmt) => fmt.toUpperCase()).join('、'), async () => {
+    if (!formats.length) nodes.push(el('p', exportLabel('本次没有可直接导出的所选格式；不会自动生成其他文件。', "None of the selected formats are currently available. Other files will not be generated automatically.")))
+    exportChoiceDialog(
+      exportLabel('默认导出格式 · 当前能力提示', "Default export formats · Availability"),
+      nodes, formats, settings.available,
+      async choices => {
         $('box').close()
-        await exportChosenFormats(formats)
-      }))
-    } else nodes.push(el('p', exportLabel('本次没有可直接导出的所选格式；不会自动生成其他文件。', "None of the selected formats are currently available. Other files will not be generated automatically.")))
-    nodes.push(btn(exportLabel('修改默认导出格式…', "Change default export formats…"), exportPreferenceSettings))
-    dialog(exportLabel('默认导出格式 · 当前能力提示', "Default export formats · Availability"), nodes)
+        await exportChosenFormats(choices, settings.available)
+      },
+    )
     return
   }
-  await exportChosenFormats(formats)
+  await exportChosenFormats(formats, settings.available)
 }

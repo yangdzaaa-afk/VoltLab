@@ -6,6 +6,10 @@ let livePending = false,
   liveShown = { points: -1, revision: -1 }
 let stageSnapshotReady = false,
   stageSnapshotPending = false
+let stageFigure = null,
+  stageFigurePending = false
+const stageFigureText = (zh, en) =>
+  typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 function freeze(on) {
   playing = on
   projectMenu.check()
@@ -31,6 +35,17 @@ function freeze(on) {
   $('archive').title = on ? '在独立窗口浏览历史记录，当前记录保持原状态' : '浏览已保存的实验与分析记录'
   for (const id of ['png', 'svg', 'pdf', 'xlsx', 'vlt', 'preferredExport']) $(id).disabled = on
   stageSnapshotReady = false
+  stageFigure = null
+  text(
+    'preferredExport',
+    on && signalInput.active
+      ? stageFigureText('阶段导出…', 'Export stage…')
+      : stageFigureText('按设置导出…', 'Export defaults…'),
+  )
+  $('preferredExport').title =
+    on && signalInput.active
+      ? stageFigureText('导出当前已显示的阶段图和所选通道数据，不停止采集', 'Export the displayed stage and selected channel without stopping acquisition')
+      : stageFigureText('按工作台设置的格式导出当前图', 'Export current figure in workbench default formats')
   text('vlt', on && signalInput.active ? '阶段 VLT' : 'VLT')
   $('vlt').title =
     on && signalInput.active
@@ -70,6 +85,8 @@ function configureLive(delay) {
   clearTimeout(timer)
   livePending = true
   liveIssue = ''
+  stageFigure = null
+  refreshStageFigureButtons()
   $('snapshot').disabled = true
   timer = setTimeout(async () => {
     if (!playing || id !== revision) return
@@ -129,6 +146,10 @@ async function poll(token) {
             text('plotName', '原始数据')
           }
         }
+        if (info.frame || info.raw)
+          stageFigure = info.stageFigure
+            ? { ...info.stageFigure, record: info.record, src: $('plot').getAttribute('src') }
+            : null
         liveShown = { points: info.points, revision: info.revision }
       }
       livePointCount = info.points
@@ -136,7 +157,10 @@ async function poll(token) {
         status('标记已落盘 · 可在历史记录恢复 · 原始记录继续写入')
         liveSaveTarget = 0
       }
-      if (info.capture) updateStageSnapshot(info)
+      if (info.capture) {
+        updateStageSnapshot(info)
+        refreshStageFigureButtons()
+      }
       const pct = info.total > 0 ? Math.floor((info.points / info.total) * 100) : null
       $('limit').value = pct == null ? 1 : Math.max(1, pct)
       text('pct', pct == null ? info.points.toLocaleString() + ' 点' : pct + '%')
@@ -195,6 +219,70 @@ async function poll(token) {
 function updateStageSnapshot(info) {
   stageSnapshotReady = Math.max(info.points || 0, ...(info.capture.counts || [])) >= 2
   $('vlt').disabled = !stageSnapshotReady || stageSnapshotPending
+}
+function stageFigureReady() {
+  return (
+    playing &&
+    signalInput.active &&
+    stageFigure?.record === signalInput.record &&
+    !stageFigurePending &&
+    !livePending &&
+    !liveIssue &&
+    $('selection').hidden &&
+    !hand.busy() &&
+    !plotNav.dragging() &&
+    $('plot').complete &&
+    $('plot').naturalWidth > 0 &&
+    $('plot').getAttribute('src') === stageFigure.src
+  )
+}
+function refreshStageFigureButtons() {
+  if (!playing || !signalInput.active) return
+  const disabled = !stageFigureReady()
+  for (const id of ['png', 'xlsx', 'preferredExport']) $(id).disabled = disabled
+}
+async function exportVisibleStage(format) {
+  if (!stageFigureReady())
+    throw Error(stageFigureText('请等待当前阶段图更新完成', 'Wait for the stage figure to finish updating'))
+  const { record, token } = stageFigure
+  stageFigurePending = true
+  refreshStageFigureButtons()
+  try {
+    const saved = await api('exportStageFigure', { record, frame: token, format })
+    if (saved && (!playing || signalInput.record === record))
+      status(
+        stageFigureText('阶段导出已保存 · ', 'Stage export saved · ') +
+          saved.counts.map((n) => n.toLocaleString()).join(' / ') +
+          stageFigureText(' 点 · 原始采集不受影响 · ', ' points · Acquisition unaffected · ') +
+          saved.path,
+      )
+  } finally {
+    stageFigurePending = false
+    refreshStageFigureButtons()
+  }
+}
+function stageFigureDialog() {
+  if (!stageFigureReady())
+    throw Error(stageFigureText('请等待当前阶段图更新完成', 'Wait for the stage figure to finish updating'))
+  dialog(stageFigureText('阶段导出', 'Stage export'), [
+    el(
+      'p',
+      stageFigureText(
+        '导出点击时已显示的阶段前缀。PNG 保留当前图及坐标范围，Excel 含所见结果与所选通道原始数据，CSV 仅含所选通道原始数据。不会停止采集或将临时分析写入历史；全部通道请另存阶段 VLT。',
+        'Export the stage displayed when clicked. PNG retains the current plot and range; Excel includes plotted results and selected-channel raw data; CSV includes selected-channel raw data only. Acquisition and analysis history are unaffected. Save a stage VLT for all channels.',
+      ),
+    ),
+    ...[
+      ['png', stageFigureText('阶段 PNG', 'Stage PNG')],
+      ['xlsx', stageFigureText('阶段 Excel', 'Stage Excel')],
+      ['csv', stageFigureText('阶段原始 CSV（含条件）', 'Stage raw CSV (with conditions)')],
+    ].map(([format, title]) =>
+      btn(title, async () => {
+        $('box').close()
+        await exportVisibleStage(format)
+      }),
+    ),
+  ])
 }
 async function exportVisibleRecord() {
   if (!playing && !signalInput.active) return status(await api('exportRecord', payload()))

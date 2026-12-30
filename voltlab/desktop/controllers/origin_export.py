@@ -56,14 +56,14 @@ def _publish(path, payload):
             temp.unlink(missing_ok=True)
 
 
+# The bridge transmits only a message string on errors. Keep a stable prefix
+# for expected preflight incompatibilities (no picker or file was opened).
+PREFLIGHT = "OPJU 导出前检查未通过："
+
+
 def export(selection, render_lock=None):
     if reason := runtime.unavailable():
-        raise ValueError(reason)
-    target = dialogs.select_destination("VoltLab.opju")
-    if target is None:
-        return "已取消"
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(target)
+        raise ValueError(PREFLIGHT + reason)
     items, options = selection
     # Stage snapshots and portable CSV prefixes are legitimate independent
     # records, but exporting their complete saved length does not make them
@@ -77,9 +77,21 @@ def export(selection, render_lock=None):
     # Matplotlib's renderer changes process-wide rcParams. Share the desktop's
     # existing render lock for this preparation only; the picker, potentially
     # long COM subprocess and publication must not block acquisition/UI calls.
-    with render_lock if render_lock is not None else nullcontext():
-        result = prepare(items, options)
-        spec, _png = specification.build(result, items, options, partial=partial)
+    try:
+        with render_lock if render_lock is not None else nullcontext():
+            result = prepare(items, options)
+            spec, _png = specification.build(result, items, options, partial=partial)
+        # Validate all resulting worksheet values, not just the plotted artists.
+        # The same independently frozen spec is used after selection; do not
+        # re-render or re-read mutable chart inputs while the picker is open.
+        runtime.validate(spec)
+    except ValueError as exc:
+        raise ValueError(PREFLIGHT + str(exc)) from exc
+    target = dialogs.select_destination("VoltLab.opju")
+    if target is None:
+        return "已取消"
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(target)
     data = runtime.encode(spec)
     _publish(target, data)
     return "已保存到 " + str(target) + "（首次用 Origin 打开需允许工程事件生成原生图）"

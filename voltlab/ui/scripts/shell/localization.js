@@ -173,6 +173,7 @@ const uiLanguage = (() => {
     if (typeof refreshPlanningLabels === 'function') refreshPlanningLabels()
     if (typeof refreshAnalysisLanguage === 'function') refreshAnalysisLanguage()
     if (typeof localizeFileLibrary === 'function') localizeFileLibrary()
+    if (typeof refreshLiveLanguage === 'function') refreshLiveLanguage()
   }
 
   async function load() {
@@ -198,7 +199,7 @@ const uiLanguage = (() => {
     choice.setAttribute('aria-label', '界面语言 / Interface language')
     const nodes = [
       el('p', '中文仍是完整界面。English interface preview translates the static workspace, controls and method names, with additional localized workflows.'),
-      el('p', '部分动态提示、仪器安全提示、后端分析结果和帮助内容仍为中文。Some generated messages, instrument safety details, backend results and help remain Chinese. Scientific data, axis units and sample names are not changed.'),
+      el('p', '部分动态提示、仪器安全提示、后端分析结果和部分生成的帮助详情仍为中文。Some generated messages, instrument safety details, backend results and generated help details remain Chinese. Scientific data, axis units and sample names are not changed.'),
       line('界面语言 / Interface language', choice),
     ]
     if (profile.warning) nodes.push(el('p', profile.warning))

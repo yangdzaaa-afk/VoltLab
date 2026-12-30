@@ -147,7 +147,8 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   selected=[1]; files[1][4]='CV'
   assert(chiExchangeAvailable())
   modal.close();await exportChiCvDialog()
-  assert.match(modal.title,/validation pending/)
+  assert.match(modal.title,/Matching template required/)
+  assert(nodes().some(n=>n.textContent.includes("Other scan layouts and methods remain unverified")))
   assert(nodes().some(n=>n.textContent.includes('原始CV样品')))
   assert.deepEqual(calls.at(-1),['chiExportPreview',{ids:[1]}])
   assert(!calls.some(([cmd])=>cmd==='chiExport'))

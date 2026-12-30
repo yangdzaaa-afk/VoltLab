@@ -71,7 +71,7 @@ def test_snapshot_is_frozen_before_picker_and_does_not_persist_live_drafts(desk,
         with growing.open("ab") as fp:
             fp.write(remainder)
         run.thread.join(3)
-        assert not run.thread.is_alive() and run.state == "complete"
+        assert not run.thread.is_alive() and run.state == "complete", (run.message, run.error, run.counts)
         return dest
 
     monkeypatch.setattr(dialogs, "select_destination", pick)
@@ -316,7 +316,11 @@ def test_snapshot_we1_psa_preserves_independent_channel_with_no_current_voltage(
     started = call(we1_api, "instrumentWe1Start", dict(test_we1_live.PAYLOAD, method="PSA"))
     try:
         assert waiting.wait(3)
-        live = test_we1_live.wait_for_frame(we1_api)
+        # The driver gate stops before stripping, not before the asynchronous
+        # monitor writer drains its queue. Wait for the known full monitor
+        # prefix so poll and snapshot cannot race a later monitor commit.
+        expected_monitor = len(trace["series"]["monitor"])
+        live = wait(we1_api, lambda s: s.get("capture", {}).get("counts") == [0, expected_monitor])
         assert live["capture"]["independent"] and live["capture"]["counts"][0] == 0
         counts = list(live["capture"]["counts"])
         assert counts[1] >= 2

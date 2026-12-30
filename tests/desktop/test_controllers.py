@@ -80,6 +80,7 @@ def test_registered_commands_include_direct_and_menu_calls():
         "svg",
         "csv",
         "tsv",
+        "opju",
     }
     assert calls and not ((calls | variable) - COMMANDS.keys())
     assert all(

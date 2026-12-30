@@ -4,7 +4,7 @@ from scipy.stats import linregress
 
 from voltlab.analysis.convention import positive
 from voltlab.data import phases
-from voltlab.data.units import impedance_axis
+from voltlab.data.units import extrema_text, impedance_axis
 
 
 class TafelRows(list):
@@ -28,15 +28,6 @@ def small_value(q, symbol):
 
 def charge_text(q):
     return small_value(q, "C")
-
-
-def extrema_text(low, high, digits=5):
-    """Add only enough digits to separate a narrow pair in the results panel."""
-    for precision in range(digits, 18):
-        left, right = (format(float(v), f".{precision}g") for v in (low, high))
-        if left != right or low == high:
-            return left, right
-    return repr(float(low)), repr(float(high))
 
 
 def split_cycles(x):

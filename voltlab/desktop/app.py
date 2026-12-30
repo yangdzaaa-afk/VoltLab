@@ -12,6 +12,7 @@ from voltlab.desktop.controllers import (
     guidance,
     history,
     impedance,
+    live_figure,
     live_snapshot,
     monitor,
     origin_export,
@@ -54,7 +55,17 @@ def _routes():
     return result
 
 
+# Export pickers/workers run outside the global bridge lock, with only
+# selection freezing and rendering protected. Register them explicitly so
+# menu/bridge audits see the same named commands as the actual dispatcher.
+EXPORT_ROUTES = {
+    "opju": (origin_export.freeze, origin_export.export),
+    "exportStageFigure": (live_figure.freeze, live_figure.export),
+}
 COMMANDS = _routes()
+if duplicates := COMMANDS.keys() & EXPORT_ROUTES.keys():
+    raise RuntimeError(f"Duplicate desktop commands: {sorted(duplicates)}")
+COMMANDS.update({name: export for name, (_, export) in EXPORT_ROUTES.items()})
 
 
 class Api:
@@ -82,6 +93,7 @@ class Api:
         self._batch = worklist.Workspace()
         self._examples = None
         self._session = None
+        self._stage_figures = None
         # Only the acquisition creator owns this session's temporary IDs.
         # No raw arrays are retained by this bookkeeping.
         self._temporary_runs = {}
@@ -100,6 +112,7 @@ class Api:
     def _shutdown(self):
         with self._lifecycle:
             self._retired = True
+            self._stage_figures = None
             run = self._session
             if run is not None:
                 run.request_stop()
@@ -124,6 +137,7 @@ class Api:
             # publishing it to its owning window.
             run.start()
             self._session = run
+            self._stage_figures = None
             if getattr(run, "temporary_id", None):
                 self._temporary_runs[run.temporary_id] = run.path
 
@@ -204,12 +218,13 @@ class Api:
         return [self._list(), list(range(n, len(self._items)))]
 
     def call(self, cmd, p):
-        if cmd == "opju":
+        if cmd in EXPORT_ROUTES:
+            freeze, export = EXPORT_ROUTES[cmd]
             try:
                 with lock:
-                    selection = origin_export.freeze(self, p)
+                    selection = freeze(self, p)
                 with dialogs.owner(self._window):
-                    return dict(ok=True, value=origin_export.export(selection, render_lock=lock))
+                    return dict(ok=True, value=export(selection, render_lock=lock))
             except FileExistsError:
                 return dict(ok=False, error="已有同名文件，请另取名称，原件已保留")
             except Exception as e:
@@ -235,6 +250,8 @@ class Api:
                 return dict(ok=False, error=str(e) or type(e).__name__)
 
     def _dispatch(self, cmd, p):
+        if cmd in EXPORT_ROUTES:
+            raise ValueError("请从桌面导出入口调用")
         if self._history_of is not None and (
             cmd in capture.DEVICE_COMMANDS or cmd in ("instrumentInfo", "ports")
         ):

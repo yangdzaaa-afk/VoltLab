@@ -9,7 +9,7 @@ const helpDesk = (() => {
     current = '',
     active = '',
     revision = 0
-  let loading = null
+  let loading = null, loadedLanguage = '', loadingLanguage = ''
   const drafts = new Map()
   const categories = ['使用帮助', '实验方法', '公式试算']
   const labels = ['使用', '方法', '试算']
@@ -19,12 +19,12 @@ const helpDesk = (() => {
     reference: 'reference electrode calomel hydrogen electrode pH potential shift resistance signs',
     peaks: 'peak height peak area diffusion half peak potential',
     projects: 'workspace save project multiple windows draft',
-    record: 'history pause save archive recovery marks',
-    tables: 'data table condition comparison conversion current range channel',
+    record: 'history pause save archive recovery marks VLT stage snapshot retention temporary data',
+    tables: 'data table condition comparison conversion current range channel CHI CV TXT BIN template exchange',
     capture: 'reception monitor USB workstation connection acquisition',
     simulation: 'simulation models scan rate mechanism',
     impedance: 'impedance fit equivalent circuit magnitude phase',
-    plots: 'figure axes labels legend annotation compare',
+    plots: 'figure axes labels legend annotation compare Origin OPJU Orglab native project export',
     processing: 'edit points baseline processing crop',
     batch: 'batch macro sequence playback',
     about: 'version shortcuts',
@@ -74,11 +74,11 @@ const helpDesk = (() => {
     if (!$('projectMenu').hidden || document.activeElement === $('project')) return 'projects'
     if ($('box').open) {
       const title = $('title').textContent
-      if (/数据表|条件对照|转换|原厂设置|data table|conditions|conversion|CHI settings/i.test(title)) return 'tables'
+      if (/数据表|条件对照|转换|原厂设置|CHI CV TXT|data table|conditions|conversion|CHI settings/i.test(title)) return 'tables'
       if (/接收|监测|reception|monitor/i.test(title)) return 'capture'
-      if (/标记|恢复|历史|marks|recover|history/i.test(title)) return 'record'
+      if (/标记|恢复|历史|阶段快照|归档|marks|recover|history|stage snapshot|retention/i.test(title)) return 'record'
       if (/批量|宏|序列|配对|batch|macro|sequence|match/i.test(title)) return 'batch'
-      if (/图形|坐标|标注|比较|图例|figure|axis|axes|annotation|compare|legend/i.test(title)) return 'plots'
+      if (/图形|坐标|标注|比较|图例|导出格式|OPJU|figure|axis|axes|annotation|compare|legend|export formats/i.test(title)) return 'plots'
       if (/改点|处理|基线|采样点|裁剪|edit points|processing|baseline|sample points|crop/i.test(title)) return 'processing'
     }
     if ($('cvBox').open) return 'simulation'
@@ -146,14 +146,23 @@ const helpDesk = (() => {
           const sample = refs.every((field, i) => field.value === rule.fields[i].example)
           const value = Number(result.value.toPrecision(7)) + ' ' + result.unit
           output.replaceChildren(
-            el('span', (sample ? guideLabel('示例 · ', "Example · ") : guideLabel('试算 · ', "Calculation · ")) + result.label),
+            el('span', (sample ? guideLabel('示例 · ', "Example · ") : guideLabel('试算 · ', "Calculation · ")) + rule.result),
             el('strong', value),
           )
-          if (result.note) output.append(el('small', result.note))
+          if (result.note) {
+            // The only current generated equation note is a fixed, keyed AC
+            // criterion. Keep the calculated ratio verbatim; do not translate
+            // arbitrary backend or scientific data strings.
+            const note = rule.key === 'ac' && guideLabel(false, true)
+              ? result.note.replace('，请核对小振幅条件。', '; check the small-amplitude assumption.')
+              : result.note
+            output.append(el('small', note))
+          }
         } catch (e) {
           if (ticket !== request || !fields.isConnected) return
           output.classList.add('invalid')
-          output.textContent = e.message
+          output.textContent = guideLabel('',
+            'Calculation invalid; check the inputs and units. Original message: ') + e.message
         }
       }, ms)
     }
@@ -188,10 +197,13 @@ const helpDesk = (() => {
         if (ticket !== revision || !contextBox.isConnected) return
         const count = info.samples == null ? guideLabel('点数待定', "Point count pending") : info.samples.toLocaleString() + guideLabel(' 点', " points")
         const duration = info.duration == null ? guideLabel('用时待定', "Duration pending") : time(info.duration)
-        contextBox.append(el('strong', [duration, count, info.note].filter(Boolean).join('　')))
+        contextBox.append(el('strong', [duration, count].filter(Boolean).join('　')))
+        if (guideLabel(false, true) && (info.note || info.notes.length || info.warnings.length))
+          contextBox.append(el('p', 'Generated plan details and warnings below retain their original Chinese text. Check them against the current design.'))
+        if (info.note) contextBox.append(el('p', info.note))
         for (const n of [...info.notes, ...info.warnings]) contextBox.append(el('p', n))
       } catch (e) {
-        const p = el('p', e.message)
+        const p = el('p', guideLabel('', 'Current plan unavailable. Original message: ') + e.message)
         p.className = 'error'
         contextBox.append(p)
       }
@@ -205,7 +217,7 @@ const helpDesk = (() => {
     active = id
     const main = $('helpArticle')
     const label = page.page
-      ? [page.group, guideLabel('CHI600E 手册第 ', "CHI600E manual, page ") + page.page + guideLabel(' 页', "")].join('　·　')
+      ? [page.displayGroup || page.group, guideLabel('CHI600E 手册第 ', "CHI600E manual, page ") + page.page + guideLabel(' 页', "")].join('　·　')
       : categoryLabel(page.category)
     main.replaceChildren(el('small', label), el('h2', page.title))
     main.dataset.topic = id
@@ -241,7 +253,7 @@ const helpDesk = (() => {
     }
     let section
     for (const topic of rows) {
-      const group = query ? topic.category : topic.group
+      const group = query ? topic.category : topic.displayGroup || topic.group
       if (group && group !== section) list.append(el('small', categoryLabel(group)))
       section = group
       const b = btn(topic.title, () => show(topic.id))
@@ -268,8 +280,10 @@ const helpDesk = (() => {
     list()
   }
 
-  async function load() {
-    topics = await api('guide')
+  async function load(language) {
+    const fetched = await api('guide', {language})
+    if (loadingLanguage !== language) return
+    topics = fetched
     byId = new Map(topics.map((t) => [t.id, t]))
     for (const topic of topics) {
       const t = topic.calculator
@@ -277,6 +291,7 @@ const helpDesk = (() => {
       topic.search = norm(
         [
           topic.title,
+          topic.searchAliases,
           phrases[topic.id],
           extraSearch[topic.id],
           topic.group,
@@ -292,11 +307,13 @@ const helpDesk = (() => {
           .join(' '),
       )
     }
+    $('helpCategories').replaceChildren()
     labels.forEach((label, i) => {
       const tab = btn(label, () => navigate(topics.find((t) => t.category === categories[i]).id))
       tab.title = categories[i]
       $('helpCategories').append(tab)
     })
+    loadedLanguage = language
   }
   function refreshCategories() {
     for (const [i, tab] of Array.from($('helpCategories').children).entries()) {
@@ -307,12 +324,21 @@ const helpDesk = (() => {
   async function open(id) {
     if ($('helpWindow').open) return
     const from = context()
-    if (!loading)
-      loading = load().catch((e) => {
-        loading = null
-        throw e
-      })
-    await loading
+    const language = guideLabel('zh-CN', 'en-navigation-preview')
+    if (loadedLanguage !== language) {
+      if (!loading || loadingLanguage !== language) {
+        loadingLanguage = language
+        loading = load(language).catch((e) => {
+          if (loadingLanguage === language) {
+            loading = null
+            loadingLanguage = ''
+          }
+          throw e
+        })
+      }
+      await loading
+    }
+    if (loadedLanguage !== language || guideLabel('zh-CN', 'en-navigation-preview') !== language) return
     refreshCategories()
     if ($('helpWindow').open) return
     current = byId.has(from) ? from : 'start'

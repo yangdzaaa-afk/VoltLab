@@ -1,5 +1,10 @@
 'use strict'
 
+// Keep the original strings and scientific/state values unchanged.
+const previewLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
+const previewMethodName = (id, zh) => typeof uiLanguage === 'undefined' || !uiLanguage.methodName ? zh : uiLanguage.methodName(id, zh)
+
 const styles = {}
 function switchView(v) {
   const changed = view !== v
@@ -11,7 +16,7 @@ function switchView(v) {
     formSet($('styleForm'), styles[v] || {})
     panel(false)
     document.body.classList.remove('focus')
-    text('focus', '展开')
+    text('focus', previewLabel('展开', "Expand"))
   }
   view = v
   document.body.classList.toggle('planView', v === 'wave')
@@ -28,7 +33,7 @@ function switchView(v) {
     $('next').hidden = false
     $('resultTitle').hidden = false
     $('measureNote').hidden = true
-    text('plotName', methods[tech][0] + ' · 设定波形')
+    text('plotName', previewMethodName(tech, methods[tech][0]) + previewLabel(' · 设定波形', " · Set waveform"))
   }
   schedule(0)
 }
@@ -120,13 +125,13 @@ function schedule(ms = 220, retain = false) {
     $('empty').hidden = false
   }
   renderChecks([])
-  text('empty', '正在更新…')
+  text('empty', previewLabel('正在更新…', "Updating…"))
   text('readout', '')
   text('notes', '')
-  text('shift', internalSelection() ? '内置电阻 · 不换算 RHE' : 'RHE …')
+  text('shift', internalSelection() ? previewLabel('内置电阻 · 不换算 RHE', "Internal resistor · No RHE conversion") : 'RHE …')
   clearMetrics()
   for (const line of $('files').children) line.style.removeProperty('--series')
-  text('source', view === 'wave' ? '设定值 · 未采集' : '文件数据')
+  text('source', view === 'wave' ? previewLabel('设定值 · 未采集', "Set values · No acquisition") : previewLabel('文件数据', "File data"))
   $('play').disabled = view === 'wave' || !payload().ids.length
   timer = setTimeout(async () => {
     try {
@@ -147,18 +152,18 @@ function schedule(ms = 220, retain = false) {
       text(
         'shift',
         internal
-          ? '内置电阻 · 不换算 RHE'
+          ? previewLabel('内置电阻 · 不换算 RHE', "Internal resistor · No RHE conversion")
           : passive
-            ? 'WE1 原始读数 · 不换算 RHE'
+            ? previewLabel('WE1 原始读数 · 不换算 RHE', "WE1 raw reading · No RHE conversion")
             : needsRef
-              ? 'RHE = E参比 ' + signed(shift) + ' V'
+              ? previewLabel('RHE = E参比 ', "RHE = E_ref ") + signed(shift) + ' V'
               : missing
-                ? '未记录参比 · 显示原始电位'
+                ? previewLabel('未记录参比 · 显示原始电位', "Reference not recorded · Show raw potential")
                 : original
-                  ? '原始电位 · 不换算 RHE'
+                  ? previewLabel('原始电位 · 不换算 RHE', "Raw potential · No RHE conversion")
                   : individual
-                    ? '各记录参比 · 分别换算 RHE'
-                    : '当前数据不换算电位',
+                    ? previewLabel('各记录参比 · 分别换算 RHE', "Record-specific reference · Separate RHE conversions")
+                    : previewLabel('当前数据不换算电位', "No potential conversion for current data"),
       )
       if (view === 'wave') {
         const d = await api('wave', { ...row(), paper: paper(), detail: planDetails })
@@ -166,16 +171,16 @@ function schedule(ms = 220, retain = false) {
         text(
           'shift',
           d.shift == null
-            ? '原始参比电位 · RHE 偏移未知'
+            ? previewLabel('原始参比电位 · RHE 偏移未知', "Raw reference potential · Unknown RHE offset")
             : currentBasis === 'rhe'
-              ? 'RHE 输入 · 实际 E参比 = RHE ' + signed(-d.shift) + ' V'
-              : '原始参比输入 · RHE = E参比 ' + signed(d.shift) + ' V',
+              ? previewLabel('RHE 输入 · 实际 E参比 = RHE ', "RHE input · Actual E_ref = RHE ") + signed(-d.shift) + ' V'
+              : previewLabel('原始参比输入 · RHE = E参比 ', "Raw reference input · RHE = E_ref ") + signed(d.shift) + ' V',
         )
         plotNav.shown(d.geometry, [d.unit, d.axis])
         image(d.img)
-        text('resultTitle', '电位对照 / V')
+        text('resultTitle', previewLabel('电位对照 / V', "Potential comparison / V"))
         const table = el('table', '')
-        table.innerHTML = '<tr><th>设定</th><th>RHE</th><th>参比</th></tr>'
+        table.innerHTML = previewLabel('<tr><th>设定</th><th>RHE</th><th>参比</th></tr>', '<tr><th>Setting</th><th>RHE</th><th>Reference</th></tr>')
         for (const [key, vs] of Object.entries(d.values)) {
           const tr = table.insertRow()
           for (const s of [
@@ -185,21 +190,21 @@ function schedule(ms = 220, retain = false) {
             tr.insertCell().textContent = s
         }
         if (Object.keys(d.values).length) $('notes').append(table)
-        else text('notes', '当前方法无固定电位设定')
+        else text('notes', previewLabel('当前方法无固定电位设定', "No fixed potential setting for this method"))
         planReport(d)
         const duration =
           d.duration != null
             ? (d.stopCondition?.timeLimitS != null ? '≤ ' : '') + time(d.duration)
             : tech === 'cp'
-              ? '时长随电位变化'
+              ? previewLabel('时长随电位变化', "Duration depends on potential")
               : tech === 'psa'
-                ? '达到终止电位结束'
-                : '时长待定'
+                ? previewLabel('达到终止电位结束', "End at cutoff potential")
+                : previewLabel('时长待定', "Duration undetermined")
         $('readout').append(el('b', code(tech)), el('span', d.note), el('b', duration))
-        text('hint', '仅显示实验设定，未向仪器发送指令。')
-        status('离线编排　·　' + methods[tech][0] + '　·　' + d.axis)
+        text('hint', previewLabel('仅显示实验设定，未向仪器发送指令。', "Experiment settings only; no instructions were sent to the instrument."))
+        status(previewLabel('离线编排　·　', "Offline setup　·　") + previewMethodName(tech, methods[tech][0]) + '　·　' + d.axis)
       } else {
-        text('resultTitle', $('mode').value === 'window' ? '区间结果' : '分析结果')
+        text('resultTitle', $('mode').value === 'window' ? previewLabel('区间结果', "Range results") : previewLabel('分析结果', "Analysis results"))
         $('measureNote').classList.remove('pending')
         text('hint', '')
         text('currentRule', '')
@@ -209,10 +214,10 @@ function schedule(ms = 220, retain = false) {
           text(
             'empty',
             files.length
-              ? '点击左侧文件名查看曲线，勾选多条可叠加'
-              : '导入 BIN、TXT、CSV 或 TMP 查看曲线\n也可以监测目录，保存后自动加载新 BIN',
+              ? previewLabel('点击左侧文件名查看曲线，勾选多条可叠加', "Select a file on the left to view a trace; check several to overlay")
+              : previewLabel('导入 BIN、TXT、CSV 或 TMP 查看曲线\n也可以监测目录，保存后自动加载新 BIN', "Import BIN, TXT, CSV or TMP to view traces\nOr monitor a folder to load new saved BIN files"),
           )
-          status('等待数据')
+          status(previewLabel('等待数据', "Waiting for data"))
           return
         }
         const result = await api('preview', p)
@@ -221,8 +226,8 @@ function schedule(ms = 220, retain = false) {
         display(result)
         text(
           'source',
-          (+p.o.limit < 100 ? '回看 ' + p.o.limit + '% · ' : '') +
-            (axes.fit ? p.ids.length + ' 组数据' : names.length + ' 条曲线'),
+          (+p.o.limit < 100 ? previewLabel('回看 ', "Reviewing ") + p.o.limit + '% · ' : '') +
+            (axes.fit ? p.ids.length + previewLabel(' 组数据', " datasets") : names.length + previewLabel(' 条曲线', " traces")),
         )
 
         for (const id of ['xlsx', 'png', 'svg', 'pdf', 'snapshot', 'vlt', 'preferredExport'])
@@ -237,8 +242,8 @@ function schedule(ms = 220, retain = false) {
       if (r === revision) {
         $('plot').removeAttribute('src')
         $('empty').hidden = false
-        text('empty', e.message)
-        text('measureNote', e.message)
+        text('empty', typeof runtimeNotice === 'function' ? runtimeNotice(e.message) : e.message)
+        text('measureNote', typeof runtimeNotice === 'function' ? runtimeNotice(e.message) : e.message)
         issue(e)
       }
     }

@@ -1,5 +1,66 @@
 'use strict'
 
+// Keep the original strings and scientific/state values unchanged.
+const streamLabel = (zh, en) => typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
+
+// Generated acquisition evidence only. Unknown strings (including arbitrary
+// record metadata) are displayed verbatim, never guessed or used as state.
+const streamEvidence = new Map([
+  ['原始采样时间坐标', 'Raw sample-time coordinates'],
+  ['主机收到时间，不等于仪器采样时刻', 'Host receive time, not instrument sample time'],
+  ['按记录采样间隔计算，不含静置或传输延时', 'Estimated from recorded sample interval; excludes settling and transfer delay'],
+  ['累计采样时间', 'Accumulated sampling time'],
+  ['仪器采样时间', 'Instrument sampling time'],
+  ['原始电流，未按面积归一或应用分析变换', 'Raw current; no area normalization or analysis transformation'],
+  ['按记录方向', 'Recorded current direction'],
+  ['氧化为正', 'Oxidation positive'],
+  ['还原为正', 'Reduction positive'],
+  ['采集负号 · FTACV', 'Acquired negative sign · FTACV'],
+  ['原始扫描设定电位，未换算 RHE', 'Raw scan setpoint potential; no RHE conversion'],
+  ['原始电位，未换算 RHE', 'Raw potential; no RHE conversion'],
+  ['沉积监测电量按原厂主机算法复算（均值×上一次时刻），不是固件独立累计值', 'Deposition-monitor charge reconstructed using vendor host algorithm (mean × previous time); not independent firmware accumulation'],
+  ['原始记录电量', 'Raw recorded charge'],
+  ['接收端按原始电流与采样间隔逐点累计，不是固件独立库仑计数', 'Receiver accumulation from raw current and sampling interval; not independent firmware coulomb count'],
+  ['原始记录表中的电量列，来源由该记录决定', 'Charge column from original record; provenance defined by that record'],
+  ['按已提交原始计时电流在首末采样点之间作梯形积分，未外推到零时刻', 'Trapezoidal integration of committed raw current between first and last sample; not extrapolated to zero time'],
+  ['已记录数据含溢出点，累计电量可能受影响', 'Recorded data contain overflow points; accumulated charge may be affected'],
+  ['无法读取', 'Unreadable'],
+  ['待核对', 'Review required'],
+  ['已保存', 'Saved'],
+  ['退出待核对', 'Device exit requires review'],
+  ['阶段快照', 'Stage snapshot'],
+  ['分析已保存', 'Analysis saved'],
+  ['监测记录已保存', 'Monitoring record saved'],
+  ['流程已结束', 'Process ended'],
+  ['手动停止', 'Manually stopped'],
+  ['异常中断', 'Unexpected interruption'],
+  ['记录已停止', 'Record stopped'],
+  ['未完成', 'Incomplete'],
+  ['采集阶段快照，不代表仪器已停止', 'Acquisition snapshot; does not establish that the instrument stopped'],
+  ['退出指令已发送', 'Exit command sent'],
+  ['退出未确认', 'Exit not confirmed'],
+  ['端口已关闭', 'Port closed'],
+  ['端口关闭未确认', 'Port closure not confirmed'],
+  ['未记录退出指令', 'Exit command not recorded'],
+  ['未记录端口关闭', 'Port closure not recorded'],
+  ['记录块或清单不一致', 'Record block or manifest inconsistent'],
+  ['点数与元数据不一致', 'Point count inconsistent with metadata'],
+  ['存储范围达到计划（待回读）', 'Stored extent matches the plan (read-back pending)'],
+  ['点数符合计划', 'Point count matches the plan'],
+  ['点数不足计划', 'Fewer points than planned'],
+  ['点数超出计划', 'More points than planned'],
+  ['各路点数与计划不符', 'Channel point counts differ from plan'],
+  ['变长记录', 'Variable-length record'],
+  ['无固定计划点数', 'No fixed planned point count'],
+  ['部分计划点数未记录或无法核对', 'Some planned point counts are unrecorded or cannot be verified'],
+  ['计划点数未记录', 'Planned point count not recorded'],
+  ['临时恢复', 'Temporary recovery'],
+])
+const streamKnown = value => streamEvidence.has(value) ? streamLabel(value, streamEvidence.get(value)) : value
+const streamEvidenceText = value => value ? value.split(' · ').map(streamKnown).join(' · ') : value
+const streamNotice = value => typeof runtimeNotice === 'function' ? runtimeNotice(value) : value
+
+
 // The readout follows the latest committed measurements, not the cursor or
 // selected/processed graph. All charge quantities use C and potentials use V.
 function liveMeasurementText(readout) {
@@ -18,12 +79,12 @@ function liveMeasurementText(readout) {
     const { value, source } = readout.elapsed
     if (Number.isFinite(value)) {
       const label = source.startsWith('主机')
-        ? 't接收'
+        ? streamLabel('t接收', "t received")
         : source.startsWith('按记录')
-          ? 't估算'
-          : 't已记录'
+          ? streamLabel('t估算', "t estimated")
+          : streamLabel('t已记录', "t recorded")
       values.push(label + ' ' + seconds(value))
-      details.push(source + '：' + seconds(value))
+      details.push(streamKnown(source) + '：' + seconds(value))
     }
   }
   if (readout.current && Number.isFinite(readout.current.value)) {
@@ -40,26 +101,26 @@ function liveMeasurementText(readout) {
               ? [1e9, 'nA']
               : [1e12, 'pA']
     const current = fmt(value * scale) + ' ' + unit
-    values.push('I原始 ' + current + (overload ? '（溢出）' : ''))
-    details.push(source + '：' + current + '（' + sign + '）')
+    values.push(streamLabel('I原始 ', "I raw ") + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
+    details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
   if (readout.potential && Number.isFinite(readout.potential.value)) {
     const { value, source, setpoint } = readout.potential
-    values.push((setpoint ? 'E设定 ' : 'E原始 ') + fmt(value) + ' V')
-    details.push(source + '：' + fmt(value) + ' V')
+    values.push((setpoint ? streamLabel('E设定 ', "E setpoint ") : streamLabel('E原始 ', "E raw ")) + fmt(value) + ' V')
+    details.push(streamKnown(source) + '：' + fmt(value) + ' V')
   }
   if (readout.charge && Number.isFinite(readout.charge.value)) {
     const { value, kind, source, caution } = readout.charge
     const label =
       {
-        receiver: 'Q接收累计',
-        native_model: 'Q原厂算法复算',
-        integral: 'Q首末积分',
-        recorded: 'Q记录',
-      }[kind] || 'Q记录'
+        receiver: streamLabel('Q接收累计', "Q receiver cumulative"),
+        native_model: streamLabel('Q原厂算法复算', "Q vendor-model reconstruction"),
+        integral: streamLabel('Q首末积分', "Q first-to-last integral"),
+        recorded: streamLabel('Q记录', "Q recorded"),
+      }[kind] || streamLabel('Q记录', "Q recorded")
     values.push(label + ' ' + fmt(value) + ' C')
-    details.push(source + '：' + fmt(value) + ' C')
-    if (caution) details.push(caution)
+    details.push(streamKnown(source) + '：' + fmt(value) + ' C')
+    if (caution) details.push(streamKnown(caution))
   }
   if (Number.isFinite(readout.frequency)) values.push('f ' + fmt(readout.frequency) + ' Hz')
   return { text: values.join(' · '), detail: details.join('；') }
@@ -70,17 +131,21 @@ function liveMeasurementText(readout) {
 function terminalMeasurementText(info) {
   if (!info?.recordSummary)
     return {
-      text: info?.state === 'complete' ? '流程已结束 · 完整性待核对' : '保留片段 · 完整性待核对',
-      detail: info?.recordSummaryIssue || '暂无记录完整性证据',
+      text: info?.state === 'complete' ? streamLabel('流程已结束 · 完整性待核对', "Process ended · Integrity requires review") : streamLabel('保留片段 · 完整性待核对', "Retained partial record · Integrity requires review"),
+      detail: streamNotice(info?.recordSummaryIssue) || streamLabel('暂无记录完整性证据', "No record-integrity evidence yet"),
       review: info?.state === 'complete',
     }
   const row = info.recordSummary
-  const text = [recordBrowser.badgeText(row), recordBrowser.pointCount(row), recordBrowser.warning(row)]
+  const text = [
+    streamEvidenceText(recordBrowser.badgeText(row)),
+    recordBrowser.pointCount(row, true),
+    streamEvidenceText(recordBrowser.warning(row)),
+  ]
     .filter(Boolean)
     .join(' · ')
   return {
     text,
-    detail: recordBrowser.deviceQuality(row),
+    detail: streamEvidenceText(recordBrowser.deviceQuality(row)),
     review: recordBrowser.statusOf(row) === '待核对',
   }
 }
@@ -89,24 +154,25 @@ function terminalMeasurementText(info) {
 // once the last transaction finishes, including any unselected channels.
 const signalInput = (() => {
   let active = null
+  let lastProgress = null
 
   const staged = ['ca', 'cc', 'step', 'ssf']
 
   const phased = ['cp', 'psa']
-  const timedMethods = { it: '恒电位试读', be: '电解与电量', ocp: '开路电位', ecn: '噪声与统计' }
-  const impedanceMethods = { eis: '扫频与相位', impe: '偏置与阻抗', impt: '时间与阻抗' }
-  const pulseMethods = { dpa: '两路与差值', ddpa: '双差分四路', tpa: '第三脉冲', ipad: '积分窗与电量' }
+  const timedMethods = { it: ['恒电位试读', "Constant-potential trial"], be: ['电解与电量', "Electrolysis and charge"], ocp: ['开路电位', "Open-circuit potential"], ecn: ['噪声与统计', "Noise and statistics"] }
+  const impedanceMethods = { eis: ['扫频与相位', "Frequency sweep and phase"], impe: ['偏置与阻抗', "Bias and impedance"], impt: ['时间与阻抗', "Time and impedance"] }
+  const pulseMethods = { dpa: ['两路与差值', "Two channels and difference"], ddpa: ['双差分四路', "Double differential, four channels"], tpa: ['第三脉冲', "Third pulse"], ipad: ['积分窗与电量', "Integration window and charge"] }
   const scanMethods = {
-    cv: '循环与寻峰',
-    lsv: '扫描与寻峰',
-    scv: '阶梯与寻峰',
-    tafel: '去程与回程',
-    dpv: '脉冲差值',
-    npv: '末端采样',
-    dnpv: '双脉冲差值',
-    swv: '正向、反向与差值',
-    acv: '基频与分量',
-    shacv: '二次谐波与分量',
+    cv: ['循环与寻峰', "Cycles and peak detection"],
+    lsv: ['扫描与寻峰', "Scan and peak detection"],
+    scv: ['阶梯与寻峰', "Staircase and peak detection"],
+    tafel: ['去程与回程', "Forward and reverse scan"],
+    dpv: ['脉冲差值', "Pulse difference"],
+    npv: ['末端采样', "End-point sampling"],
+    dnpv: ['双脉冲差值', "Double pulse difference"],
+    swv: ['正向、反向与差值', "Forward, reverse and difference"],
+    acv: ['基频与分量', "Fundamental and components"],
+    shacv: ['二次谐波与分量', "Second harmonic and components"],
   }
   const trialKey = () => {
     if (tech in impedanceMethods) return 'impedance'
@@ -119,69 +185,71 @@ const signalInput = (() => {
   }
 
   function sourceMenu() {
-    const source = select([['file', '打开 VLRX 文件…']])
+    const source = select([['file', streamLabel('打开 VLRX 文件…', "Open VLRX file…")]])
     if (tech in impedanceMethods)
-      source.add(new Option(code(tech) + ' · 本次设定　' + impedanceMethods[tech], 'impedance'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　', " · Current settings　 ") + streamLabel(...impedanceMethods[tech]), 'impedance'))
     if (tech in pulseMethods)
-      source.add(new Option(code(tech) + ' · 本次设定　' + pulseMethods[tech], 'pulses'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　', " · Current settings　 ") + streamLabel(...pulseMethods[tech]), 'pulses'))
     if (tech in scanMethods)
-      source.add(new Option(code(tech) + ' · 本次设定　' + scanMethods[tech], 'sweeps'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　', " · Current settings　 ") + streamLabel(...scanMethods[tech]), 'sweeps'))
     if (tech in timedMethods)
-      source.add(new Option(code(tech) + ' · 本次设定　' + timedMethods[tech], 'timed'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　', " · Current settings　 ") + streamLabel(...timedMethods[tech]), 'timed'))
     if (staged.includes(tech)) {
-      source.add(new Option(code(tech) + ' · 本次设定　分段试读', 'stages'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　分段试读', " · Current settings · Segmented trial"), 'stages'))
     }
     if (phased.includes(tech)) {
-      source.add(new Option(code(tech) + ' · 本次设定　分时试读', 'phases'))
+      source.add(new Option(code(tech) + streamLabel(' · 本次设定　分时试读', " · Current settings · Phased trial"), 'phases'))
     }
     if (['istep', 'cpcr'].includes(tech)) {
-      const name = code(tech) + ' · 本次设定'
-      source.add(new Option(name + '　完整接收', 'drive'))
-      source.add(new Option(name + '　模拟越限', 'driveLimit'))
+      const name = code(tech) + streamLabel(' · 本次设定', " · Current settings")
+      source.add(new Option(name + streamLabel('　完整接收', "　Complete reception"), 'drive'))
+      source.add(new Option(name + streamLabel('　模拟越限', "　Simulate limit exceeded"), 'driveLimit'))
     }
     if (['ftacv', 'hmv'].includes(tech)) {
       source.add(
         new Option(
-          code(tech) + ' · 本次设定　' + (tech === 'hmv' ? '转速调制' : '已知谐波'),
+          code(tech) + streamLabel(' · 本次设定　', " · Current settings　 ") + (tech === 'hmv' ? streamLabel('转速调制', "Rotation-speed modulation") : streamLabel('已知谐波', "Known harmonics")),
           'modulation',
         ),
       )
     }
     for (const [group, rows] of Object.entries(groups)) {
       const section = document.createElement('optgroup')
-      section.label = group
+      section.label = typeof uiLanguage === 'undefined' ? group : uiLanguage.groupName(group)
       for (const [id, label] of rows) {
         const key = code(id)
-        section.append(new Option(key + '　' + label, 'method/' + key))
+        section.append(new Option(key + '　' + (typeof uiLanguage === 'undefined' ? label : uiLanguage.methodName(id, label)), 'method/' + key))
       }
       source.append(section)
     }
-    source.add(new Option('中途断开　i-t 仅收到 750 个完整点', 'truncated'))
+    source.add(new Option(streamLabel('中途断开　i-t 仅收到 750 个完整点', "Interrupted　i-t receives only 750 complete points"), 'truncated'))
     return source
   }
   const descriptions = {
-    impedance: '用已知电路生成电流和电压采样窗，逐点检查阻抗、相位与保存结果。试读不连接仪器。',
-    modulation: '按本次设定生成模拟电流，核对采样顺序与分析结果。不会启动工作站或旋转电极。',
-    drive: '使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。',
+    impedance: ['用已知电路生成电流和电压采样窗，逐点检查阻抗、相位与保存结果。试读不连接仪器。', "Generate current and voltage sample windows from a known circuit and check impedance, phase and saved results point by point. No instrument connection."],
+    modulation: ['按本次设定生成模拟电流，核对采样顺序与分析结果。不会启动工作站或旋转电极。', "Generate simulated current using the current settings to check sampling order and analysis. No workstation start or electrode rotation."],
+    drive: ['使用本次设定的电流、时序和电位限值。合成电位只用于测试，不能预测样品响应。', "Use the current, timing and potential limits specified here. Synthetic potentials are test data only, not predictions of sample response."],
     driveLimit:
-      '在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。',
-    SWV: '可分别查看正向、反向电流或差值。所有通道会同步保存。',
-    'i-t': '第 351 点带有溢出标志，可在原始数据表中检查。',
-    truncated: '合成信号在第 751 点中断。程序只保留此前完整的采样点。',
-    IMP: '阻抗谱采用 12 Ω 串联 180 Ω 与 80 µF 的并联支路。',
-    IMPT: '20 Hz 下观察并联电阻随时间减小的过程。',
-    IMPE: '20 Hz 下观察并联电阻随电位变化的过程。',
-    CV: '1 kΩ 电阻往返扫描。电流按原始电位计算，切换 RHE 时只平移电位轴。',
-    LSV: '1 kΩ 电阻单向扫描。每变化 0.1 V，电流变化约 0.1 mA。',
-    OCPT: '观察电位逐渐稳定的过程。图上换算到 RHE，原始记录保留参比电位。',
-    SSF: '本例只演示一个扫描段。',
-    ECN: '选择一路绘图，电流和电压同步保存。右侧同时计算两路噪声统计。',
-    file: '跟随写入时，程序等到当前块完整并通过校验后才更新曲线。可随时手动结束。',
+      ['在约三分之二处插入一个越限读数，检查曲线是否在前一个有效点结束。越限详情单独保存。此处不测试硬件停机。', "Insert a limit-exceeding reading about two-thirds through the trial; check that the trace stops at the previous valid point. Limit details are saved separately. This does not test hardware shutdown."],
+    SWV: ['可分别查看正向、反向电流或差值。所有通道会同步保存。', "View forward current, reverse current or difference separately. All channels are saved together."],
+    'i-t': ['第 351 点带有溢出标志，可在原始数据表中检查。', "Point 351 has an overflow flag, visible in the raw data table."],
+    truncated: ['合成信号在第 751 点中断。程序只保留此前完整的采样点。', "Synthetic signal interrupted at point 751. Only preceding complete sample points are retained."],
+    IMP: ['阻抗谱采用 12 Ω 串联 180 Ω 与 80 µF 的并联支路。', "Impedance spectrum uses 12 Ω in series with a parallel 180 Ω and 80 µF branch."],
+    IMPT: ['20 Hz 下观察并联电阻随时间减小的过程。', "Observe the parallel resistance decreasing over time at 20 Hz."],
+    IMPE: ['20 Hz 下观察并联电阻随电位变化的过程。', "Observe parallel resistance varying with potential at 20 Hz."],
+    CV: ['1 kΩ 电阻往返扫描。电流按原始电位计算，切换 RHE 时只平移电位轴。', "Forward and reverse sweep on a 1 kΩ resistor. Current is calculated from raw potential; RHE conversion shifts only the potential axis."],
+    LSV: ['1 kΩ 电阻单向扫描。每变化 0.1 V，电流变化约 0.1 mA。', "One-way sweep on a 1 kΩ resistor. Current changes about 0.1 mA for each 0.1 V change."],
+    OCPT: ['观察电位逐渐稳定的过程。图上换算到 RHE，原始记录保留参比电位。', "Observe the potential stabilizing. The plot converts to RHE; the original record retains reference potential."],
+    SSF: ['本例只演示一个扫描段。', "This example demonstrates a single scan segment."],
+    ECN: ['选择一路绘图，电流和电压同步保存。右侧同时计算两路噪声统计。', "Choose one channel for plotting; current and potential are saved together. Noise statistics are calculated for both channels."],
+    file: ['跟随写入时，程序等到当前块完整并通过校验后才更新曲线。可随时手动结束。', "When following writes, update only after a complete block passes validation. Stop manually at any time."],
   }
 
+  const trialDescription = (pair) => pair ? streamLabel(...pair) : ''
+
   function open(method) {
-    if (watching) throw Error('请先停止目录监测')
-    if (playing) throw Error('请先结束当前记录')
+    if (watching) throw Error(streamLabel('请先停止目录监测', "Stop folder monitoring first"))
+    if (playing) throw Error(streamLabel('请先结束当前记录', "Finish the current record first"))
     const pane = el('div', '')
     pane.id = 'inputPane'
     const source = sourceMenu()
@@ -190,39 +258,39 @@ const signalInput = (() => {
     const name = el('strong', '')
     const meta = el('span', '')
     summary.append(name, meta)
-    const choose = btn('另选文件…', () => inspect('file'))
+    const choose = btn(streamLabel('另选文件…', "Choose another file…"), () => inspect('file'))
     const channel = el('select', '')
     const speed = select([
-      ['6', '约 6 秒'],
-      ['15', '约 15 秒'],
-      ['30', '约 30 秒'],
-      ['0', '尽快读完'],
-      ['follow', '跟随文件写入'],
+      ['6', streamLabel('约 6 秒', "About 6 s")],
+      ['15', streamLabel('约 15 秒', "About 15 s")],
+      ['30', streamLabel('约 30 秒', "About 30 s")],
+      ['0', streamLabel('尽快读完', "Read as quickly as possible")],
+      ['follow', streamLabel('跟随文件写入', "Follow file writes")],
     ])
     speed.value = '15'
     const idle = select([
-      ['0', '等到手动结束'],
-      ['5', '5 秒无完整新点'],
-      ['30', '30 秒无完整新点'],
-      ['120', '2 分钟无完整新点'],
-      ['600', '10 分钟无完整新点'],
-      ['3600', '1 小时无完整新点'],
+      ['0', streamLabel('等到手动结束', "Wait for manual stop")],
+      ['5', streamLabel('5 秒无完整新点', "No complete new point for 5 s")],
+      ['30', streamLabel('30 秒无完整新点', "No complete new point for 30 s")],
+      ['120', streamLabel('2 分钟无完整新点', "No complete new point for 2 min")],
+      ['600', streamLabel('10 分钟无完整新点', "No complete new point for 10 min")],
+      ['3600', streamLabel('1 小时无完整新点', "No complete new point for 1 h")],
     ])
-    const deadline = field('停止跟随', 'inputIdle', idle)
+    const deadline = field(streamLabel('停止跟随', "Stop following"), 'inputIdle', idle)
     deadline.hidden = true
     speed.onchange = () => {
       deadline.hidden = speed.value !== 'follow'
     }
     const mode = select([
-      ['raw', '曲线与极值'],
-      ['autopeak', '自动寻峰'],
-      ['chargeTime', '累积电量'],
-      ['currentRatio', '电流比'],
+      ['raw', streamLabel('曲线与极值', "Trace and extrema")],
+      ['autopeak', streamLabel('自动寻峰', "Automatic peak detection")],
+      ['chargeTime', streamLabel('累积电量', "Accumulated charge")],
+      ['currentRatio', streamLabel('电流比', "Current ratio")],
     ])
     const note = el('p', '')
     const reference = el('p', '')
     reference.className = 'streamReference'
-    const start = btn('开始离线接收', begin)
+    const start = btn(streamLabel('开始离线接收', "Start offline reception"), begin)
     start.className = 'primary'
     start.id = 'inputBegin'
     let input = null
@@ -252,37 +320,37 @@ const signalInput = (() => {
             ? 'autopeak'
             : 'raw'
       mode.options[0].textContent = input.phaseNote
-        ? '曲线与阶段统计'
+        ? streamLabel('曲线与阶段统计', "Trace and phase statistics")
         : input.stageNote
-          ? '曲线与分段响应'
+          ? streamLabel('曲线与分段响应', "Trace and segment response")
           : input.method === 'ECN'
-            ? '曲线与噪声统计'
-            : '曲线与极值'
+            ? streamLabel('曲线与噪声统计', "Trace and noise statistics")
+            : streamLabel('曲线与极值', "Trace and extrema")
       while (mode.options.length > 4) mode.remove(4)
       if (row.kind === 'Z') {
-        mode.options[0].textContent = 'Nyquist · 复平面'
-        mode.add(new Option('Bode · 幅值', 'bode'))
-        mode.add(new Option('Bode · 相位', 'phase'))
-        mode.add(new Option('Bode · 负相位', 'negative'))
+        mode.options[0].textContent = streamLabel('Nyquist · 复平面', "Nyquist · Complex plane")
+        mode.add(new Option(streamLabel('Bode · 幅值', "Bode · Magnitude"), 'bode'))
+        mode.add(new Option(streamLabel('Bode · 相位', "Bode · Phase"), 'phase'))
+        mode.add(new Option(streamLabel('Bode · 负相位', "Bode · Negative phase"), 'negative'))
       }
-      if (row.net) mode.add(new Option('原电量与净电量', 'netCharge'))
+      if (row.net) mode.add(new Option(streamLabel('原电量与净电量', "Original and net charge"), 'netCharge'))
       if (row.pulseMode) {
         mode.add(
-          new Option(row.pulseMode === 'pulsePairs' ? '两组差值' : '采样窗与整周期电量', row.pulseMode),
+          new Option(row.pulseMode === 'pulsePairs' ? streamLabel('两组差值', "Two difference channels") : streamLabel('采样窗与整周期电量', "Sampling-window and full-cycle charge"), row.pulseMode),
         )
         if (previous === 'pulses') mode.value = row.pulseMode
       }
       if (row.fourier) {
-        mode.add(new Option('全部谐波峰值', 'ft/all'))
-        if (row.fourier.points >= 16) mode.add(new Option('漂移与谐波联合拟合', 'ft/joint'))
+        mode.add(new Option(streamLabel('全部谐波峰值', "All harmonic peaks"), 'ft/all'))
+        if (row.fourier.points >= 16) mode.add(new Option(streamLabel('漂移与谐波联合拟合', "Joint drift and harmonic fit"), 'ft/joint'))
         for (let k = 1; k <= row.fourier.bands; k++) {
           const hz = +(row.fourier.hz * k).toPrecision(6)
-          mode.add(new Option(k + 'f · ' + hz + ' Hz 峰值', 'ft/h' + k))
+          mode.add(new Option(k + 'f · ' + hz + streamLabel(' Hz 峰值', " Hz peak"), 'ft/h' + k))
         }
         for (const [id, label] of [
-          ['dc', '直流均值'],
-          ['rms', '交流有效值'],
-          ['spectrum', '单边频谱'],
+          ['dc', streamLabel('直流均值', "DC mean")],
+          ['rms', streamLabel('交流有效值', "AC RMS")],
+          ['spectrum', streamLabel('单边频谱', "One-sided spectrum")],
         ])
           mode.add(new Option(label, 'ft/' + id))
         mode.value = row.fourier.bands > 1 ? 'ft/all' : 'ft/h1'
@@ -300,12 +368,12 @@ const signalInput = (() => {
       const original = $('options').elements.basis.value === 'original'
       reference.hidden = !input.phaseNote && !input.stageNote && !['E', 'V', 'ZE'].includes(row.kind)
       reference.textContent = original
-        ? '按原始电位显示，不换算 RHE'
+        ? streamLabel('按原始电位显示，不换算 RHE', "Show raw potential; no RHE conversion")
         : !complete
-          ? '参比条件未齐，按原始电位显示'
+          ? streamLabel('参比条件未齐，按原始电位显示', "Reference conditions incomplete; show raw potential")
           : kind.value === 'total'
-            ? '按主界面总偏移 ' + $('offset').value + ' V 换算至 RHE'
-            : [electrode, 'pH ' + $('ph').value, $('temp').value + ' °C', '换算至 RHE'].join('　')
+            ? streamLabel('按主界面总偏移 ', "Use main-screen total offset ") + $('offset').value + streamLabel(' V 换算至 RHE', " V for RHE conversion")
+            : [electrode, 'pH ' + $('ph').value, $('temp').value + ' °C', streamLabel('换算至 RHE', "Convert to RHE")].join('　')
     }
     function busy(on) {
       source.disabled = choose.disabled = on
@@ -322,29 +390,29 @@ const signalInput = (() => {
         previous = key
         name.textContent = input.title
         meta.textContent = [
-          input.origin === 'synthetic' ? '合成自检' : '外部字节 · 未验证',
-          input.planned.toLocaleString() + ' 点',
-          input.channels.length + ' 路全部保存',
+          input.origin === 'synthetic' ? streamLabel('合成自检', "Synthetic self-test") : streamLabel('外部字节 · 未验证', "External bytes · Unverified"),
+          input.planned.toLocaleString() + streamLabel(' 点', " points"),
+          input.channels.length + streamLabel(' 路全部保存', " channels saved"),
         ].join('　')
         choose.hidden = !input.file
         const explanation = input.phaseNote || input.stageNote || input.trialNote
         note.textContent = explanation
-          ? explanation + ' 仅用于检查时序和分析，不预测样品响应。'
+          ? explanation + streamLabel(' 仅用于检查时序和分析，不预测样品响应。', " For checking timing and analysis only; no prediction of sample response.")
           : custom
-            ? descriptions[key]
+            ? trialDescription(descriptions[key])
             : input.file
-              ? descriptions.file
+              ? trialDescription(descriptions.file)
               : [
-                  descriptions[key === 'truncated' ? key : input.method],
-                  '示例使用固定采样参数，不预测当前实验的结果。',
+                  trialDescription(descriptions[key === 'truncated' ? key : input.method]),
+                  streamLabel('示例使用固定采样参数，不预测当前实验的结果。', "Examples use fixed sampling settings and do not predict results of the current experiment."),
                 ]
                   .filter(Boolean)
                   .join(' ')
         channel.replaceChildren()
-        if (input.phaseNote && input.channels.length > 1) channel.add(new Option('跟随阶段自动切换', -1))
+        if (input.phaseNote && input.channels.length > 1) channel.add(new Option(streamLabel('跟随阶段自动切换', "Follow phases automatically"), -1))
         input.channels.forEach(({ label, kind }, i) => {
           const count = input.lengths?.[i]
-          const title = [label, types[kind] || kind, count && count.toLocaleString() + ' 点']
+          const title = [label, types[kind] || kind, count && count.toLocaleString() + streamLabel(' 点', " points")]
             .filter(Boolean)
             .join(' · ')
           const option = new Option(title, i)
@@ -396,20 +464,20 @@ const signalInput = (() => {
     channel.onchange = update
     const actions = el('div', '')
     actions.className = 'streamActions'
-    actions.append(el('span', '只读测试数据，不连接仪器'), start)
+    actions.append(el('span', streamLabel('只读测试数据，不连接仪器', "Read-only test data; no instrument connection")), start)
     pane.append(
-      field('输入来源', 'inputSource', source),
+      field(streamLabel('输入来源', "Input source"), 'inputSource', source),
       summary,
       choose,
-      field('显示通道', 'inputChannel', channel),
-      field('同步分析', 'inputMode', mode),
-      field('读取速度', 'inputSpeed', speed),
+      field(streamLabel('显示通道', "Display channel"), 'inputChannel', channel),
+      field(streamLabel('同步分析', "Concurrent analysis"), 'inputMode', mode),
+      field(streamLabel('读取速度', "Read speed"), 'inputSpeed', speed),
       deadline,
       reference,
       note,
       actions,
     )
-    dialog('离线分块接收', [pane])
+    dialog(streamLabel('离线分块接收', "Offline block reception"), [pane])
     // The Tools menu is independent of any unfinished editor fields.
     const fromDesign = typeof method === 'string' && method === code(tech)
     const key = typeof method === 'string' && method ? method : code(tech)
@@ -424,7 +492,7 @@ const signalInput = (() => {
     menu.replaceChildren(...choices.map(({ index, label }) => new Option(label, index)))
     const context = reply.options.capture
     if ((context.phased || context.origin === 'we1-live') && choices.length > 1)
-      menu.add(new Option('跟随阶段', -1), 0)
+      menu.add(new Option(streamLabel('跟随阶段', "Follow phases"), -1), 0)
     const run = active
     run.menu = context.followPhase ? -1 : context.channel
     menu.value = String(run.menu)
@@ -439,7 +507,7 @@ const signalInput = (() => {
           const seq = await api('channelLive', { record: run.record, channel: next })
           if (active !== run) return
           run.until = seq
-          if (run.applied !== next) status('正在切换显示通道 · 全部通道继续记录')
+          if (run.applied !== next) status(streamLabel('正在切换显示通道 · 全部通道继续记录', "Switching display channel · All channels continue recording"))
         } catch (error) {
           if (active === run) {
             menu.value = String(run.menu)
@@ -468,7 +536,7 @@ const signalInput = (() => {
       }
       $('files').children[active.offset + selected]?.scrollIntoView({ block: 'nearest' })
       const label = [...menu.options].find((item) => +item.value === selected)?.textContent
-      status('正在显示 ' + label + ' · 全部通道继续记录')
+      status(streamLabel('正在显示 ', "Displaying ") + label + streamLabel(' · 全部通道继续记录', " · All channels continue recording"))
     }
     if (info.revision >= active.until) active.until = 0
     if (!active.pending && !active.until) {
@@ -478,14 +546,11 @@ const signalInput = (() => {
     if (info.capture.phased || info.capture.independent) {
       const s = info.capture
       if (s.counts[selected] >= 2 && !axes?.stages?.phased) {
-        text(
-          'shift',
-          s.shift === ''
-            ? '原始电位 · 不换算 RHE'
-            : s.shift == null
-              ? '电流通道'
-              : 'RHE = E参比 ' + signed(+s.shift) + ' V',
-        )
+        setShiftLabel(s.shift === ''
+          ? () => streamLabel('原始电位 · 不换算 RHE', "Raw potential · No RHE conversion")
+          : s.shift == null
+            ? () => streamLabel('电流通道', "Current channel")
+            : () => streamLabel('RHE = E参比 ', "RHE = E_ref ") + signed(+s.shift) + ' V')
       }
       for (const option of menu.options) {
         option.disabled = +option.value >= 0 && info.capture.counts[+option.value] < 2
@@ -496,6 +561,7 @@ const signalInput = (() => {
   }
 
   async function present(reply, last, device = false) {
+    lastProgress = null
     active = {
       last,
       offset: reply.offset,
@@ -510,16 +576,13 @@ const signalInput = (() => {
       presentRecord(reply.files, reply.ids, reply.options)
       liveChannels(reply)
       startPlayback(reply.record)
-      text(
-        'shift',
-        active.internal
-          ? '内置电阻 · 不换算 RHE'
-          : reply.options.basis === 'original'
-            ? '原始电位 · 不换算 RHE'
-            : !reply.options.shift
-              ? '当前数据不换算电位'
-              : 'RHE = E参比 ' + signed(+reply.options.shift) + ' V',
-      )
+      setShiftLabel(active.internal
+        ? () => streamLabel('内置电阻 · 不换算 RHE', "Internal resistor · No RHE conversion")
+        : reply.options.basis === 'original'
+          ? () => streamLabel('原始电位 · 不换算 RHE', "Raw potential · No RHE conversion")
+          : !reply.options.shift
+            ? () => streamLabel('当前数据不换算电位', "No potential conversion for current data")
+            : () => streamLabel('RHE = E参比 ', "RHE = E_ref ") + signed(+reply.options.shift) + ' V')
       $('files').children[reply.ids[0]]?.scrollIntoView({ block: 'nearest' })
     } catch (e) {
       const stopped = await api('end')
@@ -528,60 +591,72 @@ const signalInput = (() => {
     }
   }
 
+  function setShiftLabel(label) {
+    active.shiftLabel = label
+    text('shift', label())
+  }
+
   function phaseSummary(s) {
     return s.counts.map((n, i) => s.labels[i] + ' ' + n.toLocaleString()).join(' / ')
   }
 
-  function progress(info) {
+  function progressText(info) {
     const s = info.capture
     const count = info.points.toLocaleString()
     const measurement = liveMeasurementText(info.readout)
     const action = active.device
-      ? s.waiting ||
+      ? streamNotice(s.waiting) ||
         (active.we1
-          ? 'WE1 台架采集'
+          ? streamLabel('WE1 台架采集', "WE1 bench acquisition")
           : active.internal
-            ? '内置电阻'
+            ? streamLabel('内置电阻', "Internal resistor")
             : active.noise
-              ? '断夹电流'
-              : 'USB 空载采集')
+              ? streamLabel('断夹电流', "Disconnected-clip current")
+              : streamLabel('USB 空载采集', "USB unloaded acquisition"))
       : paused
-        ? '读取暂停'
+        ? streamLabel('读取暂停', "Reading paused")
         : s.waiting
-          ? '等待写入'
-          : '离线接收'
+          ? streamLabel('等待写入', "Waiting for writes")
+          : streamLabel('离线接收', "Offline reception")
     const separate = s.phased || s.independent
     const waiting = separate && !s.followPhase && s.channel !== s.requested
     text(
       'source',
-      action + ' · ' + s.method + ' · ' + (waiting ? '等候' + s.labels[s.requested] : count + ' 点'),
+      action + ' · ' + s.method + ' · ' + (waiting ? streamLabel('等候', "Waiting for ") + s.labels[s.requested] : count + streamLabel(' 点', " points")),
     )
     text(
       'live',
       [
         measurement.text,
-        '已存 ' +
+        streamLabel('已存 ', "Saved ") +
           count +
           (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') +
-          ' 点',
-        separate ? phaseSummary(s) : s.channels + ' 路',
-        s.waiting && s.pendingBytes ? '下个点 ' + s.pendingBytes + '/' + s.sampleBytes + ' 字节' : '',
-        s.waiting && s.remaining != null && !paused ? '等待上限还剩 ' + s.remaining + ' 秒' : '',
-        s.overflows ? '溢出 ' + s.overflows + ' 点' : '',
-        info.saved ? info.saved + ' 次已保存分析标记' : '',
-        info.draft ? '分析草稿未保存' : '',
-        info.savePending ? '标记正在落盘' : '',
+          streamLabel(' 点', " points"),
+        separate ? phaseSummary(s) : s.channels + streamLabel(' 路', " channels"),
+        s.waiting && s.pendingBytes ? streamLabel('下个点 ', "Next point ") + s.pendingBytes + '/' + s.sampleBytes + streamLabel(' 字节', " bytes") : '',
+        s.waiting && s.remaining != null && !paused ? streamLabel('等待上限还剩 ', "Wait limit remaining ") + s.remaining + streamLabel(' 秒', " s") : '',
+        s.overflows ? streamLabel('溢出 ', "Overflow: ") + s.overflows + streamLabel(' 点', " points") : '',
+        info.saved ? info.saved + streamLabel(' 次已保存分析标记', " saved analysis markers") : '',
+        info.draft ? streamLabel('分析草稿未保存', "Analysis draft unsaved") : '',
+        info.savePending ? streamLabel('标记正在落盘', "Saving marker") : '',
       ]
         .filter(Boolean)
         .join(' · '),
     )
     $('live').title = [
       measurement.detail,
-      info.readoutIssue,
-      s.waiting || (active.device ? '原始读数与到达时间逐点保存' : '已校验 ' + s.blocks + ' 个输入块'),
+      streamNotice(info.readoutIssue),
+      streamNotice(s.waiting) || (active.device ? streamLabel('原始读数与到达时间逐点保存', "Raw readings and arrival time saved point by point") : streamLabel('已校验 ', "Verified ") + s.blocks + streamLabel(' 个输入块', " input blocks")),
     ]
       .filter(Boolean)
       .join('；')
+  }
+
+  function progress(info) {
+    if (!active) return
+    lastProgress = info
+    progressText(info)
+    const s = info.capture
     $('snapshot').disabled =
       info.points < 2 || livePending || !!liveIssue || !!active.pending || !!active.until
     for (let i = active.offset; i < files.length; ++i) {
@@ -595,6 +670,7 @@ const signalInput = (() => {
     if (!active) return
     const { last, offset, device, internal, noise, we1 } = active
     active = null
+    lastProgress = null
     $('liveChannel').hidden = true
     $('liveChannel').replaceChildren()
     $('liveChannel').onchange = null
@@ -609,7 +685,7 @@ const signalInput = (() => {
       presentRecord(last.files, last.ids, last.o)
       if (last.view !== 'curve') switchView(last.view)
     }
-    const fallback = info?.raw && info?.waiting ? '保留原始曲线。' + info.waiting : ''
+    const fallback = info?.raw && info?.waiting ? streamLabel('保留原始曲线。', "Raw traces retained. ") + streamNotice(info.waiting) : ''
     const problem = info?.error || info?.capture?.issue || fallback
     const count = info?.points?.toLocaleString() || '0'
     const single = device && !data && info?.points === 1 && !info?.error
@@ -618,67 +694,67 @@ const signalInput = (() => {
     const summary = data
       ? terminal.text
       : single
-        ? '已保存单个读数'
+        ? streamLabel('已保存单个读数', "Single reading saved")
         : we1Saved
-          ? '已保存检查记录'
-          : '未生成记录'
+          ? streamLabel('已保存检查记录', "Check record saved")
+          : streamLabel('未生成记录', "No record generated")
     const overflow = info?.capture?.overflows
-    const warning = overflow ? ' · 溢出 ' + overflow + ' 点' : ''
+    const warning = overflow ? streamLabel(' · 溢出 ', " · Overflow: ") + overflow + streamLabel(' 点', " points") : ''
     const receipt = info?.capture
     const stopped = device && Number.isInteger(receipt?.stopAt) && Number.isInteger(receipt?.afterStop)
     const detail =
       stopped && info.points
-        ? '请求停止时已收 ' +
+        ? streamLabel('请求停止时已收 ', "Points received at stop request: ") +
           receipt.stopAt.toLocaleString() +
-          ' 点，收尾补收 ' +
+          streamLabel(' 点，收尾补收 ', " points; additional points received during close: ") +
           receipt.afterStop.toLocaleString() +
-          ' 点，共保存 ' +
+          streamLabel(' 点，共保存 ', " points; total saved: ") +
           count +
-          ' 点' +
-          (receipt.remainder ? '。' + receipt.remainder : '')
+          streamLabel(' 点', " points") +
+          (receipt.remainder ? streamLabel('。', ". ") + receipt.remainder : '')
         : ''
     text(
       'live',
       info?.error
         ? we1Saved
-          ? '采集需核对 · 已保留检查记录'
-          : '记录异常 · 请核对状态'
+          ? streamLabel('采集需核对 · 已保留检查记录', "Acquisition requires review · Check record retained")
+          : streamLabel('记录异常 · 请核对状态', "Record abnormal · Review status")
         : summary + warning,
     )
     if (we1Saved || ((data || single) && !info.error)) appendRecordCopy(info.record)
-    const label = we1 ? 'WE1 台架检查' : internal ? '内置电阻检查' : noise ? '断夹电流检查' : '空载检查'
+    const label = we1 ? streamLabel('WE1 台架检查', "WE1 bench check") : internal ? streamLabel('内置电阻检查', "Internal-resistor check") : noise ? streamLabel('断夹电流检查', "Disconnected-clip current check") : streamLabel('空载检查', "Unloaded-input check")
     $('live').title = [
-      problem,
+      streamNotice(problem),
       data ? terminal.text : '',
       terminal.detail,
-      device ? label + '已写入历史记录' : '离线接收记录已保存到历史',
+      device ? label + streamLabel('已写入历史记录', " saved to history") : streamLabel('离线接收记录已保存到历史', "Offline reception record saved to history"),
     ]
       .filter(Boolean)
       .join('；')
     const saved = info?.draft
-      ? '原始数据已保存 · 当前分析为未归档草稿，可手动保存分析'
+      ? streamLabel('原始数据已保存 · 当前分析为未归档草稿，可手动保存分析', "Raw data saved · Current analysis is an unarchived draft; save analysis manually")
       : device
-        ? label + '已结束 · 可在历史记录中查看原码和到达时间'
-        : '各通道已保存，可在历史记录中查看显式保存的标记'
+        ? label + streamLabel('已结束 · 可在历史记录中查看原码和到达时间', " ended · Raw codes and arrival time are available in history")
+        : streamLabel('各通道已保存，可在历史记录中查看显式保存的标记', "All channels saved; explicitly saved markers are available in history")
     const empty = single
-      ? '单点读数已保存到历史，未形成曲线'
+      ? streamLabel('单点读数已保存到历史，未形成曲线', "Single reading saved to history; no trace formed")
       : we1Saved
-        ? '检查记录已保存到历史，未形成曲线'
-        : '接收已结束，未形成曲线'
+        ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
+        : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      problem || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {
       const d = info.capture.diagnostic
-      const headline = el('p', problem)
+      const headline = el('p', streamNotice(problem))
       headline.id = 'benchFailure'
       headline.setAttribute('role', 'alert')
-      const result = el('p', d.方法 + '　·　' + d.位置 + '　·　未收到完整点')
-      const controls = el('p', '退出指令' + d.退出指令 + '　·　端口关闭' + d.端口关闭)
+      const result = el('p', d.方法 + '　·　' + d.位置 + streamLabel('　·　未收到完整点', "　·　No complete points received"))
+      const controls = el('p', streamLabel('退出指令', "Exit command: ") + d.退出指令 + streamLabel('　·　端口关闭', "　·　Port closure: ") + d.端口关闭)
       const file = el(
         'small',
-        d.诊断文件 ? '诊断文件　' + d.诊断文件 : '诊断文件未写入，请保留本窗口信息。',
+        d.诊断文件 ? streamLabel('诊断文件　', "Diagnostic file　") + d.诊断文件 : streamLabel('诊断文件未写入，请保留本窗口信息。', "Diagnostic file was not written; retain the information in this window."),
       )
       file.style.overflowWrap = 'anywhere'
       file.style.userSelect = 'text'
@@ -687,15 +763,15 @@ const signalInput = (() => {
       if (c?.kind === 'internal-1k') {
         const details = [d.失败环节]
         if (Number.isFinite(c.resistance_ohm))
-          details.push('内阻估算 ' + c.resistance_ohm.toFixed(1) + ' Ω')
+          details.push(streamLabel('内阻估算 ', "Estimated internal resistance ") + c.resistance_ohm.toFixed(1) + ' Ω')
         if (Number.isFinite(c.zero_current_uA))
-          details.push('采集档零点 ' + c.zero_current_uA.toFixed(3) + ' µA')
+          details.push(streamLabel('采集档零点 ', "Acquisition-range zero ") + c.zero_current_uA.toFixed(3) + ' µA')
         checks.push(el('p', details.join('　·　')))
       }
       if (c?.kind === 'ecn-current' && Number.isFinite(c.largest_mV)) {
-        checks.push(el('p', '七项零偏中的最大绝对值 ' + c.largest_mV.toFixed(3) + ' mV'))
+        checks.push(el('p', streamLabel('七项零偏中的最大绝对值 ', "Maximum absolute value of the seven zero offsets ") + c.largest_mV.toFixed(3) + ' mV'))
       }
-      dialog('工作站检查中断', [result, headline, ...checks, controls, file])
+      dialog(streamLabel('工作站检查中断', "Workstation check interrupted"), [result, headline, ...checks, controls, file])
     }
   }
 
@@ -718,6 +794,13 @@ const signalInput = (() => {
       return !!active?.device
     },
     progress,
+    refreshLanguage: () => {
+      if (!active) return
+      if (lastProgress) progressText(lastProgress)
+      if (active.shiftLabel) text('shift', active.shiftLabel())
+      const option = Array.from($('liveChannel').options || []).find(row => +row.value === -1)
+      if (option) option.textContent = streamLabel('跟随阶段', 'Follow phases')
+    },
     syncChannel,
     finish,
     get active() {
@@ -725,3 +808,10 @@ const signalInput = (() => {
     },
   }
 })()
+
+// Invoked by the shell language setting; presentation only. It neither
+// starts a new reception nor reconfigures an active acquisition.
+function refreshLiveLanguage() {
+  signalInput.refreshLanguage()
+  if (typeof folderMonitor !== 'undefined') folderMonitor.refreshLanguage?.()
+}

@@ -5,8 +5,16 @@ from voltlab.desktop import guide
 from voltlab.workflow import ui_language
 
 
-def catalog(_api, _cmd, _request):
-    return guide.catalog()
+def catalog(_api, _cmd, request):
+    if request is None or request == {}:
+        return guide.catalog()
+    if (
+        not isinstance(request, dict)
+        or set(request) != {"language"}
+        or request["language"] not in ui_language.MODES
+    ):
+        raise ValueError("请选择支持的帮助语言 / Choose a supported help language")
+    return guide.catalog(request["language"])
 
 
 def summary(_api, _cmd, request):

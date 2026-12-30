@@ -3,6 +3,27 @@
 import numpy as np
 
 
+def extrema_text(low, high, digits=5):
+    """Add only enough digits to separate a narrow pair in the results panel."""
+    for precision in range(digits, 18):
+        left, right = (format(float(v), f".{precision}g") for v in (low, high))
+        if left != right or low == high:
+            return left, right
+    return repr(float(low)), repr(float(high))
+
+
+def _scale_extrema(note, values, factor, before, after):
+    low, high = float(values.min()), float(values.max())
+    old_low, old_high = extrema_text(low, high)
+    new_low, new_high = extrema_text(low * factor, high * factor)
+    old = f"最小 {old_low} / 最大 {old_high} {before}"
+    if old not in note:
+        # Keep compatibility with other result builders that use five
+        # significant digits instead of the adaptive extrema formatter.
+        old = f"最小 {low:.5g} / 最大 {high:.5g} {before}"
+    return note.replace(old, f"最小 {new_low} / 最大 {new_high} {after}", 1)
+
+
 def charge_unit(peak):
     return (
         "C"
@@ -58,10 +79,7 @@ def scale_current(result, settings):
         factor = VOLTAGE_GAIN[unit]
         adjusted = list(notes)
         for j, (_, _, y, _) in enumerate(rows[: len(notes)]):
-            adjusted[j] = notes[j].replace(
-                f"最小 {y.min():.5g} / 最大 {y.max():.5g} V",
-                f"最小 {y.min() * factor:.5g} / 最大 {y.max() * factor:.5g} {unit}",
-            )
+            adjusted[j] = _scale_extrema(notes[j], y, factor, "V", unit)
         return (
             (labels[0], f"Voltage ({unit})"),
             [(n, x, y * factor, f) for n, x, y, f in rows],
@@ -78,10 +96,7 @@ def scale_current(result, settings):
         scale = {"C": 1.0, "mC": 1.0e3, "µC": 1.0e6, "nC": 1.0e9, "pC": 1.0e12}[unit]
         adjusted = list(notes)
         for i, (name, x, y, f) in enumerate(rows[: len(notes)]):
-            adjusted[i] = notes[i].replace(
-                f"最小 {y.min():.5g} / 最大 {y.max():.5g} C",
-                f"最小 {y.min() * scale:.5g} / 最大 {y.max() * scale:.5g} {unit}",
-            )
+            adjusted[i] = _scale_extrema(notes[i], y, scale, "C", unit)
         return ((labels[0], f"Charge ({unit})"), [(n, x, y * scale, f) for n, x, y, f in rows], adjusted)
     density = labels[1] == "Current density (mA cm⁻²)"
     if labels[1] != "Current (A)" and not density:
@@ -111,8 +126,7 @@ def scale_current(result, settings):
     ylabel = f"Current density ({unit} cm⁻²)" if density else f"Current ({unit})"
     adjusted = list(notes)
     for i, (name, x, y, f) in enumerate(rows[: len(notes)]):
-        stats = f"最小 {y.min() * factor:.5g} / 最大 {y.max() * factor:.5g} {after}"
-        adjusted[i] = notes[i].replace(f"最小 {y.min():.5g} / 最大 {y.max():.5g} {before}", stats)
+        adjusted[i] = _scale_extrema(notes[i], y, factor, before, after)
     return ((labels[0], ylabel), [(n, x, y * factor, f) for n, x, y, f in rows], adjusted)
 
 

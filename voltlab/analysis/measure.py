@@ -205,7 +205,7 @@ def measure(items, o, preview=False):
             notes.append(desc)
         relationship = o.get("relationship", "curve") if potential else "curve"
         if relationship != "curve":
-            return regression(rows, relationship, unit, notes)
+            return regression(rows, relationship, unit, notes, labels[0])
     except ValueError as exc:
         if not preview:
             raise
@@ -216,7 +216,7 @@ def measure(items, o, preview=False):
     return labels, rows, notes
 
 
-def regression(rows, kind, unit, notes):
+def regression(rows, kind, unit, notes, potential_label):
     if kind not in ("rate", "sqrt", "log"):
         raise ValueError("请选择扫速关系")
     rates = [getattr(n, "scan", None) for n, *_ in rows]
@@ -239,7 +239,9 @@ def regression(rows, kind, unit, notes):
         x = np.log10(x)
         y = np.array([a["Ep / V"] for _, a in rows.metrics])
         xlabel = "log₁₀ [v / (mV/s)]"
-        ylabel = "Peak potential (V vs. RHE)"
+        # The selected peak coordinates are those of the actual plotted
+        # potential axis. Do not label unconverted reference values as RHE.
+        ylabel = potential_label.replace("Potential", "Peak potential", 1)
     fit = linregress(x, y)
     if not np.ptp(y) or not np.isfinite([fit.slope, fit.intercept, fit.rvalue]).all():
         raise ValueError("纵坐标无有效变化，无法报告拟合优度")

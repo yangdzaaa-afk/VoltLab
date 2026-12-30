@@ -10,6 +10,7 @@ import numpy as np
 
 from voltlab.data import TraceName
 from voltlab.desktop import dialogs
+from voltlab.desktop.controllers import live_figure
 from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
 from voltlab.reporting.paper import get_bounds
@@ -498,6 +499,7 @@ def playback(api, cmd, p):
                 # recording. The normal poll retains its own error handling.
                 info["readoutIssue"] = "实时读数暂不可用，原始记录继续保存"
         if info["state"] != "running":
+            api._stage_figures = None
             channel = (
                 options["capture"]["channel"] if run.phased or isinstance(run, We1Stream) else run.channel
             )
@@ -525,6 +527,8 @@ def playback(api, cmd, p):
                 capture_bounds(result, o) if streaming and info["state"] == "running" else api._bounds
             )
             info["frame"] = display(api, result, o, bounds)
+            if streaming:
+                live_figure.remember(api, run, info, items, result, o, bounds, info["frame"])
         except (ValueError, ArithmeticError, IndexError, np.linalg.LinAlgError) as e:
             info["waiting"] = str(e)
             base = raw_view(o)
@@ -533,6 +537,8 @@ def playback(api, cmd, p):
             fallback = prepare(items, base)
             bounds = capture_bounds(fallback, base) if streaming and info["state"] == "running" else None
             info["raw"] = display(api, fallback, base, bounds)
+            if streaming:
+                live_figure.remember(api, run, info, items, fallback, base, bounds, info["raw"])
     return info
 
 

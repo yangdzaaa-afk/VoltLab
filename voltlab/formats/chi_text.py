@@ -50,6 +50,10 @@ CHARGE = {"c": 1.0, "mc": 1e-3, "uc": 1e-6, "nc": 1e-9}
 NUM = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?"
 IMP_REAL = ("z'/ohm", "zre/ohm", "re(z)/ohm", "zreal/ohm")
 IMP_IMAG = ("z''/ohm", "zim/ohm", 'z"/ohm', "im(z)/ohm", "zimag/ohm")
+IMP_REAL_KEYS = frozenset(x.partition("/")[0] for x in IMP_REAL) | {"re"}
+IMP_IMAG_KEYS = frozenset(x.partition("/")[0] for x in IMP_IMAG) | {"im"}
+IMP_FREQ_KEYS = {"frequency", "freq", "f"}
+DECIMAL_COMMA = re.compile(r"[+-]?(?:\d+,\d+|,\d+)(?:[eE][+-]?\d+)?\Z")
 
 
 def decode(raw):
@@ -95,8 +99,43 @@ def columns(line, sep):
     return [v.strip() for v in line.split(sep)]
 
 
+def resistance_gain(label):
+    """Convert explicit absolute impedance units; never infer area normalization."""
+    _, _, units = norm(label).partition("/")
+    if units == "mohm":
+        # Prefix case is significant: milli-ohm and mega-ohm are not equal.
+        if re.search(r"(?:/|\(|\[)M(?:Ω|ω|[Oo][Hh][Mm])(?:\)|\])?$", re.sub(r"\s+", "", label)):
+            return 1e6
+        return 1e-3
+    return {"ohm": 1.0, "kohm": 1e3, "uohm": 1e-6}.get(units)
+
+
+def impedance_layout(names, h):
+    """Explicit frequency plus real/imaginary impedance, independent of column order.
+
+    A partial or ambiguous impedance header must not become an I-t or E-I
+    trace using the auxiliary DC columns which some workstations export.
+    """
+    keys = [field.partition("/")[0] for field in h]
+    freq = [i for i, key in enumerate(keys) if key in IMP_FREQ_KEYS]
+    real = [i for i, key in enumerate(keys) if key in IMP_REAL_KEYS]
+    imag = [i for i, key in enumerate(keys) if key.lstrip("-") in IMP_IMAG_KEYS]
+    if not freq or not (real or imag):
+        return None
+    if len(freq) != 1 or len(real) != 1 or len(imag) != 1:
+        raise ValueError("阻抗表需唯一的带单位频率、实部及虚部列，请核对缺列或重复列")
+    fi, ri, ii = freq[0], real[0], imag[0]
+    fscale = unit(h[fi], IMP_FREQ_KEYS, {"hz": 1.0, "khz": 1e3})
+    rscale, iscale = resistance_gain(names[ri]), resistance_gain(names[ii])
+    if not fscale or not rscale or not iscale:
+        raise ValueError("阻抗单位不明确或不是绝对阻抗，请核对频率和实、虚部单位")
+    # The native VoltLab Nyquist ordinate is -Im(Z), not Im(Z).
+    sign = 1 if keys[ii].startswith("-") else -1
+    return (fi, fscale), (ri, rscale), (ii, sign * iscale)
+
+
 def header(line):
-    if not line or line[0].isdigit() or line[0] in "+-.#":
+    if not line or line[0] == "#" or re.match(NUM, line):
         return None
     for sep in ("\t", ",", ";", " "):
         if sep not in line or (sep == " " and "=" in line):
@@ -105,11 +144,18 @@ def header(line):
         h = [norm(s) for s in names]
         if len(h) < 2 or len(h) > 128:
             continue
+        if impedance_layout(names, h):
+            # An explicit EIS table can have a trailing delimiter, but empty
+            # named columns and duplicated headings are never accepted.
+            while names and not names[-1]:
+                names.pop()
+                h.pop()
+            if any(not name for name in h) or len(h) != len(set(h)):
+                raise ValueError("阻抗表头存在空列或重名列")
+            return sep, names, h, "ZExplicit", 1.0, len(h)
         fp = unit(h[0], ("e", "potential"), VOLT)
         ft = unit(h[0], ("time", "t"), TIME)
         ff = unit(h[0], ("freq", "frequency"), {"hz": 1.0, "khz": 1000.0})
-        if h[:3] == ["re/ohm", "-im/ohm", "f/hz"]:
-            return sep, names, h, "Nyquist", 1.0, len(h)
         if not (ft or fp or ff):
             continue
         if h == ["potential/v", "i/a__or__time/sec", "i/a"]:
@@ -261,44 +307,65 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block, sec
         name.metadata["每通道点数"] = len(axis)
         out.append((name, (k, axis, values, f)))
 
-    if kind == "Nyquist":
-        if min(a[2]) <= 0:
-            raise ValueError("频率必须为正")
-        add("", "Z", a[1], coord=a[0], f=a[2], extras=dict(zip(names[3:], a[3:])), tech="IMP")
+    if kind == "ZExplicit":
+        if method not in (None, "IMP"):
+            raise ValueError("频率扫描的阻抗列与文件声明的方法不符，请核对原始记录")
+        (fi, fscale), (ri, rscale), (ii, iscale) = impedance_layout(names, h)
+        freq = a[fi] * fscale
+        if not np.isfinite(freq).all() or min(freq) <= 0:
+            raise ValueError("频率必须为有限正数")
+        info.update(
+            {
+                "原始横坐标": names[ri],
+                "原始纵坐标": names[ii],
+                "原始频率列": names[fi],
+                "坐标来源": f"按明确列读取：{names[fi]}、{names[ri]}、{names[ii]}；保留原始采样顺序",
+            }
+        )
+        add(
+            "",
+            "Z",
+            a[ii] * iscale,
+            coord=a[ri] * rscale,
+            f=freq,
+            extras={s: y for j, (s, y) in enumerate(zip(names, a, strict=True)) if j not in (fi, ri, ii)},
+            tech="IMP",
+        )
         return out
+    if method == "IMP":
+        raise ValueError("阻抗频率扫描需带单位的频率、实部和虚部")
     if h[1] == "z/ohm" and kind in ("t", "E"):
-        add("", "ZT" if kind == "t" else "ZE", a[1], extras=dict(zip(names[2:], a[2:])))
+        if any(not name for name in h) or len(h) != len(set(h)):
+            raise ValueError("阻抗表头存在空列或重名列")
+        extras = dict(zip(names[2:], a[2:], strict=True))
+        if source.keys() & extras.keys():
+            raise ValueError("阻抗原表附加列与保留时间列重名")
+        add("", "ZT" if kind == "t" else "ZE", a[1], extras=extras)
         return out
     if kind == "SSF":
         for label, (k, axis, values, _) in ssf("\n".join(lines), a):
             add(label, k, values, coord=axis, tech="SSF")
         return out
-    if len(h) > 2 and h[1] in IMP_REAL and h[2].lstrip("-") in IMP_IMAG:
+    if kind in ("t", "E") and len(h) > 2 and h[1] in IMP_REAL and h[2].lstrip("-") in IMP_IMAG:
         zreal = a[1]
         zimag = -a[2] if h[2].startswith("-") else a[2]
-        if kind == "Z":
-            if min(x) <= 0:
-                raise ValueError("频率必须为正")
+        k = "ZE" if kind == "E" else "ZT"
+        has_magnitude = len(h) >= 4 and h[3] in ("z/ohm", "|z|/ohm")
+        zmag = a[3] if has_magnitude else np.hypot(zreal, zimag)
+        extra_start = 4 if has_magnitude else 3
+        if any(not name for name in h) or len(h) != len(set(h)):
+            raise ValueError("阻抗表头存在空列或重名列")
+        extras = dict(zip(names[extra_start:], a[extra_start:], strict=True))
+        if source.keys() & extras.keys():
+            raise ValueError("阻抗原表附加列与保留时间列重名")
+        for label, values in [("|Z|", zmag), ("Re", zreal), ("Im", zimag)]:
             add(
-                "",
-                "Z",
-                -zimag,
-                coord=zreal,
-                f=x,
-                extras={s: y for s, y in zip(names[3:], a[3:])},
-                tech="IMP",
+                label,
+                k,
+                values,
+                tech="IMPE" if k == "ZE" else "IMPT",
+                extras=extras,
             )
-        else:
-            k = "ZE" if kind == "E" else "ZT"
-            zmag = a[3] if len(h) >= 4 and h[3] in ("z/ohm", "|z|/ohm") else np.hypot(zreal, zimag)
-            for label, values in [("|Z|", zmag), ("Re", zreal), ("Im", zimag)]:
-                add(
-                    label,
-                    k,
-                    values,
-                    tech="IMPE" if k == "ZE" else "IMPT",
-                    extras={s: y for s, y in zip(names[4:], a[4:])},
-                )
         return out
     if kind == "Z":
         raise ValueError("请提供带单位的阻抗实部和虚部")
@@ -421,6 +488,13 @@ def read_text(path, trace):
         else:
             cols = columns(line, sep)
         try:
+            if kind == "ZExplicit" and not vertical:
+                # Handle explicit EC-Lab impedance ASCII conventions without
+                # changing the generic CHI/current-time parsing rules.
+                while len(cols) > n and not cols[-1]:
+                    cols.pop()
+                if sep != ",":
+                    cols = [s.replace(",", ".") if DECIMAL_COMMA.fullmatch(s) else s for s in cols]
             if len(cols) != n:
                 raise ValueError
             nums = [float(s) for s in cols]

@@ -1,6 +1,7 @@
 """Searchable built-in guide. Equations and plan summaries have a single source of truth."""
 
 from voltlab.analysis.equations import RULES
+from voltlab.desktop.guide.english import translate
 from voltlab.desktop.guide.methods import methods
 from voltlab.desktop.guide.operations import ARTICLES
 from voltlab.experiments.station import program
@@ -23,7 +24,26 @@ LINKS = {
 }
 
 
-def catalog():
+def _search_text(page):
+    rule = page.get("calculator", {})
+    return " ".join(
+        text
+        for text in (
+            page["title"],
+            page.get("group", ""),
+            page.get("displayGroup", ""),
+            page.get("note", ""),
+            page.get("relation", ""),
+            *(text for section in page.get("articles", []) for text in section),
+            rule.get("condition", ""),
+            rule.get("expression", ""),
+            *(field["label"] for field in rule.get("fields", [])),
+        )
+        if text
+    )
+
+
+def catalog(language=None):
     topics = [
         dict(id=key, title=title, category="使用帮助", articles=content, related=LINKS[key])
         for key, (title, content) in ARTICLES.items()
@@ -43,6 +63,18 @@ def catalog():
                 related=relevant,
             )
         )
+    if language is None:
+        # Keep the original no-argument API's Chinese response unchanged.
+        return topics
+    if language not in ("zh-CN", "en-navigation-preview"):
+        raise ValueError("Unsupported help language")
+    for index, topic in enumerate(topics):
+        english = translate(topic)
+        if language == "en-navigation-preview":
+            english["searchAliases"] = _search_text(topic)
+            topics[index] = english
+        else:
+            topic["searchAliases"] = _search_text(english)
     return topics
 
 

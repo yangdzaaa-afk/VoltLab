@@ -10,7 +10,7 @@ from voltlab.analysis.processing import derive, transform
 from voltlab.analysis.quantitation import report as quant_report
 from voltlab.analysis.simulation import results as cv_results
 from voltlab.data import be, bench, current_program, noise, phases
-from voltlab.data.conditions import RECORDED, analysis_conditions, recorded_transforms
+from voltlab.data.conditions import RECORDED, analysis_conditions, analysis_defaults, recorded_transforms
 from voltlab.data.reference import reference
 from voltlab.data.units import scale_current
 from voltlab.experiments.thresholds import check_limit, differences
@@ -74,14 +74,36 @@ def prepare(items, o, preview=False):
         if resistor or any(bench.we1(name) for name, _ in items)
         else analysis_conditions(items, o)
     )
+    joint_peak_potential = o.get("mode") == "window" and o.get("relationship") == "log"
+    recipe = o.get("recipe")
+    joint_recipe = isinstance(recipe, list) and any(
+        isinstance(step, dict) and step.get("op") in ("mean", "subtract") for step in recipe
+    )
+    # The existing mixed_original flag also protects the label of an already
+    # converted source. When every source really is stored vs. RHE, their
+    # original values have one confirmed common scale: no shift is needed.
+    original_rhe = (
+        mixed_original
+        and (joint_peak_potential or joint_recipe)
+        and o.get("basis") == "original"
+        and analysis_defaults(items)["settings"]["basis"] == "rhe"
+    )
+    if original_rhe:
+        mixed_original = False
     if (
         mixed_original
         and len(items) > 1
-        and o.get("mode") in {"cap", "tafel", "corrosion", "cvmodel", "report", "special"}
+        and (
+            joint_peak_potential
+            or joint_recipe
+            or o.get("mode") in {"cap", "tafel", "corrosion", "cvmodel", "report", "special"}
+        )
     ):
         raise ValueError("所选曲线的电位基准不能确认一致，请先确认参比后再做联合分析")
     if not resistor and items[0][1][0] in ("E", "V", "ZE") and "basis" in o:
-        o["shift"] = "" if o["basis"] == RECORDED else potential_shift(items[0][1][0], o)
+        o["shift"] = (
+            "0" if original_rhe else "" if o["basis"] == RECORDED else potential_shift(items[0][1][0], o)
+        )
     elif items[0][1][0] == "t" and phases.phased(items[0][0]):
         # One saved set of conditions is reused across both channels. Only
         # voltage levels in the stage table use the reference on a current trace.

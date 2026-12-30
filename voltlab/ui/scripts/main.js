@@ -41,8 +41,14 @@ async function init() {
     mode('raw')
     drawFiles([], [], [])
   })
-  bind('preferredExport', preferredExport)
-  for (const k of ['xlsx', 'png', 'svg', 'pdf']) bind(k, async () => status(await api(k, payload())))
+  $('plot').addEventListener('load', refreshStageFigureButtons)
+  bind('preferredExport', () =>
+    playing && signalInput.active ? stageFigureDialog() : preferredExport(),
+  )
+  for (const k of ['xlsx', 'png', 'svg', 'pdf'])
+    bind(k, async () =>
+      playing && signalInput.active ? exportVisibleStage(k) : status(await api(k, payload())),
+    )
   $('strip').oninput = () => {
     associate(null)
     reflayout()
