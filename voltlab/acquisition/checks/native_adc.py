@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from .. import ocpt_run
 from ..decoders.adc import single
-from ..ocpt import Timing, _clock
+from ..ocpt import Timing, _clock, timing
 from .common import _finish, _setup, input_setup
 
 
@@ -73,16 +73,29 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code):
     return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step)
 
 
+# 21.02 single-channel accumulated ADC. Shorter periods use a different
+# packet / divider. The editor allows periods up to 50 s.
+TIMED_MS = range(11, 50_001)
+
+
 def timed(mv, ms, count, code):
     dac, relay = _range(mv, code)
     if type(ms) is not int or type(count) is not int or not 2 <= count <= 0xFFFFFFFF:
         raise ValueError("i-t 需要整数毫秒间隔、完整周期和可写入的点数")
     interval = ms / 1000
-    if interval not in ocpt_run.FILTER:
-        raise ValueError("尚未核对该 i-t 时钟对应的滤波参数")
-    timer = replace(ocpt_run.plan(interval, 2), count=count)
-    band = min(6, (9 if ms == 20 else 10 if ms <= 250 else 11) - relay)
-    setup = input_setup(code, _setup(ocpt_run.FILTER[interval], dac, band))
+    if ms not in TIMED_MS:
+        raise ValueError("i-t 积分时钟需 11–50000 ms，短周期使用另一种读数格式")
+    # Timing and ADC integration depend only on dt. Keep the 32-bit
+    # acquisition count independent of the two-period clock calculation.
+    tick = timing(interval, 2 * interval, single(0.00199999) / 6, 60000, 2e-6, 0.0001, 50)
+    if tick.mode not in (4, 5) or tick.factor is None or single(interval) != tick.interval:
+        raise ValueError("i-t 计时模式或采样间隔不一致")
+    timer = replace(tick, count=count)
+    # The second filter switches earlier than a rounded decade. These
+    # boundaries refer to integer ms in the external 21.02 setup transcript.
+    band = min(6, 9 + sum(ms >= edge for edge in (30, 300, 3000, 29994)) - relay)
+    k = 5 if ms < 100 else 6 if ms < 1000 else 7
+    setup = input_setup(code, _setup(k, dac, band, second_filter=8 if ms >= 9998 else k))
     request = ocpt_run._series(
         timer, dac=dac, range_code=relay, direction=int(mv < 0), special_range=code == 12
     )

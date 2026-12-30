@@ -8,15 +8,24 @@ from ..decoders.adc import single
 from . import native_adc, we1_range
 from .common import RANGE, Internal
 
-INTERVALS_MS = (20, 50, 100, 125, 200, 250, 500, 1000, 2000)
+INTERVALS_MS = native_adc.TIMED_MS
 LEVELS_MV = (-10, -5, 0, 5, 10)
 PROFILE_KEYS = {"ms", "count", "mv", "charge_pc"}
 CHARGE_SCALE = 10**12
-# Full 21.02 external transcript and ADC replay at every clock, through 3000 points.
-# The internal-resistor and open-circuit limits are independent.
-MAX_COUNT = 3000
-MAX_DURATION_MS = MAX_COUNT * max(INTERVALS_MS)
-LIMIT_CHARGE_PC = 200_000_000  # Original optional charge trip, not an output control.
+# Limit the current in-memory WE1 stream, not the native request encoder.
+# Duration and optional host cutoff use the experiment editor's domains.
+MAX_COUNT = 60_000
+MAX_DURATION_MS = 500_000 * 1000
+LIMIT_CHARGE_PC = 100_000 * CHARGE_SCALE
+
+
+def valid_interval(value):
+    return (
+        type(value) in (float, int)
+        and 0 < value <= INTERVALS_MS[-1] / 1000
+        and round(value * 1000) in INTERVALS_MS
+        and value == round(value * 1000) / 1000
+    )
 
 
 def extended(profile):
@@ -42,7 +51,7 @@ def bounds(profile):
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
         raise ValueError(
-            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，20/50/100/125/200/250/500/1000/2000 ms，2–3000 点，选填电量截止至 0.0002 C"
+            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，11–50000 ms 整数间隔，2–60000 点，最长 500000 s，选填电量截止至 100000 C"
         )
 
 

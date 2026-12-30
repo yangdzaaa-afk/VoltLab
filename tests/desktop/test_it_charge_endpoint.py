@@ -162,7 +162,7 @@ def test_bounds_and_legacy_identity(api, monkeypatch):
     old = test_we1_plan.design("it")
     assert we1_check.configuration(we1_plan.resolve(old)[0])["profile"] == {"ms":20,"count":100}
     for vals in (dict(voltage=".011"),dict(voltage=".0051"),dict(dt=".03"),
-                 dict(duration="300.1"),dict(charge=".001"),dict(charge=".0000000000001")):
+                 dict(duration="6000.1"),dict(charge="100001"),dict(charge=".0000000000001")):
         d = design(**vals)
         assert not api.call("instrumentPlanReview", {"row": d, "scope": SCOPE})["ok"]
     q = review(api, design(charge=".00001"))
@@ -218,9 +218,10 @@ def test_long_it_has_an_independent_stall_deadline(monkeypatch):
 
 @pytest.mark.parametrize('dt,n', [(0.5,20),(1,10),(2,5)])
 def test_extended_mode5_matches_frozen_native_primary(dt, n):
-    from hashlib import sha256
-    from decimal import Decimal
     import struct
+    from decimal import Decimal
+    from hashlib import sha256
+
     from voltlab.experiments.long_it_evidence import OBSERVED
 
     count, _, _, _, divider, digest = OBSERVED[Decimal(str(dt))]
@@ -263,3 +264,34 @@ def test_extended_mode5_paced_live_receipt(api, monkeypatch, tmp_path, charge, v
     assert wire.stops == 2 and not wire.steps
     assert settings['plannedDeviceCheck']['row'] == d
     assert verify(trace).summary()['expected_points'] is None
+
+
+@pytest.mark.parametrize("ms,digest", [
+    (11, "7b9311ac6fa9e74151"), (29, "975c5ff28833093ed7"), (30, "3f061d3276dab63483"),
+    (99, "92b1d6c0313f9d216c"), (100, "d29d81d68ad8e3c89c"),
+    (140, "9beacc39b2e8ec9826"), (141, "07cd09d448c39b3dcf"),
+    (299, "fd984dcb7b97d8aeef"), (300, "3b28827d3b821b4d2e"),
+    (999, "75c3d47789ab9fea27"), (1000, "136eda300c68057660"),
+    (2999, "fa9eb5af182d4d1930"), (3000, "c59368b39109a53f78"),
+    (9997, "b80e5cdefe7a9bdf13"), (9998, "b0903b998b48ef1678"),
+    (29993, "a0664a009bd907425f"), (29994, "17b53719ca745e6e09"),
+    (50000, "17b78f44dad820d75f"),
+])
+def test_external_timer_2102_transcript(ms, digest):
+    # Native memory replay up to and including slot 26. Range 9 leaves
+    # bandwidth differences visible instead of saturating at 6.
+    from hashlib import sha256
+
+    p = it_endpoint.native_adc.timed(100, ms, 60000, 9)
+    setup = [packet for packet, _ in p.setup]
+    setup.insert(17, bytes.fromhex("02000000"))
+    assert sha256(b"".join(setup) + p.request).hexdigest().startswith(digest)
+    assert p.timing.mode == (4 if ms <= 140 else 5)
+
+
+def test_it_review_non_preset_time_and_charge(api):
+    assert review(api, design(duration="300.1", charge=".1"))["maximumSamples"] == 3001
+    assert review(api, design(dt=".333", duration="16.65", charge=".001"))["chargeLimitC"] == .001
+    assert review(api, design(dt="2", duration="86400"))["program"]["points"] == 43200
+    for dt in (.01, .0115, .0140001, 50.001, float("nan"), True):
+        assert not it_endpoint.valid_interval(dt)

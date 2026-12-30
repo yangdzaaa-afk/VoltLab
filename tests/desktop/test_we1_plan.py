@@ -284,7 +284,7 @@ def test_refuse_before_discovery(api, monkeypatch):
         design("lsv", v="20.00000000000000001"),
         design("lsv", aux="on"),
         design("it", ei="0.005000000000000001"),
-        design("it", charge=".1"),
+        design("it", charge="-0.1"),
         design("cp", current=".01"),
         design("cp", switch="potential"),
     ]:

@@ -201,6 +201,8 @@ def compile_requests(audit, *, coeff=None):
             out["notes"].append("偏置字及收数换算仍需本次连接的标定")
         elif tech == "ocp":
             ms = _whole(f, "dt", 1000)
+            if ms / 1000 not in ocpt_run.FILTER:
+                raise ValueError("尚未核对该开路采样间隔")
             t = native_adc.timed(
                 0, ms, integer(number(f["duration"]) * 1000 / ms, "duration / dt"), 1
             ).timing

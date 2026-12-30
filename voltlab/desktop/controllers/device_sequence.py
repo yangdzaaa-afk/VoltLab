@@ -111,7 +111,7 @@ def _budget_points(offer):
             or program.get("we1", {}).get("method") != "i-t"
             or program.get("ending") != "host-it-charge-or-time"
             or type(n) is not int or not 2 <= n <= it_endpoint.MAX_COUNT
-            or type(interval) not in (int, float) or interval not in tuple(x / 1000 for x in it_endpoint.INTERVALS_MS)
+            or not it_endpoint.valid_interval(interval)
             or type(duration) not in (int, float) or duration != interval * n
             or not 0 < duration <= it_endpoint.MAX_DURATION_MS / 1000
             or type(charge) not in (int, float) or not 0 < charge <= it_endpoint.LIMIT_CHARGE_PC / it_endpoint.CHARGE_SCALE
