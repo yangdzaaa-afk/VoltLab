@@ -28,10 +28,15 @@ def select(tone, code):
     if not tone.interleaved:
         raise ValueError("阻抗自动档尚未核对此采样方式")
     if tone.frequency >= 1000:
-        word, band = ((3, 2), (4, 1), (68, 1), (69, 0), (101, 0))[code - FIRST]
-    else:
-        word = code if code < 7 else 70
-        band = 6 - min(code, 6) + int(tone.frequency < 100)
+        return upper_band(code)
+    word = code if code < 7 else 70
+    band = 6 - min(code, 6) + int(tone.frequency < 100)
+    return (_packet(120, word), 5), (_packet(117, band), 115)
+
+
+def upper_band(code):
+    sensitivity(code)
+    word, band = ((3, 2), (4, 1), (68, 1), (69, 0), (101, 0))[code - FIRST]
     return (_packet(120, word), 5), (_packet(117, band), 115)
 
 

@@ -64,7 +64,7 @@ class SpectralHost(InternalHost):
         for offset, val in (
             (0xFF0, 0),
             (0xFF4, 0),
-            (0x13D0, 4),
+            (0x13D0, 0 if p.automatic else p.range_code),
             (0x1368, 1),  # Route the voltage gain to the second input.
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),
@@ -226,6 +226,100 @@ def verify_clocks(exe):
     return cases, points
 
 
+class RangeHost(SpectralHost):
+    """Feed known ranges without involving the configured WE1 dummy cell."""
+
+    def synthesize(self, i):
+        # ADC amplitudes below the protected pilot thresholds on every range.
+        center = self.get(OBJ + 0x136C)
+        phase = 2 * np.pi * center * np.arange(sp.N) / sp.N
+        v = self.plan.amplitude_mv / 1000 * sp.VOLTAGE_GAIN * np.sin(phase)
+        cur = -0.02 * np.sin(phase - 0.01 * i)
+        return (
+            struct.pack("<HHI", 32834, 32702, 32768 * sp.N)
+            + vector((32768 + cur * 32768 / 10) * 63)
+            + vector((32768 + v * 32768 / 10) * 63)
+        )
+
+
+class RangeTransitionHost(RangeHost):
+    """Trigger a native downshift in memory, never on the passive WE1 path."""
+
+    next_code = None
+
+    def observe(self, em, addr, *args):
+        from dataclasses import replace
+
+        if addr == 0x7CC592 and self.frames[-1][0] == 99 and self.next_code is None:
+            InternalHost.observe(self, em, addr, *args)
+            assert not self.get(OBJ + 0x1B94) and self.cursor == len(self.rx)
+            assert self.f(0x1E5C) == sp.imp_range.sensitivity(4)
+            delta = 7373  # about 225 µA peak at 100 µA/V, above the WE1 guard
+            raw = struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * sp.N)
+            span = delta * 10 / 32768
+            self.next_code = sp.pilot_code(4, span, -span)
+            assert self.next_code == 3
+            self.spec = replace(self.spec, code=self.next_code)
+            self.rx += raw
+            return
+        super().observe(em, addr, *args)
+
+    def check_transactions(self, expected, route, tables=None):
+        from dataclasses import replace
+
+        p = self.plan
+        assert p.automatic and self.next_code == 3
+        next_plan = replace(p, range_code=self.next_code)
+        switched = list(p.setup(1.0))
+        switched.extend(p.pilot_steps(p.mv / 1000, 1.0, 4))
+        for i, x in enumerate(p.positions()):
+            switched.extend(next_plan.steps(i, x, 1.0))
+        switched.extend(p.finish())
+        super().check_transactions(switched, route)
+
+
+def verify_transition(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    points = 0
+    for method in ("IMPE", "IMPT"):
+        p = sp.Check(method, 2361, 5, 5 if method == "IMPE" else 0, True, amplitude_mv=2, automatic=True)
+        check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+        channel = dict(zero=0.0, gain=1.0)
+        points += RangeTransitionHost(exe).verify(
+            p, internal=False, check=check, current=channel, voltage=channel, ratio=1.0
+        )
+    return points
+
+
+def verify_ranges(exe):
+    from tools.verify.acquisition.daily_native import forbid_serial
+
+    forbid_serial()
+    host = RangeHost(exe)
+    cases = points = 0
+    for k in (0, 3, 4, 5, 6):
+        for method in ("IMPE", "IMPT"):
+            p = sp.Check(
+                method,
+                2361 if method == "IMPE" else 8192,
+                5,
+                5 if method == "IMPE" else 0,
+                True,
+                amplitude_mv=2,
+                range_code=k or 4,
+                automatic=k == 0,
+            )
+            check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+            channel = dict(zero=0.0, gain=1.0)
+            points += host.verify(
+                p, internal=False, check=check, current=channel, voltage=channel, ratio=1.0
+            )
+            cases += 1
+    return cases, points
+
+
 def verify_steps(exe):
     from voltlab.data.impedance_program import biases, legacy_biases
 
@@ -271,8 +365,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--clocks", action="store_true")
+    parser.add_argument("--ranges", action="store_true")
     args = parser.parse_args()
     path = args.exe
+    if args.ranges:
+        print("原厂定频自动档过载回退离线核对 %d 点，未连接仪器。" % verify_transition(path))
+        print("外接定频阻抗档位核查 %d 组、%d 点，未连接仪器。" % verify_ranges(path))
+        raise SystemExit(0)
     if args.clocks:
         print("外接定频阻抗时钟核查 %d 组、%d 点，未连接仪器。" % verify_clocks(path))
         raise SystemExit(0)

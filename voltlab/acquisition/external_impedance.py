@@ -15,8 +15,20 @@ def _dc(value):
     return value
 
 
+def check_fixed_load(plan):
+    if type(plan.automatic) is not bool or plan.automatic and plan.range_code != 4:
+        raise ValueError("自动量程起始档与原厂不一致")
+    spectral.range_filter(plan.range_code)
+    # The original WE1 fixture approaches 100 ohm in the split FFT band.
+    # A full pilot wider than 4 V requests a lower gain in 21.02.
+    if plan.range_code > 4 and 2 * plan.amplitude_mv / 1000 / 100 >= 4 * 10**-plan.range_code:
+        raise ValueError("原 WE1 模拟池在此激励、灵敏度下预计达到试读换档边界，请降低增益")
+
+
 def require_plan(plan):
     _dc(plan.mv)
+    if isinstance(plan, spectral.Check):
+        check_fixed_load(plan)
     if (type(plan) is frequency.Sweep and
             type(plan.automatic) is bool and type(plan.amplitude_mv) is int and
             (not plan.automatic and plan.amplitude_mv == 5 or plan.amplitude_mv in (2, 5)
@@ -41,6 +53,15 @@ def require_plan(plan):
 
 
 def resolve(config, interval=None, points=None):
+    if (type(config) is dict and config.get("method") in ("IMPE", "IMPT")
+            and ("range_code" in config or "automatic" in config)):
+        base = config.copy()
+        auto, code = base.pop("automatic", False), base.pop("range_code", 4)
+        if ("automatic" in config and auto is not True or "range_code" in config and code == 4):
+            raise ValueError("定频灵敏度配置无效")
+        spectral.range_filter(code)
+        plan = resolve(base, interval, points)
+        return require_plan(replace(plan, range_code=code, automatic=auto))
     if type(config) is dict and config.get("method") == "IMP" and ("automatic" in config or "amplitude_mv" in config):
         base = config.copy()
         automatic = base.pop("automatic", False)

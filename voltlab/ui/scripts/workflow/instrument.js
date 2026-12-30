@@ -948,6 +948,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     } else {
       const amp = sweep?.amplitude_mv ?? 5
       box.append(el('p', instrumentLabel('交流幅值 ', 'AC amplitude ') + amp + ' mV · ' + sweep.frequency + ' Hz'))
+      box.append(el('p', sweep.automatic
+        ? instrumentLabel('原厂自动档逐窗试读，从 100 µA/V 开始。弱信号可能保持原档。当前模拟池会在需要退档前先触发 100 µA 保护。', 'Native auto starts at 100 µA/V and probes every window. Weak signals can stay on this range. The 100 µA dummy cell guard takes precedence over downshifting.')
+        : instrumentLabel('固定灵敏度 ', 'Fixed sensitivity ') + (10 ** (6 - (sweep.range_code ?? 4))) + ' µA/V'))
       if (reviewed.synthesizedFrequencyHz) box.append(el('p', instrumentLabel('合成频率 ', 'Synthesized frequency ') + Number(reviewed.synthesizedFrequencyHz.toPrecision(9)) + ' Hz · ' + instrumentLabel('采样时钟 ', 'Sampling timer ') + reviewed.sampleClockTicks + ' × 20 ns'))
       if (amp === 5) box.append(el('p', instrumentLabel('此模拟池在 2 kHz、5 mV 试读时曾超过 100 µA 峰峰值。可返回方案选择 2 mV。', 'At 2 kHz and 5 mV this dummy cell previously exceeded 100 µA peak-to-peak during the pilot. To use 2 mV, edit the plan.')))
     }

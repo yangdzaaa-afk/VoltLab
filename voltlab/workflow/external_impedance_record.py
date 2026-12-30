@@ -156,6 +156,15 @@ def verify(items, settings, state, *, prefix=False):
                         or n.metadata.get("采样时钟周期数") != clock["sampleClockTicks"] for n, _ in items
                     ) or any(k in saved and saved[k] != v for k, v in clock.items())):
                 raise ValueError("外接定频阻抗设定频率、合成频率或采样时钟不符")
+            mode = "逐窗自动试读" if plan.automatic else "固定"
+            legacy_range = plan.range_code == 4 and not plan.automatic and all(
+                "定频初始档" not in n.metadata and "定频量程" not in n.metadata for n, _ in items
+            )
+            if (not _same(impedance(saved["row"]["tech"], saved["raw"], external=True), md["检查设置"])
+                    or any(n.metadata.get("灵敏度 / (A/V)") != plan.sensitivity for n, _ in items)
+                    or not legacy_range and any(n.metadata.get("定频初始档") != plan.range_code
+                        or n.metadata.get("定频量程") != mode for n, _ in items)):
+                raise ValueError("定频阻抗量程或灵敏度不符")
             spec = plan.channel(_pair(md, "ADC "), _pair(md, "第二通道"), external=True)
         if state == "complete" and not prefix:
             startup = md["启动检查"]

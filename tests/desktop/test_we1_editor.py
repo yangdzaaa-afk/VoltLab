@@ -453,7 +453,74 @@ def test_physical_bias_grid_is_independent_of_fixture_and_keeps_fractional_mv(ap
     assert describe(row)["points"] == 51
     assert not api.call("instrumentPlanReview", dict(row=row, scope=we1_editor.SCOPE))["ok"]
     row["fields"]["auto"] = "on"
+    assert describe(row)["automatic"] and describe(row)["initialRangeCode"] == 4
+    row["fields"]["sens"] = "1e-3"
     assert describe(row)["encoding"] == "unmapped"
+
+
+@pytest.mark.parametrize("case", ["bias-range", "time-auto"])
+def test_fixed_range_wire_and_native_per_window_selection(api, monkeypatch, case):
+    import struct
+    from copy import deepcopy
+
+    from tests.desktop import test_impt_timed as clock
+    from voltlab.experiments.native_program import describe
+    from voltlab.workflow import external_impedance_record
+
+    q = we1_editor.review(api, case)
+    cfg = q["program"]["externalImpedance"]
+    p = external_impedance.resolve(cfg)
+    preview = describe(q["row"])
+    if case == "bias-range":
+        assert not p.automatic and p.range_code == 3
+        raw = struct.pack("<HHI", 32834, 32702, 32768 * 2048) + point(p, 0.06, external=True)[8:]
+        wire = setup_peer(monkeypatch, p, [raw] * p.count)
+        start(api, q)
+    else:
+        assert p.automatic and p.range_code == 4
+        wire, _ = clock.peer(monkeypatch, q, [2917, 5548, 8179])
+        clock.start(api, q)
+    run = api._session
+    run.thread.join(6)
+    assert run.state == "complete", run.error
+    items, settings, state = sessions.load(run.path)
+    assert items[0][0].metadata["定频初始档"] == preview["initialRangeCode"] == p.range_code
+    assert items[0][0].metadata["灵敏度 / (A/V)"] == p.sensitivity
+    assert [r.hex() for r in wire.sent if r[0] in (120, 117)] == preview["rangeRequests"] * (
+        len(items[0][0].frames) + 1 if p.automatic else 1
+    )
+    assert wire.sent.count(bytes.fromhex(preview["filterRequest"])) == len(items[0][0].frames) * 2
+    bad = deepcopy(items)
+    bad[2][0].metadata["灵敏度 / (A/V)"] *= 10
+    with pytest.raises(ValueError, match="量程"):
+        external_impedance_record.verify(bad, settings, state)
+
+
+def test_fixed_range_and_fixture_are_independent(api):
+    from voltlab.experiments.native_program import describe
+
+    for code, slot, band in ((3, 3, 2), (4, 4, 1), (5, 68, 1), (6, 69, 0)):
+        row = we1_editor.design("bias-frequency")
+        row["fields"]["sens"] = f"1e-{code}"
+        d = describe(row)
+        assert d["initialRangeCode"] == code and d["initialSensitivityAV"] == 10**-code
+        assert [int.from_bytes(bytes.fromhex(s)[4:6], "little") for s in d["rangeRequests"]] == [
+            slot,
+            band,
+        ]
+        assert bytes.fromhex(d["filterRequest"])[6] == int(code == 3)
+        q = api.call("instrumentPlanReview", dict(row=row, scope=we1_editor.SCOPE))
+        assert q["ok"] is (code <= 4)
+    base = we1_editor.review(api, "bias-frequency")["program"]["externalImpedance"]
+    for patch in (
+        dict(range_code=True),
+        dict(range_code=3.0),
+        dict(range_code=7),
+        dict(automatic=1),
+        dict(automatic=True, range_code=3),
+    ):
+        with pytest.raises(ValueError):
+            external_impedance.resolve(dict(base, **patch))
 
 
 def test_reduced_amplitude_is_opt_in_for_verified_we1_paths_only(api):

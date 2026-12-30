@@ -173,7 +173,7 @@ def test_plan_scope_guards_and_dual_confirmation(api, monkeypatch):
     edge["fields"]["ei"] = ".01"
     assert review(api, edge)["program"]["externalImpedance"]["dc_mv"] == 10
     for fields in (dict(zdt="2.0001"), dict(duration="3600"), dict(duration="1"), dict(ei=".010001"),
-                   dict(freq="10000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on")):
+                   dict(freq="10000"), dict(zcycles="2"), dict(amp="10"), dict(auto="on", sens="1e-3")):
         d = design()
         d["fields"].update(fields)
         assert not api.call("instrumentPlanReview", {"row": d})["ok"]

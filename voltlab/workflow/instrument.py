@@ -287,6 +287,8 @@ class InstrumentStream(Stream):
                         clock = dummy.spectral.fft_clock.details(p.frequency)
                         self.info["合成频率 / Hz"] = clock["synthesizedFrequencyHz"]
                         self.info["采样时钟周期数"] = clock["sampleClockTicks"]
+                        self.info["定频量程"] = "逐窗自动试读" if p.automatic else "固定"
+                        self.info["定频初始档"] = p.range_code
                 if p.method == "IMPE":
                     self.info.update(
                         {

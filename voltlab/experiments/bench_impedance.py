@@ -27,12 +27,12 @@ def integer(value, name):
     return int(n)
 
 
-def fixed_common(raw, *, allow_auto=False):
+def fixed_common(raw, *, allow_auto=False, allow_fixed_impedance=False):
     if (
         "qt" in raw
         and number(raw["qt"]) != 0
         or "sens" in raw
-        and number(raw["sens"]) != Decimal("0.0001")
+        and not allow_fixed_impedance and number(raw["sens"]) != Decimal("0.0001")
         or "aux" in raw
         and raw["aux"] != "off"
         or "auto" in raw
@@ -58,9 +58,9 @@ def impedance(method, raw, *, external=False):
         number(raw["low"]), number(raw["high"]), number(raw["ppd"])
     ) in imp_range.BANDS
     automatic = raw.get("auto", "off") == "on"
-    if automatic and not interleaved:
-        raise ValueError("自动选档目前仅核对了外接 IMP 1000 至 100 Hz，5 或 10 点/十倍频")
     fixed = method in ("impe", "impt")
+    if automatic and not (interleaved or fixed and external):
+        raise ValueError("自动选档仅核对了外接定频 FFT 和 IMP 1000 至 100 Hz，5 或 10 点/十倍频")
     if fixed:
         hz = integer(raw["freq"], "频率")
         if external and not fft_clock.supported(hz):
@@ -73,6 +73,14 @@ def impedance(method, raw, *, external=False):
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=2) if reduced else {}
+    if fixed and external:
+        code = {Decimal(10) ** -k: k for k in range(3, 7)}.get(number(raw["sens"]))
+        if code is None:
+            raise ValueError("定频 FFT 灵敏度支持 1e-3、1e-4、1e-5、1e-6 A/V")
+        if automatic and code != 4:
+            raise ValueError("定频自动量程从 1e-4 A/V 开始，不能同时指定其他起始档")
+        if code != 4:
+            options["range_code"] = code
     if automatic:
         options["automatic"] = True
     start = numeric_mv(number(raw["ei"]) * 1000)
@@ -143,7 +151,7 @@ def resolve_external(row):
         raise ValueError("外接阻抗实验参数不完整或含额外参数")
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
-    fixed_common(raw, allow_auto=method == "eis")
+    fixed_common(raw, allow_auto=True, allow_fixed_impedance=method in ("impe", "impt"))
     config = impedance(method, raw, external=True)
     plan = external_impedance.resolve(config)
     if method == "impe" and plan.count != summary["samples"]:

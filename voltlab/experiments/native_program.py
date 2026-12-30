@@ -204,7 +204,7 @@ def compile_requests(audit, *, coeff=None):
             else:
                 out.update(primary(method, [p.request(coeff) if callable(p.request) else p.request]))
         elif tech in ("eis", "impe", "impt"):
-            if f["auto"] not in ("on", "off") or number(f["sens"]) != Decimal(".0001"):
+            if f["auto"] not in ("on", "off") or tech == "eis" and number(f["sens"]) != Decimal(".0001"):
                 raise ValueError("阻抗量程设置未核对，当前固定灵敏度字段须为 1e-4 A/V")
             cfg = impedance(tech, f, external=True)
             dc = [float(f["ei"])]
@@ -231,6 +231,16 @@ def compile_requests(audit, *, coeff=None):
                 )
             else:
                 out.update(spectral.fft_clock.details(cfg["frequency"]))
+                code = cfg.get("range_code", 4)
+                out.update(
+                    automatic=cfg.get("automatic", False),
+                    initialRangeCode=code,
+                    initialSensitivityAV=float(f["sens"]),
+                    rangeRequests=[packet.hex() for packet, _ in spectral.imp_range.upper_band(code)],
+                    filterRequest=spectral.range_filter(code).hex(),
+                )
+                if out["automatic"]:
+                    out["notes"].append("原厂自动档逐窗试读。弱信号不一定升档，模拟池越限保护优先。")
                 out["frequencyHz"] = [cfg["frequency"]]
                 packets = [
                     spectral._window_command(cfg["frequency"], rec, cfg.get("amplitude_mv", 5))

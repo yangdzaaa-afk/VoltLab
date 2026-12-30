@@ -30,6 +30,23 @@ MUX = _packet(123, 0, 1, 1)
 FILTER = _packet(6, 6, 0, 0)
 
 
+def range_filter(code):
+    if type(code) is not int or not 3 <= code <= 6:
+        raise ValueError("定频阻抗灵敏度档位无效")
+    return _packet(6, 6, 1, 0) if code == 3 else FILTER
+
+
+def pilot_code(code, upper, lower):
+    """21.02, 75EBDA..75ED6A. This path tests both extrema against +0.4 V."""
+    range_filter(code)
+    if not -10 <= lower < upper <= 10:
+        raise ValueError("定频阻抗试读信号缺失或输入饱和")
+    if upper > 6 or lower < -6 or upper - lower > 4:
+        return code - 1
+    # No amplification for a non-flat bipolar signal on this native branch.
+    return code
+
+
 def level(potential, ratio):
     # 70D540 and 70D5B0 use the same high word on the second-input path.
     return dac.bias(potential, ratio)[0]
@@ -73,8 +90,13 @@ class Check:
     start_mv: float | None = field(default=None, kw_only=True)
     target_mv: float | None = field(default=None, kw_only=True)
     interval = 1.0
-    sensitivity = SENSITIVITY
-    range_code = 4
+    range_code: int = field(default=4, kw_only=True)
+    automatic: bool = field(default=False, kw_only=True)
+
+    @property
+    def sensitivity(self):
+        return imp_range.sensitivity(self.range_code)
+
     pulse = False
     mode = "fft24"
 
@@ -100,7 +122,7 @@ class Check:
             current["gain"],
             voltage["zero"],
             voltage["gain"],
-            external=external,
+            external=external, code=self.range_code,
         )
 
     def positions(self):
@@ -112,8 +134,7 @@ class Check:
 
     def setup(self, ratio):
         base = list(_setup(1, 32768, 0))
-        # The generic initialization uses code 3. Slot 120 then selects
-        # 10^-4 A/V. The two selections must not be interchanged.
+        # Generic initialization code 3 is independent of the subsequent slot 120.
         base[2] = (_packet(0, 3), 18)
         first = self.mv / 1000
         base[10] = (_packet(4, dac.bias(first, ratio)[0]), 2)
@@ -122,8 +143,7 @@ class Check:
             *base[:17],
             *base[9:11],
             *base[17:],
-            (_packet(120, 4), 5),
-            (_packet(117, 1), 115),
+            *imp_range.upper_band(self.range_code),
             offset,
             (MUX, 5),
             (ZERO, 2),
@@ -135,13 +155,20 @@ class Check:
     def steps(self, index, x, ratio):
         if index and self.method == "IMPE":
             yield _packet(4, dac.bias(x, ratio)[0]), 2
-        offset = _packet(5, level(x, ratio), 1)
-        yield offset, 2
+        yield from self.pilot_steps(x, ratio, self.range_code)
+        yield from self.capture_steps(x, ratio, self.range_code)
+
+    def pilot_steps(self, x, ratio, code):
+        if self.automatic:
+            yield from imp_range.upper_band(code)
+        yield _packet(5, level(x, ratio), 1), 2
         yield MUX, 5
-        yield FILTER, 100
+        yield range_filter(code), 100
         yield _window_command(self.frequency, False, self.amplitude_mv), 0
-        yield FILTER, 100
-        yield offset, 2
+
+    def capture_steps(self, x, ratio, code):
+        yield range_filter(code), 100
+        yield _packet(5, level(x, ratio), 1), 2
         yield MUX, 5
         yield _window_command(self.frequency, True, self.amplitude_mv), 0
 
@@ -182,7 +209,7 @@ class Timed(Check):
         if external is not True:
             raise ValueError("IMPT 定时方案须选择独立 WE1 外接入口")
         return TimedInput(self.method, self.count, self.frequency, current["zero"],
-                          current["gain"], voltage["zero"], voltage["gain"], external=True)
+                          current["gain"], voltage["zero"], voltage["gain"], external=True, code=self.range_code)
 
 
 def resolve(settings):
@@ -283,11 +310,18 @@ class Input(WindowInput):
     second_zero: float
     second_gain: float
     external: bool = False
+    code: int = field(default=4, kw_only=True)
+
+    @property
+    def sensitivity(self):
+        return imp_range.sensitivity(self.code)
+
     size = SAMPLE_SIZE
     has_pilot = True
 
     def __post_init__(self):
-        if type(self.external) is not bool:
+        range_filter(self.code)
+        if type(self.external) is not bool or not self.external and self.code != 4:
             raise ValueError("阻抗接线类型无效")
         if (self.method not in METHODS or not fft_clock.supported(self.frequency)
                 or not self.external and self.frequency not in CLOCKS):
@@ -332,12 +366,15 @@ class Input(WindowInput):
         # The other analog routing can be below the absolute bound at zero DC.
         if (values[0] - values[1]) * self.sensitivity >= LIMIT:
             raise IOError("阻抗试读峰峰值异常，请核对双通道增益")
+        if self.external and pilot_code(self.code, *values[:2]) != self.code:
+            raise IOError("阻抗试读要求降低增益，当前接线未放行该切换，已停止")
         return values
 
 
 @dataclass(frozen=True)
 class TimedInput(Input):
     def __post_init__(self):
+        range_filter(self.code)
         if (
             type(self.length) is not int or type(self.frequency) is not int or self.external is not True
             or self.method != "IMPT" or not fft_clock.supported(self.frequency)
@@ -415,7 +452,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if isinstance(plan, Check) and (
         type(plan.amplitude_mv) is not int
         or not fft_clock.supported(plan.frequency)
-        or not external and plan.frequency not in CLOCKS
+        or type(plan.automatic) is not bool or plan.automatic and plan.range_code != 4
+        or not external and (plan.frequency not in CLOCKS or plan.range_code != 4 or plan.automatic)
         or not (plan.amplitude_mv == 5 or external and plan.amplitude_mv == 2)
     ):
         raise ValueError("定频阻抗时钟或幅值未核对，2 mV 仅允许外接 WE1")

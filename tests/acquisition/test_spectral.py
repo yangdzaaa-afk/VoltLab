@@ -78,6 +78,18 @@ def execute(monkeypatch, peer, plan, trace, points, stop=None):
     )
 
 
+def test_overload_stops_the_we1_pilot_before_native_downshift():
+    assert sp.pilot_code(4, 2.25, -2.25) == 3
+    assert sp.pilot_code(4, 0.001, -0.001) == 4
+    p = sp.Check("IMPE", 2361, 5, 5, True, amplitude_mv=2, automatic=True)
+    coeff = dict(zero=0.0, gain=1.0)
+    spec = p.channel(coeff, coeff, external=True)
+    with pytest.raises(IOError, match="超过"):
+        spec.pilot(struct.pack("<HHI", 32768 + 7373, 32768 - 7373, 32768 * sp.N))
+    with pytest.raises(ValueError, match="信号缺失"):
+        spec.pilot(struct.pack("<HHI", 32768, 32768, 32768 * sp.N))
+
+
 def test_native_dds_clock_uses_synthesized_float32_and_legacy_words():
     for hz, (lo, hi, ticks) in sp.CLOCKS.items():
         word, _, t = sp.fft_clock.fixed(hz)
