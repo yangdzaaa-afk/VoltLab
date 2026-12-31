@@ -18,6 +18,7 @@ from .checks import (
     ft_resistor,
     hmv_resistor,
     integrated,
+    linear_steps,
     multistep,
     pulse_scan,
     pulses,
@@ -241,7 +242,7 @@ def coordinates(plan, spec):
         yield from alternating.coordinates(plan)
     elif plan.method in amperometric.MEASURED:
         yield from amperometric.coordinates(plan)
-    elif isinstance(plan, pulse_scan.Scan):
+    elif isinstance(plan, (pulse_scan.Scan, linear_steps.Scan)):
         yield from plan.coordinates(spec)
     elif plan.method in pulses.PERIODS:
         yield from pulses.coordinates(plan)
@@ -449,6 +450,8 @@ def resolve(settings, interval=None, points=None, *, external_step=False):
         p = pulse_scan.resolve(settings)
         if p.width > 15 or p.width + abs(p.amplitude_mv) > 50:
             raise ValueError("当前电阻夹具要求起止电位在 ±15 mV 内，含脉冲不超过 ±50 mV")
+    elif settings.get("method") in ("SCV", "TAFEL") and "start_mv" in settings:
+        p = linear_steps.resolve(settings)
     elif set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:

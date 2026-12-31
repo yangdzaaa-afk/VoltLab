@@ -996,6 +996,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', (switchCP ? instrumentLabel('阴极/阳极每段最多 ', 'Maximum cathodic/anodic readings per segment ') : instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ')) + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
+  if (['SCV', 'TAFEL'].includes(label) && pulse?.start_mv != null) {
+    const timing = label === 'SCV'
+      ? instrumentLabel('阶梯周期 ', 'Step period ') + pulse.period_ms + ' ms · ' + instrumentLabel('采样窗 ', 'Sampling window ') + pulse.sample_us / 1000 + ' ms'
+      : instrumentLabel('扫速 ', 'Scan rate ') + pulse.rate_uv_s / 1000 + ' mV/s'
+    box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + pulse.segments + instrumentLabel(' 段 · ', ' segments · ') + timing))
+    box.append(el('p', instrumentLabel('已核对原厂时序，新参数组合待实机验证。', 'Native timing checked. New combinations await device verification.')))
+  }
   if (label === 'FTACV' && program.externalProgram && pulse.segments === 2) {
     box.append(el('p', instrumentLabel('外接往返待实机验证。保留转折原码，收尾未核实的记录标为不完整。', 'External round trips await device verification. Turn samples are retained. An unverified ending leaves the record incomplete.')))
   }

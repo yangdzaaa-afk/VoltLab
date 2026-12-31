@@ -445,7 +445,7 @@ def test_editor_cp_we1_scope_complete_and_reopen(monkeypatch, tmp_path):
         ("step", {"steps": "0.0051:0.1,-0.005:0.15"}),
         ("step", {"electrode": "off"}),
         ("cc", {"fast": "0.006"}),
-        ("scv", {"sample": "0.01"}),
+        ("scv", {"sample": "0.0100001"}),
         ("tafel", {"hold": "1"}),
     ],
 )

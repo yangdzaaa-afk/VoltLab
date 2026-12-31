@@ -404,6 +404,8 @@ class InstrumentStream(Stream):
                     self.info["脉冲幅度 / mV"] = 5
                 if self.method == "DPV":
                     self.info["电压说明"] = "两次读数按原厂差分路径仅校正增益，零点在相减时抵消。"
+            elif isinstance(self.check, dummy.linear_steps.Scan):
+                self.info.update(self.check.metadata())
             elif self.kind == "E":
                 self.info.update(
                     {

@@ -4,8 +4,6 @@ No selection of test load, session state, or device I/O. Keep unsupported
 combinations explicit until their full variable encoders are available.
 """
 
-from decimal import Decimal
-
 from voltlab.acquisition import dummy
 
 from .bench_impedance import impedance, integer, number, symmetric
@@ -16,21 +14,35 @@ PULSE_TIMED = frozenset(("dpa", "ddpa", "tpa"))
 
 def scan(method, raw):
     a = number(raw["ei"])
-    if method == "scv":
-        if (
-            number(raw["si"]) != 4
-            or number(raw["period"]) != Decimal("0.2")
-            or number(raw["sample"]) != Decimal("0.0167")
-            or number(raw["segments"]) != 1
-        ):
-            raise ValueError("SCV 内阻仅支持 4 mV、200 ms 周期、16.7 ms 采样窗及单段")
-        rate = 20
+    if method in ("scv", "tafel"):
+        b = number(raw["ef"])
+        cfg = dict(
+            method=method.upper(),
+            start_mv=integer(a * 1000, "起始电位 mV"),
+            end_mv=integer(b * 1000, "终点电位 mV"),
+            step_mv=integer(raw["si"], "步长 mV"),
+            segments=integer(raw["segments"], "扫描段数"),
+        )
+        legacy = a == -b and abs(cfg["start_mv"]) in dummy.SPANS and cfg["segments"] == 1
+        if method == "scv":
+            cfg.update(
+                period_ms=integer(number(raw["period"]) * 1000, "阶梯周期 ms"),
+                sample_us=integer(number(raw["sample"]) * 1000000, "采样窗 µs"),
+            )
+            if not legacy or (cfg["step_mv"], cfg["period_ms"], cfg["sample_us"]) != (4, 200, 16700):
+                return cfg
+            rate = 20
+        else:
+            if number(raw["hold"]) != 0:
+                raise ValueError("Tafel 折返停留时序尚未核实")
+            rate = number(raw["slow"])
+            cfg.update(rate_uv_s=integer(rate * 1000, "扫速 µV/s"))
+            if not legacy or cfg["step_mv"] != 1 or rate not in dummy.RATES:
+                return cfg
     else:
-        rate = number(raw["slow"] if method == "tafel" else raw["v"])
+        rate = number(raw["v"])
         if number(raw["si"]) != 1 or rate not in dummy.RATES:
             raise ValueError("内阻扫描仅支持 1 mV 步长、10/20/50/100 mV/s")
-        if method == "tafel" and (number(raw["segments"]) != 1 or number(raw["hold"]) != 0):
-            raise ValueError("TAFEL 内阻仅支持单段，不支持折返停留")
     if method == "cv":
         lo, hi = number(raw["el"]), number(raw["eh"])
         up = raw["pn"] == "p"

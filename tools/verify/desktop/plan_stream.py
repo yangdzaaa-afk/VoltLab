@@ -20,6 +20,8 @@ from voltlab.workflow import sessions
 
 PASSIVE_CASES = {
     "ftacv": (8192, 4128, "外接往返"),
+    "scv": (27, 9, "阶梯周期 125 ms"),
+    "tafel": (25, 8, "扫速 2.5 mV/s"),
     "acv": (17, 5, "80 Hz"),
     "shacv": (10, 4, "50 Hz"),
     "ca": (85, 17, "17 点"),
@@ -30,10 +32,16 @@ PASSIVE_CASES = {
 
 def scenario(case):
     if case in PASSIVE_CASES:
-        from tests.desktop import test_ac_sweep, test_step_sequences
+        from tests.desktop import test_ac_sweep, test_linear_steps, test_step_sequences
 
         row = design("pulse-" + case)
-        fields = {"ftacv": dict(segments="2"), "acv": test_ac_sweep.UP, "shacv": test_ac_sweep.DOWN}
+        fields = {
+            "scv": test_linear_steps.SCV,
+            "tafel": test_linear_steps.TAFEL,
+            "ftacv": dict(segments="2"),
+            "acv": test_ac_sweep.UP,
+            "shacv": test_ac_sweep.DOWN,
+        }
         row["fields"].update(
             fields[case] if case in fields else getattr(test_step_sequences, case.upper())
         )
@@ -57,7 +65,9 @@ def exercise(api, case, home, release):
         "freq"
         if case == "ftacv"
         else "period"
-        if channels == 3
+        if channels == 3 or case == "scv"
+        else "slow"
+        if case == "tafel"
         else "fast"
         if case in ("ca", "cc")
         else "dt"

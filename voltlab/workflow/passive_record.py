@@ -46,6 +46,8 @@ def verify(items, settings, state, *, prefix=False):
             or meta.get("循环次数") != p.cycles
         ):
             raise ValueError("STEP 分段或循环与原始计划不符")
+    if isinstance(p, dummy.linear_steps.Scan) and any(meta.get(k) != v for k, v in p.metadata().items()):
+        raise ValueError("外接阶梯或 Tafel 参数与实际请求不符")
     if p.method == "FTACV":
         p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
         dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))

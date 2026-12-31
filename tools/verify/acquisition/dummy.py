@@ -130,6 +130,13 @@ class InternalHost(Host):
                     0x1604: 0.001,
                 }
             )
+        if isinstance(self.plan, dummy.linear_steps.Scan):
+            p = self.plan
+            self.floats({0x15D8: p.end_mv / 1000, 0x15F4: p.segments, 0x15F8: p.segments})
+            if p.method == "SCV":
+                self.floats(
+                    {0x15EC: p.step_mv / 1000, 0x161C: p.sample_us / 1e6, 0x1624: p.period_ms / 1000}
+                )
         if self.plan.method in dummy.STEPS:
             assert self.get(0xD91544) == 256000  # original maximum point count
             p = self.plan
@@ -233,6 +240,9 @@ class InternalHost(Host):
         n = self.get(OBJ + 0x1B88)
         size = self.get(OBJ + 0x1B94)
         divider = int(self.f(0x1E3C))
+        if self.plan.method == "SCV":
+            # 0x1B88 is a per-leg count, whereas the receiver reads every leg.
+            n *= int(self.f(0x15F4))
         if self.plan.method == "STEP":
             divider = self.get(OBJ + 0x1B78)
         if self.plan.method == "DNPV":
@@ -275,7 +285,7 @@ class InternalHost(Host):
                     bytes([i % 12 + 1]) + (32780 + i % 10).to_bytes(2, "little") for i in range(n * parts)
                 )
         else:
-            assert size in (4, 5) and divider > 0
+            assert (size in (4, 5) or size == 3 and self.plan.method == "SCV") and divider > 0
         if self.raw is None:
             self.raw = b"".join(
                 (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)
@@ -325,6 +335,8 @@ class InternalHost(Host):
         external_adc = not self.internal and plan.method in (
             "CV",
             "LSV",
+            "TAFEL",
+            "SCV",
             "i-t",
             "DPV",
             "NPV",
