@@ -36,7 +36,7 @@ def _code(fields):
     raise ValueError("sens 尚无对应的固定十进制量程编码")
 
 
-def adc(row):
+def adc(row, *, ratio=1.0):
     """Use raw setpoints after coordinate conversion. Never round a DAC input."""
     f = row["fields"]
     tech = row["tech"]
@@ -46,12 +46,18 @@ def adc(row):
     ):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
-    a = _whole(f, "ei", 1000)
     if tech == "it":
         if f["scales"] != "1":
             raise ValueError("scales 多标度尚未映射")
         ms = _whole(f, "dt", 1000)
-        return native_adc.timed(a, ms, integer(number(f["duration"]) * 1000 / ms, "duration / dt"), code)
+        return native_adc.timed_voltage(
+            float(number(f["ei"])),
+            ms,
+            integer(number(f["duration"]) * 1000 / ms, "duration / dt"),
+            code,
+            ratio=ratio,
+        )
+    a = _whole(f, "ei", 1000)
     if tech == "cv":
         if str(f["endE"]).strip():
             raise ValueError("endE 自定义终点尚未映射")
@@ -173,7 +179,15 @@ def compile_requests(audit, *, coeff=None):
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
         if tech in ("cv", "lsv", "it"):
-            p = adc(raw)
+            p = adc(raw, ratio=coeff["ratio"] if tech == "it" and coeff and "ratio" in coeff else 1.0)
+            if (
+                tech == "it"
+                and p.request[6:10] != bytes.fromhex("00800000")
+                and not (coeff and "ratio" in coeff)
+            ):
+                out.update(encoding="calibration-required", points=p.timing.count, mode=p.timing.mode)
+                out["notes"].append("宽量程电位需开机读取参考系数后编码")
+                return out
             if p.timing.count != audit["nominalPoints"]:
                 raise ValueError("原厂时钟与计划点数不一致")
             out.update(

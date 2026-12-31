@@ -5,10 +5,14 @@ Do not silently thin a sweep or round away its last sample.
 """
 
 from dataclasses import dataclass, replace
+from math import isfinite
+from struct import pack, unpack_from
 
 from .. import ocpt_run
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock, timing
+from . import dac as dc
+from . import galvanostatic
 from .common import _finish, _setup, input_setup
 
 
@@ -152,3 +156,41 @@ def timed(mv, ms, count, code):
         timer, dac=dac, range_code=relay, direction=int(mv < 0), special_range=code == 12
     )
     return Program(timer, tuple(setup), request, _finish())
+
+
+def timed_voltage(volts, ms, count, code, *, ratio):
+    """21.02 external i-t. Slots 3/4 must agree with all three words in slot 26."""
+    if type(volts) not in (float, int) or not isfinite(volts) or abs(volts) > 10:
+        raise ValueError("i-t 相对实际参比的电位范围为 ±10 V")
+    base = timed(0, ms, count, code)
+    if abs(single(volts)) <= single(3.2767):
+        primary, high, low = galvanostatic.dac(volts), 32768, 0
+    else:
+        primary = 32768
+        high, low = dc.bias(volts, ratio)
+    words = {3: primary, 4: high}
+
+    def update(packet):
+        slot = int.from_bytes(packet[:2], "little")
+        return ocpt_run._packet(slot, words[slot]) if slot in words else packet
+
+    setup = tuple((update(packet), wait) for packet, wait in base.setup)
+    request = ocpt_run._series(
+        base.timing,
+        dac=primary,
+        range_code=min(code, 9),
+        direction=int(single(volts) < 0),
+        special_range=code == 12,
+    )
+    request = request[:6] + pack("<HH", high, low) + request[10:]
+    return replace(base, setup=setup, request=request)
+
+
+def timed_setpoint(program, ratio):
+    """Digital setpoint for the decoded request, never a measured terminal voltage."""
+    primary, high, low = unpack_from("<HHH", program.request, 4)
+    if (high, low) == (32768, 0):
+        return (primary - 32768) / 10000
+    if primary != 32768:
+        raise ValueError("电位指令包含冲突的 DAC 档位")
+    return (high - 32768 + low / 65536) * (10 * dc.scale(ratio) / 32767)

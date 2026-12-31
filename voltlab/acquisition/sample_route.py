@@ -17,6 +17,7 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 from . import device_gate, ocpt_run, trailer
 from .checks.common import CHECK
+from .checks.native_adc import timed_setpoint
 from .chi660 import Link, _local_link
 from .decoders.adc import Channel, single
 from .spot import reading
@@ -70,6 +71,8 @@ def resolve(row):
             requestSha256=sha256(native.request).hexdigest(),
             setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
+            requiresDeviceRatio=native.request[6:10] != bytes.fromhex("00800000"),
+            previewSetpointV=timed_setpoint(native, 1.0),
         ),
         audit,
     )
@@ -256,6 +259,15 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         if link.profile() != 0:
             raise ValueError("样品设备配置与当前 ADC 编码不符")
         trace["opened"] = True
+        # The sample plan hashes are for the nominal ratio, not authority to
+        # reuse a DAC word from another device. Bind only after calibration.
+        native = adc(audit["operationalPlan"], ratio=ratio)
+        target = timed_setpoint(native, ratio)
+        trace["digital_setpoint_V"] = target
+        trace["applied_request_sha256"] = sha256(native.request).hexdigest()
+        trace["applied_setup_sha256"] = sha256(b"".join(p for p, _ in native.setup)).hexdigest()
+        if not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]:
+            raise ValueError("编码后的电位超出保护窗口，未启用输出")
         coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
         spec = channel(native, audit, coeff)
         series = trace["series"] = dict(
@@ -293,7 +305,6 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
                 if pkt == CHECK:
                     raw = link.request(pkt, size=4, timeout=0.55)
                     series["startup_raw_hex"] = raw.hex()
-                    target = (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
                     check = reading(raw, coeff)
                     check.update(
                         target_V=target,
