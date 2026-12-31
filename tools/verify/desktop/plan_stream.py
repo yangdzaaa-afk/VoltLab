@@ -113,10 +113,10 @@ def exercise(api, case, home, release):
     )
     note = ev("$('body').textContent")
     if case in MODULATED:
-        assert "新参数组合待实机验证" in note, note
+        assert "已实测部分参数组合" in note, note
         assert ("零转速" if case == "hmv" else "溶出采样间隔 10 ms") in note, note
     elif case in PASSIVE_CASES:
-        assert PASSIVE_CASES[case][2] in note and "待实机验证" in note, note
+        assert PASSIVE_CASES[case][2] in note and "已实测部分参数组合" in note, note
     elif case in ("pre-charge", "pre-stop"):
         assert "无预电解" not in note and all(
             text in note
@@ -125,7 +125,14 @@ def exercise(api, case, home, release):
     elif case == "cp-potential":
         assert all(
             text in note
-            for text in ("保持段电流 35 点", "电位优先", "±50 mV", "每段最多 40/30", "最多 145 点")
+            for text in (
+                "保持段电流 35 点",
+                "电位优先",
+                "未采到限值",
+                "±50 mV",
+                "每段最多 40/30",
+                "最多 145 点",
+            )
         ), note
     else:
         assert ("保持段电流 25 点" if tech == "cp" else "60 点（19.98 s）") in note, note
@@ -172,7 +179,7 @@ def exercise(api, case, home, release):
         if case in PASSIVE_CASES
         else [8, 6]
         if case == "pre-charge"
-        else [32, 35]
+        else [31, 35]
         if case == "cp-potential"
         else [70, 25]
         if tech == "cp"
@@ -193,7 +200,7 @@ def exercise(api, case, home, release):
         if case in PASSIVE_CASES
         else [4, 6]
         if case == "pre-charge"
-        else [11, 7]
+        else [10, 8]
         if case == "cp-potential"
         else [40, 7]
         if tech == "cp"
@@ -209,6 +216,14 @@ def exercise(api, case, home, release):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
         assert kind == "bookmark" and [len(data[1]) for _, data in cut] == prefix
         verify(cut, settings, kind, prefix=True)
+        if case == "ftacv":
+            from voltlab.workflow import ft_alignment
+
+            assert "傅里叶分析" in note
+            assert not ft_alignment.review(cut[0])
+            turn = ft_alignment.review(items[0])
+            assert turn and turn.report["repeat_at"] == 4097
+            assert ev("!files.at(-1)[6].turn")
     if case in MODULATED:
         from voltlab.workflow import we1_data
 
@@ -219,10 +234,13 @@ def exercise(api, case, home, release):
     if case in ("cp-potential", "pre-charge"):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
         assert kind == "bookmark" and "已到限段实收点数" not in cut[0][0].metadata
-        if case == "pre-charge":
-            from voltlab.workflow import we1_data
+        from voltlab.workflow import we1_data
 
-            we1_data.check_complete(items)
+        we1_data.check_complete(items)
+        if case == "cp-potential":
+            assert items[0][0].metadata["未采到限值的保持切换段"] == [1]
+            assert "未采到限值的保持切换段" not in cut[0][0].metadata
+        else:
             frozen = settings["plannedDeviceCheck"]["row"]
             assert frozen["fields"] == fields and frozen["basis"] == "raw"
             assert "截止证据" not in cut[0][0].metadata
@@ -239,6 +257,8 @@ def exercise(api, case, home, release):
         "重开整份",
     )
     assert ev("files.slice(-" + str(len(counts)) + ").map(f=>f[2])") == counts
+    if case == "ftacv":
+        assert ev("files.at(-1)[6].turn === true")
     return dict(method=tech, channels=counts, mark=mark)
 
 
@@ -291,7 +311,7 @@ def main():
             from voltlab.experiments.bench_program import configuration
 
             plan = passive_program.resolve(configuration(d["tech"], d["fields"]))
-            wire, _ = install_peer(mp, d["tech"], plan)
+            wire, _ = install_peer(mp, d["tech"], plan, "we1-repeat" if case == "ftacv" else "")
             start = PASSIVE_CASES[case][1]
             spec = plan.channel(dict(zero=0.0, gain=1.0))
             remaining = (
@@ -300,8 +320,8 @@ def main():
                 else (plan.count - start) * spec.size
             )
         elif case == "cp-potential":
-            wire, _ = test_cp_switching.simulate(mp, d)
-            remaining = (67 - 18) * 5 + 1
+            wire, _ = test_cp_switching.simulate(mp, d, fault="hold-first")
+            remaining = (66 - 18) * 5 + 1
         elif case == "pre-stop":
             wire = test_be_endpoint.two_stage(mp, d, fault="cancel")
             remaining = -1

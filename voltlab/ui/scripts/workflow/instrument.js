@@ -975,8 +975,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (switchCP) {
     const c = reviewed.nativeCP
     box.append(el('p', instrumentLabel(
-      `电位优先，按实际参比 ${reviewed.raw.el} 和 ${reviewed.raw.eh} V 换向。阴极、阳极设定时长分别为每段保护上限。实测电位超出 ±${c.guardUV / 1000} mV 或保持电流超过 1 mA 时停止。此模式尚待真机验证。`,
-      `Potential switching at ${reviewed.raw.el} and ${reviewed.raw.eh} V vs. reference. Each set duration limits one segment. Stops beyond ±${c.guardUV / 1000} mV or 1 mA hold current. Device validation pending.`
+      `电位优先，按实际参比 ${reviewed.raw.el} 和 ${reviewed.raw.eh} V 换向。阴极、阳极设定时长分别为每段保护上限。实测电位超出 ±${c.guardUV / 1000} mV 或保持电流超过 1 mA 时停止。保持段可能在两个采样点之间开始。未采到限值时会注明换段依据。`,
+      `Potential switching at ${reviewed.raw.el} and ${reviewed.raw.eh} V vs. reference. Each set duration limits one segment. Stops beyond ±${c.guardUV / 1000} mV or 1 mA hold current. A hold may begin between samples. The record identifies switches without a sampled limit.`
     )))
   } else if (we1 && ['cpcr', 'istep', 'cp'].includes(draft.tech)) {
     const f = reviewed.raw
@@ -997,10 +997,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   const pulse = program.externalProgram || program.internal
   if (label === 'IPAD' && pulse?.phase_mv) {
-    box.append(el('p', pulse.phase_mv.join(' → ') + ' mV · ' + pulse.cycles + instrumentLabel(' 轮。积分窗以外的电流不参与平均。新组合待实机验证。', ' cycles. Only readings inside the integration window are averaged. New combinations await device verification.')))
+    box.append(el('p', pulse.phase_mv.join(' → ') + ' mV · ' + pulse.cycles + instrumentLabel(' 轮。积分窗以外的电流不参与平均。', ' cycles. Only readings inside the integration window are averaged.')))
   }
   if (label === 'SSF' && pulse?.start_mv != null) {
-    box.append(el('p', instrumentLabel('起始电位 ', 'Initial potential ') + pulse.start_mv + ' mV · ' + pulse.pairs.length + instrumentLabel(' 组扫描与阶跃。新组合待实机验证。', ' sweep/step pairs. New combinations await device verification.')))
+    box.append(el('p', instrumentLabel('起始电位 ', 'Initial potential ') + pulse.start_mv + ' mV · ' + pulse.pairs.length + instrumentLabel(' 组扫描与阶跃。', ' sweep/step pairs.')))
   }
   if (['SCV', 'TAFEL'].includes(label) && pulse?.start_mv != null) {
     if (label === 'TAFEL' && pulse.segments === 2) {
@@ -1010,10 +1010,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       ? instrumentLabel('阶梯周期 ', 'Step period ') + pulse.period_ms + ' ms · ' + instrumentLabel('采样窗 ', 'Sampling window ') + pulse.sample_us / 1000 + ' ms'
       : instrumentLabel('扫速 ', 'Scan rate ') + pulse.rate_uv_s / 1000 + ' mV/s'
     box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + pulse.segments + instrumentLabel(' 段 · ', ' segments · ') + timing))
-    box.append(el('p', instrumentLabel('已核对原厂时序，新参数组合待实机验证。', 'Native timing checked. New combinations await device verification.')))
   }
   if (label === 'FTACV' && program.externalProgram && pulse.segments === 2) {
-    box.append(el('p', instrumentLabel('外接往返待实机验证。保留转折原码，收尾未核实的记录标为不完整。', 'External round trips await device verification. Turn samples are retained. An unverified ending leaves the record incomplete.')))
+    box.append(el('p', instrumentLabel('外接往返保留原始顺序。确认换向重复点后，可在傅里叶分析里选择对齐。收尾异常时保留不完整记录。', 'External round trips retain raw order. Fourier analysis offers alignment for verified turn repeats. An unverified ending leaves the record incomplete.')))
   }
   if (['CA', 'CC'].includes(label)) {
     const first = pulse.first_mv ?? (pulse.up ? pulse.width : -pulse.width)
@@ -1030,20 +1029,16 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel(`起始 ${pulse.start_mv ?? 0} mV · ${pulse.cycles} 次循环`, `Start ${pulse.start_mv ?? 0} mV · ${pulse.cycles} cycles`)))
     box.append(el('p', levels.join(' → ')))
   }
-  if (['CA', 'CC', 'STEP'].includes(label) && pulse.start_mv !== undefined) {
-    box.append(el('p', instrumentLabel('已核对原厂时序，新参数组合待实机验证。', 'Native timing checked. New combinations await device verification.')))
-  }
   if (['ACV', 'SHACV'].includes(label) && pulse?.start_mv !== undefined) {
     box.append(el('p', instrumentLabel(
       `${pulse.start_mv} → ${pulse.end_mv} mV，步长 ${pulse.step_mv} mV，每点 ${pulse.period_ms} ms。正弦 ${pulse.amplitude_mv} mV、${pulse.frequency} Hz。`,
       `${pulse.start_mv} → ${pulse.end_mv} mV, ${pulse.step_mv} mV per step, ${pulse.period_ms} ms per point. Sine ${pulse.amplitude_mv} mV at ${pulse.frequency} Hz.`
     )))
-    box.append(el('p', instrumentLabel('幅值、同相、正交分量一并保存。新参数组合待实机验证。', 'Magnitude, in-phase and quadrature channels are saved together. New combinations await device verification.')))
+    box.append(el('p', instrumentLabel('幅值、同相、正交分量一并保存。', 'Magnitude, in-phase and quadrature channels are saved together.')))
   }
   if (['DPA', 'DDPA', 'TPA'].includes(label) && pulse?.times_ms) {
     const phases = pulse.levels_mv.map((v, i) => v + ' mV × ' + pulse.times_ms[i] + ' ms')
     box.append(el('p', phases.join(' → ') + ' · ' + pulse.cycles + instrumentLabel(' 周期', ' cycles')))
-    box.append(el('p', instrumentLabel('逐段时钟已核对原厂回放，新增参数组合尚未实测。', 'Per-phase timing checked by native replay. New combinations await device verification.')))
   }
   if (['DPV', 'NPV', 'SWV', 'DNPV'].includes(label) && pulse?.start_mv !== undefined) {
     const step = instrumentLabel('步长', 'Step')
@@ -1053,13 +1048,12 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       : instrumentLabel('脉宽 / 采样窗 / 周期', 'Width / sample window / period') + ' ' +
         [width, pulse.sample_us / 1000, pulse.period_ms].join(' / ') + ' ms'
     box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + step + ' ' + pulse.step_mv + ' mV' + amp + ' · ' + timing))
-    box.append(el('p', instrumentLabel('可调脉冲已核对原厂请求和离线读数，新增参数组合尚未实测。', 'Variable pulses checked by native replay. New combinations await device verification.')))
   }
   if (program.externalProgram) {
     const ua = Number((program.currentTripA * 1e6).toPrecision(4))
     box.append(el('p', instrumentLabel(
-      `各分量电流达到 ±${ua} µA 或 ADC 溢出即中止。启动电位须在 ±50 mV 内。仅限原 WE1 无源模拟池单项采集。`,
-      `Stop on any component reaching ±${ua} µA or ADC overflow. Startup within ±50 mV. Single run on the original passive WE1 only.`
+      `各分量电流达到 ±${ua} µA 或 ADC 溢出即中止。启动电位须在 ±50 mV 内。仅限原 WE1 无源模拟池单项采集，已实测部分参数组合。`,
+      `Stop on any component reaching ±${ua} µA or ADC overflow. Startup within ±50 mV. Single run on the original passive WE1 only. Selected settings have been tested.`
     )))
   }
   if (reviewed.loadLimits) {
@@ -1124,7 +1118,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
   if (['PSA', 'HMV'].includes(label) && program.we1?.profile) {
-    box.append(el('p', instrumentLabel('新参数组合待实机验证。仅用于 WE1 无源模拟电解池。', 'New settings await hardware verification. Passive WE1 only.')))
+    box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
   }
   if (reviewed.frequencyHz) {
     const first = reviewed.frequencyHz[0]
