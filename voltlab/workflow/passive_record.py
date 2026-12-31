@@ -5,6 +5,7 @@ from hashlib import sha256
 import numpy as np
 
 from voltlab.acquisition import dummy, ocpt_run, passive_program
+from voltlab.data.fourier import Sampling
 from voltlab.workflow.components import Components, MixedComponents
 
 ARRIVAL = "主机收到时间 / s"
@@ -48,6 +49,14 @@ def verify(items, settings, state, *, prefix=False):
     if p.method == "FTACV":
         p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
         dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))
+        if p.segments == 2:
+            grid = Sampling(p.native.points, p.frequency, p.count, p.segments)
+            if (
+                Sampling.from_metadata(meta) != grid
+                or meta.get("终点电位 / mV") != (p.width if p.up else -p.width)
+                or meta.get("正弦幅度 / mV") != dummy.ft_resistor.AMPLITUDE_MV
+            ):
+                raise ValueError("外接 FTACV 往返参数与实际请求不符")
     elif p.method in dummy.alternating.WAVE_COUNTS:
         ratio = meta["设备参考系数"]
         p = dummy.alternating.calibrated(p, ratio)
@@ -80,6 +89,13 @@ def verify(items, settings, state, *, prefix=False):
     if not prefix and state in ("complete", "stopped"):
         stop = meta.get("停止通信", {})
         receipt = passive_program.trailer.inspect(stop)
+        if (
+            state == "complete"
+            and p.method == "FTACV"
+            and p.segments == 2
+            and not passive_program.return_exit(p, meta["固件"], n, stop)
+        ):
+            raise ValueError("外接 FTACV 往返收尾未核实")
         if receipt.excess and not (
             state == "complete" and passive_program.ft_exit(p, meta["固件"], n, stop)
         ):

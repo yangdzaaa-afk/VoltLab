@@ -19,6 +19,7 @@ from voltlab.desktop.windows import Windows
 from voltlab.workflow import sessions
 
 PASSIVE_CASES = {
+    "ftacv": (8192, 4128, "外接往返"),
     "acv": (17, 5, "80 Hz"),
     "shacv": (10, 4, "50 Hz"),
     "ca": (85, 17, "17 点"),
@@ -32,7 +33,7 @@ def scenario(case):
         from tests.desktop import test_ac_sweep, test_step_sequences
 
         row = design("pulse-" + case)
-        fields = {"acv": test_ac_sweep.UP, "shacv": test_ac_sweep.DOWN}
+        fields = {"ftacv": dict(segments="2"), "acv": test_ac_sweep.UP, "shacv": test_ac_sweep.DOWN}
         row["fields"].update(
             fields[case] if case in fields else getattr(test_step_sequences, case.upper())
         )
@@ -52,7 +53,15 @@ def exercise(api, case, home, release):
     fields, tech = row["fields"], row["tech"]
     ev(f"setBasis('raw');pick('{tech}');true")
     channels = 3 if case in ("acv", "shacv") else 1
-    clock_field = "period" if channels == 3 else "fast" if case in ("ca", "cc") else "dt"
+    clock_field = (
+        "freq"
+        if case == "ftacv"
+        else "period"
+        if channels == 3
+        else "fast"
+        if case in ("ca", "cc")
+        else "dt"
+    )
     until(f"tech==='{tech}' && $('field_{clock_field}')", "选择方法")
     ev(
         "for (const [k,v] of Object.entries("
@@ -110,9 +119,9 @@ def exercise(api, case, home, release):
         until(plot + " && activeKind==='t' && $('liveChannel').value==='1'", "切换至保持电流")
     click("#snapshot")
     if case in PASSIVE_CASES:
-        # The stream writer commits a marker at the next ADC block, while
-        # preserving the position at which the user clicked.
-        until("$('live').textContent.includes('标记正在落盘')", "实时标记排队")
+        # At a block boundary the marker may already be durable before the
+        # first poll. Check its exact position on disk and in history below.
+        until("/标记正在落盘|1 次已保存分析标记/.test($('live').textContent)", "实时标记")
     else:
         until("$('live').textContent.includes('1 次已保存分析标记')", "实时标记")
     release.set()

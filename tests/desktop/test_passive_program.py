@@ -7,7 +7,7 @@ import pytest
 
 from tests.desktop import test_we1_plan as fixture
 from tools.verify.acquisition.we1_editor import design
-from voltlab.acquisition import chi660, ocpt_run
+from voltlab.acquisition import chi660, ocpt_run, trailer
 from voltlab.acquisition import passive_program as adapter
 from voltlab.desktop.controllers import capture, planned_capture
 from voltlab.workflow import sessions
@@ -60,7 +60,10 @@ def install_peer(monkeypatch, t, p, fault=""):
             wire.stops += 1
             wire.started = False
             if wire.stops == 2:
-                wire.rx += bytes.fromhex("55" + "e0" * 15 + "5555")
+                if p.segments == 1 or fault == "single-tail":
+                    wire.rx += bytes.fromhex("55" + "e0" * 15 + "5555")
+                elif fault != "missing-tail":
+                    wire.rx += (b"\xaa\x7f" if fault == "turn-extra" else b"") + trailer.MARKER
             return 1
         return original(v)
 

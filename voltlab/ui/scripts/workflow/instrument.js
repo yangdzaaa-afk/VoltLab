@@ -996,6 +996,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', (switchCP ? instrumentLabel('阴极/阳极每段最多 ', 'Maximum cathodic/anodic readings per segment ') : instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ')) + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
+  if (label === 'FTACV' && program.externalProgram && pulse.segments === 2) {
+    box.append(el('p', instrumentLabel('外接往返待实机验证。保留转折原码，收尾未核实的记录标为不完整。', 'External round trips await device verification. Turn samples are retained. An unverified ending leaves the record incomplete.')))
+  }
   if (['CA', 'CC'].includes(label)) {
     const first = pulse.first_mv ?? (pulse.up ? pulse.width : -pulse.width)
     const second = pulse.second_mv ?? (label === 'CC' ? 0 : -first)

@@ -72,8 +72,6 @@ def resolve(config, interval=None, points=None):
             jump = max(jump, abs(plan.end_mv - plan.mv) + amp)
         if jump > 2 * (max(plan.width, 10) + (0 if plan.method == "NPV" else 5)):
             raise ValueError("脉冲跳变超出 WE1 模拟池当前电流保护范围")
-    if plan.method == "FTACV" and plan.segments != 1:
-        raise ValueError("外接 FTACV 仅已核对单段，双段转折的原码尾部未验")
     external_setup(plan)
     if plan.range_code != 4 or plan.count < 2 or plan.width > 20 or abs(plan.mv) > 20:
         raise ValueError("WE1 量程或输出条件不符")
@@ -130,6 +128,24 @@ def ft_exit(plan, version, count, stop):
             isinstance(x, dict) and x.get("tx") == x.get("rx") == token and 0 <= x.get("ms", -1) <= 110
             for x, token in zip(echo, ("55", "AA"), strict=True)
         )
+    )
+
+
+def return_exit(plan, version, count, stop):
+    """External two-leg FTACV has no proven turn correction or special trailer."""
+    receipt = trailer.inspect(stop)
+    return (
+        plan.method == "FTACV"
+        and plan.segments == 2
+        and version == "22.02"
+        and count == plan.count == 8192
+        and stop.get("format") == 1
+        and stop.get("sent") == 2
+        and not receipt.interrupted
+        and not receipt.excess
+        and receipt.marker == len(trailer.MARKER)
+        and stop.get("replies") == ["55", "aa"]
+        and 400 <= stop.get("quiet_ms", 0) <= 3500
     )
 
 
@@ -242,6 +258,14 @@ def _execute(link, plan, coeff, ready, received, cancel):
                     if echo := trace["steps"][-1].get("echo"):
                         trace["stop"]["ft_exit_echo"] = echo
             trace["exit_sequence"] = "sent"
+    if (
+        done
+        and plan.method == "FTACV"
+        and plan.segments == 2
+        and not return_exit(plan, trace["firmware"]["version"], series["received"], trace["stop"])
+    ):
+        series["state"] = "review"
+        raise IOError("外接 FTACV 往返收尾未核实，已保留转折与尾部原码")
     if trace["stop"]["excess_bytes"] and not (
         done and ft_exit(plan, trace["firmware"]["version"], series["received"], trace["stop"])
     ):
