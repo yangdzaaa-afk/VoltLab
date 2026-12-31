@@ -275,11 +275,16 @@ def sample_status(api, _cmd, p):
     return dict(supported=supported, configured=configured)
 
 
+def _noise_wiring(api):
+    # Offline status compiles from the design alone, without a desktop session.
+    binding = getattr(getattr(api, "_capture", None), "sample_binding", None)
+    return getattr(getattr(binding, "profile", None), "noise_wiring", "none") != "none"
+
+
 def acquisition_targets(api, cmd, p):
     # Compatibility for callers that list diagnostic choices alongside a sample.
     choices = _fixture_targets(api, cmd, p)
-    connection = getattr(getattr(api._capture, "sample_binding", None), "profile", None)
-    if getattr(connection, "noise_wiring", "none") != "none":
+    if _noise_wiring(api):
         choices = []
     if sample_status(api, cmd, p)["configured"]:
         return [*choices, sample_route.SCOPE]
@@ -313,8 +318,7 @@ def review(api, _cmd, p, *, queue_owner=None):
     if not isinstance(row, dict):
         raise ValueError("请选择一个实验方案")
     selected = p.get("scope")
-    connection = getattr(getattr(api._capture, "sample_binding", None), "profile", None)
-    if selected != sample_route.SCOPE and getattr(connection, "noise_wiring", "none") != "none":
+    if selected != sample_route.SCOPE and _noise_wiring(api):
         raise ValueError("ECN 专用接线下不能启动台架程序")
     token = uuid4().hex
     if selected == sample_route.SCOPE:

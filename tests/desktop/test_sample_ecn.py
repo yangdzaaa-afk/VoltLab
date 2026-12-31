@@ -72,6 +72,13 @@ def test_noise_capture(api, sample, fields):
         np.testing.assert_array_equal(items[0][0].source[noise.VOLTAGE], items[1][1][2])
 
 
+def test_standalone_plan_status_does_not_require_an_open_workstation():
+    from voltlab.desktop.controllers.planned_capture import acquisition_targets
+
+    assert acquisition_targets(None, None, {"method": "ecn"}) == ["detached-input-only"]
+    assert "internal-resistor-only" in acquisition_targets(None, None, {"method": "cv"})
+
+
 def test_noise_wiring_is_exclusive(api, sample):
     def can(row):
         return api.call("instrumentPlanReview", dict(row=row, scope="sample"))["ok"]
