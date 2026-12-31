@@ -41,9 +41,34 @@ def main(argv=None):
         type=Path,
         help="仅在指定空目录核验独立 OPJU 模板及合成导出，不接触设备或 Origin",
     )
+    parser.add_argument("--register-sample-profile", metavar="核准配置.json", type=Path,
+                        help="本机技术人员一次性注册核准的样品配置（绝对路径）")
+    parser.add_argument("--clear-sample-profile", action="store_true",
+                        help="删除本机已注册样品配置，不打开设备")
+    parser.add_argument("--sample-profile-sha256", metavar="核准SHA256",
+                        help="注册时提供独立核准的配置摘要，普通启动不需要")
     parser.add_argument("project", nargs="?", type=Path, help="打开项目、记录或 CHI 实验数据")
     parser.add_argument("more", nargs="*", type=Path, help="多份 BIN、TXT 或 CSV 可一起打开")
     args = parser.parse_args(argv)
+    if (args.register_sample_profile is None) != (args.sample_profile_sha256 is None):
+        parser.error("注册样品配置时，绝对路径和独立核准 SHA-256 必须成对提供")
+    if args.register_sample_profile is not None or args.clear_sample_profile:
+        if (args.register_sample_profile is not None and args.clear_sample_profile
+                or args.project is not None or args.more
+                or any((args.check_local, args.check_station, args.check_renderers, args.check_standalone_opju))):
+            parser.error("注册或清除样品配置须单独执行，不打开设备或项目")
+        from voltlab.desktop import sample_profile
+
+        try:
+            if args.clear_sample_profile:
+                sample_profile.clear()
+                print("已清除本机样品注册配置。")
+            else:
+                sample_profile.register(args.register_sample_profile, args.sample_profile_sha256)
+                print("已注册本机核准样品配置；下次正常启动可选样品测量。")
+        except (ValueError, OSError, RecursionError) as exc:
+            parser.error("独立样品配置未就绪：" + str(exc))
+        return 0
     if args.check_standalone_opju:
         from voltlab.desktop.standalone_check import check
 
@@ -99,9 +124,21 @@ def main(argv=None):
 
     from voltlab.desktop.windows import Windows
 
-    windows = Windows()
+    from voltlab.desktop import sample_profile
+
+    binding, profile_problem = None, None
     try:
-        windows.startup(args.project, args.more)
+        binding = sample_profile.configured()
+    except (ValueError, OSError, RecursionError) as exc:
+        profile_problem = "已注册样品配置未就绪：" + str(exc) + "。未启用样品输出；请重新核准并注册。"
+    windows = Windows(sample_binding=binding)
+    if profile_problem:
+        print(profile_problem, file=sys.stderr)
+    try:
+        if profile_problem and args.project is None:
+            windows.create(problem=profile_problem)
+        else:
+            windows.startup(args.project, args.more)
         webview.start(gui="edgechromium")
     finally:
         windows.shutdown()

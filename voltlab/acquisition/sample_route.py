@@ -54,8 +54,10 @@ def resolve(row):
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
     f = raw["fields"]
-    if number(f["qt"]) or f["aux"] != "off" or f["scales"] != "1" or str(f["charge"] or "").strip():
-        raise ValueError("当前完整传输仅支持无静置、单主通道、单显示量程、定时截止；不省略未映射参数")
+    if number(f["qt"]):
+        raise ValueError("i-t 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零")
+    if f["aux"] != "off" or f["scales"] != "1" or str(f["charge"] or "").strip():
+        raise ValueError("当前完整传输仅支持单主通道、单显示量程、定时截止；不省略未映射参数")
     native = adc(raw)
     t = native.timing
     if t.count != audit["nominalPoints"] or not 2 <= t.count <= 256_000:
@@ -125,6 +127,7 @@ class LocalProfile:
     min_potential: float
     max_potential: float
     startup_tolerance: float
+    usb_serial: str
 
     def __post_init__(self):
         if (
@@ -132,6 +135,9 @@ class LocalProfile:
             or not self.port.startswith("COM")
             or not self.port[3:].isascii()
             or not self.port[3:].isdigit()
+            or type(self.usb_serial) is not str
+            or not self.usb_serial.strip()
+            or self.usb_serial != self.usb_serial.strip()
             or type(self.connection) is not str
             or not self.connection.strip()
             or type(self.evidence) is not str
@@ -171,6 +177,8 @@ class LocalBinding(Binding):
             connection=p.connection,
             evidence=p.evidence,
             startupToleranceV=p.startup_tolerance,
+            devicePort=p.port,
+            usbSerial=p.usb_serial,
         )
 
     def open(self, port, *, row, envelope, trace):
@@ -179,7 +187,7 @@ class LocalBinding(Binding):
         trace["sample_profile"] = asdict(self.profile)
         # Same Windows CP210x selection, idle check, device lease, firmware
         # gate and close tracking as the existing bench transport.
-        return _local_link(port, trace=trace)
+        return _local_link(port, trace=trace, expected_usb_serial=self.profile.usb_serial)
 
 
 def available(binding):
@@ -207,6 +215,8 @@ def checked(binding, row, program):
                 "connection",
                 "evidence",
                 "startupToleranceV",
+                "devicePort",
+                "usbSerial",
             }
             if binding.origin == "sample-usb"
             else {"maxCurrentA", "minPotentialV", "maxPotentialV", "connection", "startupToleranceV"}
@@ -214,7 +224,9 @@ def checked(binding, row, program):
         or type(limit["connection"]) is not str
         or not limit["connection"]
         or binding.origin == "sample-usb"
-        and (type(limit["evidence"]) is not str or not limit["evidence"].strip())
+        and (type(limit["evidence"]) is not str or not limit["evidence"].strip()
+             or type(limit["devicePort"]) is not str or not limit["devicePort"]
+             or type(limit["usbSerial"]) is not str or not limit["usbSerial"].strip())
         or any(
             type(limit[k]) not in (int, float) or not isfinite(limit[k])
             for k in ("maxCurrentA", "minPotentialV", "maxPotentialV", "startupToleranceV")

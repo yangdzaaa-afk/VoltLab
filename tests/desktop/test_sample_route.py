@@ -221,14 +221,15 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
     row = design()
     _, program, _ = sample_route.resolve(row)
     profile = sample_route.LocalProfile(
-        "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05
+        "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05, "SYNTHETIC-USB-ID"
     )
     binding = sample_route.LocalBinding(profile)
     envelope = sample_route.checked(binding, row, program)
     calls = []
 
     @contextmanager
-    def transport(port, *, trace):
+    def transport(port, *, trace, expected_usb_serial):
+        assert expected_usb_serial == "SYNTHETIC-USB-ID"
         calls.append(port)
         yield object()
 

@@ -349,22 +349,33 @@ def isolated(port_name, *, confirmed, trace, recover=False):
 
 
 @contextmanager
-def _local_link(port_name, *, trace, recover=False):
+def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
     """Common leased transport; callers establish their own load conditions."""
     if (not isinstance(port_name, str) or not port_name.startswith("COM")
             or not port_name[3:].isascii() or not port_name[3:].isdigit()):
         raise ValueError("请核对本机串口")
-    match = [
-        p for p in list_ports.comports() if p.device == port_name and (p.vid, p.pid) == (0x10C4, 0xEA60)
-    ]
-    if len(match) != 1:
-        raise ValueError("未找到唯一匹配的 CP210x 端口")
+    def identify():
+        devices = [p for p in list_ports.comports() if (p.vid, p.pid) == (0x10C4, 0xEA60)]
+        match = [p for p in devices if p.device == port_name]
+        if len(match) != 1:
+            raise ValueError("未找到唯一匹配的 CP210x 端口")
+        if expected_usb_serial is not None:
+            # Port numbers may be reassigned. Refuse unplugged, replaced,
+            # duplicated or unidentifiable USB bridges before opening.
+            identified = [
+                p for p in devices if getattr(p, "serial_number", None) == expected_usb_serial
+            ]
+            if len(identified) != 1 or identified[0].device != port_name:
+                raise ValueError("样品配置中的 USB 序列号与本机设备不一致")
+    identify()
     require_idle()
     port = serial.Serial(port=None, baudrate=115200, timeout=TIMEOUT, write_timeout=TIMEOUT)
     port.dtr = port.rts = False
     port.port = port_name
     with device_gate.hold(port_name, trace, recover=recover):
         try:
+            if expected_usb_serial is not None:
+                identify()  # recheck under the device lease before opening
             with port:
                 sleep(0.030)
                 exchange(port)
