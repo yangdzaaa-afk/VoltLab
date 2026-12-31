@@ -216,7 +216,7 @@ def validate_counts(raw, spec):
         offset += size
 
 
-def _collect(link, spec, received, cancel, *, offset=0, origin=None):
+def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_rejected=False):
     port = link.port
     port.timeout = 0.05
     series = link.trace["series"]
@@ -246,6 +246,8 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None):
         try:
             validate_counts(raw, frame)
         except ValueError as exc:
+            if retain_rejected:
+                series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, index=offset + index + 1)
             raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)
         series["received"] = offset + index + 1

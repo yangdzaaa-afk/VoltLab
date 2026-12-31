@@ -1,0 +1,155 @@
+"""Record independent sample ADC acquisition in the ordinary desktop workspace."""
+import json
+from copy import deepcopy
+from types import SimpleNamespace
+
+import numpy as np
+
+from voltlab.acquisition import sample_route
+from voltlab.acquisition.decoders.adc import single
+from voltlab.data import TraceName
+from voltlab.workflow.incoming import attach_measurement, offline_profile
+from voltlab.workflow.sessions import Recorder, describe_items, load
+from voltlab.workflow.streaming import Stream
+
+
+class SampleStream(Stream):
+    def __init__(self, row, binding, port, envelope, *, settings, folder=None):
+        self.native, self.program, self.audit = sample_route.resolve(row)
+        self.binding, self.port, self.envelope = binding, port, deepcopy(envelope)
+        self.trace = {}
+        self.label = "样品 USB 传输回放（非实机）" if binding.origin == "sample-transport-replay" else "样品 USB"
+        self.spec = None
+        self.count = 0
+        self.charge = 0.
+        self.native_time = 0.
+        self.ms = int(float(self.audit["operationalPlan"]["fields"]["dt"]) * 1000 + .5)
+        self.width = self.native.timing.mode
+        self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
+        self.matrix = np.empty((self.native.timing.count, 9))
+        self.info = {
+            "格式": "VoltLab 样品 USB",
+            "来源": self.label,
+            "原码来源": binding.origin,
+            "硬件验收": False,
+            "实验方案": deepcopy(row),
+            "输入方案标度审核": deepcopy(self.audit),
+            "采样间隔 / s": self.ms / 1000,
+            "坐标来源": "方案间隔乘以序号；另存接收时钟和原厂累加时间",
+            "名义设定电位 / V": float(self.audit["operationalPlan"]["fields"]["ei"]),
+            "电流方向": "氧化为正",
+            "灵敏度 / (A/V)": float(self.audit["operationalPlan"]["fields"]["sens"]),
+            "每点字节数": self.width,
+            "电流检查限值 / A": envelope["maxCurrentA"],
+        }
+        if binding.origin == "sample-transport-replay":
+            self.info["时钟说明"] = "回放时钟不是实机时钟"
+        source = SimpleNamespace(items=self._items("等待采集"), method="i-t", design=deepcopy(row),
+                                 origin=binding.origin, planned=self.native.timing.count,
+                                 sample_bytes=self.width, path=None)
+        profile, _ = offline_profile(source, settings, has_potential=False)
+        super().__init__(source, dict(settings, **profile, conditionsFrom=deepcopy(row)), folder=folder)
+        self.waiting = "正在核对固件与标定"
+        self.thread.daemon = False
+
+    def _items(self, status):
+        name = TraceName("i-t · " + self.label)
+        name.technique = "i-t"
+        name.metadata = dict(self.info, 接收状态=status, 有效点数=self.count)
+        a = self.matrix[:self.count].T.view()
+        a.flags.writeable = False
+        name.source = {
+            f"原码字节 1–{self.width} / LE": a[2],
+            "主机收到时间 / s": a[3],
+            "ADC 校正电压 / V": a[4],
+            "接收累积电量 / C": a[5],
+            "原厂累加时间 / s": a[6],
+            "接收序号": a[7],
+        }
+        if self.area:
+            name.source["方案折算电流密度 / (mA/cm²)"] = a[8]
+        items = [(name, ("t", a[0], a[1], None))]
+        return attach_measurement(items, getattr(self, "measurement", None))
+
+    def _ready(self, spec):
+        self.spec = spec
+        self.info.update({"ADC 零点 / V": spec.adc_zero, "ADC 增益": spec.adc_gain,
+                          "ADC 满标度 / V": spec.full_scale, "累积除数": spec.divider,
+                          "采样模式": spec.mode, "固件": self.trace["firmware"]["version"]})
+        self.waiting = "正在采集"
+
+    def _point(self, raw, elapsed):
+        i = self.count
+        point = self.spec.sample(raw, i, self.charge)
+        self.charge = point.charge
+        self.native_time = single(self.native_time + self.spec.interval)
+        self.matrix[i] = ((i + 1) * self.ms / 1000, point.value, int.from_bytes(raw, "little"),
+                          elapsed, point.volts, point.charge, self.native_time, i + 1,
+                          point.value * 1000 / self.area if self.area else 0.)
+        self.count += 1
+        if self.count >= 2 and (self.count == 2 or self.count % 64 == 0):
+            self._save()
+
+    def _save(self, state=None):
+        items = self._items("正在采集" if state is None else state)
+        meta = describe_items(items, planned=self.total)
+        if self.recorder is None:
+            self.recorder = Recorder(self.path, meta, self.initial, "capture" if self.binding.origin.endswith("replay") else "instrument",
+                                     temporary_id=self.temporary_id)
+        self._commit(self.recorder, [self.count], state, items=items, meta=meta, publish_state=False)
+
+    def _work(self):
+        self.recorder = None
+        done = False
+        try:
+            sample_route.execute(self.binding, self.port, self.native, self.program, self.audit, self.envelope,
+                                 trace=self.trace, ready=self._ready, received=self._point, cancel=self.stop.is_set)
+            done = (self.trace.get("series", {}).get("state") == "complete"
+                    and self.trace.get("closed") is True and self.trace.get("exit_sequence") == "sent"
+                    and self.count == self.total)
+            if not done and not self.stop.is_set():
+                raise IOError("样品未确认完整退出")
+        except Exception as exc:
+            self.error = str(exc) or type(exc).__name__
+        finally:
+            self.waiting = ""
+            self.info["样品采集核查"] = deepcopy(self.trace)
+            self.info["采集退出"] = self.trace.get("exit_sequence", "未启动")
+            if self.trace.get("exit_sequence") == "pending" or self.trace.get("closed") is False:
+                self.error = (self.error + "。退出未确认，请保持接线并核实工作站状态").strip("。 ")
+                done = False
+            try:
+                if self.count >= 2:
+                    self._save("complete" if done else "stopped")
+                    self.recorder.close()
+                    self.recorder = None
+                    items, settings, result = load(self.path)
+                    if (result != ("complete" if done else "stopped")
+                            or len(items[0][1][1]) != self.count
+                            or not np.array_equal(items[0][1][2], self.matrix[:self.count, 1])
+                            or not np.array_equal(items[0][0].source[f"原码字节 1–{self.width} / LE"],
+                                                  self.matrix[:self.count, 2])
+                            or settings["conditionsFrom"] != self.audit["inputPlan"]):
+                        raise IOError("样品记录重开不一致")
+                else:
+                    path = self.path.parent / (self.path.stem + ".sample-usb.json")
+                    path.write_text(json.dumps(dict(trace=self.trace, count=self.count,
+                                                  error=self.error, row=self.audit["inputPlan"],
+                                                  words=self.matrix[:self.count, 2].tolist()),
+                                               ensure_ascii=False, allow_nan=False), encoding="utf-8")
+            except Exception as exc:
+                done = False
+                self.error = str(exc) or type(exc).__name__
+            finally:
+                if self.recorder is not None:
+                    self.recorder.close()
+                with self.lock:
+                    self.state = "complete" if done else "stopped"
+                    self.accepting = False
+
+    def change(self, settings, note="", *, channel=None, persist=True):
+        initial = json.loads(self.initial)
+        for key in ("conditionsFrom", "plannedDeviceCheck"):
+            if key in initial:
+                settings = dict(settings, **{key: initial[key]})
+        return super().change(settings, note, channel=channel, persist=persist)
