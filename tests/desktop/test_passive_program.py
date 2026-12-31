@@ -31,14 +31,7 @@ def frame(spec, i, high=False):
     )
 
 
-def run(api, monkeypatch, t, fault="", *, fields=None):
-    row = design("pulse-" + t)
-    if fields:
-        row["fields"].update(fields)
-    scope = "external-we1-only"
-    assert call(api, "instrumentPlanTargets", dict(method=t)) == ["internal-resistor-only", scope]
-    offer = call(api, "instrumentPlanReview", dict(row=row, scope=scope))
-    p = adapter.resolve(offer["program"]["externalProgram"])
+def install_peer(monkeypatch, t, p, fault=""):
     spec = p.channel(dict(zero=0.0, gain=1.0))
     # Reuse only the calibration & baseline of the known good CV peer.
     wire = fixture.Wire(fixture.dummy.sweep_check("CV", 10, 20, True), fault)
@@ -120,6 +113,18 @@ def run(api, monkeypatch, t, fault="", *, fields=None):
     clock = count()
     monkeypatch.setattr(ocpt_run, "perf_counter", lambda: next(clock) * 0.001)
     monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
+    return wire, writes
+
+
+def run(api, monkeypatch, t, fault="", *, fields=None):
+    row = design("pulse-" + t)
+    if fields:
+        row["fields"].update(fields)
+    scope = "external-we1-only"
+    assert call(api, "instrumentPlanTargets", dict(method=t)) == ["internal-resistor-only", scope]
+    offer = call(api, "instrumentPlanReview", dict(row=row, scope=scope))
+    p = adapter.resolve(offer["program"]["externalProgram"])
+    wire, writes = install_peer(monkeypatch, t, p, fault)
     launch = dict(token=offer["token"], confirmed=True, scope=scope, port="COM3", paper={})
     call(api, "instrumentPlanStart", launch)
     session = api._session

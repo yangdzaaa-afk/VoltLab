@@ -81,3 +81,57 @@ def test_chrono_limits():
             dummy.chrono.compile_plan(dict(configuration("ca", CA), **bad))
     with pytest.raises(ValueError, match="10 mV"):
         dummy.chrono.compile_plan(configuration("cc", dict(CC, ef="0.004")))
+
+
+STEP = dict(ei=".006", steps="0.009:0.021,-0.005:0.035,0:0.014", dt=".007", cycles="11")
+
+
+@pytest.mark.parametrize("fault", ["", "stop", "guard", "short", "extra"])
+def test_step_variable_and_reopen(api, monkeypatch, fault):
+    session, wire = peer.run(api, monkeypatch, "step", fault, fields=STEP)
+    items, settings, state = sessions.load(session.path)
+    [(title, (_, x, y, _))] = items
+    if fault:
+        assert state != "complete" and (session.error or state == "stopped")
+        if fault != "extra":
+            assert len(y) == 4 and wire.stops == 2
+        if fault == "stop":
+            assert state == "stopped" and session.trace["stop"]["partial_hex"] == "71"
+            verify(items, settings, state)
+        return
+    assert state == "complete" and not session.error and wire.stops == 0
+    verify(items, settings, state)
+    p = session.check
+    assert p.mv == 6 and p.count == 110 and p.samples == (3, 5, 2) and x[-1] == pytest.approx(0.77)
+    assert p.settings() == configuration("step", dict(STEP, electrode="on"))
+    s = statistics(items)
+    assert (s["phase"], s["cycle"], s["segmentCount"]) == (3, 11, 2)
+    assert s["segmentMean"] == pytest.approx(np.mean(y[-2:]) * 1e6)
+    assert list(title.source["阶跃号"][:11]) == [1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 1]
+    title.source["循环号"] = np.zeros_like(x)
+    with pytest.raises(ValueError, match="阶跃"):
+        verify(items, settings, state)
+
+
+def test_step_independent_limits():
+    row = design("pulse-step")
+    row["fields"].update(STEP, steps=".321:.021,-.325:.049", cycles="10000")
+    result = compile_requests(compile_operating_plan(row))
+    assert result["primarySlots"] == [82] and result["points"] == 100000 and not result["dispatchable"]
+    with pytest.raises(ValueError, match="夹具"):
+        passive_program.resolve(configuration("step", row["fields"]))
+    cfg = configuration("step", dict(STEP, electrode="on"))
+    with pytest.raises(ValueError, match="内阻"):
+        dummy.resolve(cfg)
+    p = dummy.resolve(dict(cfg, start_mv=0))
+    assert dummy.resistor.supported(p) and p.settings() == dict(cfg, start_mv=0)
+    for bad in (
+        dict(start_mv=True),
+        dict(durations_ms=[21, 35, 8]),
+        dict(sample_ms=0),
+        dict(cycles=10001),
+    ):
+        with pytest.raises(ValueError):
+            passive_program.resolve(dict(cfg, **bad))
+    p = passive_program.resolve(dict(cfg, durations_ms=[130, 260, 390], sample_ms=130))
+    assert p.timing.low == 64799 and p.samples == (1, 2, 3)

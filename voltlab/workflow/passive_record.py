@@ -35,6 +35,16 @@ def verify(items, settings, state, *, prefix=False):
             or meta.get("起始电位 / mV") != p.mv
         ):
             raise ValueError("阶跃时序与原始计划不符")
+    if p.method == "STEP":
+        schedule = p.schedule()
+        if (
+            meta.get("各段点数") != list(p.samples)
+            or meta.get("各段时长 / ms") != p.settings()["durations_ms"]
+            or meta.get("阶跃序列 / mV") != list(p.levels)
+            or meta.get("起始电位 / mV") != p.mv
+            or meta.get("循环次数") != p.cycles
+        ):
+            raise ValueError("STEP 分段或循环与原始计划不符")
     if p.method == "FTACV":
         p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
         dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))
@@ -106,6 +116,14 @@ def verify(items, settings, state, *, prefix=False):
         else:
             parts = compound.parts if compound else [(0, frame.size)]
             raw = b"".join(word(src[f"原码字节 {a + 1}–{b} / LE"][i], b - a) for a, b in parts)
+        if p.method == "STEP":
+            cycle, step, mv = next(schedule)
+            if (
+                src["循环号"][i] != cycle
+                or src["阶跃号"][i] != step
+                or src["名义阶跃电位 / V"][i] != mv / 1000
+            ):
+                raise ValueError("STEP 原码位置与阶跃序列不符")
         digest.update(raw)
         ocpt_run.validate_counts(raw, frame)
         pt = decode(raw, i)

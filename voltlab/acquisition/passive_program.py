@@ -62,7 +62,7 @@ def external_setup(plan):
 def resolve(config, interval=None, points=None):
     if type(config) is not dict or config.get("method") not in SLOTS:
         raise ValueError("未确认该方法的 WE1 外接流程")
-    plan = dummy.resolve(config, interval, points)
+    plan = dummy.resolve(config, interval, points, external_step=True)
     if isinstance(plan, dummy.pulse_scan.Scan):
         # Keep the existing trip threshold. Check even the largest unobserved
         # voltage transition against the 100 ohm fast path before switching.

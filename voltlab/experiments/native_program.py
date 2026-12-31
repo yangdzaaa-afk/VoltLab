@@ -329,6 +329,8 @@ def compile_requests(audit, *, coeff=None):
             cfg = configuration(tech, f)
             if tech in ("dpv", "npv", "swv", "dnpv") and "start_mv" in cfg:
                 plan = dummy.pulse_scan.resolve(cfg)
+            elif tech == "step" and "start_mv" in cfg:
+                plan = dummy.multistep.compile_plan(cfg)
             elif tech in ("ca", "cc") and "start_mv" in cfg:
                 plan = dummy.chrono.compile_plan(cfg)
             elif tech in ("dpa", "ddpa", "tpa") and "times_ms" in cfg:

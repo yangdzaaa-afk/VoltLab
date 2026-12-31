@@ -996,6 +996,24 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', (switchCP ? instrumentLabel('阴极/阳极每段最多 ', 'Maximum cathodic/anodic readings per segment ') : instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ')) + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
+  if (['CA', 'CC'].includes(label)) {
+    const first = pulse.first_mv ?? (pulse.up ? pulse.width : -pulse.width)
+    const second = pulse.second_mv ?? (label === 'CC' ? 0 : -first)
+    const train = pulse.segments > 1 ? `${first} ⇄ ${second}` : first
+    const per = program.points / pulse.segments
+    box.append(el('p', instrumentLabel(
+      `起始 ${pulse.start_mv ?? 0} mV，阶跃 ${train} mV。共 ${pulse.segments} 段，每段 ${pulse.hold_ms} ms、${per} 点。`,
+      `Start ${pulse.start_mv ?? 0} mV, step ${train} mV. ${pulse.segments} segments, ${pulse.hold_ms} ms and ${per} points each.`
+    )))
+  }
+  if (label === 'STEP') {
+    const levels = pulse.levels.map((v, i) => `${v} mV × ${pulse.durations_ms[i]} ms`)
+    box.append(el('p', instrumentLabel(`起始 ${pulse.start_mv ?? 0} mV · ${pulse.cycles} 次循环`, `Start ${pulse.start_mv ?? 0} mV · ${pulse.cycles} cycles`)))
+    box.append(el('p', levels.join(' → ')))
+  }
+  if (['CA', 'CC', 'STEP'].includes(label) && pulse.start_mv !== undefined) {
+    box.append(el('p', instrumentLabel('已核对原厂时序，新参数组合待实机验证。', 'Native timing checked. New combinations await device verification.')))
+  }
   if (['DPA', 'DDPA', 'TPA'].includes(label) && pulse?.times_ms) {
     const phases = pulse.levels_mv.map((v, i) => v + ' mV × ' + pulse.times_ms[i] + ' ms')
     box.append(el('p', phases.join(' → ') + ' · ' + pulse.cycles + instrumentLabel(' 周期', ' cycles')))

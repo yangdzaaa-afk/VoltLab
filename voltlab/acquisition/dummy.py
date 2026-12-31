@@ -424,7 +424,7 @@ def execute(link, plan, coeff, ready, received, cancel, *, load_gate=None):
     series["state"] = "complete" if completed else "cancelled"
 
 
-def resolve(settings, interval=None, points=None):
+def resolve(settings, interval=None, points=None, *, external_step=False):
     if not isinstance(settings, dict):
         raise ValueError("请选择内置电阻检查方法")
     if set(settings) == {"method", "mv"} and settings["method"] == "i-t":
@@ -440,7 +440,7 @@ def resolve(settings, interval=None, points=None):
     elif settings.get("method") in STEPS and "start_mv" in settings:
         p = chrono.resolve(settings)
     elif settings.get("method") == "STEP":
-        p = multistep.resolve(settings)
+        p = multistep.resolve(settings, external=external_step)
     elif settings.get("method") == "IMP":
         p = frequency.resolve(settings)
     elif settings.get("method") in spectral.METHODS and "frequency" in settings:

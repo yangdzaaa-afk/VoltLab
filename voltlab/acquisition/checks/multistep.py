@@ -11,6 +11,7 @@ from ..decoders.adc import single
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
 from .common import RANGE, Internal, _finish, _setup
+from .native_adc import _range
 
 INTERVALS_MS = (10, 20, 25, 40, 50, 100, 125, 200, 250, 500)
 MAX_STEPS = 12
@@ -26,6 +27,7 @@ class Program(Internal):
     samples: tuple[int, ...]
     cycles: int
     sample_ms: int
+    variable: bool = False
 
     @property
     def pulse(self):
@@ -45,14 +47,38 @@ class Program(Internal):
             durations_ms=[n * self.sample_ms for n in self.samples],
             sample_ms=self.sample_ms,
             cycles=self.cycles,
+            **({"start_mv": self.mv} if self.variable else {}),
         )
 
 
 def build(levels, durations_ms, sample_ms, cycles):
+    """Original diagnostic choices, including the CLI and existing VLTs."""
     if type(sample_ms) is not int or sample_ms not in INTERVALS_MS:
         raise ValueError("请核对 STEP 采样间隔")
     if type(cycles) is not int or not 1 <= cycles <= MAX_CYCLES:
         raise ValueError("STEP 循环次数应为 1 至 10")
+    p = _compile(levels, durations_ms, sample_ms, cycles, 0, False)
+    if not legacy(p):
+        raise ValueError("STEP 内阻快捷检查限 ±10 mV、600 点和 30 秒")
+    return p
+
+
+def legacy(p):
+    return (
+        p.mv == 0
+        and p.sample_ms in INTERVALS_MS
+        and p.cycles <= MAX_CYCLES
+        and all(abs(v) <= MAX_MV for v in p.levels)
+        and p.count <= MAX_POINTS
+        and p.count * p.sample_ms <= MAX_MS
+    )
+
+
+def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable):
+    if type(sample_ms) is not int or not 1 <= sample_ms <= 1000:
+        raise ValueError("STEP 已核对 1 至 1000 ms 整数采样间隔")
+    if type(cycles) is not int or not 1 <= cycles <= 10000:
+        raise ValueError("STEP 需要 1 至 10000 次循环")
     if (
         not isinstance(levels, list)
         or not isinstance(durations_ms, list)
@@ -60,44 +86,57 @@ def build(levels, durations_ms, sample_ms, cycles):
         or not 1 <= len(levels) <= MAX_STEPS
     ):
         raise ValueError("STEP 需 1 至 12 段，每段同时填写电位和时长")
-    if any(type(m) is not int or abs(m) > MAX_MV for m in levels):
-        raise ValueError("STEP 内置电阻检查电位限 ±10 mV 范围内的整数")
-    if any(type(t) is not int or not sample_ms <= t <= MAX_MS or t % sample_ms for t in durations_ms):
+    dac = _range(start_mv, RANGE)[0]
+    codes = [_range(m, RANGE)[0] for m in levels]
+    if any(type(t) is not int or not sample_ms <= t <= 10000000 or t % sample_ms for t in durations_ms):
         raise ValueError("各段时长须为采样间隔的正整数倍，单位 ms")
-    counts = tuple(t // sample_ms for t in durations_ms)
-    points = sum(counts) * cycles
-    if not 2 <= points <= MAX_POINTS or points * sample_ms > MAX_MS:
-        raise ValueError("STEP 内置电阻检查需 2 至 600 点，总时长不超过 30 秒")
-
     dt = single(sample_ms / 1000)
+    counts = tuple(t // sample_ms for t in durations_ms)
+    # 0x74d40b..0x74d442 truncates the ratio after binary32 conversion.
+    if any(
+        n > 65535 or int(single(t / 1000) / dt + 0.001) != n
+        for t, n in zip(durations_ms, counts, strict=True)
+    ):
+        raise ValueError("STEP 段点数超过单字或原机计时会改变点数，请调整采样间隔")
+    points = sum(counts) * cycles
+    if not 2 <= points <= 256000:
+        raise ValueError("STEP 计划需 2 至 256000 点")
     reload, prescale, factor = _clock(dt)
-    divider = min(65535, 500 * sample_ms - 200)
+    # Unlike CA, STEP retains a single 16-bit divisor at long periods.
+    divider = min(65535, int(single((dt - 4 * single(0.0001)) / single(2e-6))))
     timing = Timing(dt, points, 4, reload, prescale, factor, divider, 0)
     words = [0] * 152
     # Keep the 72 unused leading words in this version of the request.
     words[72 : 72 + len(counts)] = counts
     words[84:96] = [32768] * 12
-    words[84 : 84 + len(levels)] = [32768 + 10 * m for m in levels]
+    words[84 : 84 + len(levels)] = codes
     words[96 : 96 + len(levels)] = [1] * len(levels)
-    words[114:117] = [37, 32768, 32768]
+    words[114:117] = [37, dac, 32768]
     words[122] = RANGE
-    words[124:127] = [reload, prescale, factor]
-    words[130:137] = [points, 0, 1, 1, 4, 0, divider]
+    words[124:127] = [reload, prescale, factor or 0]
+    words[130:137] = [points & 65535, points >> 16, 1, 1, 4, 0, divider]
     words[139] = words[143] = cycles
     filt, bandwidth, second = (
-        (3, 5, 4) if sample_ms <= 25 else (5, 6, 5) if sample_ms < 500 else (6, 6, 6)
+        (3, 4, 3)
+        if sample_ms < 3
+        else (3, 5, 4)
+        if sample_ms < 30
+        else (5, 6, 5)
+        if sample_ms < 300
+        else (6, 6, 6)
     )
-    base = _setup(filt, 32768, bandwidth, second_filter=second)
+    base = _setup(filt, dac, bandwidth, second_filter=second)
     setup = (*base[:17], *base[9:11], *base[17:])
     return Program(
         "STEP",
-        0,
+        start_mv,
         sample_ms / 1000,
         points,
         timing,
         setup,
         _packet(82, *words),
         _finish(),
+        variable=variable,
         levels=tuple(levels),
         samples=counts,
         cycles=cycles,
@@ -105,10 +144,32 @@ def build(levels, durations_ms, sample_ms, cycles):
     )
 
 
-def resolve(settings):
-    if (
-        set(settings) != {"method", "levels", "durations_ms", "cycles", "sample_ms"}
-        or settings["method"] != "STEP"
-    ):
-        raise ValueError("STEP 检查参数不完整或有多余选项")
-    return build(settings["levels"], settings["durations_ms"], settings["sample_ms"], settings["cycles"])
+FIELDS = {"method", "levels", "durations_ms", "cycles", "sample_ms"}
+
+
+def compile_plan(settings):
+    if set(settings) != FIELDS | {"start_mv"} or settings["method"] != "STEP":
+        raise ValueError("STEP 计划不完整或有多余选项")
+    return _compile(
+        settings["levels"],
+        settings["durations_ms"],
+        settings["sample_ms"],
+        settings["cycles"],
+        settings["start_mv"],
+        True,
+    )
+
+
+def resolve(settings, *, external=False):
+    if set(settings) == FIELDS and settings["method"] == "STEP":
+        return build(
+            settings["levels"], settings["durations_ms"], settings["sample_ms"], settings["cycles"]
+        )
+    p = compile_plan(settings)
+    if p.mv and not external:
+        raise ValueError("内阻响应核对需要 STEP 起始电位为零，外接 WE1 单独审核")
+    if any(abs(m) > MAX_MV for m in (p.mv, *p.levels)):
+        raise ValueError("现用 STEP 夹具限 ±10 mV")
+    if p.count > 4000 or p.count * p.sample_ms >= 3600000:
+        raise ValueError("当前 STEP 采集缓存限 4000 点，采集时长须短于一小时")
+    return p

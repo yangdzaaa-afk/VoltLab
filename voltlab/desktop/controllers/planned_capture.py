@@ -96,7 +96,7 @@ def we1_extra(method, row, raw, summary):
     return dict(we1=config, interval=offer["intervalS"], points=offer["samples"])
 
 
-def resolve(row):
+def resolve(row, *, external_step=False):
     if (
         isinstance(row, dict)
         and isinstance(row.get("tech"), str)
@@ -184,7 +184,9 @@ def resolve(row):
         payload = dict(timed(raw, summary), internal=dict(method="i-t", mv=int(mv)))
     else:
         payload = dict(internal=configuration(method, raw))
-    checked = dummy.resolve(payload["internal"], payload.get("interval"), payload.get("points"))
+    checked = dummy.resolve(
+        payload["internal"], payload.get("interval"), payload.get("points"), external_step=external_step
+    )
     # IMP's nominal frequency grid is actually quantized by the existing
     # frequency synthesizer. The reviewed grid is shown separately, including
     # its actual point count; unlike an unrepresented control setting this is
@@ -278,7 +280,7 @@ def acquisition_targets(_api, _cmd, p):
 
 
 def passive(row):
-    checked, raw = resolve(row)
+    checked, raw = resolve(row, external_step=True)
     cfg = checked.pop("internal")
     plan = passive_program.resolve(cfg, checked["interval"], checked["points"])
     return dict(checked, externalProgram=cfg, currentTripA=passive_program.limit(plan)), raw

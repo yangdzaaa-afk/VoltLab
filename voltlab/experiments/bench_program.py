@@ -72,17 +72,21 @@ def chrono(method, raw):
 
 
 def step(raw):
-    if number(raw["ei"]) != 0 or raw["electrode"] != "on":
-        raise ValueError("STEP 内阻仅支持从 0 V 开始并接通内部工作电极")
+    if raw["electrode"] != "on":
+        raise ValueError("STEP 暂只核对工作电极接通的程序")
+    start = integer(number(raw["ei"]) * 1000, "起始电位 mV")
     rows = str(raw["steps"]).strip().replace("，", ",").replace("：", ":").replace("\n", ",").split(",")
     parsed = [tuple(number(v) for v in line.split(":")) for line in rows]
-    return dict(
+    cfg = dict(
         method="STEP",
         levels=[integer(v * 1000, "电位 mV") for v, _ in parsed],
         durations_ms=[integer(t * 1000, "持续 ms") for _, t in parsed],
         sample_ms=integer(number(raw["dt"]) * 1000, "采样 ms"),
         cycles=integer(raw["cycles"], "循环次数"),
     )
+    # Retain the original settings layout of old diagnostic records.
+    p = dummy.multistep.compile_plan(dict(cfg, start_mv=start))
+    return cfg if dummy.multistep.legacy(p) else p.settings()
 
 
 def pulse_scan(method, raw):
