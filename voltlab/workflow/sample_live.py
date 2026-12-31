@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition import sample_route
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
+from voltlab.experiments import sample_route
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream

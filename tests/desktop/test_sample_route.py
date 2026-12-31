@@ -7,7 +7,8 @@ from threading import Event
 import numpy as np
 import pytest
 
-from voltlab.acquisition import chi660, dummy, ocpt_run, sample_route
+from voltlab.acquisition import chi660, dummy, ocpt_run
+from voltlab.acquisition import sample_route as binding_route
 from voltlab.acquisition.link660 import (
     ADC_PREFIX_QUERY,
     ADC_RECORD_QUERY,
@@ -17,6 +18,7 @@ from voltlab.acquisition.link660 import (
 )
 from voltlab.desktop.app import Api
 from voltlab.desktop.controllers import capture
+from voltlab.experiments import sample_route
 from voltlab.experiments.methods import FIELDS, METHODS
 from voltlab.workflow import sessions
 
@@ -120,7 +122,7 @@ class Wire:
         return out
 
 
-class Replay(sample_route.Binding):
+class Replay(binding_route.Binding):
     origin = "sample-transport-replay"
 
     def __init__(self, row, fault):
@@ -215,15 +217,15 @@ def test_sample_editor_vlt(monkeypatch, tmp_path, fault):
 def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(monkeypatch):
     from contextlib import contextmanager
 
-    assert not sample_route.available(sample_route.Binding())
+    assert not binding_route.available(binding_route.Binding())
     with pytest.raises(ValueError):
-        sample_route.LocalBinding(None)
+        binding_route.LocalBinding(None)
     row = design()
     _, program, _ = sample_route.resolve(row)
-    profile = sample_route.LocalProfile(
+    profile = binding_route.LocalProfile(
         "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05
     )
-    binding = sample_route.LocalBinding(profile)
+    binding = binding_route.LocalBinding(profile)
     envelope = sample_route.checked(binding, row, program)
     calls = []
 
@@ -232,7 +234,7 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
         calls.append(port)
         yield object()
 
-    monkeypatch.setattr(sample_route, "_local_link", transport)
+    monkeypatch.setattr(binding_route, "_local_link", transport)
     with pytest.raises(ValueError, match="端口"):
         binding.open("COM9", row=row, envelope=envelope, trace={})
     assert not calls

@@ -118,6 +118,8 @@ const planCatalogLabels = Object.freeze({
   "基底开路": "Base open circuit",
   "最长采集时长 / s": "Maximum acquisition duration / s",
   "直流偏置 / V": "DC bias / V",
+  "直流电位 / V": "DC potential / V",
+  "直流电流偏置": "DC current bias",
   "正向": "Positive",
   "负向": "Negative",
   "关闭": "Off",
@@ -579,7 +581,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
-      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。实测截止能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Actual cutoff capability depends on the sample driver review.')
+      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。真实样品电量截止尚未实测，运行能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Real sample cutoff has not been validated. Actual capability depends on the sample driver review.')
     }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       node.title = planLabel('可直接编辑，或打开表格', 'Edit directly or open the table')

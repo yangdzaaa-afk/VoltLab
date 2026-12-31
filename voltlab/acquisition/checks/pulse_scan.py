@@ -6,7 +6,7 @@ from ..decoders.adc import offset_voltage, single
 from ..decoders.pulse_adc import Pulse
 from ..decoders.scan_axis import intervals, staircase
 from ..ocpt import Timing
-from ..ocpt_run import _packet
+from ..requests import packet as _packet
 from .common import RANGE, Internal, _finish, _setup
 from .pulses import clock
 

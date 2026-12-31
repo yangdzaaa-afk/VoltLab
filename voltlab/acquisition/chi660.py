@@ -196,7 +196,7 @@ class Link:
                 # Only a regenerated, exact WE1 vertex may follow a verified
                 # first-leg marker. Never use an ordinary command as a retry.
                 from .checks import linear_steps
-                from .passive_program import tafel_boundary
+                from .trailer import tafel_boundary
 
                 if (
                     not isinstance(tafel_turn, linear_steps.Scan)
@@ -351,8 +351,12 @@ def isolated(port_name, *, confirmed, trace, recover=False):
 @contextmanager
 def _local_link(port_name, *, trace, recover=False):
     """Common leased transport; callers establish their own load conditions."""
-    if (not isinstance(port_name, str) or not port_name.startswith("COM")
-            or not port_name[3:].isascii() or not port_name[3:].isdigit()):
+    if (
+        not isinstance(port_name, str)
+        or not port_name.startswith("COM")
+        or not port_name[3:].isascii()
+        or not port_name[3:].isdigit()
+    ):
         raise ValueError("请核对本机串口")
     match = [
         p for p in list_ports.comports() if p.device == port_name and (p.vid, p.pid) == (0x10C4, 0xEA60)

@@ -86,3 +86,19 @@ def remaining(meta):
         return inspect(stop).summary
     except ValueError:
         return "收尾原码不完整，请查看停止通信记录。"
+
+
+def tafel_boundary(stop, *, check_echo=True):
+    if not isinstance(stop, dict) or type(stop.get("quiet_ms")) not in (float, int):
+        return False
+    receipt = inspect(stop)
+    return (
+        stop.get("format") == 1
+        and stop.get("sent") == 2
+        and receipt.marker == len(MARKER)
+        and not receipt.interrupted
+        and not receipt.excess
+        and 400 <= stop.get("quiet_ms", 0) <= 3500
+        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
+    )
+

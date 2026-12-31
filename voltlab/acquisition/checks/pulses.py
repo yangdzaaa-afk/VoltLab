@@ -2,7 +2,7 @@
 
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock
-from ..ocpt_run import _packet
+from ..requests import packet as _packet
 from .common import PERIODS as PERIODS
 from .common import RANGE, Internal, _finish, _setup
 
