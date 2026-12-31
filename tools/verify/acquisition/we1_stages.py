@@ -1,4 +1,4 @@
-"""Recheck the variable DNPV and single-reading BE VLTs in 21.02 memory, without USB."""
+"""Recheck real pulse, step, AC and single-reading BE VLTs in 21.02 memory, without USB."""
 
 import argparse
 import struct
@@ -6,13 +6,17 @@ from hashlib import sha256
 from math import isclose
 from pathlib import Path
 
-from voltlab.acquisition.checks import be_history, electrolysis, pulse_scan
+from voltlab.acquisition import passive_program
+from voltlab.acquisition.checks import alternating, be_history, electrolysis
+from voltlab.workflow import passive_record
 from voltlab.workflow.sessions import load
 
+from .alternating import AlternatingHost
 from .be_history import OBJ, InternalHost, X, Y
 from .be_preparation import DualStage
 from .daily_native import forbid_serial
 from .pulse_scan import PulseHost
+from .recorded_inputs import raw_bytes
 
 
 class Prefix(DualStage):
@@ -78,28 +82,59 @@ def first_charge(exe, items, state):
     )
 
 
-def dual(exe, items, settings, state):
-    [(n, (_, x, y, _))] = items
-    plan = pulse_scan.resolve(settings["plannedDeviceCheck"]["program"]["externalProgram"])
-    assert state == "complete" and plan.method == "DNPV"
-    raw = b"".join(
-        struct.pack("<II", int(a), int(b))
-        for a, b in zip(n.source["原码字节 1–4 / LE"], n.source["原码字节 5–8 / LE"], strict=True)
-    )
-    host = PulseHost(exe)
-    check = bytes.fromhex(n.metadata["启动原码"])
-    assert plan.request.hex() == n.metadata["外接主请求"]
-    assert sha256(raw).hexdigest() == n.metadata["外接原码 SHA256"]
+def passive(exe, items, settings, state):
+    """Replay a full ADC payload. The emulator cannot confirm the physical exit."""
+    passive_record.verify(items, settings, state)
+    cfg = settings["plannedDeviceCheck"]["program"]
+    plan = passive_program.resolve(cfg["externalProgram"], cfg["interval"], cfg["points"])
+    assert plan.method in {
+        "DPV",
+        "NPV",
+        "DNPV",
+        "SWV",
+        "DPA",
+        "DDPA",
+        "TPA",
+        "CA",
+        "CC",
+        "STEP",
+        "ACV",
+        "SHACV",
+    }
+    assert state in ("complete", "incomplete")
+    n = items[0][0]
+    md = n.metadata
+    raw = raw_bytes(n.source, plan.count, md["每点字节数"])
+    assert sha256(raw).hexdigest() == md["外接原码 SHA256"]
+    options = {}
+    if plan.method in ("ACV", "SHACV"):
+        wave = md["交流波形核对"]
+        ratio = md["设备参考系数"]
+        request = alternating.calibrated(plan, ratio).request
+        options.update(cached=wave["previous"] == wave["selected"], ratio=ratio)
+        host = AlternatingHost(exe)
+    else:
+        request = plan.request
+        host = PulseHost(exe)
+    assert request.hex() == md["外接主请求"]
     count = host.verify(
         plan,
         internal=False,
-        check=check,
-        zero=n.metadata["ADC 零点 / V"],
-        gain=n.metadata["ADC 增益"],
+        check=bytes.fromhex(md["启动原码"]),
+        zero=md["ADC 零点 / V"],
+        gain=md["ADC 增益"],
         raw=raw,
+        **options,
     )
-    assert count == plan.count and tuple(x) == host.series(X, count) and tuple(y) == host.series(Y, count)
-    print("21.02 DNPV points", count, "bytes", len(raw))
+    assert count == plan.count
+    for j, (_, (_, x, y, _)) in enumerate(items):
+        assert tuple(x) == host.series(X, count)
+        if plan.method == "DPA" and j == 0:
+            assert tuple(y) == tuple(host.difference[:count])
+        else:
+            column = j - int(plan.method == "DPA")
+            assert tuple(y) == host.series(Y + 4 * count * column, count)
+    print("21.02", plan.method, "points", count, "bytes", len(raw), "VLT", state)
 
 
 if __name__ == "__main__":
@@ -116,6 +151,6 @@ if __name__ == "__main__":
         if items[0][0].technique == "BE":
             first_charge(args.exe, items, state)
         else:
-            dual(args.exe, items, settings, state)
+            passive(args.exe, items, settings, state)
         assert before == sha256(path.read_bytes()).hexdigest()
         print("unchanged VLT", before)
