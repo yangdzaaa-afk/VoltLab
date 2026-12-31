@@ -295,6 +295,8 @@ def review(api, p):
                 if method == "IMP"
                 else "ZT"
                 if method == "IMPT"
+                else "ZE"
+                if method == "IMPE"
                 else "E",
                 sample=row["name"],
                 settings={"mode": "raw"},

@@ -913,6 +913,27 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showSampleImpedance(box, program) {
+  const t = instrumentLabel
+  const fmt = x => Number(x.toPrecision(7))
+  const bias = program.lowV === program.highV
+    ? fmt(program.initialPotentialV)
+    : fmt(program.initialPotentialV) + ' → ' + fmt(program.finalPotentialV)
+  box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
+  box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
+    fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.method !== 'IMP') {
+    box.append(el('p', t('设定频率 ', 'Requested frequency ') + program.frequencyHz[0] + t(' Hz · 合成频率 ', ' Hz · Synthesized frequency ') +
+      fmt(program.synthesizedHz[0]) + ' Hz' + (program.method === 'IMPE' ? t(' · 电位步长 ', ' · Potential step ') + program.stepMV + ' mV' : '')))
+  }
+  box.append(el('p', program.automatic
+    ? program.method !== 'IMP'
+      ? t('自动量程 · 从 100 µA/V 开始，试读需要时切至 1 mA/V，并在同一偏置重新试读。', 'Auto range starts at 100 µA/V. When needed, the pilot is repeated at 1 mA/V at the same bias.')
+      : t('自动量程 · 先试读和预采，按上一窗阻抗选档。试读和预采不计入曲线。', 'Auto range uses a pilot and a scout, excluded from the curve. Each range follows the preceding window.')
+    : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
+  box.append(el('p', t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))
+}
+
 function showCurrentProgram(box, program, raw) {
   const t = instrumentLabel
   const number = n => Number(n.toPrecision(8))
@@ -1032,7 +1053,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'current') showCurrentProgram(box, program, reviewed.raw)
     else if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
-    if (program.automatic) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
+    if (impedance) showSampleImpedance(box, program)
+    if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds) {
       box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +
         instrumentLabel(' s，期间单独监测电流。正式采样和电量累计从静置结束后开始。', ' s with separate current monitoring. Data and charge start after the hold.')))
@@ -1063,7 +1085,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
-  if (we1 && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
+  if ((we1 || sample) && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
   const switchCP = reviewed.nativeCP?.switch === 'potential'
   if (switchCP) {
     const c = reviewed.nativeCP
@@ -1219,7 +1241,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]
     const high = Number(reviewed.raw?.high)
     const low = Number(reviewed.raw?.low)
-    if (we1 && low > 100 && high <= 1000) box.append(el('p', instrumentLabel(
+    if ((we1 || sample) && low > 100 && high <= 1000) box.append(el('p', instrumentLabel(
       '下一个合成器频率低于设定下限时，VoltLab 将结束扫频。原厂 21.02 会继续扫到本频段末端。',
       'VoltLab ends the sweep before the synthesized frequency falls below your limit. CHI 21.02 continues to the end of this band.'
     )))

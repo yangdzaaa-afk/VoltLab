@@ -144,8 +144,22 @@ def summarize(db, source, state, rows, options):
         and sample["program"].get("voltagePoints") == details[0].get("恒流段保护点数")
         and _count(details[0].get("恒流段保护点数"), 2) is not None
     )
+    sample_timed = (
+        context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") == "IMPT"
+        and isinstance(sample, dict)
+        and sample.get("scope") == "sample"
+        and isinstance(sample.get("program"), dict)
+        and sample["program"].get("ending") == "native-timed-window"
+        and all(
+            d.get("定时策略") == "native-timed-window"
+            and d.get("保护窗数") == sample["program"].get("points")
+            for d in details
+        )
+    )
     variable = (
         sample_cp
+        or sample_timed
         or sample_charge
         or charge_endpoint
         or timed_impedance

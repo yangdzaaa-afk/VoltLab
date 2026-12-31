@@ -1,0 +1,111 @@
+"""Sample impedance codecs and execution with a per-connection safety window."""
+
+from dataclasses import asdict, dataclass, field
+from math import isfinite
+
+from .checks import dac, frequency, spectral
+from .checks.common import CHECK
+from .spot import reading
+
+
+@dataclass(frozen=True)
+class Limits:
+    current: float
+    headroom: float
+
+    def __post_init__(self):
+        if not all(isfinite(x) and x > 0 for x in (self.current, self.headroom)):
+            raise ValueError("样品阻抗保护范围无效")
+
+
+@dataclass(frozen=True)
+class SweepInput(frequency.Input):
+    limits: Limits = field(kw_only=True)
+
+
+@dataclass(frozen=True)
+class PotentialInput(spectral.Input):
+    limits: Limits = field(kw_only=True)
+
+
+@dataclass(frozen=True)
+class TimedInput(spectral.TimedInput):
+    limits: Limits = field(kw_only=True)
+
+
+def parameters(plan, program, rows, ratio, envelope):
+    if [(r["channel"], r["span"]) for r in rows] != [(1, 10.0), (1, 2.5), (2, 10.0), (2, 2.5)]:
+        raise ValueError("阻抗需同时核对电流、电压和两档 ADC 标定")
+    positions = tuple(plan.positions()) if plan.method == "IMPE" else (plan.mv / 1000,)
+    step = 10 * dac.scale(ratio) / 32767
+    words = [dac.bias(v, ratio)[0] for v in positions]
+    if plan.method == "IMPE" and len(set(words)) != len(positions):
+        raise ValueError("标定后相邻的实际直流电位无法分辨")
+    applied = [(word - 32768) * step for word in words]
+    available = min(
+        min(min(positions), min(applied)) - envelope["minPotentialV"],
+        envelope["maxPotentialV"] - max(max(positions), max(applied)),
+    )
+    if available <= program["peakV"]:
+        raise ValueError("实际直流电位字加交流峰值超出保护窗口")
+    limits = Limits(envelope["maxCurrentA"], available)
+    if type(plan) is frequency.Sweep:
+        spec = SweepInput(**asdict(plan.from_adc(rows, external=True)), limits=limits)
+    else:
+        kind = TimedInput if type(plan) is spectral.Timed else PotentialInput
+        first, second = rows[0], rows[2]
+        spec = kind(
+            plan.method,
+            plan.count,
+            plan.frequency,
+            first["zero"],
+            first["gain"],
+            second["zero"],
+            second["gain"],
+            external=True,
+            code=plan.range_code,
+            voltage_gain=plan.ac.gain,
+            limits=limits,
+        )
+    return spec, spectral.relay_setup(plan, ratio), applied
+
+
+def startup(raw, coeff, target, envelope):
+    check = reading(raw, coeff)
+    measured = check["potential_V"]
+    tolerance = envelope["startupToleranceV"]
+    check.update(
+        target_V=target,
+        tolerance_V=tolerance,
+        passed=abs(measured - target) <= tolerance
+        and envelope["minPotentialV"] <= measured <= envelope["maxPotentialV"],
+    )
+    return check
+
+
+def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel, progress):
+    spec, setup, applied = parameters(plan, program, rows, ratio, envelope)
+
+    def preflight(conn, coeff, mv):
+        raw = conn.request(CHECK, size=4, timeout=0.55)
+        conn.trace["series"]["startup_raw_hex"] = raw.hex()
+        check = startup(raw, coeff, applied[0], envelope)
+        conn.trace["connection_check"] = check
+        if not check["passed"]:
+            raise IOError("阻抗启动读数超出接线保护或设定容差，未发出测量请求")
+
+    link.trace["dc_values_V"] = applied
+    link.window_status = progress
+    spectral.run_windows(
+        link,
+        plan,
+        ratio,
+        rows,
+        ready,
+        received,
+        cancel,
+        setup=setup,
+        spec=spec,
+        preflight=preflight,
+        check=CHECK,
+    )

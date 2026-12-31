@@ -22,7 +22,7 @@ def inspect(group, step, items, settings, state, summary):
     context = settings.get("capture", {})
     if (
         not items
-        or (nominal.get("control") != "current" and len(items) != 1)
+        or (nominal.get("control") not in ("current", "impedance") and len(items) != 1)
         or settings.get("plannedDeviceCheck") != check
         or any(frozen.get(k) != v for k, v in check.items())
         or settings.get("conditionsFrom") != row
@@ -32,6 +32,10 @@ def inspect(group, step, items, settings, state, summary):
         or step["count"] != nominal["points"]
     ):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
+    if nominal.get("control") == "impedance" and state in ("complete", "stopped"):
+        from voltlab.workflow import impedance_receipt
+
+        return impedance_receipt.verify(plan, nominal, audit, items, envelope, summary, state)
     if nominal.get("control") == "current" and state in ("complete", "stopped"):
         from voltlab.workflow import current_receipt
 

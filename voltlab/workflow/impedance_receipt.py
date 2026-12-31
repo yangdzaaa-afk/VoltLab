@@ -1,0 +1,210 @@
+"""Independently reconstruct dual ADC windows, electrode settings and command sequence."""
+
+from dataclasses import asdict, replace
+from types import SimpleNamespace
+
+from voltlab.acquisition import sample_impedance as driver
+from voltlab.acquisition.checks import frequency, imp_range, lockin, spectral
+from voltlab.acquisition.ocpt_run import _packet
+from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
+from voltlab.experiments import sample_route
+from voltlab.workflow.impedance_clock import same, timed_audit
+from voltlab.workflow.impedance_sample import ARRIVAL, Spectrum
+from voltlab.workflow.incoming import measurement
+
+
+def _commands(plan, setup, ratio, trace, spec, codes, count):
+    for slot, values in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,))):
+        yield _packet(slot, *values)
+    for packet, _ in setup:
+        yield packet
+        if packet == lockin.WAVE_QUERY:
+            frequency.validate_wave(trace.get("wave"))
+            if trace["wave"]["previous"] != lockin.WAVE_ID:
+                for header, _ in lockin.tables():
+                    yield header
+                yield lockin.WAVE_QUERY
+    if plan.method == "IMP" and plan.automatic:
+        code = imp_range.FIRST
+        for j, raw in enumerate(trace["series"]["autorange"]["pilots"], 1):
+            for packet, _ in imp_range.probe_steps(plan, code, ratio):
+                yield packet
+            code = imp_range.advance(spec, code, bytes.fromhex(raw), j, spec.current_limit)
+        yield plan.tones[0].request(plan.amplitude_mv)
+    for j, x in enumerate(plan.positions()):
+        if j == count:
+            break
+        if plan.method != "IMP" and codes:
+            selected = replace(plan, range_code=codes[j])
+            if codes[j] != (codes[j - 1] if j else plan.range_code):
+                # A change retries the pilot but must not duplicate the potential step.
+                for packet, _ in plan.steps(j, x, ratio):
+                    yield packet
+                    if packet[0] == 99:
+                        break
+                steps = selected.steps(0, x, ratio)
+            else:
+                steps = selected.steps(j, x, ratio)
+        else:
+            steps = plan.steps(j, x, ratio, code=codes[j]) if codes else plan.steps(j, x, ratio)
+        for packet, _ in steps:
+            yield packet
+    for packet, _ in plan.finish(count):
+        yield packet
+
+
+def _fixed_codecs(plan, spec, series, count, state):
+    shift = series.get("fixed_downshift")
+    if not plan.automatic:
+        if shift is not None or "range_code" in series:
+            raise ValueError("固定灵敏度出现意外的换档记录")
+        return [spec] * count
+    active = spectral.FixedRange(spec)
+    if shift is None:
+        at = count + 1
+    else:
+        at = shift["window"]
+        if (
+            type(at) is not int
+            or not 1 <= at <= count + int(state == "stopped")
+            or not active.changed(at, bytes.fromhex(shift["pilot_hex"]))
+            or not same(shift, active.change)
+        ):
+            raise ValueError("定频阻抗的换档试读与量程不符")
+    codecs = [spec if i < at else active.spec for i in range(1, count + 1)]
+    if series["range_code"] != codecs[-1].code:
+        raise ValueError("定频阻抗末窗量程不符")
+    return codecs
+
+
+def _rebuild(plan, program, audit, spec, items, series, state):
+    name = items[0][0]
+    frames = name.frames
+    out = Spectrum(plan, program, audit)
+    codes = []
+    if plan.method != "IMP":
+        n = len(series["timed_windows"]) if out.timed else len(frames)
+        codecs = _fixed_codecs(plan, spec, series, n, state)
+        if plan.automatic:
+            codes = [codec.code for codec in codecs]
+    if out.timed:
+        md = dict(name.metadata, 定时窗核查=series["timed_windows"], 定时结束=series.get("timed_end"))
+        arrivals, logical = timed_audit(md, plan, spec, frames, state, False, codecs=codecs)
+        if not len(arrivals) == len(frames):
+            raise ValueError("IMPT 实际窗时间缺失")
+        selected = (s for s, w in zip(codecs, series["timed_windows"], strict=True) if w["stored"])
+        for i, (raw, active) in enumerate(zip(frames, selected, strict=True)):
+            out.compound.append(
+                i, arrivals[i], active.sample(raw, i + 1), raw, arrivals[i], native_time=int(logical[i])
+            )
+        count = len(series["timed_windows"])
+    else:
+        elapsed = name.source[ARRIVAL]
+        if plan.method == "IMP" and plan.automatic:
+            spectra = imp_range.restore(spec, series["autorange"], frames, spec.current_limit)
+            for j, (raw, pt) in enumerate(zip(frames, spectra, strict=True)):
+                match = next(
+                    (
+                        c
+                        for c in range(imp_range.FIRST, imp_range.MAX_CODE + 1)
+                        if imp_range.sensitivity(c) == pt.auxiliary[3]
+                    ),
+                    None,
+                )
+                if match is None:
+                    raise ValueError("原码复算未找到对应阻抗量程")
+                codes.append(match)
+                out.compound.append(j, next(out.axis), (pt, ()), raw, elapsed[j])
+            if codes[-1] != series.get("range_code"):
+                raise ValueError("末窗自动量程码与原始窗不符")
+        elif codes:
+            for i, raw in enumerate(frames):
+                out.append(spec, dict(range_code=codes[i]), raw, elapsed[i])
+        else:
+            for i, raw in enumerate(frames):
+                out.append(spec, series, raw, elapsed[i])
+        count = len(frames)
+    if not out.matches(items):
+        raise ValueError("原始窗复算与频点、时钟或复阻抗分量不符")
+    return codes, count
+
+
+def verify(plan, program, audit, items, envelope, summary, state):
+    row = audit["inputPlan"]
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    series = trace["series"]
+    binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
+    count = len(name.frames)
+    complete = state == "complete"
+    if (
+        trace.get("source") != "sample-usb"
+        or trace.get("envelope") != envelope
+        or trace.get("opened") is not True
+        or trace.get("closed") is not True
+        or trace.get("exit_sequence") != "sent"
+        or trace["firmware"]["version"] != "22.02"
+        or trace["firmware"]["revision"] != "2022-10-11"
+        or sample_route.checked(binding, row, program) != envelope
+        or series.get("external") is not True
+        or series.get("internal") is not False
+        or series.get("load") != "sample"
+        or series.get("external_route") != {"slot": 2, "wait_ms": 17}
+        or series.get("state") != ("complete" if complete else "cancelled")
+        or any(k in series for k in ("failed_transaction", "rejected", "timed_unaccepted"))
+        or series.get("received") != count
+        or count != summary["points"]
+        or not 2 <= count <= plan.count
+        or complete
+        and not program["variable"]
+        and count != plan.count
+        or summary["closed"] is not True
+        or summary["exitSent"] is not True
+        or summary["integrity"]["storage"] != "contiguous"
+        or summary["integrity"]["metadata"] != "consistent"
+    ):
+        raise ValueError("阻抗原始记录的接线、点数或退出证据不全")
+    for n, (_, x, _, _) in items:
+        meta = n.metadata
+        if (
+            meta.get("实验方案") != row
+            or meta.get("测量条件") != measurement(SimpleNamespace(design=row))
+            or meta.get("输入方案标度审核") != audit
+            or meta.get("原码来源") != "sample-usb"
+            or meta.get("有效点数") != len(x)
+            or len(x) != count
+            or meta.get("交流有效值 / mV") != program["amplitudeMV"]
+        ):
+            raise ValueError("阻抗通道或输入方案不一致")
+    rows, ratio = trace["calibration"]["rows"], trace["ratio"]
+    spec, setup, applied = driver.parameters(plan, program, rows, ratio, envelope)
+    check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
+    if (
+        not same(asdict(spec), series["spec"])
+        or not same(plan.verification(ratio), trace["dac"])
+        or applied != trace["dc_values_V"]
+        or not check["passed"]
+        or not same(trace["connection_check"], check)
+    ):
+        raise ValueError("阻抗标定、电位字或启动读数复算不符")
+    previous = -1
+    for t in name.source[ARRIVAL]:
+        if t < 0 or t <= previous:
+            raise ValueError("阻抗接收时间不连续")
+        previous = t
+    codes, n = _rebuild(plan, program, audit, spec, items, series, state)
+    steps = trace["steps"]
+    if [s.get("slot") for s in steps[:4]] != [112, 112, 112, 63] or any(
+        s.get("complete") is not True for s in steps
+    ):
+        raise ValueError("阻抗请求未完整退出")
+    if complete:
+        for packet, step in zip(
+            _commands(plan, setup, ratio, trace, spec, codes, n), steps[4:], strict=True
+        ):
+            if step.get("request_hex") != packet.hex() or step.get("slot") != packet[0]:
+                raise ValueError("阻抗请求与实际频点或偏置参数不符")
+    else:
+        suffix = [k.hex() for k, _ in plan.finish(n)]
+        if [s.get("request_hex") for s in steps[-len(suffix) :]] != suffix:
+            raise ValueError("阻抗停止后缺少对应的退出序列")

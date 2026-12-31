@@ -178,7 +178,7 @@ def components(values):
     return single(a + b - c - d), single(a - b - c + d)
 
 
-def validate(raw, tone, calibration, *, external=False):
+def validate(raw, tone, calibration, *, external=False, limits=None):
     q = counts(raw, tone)
     _, z1, g1, z2, g2 = calibration
     i = reading(q[:4], tone, g1)
@@ -193,6 +193,20 @@ def validate(raw, tone, calibration, *, external=False):
 
     peak_i = peak(q[:4], z1, g1)
     peak_v = peak(q[4:], z2, g2)
+    if limits is not None:
+        # The lock-in receiver supplies phase sums, not instantaneous I/V.
+        # The two extremum bytes guard the current input independently.
+        i_ac = math.hypot(*components(i)) * SENSITIVITY / tone.cycles
+        v_ac = math.hypot(*components(v)) / (100 * tone.cycles)
+        if (
+            raw[48] < raw[49]
+            or max(abs(x - 128) for x in raw[48:]) > 12
+            or max(peak_i, peak_v) >= 9.8
+            or max(peak_i * SENSITIVITY, i_ac) >= limits.current
+            or max(peak_v / 100, v_ac) >= limits.headroom
+        ):
+            raise IOError("相位累加窗超出电流、电位或 ADC 有效范围")
+        return q, i, v, peak_i, peak_v
     if raw[48] < raw[49] or max(abs(x - 128) for x in raw[48:]) > 12 or peak_i >= 1.0 or peak_v >= 9.8:
         raise IOError("外接 WE1 相位采样超出 ADC/电流检查窗，已中止"
                       if external else "内置电阻相位采样超出预期，已中止")
@@ -209,11 +223,11 @@ def validate(raw, tone, calibration, *, external=False):
     return q, i, v, peak_i, peak_v
 
 
-def sample(raw, index, tone, calibration, *, external=False):
+def sample(raw, index, tone, calibration, *, external=False, limits=None):
     from ..decoders.fft_adc import impedance
     from ..decoders.pulse_adc import Packet
 
-    q, i, v, peak_i, peak_v = validate(raw, tone, calibration, external=external)
+    q, i, v, peak_i, peak_v = validate(raw, tone, calibration, external=external, limits=limits)
     current = tuple(single(-x * SENSITIVITY) for x in components(i))
     voltage = tuple(single(x / 100) for x in components(v))
     re, im, factor, phase, mag = impedance((0, *current), (0, *voltage), False, tone.frequency, False)

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False):
+def main(*, current=False, impedance=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -25,6 +25,7 @@ def main(*, current=False):
     from pytest import MonkeyPatch
     from serial.tools import list_ports
 
+    from tests.desktop import sample_impedance_peer as spectrum
     from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for
     from tests.desktop.test_sample_route import Wire
@@ -63,11 +64,23 @@ def main(*, current=False):
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        technique = "cp" if current else ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
-        expected_row = (
-            experiment(switch="potential") if current else row_for(technique, quiet_seconds[technique])
+        technique = (
+            "eis"
+            if impedance
+            else "cp"
+            if current
+            else ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
         )
-        if current:
+        expected_row = (
+            spectrum.experiment()
+            if impedance
+            else experiment(switch="potential")
+            if current
+            else row_for(technique, quiet_seconds[technique])
+        )
+        if impedance:
+            wire = spectrum.transcript(expected_row).wire
+        elif current:
             wire = transcript(expected_row).wire
         elif technique == "it":
             native, program, _ = sample_route.resolve(expected_row)
@@ -192,6 +205,18 @@ def main(*, current=False):
                     + ").closest('details')?.setAttribute('open','');true"
                 )
                 fill(selector, expected[k])
+        elif impedance:
+            click('#methods [data-method-key="eis"]')
+            until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
+            values = spectrum.experiment()["fields"]
+            for k in ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens"):
+                selector = "#field_" + k
+                ev(
+                    "document.querySelector("
+                    + json.dumps(selector)
+                    + ").closest('details')?.setAttribute('open','');true"
+                )
+                fill(selector, values[k] if k != "sens" else "0.0001")
         else:
             for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
                 fill("#field_" + k, v)
@@ -199,7 +224,7 @@ def main(*, current=False):
             fill("#field_sens", "0.001")
         time.sleep(0.6)
         click("#enqueue")
-        until("queue.length===1", "加入 i–t")
+        until("queue.length===1", "加入序列")
         click("#sampleConnection")
         for i in range(50):
             time.sleep(0.08)
@@ -211,6 +236,38 @@ def main(*, current=False):
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if impedance:
+            assert not calls and ev(visible("交流有效值 5 mV")) and ev(visible("0.07 V"))
+            assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
+            click("#body input[type=checkbox]")
+            button("开始样品测量")
+            until(
+                "!playing && !livePending && !$('png').disabled && $('plot').complete && $('plot').naturalWidth>0 && $('live').innerText.includes('6')",
+                "阻抗扫频完毕",
+            )
+            session = api._session
+            assert session.state == "complete", session.error
+            items, opts, state = sessions.load(session.path)
+            assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
+            assert items[0][1][0] == "Z" and len(items[0][0].frames) == 6
+            print("EIS VLT reopened", session.count, ev("$('status').innerText.slice(-145)"), flush=True)
+            click("#wave")
+            until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
+            click("#sampleQueue")
+            until(visible("开始样品序列"), "核对扫频序列")
+            assert ev(visible("交流有效值 5 mV")) and ev(visible("实际原厂频率格"))
+            assert not ev(visible("undefined")) and not ev(visible("WE1"))
+            click("#body input[type=checkbox]")
+            button("开始样品序列")
+            until(
+                "!deviceQueue.active && !playing && !livePending && !$('box').open && $('live').innerText.includes('6')",
+                "扫频序列退出",
+            )
+            assert len(calls) == 2 and all(w.at == len(w.events) for w in calls)
+            assert api._session.state == "complete" and api._session.path != session.path
+            assert sessions.load(api._session.path)[2] == "complete"
+            print("EIS sequence accepted", api._session.count, flush=True)
+            return
         if current:
             assert not calls and ev(visible("保持期间的实测电流")) and ev(visible("-0.05 mA"))
             assert ev(visible("接受 CP 按电位换向"))
@@ -459,5 +516,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
-    main(current=parser.parse_args().current)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
+    mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
+    main(**vars(parser.parse_args()))

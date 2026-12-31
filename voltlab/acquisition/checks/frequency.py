@@ -402,7 +402,9 @@ class Input(spectral.WindowInput):
         self._check_index(index)
         tone = self.tone(index)
         if tone.integrated:
-            lockin.validate(raw, tone, self.calibration(index), external=self.external)
+            lockin.validate(
+                raw, tone, self.calibration(index), external=self.external, limits=self.limits
+            )
             return ()
         return super().validate(raw, index)
 
@@ -410,7 +412,9 @@ class Input(spectral.WindowInput):
         self._check_index(index)
         tone = self.tone(index)
         if tone.integrated:
-            return lockin.sample(raw, index, tone, self.calibration(index), external=self.external)
+            return lockin.sample(
+                raw, index, tone, self.calibration(index), external=self.external, limits=self.limits
+            )
         return super().sample(raw, index)
 
     def unpack(self, raw, index):

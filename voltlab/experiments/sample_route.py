@@ -7,6 +7,7 @@ from time import perf_counter, sleep
 
 from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
+from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
@@ -14,14 +15,14 @@ from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
-from voltlab.experiments import sample_current
+from voltlab.experiments import sample_current, sample_impedance
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
-METHODS_SUPPORTED = frozenset(("it", "cv", "lsv")) | sample_current.METHODS
+METHODS_SUPPORTED = frozenset(("it", "cv", "lsv")) | sample_current.METHODS | sample_impedance.METHODS
 
 
 def scan_bounds(f):
@@ -102,7 +103,7 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
 
 def resolve(row):
     if not isinstance(row, dict) or row.get("tech") not in METHODS_SUPPORTED:
-        raise ValueError("独立样品采集当前支持 i-t、CV、LSV、CP、CPCR 和 ISTEP")
+        raise ValueError("此方法的样品采集通路尚未接入")
     if (
         set(row)
         - {
@@ -130,6 +131,8 @@ def resolve(row):
     raw = audit["operationalPlan"]
     if row["tech"] in sample_current.METHODS:
         return sample_current.resolve(audit)
+    if row["tech"] in sample_impedance.METHODS:
+        return sample_impedance.resolve(audit)
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
@@ -239,6 +242,8 @@ def checked(binding, row, program):
         raise ValueError("超过 600E 英文手册连续电流范围")
     if row["tech"] in sample_current.METHODS:
         return sample_current.checked(program, limit)
+    if row["tech"] in sample_impedance.METHODS:
+        return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
     if row["tech"] in ("cv", "lsv"):
@@ -348,6 +353,10 @@ def execute(
         if row["tech"] in sample_current.METHODS:
             current_driver.execute(
                 link, native, program, envelope, rows, ratio, ready, received, cancel, baseline
+            )
+        elif row["tech"] in sample_impedance.METHODS:
+            impedance_driver.execute(
+                link, native, program, envelope, rows, ratio, ready, received, cancel, progress
             )
         else:
             _execute_adc(

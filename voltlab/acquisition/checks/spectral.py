@@ -177,11 +177,17 @@ class Check:
             (self.ac.mux, 5),
         )
 
-    def steps(self, index, x, ratio):
+    def steps(self, index, x, ratio, *, selection=None):
         if index and self.method == "IMPE":
             yield _packet(4, dac.bias(x, ratio)[0]), 2
-        yield from self.pilot_steps(x, ratio, self.range_code)
-        yield from self.capture_steps(x, ratio, self.range_code)
+        code = self.range_code if selection is None else selection.code
+        yield from self.pilot_steps(x, ratio, code)
+        # The native routine retries only the pilot, leaving the DC step
+        # untouched. The new code also applies to subsequent windows.
+        if selection is not None and selection.code != code:
+            code = selection.code
+            yield from self.pilot_steps(x, ratio, code)
+        yield from self.capture_steps(x, ratio, code)
 
     def pilot_steps(self, x, ratio, code):
         if self.automatic:
@@ -258,6 +264,14 @@ def resolve(settings):
 
 
 class WindowInput:
+    # Existing diagnostics keep their own conservative limits. Sample codecs
+    # supply a reviewed, immutable envelope, including across range changes.
+    limits = None
+
+    @property
+    def current_limit(self):
+        return self.limits.current if self.limits is not None else LIMIT
+
     full_scale = 10.0
     second_scale = 10.0
     interval = 1.0
@@ -299,13 +313,12 @@ class WindowInput:
         pilot = self.pilot(raw[:PILOT_SIZE]) if self.has_pilot else ()
         data, n, div = self.unpack(raw, index)
         span, z1, g1, z2, g2 = self.calibration(index)
-        # Keep the established WE1 limit of 100 µA; external voltage is
-        # additionally bounded to 50 mV after the real point-specific gain.
         v_limit = span * 0.98
         if self.external:
-            v_limit = min(v_limit, 0.05 * self.window(index).settings[0][4])
+            headroom = self.limits.headroom if self.limits is not None else 0.05
+            v_limit = min(v_limit, headroom * self.window(index).settings[0][4])
         for offset, z, g, limit in (
-            (0, z1, g1, LIMIT / self.sensitivity),
+            (0, z1, g1, self.current_limit / self.sensitivity),
             (3 * n, z2, g2, v_limit),
         ):
             counts = [int.from_bytes(data[i : i + 3], "little") for i in range(offset, offset + 3 * n, 3)]
@@ -363,7 +376,8 @@ class Input(WindowInput):
                 or not self.external and self.frequency not in CLOCKS):
             raise ValueError("阻抗检查的接收设置异常")
         self.check_calibration()
-        allowed = range(2, 22) if self.external and self.method == "IMPE" else (5,10,11)
+        maximum = 10000 if self.limits is not None else 21
+        allowed = range(2, maximum + 1) if self.external and self.method == "IMPE" else (5, 10, 11)
         if type(self.length) is not int or self.length not in allowed:
             raise ValueError("阻抗采样计划与窗数不符")
 
@@ -386,7 +400,7 @@ class Input(WindowInput):
             [(self.frequency, dt, DIVISOR, self.sensitivity, self.voltage_gain)],
         )
 
-    def pilot(self, data):
+    def pilot_values(self, data):
         if len(data) != PILOT_SIZE:
             raise ValueError("阻抗试读长度不符")
         upper, lower, total = struct.unpack("<HHI", data)
@@ -396,12 +410,19 @@ class Input(WindowInput):
             single(single((k - 32768) * 10 / 32768 - self.adc_zero) / self.adc_gain)
             for k in (upper, lower, single(total) / N)
         )
-        if max(map(abs, values)) * self.sensitivity >= LIMIT:
+        if self.limits is not None:
+            if max(map(abs, values)) * self.sensitivity >= self.current_limit:
+                raise IOError("定频阻抗试读触及样品电流限值")
+        elif max(map(abs, values)) * self.sensitivity >= LIMIT:
             raise IOError("阻抗试读电流超过 100 µA 检查窗口")
         # A 5 mV probe should not span 100 µA peak-to-peak on 1 kΩ.
         # The other analog routing can be below the absolute bound at zero DC.
-        if (values[0] - values[1]) * self.sensitivity >= LIMIT:
+        if self.limits is None and (values[0] - values[1]) * self.sensitivity >= LIMIT:
             raise IOError("阻抗试读峰峰值异常，请核对双通道增益")
+        return values
+
+    def pilot(self, data):
+        values = self.pilot_values(data)
         if self.external and pilot_code(self.code, *values[:2]) != self.code:
             raise IOError("阻抗试读要求降低增益，当前接线未放行该切换，已停止")
         return values
@@ -419,6 +440,32 @@ class TimedInput(Input):
         ):
             raise ValueError("IMPT 定时窗设置异常")
         self.check_calibration()
+
+
+class FixedRange:
+    """Record the range-changing pilot separately from the accepted ADC pair."""
+
+    def __init__(self, spec):
+        if spec.code != 4 or spec.limits is None or not spec.external:
+            raise ValueError("定频自动档需要从已核对的 100 µA/V 启动")
+        self.spec = spec
+        self.change = None
+
+    @property
+    def code(self):
+        return self.spec.code
+
+    def changed(self, index, raw):
+        # The current limit is applied before a possible range change.
+        values = self.spec.pilot_values(raw)
+        target = pilot_code(self.code, *values[:2])
+        if self.code == target:
+            return False
+        if (self.code, target) != (4, 3) or self.change is not None:
+            raise IOError("定频阻抗试读要求更宽的量程，已停止")
+        self.change = dict(window=index, pilot_hex=raw.hex(), initial=self.code, selected=target)
+        self.spec = replace(self.spec, code=target)
+        return True
 
 
 def _initial_packet(link, plan, packet, delay):
@@ -452,6 +499,15 @@ def connection_test(link, plan, ratio, rows, *, preflight, check):
 
 
 def external_setup(plan, ratio):
+    if not -10 <= plan.mv <= 10 or (
+        isinstance(plan, Check)
+        and (not -10.000001 <= plan.end_mv <= 10.000001 or not 0 <= plan.step_mv <= 10)
+    ):
+        raise ValueError("外接模拟池阻抗直流电位或步长超出保护范围")
+    return relay_setup(plan, ratio)
+
+
+def relay_setup(plan, ratio):
     """Insert the external relay only at the proved native prefix.
 
     Actual 21.02 replay: fixed-frequency record index 19 after slots 3/4;
@@ -465,9 +521,6 @@ def external_setup(plan, ratio):
             or plan.method == "IMPT" and type(plan) is not Timed)
             or not isinstance(plan, Check) and plan.method != "IMP"):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
-    if not -10 <= plan.mv <= 10 or (isinstance(plan, Check) and (
-            not -10.000001 <= plan.end_mv <= 10.000001 or not 0 <= plan.step_mv <= 10)):
-        raise ValueError("外接模拟池阻抗直流电位或步长超出保护范围")
     setup = plan.setup(ratio)
     if isinstance(plan, Check):
         index, before = 19, (3, 4)
@@ -506,6 +559,27 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("扫频自动量程及低幅激励尚未核对该路径")
     setup = external_setup(plan, ratio) if external else plan.setup(ratio)
     spec = plan.from_adc(rows, external=external)
+    return run_windows(
+        link,
+        plan,
+        ratio,
+        rows,
+        ready,
+        received,
+        cancel,
+        setup=setup,
+        spec=spec,
+        preflight=preflight,
+        check=check,
+    )
+
+
+def run_windows(link, plan, ratio, rows, ready, received, cancel, *, setup, spec, preflight, check):
+    """Shared finite-window transport with the reviewed codec and routing."""
+    external = spec.external
+    sample = spec.limits is not None
+    automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
+    selection = FixedRange(spec) if sample and plan.method in METHODS and plan.automatic else None
     link.trace["dac"] = plan.verification(ratio)
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
@@ -513,7 +587,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     timed = isinstance(plan, Timed)
     timer = impt_clock.Clock(plan.spacing_ms, plan.duration_ms) if timed else None
     if external:
-        series.update(external=True, load="original-we1-passive-dummy", expected_points=None if timed else plan.count)
+        series.update(
+            external=True,
+            load="sample" if sample else "original-we1-passive-dummy",
+            expected_points=None if timed else plan.count,
+        )
     if timed:
         series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=timer.elapsed_ms,
                       spacing_ms=plan.spacing_ms, duration_ms=plan.duration_ms)
@@ -568,8 +646,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
             if packet == lockin.WAVE_QUERY:
                 lockin.prepare(link)
             elif packet == check:
-                check_start(link, rows[0], plan.mv, preflight)
-                if external and abs(link.trace["connection_check"]["potential_V"]) > 0.05:
+                if sample:
+                    preflight(link, rows[0], plan.mv)
+                else:
+                    check_start(link, rows[0], plan.mv, preflight)
+                if external and not sample and abs(link.trace["connection_check"]["potential_V"]) > 0.05:
                     raise IOError("外接阻抗启动电位超出 WE1 的 0.05 V 窗口")
             elif external and packet == _packet(2):
                 if link.trace.get("connection_check", {}).get("passed") is not True:
@@ -600,7 +681,7 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                         evidence["pilots"].append(probe.hex())
                     else:
                         link.request(packet, wait_ms=delay + (10 if packet[:2] == b"\x78\x00" else 0))
-                change = imp_range.advance(spec, code, probe, len(evidence["pilots"]), LIMIT)
+                change = imp_range.advance(spec, code, probe, len(evidence["pilots"]), spec.current_limit)
                 if change is None:
                     break
                 code = change
@@ -622,6 +703,9 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                 code = imp_range.next_code(prior)
                 active = replace(spec, code=code)
                 commands = plan.steps(i, x, ratio, code=code)
+            elif selection is not None:
+                active = selection.spec
+                commands = plan.steps(i, x, ratio, selection=selection)
             else:
                 active = spec
                 commands = plan.steps(i, x, ratio)
@@ -665,11 +749,18 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     if timed:
                         series["timed_pending_pilot"] = pilot.hex()
                     try:
-                        spec.pilot(pilot)
+                        if selection is not None:
+                            if selection.changed(i + 1, pilot):
+                                series["fixed_downshift"] = selection.change
+                                active = selection.spec
+                                pilot = None
+                                continue
+                        else:
+                            spec.pilot(pilot)
                     except (ValueError, IOError) as exc:
                         if external:
-                            series["rejected"] = {"index": i+1, "slot": 99, "pilot": pilot.hex()}
-                            if isinstance(exc, IOError) and plan.amplitude_mv == 5:
+                            series["rejected"] = {"index": i + 1, "slot": 99, "pilot": pilot.hex()}
+                            if not sample and isinstance(exc, IOError) and plan.amplitude_mv == 5:
                                 raise IOError(f"{exc}。请核对原 WE1 接线，可在方案中选择 2 mV") from exc
                         raise
                 else:
@@ -683,9 +774,11 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
                     try:
                         active.validate(raw, i + 1)
                         if external:
-                            prior, _ = active.sample(raw, i + 1)  # reject incorrect/absent target bin before publication
-                            if automatic:
-                                series["range_code"] = code
+                            prior, _ = active.sample(
+                                raw, i + 1
+                            )  # reject incorrect/absent target bin before publication
+                            if automatic or selection is not None:
+                                series["range_code"] = active.code
                     except (ValueError, IOError):
                         if external:
                             series["rejected"] = {"index": i+1, "slot": int.from_bytes(packet[:2], "little"), "raw": raw.hex()}

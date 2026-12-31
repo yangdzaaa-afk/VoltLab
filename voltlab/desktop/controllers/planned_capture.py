@@ -317,7 +317,21 @@ def review(api, _cmd, p, *, queue_owner=None):
         raw = coordinates["operationalPlan"]["fields"]
         api._capture.plan_offer = token, row, checked, raw, selected, None
         endpoint = {}
-        if checked.get("variable"):
+        if row["tech"] == "eis":
+            endpoint = {k: checked[k] for k in ("nominalPoints", "frequencyHz", "synthesizedHz")}
+        elif row["tech"] == "impt":
+            endpoint = {
+                k: checked[k]
+                for k in (
+                    "ending",
+                    "endpointGuardPoints",
+                    "endpointGuardSeconds",
+                    "durationSeconds",
+                    "spacingSeconds",
+                    "nominalPoints",
+                )
+            }
+        elif checked.get("variable"):
             endpoint = dict(ending="cp-potential", maximumSamples=checked["points"])
         elif checked["chargeLimitC"] is not None:
             endpoint = dict(
@@ -419,10 +433,8 @@ def _start(api, p):
             or p["port"] not in capture.candidates()
             or p.get("acceptVariableEndpoint", False)
             is not (program["chargeLimitC"] is not None or bool(program.get("variable")))
-            or any(
-                p.get(k, False) is not False
-                for k in ("acceptNativeFrequencyGrid", "acceptAlertOnly", "acceptRdeDisconnected")
-            )
+            or p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
+            or any(p.get(k, False) is not False for k in ("acceptAlertOnly", "acceptRdeDisconnected"))
         ):
             raise ValueError("重新核对独立样品端子、端口和保护条件")
         if capture.device_gate.blocked(p["port"]):

@@ -11,7 +11,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
-from voltlab.workflow import current_sample
+from voltlab.workflow import current_sample, impedance_sample
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream
@@ -37,11 +37,19 @@ class SampleStream(Stream):
         self.method = self.program["method"]
         self.scan = self.method in ("CV", "LSV")
         fields = self.audit["operationalPlan"]["fields"]
-        self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
+        self.spectrum = None
+        self._preview_until = 0.0
+        if self.program.get("control") == "impedance":
+            self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
+            self.interval = self.program["interval"]
+        else:
+            self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
         self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
         self.current = None
         self.matrix = None
-        if self.program.get("control") == "current":
+        if self.spectrum:
+            self.width, self.words = self.spectrum.compound.size, 0
+        elif self.program.get("control") == "current":
             self.current = current_sample.CurrentData(
                 self.program, self.interval, self.audit["referenceOffsetV"], self.area
             )
@@ -64,10 +72,12 @@ class SampleStream(Stream):
             "坐标来源": "方案间隔乘以序号；另存接收时钟和原厂累加时间",
             "电流方向": "氧化为正",
             "每点字节数": self.width * self.words,
-            "计划点数": self.native.timing.count,
+            "计划点数": self.program["points"],
             "电流检查限值 / A": envelope["maxCurrentA"],
         }
-        if self.current:
+        if self.spectrum:
+            self.spectrum.metadata(self.info)
+        elif self.current:
             self.info.update(
                 坐标来源="各通道独立计时，另存全程累计采样时间和接收时钟",
                 保持通道=bool(self.program["holdPoints"]),
@@ -95,14 +105,14 @@ class SampleStream(Stream):
             method=self.method,
             design=deepcopy(row),
             origin=binding.origin,
-            planned=self.native.timing.count,
+            planned=self.program["points"],
             sample_bytes=self.width,
             path=None,
         )
         if self.current and self.program["holdPoints"]:
             source.phased, source.lengths = True, self.current.lengths
         profile, _ = offline_profile(
-            source, settings, has_potential=self.scan or self.current is not None
+            source, settings, has_potential=self.scan or self.current is not None or self.method == "IMPE"
         )
         super().__init__(
             source,
@@ -113,23 +123,36 @@ class SampleStream(Stream):
         self.waiting = "正在核对固件与标定"
         self.thread.daemon = False
 
+    def _window_progress(self, reading):
+        self._preview_until = monotonic() + 0.30 if reading else 0.0
+
     def defer_preview(self, state):
         # Never schedule a new chart render inside the final short receive
         # window. Polling, live values, recording and operator stop stay active.
         remaining = (self.total - self.count) * self.interval
         self.preview_deferred = state == "running" and (
-            self._cancel() or self.count >= self.total or self.scan and remaining <= 0.15
+            self._cancel()
+            or self.count >= self.total
+            or self.scan
+            and remaining <= 0.15
+            or self.spectrum is not None
+            and monotonic() >= self._preview_until
         )
         return self.preview_deferred
 
     def _counts(self):
         with self._point_lock:
+            if self.spectrum:
+                return [self.count] * self.spectrum.channels
             return self.current.counts.copy() if self.current else [self.count]
 
     def _items(self, status, *, counts=None):
         if counts is None:
             counts = self._counts()
         title = self.sample_name + " · " + self.method + " · " + self.label
+        if self.spectrum:
+            items = self.spectrum.items(title, self.info, status, counts[0])
+            return attach_measurement(items, getattr(self, "measurement", None))
         if self.current:
             items = self.current.items(title, self.info, status, counts)
             return attach_measurement(items, getattr(self, "measurement", None))
@@ -204,6 +227,8 @@ class SampleStream(Stream):
 
     def view(self):
         items, info, all_items, options = super().view()
+        if self.program.get("variable"):
+            info.update(total=None, variable=True)
         if info["state"] == "stopped" and self.quiet_stopped:
             info["capture"]["quietStopped"] = True
         return items, info, all_items, options
@@ -218,6 +243,12 @@ class SampleStream(Stream):
     def _point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
+        if self.spectrum:
+            self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
+            with self._point_lock:
+                self.count += 1
+            self._updated.set()
+            return
         if self.current:
             with self._point_lock:
                 self.current.append(raw, elapsed)
@@ -265,7 +296,9 @@ class SampleStream(Stream):
                 meta,
                 self.initial,
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
-                flexible=(0,)
+                flexible=tuple(range(len(items)))
+                if self.method == "IMPT"
+                else (0,)
                 if self.program["chargeLimitC"] is not None or self.program.get("variable")
                 else (),
                 temporary_id=self.temporary_id,
@@ -273,6 +306,8 @@ class SampleStream(Stream):
         self._commit(self.recorder, counts, state, items=items, meta=meta, publish_state=False)
 
     def _matches(self, items):
+        if self.spectrum:
+            return self.spectrum.matches(items)
         if self.current:
             return self.current.matches(items)
         name, (_, x, y, _) = items[0]
@@ -306,7 +341,7 @@ class SampleStream(Stream):
                     ready=self._ready,
                     received=self._point,
                     cancel=self._cancel,
-                    progress=self._hold_progress,
+                    progress=self._window_progress if self.spectrum else self._hold_progress,
                 )
             except Exception as exc:
                 driver_error = exc
@@ -330,7 +365,9 @@ class SampleStream(Stream):
                 with self._point_lock:
                     count = self.count
                 with self.lock:
-                    changed = count != sum(self.counts) or bool(self.pending)
+                    changed = count != (sum(self.counts) if self.phased else self.counts[0]) or bool(
+                        self.pending
+                    )
                 if changed:
                     self._save()
                     last = monotonic()
@@ -364,6 +401,14 @@ class SampleStream(Stream):
                     and endpoint["counts"] == (self.current.counts + [0])[:2]
                 )
             )
+            if self.method == "IMPT":
+                done = (
+                    series.get("state") == "complete"
+                    and self.trace.get("closed") is True
+                    and self.trace.get("exit_sequence") == "sent"
+                    and series.get("timed_end") == "native-stored-time"
+                    and 2 <= self.count <= self.total
+                )
             if not done and not self.stop.is_set():
                 raise IOError("样品未确认完整退出")
         except Exception as exc:
@@ -407,7 +452,9 @@ class SampleStream(Stream):
                                 count=self.count,
                                 error=self.error,
                                 row=self.audit["inputPlan"],
-                                words=self.current.words()
+                                words=[raw.hex() for raw in self.spectrum.compound.frames]
+                                if self.spectrum
+                                else self.current.words()
                                 if self.current
                                 else self.matrix[: self.count, 2].tolist(),
                                 other_words=self.matrix[: self.count, 13 : 12 + self.words].tolist()

@@ -1,0 +1,134 @@
+"""Independent finite transcripts for IMP/IMPE/IMPT editor and transport checks."""
+
+import struct
+from dataclasses import replace
+
+from tests.acquisition.test_frequency import waveform
+from tests.acquisition.test_spectral import point
+from tests.desktop.test_sample_route import Replay, design
+from voltlab.acquisition.checks import imp_range, impt_clock, lockin, spectral
+from voltlab.acquisition.checks.common import CHECK
+from voltlab.experiments import sample_route
+from voltlab.experiments.methods import FIELDS, METHODS
+
+ROWS = [dict(channel=c, span=s, zero=0.0, gain=1.0) for c in (1, 2) for s in (10.0, 2.5)]
+
+
+def experiment(tech="eis", **changes):
+    f = {k: FIELDS[k][1] for k in METHODS[tech][1]}
+    f.update(ei="0.37", qt="0")
+    if tech == "eis":
+        f.update(high="1000", low="100", ppd="5")
+    else:
+        f.update(freq="2361")
+        if tech == "impt":
+            f.update(zdt="2", duration="4")
+        else:
+            f.update(ef="0.41", si="10")
+    f.update(changes)
+    return dict(design(), tech=tech, fields=f, name=tech)
+
+
+def transcript(row, fault=None, *, clock=None):
+    peer = Replay(design(), None)
+    wire = peer.wire
+    del wire.events[33:]
+    wire.primary = None
+    p, _, _ = sample_route.resolve(row)
+    sweep = p.method == "IMP"
+    auto = sweep and p.automatic
+    timed = p.method == "IMPT"
+    at = (24 if p.low < 100 else 21) if sweep else 19
+
+    def tx(pkt, reply=b""):
+        wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
+
+    n = 0
+    for j, (pkt, _) in enumerate(p.setup(1.0)):
+        if j == at:
+            tx(bytes.fromhex("02000000"))
+        if pkt == CHECK:
+            v = 0.65 if fault == "startup" else p.mv / 1000
+            tx(pkt, round((32768 - v * 32768 / 10) * 50000).to_bytes(4, "little"))
+            if fault == "startup":
+                break
+        elif pkt == lockin.WAVE_QUERY:
+            tx(pkt, lockin.WAVE_ID.to_bytes(2, "little"))
+        else:
+            tx(pkt)
+    if fault != "startup":
+        spec = p.from_adc(ROWS, external=True) if sweep else None
+        if auto:
+            code = imp_range.FIRST
+            for pkt, _ in imp_range.probe_steps(p, code, 1.0):
+                pilot = struct.pack("<HHI", 33423, 32113, 32768 * p.tones[0].n)
+                tx(pkt, pilot if pkt[0] == 100 else b"")
+            initial = replace(spec, code=code)
+            scout = waveform(initial, 1)
+            tx(p.tones[0].request(p.amplitude_mv), scout)
+            prior = initial.sample(scout, 1)[0]
+        if timed:
+            timer = impt_clock.Clock(p.spacing_ms, p.duration_ms)
+            if clock is not None:
+                previous_read = wire.read
+
+                def timed_read(size):
+                    data = previous_read(size)
+                    if len(data) == spectral.WINDOW_SIZE:
+                        clock[0] += 1.25
+                    return data
+
+                wire.read = timed_read
+        for i, x in enumerate(p.positions()):
+            if sweep:
+                code = imp_range.next_code(prior) if auto else None
+                actual = replace(spec, code=code) if auto else spec
+                block = waveform(actual, i + 1)
+                if auto:
+                    prior = actual.sample(block, i + 1)[0]
+                cmds = p.steps(i, x, 1.0, code=code)
+            else:
+                adjusted = replace(p, range_code=3) if fault == "shift" and i >= 2 else p
+                block = point(adjusted, angle=0.005 * i, external=True)
+                if fault == "shift" and i == 2:
+                    # CHI 21.02 repeats the pilot only. This window is not counted twice.
+                    for pkt, _ in p.steps(i, x, 1.0):
+                        if pkt[0] == 99:
+                            tx(pkt, struct.pack("<HHI", 32768 + 7373, 32768 - 7373, 32768 * spectral.N))
+                            break
+                        tx(pkt)
+                    cmds = adjusted.steps(0, x, 1.0)
+                else:
+                    cmds = adjusted.steps(i, x, 1.0)
+            n += 1
+            for pkt, _ in cmds:
+                data = b""
+                if pkt[0] in (53, 99, 100):
+                    data = block if sweep else block[:8] if pkt[28:30] == bytes(2) else block[8:]
+                    if n == 3 and fault == "raw" and len(data) > 8:
+                        data = b"\xff" * len(data)
+                    if n == 3 and fault == "short" and len(data) > 8:
+                        data = data[:-1]
+                tx(pkt, data)
+            if n == 3 and fault in ("raw", "short", "stop"):
+                break
+            if timed:
+                timer.feed(n * 1250)
+                if timer.ended:
+                    break
+    wire.finish_at = len(wire.events)
+    for pkt, _ in p.finish(n):
+        tx(pkt)
+    if fault == "stop":
+        read = wire.read
+
+        def pause(size):
+            if wire.at == wire.finish_at and size >= 50:
+                wire.ready.set()
+                assert wire.release.wait(6)
+            return read(size)
+
+        wire.read = pause
+    if fault == "exit":
+        wire.events[-1] = (b"invalid exit", b"")
+    return peer
