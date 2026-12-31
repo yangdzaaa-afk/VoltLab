@@ -123,3 +123,63 @@ def test_no_unreviewed_vertex():
     with pytest.raises(ValueError, match="电位"):
         sample_route.checked(binding, row, program)
     assert not binding.wire.at
+
+
+@pytest.mark.parametrize("where", ["before", "after", "broken_exit"])
+def test_classify_extra_words_without_accepting_a_scan(monkeypatch, tmp_path, where):
+    from copy import deepcopy
+
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
+    row = scan("lsv")
+    native = sample_route.resolve(row)[0]
+    peer_device = peer(row, None)
+    w = peer_device.wire
+    extra = b"".join(w.words[-3:])
+    assert len(extra) == 12
+    original = w.read
+
+    def read(size):
+        before = w.index
+        raw = original(size)
+        if before < w.index == len(w.words) and where != "after":
+            w.data.extend(extra)
+        return raw
+
+    w.read = read
+    if where == "after":
+        index = w.events.index((bytes([27]), b""))
+        w.events[index] = (bytes([27]), extra)
+    if where == "broken_exit":
+        w.events[-1] = (b"unexpected", b"")
+    api = Api(sample_binding=peer_device)
+    try:
+        offer = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        call(
+            api,
+            "instrumentPlanStart",
+            dict(token=offer["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+        run.thread.join(7)
+        assert not run.thread.is_alive()
+        assert run.state == "error" and run.count == 100
+        assert run.trace["closed"] and run.trace["stop"]["excess_bytes"] == 12
+        assert run.trace["exit_sequence"] == ("sent" if where == "before" else "pending")
+        items, _, state = sessions.load(run.path)
+        assert state == "incomplete" and len(items[0][1][1]) == 100
+        trace = items[0][0].metadata["样品采集核查"]
+        assert trace["stop"]["tail_hex"].startswith(extra.hex())
+        assert sample_route.scan_tail_predates_stop(trace, native) == (where == "before")
+        if where == "before":
+            for key, value in (("after_esc", [12, 12]), ("before_esc", None), ("quiet_ms", 100)):
+                changed = deepcopy(trace)
+                changed["stop"][key] = value
+                assert not sample_route.scan_tail_predates_stop(changed, native)
+            assert "退出未确认" not in run.error
+            assert run.trace["series"]["last_read_to_stop_ms"] >= 0
+        assert not run.defer_preview("error")
+        assert run.defer_preview("running")
+    finally:
+        api._shutdown()

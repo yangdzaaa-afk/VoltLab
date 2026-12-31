@@ -84,8 +84,18 @@ class SampleStream(Stream):
             dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
             folder=folder,
         )
+        self.preview_deferred = False
         self.waiting = "正在核对固件与标定"
         self.thread.daemon = False
+
+    def defer_preview(self, state):
+        # Never schedule a new chart render inside the final short receive
+        # window. Polling, live values, recording and operator stop stay active.
+        remaining = (self.total - self.count) * self.interval
+        self.preview_deferred = state == "running" and (
+            self._cancel() or self.count >= self.total or self.scan and remaining <= 0.15
+        )
+        return self.preview_deferred
 
     def _items(self, status, *, count=None):
         if count is None:

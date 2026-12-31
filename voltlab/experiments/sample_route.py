@@ -3,6 +3,7 @@
 from dataclasses import asdict, replace
 from hashlib import sha256
 from math import isfinite
+from time import perf_counter
 
 from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition.checks.common import CHECK
@@ -48,9 +49,11 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
     count = 0
     charge = 0.0
     reached = False
+    last_word = None
 
     def accept(raw, elapsed):
-        nonlocal count, charge, reached
+        nonlocal count, charge, reached, last_word
+        last_word = perf_counter()
         point = unit.sample(raw, series["received"], charge)
         if point.overflow or abs(point.value) >= limit:
             series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, value_A=point.value)
@@ -77,6 +80,8 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
         )
         return complete or reached
     finally:
+        if last_word is not None and spec.method in ("CV", "LSV"):
+            series["last_read_to_stop_ms"] = round(1000 * (perf_counter() - last_word), 3)
         series["conversions"] = series["received"]
         series["received"] = count
         if buffer:
@@ -227,6 +232,42 @@ def checked(binding, row, program):
     return limit
 
 
+def scan_tail_predates_stop(trace, native):
+    """Only classify a fully accounted pre-ESC backlog after a clean native finish.
+
+    Queue depths locate the bytes on the host, not in firmware. They do not
+    prove why the excess was generated or that the electrodes are de-energised.
+    """
+    stop = trace["stop"]
+    tail = trailer.inspect(stop)
+    series = trace["series"]
+    spec = series["spec"]
+    n = tail.excess
+    steps = trace["steps"]
+    finish = [int.from_bytes(packet[:2], "little") for packet, _ in native.finish]
+    after = stop.get("after_esc")
+    return (
+        spec["method"] in ("CV", "LSV")
+        and series.get("external") is True
+        and series.get("received") == native.timing.count
+        and series.get("conversions") == native.timing.count * native.reads
+        and not series.get("window_prefix_hex")
+        and not series.get("partial_hex")
+        and not series.get("rejected")
+        and stop.get("format") == 1
+        and tail.marker == len(ocpt_run.MARKER)
+        and not tail.interrupted
+        and not tail.missing
+        and n > 0
+        and stop.get("before_esc") == n
+        and after in ([n, n + tail.marker], [n + tail.marker, n + tail.marker])
+        and stop.get("quiet_ms", 0) >= 400
+        and bool(finish)
+        and all(s.get("complete") is True for s in steps)
+        and [s["slot"] for s in steps[-len(finish) :]] == finish
+    )
+
+
 def execute(binding, port, native, program, audit, envelope, *, trace, ready, received, cancel):
     """Regenerate native program and run the existing Link and collection path."""
     row = audit["inputPlan"]
@@ -327,7 +368,16 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
                 for pkt, ms in native.finish:
                     link.request(pkt, wait_ms=ms)
                 if launched and receipt.excess:
-                    raise IOError("样品停止后仍有异常余码，保留联锁")
+                    series["state"] = "review"
+                    if done and link.aligned and scan_tail_predates_stop(trace, native):
+                        # All finish requests succeeded. Never append residual words,
+                        # report this run as complete, or let the queue advance.
+                        trace["exit_sequence"] = "sent"
+                        raise IOError(
+                            f"停止指令前接收队列已有 {receipt.excess} 个额外字节，未计入曲线。"
+                            "退出指令已发送，记录不完整，序列已停止"
+                        )
+                    raise IOError("样品停止收尾有未核实余码，保留联锁")
                 trace["exit_sequence"] = "sent"
         series["state"] = "complete" if done else "cancelled"
     if trace.get("closed") is not True:

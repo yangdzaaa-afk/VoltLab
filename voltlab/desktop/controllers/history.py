@@ -560,7 +560,7 @@ def playback(api, cmd, p):
         # Still publish committed counts, live readouts and stop state while
         # a WE1 impedance handshake is in progress. The next poll must redraw
         # even when the caller has already acknowledged the point count.
-        if isinstance(run, InstrumentStream) and run.defer_preview(info["state"]):
+        if isinstance(run, (InstrumentStream, SampleStream)) and run.defer_preview(info["state"]):
             return info
         o = deepcopy(options if streaming else run.settings)
         try:
