@@ -17,9 +17,9 @@ from voltlab.reporting.appearance import preferences
 from voltlab.workflow import coulometry, diagnostics, fourier, pulse_review
 from voltlab.workflow.incoming import can_find_peaks, offline_profile, profile
 from voltlab.workflow.instrument import InstrumentStream
+from voltlab.workflow.sample_live import SampleStream
 from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
-from voltlab.workflow.sample_live import SampleStream
 
 DEVICE_STREAMS = (InstrumentStream, We1Stream, SampleStream)
 DEVICE_COMMANDS = {

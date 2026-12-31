@@ -1,13 +1,20 @@
 """Editor -> sample binding -> real protocol Link -> calibrated VLT; no serial."""
-from contextlib import contextmanager
+
 import struct
+from contextlib import contextmanager
 from threading import Event
 
 import numpy as np
 import pytest
 
 from voltlab.acquisition import chi660, dummy, ocpt_run, sample_route
-from voltlab.acquisition.link660 import ADC_PREFIX_QUERY, ADC_RECORD_QUERY, VERSION_QUERY, exchange, _firmware
+from voltlab.acquisition.link660 import (
+    ADC_PREFIX_QUERY,
+    ADC_RECORD_QUERY,
+    VERSION_QUERY,
+    _firmware,
+    exchange,
+)
 from voltlab.desktop.app import Api
 from voltlab.desktop.controllers import capture
 from voltlab.experiments.methods import FIELDS, METHODS
@@ -17,14 +24,21 @@ from voltlab.workflow import sessions
 def design():
     f = {k: FIELDS[k][1] for k in METHODS["it"][1]}
     f.update(ei="0.55", qt="0", duration="1.2", dt="0.1", sens="0.001")
-    return dict(name="sample", tech="it", basis="rhe", fields=f, area="0.25",
-                ref={"kind": "total", "offset": "0.3"})
+    return dict(
+        name="sample",
+        tech="it",
+        basis="rhe",
+        fields=f,
+        area="0.25",
+        ref={"kind": "total", "offset": "0.3"},
+    )
 
 
 class Wire:
     """Finite synthetic USB transcript. Exact command sequence, no live port."""
+
     def __init__(self, native, count, fault):
-        self.timeout = self.write_timeout = .11
+        self.timeout = self.write_timeout = 0.11
         self.data = bytearray()
         self.events = []
         self.fault = fault
@@ -32,32 +46,48 @@ class Wire:
         self.index = 0
         self.ready = Event()
         self.release = Event()
-        fw = bytes(16) + (2202).to_bytes(2, "big") + bytes([2,2,1,0,1,1,0,0])
-        self.events.extend([(b"\x55", b"\x55"),(b"\xaa", b"\xaa"),(VERSION_QUERY, fw)])
-        z = 32768*50000
-        cal = struct.pack("<18I", *([z]*4+[round(32768*1.9*50000),round(32768*1.96*50000)]*2+[32768,16384]+[z]*8))
+        fw = bytes(16) + (2202).to_bytes(2, "big") + bytes([2, 2, 1, 0, 1, 1, 0, 0])
+        self.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (VERSION_QUERY, fw)])
+        z = 32768 * 50000
+        cal = struct.pack(
+            "<18I",
+            *(
+                [z] * 4
+                + [round(32768 * 1.9 * 50000), round(32768 * 1.96 * 50000)] * 2
+                + [32768, 16384]
+                + [z] * 8
+            ),
+        )
+
         def tx(pkt, reply=b""):
-            self.events.extend([(b"\x55", b"\x55"),(b"\xaa", b"\xaa"),(pkt, reply)])
-        tx(chi660.RATIO_QUERY,(1<<31).to_bytes(4,"little"))
-        tx(ADC_PREFIX_QUERY,cal[:4])
-        tx(ADC_RECORD_QUERY,cal)
-        tx(chi660.PROFILE_QUERY,b"\x00")
-        for k,v in ((1,()),(93,(0,)),(94,(0,)),(95,(0,)),(92,(1,)),(91,(1,))):
-            tx(ocpt_run._packet(k,*v))
-        for pkt,_ in (*native.setup[:17], (ocpt_run._packet(2),17), *native.setup[17:]):
-            reply = round((32768-.25*32768/10)*50000).to_bytes(4,"little") if pkt==dummy.CHECK else b""
-            tx(pkt,reply)
-        div = native.timing.low+65536*native.timing.high
-        self.words = [int((32768+i*20)*div).to_bytes(native.timing.mode,"little") for i in range(count)]
-        if fault=="overcurrent":
-            self.words[4] = int(60000*div).to_bytes(native.timing.mode,"little")
+            self.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
+
+        tx(chi660.RATIO_QUERY, (1 << 31).to_bytes(4, "little"))
+        tx(ADC_PREFIX_QUERY, cal[:4])
+        tx(ADC_RECORD_QUERY, cal)
+        tx(chi660.PROFILE_QUERY, b"\x00")
+        for k, v in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,))):
+            tx(ocpt_run._packet(k, *v))
+        for pkt, _ in (*native.setup[:17], (ocpt_run._packet(2), 17), *native.setup[17:]):
+            reply = (
+                round((32768 - 0.25 * 32768 / 10) * 50000).to_bytes(4, "little")
+                if pkt == dummy.CHECK
+                else b""
+            )
+            tx(pkt, reply)
+        div = native.timing.low + 65536 * native.timing.high
+        self.words = [
+            int((32768 + i * 20) * div).to_bytes(native.timing.mode, "little") for i in range(count)
+        ]
+        if fault == "overcurrent":
+            self.words[4] = int(60000 * div).to_bytes(native.timing.mode, "little")
         self.primary = native.request
         tx(self.primary)
-        self.events.extend([(b"\x1b",b""),(b"\x1b",ocpt_run.MARKER)])
-        for pkt,_ in native.finish:
+        self.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
+        for pkt, _ in native.finish:
             tx(pkt)
-        if fault=="exit":
-            self.events[-1] = (b"invalid exit",b"")
+        if fault == "exit":
+            self.events[-1] = (b"invalid exit", b"")
 
     @property
     def in_waiting(self):
@@ -77,14 +107,14 @@ class Wire:
         return len(pkt)
 
     def read(self, size):
-        if not self.data and getattr(self,"streaming",False) and self.index<len(self.words):
-            if self.index==4 and self.fault=="stop":
+        if not self.data and getattr(self, "streaming", False) and self.index < len(self.words):
+            if self.index == 4 and self.fault == "stop":
                 self.ready.set()
-                self.release.wait(.05)
+                self.release.wait(0.05)
                 if not self.release.is_set():
                     return b""
             self.data.extend(self.words[self.index])
-            self.index+=1
+            self.index += 1
         out = bytes(self.data[:size])
         del self.data[:size]
         return out
@@ -98,12 +128,17 @@ class Replay(sample_route.Binding):
         self.wire = Wire(native, program["points"], fault)
 
     def review(self, row, program):
-        return dict(maxCurrentA=.001, minPotentialV=-.5, maxPotentialV=.8,
-                    connection="synthetic sample terminal contract, not hardware", startupToleranceV=.05)
+        return dict(
+            maxCurrentA=0.001,
+            minPotentialV=-0.5,
+            maxPotentialV=0.8,
+            connection="synthetic sample terminal contract, not hardware",
+            startupToleranceV=0.05,
+        )
 
     @contextmanager
     def open(self, port, *, row, envelope, trace):
-        assert port=="COM8"
+        assert port == "COM8"
         try:
             exchange(self.wire)
             trace["firmware"] = _firmware(self.wire)
@@ -113,55 +148,65 @@ class Replay(sample_route.Binding):
 
 
 def call(api, key, payload=None):
-    reply=api.call(key,payload)
+    reply = api.call(key, payload)
     assert reply["ok"], reply
     return reply["value"]
 
 
 @pytest.mark.parametrize("fault", [None, "stop", "overcurrent", "exit"])
-def test_sample_editor_vlt(monkeypatch,tmp_path,fault):
-    api=Api()
-    monkeypatch.setattr(sessions,"home",lambda:tmp_path)
-    monkeypatch.setattr(capture,"candidates",lambda:["COM8"])
-    monkeypatch.setattr(capture.device_gate,"blocked",lambda _:False)
-    row=design()
-    assert sample_route.SCOPE not in call(api,"instrumentPlanTargets",{"method":"it"})
-    binding=Replay(row,fault)
-    api._capture.sample_binding=binding
+def test_sample_editor_vlt(monkeypatch, tmp_path, fault):
+    api = Api()
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda _: False)
+    row = design()
+    assert sample_route.SCOPE not in call(api, "instrumentPlanTargets", {"method": "it"})
+    binding = Replay(row, fault)
+    api._capture.sample_binding = binding
     try:
-        assert sample_route.SCOPE in call(api,"instrumentPlanTargets",{"method":"it"})
-        review=call(api,"instrumentPlanReview",dict(row=row,scope="sample"))
-        assert review["raw"]["ei"]=="0.25" and review["program"]["points"]==12
+        assert sample_route.SCOPE in call(api, "instrumentPlanTargets", {"method": "it"})
+        review = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        assert review["raw"]["ei"] == "0.25" and review["program"]["points"] == 12
         assert not binding.wire.at
-        result=call(api,"instrumentPlanStart",dict(token=review["token"],scope="sample",port="COM8",
-                                                   confirmed=True,paper={}))
-        run=api._session
-        if fault=="stop":
+        result = call(
+            api,
+            "instrumentPlanStart",
+            dict(token=review["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+        if fault == "stop":
             assert binding.wire.ready.wait(10)
             run.request_stop()
         run.thread.join(15)
         assert not run.thread.is_alive()
-        end=call(api,"end",dict(record=result["record"]))
-        expected=12 if fault in (None,"exit") else 4
-        assert end["state"]==("complete" if fault is None else "stopped" if fault == "stop" else "error"), run.error
-        assert end["points"]==expected, run.error
+        end = call(api, "end", dict(record=result["record"]))
+        expected = 12 if fault in (None, "exit") else 4
+        assert end["state"] == (
+            "complete" if fault is None else "stopped" if fault == "stop" else "error"
+        ), run.error
+        assert end["points"] == expected, run.error
         if fault is None:
             assert not run.error
-        if fault in ("overcurrent","exit"):
+        if fault in ("overcurrent", "exit"):
             assert run.error
-        items, settings,state=sessions.load(run.path)
-        name, (_,x,y,_)=items[0]
-        assert name.metadata["实验方案"]==row
-        assert settings["conditionsFrom"]==row
-        assert name.metadata["样品采集核查"]["connection_check"]["target_V"] == .25
-        assert settings["capture"]["origin"]=="sample-transport-replay"
-        assert np.array_equal(x,np.arange(1,expected+1)/10)
-        assert np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"],y*4000)
-        assert np.array_equal(name.source[f"原码字节 1–{run.width} / LE"],
-                              [int.from_bytes(w,"little") for w in binding.wire.words[:expected]])
+        items, settings, state = sessions.load(run.path)
+        name, (_, x, y, _) = items[0]
+        assert name.metadata["实验方案"] == row
+        assert settings["conditionsFrom"] == row
+        assert name.metadata["样品采集核查"]["connection_check"]["target_V"] == 0.25
+        assert settings["capture"]["origin"] == "sample-transport-replay"
+        assert np.array_equal(x, np.arange(1, expected + 1) / 10)
+        assert np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"], y * 4000)
+        assert np.array_equal(
+            name.source[f"原码字节 1–{run.width} / LE"],
+            [int.from_bytes(w, "little") for w in binding.wire.words[:expected]],
+        )
         assert state == ("complete" if fault is None else "stopped" if fault == "stop" else "incomplete")
         assert name.metadata["硬件验收"] is False
-        assert not api.call("instrumentPlanStart",dict(token=review["token"],scope="sample",port="COM8",confirmed=True,paper={}))["ok"]
+        assert not api.call(
+            "instrumentPlanStart",
+            dict(token=review["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )["ok"]
     finally:
         binding.wire.release.set()
         api._shutdown()
@@ -175,8 +220,9 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
         sample_route.LocalBinding(None)
     row = design()
     _, program, _ = sample_route.resolve(row)
-    profile = sample_route.LocalProfile("COM8", "validated by fixture test only", "unit-test-evidence",
-                                        .001, -.5, .8, .05)
+    profile = sample_route.LocalProfile(
+        "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05
+    )
     binding = sample_route.LocalBinding(profile)
     envelope = sample_route.checked(binding, row, program)
     calls = []
@@ -194,4 +240,3 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
     with binding.open("COM8", row=row, envelope=envelope, trace=trace):
         assert trace["sample_profile"]["evidence"] == "unit-test-evidence"
     assert calls == ["COM8"]
-

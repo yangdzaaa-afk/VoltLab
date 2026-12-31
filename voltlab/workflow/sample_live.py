@@ -1,4 +1,5 @@
 """Record independent sample ADC acquisition in the ordinary desktop workspace."""
+
 import json
 from copy import deepcopy
 from types import SimpleNamespace
@@ -18,12 +19,14 @@ class SampleStream(Stream):
         self.native, self.program, self.audit = sample_route.resolve(row)
         self.binding, self.port, self.envelope = binding, port, deepcopy(envelope)
         self.trace = {}
-        self.label = "样品 USB 传输回放（非实机）" if binding.origin == "sample-transport-replay" else "样品 USB"
+        self.label = (
+            "样品 USB 传输回放（非实机）" if binding.origin == "sample-transport-replay" else "样品 USB"
+        )
         self.spec = None
         self.count = 0
-        self.charge = 0.
-        self.native_time = 0.
-        self.ms = int(float(self.audit["operationalPlan"]["fields"]["dt"]) * 1000 + .5)
+        self.charge = 0.0
+        self.native_time = 0.0
+        self.ms = int(float(self.audit["operationalPlan"]["fields"]["dt"]) * 1000 + 0.5)
         self.width = self.native.timing.mode
         self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
         self.matrix = np.empty((self.native.timing.count, 9))
@@ -44,9 +47,15 @@ class SampleStream(Stream):
         }
         if binding.origin == "sample-transport-replay":
             self.info["时钟说明"] = "回放时钟不是实机时钟"
-        source = SimpleNamespace(items=self._items("等待采集"), method="i-t", design=deepcopy(row),
-                                 origin=binding.origin, planned=self.native.timing.count,
-                                 sample_bytes=self.width, path=None)
+        source = SimpleNamespace(
+            items=self._items("等待采集"),
+            method="i-t",
+            design=deepcopy(row),
+            origin=binding.origin,
+            planned=self.native.timing.count,
+            sample_bytes=self.width,
+            path=None,
+        )
         profile, _ = offline_profile(source, settings, has_potential=False)
         super().__init__(source, dict(settings, **profile, conditionsFrom=deepcopy(row)), folder=folder)
         self.waiting = "正在核对固件与标定"
@@ -56,7 +65,7 @@ class SampleStream(Stream):
         name = TraceName("i-t · " + self.label)
         name.technique = "i-t"
         name.metadata = dict(self.info, 接收状态=status, 有效点数=self.count)
-        a = self.matrix[:self.count].T.view()
+        a = self.matrix[: self.count].T.view()
         a.flags.writeable = False
         name.source = {
             f"原码字节 1–{self.width} / LE": a[2],
@@ -73,12 +82,23 @@ class SampleStream(Stream):
 
     def _ready(self, spec):
         self.spec = spec
-        self.info.update({"ADC 零点 / V": spec.adc_zero, "ADC 增益": spec.adc_gain,
-                          "ADC 满标度 / V": spec.full_scale, "累积除数": spec.divider,
-                          "采样模式": spec.mode, "固件": self.trace["firmware"]["version"]})
-        self.recorder = Recorder(self.path, describe_items(self._items("准备采集"), planned=self.total),
-                                 self.initial, "capture" if self.binding.origin.endswith("replay") else "instrument",
-                                 temporary_id=self.temporary_id)
+        self.info.update(
+            {
+                "ADC 零点 / V": spec.adc_zero,
+                "ADC 增益": spec.adc_gain,
+                "ADC 满标度 / V": spec.full_scale,
+                "累积除数": spec.divider,
+                "采样模式": spec.mode,
+                "固件": self.trace["firmware"]["version"],
+            }
+        )
+        self.recorder = Recorder(
+            self.path,
+            describe_items(self._items("准备采集"), planned=self.total),
+            self.initial,
+            "capture" if self.binding.origin.endswith("replay") else "instrument",
+            temporary_id=self.temporary_id,
+        )
         self.waiting = "正在采集"
 
     def _point(self, raw, elapsed):
@@ -86,9 +106,17 @@ class SampleStream(Stream):
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
         self.native_time = single(self.native_time + self.spec.interval)
-        self.matrix[i] = ((i + 1) * self.ms / 1000, point.value, int.from_bytes(raw, "little"),
-                          elapsed, point.volts, point.charge, self.native_time, i + 1,
-                          point.value * 1000 / self.area if self.area else 0.)
+        self.matrix[i] = (
+            (i + 1) * self.ms / 1000,
+            point.value,
+            int.from_bytes(raw, "little"),
+            elapsed,
+            point.volts,
+            point.charge,
+            self.native_time,
+            i + 1,
+            point.value * 1000 / self.area if self.area else 0.0,
+        )
         self.count += 1
         if self.count >= 2 and (self.count == 2 or self.count % 64 == 0):
             self._save()
@@ -97,19 +125,37 @@ class SampleStream(Stream):
         items = self._items(description or ("正在采集" if state is None else state))
         meta = describe_items(items, planned=self.total)
         if self.recorder is None:
-            self.recorder = Recorder(self.path, meta, self.initial, "capture" if self.binding.origin.endswith("replay") else "instrument",
-                                     temporary_id=self.temporary_id)
+            self.recorder = Recorder(
+                self.path,
+                meta,
+                self.initial,
+                "capture" if self.binding.origin.endswith("replay") else "instrument",
+                temporary_id=self.temporary_id,
+            )
         self._commit(self.recorder, [self.count], state, items=items, meta=meta, publish_state=False)
 
     def _work(self):
         self.recorder = None
         done = False
         try:
-            sample_route.execute(self.binding, self.port, self.native, self.program, self.audit, self.envelope,
-                                 trace=self.trace, ready=self._ready, received=self._point, cancel=self.stop.is_set)
-            done = (self.trace.get("series", {}).get("state") == "complete"
-                    and self.trace.get("closed") is True and self.trace.get("exit_sequence") == "sent"
-                    and self.count == self.total)
+            sample_route.execute(
+                self.binding,
+                self.port,
+                self.native,
+                self.program,
+                self.audit,
+                self.envelope,
+                trace=self.trace,
+                ready=self._ready,
+                received=self._point,
+                cancel=self.stop.is_set,
+            )
+            done = (
+                self.trace.get("series", {}).get("state") == "complete"
+                and self.trace.get("closed") is True
+                and self.trace.get("exit_sequence") == "sent"
+                and self.count == self.total
+            )
             if not done and not self.stop.is_set():
                 raise IOError("样品未确认完整退出")
         except Exception as exc:
@@ -127,19 +173,33 @@ class SampleStream(Stream):
                     self._save(final, description="异常中断" if self.error else None)
                 if self.count >= 2:
                     items, settings, result = load(self.path)
-                    if (result != ("complete" if done else "incomplete" if self.error else "stopped")
-                            or len(items[0][1][1]) != self.count
-                            or not np.array_equal(items[0][1][2], self.matrix[:self.count, 1])
-                            or not np.array_equal(items[0][0].source[f"原码字节 1–{self.width} / LE"],
-                                                  self.matrix[:self.count, 2])
-                            or settings["conditionsFrom"] != self.audit["inputPlan"]):
+                    if (
+                        result != ("complete" if done else "incomplete" if self.error else "stopped")
+                        or len(items[0][1][1]) != self.count
+                        or not np.array_equal(items[0][1][2], self.matrix[: self.count, 1])
+                        or not np.array_equal(
+                            items[0][0].source[f"原码字节 1–{self.width} / LE"],
+                            self.matrix[: self.count, 2],
+                        )
+                        or settings["conditionsFrom"] != self.audit["inputPlan"]
+                    ):
                         raise IOError("样品记录重开不一致")
                 else:
                     path = self.path.parent / (self.path.stem + ".sample-usb.json")
-                    path.write_text(json.dumps(dict(trace=self.trace, count=self.count,
-                                                  error=self.error, row=self.audit["inputPlan"],
-                                                  words=self.matrix[:self.count, 2].tolist()),
-                                               ensure_ascii=False, allow_nan=False), encoding="utf-8")
+                    path.write_text(
+                        json.dumps(
+                            dict(
+                                trace=self.trace,
+                                count=self.count,
+                                error=self.error,
+                                row=self.audit["inputPlan"],
+                                words=self.matrix[: self.count, 2].tolist(),
+                            ),
+                            ensure_ascii=False,
+                            allow_nan=False,
+                        ),
+                        encoding="utf-8",
+                    )
             except Exception as exc:
                 done = False
                 self.error = str(exc) or type(exc).__name__
@@ -162,4 +222,3 @@ class SampleStream(Stream):
             if key in initial:
                 settings = dict(settings, **{key: initial[key]})
         return super().change(settings, note, channel=channel, persist=persist)
-
