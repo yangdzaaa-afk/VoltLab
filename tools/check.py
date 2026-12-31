@@ -1,9 +1,11 @@
 """One offline verification command for contributors. Does not talk to an instrument."""
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
 
@@ -14,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check(module, *args):
     start = perf_counter()
-    subprocess.run([sys.executable, "-X", "utf8", "-m", module, *args], cwd=ROOT, check=True)
+    # -X applies only to this interpreter. Child interpreters started by
+    # xdist also need UTF-8 for the CLI and Node.js subprocess pipes on Windows.
+    env = dict(os.environ, PYTHONUTF8="1") if module == "pytest" and "-n" in args else None
+    subprocess.run([sys.executable, "-X", "utf8", "-m", module, *args], cwd=ROOT, check=True, env=env)
     print(f"{module} 通过，耗时 {perf_counter() - start:.2f} 秒", flush=True)
 
 
@@ -102,6 +107,24 @@ def sample_selection(methods=(), *, shared=False):
     return tuple(p for p in unique if "::" not in p or p.split("::", 1)[0] not in unique)
 
 
+def sample_options(jobs, *, small=False):
+    """Only independent, offline pytest cases. Do not change any simulated clock."""
+    if jobs is None:
+        # Sample tests spend most of their time waiting for simulated replies.
+        # Keep headroom for the workstation and for single-method investigations.
+        cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+        jobs = min(3 if small else 6, max(1, cpus - 1))
+        if jobs > 1 and find_spec("xdist") is None:
+            print("未安装 pytest-xdist，串行执行相同测试。", flush=True)
+            jobs = 1
+    elif jobs > 1 and find_spec("xdist") is None:
+        raise ValueError("指定多进程需要 pytest-xdist，请核对开发依赖或使用 --jobs 1")
+    common = ("-q", "--tb=short", "--durations=5")
+    if jobs == 1:
+        return common
+    return (*common, "-n", str(jobs), "--dist=load", "--maxschedchunk=1", "--max-worker-restart=0")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -116,13 +139,23 @@ def main(argv=None):
         metavar="METHOD",
         help="Include method families and essential protections, e.g. --focus sample --methods CV LSV",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        choices=range(1, 9),
+        metavar="1..8",
+        help="Local workers for offline sample checks only. Use 1 to reproduce in one process.",
+    )
     args = parser.parse_args(argv)
+    if args.jobs is not None and args.focus not in ("sample", "sample-core"):
+        parser.error("--jobs 仅配合 --focus sample 或 --focus sample-core 使用")
     if args.methods and args.focus not in ("sample", "sample-core"):
         parser.error("--methods 仅配合 --focus sample 或 --focus sample-core 使用")
     if args.focus in ("sample", "sample-core"):
         shared = args.focus == "sample-core"
         try:
             targets = sample_selection(args.methods, shared=shared)
+            opts = sample_options(args.jobs, small=not shared and len(args.methods) == 1)
         except ValueError as exc:
             parser.error(str(exc))
         title = "共享驱动" if shared else "方法专项" if args.methods else "阶段回归"
@@ -132,9 +165,16 @@ def main(argv=None):
             raise SystemExit("普通样品窗口检查需要 Node.js，不能跳过")
         files = validate_resources()
         for script in files:
-            if script.name in {"main.js", "tools.js", "instrument.js", "planning.js", "device_queue.js"}:
+            if script.name in {
+                "main.js",
+                "tools.js",
+                "instrument.js",
+                "planning.js",
+                "device_queue.js",
+                "stream.js",
+            }:
                 subprocess.run([node, "--check", str(script)], cwd=ROOT, check=True)
-        check("pytest", "-q", "--tb=short", *targets)
+        check("pytest", *opts, *targets)
         print(f"普通样品{title}通过，未使用真实设备")
         return
     packages = ("voltlab", "tools", "tests")

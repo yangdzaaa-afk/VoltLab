@@ -59,6 +59,10 @@ def test_stage_keeps_legacy_full_scope_and_discovers_future_methods(tmp_path, mo
         ["--focus", "sample", "--methods"],
         ["--focus", "we1", "--methods", "cv"],
         ["--methods", "it"],
+        ["--jobs", "2"],
+        ["--focus", "we1", "--jobs", "4"],
+        ["--focus", "sample", "--jobs", "0"],
+        ["--focus", "sample-core", "--jobs", "9"],
     ],
 )
 def test_invalid_invocation_does_not_fall_back_to_another_suite(args, monkeypatch):
@@ -66,3 +70,58 @@ def test_invalid_invocation_does_not_fall_back_to_another_suite(args, monkeypatc
     with pytest.raises(SystemExit) as fail:
         check.main(args)
     assert fail.value.code == 2
+
+
+def test_parallel_checks_keep_identical_targets_and_report_failures(monkeypatch):
+    monkeypatch.setattr(check, "find_spec", lambda name: object())
+    monkeypatch.setattr(check.shutil, "which", lambda _: "node")
+    monkeypatch.setattr(check, "validate_resources", lambda: ())
+    results = []
+
+    def capture(module, *args):
+        assert module == "pytest"
+        tests = tuple(t for t in args if t.startswith("tests/"))
+        assert tests == check.sample_selection(["PSA", "HMV"], shared=True)
+        results.append(args[: -len(tests)])
+
+    monkeypatch.setattr(check, "check", capture)
+    base = ["--focus", "sample-core", "--methods", "PSA", "HMV"]
+    for n in ("1", "4"):
+        check.main([*base, "--jobs", n])
+    single, parallel = results
+    assert "-n" not in single
+    assert parallel[parallel.index("-n") + 1] == "4"
+    assert "--max-worker-restart=0" in parallel
+    assert not set(single) - set(parallel)
+
+    def fail(*args):
+        raise check.subprocess.CalledProcessError(1, "pytest")
+
+    monkeypatch.setattr(check, "check", fail)
+    with pytest.raises(check.subprocess.CalledProcessError):
+        check.main([*base, "--jobs", "4"])
+
+
+def test_worker_selection_respects_machine_and_optional_installation(monkeypatch):
+    monkeypatch.setattr(check.os, "process_cpu_count", lambda: 32, raising=False)
+    monkeypatch.setattr(check, "find_spec", lambda name: object())
+    for small, limit in [(False, "6"), (True, "3")]:
+        opts = check.sample_options(None, small=small)
+        assert opts[opts.index("-n") + 1] == limit
+    monkeypatch.setattr(check, "find_spec", lambda _: None)
+    assert check.sample_options(None) == check.sample_options(1)
+    with pytest.raises(ValueError, match="pytest-xdist"):
+        check.sample_options(2)
+    monkeypatch.setattr(check.os, "process_cpu_count", lambda: 1)
+    monkeypatch.setattr(check, "find_spec", lambda name: object())
+    assert "-n" not in check.sample_options(None)
+
+
+def test_utf8_goes_to_workers_without_changing_the_parent(monkeypatch):
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    launched = []
+    monkeypatch.setattr(check.subprocess, "run", lambda cmd, **kwargs: launched.append((cmd, kwargs)))
+    check.check("pytest", "-n", "2", "tests/desktop/test_check_scopes.py")
+    assert launched[0][1]["env"]["PYTHONUTF8"] == "1"
+    assert launched[0][1]["check"]
+    assert check.os.environ["PYTHONUTF8"] == "0"

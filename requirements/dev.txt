@@ -1,5 +1,6 @@
 -r runtime.txt
 pytest
+pytest-xdist>=3.6,<4
 ruff==0.17.6
 pyinstaller
 capstone
