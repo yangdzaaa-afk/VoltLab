@@ -30,9 +30,17 @@ def transcript(row, fault=None):
         int((32768 + (0, 10, -10)[i % 3]) * ch.divider).to_bytes(ch.size, "little")
         for i in range(ch.length)
     ]
-    if fault == "saturation":
-        wire.words[4] = int(65530 * ch.divider).to_bytes(ch.size, "little")
+    if fault in ("saturation", "first", "second"):
+        wire.words[{"saturation": 4, "first": 0, "second": 1}[fault]] = int(65530 * ch.divider).to_bytes(
+            ch.size, "little"
+        )
     wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
+    if fault in ("prequeued", "inflight"):
+        word = wire.words[-1]
+        if fault == "prequeued":
+            wire.words[-1] += word
+        else:
+            wire.events[-2] = (bytes([27]), word)
     wire.finish_at = len(wire.events)
     for pkt, _ in native.finish:
         tx(pkt)

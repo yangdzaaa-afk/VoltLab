@@ -162,7 +162,8 @@ class SampleStream(Stream):
         self.preview_deferred = state == "running" and (
             self._cancel()
             or self.count >= self.total
-            or self.scan
+            or (self.scan or self.ocp is not None)
+            and self.count >= 2
             and remaining <= 0.15
             or self.spectrum is not None
             and monotonic() >= self._preview_until
@@ -516,6 +517,8 @@ class SampleStream(Stream):
                                 if self.spectrum
                                 else self.current.words()
                                 if self.current
+                                else self.ocp.rows[: self.count, 2].tolist()
+                                if self.ocp
                                 else self.matrix[: self.count, 2].tolist(),
                                 other_words=self.matrix[: self.count, 13 : 12 + self.words].tolist()
                                 if self.scan

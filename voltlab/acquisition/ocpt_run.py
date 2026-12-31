@@ -135,9 +135,12 @@ def _stop(link, *, abort=True):
         stop.update(partial_bytes=series["partial_bytes"], partial_hex=series["partial_hex"])
         if series.get("spec", {}).get("method") == "SSF" and series.get("ssf_frame_bytes"):
             stop["ssf_frame_bytes"] = series["ssf_frame_bytes"]
-    observe_scan = series.get("external") is True and series.get("spec", {}).get("method") in (
-        "CV",
-        "LSV",
+    method = series.get("spec", {}).get("method")
+    observe_tail = (
+        series.get("external") is True
+        and method in ("CV", "LSV")
+        or method == "OCPT"
+        and series.get("input_only") is True
     )
 
     def pending():
@@ -147,17 +150,17 @@ def _stop(link, *, abort=True):
             # Missing diagnostics can never prevent sending ESC.
             return None
 
-    if observe_scan and abort:
+    if observe_tail and abort:
         stop_clock = perf_counter()
         stop["before_esc"] = pending()
     for _ in range(2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
         stop["sent"] += 1
-        if observe_scan and stop["sent"] == 1:
+        if observe_tail and stop["sent"] == 1:
             stop["first_esc_write_ms"] = round((perf_counter() - stop_clock) * 1000, 3)
         sleep(0.1)
-        if observe_scan:
+        if observe_tail:
             # Record Windows queue depth after each ESC, without consuming
             # or reclassifying any residual bytes.
             stop.setdefault("after_esc", []).append(pending())
@@ -225,10 +228,14 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_reje
     series = link.trace["series"]
     start = perf_counter() if origin is None else origin
     ack_at = start + spec.interval
+    timed_input = spec.method == "OCPT" and series.get("input_only") is True
     for index in range(spec.length):
         frame = spec.at(index)[0] if spec.method == "SSF" else spec
         if spec.method == "SSF":
             series["ssf_frame_bytes"] = frame.size
+        observe_final = timed_input and index == spec.length - 1
+        if observe_final:
+            last_start = perf_counter()
         partial = bytearray()
         # One bounded waiting period per point, including short reads.
         # The first word includes a startup conversion. Real arrival was
@@ -245,7 +252,10 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_reje
                     f"第 {offset + index + 1} 点超时，已收到 {len(partial)}/{frame.size} 字节"
                 )
         raw = bytes(partial)
-        elapsed = perf_counter() - start
+        read_at = perf_counter()
+        elapsed = read_at - start
+        if observe_final:
+            series["final_read_ms"] = round(1000 * (read_at - last_start), 3)
         try:
             validate_counts(raw, frame)
         except ValueError as exc:
@@ -254,6 +264,8 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_reje
             raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)
         series["received"] = offset + index + 1
+        if observe_final:
+            series["final_delivery_ms"] = round(1000 * (perf_counter() - read_at), 3)
         if spec.method in ("ACV", "SHACV"):
             # Fixed range. The next point waits for a single host byte,
             # sent no earlier than one period after the previous byte.

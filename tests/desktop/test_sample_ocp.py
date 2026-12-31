@@ -144,3 +144,39 @@ def test_bad_evidence_never_starts_bias(api, sample, monkeypatch, damage):
     _, out = finished(api, p, r)
     assert out["state"] == "stopped" and out["error"] and len(calls) == 1
     assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample,prior", [("prequeued", 2), ("inflight", 0)], indirect=["sample"])
+def test_ocp_tail_evidence_never_silently_promotes_a_run(api, sample, prior):
+    calls, _ = sample
+    g, p = prepare(api, sample, experiment(dt="0.005", duration="1"))
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "stopped" and out["done"] == 0 and len(calls) == 1
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+    step = worklist.load(g["key"])["steps"][0]
+    items, _, state = sessions.load(worklist.record_path(step))
+    name, (_, x, _, _) = items[0]
+    assert state == "incomplete" and len(x) == 200
+    t = name.metadata["样品采集核查"]
+    stop = t["stop"]
+    assert stop["before_esc"] == prior and stop["after_esc"] == [2, 13]
+    assert stop["excess_bytes"] == 2 and stop["marker_bytes"] == 11
+    assert t["series"]["final_read_ms"] >= 0 and t["series"]["final_delivery_ms"] >= 0
+    assert all(step.get("complete") for step in t["steps"][-14:])
+    assert t["exit_sequence"] == "sent" and t["closed"]
+
+
+@pytest.mark.parametrize("sample,n", [("first", 0), ("second", 1)], indirect=["sample"])
+def test_ocp_short_failure_retains_exact_word(api, sample, n):
+    import json
+
+    calls, _ = sample
+    _, p = prepare(api, sample, experiment())
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "stopped" and out["done"] == 0
+    session = api._session
+    path = session.path.with_suffix(".sample-usb.json")
+    data = json.loads(path.read_bytes())
+    assert data["words"] == [int.from_bytes(w, "little") for w in calls[0].words[:n]]
+    assert data["trace"]["series"]["rejected"]["raw_hex"] == calls[0].words[n].hex()
+    assert data["count"] == n and data["trace"]["closed"]
