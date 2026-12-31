@@ -19,6 +19,7 @@ from voltlab.reporting.preview import capture_bounds
 from voltlab.workflow import live_readout, sessions, we1_data, we1_import
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.instrument import InstrumentStream
+from voltlab.workflow.sample_live import SampleStream
 from voltlab.workflow.pipeline import prepare, raw_view
 from voltlab.workflow.storage import archive, retention
 from voltlab.workflow.storage.publish import publish, staging
@@ -503,7 +504,7 @@ def playback(api, cmd, p):
     if not run:
         raise ValueError("没有正在进行的记录")
     if cmd == "pause":
-        if isinstance(run, (InstrumentStream, We1Stream)):
+        if isinstance(run, (InstrumentStream, We1Stream, SampleStream)):
             raise ValueError("USB 采集不能暂停，请使用停止采集")
         if p:
             run.paused.set()

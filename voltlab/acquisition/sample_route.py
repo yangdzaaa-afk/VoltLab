@@ -5,13 +5,15 @@ sample wiring and approved current/potential limits, own the existing device
 lease, and return a calibrated-firmware-compatible CHI660 Link. Replay tests
 inject a memory transport into that same Link rather than a mock recorder.
 """
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from math import isfinite
 
-from . import dummy, ocpt_run, trailer, device_gate
+from . import ocpt_run, trailer, device_gate
+from .checks.common import CHECK
+from .spot import reading
 from .decoders.adc import Channel, single
-from .chi660 import Link
+from .chi660 import Link, _local_link
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
@@ -71,15 +73,75 @@ class Binding:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
+class LocalProfile:
+    """Explicit host-supplied result of a separately validated sample hookup.
+
+    Not a user editor setting, not a fixture whitelist. Windows must supply
+    actual reviewed conditions and evidence before constructing this profile.
+    """
+    port: str
+    connection: str
+    evidence: str
+    max_current: float
+    min_potential: float
+    max_potential: float
+    startup_tolerance: float
+
+    def __post_init__(self):
+        if (type(self.port) is not str or not self.port.startswith("COM")
+                or not self.port[3:].isascii() or not self.port[3:].isdigit()
+                or type(self.connection) is not str or not self.connection.strip()
+                or type(self.evidence) is not str or not self.evidence.strip()
+                or any(type(v) not in (int, float) or not isfinite(v)
+                       for v in (self.max_current, self.min_potential, self.max_potential, self.startup_tolerance))
+                or self.max_current <= 0 or self.startup_tolerance <= 0
+                or not self.min_potential < self.max_potential):
+            raise ValueError("独立样品设备条件未核对")
+
+
+class LocalBinding(Binding):
+    """Production transport adapter. Deliberately has no default profile."""
+    origin = "sample-usb"
+
+    def __init__(self, profile):
+        if type(profile) is not LocalProfile:
+            raise ValueError("需要独立样品端子和保护条件的核准资料")
+        self.profile = profile
+
+    def review(self, row, program):
+        p = self.profile
+        return dict(maxCurrentA=p.max_current, minPotentialV=p.min_potential,
+                    maxPotentialV=p.max_potential, connection=p.connection, evidence=p.evidence,
+                    startupToleranceV=p.startup_tolerance)
+
+    def open(self, port, *, row, envelope, trace):
+        if port != self.profile.port or self.review(row, None) != envelope:
+            raise ValueError("样品接线或已核准本机端口已变化")
+        trace["sample_profile"] = asdict(self.profile)
+        # Same Windows CP210x selection, idle check, device lease, firmware
+        # gate and close tracking as the existing bench transport.
+        return _local_link(port, trace=trace)
+
+
+def available(binding):
+    return (isinstance(binding, Binding) and type(binding) is not Binding
+            and (type(binding) is LocalBinding or binding.origin == "sample-transport-replay")
+            and type(binding).review is not Binding.review and type(binding).open is not Binding.open)
+
+
 def checked(binding, row, program):
-    if not isinstance(binding, Binding) or binding.origin not in ("sample-usb", "sample-transport-replay"):
+    if not available(binding):
         raise ValueError("独立样品连接驱动尚未接入")
     limit = binding.review(row, program)
-    if (type(limit) is not dict or limit.keys() != {"maxCurrentA", "minPotentialV", "maxPotentialV", "connection"}
+    if (type(limit) is not dict or limit.keys() != ({"maxCurrentA", "minPotentialV", "maxPotentialV", "connection", "evidence", "startupToleranceV"}
+                                 if binding.origin == "sample-usb" else {"maxCurrentA", "minPotentialV", "maxPotentialV", "connection", "startupToleranceV"})
             or type(limit["connection"]) is not str or not limit["connection"]
+            or binding.origin == "sample-usb" and (type(limit["evidence"]) is not str or not limit["evidence"].strip())
             or any(type(limit[k]) not in (int, float) or not isfinite(limit[k])
-                   for k in ("maxCurrentA", "minPotentialV", "maxPotentialV"))
-            or limit["maxCurrentA"] <= 0 or limit["minPotentialV"] >= limit["maxPotentialV"]):
+                   for k in ("maxCurrentA", "minPotentialV", "maxPotentialV", "startupToleranceV"))
+            or limit["maxCurrentA"] <= 0 or limit["startupToleranceV"] <= 0
+            or limit["minPotentialV"] >= limit["maxPotentialV"]):
         raise ValueError("样品端子、量程或保护条件未完整核对")
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     if not limit["minPotentialV"] <= float(raw["ei"]) <= limit["maxPotentialV"]:
@@ -138,11 +200,13 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
             for pkt, ms in (*baseline, *setup):
                 if cancel():
                     break
-                if pkt == dummy.CHECK:
+                if pkt == CHECK:
                     raw = link.request(pkt, size=4, timeout=.55)
-                    mv = int(number(audit["operationalPlan"]["fields"]["ei"]) * 1000)
                     series["startup_raw_hex"] = raw.hex()
-                    check = dummy.preflight(raw, coeff, mv)
+                    target = (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
+                    check = reading(raw, coeff)
+                    check.update(target_V=target, tolerance_V=envelope["startupToleranceV"],
+                                 passed=abs(check["potential_V"] - target) <= envelope["startupToleranceV"])
                     trace["connection_check"] = check
                     if not check["passed"] or not envelope["minPotentialV"] <= check["potential_V"] <= envelope["maxPotentialV"]:
                         raise IOError("样品启动电位核对失败")
@@ -171,3 +235,4 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         series["state"] = "complete" if done else "cancelled"
     if trace.get("closed") is not True:
         raise IOError("样品连接关闭未确认")
+

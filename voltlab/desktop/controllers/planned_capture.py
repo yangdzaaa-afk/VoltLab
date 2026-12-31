@@ -267,7 +267,7 @@ def _fixture_targets(_api, _cmd, p):
 def acquisition_targets(api, cmd, p):
     choices = _fixture_targets(api, cmd, p)
     if (p["method"] in sample_route.METHODS_SUPPORTED
-            and isinstance(getattr(getattr(api, "_capture", None), "sample_binding", None), sample_route.Binding)):
+            and sample_route.available(getattr(getattr(api, "_capture", None), "sample_binding", None))):
         return [*choices, sample_route.SCOPE]
     return choices
 

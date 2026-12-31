@@ -99,7 +99,7 @@ class Replay(sample_route.Binding):
 
     def review(self, row, program):
         return dict(maxCurrentA=.001, minPotentialV=-.5, maxPotentialV=.8,
-                    connection="synthetic sample terminal contract, not hardware")
+                    connection="synthetic sample terminal contract, not hardware", startupToleranceV=.05)
 
     @contextmanager
     def open(self, port, *, row, envelope, trace):
@@ -143,7 +143,7 @@ def test_sample_editor_vlt(monkeypatch,tmp_path,fault):
         assert not run.thread.is_alive()
         end=call(api,"end",dict(record=result["record"]))
         expected=12 if fault in (None,"exit") else 4
-        assert end["state"]==("complete" if fault is None else "stopped"), run.error
+        assert end["state"]==("complete" if fault is None else "stopped" if fault == "stop" else "error"), run.error
         assert end["points"]==expected, run.error
         if fault is None:
             assert not run.error
@@ -153,13 +153,45 @@ def test_sample_editor_vlt(monkeypatch,tmp_path,fault):
         name, (_,x,y,_)=items[0]
         assert name.metadata["实验方案"]==row
         assert settings["conditionsFrom"]==row
+        assert name.metadata["样品采集核查"]["connection_check"]["target_V"] == .25
         assert settings["capture"]["origin"]=="sample-transport-replay"
         assert np.array_equal(x,np.arange(1,expected+1)/10)
         assert np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"],y*4000)
         assert np.array_equal(name.source[f"原码字节 1–{run.width} / LE"],
                               [int.from_bytes(w,"little") for w in binding.wire.words[:expected]])
+        assert state == ("complete" if fault is None else "stopped" if fault == "stop" else "incomplete")
         assert name.metadata["硬件验收"] is False
         assert not api.call("instrumentPlanStart",dict(token=review["token"],scope="sample",port="COM8",confirmed=True,paper={}))["ok"]
     finally:
         binding.wire.release.set()
         api._shutdown()
+
+
+def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(monkeypatch):
+    from contextlib import contextmanager
+
+    assert not sample_route.available(sample_route.Binding())
+    with pytest.raises(ValueError):
+        sample_route.LocalBinding(None)
+    row = design()
+    _, program, _ = sample_route.resolve(row)
+    profile = sample_route.LocalProfile("COM8", "validated by fixture test only", "unit-test-evidence",
+                                        .001, -.5, .8, .05)
+    binding = sample_route.LocalBinding(profile)
+    envelope = sample_route.checked(binding, row, program)
+    calls = []
+
+    @contextmanager
+    def transport(port, *, trace):
+        calls.append(port)
+        yield object()
+
+    monkeypatch.setattr(sample_route, "_local_link", transport)
+    with pytest.raises(ValueError, match="端口"):
+        binding.open("COM9", row=row, envelope=envelope, trace={})
+    assert not calls
+    trace = {}
+    with binding.open("COM8", row=row, envelope=envelope, trace=trace):
+        assert trace["sample_profile"]["evidence"] == "unit-test-evidence"
+    assert calls == ["COM8"]
+

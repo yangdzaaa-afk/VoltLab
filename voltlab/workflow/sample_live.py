@@ -76,6 +76,9 @@ class SampleStream(Stream):
         self.info.update({"ADC 零点 / V": spec.adc_zero, "ADC 增益": spec.adc_gain,
                           "ADC 满标度 / V": spec.full_scale, "累积除数": spec.divider,
                           "采样模式": spec.mode, "固件": self.trace["firmware"]["version"]})
+        self.recorder = Recorder(self.path, describe_items(self._items("准备采集"), planned=self.total),
+                                 self.initial, "capture" if self.binding.origin.endswith("replay") else "instrument",
+                                 temporary_id=self.temporary_id)
         self.waiting = "正在采集"
 
     def _point(self, raw, elapsed):
@@ -90,8 +93,8 @@ class SampleStream(Stream):
         if self.count >= 2 and (self.count == 2 or self.count % 64 == 0):
             self._save()
 
-    def _save(self, state=None):
-        items = self._items("正在采集" if state is None else state)
+    def _save(self, state=None, *, description=None):
+        items = self._items(description or ("正在采集" if state is None else state))
         meta = describe_items(items, planned=self.total)
         if self.recorder is None:
             self.recorder = Recorder(self.path, meta, self.initial, "capture" if self.binding.origin.endswith("replay") else "instrument",
@@ -119,12 +122,12 @@ class SampleStream(Stream):
                 self.error = (self.error + "。退出未确认，请保持接线并核实工作站状态").strip("。 ")
                 done = False
             try:
+                if self.count:
+                    final = "complete" if done else None if self.error else "stopped"
+                    self._save(final, description="异常中断" if self.error else None)
                 if self.count >= 2:
-                    self._save("complete" if done else "stopped")
-                    self.recorder.close()
-                    self.recorder = None
                     items, settings, result = load(self.path)
-                    if (result != ("complete" if done else "stopped")
+                    if (result != ("complete" if done else "incomplete" if self.error else "stopped")
                             or len(items[0][1][1]) != self.count
                             or not np.array_equal(items[0][1][2], self.matrix[:self.count, 1])
                             or not np.array_equal(items[0][0].source[f"原码字节 1–{self.width} / LE"],
@@ -140,11 +143,17 @@ class SampleStream(Stream):
             except Exception as exc:
                 done = False
                 self.error = str(exc) or type(exc).__name__
+                if self.recorder is not None:
+                    with self.recorder.db:
+                        self.recorder.db.execute("update run set state='incomplete'")
             finally:
                 if self.recorder is not None:
                     self.recorder.close()
+                    if not self.count:
+                        self.path.unlink(missing_ok=True)
                 with self.lock:
-                    self.state = "complete" if done else "stopped"
+                    self.state = "complete" if done else "error" if self.error else "stopped"
+                    self.message = self.error
                     self.accepting = False
 
     def change(self, settings, note="", *, channel=None, persist=True):
@@ -153,3 +162,4 @@ class SampleStream(Stream):
             if key in initial:
                 settings = dict(settings, **{key: initial[key]})
         return super().change(settings, note, channel=channel, persist=persist)
+
