@@ -216,6 +216,33 @@ def test_final_cv_notifications_follow_stop_and_preserve_raw_order(
         assert trace["closed"] and trace["exit_sequence"] == "sent"
         with pytest.raises(ValueError):
             verify(trace)
+        # The production VLT reader (not a reader stub) must accept the
+        # preserved failed record for an independent synthetic USB audit.
+        import hashlib
+
+        from tools.verify.acquisition import cv_usb_batches
+
+        vlt = tmp_path / started["record"]
+        digest = hashlib.sha256(vlt.read_bytes()).hexdigest()
+        saved, saved_state = cv_usb_batches.read_vlt(vlt)
+        raw = "".join(r["raw_hex"] for r in saved["series"]["readings"])
+        capture = dict(
+            schema=1,
+            vlt_sha256=digest,
+            esc=[
+                dict(payload_hex="1b", submit_ns=10, complete_ns=11, submit_frame=2, complete_frame=3),
+                dict(payload_hex="1b", submit_ns=20, complete_ns=21, submit_frame=5, complete_frame=6),
+            ],
+            in_complete=[
+                dict(frame=1, complete_ns=9, payload_hex=raw + tail[:9].hex()),
+                dict(frame=4, complete_ns=12, payload_hex=tail[9:].hex()),
+                dict(frame=7, complete_ns=22, payload_hex=we1_check.ocpt_run.MARKER.hex()),
+            ],
+        )
+        report = cv_usb_batches.correlate(saved, saved_state, capture, digest)
+        assert report["vlt_state"] == "incomplete"
+        assert report["usb_excess_completion_counts"]["before_first_submit"] == 9
+        assert hashlib.sha256(vlt.read_bytes()).hexdigest() == digest
     else:
         assert state == "complete" and len(verify(trace).samples) == plan.count == 1400
 
