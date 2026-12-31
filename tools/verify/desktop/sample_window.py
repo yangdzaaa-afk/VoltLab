@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False, timed=False):
+def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False, timed=False, bulk=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -67,6 +67,11 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if bulk:
+        from tests.desktop import sample_be_peer
+
+        step_row = sample_be_peer.experiment(charge="0.000036", preTime="1.3")
+        steps = True
     open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
     calls = []
@@ -75,7 +80,13 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
         if ocp or steps:
-            wire = step_peer.transcript(step_row).wire if steps else open_peer.transcript(open_row).wire
+            wire = (
+                sample_be_peer.transcript(step_row).wire
+                if bulk
+                else step_peer.transcript(step_row).wire
+                if steps
+                else open_peer.transcript(open_row).wire
+            )
             read = wire.read
 
             def pace(size):
@@ -217,7 +228,7 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
         elif ocp or steps:
             if steps:
                 click("#methodMore")
-                code = "DDPA" if timed else "SWV" if pulse else "CC"
+                code = "BE" if bulk else "DDPA" if timed else "SWV" if pulse else "CC"
                 fill("#methodQuery", code)
                 ev(
                     "[...document.querySelectorAll('#methodLibrary button:not([hidden])')].find(b=>b.querySelector('b').innerText.trim()==='"
@@ -228,7 +239,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                 click('#methods [data-method-key="ocp"]')
             until(
                 (
-                    "$('field_clean2')"
+                    "$('field_beGuard')"
+                    if bulk
+                    else "$('field_clean2')"
                     if timed
                     else "$('field_freq')"
                     if pulse
@@ -289,7 +302,18 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                     click("#sampleQueue")
                     button_name = "开始样品序列"
                     until(visible(button_name), "阶跃样品序列")
-                if timed:
+                if bulk:
+                    for label in (
+                        "预电解",
+                        "正式电解",
+                        "0.0435 V",
+                        "实测截止",
+                        "主段保护上限 3 s",
+                        "60 个记录窗",
+                    ):
+                        assert ev(visible(label)), label
+                    assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
+                elif timed:
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
@@ -297,6 +321,38 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                     assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
                 assert not ev(visible("undefined"))
                 click("#body input[type=checkbox]")
+                if bulk:
+                    if not turn:
+                        assert not calls
+                        assert ev(
+                            "[...document.querySelectorAll('#body button')].find(b=>b.innerText==='开始样品测量').disabled"
+                        )
+                        ev("document.querySelectorAll('#body input[type=checkbox]')[1].click();true")
+                    button(button_name)
+                    until(
+                        "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q接收累计')",
+                        "正式电解电流及电量",
+                    )
+                    until(
+                        "playing && $('live').innerText.startsWith('正式电解') && $('live').textContent.includes('Q接收累计')",
+                        "跟随切换至正式电解",
+                    )
+                    print(code, "live", ev("$('live').innerText.slice(0,150)"), flush=True)
+                    until(
+                        "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled",
+                        "电解曲线",
+                    )
+                    assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                    record = api._session
+                    assert record.state == "complete", record.error
+                    items, opts, state = sessions.load(record.path)
+                    assert opts["conditionsFrom"]["basis"] == "rhe" and state == "complete"
+                    assert [n.metadata["电解阶段"] for n, _ in items] == ["预电解", "正式电解"]
+                    assert "净电量 / C" in items[1][0].source and len(items[1][1][1]) > 20
+                    assert sessions.describe(record.path)["integrity"]["plan"] == "variable"
+                    assert not ev("$('live').innerText.includes('计划点数未记录')")
+                    print(code, "reopened", [len(d[1]) for _, d in items], flush=True)
+                    continue
                 button(button_name)
                 until(
                     "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
@@ -661,6 +717,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
+    mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     mode.add_argument(
         "--steps", action="store_true", help="Exercise the charge and potential step window"

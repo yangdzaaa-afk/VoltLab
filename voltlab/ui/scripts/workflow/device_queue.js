@@ -39,7 +39,10 @@ const deviceQueue = (() => {
     const details=g.steps.map((s,i)=>{
       const d=el('details','');d.open=true
       const cutoff=s.plan.ending==='host-be-threshold',timed=s.plan.ending==='native-timed-window',charge=s.plan.ending==='host-it-charge-or-time'
-      const extent=cutoff?t('实测截止（保护最多20点/4秒）','Measured endpoint (20-point/4-s guard)')
+      const bulk=s.plan.ending==='sample-be-threshold'
+      const maxPoints=bulk?s.plan.program.guardPoints:s.plan.program.endpointGuardPoints
+      const maxSeconds=bulk?s.plan.program.guardSeconds:s.plan.program.endpointGuardSeconds
+      const extent=(cutoff||bulk)?t('实测截止（保护最多'+maxPoints+'点/'+Number(maxSeconds.toPrecision(8))+'秒）','Measured endpoint ('+maxPoints+' points / '+Number(maxSeconds.toPrecision(8))+' s guard)')
         :timed?t('原厂定时（保护最多'+s.plan.program.endpointGuardPoints+'窗/'+s.plan.program.endpointGuardSeconds+'秒）','Native timed endpoint ('+s.plan.program.endpointGuardPoints+'-window/'+s.plan.program.endpointGuardSeconds+'-s guard)')
         :charge?t('电量或最长时长截止','Charge or maximum-duration endpoint')+': |Q| ≥ '+s.plan.chargeLimitC+' C / '+s.plan.maximumDurationS+' s'
         :s.plan.ending==='cp-potential'?t('电位换向，最多 ','Potential switching, up to ')+s.plan.program.points+t(' 点',' points')
@@ -56,6 +59,7 @@ const deviceQueue = (() => {
           showCurrentProgram(d,program,raw)
         }else if(program.control==='open-circuit') showOpenCircuit(d,program)
         else if(program.control==='impedance') showSampleImpedance(d,program)
+        else if(program.control==='electrolysis') showSampleBE(d,program)
         else if(program.control==='pulse-time') showTimedPulse(d,program,raw)
         else if(program.control==='pulse-scan') showSamplePulse(d,program,raw)
         else if(program.control==='potential-steps') showSampleSteps(d,program,raw)
@@ -65,7 +69,7 @@ const deviceQueue = (() => {
         fields.append(el('summary',t('全部参数与请求','All parameters and request')),el('pre',JSON.stringify({input:row,raw,program},null,2)))
         d.append(fields)
       }else d.append(el('summary',(i+1)+'. '+s.plan.row.name+' · '+wiring(s.scope)+' · '+extent),el('pre',JSON.stringify({input:s.plan.row.fields,basis:s.plan.row.basis,raw:s.plan.raw,program:s.plan.program},null,2)))
-      if(cutoff)d.append(el('p',t('BE 仅在实测电流比或累计电量达到截止且原始记录核对通过后推进。20点/4秒保护、停止或通信异常会停止整个序列。','BE advances only after a verified measured current-ratio or cumulative-charge endpoint. The 20-point/4-s guard, stop, or communication failure stops the whole sequence.')))
+      if(cutoff)d.append(el('p',t('BE 仅在实测电流比或累计电量达到截止且原始记录核对通过后推进。保护时长用尽、手动停止或通信异常会停止整个序列。','BE advances only after a verified measured current-ratio or cumulative-charge endpoint. Guard expiry, an operator stop or communication failure stops the sequence.')))
       if(timed)d.append(el('p',t('IMPT 存点间隔 ', 'IMPT storage interval ')+s.plan.spacingSeconds+' s'+t(' · 逻辑时长 ', ' · logical duration ')+s.plan.durationSeconds+' s'+t('。点数随完整实收窗而变；仅原厂定时截止及三路原始窗复算通过后推进。触发保护、人工停止或失联均停止整个序列。','; stored point count depends on complete received windows. Advance only after native timed completion and verified original windows for all three channels. The reviewed guard, operator stop or lost communication stops the sequence.')))
       if(charge)d.append(el('p',t('i–t 有符号累计电量（取累计值绝对值判断截止，而非逐点绝对值相加）或最长时长达到后，须原码复算及正常退出才推进；停止或通信异常不会推进。最长 ','i-t advances only after original-data verification and normal exit at the absolute signed cumulative charge threshold or maximum duration; operator stop or lost communication never advances. Maximum ')+s.plan.maximumSamples+t(' 点。',' samples.')))
       if(s.plan.frequencyHz){d.append(el('p',t('实际原厂频率格 / Hz（已核对点数，而非理想预览）：','Checked native frequency grid / Hz (not the ideal preview):')+s.plan.frequencyHz.join(', ')));if(s.plan.frequencyHz.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))}

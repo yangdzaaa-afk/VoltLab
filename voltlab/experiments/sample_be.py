@@ -1,0 +1,122 @@
+"""Ordinary potential-controlled electrolysis. Neither stage has a firmware point count."""
+
+from dataclasses import dataclass
+from hashlib import sha256
+
+from voltlab.acquisition.checks import be_history, electrolysis
+from voltlab.acquisition.checks.native_adc import timed_setpoint
+from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.ocpt_run import _packet
+
+# Receiver capacity per stage, independent of storage grouping or a verification load.
+MAX_WORDS = 5_000_000
+
+
+@dataclass(frozen=True)
+class Stages:
+    main: electrolysis.Electrolysis
+    pre: electrolysis.Electrolysis | None
+
+
+def compile_stages(fields, ratio, *, budget=2):
+    seconds = float(fields["preTime"])
+    before = be_history.pre_count(seconds)
+    if seconds and not before:
+        raise ValueError("该时长会使原厂跳过预电解，请延长或设为 0")
+    main = electrolysis.program(
+        float(fields["ei"]),
+        float(fields["dt"]),
+        budget,
+        ratio=ratio,
+        automatic=fields.get("auto", "off") == "on",
+        after_pre=bool(before),
+    )
+    pre = electrolysis.pre_stage(main, float(fields["pre"]), before, ratio) if before else None
+    return Stages(main, pre)
+
+
+def requested_clock(fields):
+    return be_history.clock(float(fields["dt"]), automatic=fields.get("auto", "off") == "on")
+
+
+def startup(stages, ratio):
+    """Startup uses the main bias, even if the first measurement is the pre-stage."""
+    from voltlab.acquisition.checks.dac import scale
+
+    packets = stages.main.setup
+    coarse = int.from_bytes(packets[9][0][4:], "little")
+    high = int.from_bytes(packets[10][0][4:], "little")
+    if packets[9][0] != _packet(3, coarse) or packets[10][0] != _packet(4, high):
+        raise ValueError("BE 启动检查电位无法还原")
+    return (coarse - 32768) * 0.0001 + (high - 32768) * (10 * scale(ratio) / 32767)
+
+
+def resolve(audit):
+    f = audit["operationalPlan"]["fields"]
+    timing = requested_clock(f)
+    ratio = single(float(f["ratio"]))
+    charge = single(float(f["charge"])) if str(f["charge"]).strip() else None
+    if not ratio and not charge:
+        raise ValueError("电解需要正的电流比或电量作为截止条件")
+    # All actual intervals below 100 ms comprise full 10 ms conversions.
+    spacing = timing.group / 100 if timing.width == 3 else float(f["dt"])
+    guard = float(f["beGuard"]) if str(f["beGuard"]).strip() else None
+    maximum = min(MAX_WORDS // timing.group, int(500000 / spacing + 1e-8))
+    points = int(guard / spacing + 1e-8) if guard else maximum
+    if not 2 <= points <= maximum:
+        raise ValueError(f"BE 主段保护时长需容纳 2 至 {maximum} 个完整记录窗")
+    if guard and abs(guard - points * spacing) > 1e-8:
+        raise ValueError(f"请按实际记录间隔 {spacing:g} s 的整数倍填写保护时长")
+    stages = compile_stages(f, 1.0, budget=points * timing.group)
+    main, pre = stages.main, stages.pre
+    before = pre.count if pre else 0
+    target = float(f["ei"])
+    initial = float(f["pre"]) if before else None
+    return (
+        stages,
+        dict(
+            method="BE",
+            control="electrolysis",
+            mode=timing.width,
+            automatic=main.automatic,
+            interval=spacing,
+            requestedInterval=float(f["dt"]),
+            group=timing.group,
+            conversionInterval=timing.interval,
+            points=points + before,
+            guardPoints=points,
+            guardSeconds=points * spacing,
+            guardExplicit=bool(guard),
+            chargeLimitC=charge,
+            ratioPercent=ratio,
+            mainV=target,
+            preV=initial,
+            prePoints=before,
+            preInterval=be_history.PRE.interval,
+            preSeconds=float(f["preTime"]),
+            channels=2 if pre else 1,
+            previewSetpointV=startup(stages, 1.0),
+            requiresDeviceRatio=True,
+            setupSha256=sha256(b"".join(p for p, _ in (pre or main).setup)).hexdigest(),
+            hardwareVerified=False,
+        ),
+        audit,
+    )
+
+
+def checked(program, envelope, *, calibrated=None, ratio=1.0):
+    if not program["automatic"] and envelope["maxCurrentA"] > 9.8e-4:
+        raise ValueError("BE 固定档 100 µA/V 不能核验该电流限值，请检查保护条件或选自动档")
+    targets = [program["mainV"]]
+    if program["prePoints"]:
+        targets.append(program["preV"])
+    if calibrated:
+        targets.extend((startup(calibrated, ratio), timed_setpoint(calibrated.main, ratio)))
+        if calibrated.pre:
+            targets.append(timed_setpoint(calibrated.pre, ratio))
+    else:
+        targets.append(program["previewSetpointV"])
+    lo, hi = envelope["minPotentialV"], envelope["maxPotentialV"]
+    if any(not lo - 1e-12 <= v <= hi + 1e-12 for v in targets):
+        raise ValueError("BE 启动、预电解或主段电位超出样品核准范围")
+    return envelope

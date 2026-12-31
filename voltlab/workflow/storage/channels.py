@@ -31,6 +31,7 @@ def describe_items(items, *, planned=None):
         separate = type(planned) is tuple and (
             phases.phased(n)
             or phases.sample_hold(n)
+            or phases.sample_electrolysis(n)
             or (getattr(n, "metadata", None) or {}).get("采集入口") == "we1-live"
         )
         length = planned[index] if separate else planned
@@ -244,6 +245,8 @@ def read_channels(
             if counts is not None and meta.get("原码来源") in ("sample-usb", "sample-transport-replay"):
                 if name.technique == "IMPT" and meta.get("定时策略") == "native-timed-window":
                     guard = meta.get("保护窗数")
+                elif phases.sample_electrolysis(name) and meta.get("电解阶段") == "正式电解":
+                    guard = meta.get("保护点数")
                 elif name.technique == "CP" and meta.get("通道") == "恒流电位":
                     guard = meta.get("恒流段保护点数")
                 elif name.technique == "i-t" and meta.get("结束方式") == "累计电量或最长时长截止":

@@ -65,6 +65,13 @@ def verify(items):
         ):
             # All derived channels came from one frame, unlike a CP hold.
             digest.update(_words(name, len(items[0][1][1]), width))
+        elif name.metadata.get("电解阶段") and name.technique == "BE":
+            # Each phase uses a separate clock, group size and byte width.
+            for nm, (_, x, _, _) in items:
+                size = nm.metadata["每点字节数"]
+                if type(size) is not int or not 3 <= size <= 60 or size * len(x) > 128 * 1024 * 1024:
+                    raise ValueError("BE 原始记录窗长度异常")
+                digest.update(_words(nm, len(x), size))
         elif len(items) == 1:
             digest.update(_words(name, total, width))
         else:

@@ -461,10 +461,20 @@ def details(group):
                 kind=step["kind"],
                 type=step["type"],
                 count=step["count"],
-                **({"variableEndpoint": True, "guardPoints": step["count"],
-                    "recordedPoints": step.get("points")}
-                   if group.get("deviceQueue") and step.get("frozen", {}).get("ending") == "host-be-threshold"
-                   else {}),
+                **(
+                    {
+                        "variableEndpoint": True,
+                        "guardPoints": step["frozen"]["program"].get("guardPoints", step["count"]),
+                        "guardSeconds": step["frozen"]["program"].get(
+                            "guardSeconds", step["frozen"]["program"].get("endpointGuardSeconds")
+                        ),
+                        "recordedPoints": step.get("points"),
+                    }
+                    if group.get("deviceQueue")
+                    and step.get("frozen", {}).get("ending")
+                    in ("host-be-threshold", "sample-be-threshold")
+                    else {}
+                ),
                 **({"timedWindow": True, "guardWindows": step["count"],
                     "guardSeconds": step["frozen"]["endpointGuardSeconds"],
                     "recordedPoints": step.get("points")}

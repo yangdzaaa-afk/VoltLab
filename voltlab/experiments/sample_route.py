@@ -16,7 +16,14 @@ from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.decoders.step_adc import Steps
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
-from voltlab.experiments import sample_current, sample_impedance, sample_ocp, sample_pulse, sample_steps
+from voltlab.experiments import (
+    sample_be,
+    sample_current,
+    sample_impedance,
+    sample_ocp,
+    sample_pulse,
+    sample_steps,
+)
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
@@ -24,7 +31,7 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
 METHODS_SUPPORTED = (
-    frozenset(("it", "cv", "lsv", "ocp"))
+    frozenset(("it", "cv", "lsv", "ocp", "be"))
     | sample_current.METHODS
     | sample_impedance.METHODS
     | sample_steps.METHODS
@@ -148,6 +155,8 @@ def resolve(row):
     raw = audit["operationalPlan"]
     if row["tech"] == "ocp":
         return sample_ocp.resolve(audit)
+    if row["tech"] == "be":
+        return sample_be.resolve(audit)
     if row["tech"] in sample_current.METHODS:
         return sample_current.resolve(audit)
     if row["tech"] in sample_impedance.METHODS:
@@ -285,6 +294,8 @@ def checked(binding, row, program):
         return limit
     if row["tech"] in sample_current.METHODS:
         return sample_current.checked(program, limit)
+    if row["tech"] == "be":
+        return sample_be.checked(program, limit)
     if row["tech"] in sample_impedance.METHODS:
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
@@ -401,6 +412,27 @@ def execute(
         )
         if row["tech"] == "ocp":
             sample_ocp.execute(link, native, rows, ready, received, cancel)
+        elif row["tech"] == "be":
+            from voltlab.acquisition import sample_be as bulk_driver
+
+            fields = audit["operationalPlan"]["fields"]
+            stages = sample_be.compile_stages(
+                fields, ratio, budget=program["guardPoints"] * program["group"]
+            )
+            sample_be.checked(program, envelope, calibrated=stages, ratio=ratio)
+            bulk_driver.execute(
+                link,
+                program,
+                stages,
+                envelope,
+                rows,
+                ratio,
+                ready,
+                received,
+                cancel,
+                baseline,
+                sample_be.startup(stages, ratio),
+            )
         elif row["tech"] in sample_current.METHODS:
             current_driver.execute(
                 link, native, program, envelope, rows, ratio, ready, received, cancel, baseline

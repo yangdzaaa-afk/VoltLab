@@ -75,20 +75,6 @@ class Endpoint:
 
 
 def check_handoff(stop):
-    """Require an intact pre-stage exit, clean drain and independent echo."""
-    from ..trailer import MARKER, inspect
+    from ..trailer import check_be_handoff
 
-    tail = inspect(stop)
-    replies = stop.get("replies", [])
-    if (
-        tail.tail != MARKER
-        or tail.excess
-        or tail.interrupted
-        or tail.marker != len(MARKER)
-        or stop.get("format") != 1
-        or not 400 <= stop.get("quiet_ms", 0) <= 3500
-        or len(replies) != 2
-        or replies[1] != "aa"
-        or replies[0] not in ("e0" * n + "55" for n in range(33))
-    ):
-        raise ValueError("BE 预电解停止标记、排空或握手未确认，禁止进入正式电解")
+    check_be_handoff(stop)

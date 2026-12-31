@@ -7,7 +7,6 @@ from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import (
     current_ramp,
     dac,
-    electrolysis,
     frequency,
     hydrodynamic,
     native_adc,
@@ -18,7 +17,7 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
-from . import sample_pulse, sample_steps
+from . import sample_be, sample_pulse, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
 from .methods import CODES, METHODS
@@ -335,33 +334,26 @@ def compile_requests(audit, *, coeff=None):
             out.update(primary(method, [request]), points=n, intervalS=interval)
             out["notes"].append("采集仍需通道标定，电位通道另需基线读数")
         elif tech == "be":
-            pre_ms = _whole(f, "preTime", 1000)
-            if pre_ms:
-                from voltlab.acquisition.checks.be_history import pre_count
-
-                pre_mv = _whole(f, "pre", 1000)
-                electrolysis.validate_clock(pre_mv, 100)
-                out.update(prePoints=pre_count(pre_ms / 1000), preIntervalS=0.1)
+            calibrated = coeff is not None and "ratio" in coeff
+            stages = sample_be.compile_stages(f, coeff["ratio"] if calibrated else 1.0)
+            main, pre = stages.main, stages.pre
+            if pre:
+                out.update(prePoints=pre.count, preIntervalS=0.1)
                 out["notes"].append("预电解按 100 ms 采样，正式电解单独累计，背景校正仅另列")
-            ms, mv = _whole(f, "dt", 1000), _whole(f, "ei", 1000)
-            electrolysis.validate_clock(mv, ms)
-            automatic = f.get("auto", "off") == "on"
-            if automatic:
+            if main.automatic:
                 out.update(automatic=True, initialRangeCode=3, rangePrefixBytes=1)
-            out.update(points=None, intervalS=ms / 1000)
-            if coeff is None or "ratio" not in coeff:
+            group = sample_be.requested_clock(f).group
+            out.update(
+                points=None,
+                intervalS=group / 100 if main.timing.mode == 3 else float(f["dt"]),
+                conversionsPerPoint=group,
+            )
+            if not calibrated:
                 out.update(encoding="calibration", required="DAC 参考系数")
             else:
-                packet = electrolysis.stream_request(mv, ms, ratio=coeff["ratio"], automatic=automatic)
-                packets = [packet]
-                if pre_ms:
-                    main = electrolysis.continuous(mv, ms, 2, ratio=coeff["ratio"], automatic=automatic)
-                    packets.insert(
-                        0, electrolysis.preparation(main, pre_mv, pre_ms, coeff["ratio"]).request
-                    )
-                out.update(primary(method, packets))
+                out.update(primary(method, [pre.request, main.request] if pre else [main.request]))
             out["notes"].append(
-                "电流比、目标电量由主机逐点核对。预览时长不控制截止，保护点数用尽仍未达限时保留不完整记录"
+                "电流比和目标电量在每个完整记录窗核对。预览时长不控制截止，保护点数用尽仍未达限时保留不完整记录"
             )
         elif tech in ("hmv", "ftacv"):
             wave = resolve_modulation(raw)

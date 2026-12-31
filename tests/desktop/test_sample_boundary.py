@@ -29,7 +29,12 @@ def isolated(monkeypatch):
 
 @pytest.mark.parametrize("method", sorted(sample_route.METHODS_SUPPORTED))
 def test_review_has_no_fixture_prerequisite(isolated, method):
-    if method == "ocp":
+    if method == "be":
+        from tests.desktop import sample_be_peer
+
+        row = sample_be_peer.experiment()
+        generator = sample_be_peer.transcript
+    elif method == "ocp":
         row = sample_ocp_peer.experiment()
         generator = sample_ocp_peer.transcript
     elif method in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa"):

@@ -21,7 +21,7 @@ const planCatalogLabels = Object.freeze({
   "时长 / s": "Duration / s",
   "采样周期 / s": "Sampling interval / s",
   "累计电量截止 / C": "Charge cutoff / C",
-  "未达截止时保护时长 / s（空白为 20 点）": "Guard duration / s (blank for 20 readings)",
+  "未达截止时保护时长 / s": "Guard duration / s",
   "高频 / Hz": "High frequency / Hz",
   "低频 / Hz": "Low frequency / Hz",
   "点数 / 十倍频": "Points / decade",
@@ -589,7 +589,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     }
     if (['charge', 'endE', 'beGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
     if (key === 'beGuard') {
-      node.title = planLabel('保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
+      node.title = planLabel('普通样品留空按记录容量和最长时长保护，台架自检留空按 20 点保护。保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Blank uses the sample recording capacity and time limit or 20 readings for the bench check. Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')

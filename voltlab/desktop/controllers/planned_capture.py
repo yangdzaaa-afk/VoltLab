@@ -331,6 +331,12 @@ def review(api, _cmd, p, *, queue_owner=None):
                     "nominalPoints",
                 )
             }
+        elif row["tech"] == "be":
+            endpoint = dict(
+                ending="sample-be-threshold",
+                maximumSamples=checked["guardPoints"],
+                maximumDurationS=checked["guardSeconds"],
+            )
         elif checked.get("variable"):
             endpoint = dict(ending="cp-potential", maximumSamples=checked["points"])
         elif checked["chargeLimitC"] is not None:
@@ -432,7 +438,11 @@ def _start(api, p):
             or p["port"] != envelope.get("devicePort", p["port"])
             or p["port"] not in capture.candidates()
             or p.get("acceptVariableEndpoint", False)
-            is not (program["chargeLimitC"] is not None or bool(program.get("variable")))
+            is not (
+                row["tech"] == "be"
+                or program["chargeLimitC"] is not None
+                or bool(program.get("variable"))
+            )
             or p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
             or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
             or p.get("acceptRdeDisconnected", False) is not False

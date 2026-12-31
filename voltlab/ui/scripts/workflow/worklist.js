@@ -524,7 +524,7 @@ const batches = (() => {
         row.append(el('p', worklistLabel('运行前人工等待：', 'Manual wait before run: ') + s.waitBefore +
           (confirmed ? worklistLabel(' · 确认记录 ', ' · Confirmed ') + confirmed.replace('T', ' ') : '')))
       }
-      if (s.variableEndpoint) row.append(el('p', worklistLabel('BE 实测截止 · 保护上限 ', 'BE measured endpoint · guard ') + s.guardPoints + worklistLabel(' 点 / 4 秒', ' points / 4 s') + (s.recordedPoints != null ? worklistLabel(' · 实收 ', ' · Recorded ') + s.recordedPoints + worklistLabel(' 点', ' points') : '')))
+      if (s.variableEndpoint) row.append(el('p', worklistLabel('BE 实测截止 · 保护上限 ', 'BE measured endpoint · guard ') + s.guardPoints + worklistLabel(' 点', ' points') + (Number.isFinite(s.guardSeconds) ? ' / ' + Number(s.guardSeconds.toPrecision(8)) + ' s' : '') + (s.recordedPoints != null ? worklistLabel(' · 实收 ', ' · Recorded ') + s.recordedPoints + worklistLabel(' 点', ' points') : '')))
       if (s.chargeEndpoint) row.append(el('p', worklistLabel('i–t 电量/时长截止 · ', 'i-t charge/time endpoint · ') + '|Q| ≥ ' + s.chargeLimitC + ' C / ' + s.maximumDurationS + ' s · ' + s.maximumSamples + worklistLabel(' 点上限', ' samples max') + (s.recordedPoints != null ? worklistLabel(' · 实收 ', ' · Recorded ') + s.recordedPoints + worklistLabel(' 点', ' samples') : '')))
       if (s.timedWindow) row.append(el('p', worklistLabel('IMPT 原厂定时 · 保护上限 ', 'IMPT native timed endpoint · guard ') + s.guardWindows + worklistLabel(' 窗 / ', ' windows / ') + s.guardSeconds + ' s' + (s.recordedPoints != null ? worklistLabel(' · 实际存点 ', ' · Stored points ') + s.recordedPoints : '')))
       if (s.error) row.append(el('p', s.error))

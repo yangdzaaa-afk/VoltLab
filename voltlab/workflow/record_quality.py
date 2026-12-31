@@ -134,6 +134,27 @@ def summarize(db, source, state, rows, options):
         and _count(details[0].get("计划点数"), 2) is not None
         and sample["program"].get("points") == details[0]["计划点数"]
     )
+    sample_be = (
+        context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") == "BE"
+        and context.get("phased") is True
+        and isinstance(sample, dict)
+        and sample.get("scope") == "sample"
+        and isinstance(sample.get("program"), dict)
+        and sample["program"].get("control") == "electrolysis"
+        and sample["program"].get("channels") == len(details)
+        and len(details) in (1, 2)
+        and details[-1].get("电解阶段") == "正式电解"
+        and details[-1].get("结束方式") == "实测电流比/累计电量截止"
+        and _count(details[-1].get("保护点数"), 2) is not None
+        and details[-1]["保护点数"] == sample["program"].get("guardPoints")
+        and details[-1].get("计划点数") is None
+        and (
+            len(details) == 1
+            or details[0].get("电解阶段") == "预电解"
+            and sample["program"].get("prePoints") == details[0].get("计划点数")
+        )
+    )
     sample_cp = (
         context.get("origin") in ("sample-usb", "sample-transport-replay")
         and context.get("method") == "CP"
@@ -195,7 +216,7 @@ def summarize(db, source, state, rows, options):
         else "matched"
         if all(n is not None and p is not None for n, p in zip(counts, planned, strict=True))
         else "variable"
-        if variable
+        if variable or sample_be
         else "unknown"
     )
     device = _device(source, details)

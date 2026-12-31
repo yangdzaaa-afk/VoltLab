@@ -12,7 +12,14 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
-from voltlab.workflow import current_sample, impedance_sample, ocp_sample, pulse_sample, sample_bytes
+from voltlab.workflow import (
+    be_sample,
+    current_sample,
+    impedance_sample,
+    ocp_sample,
+    pulse_sample,
+    sample_bytes,
+)
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream
@@ -40,13 +47,18 @@ class SampleStream(Stream):
         self.scan = self.method in ("CV", "LSV")
         self.steps = self.program.get("control") == "potential-steps"
         fields = self.audit["operationalPlan"]["fields"]
+        self.bulk = None
         self.spectrum = None
         self.pulses = None
         self._preview_until = 0.0
         if self.program.get("control") == "impedance":
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
             self.interval = self.program["interval"]
-        elif self.steps or self.program.get("control") in sample_route.sample_pulse.CONTROLS:
+        elif (
+            self.method == "BE"
+            or self.steps
+            or self.program.get("control") in sample_route.sample_pulse.CONTROLS
+        ):
             self.interval = self.program["interval"]
         else:
             self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
@@ -54,7 +66,13 @@ class SampleStream(Stream):
         self.current = None
         self.ocp = None
         self.matrix = None
-        if self.spectrum:
+        if self.method == "BE":
+            self.bulk = be_sample.ElectrolysisData(self.program, self.audit, self.area)
+            self.width, self.words = (
+                self.program["mode"] + int(self.program["automatic"]),
+                self.program["group"],
+            )
+        elif self.spectrum:
             self.width, self.words = self.spectrum.compound.size, 0
         elif self.program.get("control") in sample_route.sample_pulse.CONTROLS:
             self.pulses = pulse_sample.PulseData(self.native, self.program, self.audit)
@@ -102,6 +120,14 @@ class SampleStream(Stream):
                     "提醒说明": "−1 低于下限，+1 高于上限。仅提醒，不控制电极。",
                 }
             )
+        elif self.bulk:
+            self.info.update(
+                坐标来源="两阶段各自从零计时，每点为完整记录窗平均，另存每次转换与主机接收时间",
+                自动量程=self.program["automatic"],
+                截止依据="主段原始电量或相对首窗的电流比。扣背景仅供分析。",
+            )
+            if not self.program["automatic"]:
+                self.info["灵敏度 / (A/V)"] = 1e-4
         elif self.current:
             self.info.update(
                 坐标来源="各通道独立计时，另存全程累计采样时间和接收时钟",
@@ -157,7 +183,9 @@ class SampleStream(Stream):
             sample_bytes=self.width * self.words if self.pulses else self.width,
             path=None,
         )
-        if self.current and self.program["holdPoints"]:
+        if self.bulk:
+            source.phased, source.lengths = True, self.bulk.lengths
+        elif self.current and self.program["holdPoints"]:
             source.phased, source.lengths = True, self.current.lengths
         profile, _ = offline_profile(
             source,
@@ -172,6 +200,12 @@ class SampleStream(Stream):
             source,
             dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
             folder=folder,
+            follow_phase=bool(
+                self.bulk
+                and self.program["prePoints"]
+                and profile.get("mode", "raw") == "raw"
+                and not profile.get("recipe")
+            ),
         )
         self.preview_deferred = False
         self.waiting = "正在核对固件与标定"
@@ -199,7 +233,9 @@ class SampleStream(Stream):
         with self._point_lock:
             if self.spectrum or self.pulses:
                 return [self.count] * (self.spectrum or self.pulses).channels
-            return self.current.counts.copy() if self.current else [self.count]
+            return (
+                (self.current or self.bulk).counts.copy() if self.current or self.bulk else [self.count]
+            )
 
     def _items(self, status, *, counts=None):
         if counts is None:
@@ -208,8 +244,8 @@ class SampleStream(Stream):
         if self.spectrum or self.ocp or self.pulses:
             items = (self.spectrum or self.ocp or self.pulses).items(title, self.info, status, counts[0])
             return attach_measurement(items, getattr(self, "measurement", None))
-        if self.current:
-            items = self.current.items(title, self.info, status, counts)
+        if self.current or self.bulk:
+            items = (self.current or self.bulk).items(title, self.info, status, counts)
             return attach_measurement(items, getattr(self, "measurement", None))
         count = counts[0]
         name = TraceName(title)
@@ -296,6 +332,12 @@ class SampleStream(Stream):
         items, info, all_items, options = super().view()
         if self.program.get("variable"):
             info.update(total=None, variable=True)
+        if self.bulk:
+            info.update(total=None, variable=True)
+            if not self.trace.get("series", {}).get("main_started") and info["state"] == "stopped":
+                info["message"] = (
+                    "预电解已停止｜正式电解未启动" if self.program["prePoints"] else "电解启动前已停止"
+                )
         if info["state"] == "stopped" and self.quiet_stopped:
             info["capture"]["quietStopped"] = True
         return items, info, all_items, options
@@ -309,7 +351,7 @@ class SampleStream(Stream):
 
     def _point(self, raw, elapsed):
         self._store_point(raw, elapsed)
-        self._digest.update(raw.raw if self.current else raw)
+        self._digest.update(raw.raw if self.current or self.bulk else raw)
 
     def _store_point(self, raw, elapsed):
         if not self.count:
@@ -323,9 +365,9 @@ class SampleStream(Stream):
                 self.count += 1
             self._updated.set()
             return
-        if self.current:
+        if self.current or self.bulk:
             with self._point_lock:
-                self.current.append(raw, elapsed)
+                (self.current or self.bulk).append(raw, elapsed)
                 self.count += 1
             self._updated.set()
             return
@@ -383,6 +425,8 @@ class SampleStream(Stream):
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
                 flexible=tuple(range(len(items)))
                 if self.method == "IMPT"
+                else (len(self.bulk.lengths) - 1,)
+                if self.bulk
                 else (0,)
                 if self.program["chargeLimitC"] is not None or self.program.get("variable")
                 else (),
@@ -397,8 +441,8 @@ class SampleStream(Stream):
             return self.spectrum.matches(items)
         if self.pulses:
             return self.pulses.matches(items, self.count)
-        if self.current:
-            return self.current.matches(items)
+        if self.current or self.bulk:
+            return (self.current or self.bulk).matches(items)
         name, (_, x, y, _) = items[0]
         return (
             len(items) == 1
@@ -477,7 +521,13 @@ class SampleStream(Stream):
             if endpoint and self.method == "i-t":
                 self.info["截止原因"] = endpoint["reasons"]
                 self.info["截止电量 / C"] = endpoint["charge_C"]
-            variable = self.program["chargeLimitC"] is not None
+            if self.bulk and endpoint:
+                self.info["截止原因"] = endpoint["reasons"]
+                self.info["截止电量 / C"] = endpoint["charge_C"]
+                self.info["截止电流比 / %"] = endpoint["ratio_pct"]
+                if self.bulk.counts[-1] < 2:
+                    raise IOError("电解首个记录窗已达到截止，保留原码和电量，未补造第二点")
+            variable = self.method == "i-t" and self.program["chargeLimitC"] is not None
             charge_end = (
                 variable
                 and endpoint
@@ -500,6 +550,22 @@ class SampleStream(Stream):
                     and endpoint["counts"] == (self.current.counts + [0])[:2]
                 )
             )
+            if self.bulk:
+                done = bool(
+                    series.get("state") == "complete"
+                    and self.trace.get("closed") is True
+                    and self.trace.get("exit_sequence") == "sent"
+                    and endpoint
+                    and series["received"] == self.count
+                    and endpoint["index"] == self.bulk.counts[-1]
+                )
+                if (
+                    not done
+                    and self.stop.is_set()
+                    and self.program["prePoints"]
+                    and not series.get("main_started")
+                ):
+                    self.info["停止阶段"] = "预电解已停止｜正式电解未启动"
             if self.method == "IMPT":
                 done = (
                     series.get("state") == "complete"
@@ -557,6 +623,8 @@ class SampleStream(Stream):
                                 if self.spectrum
                                 else self.pulses.words(self.count)
                                 if self.pulses
+                                else self.bulk.words()
+                                if self.bulk
                                 else self.current.words()
                                 if self.current
                                 else self.ocp.rows[: self.count, 2].tolist()

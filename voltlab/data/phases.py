@@ -29,6 +29,15 @@ def sample_hold(name):
     )
 
 
+def sample_electrolysis(name):
+    meta = getattr(name, "metadata", None) or {}
+    return (
+        be.trial(name)
+        and meta.get("格式") == "VoltLab 样品 USB"
+        and meta.get("原码来源") in ("sample-usb", "sample-transport-replay")
+    )
+
+
 def selected(items, context):
     channel = context.get("channel")
     if type(context.get("followPhase", False)) is not bool:

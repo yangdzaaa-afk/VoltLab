@@ -182,7 +182,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-rate", dict(v="201")),
         ("bias", dict(freq="10000")),
         ("bias", dict(freq="2500.5")),
-        ("be-limit", dict(preTime="0.5005")),
+        ("be-limit", dict(preTime="0.0001")),
     ],
 )
 def test_unsupported_options_are_visible_not_rounded_or_replaced(key, fields):
@@ -191,3 +191,20 @@ def test_unsupported_options_are_visible_not_rounded_or_replaced(key, fields):
     result = preview(row)
     assert result["encoding"] == "unmapped" and result["reason"] and "bodySha256" not in result
     assert not any(x["matches"] for x in result["routes"])
+
+
+def test_sub_millisecond_pre_settings_use_the_native_elapsed_clock():
+    from voltlab.experiments import sample_route
+
+    row = design("be-limit")
+    row["fields"].update(preTime="0.5005")
+    result = preview(row)
+    assert result["encoding"] == "calibration" and result["prePoints"] == 6
+    assert not any(x["matches"] for x in result["routes"])
+    native = describe(row, coeff=dict(ratio=1.0))
+    assert (
+        native["encoding"] == "primary" and native["primarySlots"] == [27] and not native["dispatchable"]
+    )
+    plan, review, audit = sample_route.resolve(row)
+    assert review["preSeconds"] == 0.5005 and plan.pre.count == 6
+    assert audit["inputPlan"]["fields"]["preTime"] == "0.5005"

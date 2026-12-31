@@ -39,6 +39,10 @@ def inspect(group, step, items, settings, state, summary):
     ):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
     sample_bytes.verify(items)
+    if nominal.get("control") == "electrolysis":
+        from voltlab.workflow import be_receipt
+
+        return be_receipt.verify(nominal, audit, items, envelope, summary, state)
     if nominal.get("control") == "open-circuit" and state in ("complete", "stopped"):
         from voltlab.workflow import ocp_sample
 

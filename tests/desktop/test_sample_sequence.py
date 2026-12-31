@@ -45,6 +45,10 @@ def sample(api, monkeypatch, request):
         )
         if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa"):
             generator = sample_steps_peer.transcript
+        if row["tech"] == "be":
+            from tests.desktop import sample_be_peer
+
+            generator = sample_be_peer.transcript
         if row["tech"] in ("eis", "impe", "impt"):
             from voltlab.acquisition.checks import spectral
 

@@ -913,6 +913,34 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showSampleBE(box, p) {
+  const t = instrumentLabel
+  const fmt = x => Number(x.toPrecision(8))
+  const add = text => box.append(el('p', text))
+  if (p.prePoints) {
+    add(t('预电解 ', 'Pre-electrolysis ') + p.preV + ' V × ' + p.preSeconds + ' s · ' + p.prePoints +
+      t(' 点。每 0.1 s 记录，首次超过设定时长时切换。中止后不会开始正式电解。', ' readings at 0.1 s. Switch when elapsed time exceeds the setting. Stopping here cancels the main stage.'))
+    add(t('预段残余电流、原始电量和扣背景后的净电量分别保存。', 'Residual current, raw charge and background-corrected charge are saved separately.'))
+  }
+  add(t('正式电解 ', 'Main electrolysis ') + p.mainV + ' V · ' +
+    (p.automatic ? t('自动量程', 'Auto range') : t('固定档 100 µA/V', 'Fixed 100 µA/V')) +
+    t(' · 记录间隔 ', ' · Record interval ') + fmt(p.interval) + ' s' +
+    (p.group > 1 ? t(' · 每点平均 ', ' · Average of ') + p.group + t(' 次读数', ' readings per point') : ''))
+  if (p.requestedInterval !== p.interval) add(t('输入记录间隔 ', 'Requested interval ') + p.requestedInterval +
+    t(' s，原厂按完整 10 ms 采样窗合并。', ' s. Native grouping uses complete 10 ms inputs.'))
+  const limits = []
+  if (p.ratioPercent > 0) limits.push('|I / I₀| < ' + fmt(p.ratioPercent) + '%')
+  if (p.chargeLimitC !== null) limits.push('|Q| ≥ ' + fmt(p.chargeLimitC) + ' C')
+  add(t('实测截止  ', 'Measured endpoint  ') + limits.join(t(' 或 ', ' or ')) +
+    t('。逐窗判断，电量取原始有符号累积值。', '. Each window uses raw signed charge.'))
+  if (p.ratioPercent > 0) add(t('I₀ 取正式段首窗平均电流。首窗为零时电流比无定义。', 'I₀ is the first main window mean. A zero mean leaves the ratio undefined.'))
+  if (p.chargeLimitC && p.chargeLimitC <= p.interval * p.sampleEnvelope.maxCurrentA)
+    add(t('首窗平均电流绝对值约达 ', 'A first-window mean magnitude of about ') +
+      fmt(p.chargeLimitC / p.interval * 1e6) + t(' µA 即会截止。仅一窗时保留原始读数。', ' µA can stop at one window. The raw reading is kept.'))
+  add(t('主段保护上限 ', 'Main-stage guard ') + fmt(p.guardSeconds) + ' s · ' + p.guardPoints +
+    t(' 个记录窗。到时仍未达截止则保留未完成记录并停止序列。预览时长只用于绘图。', ' windows. Expiry stops the sequence and preserves an incomplete record. Preview duration affects the plot only.'))
+}
+
 function showTimedPulse(box, program, raw) {
   const t = instrumentLabel
   const levels = program.levelsV.map((v, i) => program.seconds[i] ?
@@ -1235,7 +1263,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。请核对扫描方向与各段点数。', '. Check the direction and count for each leg.')))
   }
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
-  const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
+  const beEndpoint = label === 'BE' && ['host-be-threshold', 'sample-be-threshold'].includes(reviewed.ending)
   const imptEndpoint = label === 'IMPT' && reviewed.ending === 'native-timed-window'
   const itEndpoint = label === 'i-t' && reviewed.ending === 'host-it-charge-or-time'
   const currentEndpoint = sample && reviewed.ending === 'cp-potential'
@@ -1257,6 +1285,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (imptEndpoint) {
     box.append(el('p', reviewed.row.name + ' · IMPT · ' + instrumentLabel('设定存点间隔 ', 'Requested storage interval ') + reviewed.spacingSeconds + ' s · ' + instrumentLabel('原厂逻辑时长 ', 'Native logical duration ') + reviewed.durationSeconds + ' s'))
     box.append(el('p', instrumentLabel('连续接收完整阻抗窗，只按原厂定时判据存点；首次存点重置逻辑时钟，截止在首个符合时长的存点之后，实际用时可能更长。图沿用实际接收秒数，原厂整数秒另存。保护上限为 '+reviewed.endpointGuardPoints+' 窗、'+reviewed.endpointGuardSeconds+' 秒。', 'Complete windows are continuously received, with storage following the native timing rule. The first stored point resets the logical clock; the first qualifying point ends the run, so actual time may be longer. Plots use actual receipt seconds; native integer seconds are retained separately. Guard limits are '+reviewed.endpointGuardPoints+' windows / '+reviewed.endpointGuardSeconds+' s.')))
+  } else if (beEndpoint && sample) {
+    showSampleBE(box, program)
   } else if (beEndpoint) {
     box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
     if (reviewed.preElectrolysis) {

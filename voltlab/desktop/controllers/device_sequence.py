@@ -73,6 +73,8 @@ def _settle_step(b, g, s):
         points = (
             sum(len(data[1]) for _, data in items)
             if s["scope"] == SAMPLE and s["type"] == "CP"
+            else len(items[-1][1][1])
+            if s["scope"] == SAMPLE and s["type"] == "BE"
             else len(items[0][1][1])
         )
         if state == "incomplete" and b.run.state == "error":
@@ -497,6 +499,7 @@ def advance(api, p):
                     if f.get("ending")
                     in (
                         "host-be-threshold",
+                        "sample-be-threshold",
                         "native-timed-window",
                         "host-it-charge-or-time",
                         "cp-potential",

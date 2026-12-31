@@ -126,3 +126,21 @@ def repeated_scan_range(stop, last_conversion):
         and 400 <= stop["quiet_ms"] <= 3500
         and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"])
     )
+
+
+def check_be_handoff(stop, *, cancelled_fragment=b""):
+    """Require an intact pre-stage exit, clean drain and independent echo."""
+    tail = inspect(stop)
+    replies = stop.get("replies", [])
+    if (
+        tail.tail != MARKER
+        or tail.excess
+        or tail.interrupted != cancelled_fragment
+        or tail.marker != len(MARKER)
+        or stop.get("format") != 1
+        or not 400 <= stop.get("quiet_ms", 0) <= 3500
+        or len(replies) != 2
+        or replies[1] != "aa"
+        or replies[0] not in ("e0" * n + "55" for n in range(33))
+    ):
+        raise ValueError("BE 预电解停止标记、排空或握手未确认，禁止进入正式电解")

@@ -69,7 +69,9 @@ class History(CoulometryHost):
             if self.plan.automatic:
                 raw.append(4 if main and self.threshold else 3 + j % 4)
             raw.extend((timing.divider * (32768 + delta) + j % 7).to_bytes(timing.width, "little"))
-        self.rx += bytes(raw)
+        raw = self.stage_bytes(main, bytes(raw))
+        assert len(raw) == n * spec.size
+        self.rx += raw
         rec = Receiver(spec)
         self.store = history.Storage(timing, self.capacity)
         self.metrics = []
@@ -81,6 +83,9 @@ class History(CoulometryHost):
                     assert value.ratio is not None
                     self.metrics.append(value.ratio)
         assert rec.close() == "payload" and rec.count == n
+
+    def stage_bytes(self, main, generated):
+        return generated
 
     def compare(self):
         s = self.store

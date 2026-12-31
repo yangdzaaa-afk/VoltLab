@@ -65,16 +65,16 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             raise ValueError("记录清单不完整")
         context = settings.get("capture")
         independent = current and we1_data.independent(context, rows, source)
-        current_hold = (
+        sample_phases = (
             current
             and isinstance(context, dict)
             and context.get("phased") is True
-            and context.get("method") == "CP"
+            and context.get("method") in ("CP", "BE")
             and (source, context.get("origin"))
             in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
         )
         split = (
-            not current_hold
+            not sample_phases
             and source == "capture"
             and current
             and isinstance(context, dict)
@@ -98,7 +98,7 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
                 and settings["batch"].get("transport") == "memory-usb"
             ),
             split=split,
-            independent=independent or current_hold,
+            independent=independent or sample_phases,
         )
         if (
             counts is None
@@ -123,7 +123,13 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             meta = result[0][0].metadata
             if "实验方案" in meta or "design" in (meta.get("WE1 原始记录") or {}):
                 we1_data.check_complete(result, stopped=True)
-        if current_hold:
+        if sample_phases and context["method"] == "BE":
+            from voltlab.workflow import be_sample
+
+            be_sample.validate(result, complete=state == "complete" and counts is None)
+            if not raw_sample_channels:
+                result = phases.available(result, settings)
+        elif sample_phases:
             from voltlab.workflow.current_sample import validate_order
 
             if not all(phases.sample_hold(n) for n, _ in result):
