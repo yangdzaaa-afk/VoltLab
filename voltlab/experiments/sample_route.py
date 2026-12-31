@@ -36,16 +36,21 @@ def setpoint(native, method, ratio):
     return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
 
 
-def collect_windows(link, spec, received, cancel, limit, threshold=None):
-    """Trip on every conversion, even if several are averaged into one plotted point."""
-    series = link.trace["series"]
-    unit = (
+def conversion_channel(spec):
+    """The same physical conversion and limits apply on receipt and on VLT replay."""
+    return (
         spec
         if spec.reads == 1
         else replace(
             spec, reads=1, length=spec.length * spec.reads, step=0.001, interval=0.001 / spec.rate
         )
     )
+
+
+def collect_windows(link, spec, received, cancel, limit, threshold=None):
+    """Trip on every conversion, even if several are averaged into one plotted point."""
+    series = link.trace["series"]
+    unit = conversion_channel(spec)
     buffer = bytearray()
     count = 0
     charge = 0.0
@@ -64,6 +69,10 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
             received(bytes(buffer), elapsed)
             buffer.clear()
             count += 1
+            if spec.mode == 14 and count == spec.length:
+                # Keep the exact last conversion of the final display window.
+                # An intervening range byte is not a sample or part of one.
+                series["last_conversion_hex"] = raw.hex()
             if spec.method == "i-t":
                 # Match the calibrated ADC decoder exactly, including float32
                 # rounding, signed cancellation and equality at the limit.
@@ -231,6 +240,33 @@ def checked(binding, row, program):
     return limit
 
 
+def scan_range_repeat(trace, native, last):
+    """Match a 22.02 terminal tag only after all scheduled words and idle requests."""
+    series = trace["series"]
+    spec = series["spec"]
+    steps = trace["steps"]
+    finish = [int.from_bytes(pkt[:2], "little") for pkt, _ in native.finish]
+    return (
+        trace["firmware"].get("version") == "22.02"
+        and trace["firmware"].get("revision") == "2022-10-11"
+        and series.get("external") is True
+        and spec["method"] in ("CV", "LSV")
+        and spec["mode"] == native.timing.mode == 14
+        and spec["reads"] == native.reads
+        and spec["length"] == series["received"] == native.timing.count
+        and series["conversions"] == native.timing.count * native.reads
+        and not series.get("window_prefix_hex")
+        and not series.get("partial_hex")
+        and not series.get("partial_bytes")
+        and "rejected" not in series
+        and series.get("last_conversion_hex") == last.hex()
+        and trailer.repeated_scan_range(trace["stop"], last)
+        and bool(finish)
+        and all(step.get("complete") is True for step in steps)
+        and [step["slot"] for step in steps[-len(finish) :]] == finish
+    )
+
+
 def scan_tail_predates_stop(trace, native):
     """Only classify a fully accounted pre-ESC backlog after a clean native finish.
 
@@ -383,7 +419,17 @@ def execute(
                 # residual bytes require a failed/incomplete record.
                 for pkt, ms in native.finish:
                     link.request(pkt, wait_ms=ms)
-                if launched and receipt.excess:
+                if (
+                    launched
+                    and receipt.excess
+                    and done
+                    and link.aligned
+                    and scan_range_repeat(
+                        trace, native, bytes.fromhex(series.get("last_conversion_hex", ""))
+                    )
+                ):
+                    series["post_stop_range"] = receipt.tail[0]
+                elif launched and receipt.excess:
                     series["state"] = "review"
                     if done and link.aligned and scan_tail_predates_stop(trace, native):
                         # All finish requests succeeded. Never append residual words,

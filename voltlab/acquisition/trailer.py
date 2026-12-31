@@ -102,3 +102,27 @@ def tafel_boundary(stop, *, check_echo=True):
         and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
     )
 
+
+def repeated_scan_range(stop, last_conversion):
+    """22.02 mode 14. One repeated terminal range byte between ESCs, never a value."""
+    r = inspect(stop)
+    depth = stop.get("after_esc")
+    return (
+        type(last_conversion) is bytes
+        and len(last_conversion) == 3
+        and 0 <= last_conversion[0] <= 12
+        and stop.get("format") == 1
+        and stop.get("sent") == 2
+        and not r.interrupted
+        and not r.missing
+        and r.excess == 1
+        and r.marker == len(MARKER)
+        and r.tail == last_conversion[:1] + MARKER
+        and type(stop.get("before_esc")) is int
+        and stop["before_esc"] == 0
+        and depth == [1, len(MARKER) + 1]
+        and all(type(n) is int for n in depth)
+        and type(stop.get("quiet_ms")) in (int, float)
+        and 400 <= stop["quiet_ms"] <= 3500
+        and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"])
+    )

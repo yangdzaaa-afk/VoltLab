@@ -156,7 +156,7 @@ def post_stop_fragment(trace, plan, spec):
         if n != 1 or not receipt.tail or not series["readings"]:
             return False
         last = bytes.fromhex(series["readings"][-1]["raw_hex"])
-        if len(last) != spec.size or not 0 <= last[-3] <= 12 or last[-3] != receipt.tail[0]:
+        if len(last) != spec.size or not trailer.repeated_scan_range(stop, last[-3:]):
             return False
     return (
         trace["firmware"]["version"] == "22.02"

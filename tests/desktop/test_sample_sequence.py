@@ -37,7 +37,7 @@ def sample(api, monkeypatch, request):
     def local(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM3", "sim-only")
         row = {k: v for k, v in rows[len(calls)].items() if k != "waitBefore"}
-        wire = (Replay if not calls else peer)(row, getattr(request, "param", None)).wire
+        wire = (Replay if row["tech"] == "it" else peer)(row, getattr(request, "param", None)).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -238,3 +238,97 @@ def test_missing_quiet_monitor_receipt_blocks_next_sample(api, sample, monkeypat
     _, receipt = finished(api, p, first)
     assert receipt["state"] == "stopped" and "静置" in receipt["error"]
     assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "cv",
+        "lsv",
+        "wrong",
+        "two",
+        "late",
+        "broken_exit",
+        "changed_file",
+        "forged_tag",
+        "prior_trip",
+        "fixed",
+    ],
+)
+def test_auto_range_tail_requires_exact_last_conversion_and_idle_receipt(api, sample, monkeypatch, case):
+    from tests.desktop import test_sample_sequence as suite
+    from voltlab.acquisition import ocpt_run
+
+    calls, rows = sample
+    rows[:] = [scan("lsv" if case == "lsv" else "cv", case != "fixed"), design()]
+    rows[0]["fields"]["qt"] = "0.12"
+    original = peer
+
+    def inject(row, fault):
+        binding = original(row, fault)
+        w = binding.wire
+        i = w.finish_at - 2
+        last = w.words[-1][:1]
+        extra = last if case != "wrong" else w.words[-2][:1]
+        if case == "two":
+            extra += b"\x00"
+        if case == "late":
+            w.events[i + 1] = (bytes([27]), extra + ocpt_run.MARKER)
+        else:
+            w.events[i] = (bytes([27]), extra)
+        if case == "broken_exit":
+            w.events[-1] = (b"invalid", b"")
+        w.events[w.finish_at] = (b"\x55", b"\xe0" * 5 + b"\x55")
+        return binding
+
+    monkeypatch.setattr(suite, "peer", inject)
+    g = ok(api, "deviceQueueReview", dict(title="scan boundary", samples=rows))
+    p = confirmed(api, g)
+    first = next_(api, p)
+    run = api._session
+    run.thread.join(8)
+    assert not run.thread.is_alive()
+    trace = run.trace
+    assert trace["closed"] and trace["stop"]["trailing_bytes"] == (13 if case == "two" else 12)
+    valid = case in ("cv", "lsv", "changed_file", "forged_tag", "prior_trip")
+    assert trace["exit_sequence"] == ("sent" if valid else "pending")
+    assert run.state == ("complete" if valid else "error"), run.error
+    items, _, state = sessions.load(run.path)
+    name, (_, x, y, _) = items[0]
+    assert len(x) == len(y) == run.total
+    assert state == ("complete" if valid else "incomplete")
+    if valid:
+        code = int(name.source["量程码"][-1])
+        assert code == calls[0].words[-1][0] == trace["series"]["post_stop_range"]
+        assert (
+            name.metadata["样品采集核查"]["stop"]["tail_hex"] == (bytes([code]) + ocpt_run.MARKER).hex()
+        )
+    if case in ("changed_file", "forged_tag", "prior_trip"):
+        load = sessions.load
+
+        def altered(*args, **kwargs):
+            data, settings, status = load(*args, **kwargs)
+            n = data[0][0]
+            if case == "prior_trip":
+                # A mode 14 plot shows the final sample of each window, but
+                # the previous sample must also have respected the limit.
+                n.source["原码字节 1–3 / LE"][0] = (40000 << 8) | 3
+            elif case == "changed_file":
+                n.source["原码字节 4–6 / LE"][-1] += 1
+            else:
+                tx = n.metadata["样品采集核查"]
+                tx["series"]["post_stop_range"] = code + 1
+                tx["stop"]["tail_hex"] = (bytes([code + 1]) + ocpt_run.MARKER).hex()
+            return data, settings, status
+
+        monkeypatch.setattr(sessions, "load", altered)
+    _, receipt = finished(api, p, first)
+    if case in ("cv", "lsv"):
+        assert receipt["state"] == "running" and receipt["done"] == 1, receipt
+        assert len(calls) == 1
+        step = next_(api, p)
+        _, last = finished(api, p, step)
+        assert last["state"] == "complete" and last["done"] == len(calls) == 2
+    else:
+        assert receipt["state"] == "stopped" and len(calls) == 1 and receipt["error"]
+        assert not api.call("deviceQueueAdvance", p)["ok"]
