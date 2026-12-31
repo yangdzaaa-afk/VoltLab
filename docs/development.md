@@ -91,12 +91,16 @@ python -X utf8 -m voltlab
 |---|---|
 | Python 格式和导入、脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
 | Windows 隐藏窗口，模拟 CV 寻峰、标注、多窗口项目、历史、目录监测和文本回读 | `python -X utf8 -m tools.check_desktop` |
-| 普通样品改动优先执行，含入口隔离、模拟采集、停止、序列、存档重开与窗口脚本 | `python -X utf8 -m tools.check --focus sample` |
+| 方法专项，示例同时选择共用扫描驱动的 CV 和 LSV | `python -X utf8 -m tools.check --focus sample --methods CV LSV` |
+| 共享驱动或存档改动，示例合并验证 CP 和 HMV。只查共享路径可省略方法参数 | `python -X utf8 -m tools.check --focus sample-core --methods CP HMV` |
+| 普通样品阶段回归，包含全部样品方法、共享保护、序列和重开 | `python -X utf8 -m tools.check --focus sample` |
 | WE1 台架专项，附带样品隔离检查 | `python -X utf8 -m tools.check --focus we1` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
 | 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |
 | 指定本机原厂样本复核 | [工具用法与输入说明](../tools/README.md) |
+
+一次选覆盖当前改动的最小层级，不串行跑三层。方法按共用编码或采集通路分组，重复指定会合并。方法名不区分大小写，支持 i-t、IMP、OCPT。新增通路需在 `tools/check.py` 的 FAMILIES 登记对应测试文件。未登记的方法名会报错。方法和共享检查始终验证入口隔离、电流越限、人工停止、通信尾部、退出互锁和原码变更后禁止续跑。阶段回归自动发现全部样品测试文件，保留完整历史覆盖。整批结束或影响范围不明时跑一次阶段回归，同版直接全仓时不再另跑。
 
 样品专项只运行相关离线用例和窗口脚本，缺 Node 会报错。它不能替代集成前的全仓检查、真实 Windows 窗口操作或仪器验收。复盘和交接应说明用户能从哪个入口做什么、具体缺口和影响，不单报用例数量。
 

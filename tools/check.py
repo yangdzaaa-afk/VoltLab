@@ -32,15 +32,99 @@ def sample_tests():
     return (*required, *(path for path in discovered if path not in required))
 
 
+# Tests sharing an encoder/decoder run as one family. The keys select tests
+# only; hardware capabilities always come from the application.
+FAMILIES = {
+    "it": ("route", "charge", "voltage"),
+    "cv lsv": ("scan",),
+    "scv tafel": ("linear",),
+    "ca cc step": ("steps",),
+    "dpv npv dnpv swv": ("pulse",),
+    "dpa ddpa tpa": ("chrono_pulse",),
+    "acv shacv": ("sine",),
+    "ftacv": ("fourier",),
+    "ipad": ("integrated",),
+    "cp cpcr istep": ("current",),
+    "eis impe impt": ("impedance",),
+    "ocp": ("ocp",),
+    "be": ("be",),
+    "ssf": ("ssf",),
+    "hmv": ("hmv",),
+}
+# A method change must still exercise real controller boundaries, current
+# trips, interrupted reads, exit interlocks and refusal of altered ADC data.
+PROTECTIONS = (
+    "tests/desktop/test_sample_entry_ui.py",
+    "tests/desktop/test_sample_boundary.py::test_rejected_samples_never_switch_target_or_reuse_previous_token",
+    "tests/desktop/test_sample_sequence.py::test_abort_never_advances",
+    "tests/desktop/test_sample_sequence.py::test_changed_adc_column_cannot_authorize_next_step",
+    "tests/desktop/test_real_device_boundary.py",
+    "tests/acquisition/test_device_gate.py",
+    "tests/acquisition/test_trailer.py",
+    "tests/desktop/test_check_scopes.py",
+)
+SHARED = (
+    "tests/desktop/test_sample_boundary.py",
+    "tests/desktop/test_sample_route.py",
+    "tests/desktop/test_sample_sequence.py",
+    "tests/desktop/test_sample_quiet.py",
+    "tests/desktop/test_sample_setup.py",
+    "tests/desktop/test_sample_startup.py",
+    "tests/desktop/test_sample_preparation.py",
+    "tests/desktop/test_record_quality.py",
+    "tests/desktop/test_plan_status.py",
+    "tests/desktop/test_device_sequence_ui.py",
+    "tests/experiments/test_sample_plan.py",
+    "tests/experiments/test_sample_preparation.py",
+)
+
+
+def sample_selection(methods=(), *, shared=False):
+    """Select whole test modules, never a substring of a pytest name."""
+    groups = {key: names for group, names in FAMILIES.items() for key in group.split()}
+    aliases = {"i-t": "it", "imp": "eis", "ocpt": "ocp"}
+    selected = list(PROTECTIONS)
+    if not methods and not shared:
+        selected.extend(sample_tests())
+        selected.extend(("tests/desktop/test_device_sequence.py", "tests/desktop/test_package.py"))
+    if shared or not methods:
+        selected.extend(SHARED)
+    for raw in methods:
+        key = raw.lower()
+        key = aliases.get(key, key)
+        if key not in groups:
+            raise ValueError(f"没有已登记的方法专项 {raw}，请指定方法代码或执行完整样品回归")
+        selected.extend(f"tests/desktop/test_sample_{name}.py" for name in groups[key])
+    # Pytest can run the same test twice if both a module and a node are passed.
+    unique = dict.fromkeys(selected)
+    return tuple(p for p in unique if "::" not in p or p.split("::", 1)[0] not in unique)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--focus",
-        choices=("sample", "we1"),
+        choices=("sample", "sample-core", "we1"),
         help="Only affected tests. No USB, SSH, packaging or hardware access.",
     )
+    parser.add_argument(
+        "--methods",
+        nargs="+",
+        default=(),
+        metavar="METHOD",
+        help="Include method families and essential protections, e.g. --focus sample --methods CV LSV",
+    )
     args = parser.parse_args(argv)
-    if args.focus == "sample":
+    if args.methods and args.focus not in ("sample", "sample-core"):
+        parser.error("--methods 仅配合 --focus sample 或 --focus sample-core 使用")
+    if args.focus in ("sample", "sample-core"):
+        shared = args.focus == "sample-core"
+        try:
+            targets = sample_selection(args.methods, shared=shared)
+        except ValueError as exc:
+            parser.error(str(exc))
+        title = "共享驱动" if shared else "方法专项" if args.methods else "阶段回归"
+        print("普通样品", title, *args.methods, f"· {len(targets)} 个测试目标", flush=True)
         node = shutil.which("node")
         if not node:
             raise SystemExit("普通样品窗口检查需要 Node.js，不能跳过")
@@ -48,22 +132,8 @@ def main(argv=None):
         for script in files:
             if script.name in {"main.js", "tools.js", "instrument.js", "planning.js", "device_queue.js"}:
                 subprocess.run([node, "--check", str(script)], cwd=ROOT, check=True)
-        check(
-            "pytest",
-            "-q",
-            "--tb=short",
-            *sample_tests(),
-            "tests/desktop/test_plan_status.py",
-            "tests/desktop/test_real_device_boundary.py",
-            "tests/desktop/test_device_sequence.py",
-            "tests/desktop/test_device_sequence_ui.py",
-            "tests/desktop/test_record_quality.py",
-            "tests/desktop/test_package.py",
-            "tests/acquisition/test_device_gate.py",
-            "tests/experiments/test_sample_plan.py",
-            "tests/experiments/test_sample_preparation.py",
-        )
-        print("普通样品离线专项通过，未使用真实设备")
+        check("pytest", "-q", "--tb=short", *targets)
+        print(f"普通样品{title}通过，未使用真实设备")
         return
     packages = ("voltlab", "tools", "tests")
     check("ruff", "check", "--no-cache", *packages)
