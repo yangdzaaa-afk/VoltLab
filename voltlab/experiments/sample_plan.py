@@ -12,10 +12,10 @@ from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.requests import SITES, WORDS, check_method_slot, inspect_request
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.operating_plan import compile_operating_plan
+from voltlab.experiments.sample_preparation import SUPPORTED, nominal_sample
 from voltlab.experiments.station import resolve_trial, validate
 from voltlab.formats.chi_archive import NUMBER
 
-SUPPORTED = {"cv": "CV", "lsv": "LSV", "it": "i-t"}
 PLAN_FIELDS = {
     "tech",
     "name",
@@ -188,43 +188,7 @@ def compile_sample_plan(row):
     coordinates = compile_operating_plan(normalized)
     f, samples = resolve_trial(normalized, SUPPORTED)
     method = SUPPORTED[row["tech"]]
-    nominal = dict(
-        sampleCount=samples,
-        durationS=info["duration"],
-        quietS=f["qt"],
-        provenance="offline-nominal-plan",
-        actualHardwareCountVerified=False,
-    )
-    if method in ("CV", "LSV"):
-        if method == "CV":
-            up = f["pn"] == "p"
-            n = int(f["cl"])
-            last = f.get("endE", f["eh" if up == bool(n % 2) else "el"])
-            nominal.update(segments=n, lowV=f["el"], highV=f["eh"])
-        else:
-            last = f["ef"]
-            up = last > f["ei"]
-        nominal.update(
-            startV=f["ei"],
-            endV=last,
-            scanRateVPerS=f["v"] / 1000,
-            stepV=f["si"] / 1000,
-            intervalS=f["si"] / f["v"],
-            direction="increasing" if up else "decreasing",
-            acquisitionDurationS=info["duration"] - f["qt"],
-        )
-    else:
-        nominal.update(
-            setpointV=f["ei"],
-            intervalS=f["dt"],
-            acquisitionDurationS=f["duration"],
-            cutoff=dict(
-                timeS=f["duration"],
-                chargeC=f.get("charge"),
-                firstConditionTarget=f.get("charge") is not None,
-                verifiedHardwareStop=False,
-            ),
-        )
+    nominal = nominal_sample(method, f, info, samples)
     host = _host_inputs(method, f)
     plan = _bench_equivalent(row, f, samples)
     unresolved = [
