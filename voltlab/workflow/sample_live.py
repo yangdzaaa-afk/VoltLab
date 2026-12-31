@@ -147,6 +147,18 @@ class SampleStream(Stream):
                 电流保护="逐个采样分量检查，保存原码和分量电流",
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
+            if self.pulses.fourier is not None:
+                from voltlab.data.fourier import Sampling
+
+                g = self.pulses.fourier
+                self.info.update(Sampling(g.points, g.frequency, g.count, g.segments).metadata())
+                self.info.update(
+                    坐标来源="按采集点号计算直流偏置，不含正弦激励。使用完整周期计算谐波。",
+                    电流方向="采集负号 · FTACV",
+                    电流保护="逐点检查原始电流和 ADC 过载",
+                )
+                self.info["时钟折算频率 / Hz"] = self.program["clockHz"]
+                self.info["正弦幅度 / mV"] = self.program["pulseMV"]
             if self.pulses.sine:
                 if self.program["automatic"]:
                     self.info.pop("灵敏度 / (A/V)")

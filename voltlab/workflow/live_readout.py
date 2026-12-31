@@ -7,7 +7,7 @@ import numpy as np
 TIME_CURRENT = {"i-t", "CA", "STEP", "BE"}
 SINE = {"ACV", "SHACV"}
 PULSE_SWEEP = {"DPV", "SWV", "NPV", "DNPV"} | SINE
-SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL"} | PULSE_SWEEP
+SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL", "FTACV"} | PULSE_SWEEP
 RECEIVER_CHARGE = TIME_CURRENT | {"CV", "LSV"}
 VOLTAGE = {"OCPT", "CP", "CPCR", "ISTEP", "PSA"}
 

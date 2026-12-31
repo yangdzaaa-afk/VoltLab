@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 MAX_BYTES = 4096
 MARKER = b"\x55" + b"\xe0" * 10
+FT_MARKER = b"\x55" + b"\xe0" * 15 + b"\x55\x55"
 
 
 @dataclass(frozen=True)

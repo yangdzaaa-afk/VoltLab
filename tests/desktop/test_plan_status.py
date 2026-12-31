@@ -43,11 +43,24 @@ def test_window_view_flags_are_not_instrument_options(monkeypatch, detail, case)
     assert received == [detail] and report["coordinateAudit"]["inputPlan"] == row
     diagnostics = preview(row)
     assert any(route["matches"] for route in diagnostics["routes"])
-    if row["tech"] in ("scv", "tafel", "ipad"):
+    if row["tech"] in ("scv", "tafel", "ipad", "ftacv"):
         current = report["nativeProgram"]
         assert current["samplePlan"] == dict(matches=True, points=diagnostics["points"])
         assert current["routes"] == [] and not current["sampleAllowed"] and not current["dispatchable"]
-        assert current["bodySha256"] == diagnostics["bodySha256"]
+        if row["tech"] == "ftacv":
+            from voltlab.experiments import sample_route
+
+            assert current["encoding"] == diagnostics["encoding"] == "calibration"
+            assert current["required"] == diagnostics["required"]
+            calibrated = describe(row, coeff=dict(ratio=1.0, waveFactor=1.0))
+            native, program, _ = sample_route.resolve(row)
+            assert calibrated["bodySha256"] == program["requestSha256"]
+            assert (
+                calibrated["waveformSha256"]
+                == sha256(b"".join(a + b for a, b in native.grid.tables)).hexdigest()
+            )
+        else:
+            assert current["bodySha256"] == diagnostics["bodySha256"]
     else:
         assert report["nativeProgram"] == diagnostics
     bad = planning.preview_wave(None, None, dict(payload, unknownControl=True))["nativeProgram"]

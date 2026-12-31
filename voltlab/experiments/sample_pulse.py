@@ -1,6 +1,6 @@
 """Raw electrode coordinates and protection for pulse and AC voltammetry."""
 
-from voltlab.acquisition.checks import chrono_pulse, integrated, pulse_scan
+from voltlab.acquisition.checks import chrono_pulse, ft_scan, integrated, pulse_scan
 from voltlab.acquisition.decoders import pulse_clock
 from voltlab.acquisition.decoders.adc import single, word
 
@@ -9,7 +9,8 @@ from .bench_impedance import integer, number
 SCANS = frozenset(("dpv", "npv", "dnpv", "swv"))
 TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS) | {"ipad"}
 SINE = frozenset(("acv", "shacv"))
-METHODS = SCANS | TIMED | SINE
+WAVES = SINE | {"ftacv"}
+METHODS = SCANS | TIMED | WAVES
 CONTROLS = ("pulse-scan", "pulse-time")
 
 
@@ -128,7 +129,44 @@ def describe_integrated(native, row):
     )
 
 
+def describe_fourier(native):
+    p = native.grid
+    low, high = native.extrema(0)
+    return dict(
+        control="pulse-scan",
+        lowV=low,
+        highV=high,
+        startV=p.start,
+        endV=p.end,
+        pulseMV=p.amplitude * 1000,
+        incrementMV=abs(p.increment) * 1000,
+        channels=1,
+        words=1,
+        frameBytes=2,
+        hostEnd=True,
+        frequencyHz=p.frequency,
+        clockHz=native.clock,
+        segments=p.segments,
+        periodPoints=p.points,
+        outputBand=native.band,
+        waveformId=native.identifier,
+    )
+
+
 def compile_adc(row, code, *, ratio):
+    if row["tech"] == "ftacv":
+        f = row["fields"]
+        return ft_scan.encode(
+            float(number(f["ei"])),
+            float(number(f["ef"])),
+            float(number(f["amp"]) / 1000),
+            float(number(f["freq"])),
+            integer(f["points"], "每周期点数"),
+            integer(f["total"], "总点数"),
+            integer(f["segments"], "扫描段数"),
+            code,
+            ratio,
+        )
     if row["tech"] == "ipad":
         f = row["fields"]
         seconds = tuple(
@@ -145,6 +183,8 @@ def compile_adc(row, code, *, ratio):
 
 
 def describe(native, row):
+    if row["tech"] == "ftacv":
+        return describe_fourier(native)
     if row["tech"] == "ipad":
         return describe_integrated(native, row)
     if row["tech"] in SINE:
@@ -178,6 +218,8 @@ def channel(native, row, coeff):
     t = native.timing
     method = row["tech"].upper()
     f = row["fields"]
+    if method == "FTACV":
+        return native.grid.channel(coeff)
     if row["tech"] in SINE or method == "IPAD":
         from voltlab.acquisition.decoders.pulse_adc import Pulse
 
@@ -234,6 +276,8 @@ def currents(spec, point):
             )
             for i, c in enumerate(point.counts)
         )
+    if spec.method == "FTACV":
+        return point.values, volts
     return tuple(single(v * point.sensitivity) for v in volts), volts
 
 

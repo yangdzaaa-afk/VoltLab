@@ -6,7 +6,7 @@ from threading import Event
 from tests.desktop.test_sample_route import Replay, design
 from voltlab.acquisition import ocpt_run
 from voltlab.acquisition.calibration import DAC_REFERENCES, converter_fields
-from voltlab.acquisition.checks import sine
+from voltlab.acquisition.checks import ft_scan, sine
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.link660 import ADC_RECORD_QUERY
 from voltlab.experiments import sample_route
@@ -27,6 +27,19 @@ def experiment(method, **kw):
         bias="off",
         auto="off",
     )
+    if method == "ftacv":
+        fields = {k: FIELDS[k][1] for k in METHODS[method][1]}
+        fields.update(
+            ei=".32746",
+            ef=".64",
+            segments="2",
+            amp="31",
+            freq="12.5",
+            points="32",
+            total="8192",
+            qt="0",
+            sens="1e-3",
+        )
     fields.update(kw)
     return dict(design(), name=method.upper() + " synthetic", tech=method, fields=fields)
 
@@ -50,7 +63,10 @@ def transcript(row, fault=None):
     wire.pause = Event()
     cal = calibration(wire, fault != "calibration")
     p, program, _ = sample_route.resolve(row)
-    wave = sine.waveform(p, cal["dac"][p.band - 2]["factor"] if fault != "calibration" else 1.0)
+    ft = program["method"] == "FTACV"
+    wave = (ft_scan if ft else sine).waveform(
+        p, cal["dac"][p.band - 2]["factor"] if fault != "calibration" else 1.0
+    )
     wire.primary = p.request
     startup = round((32768 - p.initial * 32768 / 10) * 50000).to_bytes(4, "little")
     key = p.identifier.to_bytes(2, "little")
@@ -59,7 +75,7 @@ def transcript(row, fault=None):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
     for i, (pkt, _) in enumerate(p.setup):
-        if i == 19:
+        if i == (21 if ft else 19):
             tx(ocpt_run._packet(2))
         if pkt == sine.QUERY:
             tx(pkt, key)
@@ -72,53 +88,69 @@ def transcript(row, fault=None):
         else:
             tx(pkt, startup if pkt == CHECK else b"")
     tx(p.request)
-    divisor = p.timing.low * (p.groups >> 2)
-    count = program["points"]
-    wire.words = []
-    for i in range(count):
-        groups = (32709 + i * 2, 32746 + i, 32788 + i * 3, 32753 - i)
-        extra = (32856, 32655)
-        if i == 4:
-            if fault == "current":
-                groups = (38100,) * 4
-            if fault == "aux":
-                extra = (33001, 28070)
-            if fault == "bad-word":
-                groups = (65536,) * 4
-        wire.words.append(
-            b"".join((g * divisor + 1).to_bytes(5, "little") for g in groups) + pack("<HH", *extra)
-        )
-    limit = (
-        4
-        if fault in ("aux", "current", "bad-word", "stop", "prefix", "broken-ack")
-        else count - 1
-        if fault == "last"
-        else count
-    )
-    if program["automatic"]:
-        # Four ordinary points. At the next position the native selector
-        # moves 3->4->5->4 and then stays at 4 despite the weak signal.
-        for i in range(4):
-            wire.words[i] = wire.words[i][:20] + pack("<HH", 35100, 30500)
-        small = wire.words[4]
-        peak = small[:20] + pack("<HH", 65100, 501)
-        wire.words[4:4] = [small, small, peak]
-        wire.events.extend([(b"\0", b"")] * 8)
-        if fault in ("limit-trial", "railed", "inverted"):
-            hi, lo = {
-                "limit-trial": (40100, 32300),
-                "railed": (65535, 32000),
-                "inverted": (32121, 33000),
-            }[fault]
-            wire.words[4] = small[:20] + pack("<HH", hi, lo)
-        elif fault != "short-trial":
-            wire.events.append((b"\x01\x04", b""))
-            if fault not in ("stop-trial", "partial-trial"):
-                wire.events.extend([(b"\x01\x05", b""), (b"\x01\x04", b"")])
-                wire.events.extend([(b"\0", b"")] * (2 * (count - 4) - int(fault == "decision-only")))
+    if ft:
+        from math import pi, sin
+
+        limit = 127
+        wire.words = [
+            pack("<H", 32768 + round(250 * sin(2 * pi * i / p.grid.points)))
+            for i in range(program["points"])
+        ]
+        if fault == "current":
+            wire.words[31] = pack("<H", 49000)
     else:
-        wire.events.extend([(b"\0", b"")] * limit)
-    wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
+        divisor = p.timing.low * (p.groups >> 2)
+        count = program["points"]
+        wire.words = []
+        for i in range(count):
+            groups = (32709 + i * 2, 32746 + i, 32788 + i * 3, 32753 - i)
+            extra = (32856, 32655)
+            if i == 4:
+                if fault == "current":
+                    groups = (38100,) * 4
+                if fault == "aux":
+                    extra = (33001, 28070)
+                if fault == "bad-word":
+                    groups = (65536,) * 4
+            wire.words.append(
+                b"".join((g * divisor + 1).to_bytes(5, "little") for g in groups) + pack("<HH", *extra)
+            )
+        limit = (
+            4
+            if fault in ("aux", "current", "bad-word", "stop", "prefix", "broken-ack")
+            else count - 1
+            if fault == "last"
+            else count
+        )
+        if program["automatic"]:
+            # Four ordinary points. At the next position the native selector
+            # moves 3->4->5->4 and then stays at 4 despite the weak signal.
+            for i in range(4):
+                wire.words[i] = wire.words[i][:20] + pack("<HH", 35100, 30500)
+            small = wire.words[4]
+            peak = small[:20] + pack("<HH", 65100, 501)
+            wire.words[4:4] = [small, small, peak]
+            wire.events.extend([(b"\0", b"")] * 8)
+            if fault in ("limit-trial", "railed", "inverted"):
+                hi, lo = {
+                    "limit-trial": (40100, 32300),
+                    "railed": (65535, 32000),
+                    "inverted": (32121, 33000),
+                }[fault]
+                wire.words[4] = small[:20] + pack("<HH", hi, lo)
+            elif fault != "short-trial":
+                wire.events.append((b"\x01\x04", b""))
+                if fault not in ("stop-trial", "partial-trial"):
+                    wire.events.extend([(b"\x01\x05", b""), (b"\x01\x04", b"")])
+                    wire.events.extend([(b"\0", b"")] * (2 * (count - 4) - int(fault == "decision-only")))
+        else:
+            wire.events.extend([(b"\0", b"")] * limit)
+    tail = ocpt_run.MARKER
+    if fault == "extra":
+        tail = bytes.fromhex("7788") + tail
+    if fault == "ft-tail":
+        tail = (b"\x00\x80" if p.grid.segments == 2 else b"") + b"\x55" + b"\xe0" * 15 + b"\x55\x55"
+    wire.events.extend([(b"\x1b", b""), (b"\x1b", tail)])
     wire.finish_at = len(wire.events)
     for pkt, _ in p.finish:
         tx(pkt)
@@ -136,7 +168,7 @@ def transcript(row, fault=None):
         if (
             wire.at > 33
             and wire.at < wire.finish_at
-            and pkt == ocpt_run._packet(11, 32768)
+            and pkt == p.finish[0][0]
             and fault in ("profile", "id")
             and wire.events[wire.at][0] != pkt
         ):
@@ -158,7 +190,7 @@ def transcript(row, fault=None):
             if fault in ("last", "prefix", "stop") and wire.index >= limit:
                 if fault == "prefix" and wire.index == limit:
                     wire.index += 1
-                    return wire.words[limit][:13]
+                    return wire.words[limit][: (1 if ft else 13)]
                 if fault == "last" and wire.index == limit:
                     raw = normal(size)
                     wire.pause.set()

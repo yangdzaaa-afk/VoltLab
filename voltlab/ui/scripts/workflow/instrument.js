@@ -980,6 +980,14 @@ function showSamplePulse(box, program, raw) {
   const t = instrumentLabel
   const labels = [raw.sens + ' A/V', t('步长 ', 'Step ') + raw.si + ' mV']
   if (program.method !== 'NPV') labels.push(t('幅度 ', 'Amplitude ') + raw.amp + ' mV')
+  if (program.method === 'FTACV') {
+    labels[1] = t('扫描段数 ', 'Segments ') + program.segments
+    labels.push(raw.freq + ' Hz', program.periodPoints + t(' 点/周期', ' points/cycle'), program.points + t(' 点', ' points'))
+    box.append(el('p', t('直流偏置（相对参比） ', 'DC bias vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
+    box.append(el('p', t('时钟折算 ', 'Clock frequency ') + Number(program.clockHz.toPrecision(7)) +
+      t(' Hz。原始电流沿用原厂采集负号，谐波分析只使用完整周期。', ' Hz. Raw current uses the native negative sign. Harmonics use complete cycles only.')))
+    return
+  }
   if (['ACV', 'SHACV'].includes(program.method)) {
     if (program.automatic) {
       labels[0] = t('自动量程，扫描从 1 mA/V 开始', 'Auto, sweep starts at 1 mA/V')

@@ -70,6 +70,18 @@ def inspect(group, step, items, settings, state, summary):
     series = trace["series"]
     binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
     receipt = trailer.inspect(trace["stop"])
+    native = adc(audit["operationalPlan"], ratio=trace["ratio"])
+    extended = False
+    if nominal["method"] == "FTACV" and receipt.excess and not stopped:
+        from voltlab.acquisition.checks import ft_scan
+
+        extended = (
+            native.grid.segments == 1
+            and ft_scan.extended_boundary(native, trace, receipt)
+            and ft_scan.idle_confirmed(native, trace)
+        )
+        if not extended:
+            raise ValueError("FTACV 余码或停止后独立回显不符")
     if (
         summary["points"] != size
         or not 2 <= size <= step["count"]
@@ -91,13 +103,13 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("conversions") != size * nominal["conversions"]
         or series.get("window_prefix_hex")
         or "rejected" in series
-        or receipt.marker != (len(trailer.MARKER) if host_end else 0)
+        or not extended
+        and receipt.marker != (len(trailer.MARKER) if host_end else 0)
         or (steps or pulse or linear)
         and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
         raise ValueError("样品记录的点数、启动或退出证据不完整")
-    native = adc(audit["operationalPlan"], ratio=trace["ratio"])
     coeff = [c for c in trace["calibration"]["rows"] if c["channel"] == 1 and c["span"] == 10.0]
     if len(coeff) != 1:
         raise ValueError("缺少本次量程的标定")
@@ -132,7 +144,7 @@ def inspect(group, step, items, settings, state, summary):
     )
     if at_vertex and "post_stop_range" in series:
         raise ValueError("返程未启动，不能含有返程末档")
-    if not at_vertex and (receipt.excess or "post_stop_range" in series):
+    if not at_vertex and (receipt.excess and not extended or "post_stop_range" in series):
         if spec.mode != 14 or spec.method not in ("CV", "LSV", "TAFEL"):
             raise ValueError("样品记录含未核实的停止余码")
         end = 3 * spec.reads
@@ -177,6 +189,10 @@ def inspect(group, step, items, settings, state, summary):
                 from voltlab.workflow import sine_receipt
 
                 sine_receipt.verify(trace, native, envelope, size, stopped)
+            elif spec.method == "FTACV":
+                from voltlab.workflow.sine_receipt import verify
+
+                verify(trace, native, envelope, size, stopped, fourier=True)
             elif spec.method == "IPAD":
                 from voltlab.workflow.sine_receipt import verify_packets
 

@@ -31,6 +31,18 @@ def carrier(amplitude, calibration, *, native_gap=False):
     return code, single(single(calibration * single(scale)) / 32768)
 
 
+def output_table(amplitude, calibration, *, native_gap=False):
+    band, unit = carrier(amplitude, calibration, native_gap=native_gap)
+    key = int(amplitude * 20000 + single(0.1))
+    size = 512
+    phases = tuple(single(math.sin(single(j / size * 2 * single(math.pi)))) for j in range(size + 100))
+    words = [int(single(s * amplitude) / unit + 32768.001) for s in phases]
+    if min(words) < 0 or max(words) > 65535:
+        raise ValueError("交流波形超出当前输出范围")
+    table = struct.pack("<612H", *words)
+    return band, unit, key, table
+
+
 def filter_words(decade, frequency):
     # Switching the amplifier and switching the filter use different
     # boundaries. In particular 0.999 and 1 Hz are not interchangeable.
@@ -166,14 +178,8 @@ def ftacv(
     start, end, amplitude, frequency, calibration = map(
         single, (start, end, amplitude, frequency, calibration)
     )
-    band, unit = carrier(amplitude, calibration, native_gap=native_gap)
-    key = int(amplitude * 20000 + single(0.1))
+    band, unit, key, table = output_table(amplitude, calibration, native_gap=native_gap)
     size = 512
-    phases = tuple(single(math.sin(single(j / size * 2 * single(math.pi)))) for j in range(size + 100))
-    words = [int(single(s * amplitude) / unit + 32768.001) for s in phases]
-    if min(words) < 0 or max(words) > 65535:
-        raise ValueError("交流波形超出当前输出范围")
-    table = struct.pack("<612H", *words)
     tick = single(1 / (frequency * size))
     reload, prescale, factor = _clock(tick)
     scale = size // points

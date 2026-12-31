@@ -45,7 +45,7 @@ def sample(api, monkeypatch, request):
         )
         if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa", "ipad"):
             generator = sample_steps_peer.transcript
-        if row["tech"] in ("acv", "shacv"):
+        if row["tech"] in ("acv", "shacv", "ftacv"):
             from tests.desktop import sample_sine_peer
 
             generator = sample_sine_peer.transcript

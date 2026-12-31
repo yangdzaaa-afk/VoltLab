@@ -1,11 +1,11 @@
 """Reconstruct output and current sampling evidence before advancing the queue."""
 
-from voltlab.acquisition.checks import quiet, sine
+from voltlab.acquisition.checks import ft_scan, quiet, sine
 from voltlab.experiments import sample_route
 
 
-def verify(trace, native, envelope, count, stopped):
-    wave = sine.bound_wave(native, trace["calibration"], envelope)
+def verify(trace, native, envelope, count, stopped, *, fourier=False):
+    wave = (ft_scan if fourier else sine).bound_wave(native, trace["calibration"], envelope)
     info = trace["wave"]
     series = trace["series"]
     ack = series.get("acknowledged")
@@ -22,16 +22,21 @@ def verify(trace, native, envelope, count, stopped):
         or info.get("sha256") != wave.digest
         or info.get("factor") != wave.factor
         or info.get("peak_V") != wave.peak
-        or type(ack) is not int
-        or not count - int(stopped) <= ack <= count
-        or stopped
-        and count == native.timing.count
-        and ack == count
-        or series.get("partial_bytes")
-        and ack != count
+        or fourier
+        and "acknowledged" in series
+        or not fourier
+        and (
+            type(ack) is not int
+            or not count - int(stopped) <= ack <= count
+            or stopped
+            and count == native.timing.count
+            and ack == count
+            or series.get("partial_bytes")
+            and ack != count
+        )
     ):
         raise ValueError("交流输出校准、波形表或采样应答不一致")
-    verify_packets(trace, native, native.parameters.method, wave=wave)
+    verify_packets(trace, native, "FTACV" if fourier else native.parameters.method, wave=wave)
 
 
 def verify_packets(trace, native, method, *, wave=None):

@@ -101,7 +101,7 @@ def limit(plan):
 # Observed independently after complete single-leg FTACV on firmware
 # 22.02, for both sweep directions. Never trim a partial record or change
 # the generic 11-byte ESC parser. The raw trailer stays in the VLT.
-FT_EXIT = "55" + "e0" * 15 + "5555"
+FT_EXIT = trailer.FT_MARKER.hex()
 
 
 def ft_exit(plan, version, count, stop):

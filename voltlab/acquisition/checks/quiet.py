@@ -37,10 +37,22 @@ def prepare(program, seconds):
     # Slots 69–71 and 85 use a calibrated startup check, then a distinct
     # connected DAC pair. Quiet monitoring reasserts the connected pair.
     initial = setup[17:19] if timed else setup[9:11]
-    sine = int.from_bytes(program.request[:2], "little") == 24
-    at = 19 if step or sine else 17
+    slot = int.from_bytes(program.request[:2], "little")
+    sine = slot in (21, 24)
+    at = 21 if slot == 21 else 19 if step or sine else 17
     if (
-        len(setup) not in ((24 - int(program.timing.mode == 1),) if sine else (21,) if step else (19, 20))
+        len(setup)
+        not in (
+            (26,)
+            if slot == 21
+            else (24 - int(program.timing.mode == 1),)
+            if sine
+            else (21,)
+            if step
+            else (19, 20)
+        )
+        or slot == 21
+        and setup[19:21] != initial
         or sine
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
         or [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, at, at + 1)]

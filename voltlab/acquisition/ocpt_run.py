@@ -138,7 +138,7 @@ def _stop(link, *, abort=True):
     method = series.get("spec", {}).get("method")
     observe_tail = (
         series.get("external") is True
-        and (method in ("CV", "LSV") or method == "TAFEL" and series.get("load") == "sample")
+        and (method in ("CV", "LSV") or method in ("TAFEL", "FTACV") and series.get("load") == "sample")
         or method == "OCPT"
         and series.get("input_only") is True
     )

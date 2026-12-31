@@ -184,6 +184,7 @@ class Link:
                         "TAFEL",
                         "ACV",
                         "SHACV",
+                        "FTACV",
                         "IPAD",
                         "CA",
                         "CC",
@@ -341,7 +342,7 @@ class Link:
                 step["bytes"] = len(data)
                 if current_monitor or (
                     series.get("load") == "sample"
-                    and series.get("spec", {}).get("method") in ("ACV", "SHACV")
+                    and series.get("spec", {}).get("method") in ("ACV", "SHACV", "FTACV")
                 ):
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:

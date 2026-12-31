@@ -26,6 +26,7 @@ class PulseData:
         )
         self.channels = c.n
         self.timed = p["control"] == "pulse-time"
+        self.fourier = native.grid if p["method"] == "FTACV" else None
         self.integrated = p["method"] == "IPAD"
         self.cycle_charge = 0.0
         if self.integrated:
@@ -50,7 +51,9 @@ class PulseData:
         c = self.compound
         if self.axis is None:
             p = self.program
-            if self.integrated:
+            if self.fourier is not None:
+                self.axis = map(self.fourier.potential, range(spec.length))
+            elif self.integrated:
                 self.axis = (single((j + 1) * spec.interval) for j in range(spec.length))
             elif self.timed:
                 self.axis = (
@@ -163,6 +166,15 @@ def verify(native, spec, items, audit, program, stopped):
     ):
         raise ValueError("脉冲接收时钟不连续")
     data = PulseData(native, program, audit)
+    if data.fourier is not None:
+        from voltlab.data.fourier import Sampling
+
+        p = data.fourier
+        if (
+            Sampling.from_metadata(name.metadata) != Sampling(p.points, p.frequency, p.count, p.segments)
+            or name.metadata.get("电流方向") != "采集负号 · FTACV"
+        ):
+            raise ValueError("傅里叶采样周期、扫描段数或电流方向不一致")
     rows = sample_bytes._words(name, count, spec.size)
     codes = None
     if data.codes is not None:

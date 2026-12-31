@@ -86,14 +86,20 @@ def main(
     if sine:
         from tests.desktop import sample_sine_peer
 
-        step_row = sample_sine_peer.experiment(
-            sine,
-            qt=".25",
-            si="1.5",
-            amp="13.1",
-            freq="45",
-            period=".129",
-            auto="on" if sine_auto else "off",
+        if sine == "ftacv" and sine_auto:
+            raise ValueError("FTACV 使用固定灵敏度")
+        step_row = (
+            sample_sine_peer.experiment(sine, qt=".25")
+            if sine == "ftacv"
+            else sample_sine_peer.experiment(
+                sine,
+                qt=".25",
+                si="1.5",
+                amp="13.1",
+                freq="45",
+                period=".129",
+                auto="on" if sine_auto else "off",
+            )
         )
         steps = True
     if linear:
@@ -128,7 +134,7 @@ def main(
             read = wire.read
 
             def pace(size):
-                if getattr(wire, "streaming", False):
+                if getattr(wire, "streaming", False) and (sine != "ftacv" or wire.index % 64 == 0):
                     time.sleep(0.025)
                 return read(size)
 
@@ -369,6 +375,9 @@ def main(
                     ):
                         assert ev(visible(label)), label
                     assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
+                elif sine == "ftacv":
+                    for label in ("直流偏置", "12.5 Hz", "32 点/周期", "8192 点", "时钟折算", "谐波分析"):
+                        assert ev(visible(label)), label
                 elif sine:
                     if sine_auto:
                         assert ev(visible("扫描从 1 mA/V 开始"))
@@ -428,9 +437,9 @@ def main(
                 button(button_name)
                 until(
                     "playing && $('live').textContent.includes('I幅值') && $('live').textContent.includes('V vs. RHE') && $('live').textContent.includes('E设定')"
-                    if sine
+                    if sine and sine != "ftacv"
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
-                    if linear
+                    if linear or sine == "ftacv"
                     else "playing && $('live').textContent.includes('I窗均') && $('live').textContent.includes('Q窗内累计')"
                     if ipad
                     else "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
@@ -450,6 +459,16 @@ def main(
                 assert session.state == "complete", session.error
                 items, opts, state = sessions.load(session.path)
                 name, (kind, x, y, _) = items[0]
+                if sine == "ftacv":
+                    from voltlab.workflow import fourier
+
+                    assert state == "complete" and kind == "E" and len(y) == 8192
+                    assert opts["conditionsFrom"]["basis"] == "rhe"
+                    info = {}
+                    fourier.update_bench(info, items[0])
+                    assert info["cycles"] == 256 and not info["tail"] and 74 < info["fundamental"] < 79
+                    print(code, "reopened", len(y), info["cycles"], flush=True)
+                    continue
                 if sine:
                     assert (
                         state == "complete" and kind == "E" and opts["conditionsFrom"]["basis"] == "rhe"
@@ -825,7 +844,9 @@ if __name__ == "__main__":
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
     mode.add_argument("--ipad", action="store_true", help="Check the six-phase integration window")
-    mode.add_argument("--sine", choices=("acv", "shacv"), help="Exercise calibrated AC current channels")
+    mode.add_argument(
+        "--sine", choices=("acv", "shacv", "ftacv"), help="Exercise calibrated AC current channels"
+    )
     mode.add_argument("--linear", choices=("scv", "tafel"), help="Exercise SCV or Tafel acquisition")
     mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")

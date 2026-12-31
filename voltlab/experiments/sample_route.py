@@ -9,7 +9,7 @@ from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
-from voltlab.acquisition.checks import chrono_pulse, quiet, sine
+from voltlab.acquisition.checks import chrono_pulse, ft_scan, quiet, sine
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
@@ -51,7 +51,7 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
-    if method.lower() in sample_pulse.SINE:
+    if method.lower() in sample_pulse.WAVES:
         return native.initial
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
@@ -203,7 +203,7 @@ def resolve(row):
             setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
             requiresDeviceRatio=(
-                raw["tech"] in sample_pulse.SINE
+                raw["tech"] in sample_pulse.WAVES
                 or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
                 or method.lower() in sample_pulse.TIMED
@@ -482,13 +482,21 @@ def host_end(program):
 
 def external_setup(native, method):
     setup = native.setup
-    sine = method.lower() in sample_pulse.SINE
-    at = 19 if sine or method in ("STEP", "DNPV") or method.lower() in sample_pulse.TIMED else 17
+    sine = method.lower() in sample_pulse.WAVES
+    at = (
+        21
+        if method == "FTACV"
+        else 19
+        if sine or method in ("STEP", "DNPV") or method.lower() in sample_pulse.TIMED
+        else 17
+    )
     if (
         int.from_bytes(setup[16][0][:2], "little") != 34
         or int.from_bytes(setup[at][0][:2], "little") != 6
         or sine
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
+        or at == 21
+        and setup[19:21] != setup[9:11]
         or at == 19
         and not sine
         and method.lower() not in sample_pulse.TIMED
@@ -508,9 +516,11 @@ def _execute_adc(
     # The sample plan hashes are for the nominal ratio, not authority to
     # reuse a DAC word from another device. Bind only after calibration.
     native = adc(audit["operationalPlan"], ratio=ratio)
-    wave = (
-        sine.bound_wave(native, trace["calibration"], envelope) if isinstance(native, sine.Scan) else None
-    )
+    wave = None
+    if isinstance(native, sine.Scan):
+        wave = sine.bound_wave(native, trace["calibration"], envelope)
+    elif isinstance(native, ft_scan.Scan):
+        wave = ft_scan.bound_wave(native, trace["calibration"], envelope)
     target = setpoint(native, program["method"], ratio)
     trace["digital_setpoint_V"] = target
     trace["applied_request_sha256"] = sha256(native.request).hexdigest()
@@ -605,7 +615,7 @@ def _execute_adc(
                             done = collect_windows(
                                 link, leg, received, cancel, limit, offset=leg.length, origin=origin
                             )
-                elif wave is not None and native.parameters.automatic:
+                elif isinstance(native, sine.Scan) and native.parameters.automatic:
                     from voltlab.acquisition import sample_sine
 
                     from .sine_range import Ranger
@@ -626,13 +636,23 @@ def _execute_adc(
                 abort = not done or host_end(program)
                 ocpt_run._stop(link, abort=abort)
                 receipt = trailer.inspect(trace["stop"])
-                if receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
+                extended = done and ft_scan.extended_boundary(native, trace, receipt)
+                if not extended and receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
                     raise IOError("样品停止标记未确认")
             # A valid marker permits the native idle exchange even if
             # residual bytes require a failed/incomplete record.
             for pkt, ms in native.finish:
                 link.request(pkt, wait_ms=ms)
-            if (
+            if launched and extended:
+                if not link.aligned or not ft_scan.idle_confirmed(native, trace):
+                    raise IOError("FTACV 停止后独立回显未确认")
+                if native.grid.segments == 2:
+                    series["state"] = "review"
+                    trace["exit_sequence"] = "sent"
+                    raise IOError(
+                        "FTACV 往返多收到一个原码字，转折位置未确认。已退出，序列停止，未移动或补入任何采样点"
+                    )
+            elif (
                 launched
                 and receipt.excess
                 and done
