@@ -64,7 +64,19 @@ def transcript(row, fault=None):
         wire.words[4] = (41000 * spec.divider).to_bytes(width, "little") * words
     if fault == "bad_half":
         wire.words[4] = wire.words[4][:width] + bytes([255]) * width
-    if fault in ("stop", "overcurrent", "bad_half") or row["tech"] == "dnpv":
+    if fault == "part_stop":
+        read = wire.read
+        wire.fragment = bytes.fromhex("34815d10")
+
+        def split(size):
+            if getattr(wire, "streaming", False) and wire.index == 4 and wire.fault != "stop":
+                wire.fault = "stop"
+                assert size > len(wire.fragment)
+                return wire.fragment
+            return read(size)
+
+        wire.read = split
+    if fault in ("stop", "part_stop", "overcurrent", "bad_half") or row["tech"] == "dnpv":
         wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
     wire.finish_at = len(wire.events)
     for pkt, _ in native.finish:

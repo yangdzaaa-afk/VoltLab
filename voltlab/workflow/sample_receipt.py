@@ -84,10 +84,8 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("state") != ("cancelled" if stopped else "complete")
         or series.get("received") != size
         or series.get("conversions") != size * nominal["conversions"]
-        or series.get("partial_hex")
         or series.get("window_prefix_hex")
         or "rejected" in series
-        or receipt.interrupted
         or receipt.marker != (len(trailer.MARKER) if host_end else 0)
         or (steps or pulse)
         and trace["stop"]["sent"] != (2 if host_end else 0)
@@ -106,6 +104,15 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("spec") != json.loads(json.dumps(asdict(spec)))
     ):
         raise ValueError("样品原始请求与标定不符")
+    fragment = receipt.interrupted
+    if (
+        type(series.get("partial_bytes", 0)) is not int
+        or series.get("partial_bytes", 0) != len(fragment)
+        or series.get("partial_hex", "") != fragment.hex()
+        or fragment
+        and not _cancelled_prefix(trace["stop"], receipt, spec, size, stopped)
+    ):
+        raise ValueError("未交付的采样片段与停止时的分量或结束回执不一致")
     if receipt.excess or "post_stop_range" in series:
         if spec.mode != 14 or spec.method not in ("CV", "LSV"):
             raise ValueError("样品记录含未核实的停止余码")
@@ -153,6 +160,23 @@ def inspect(group, step, items, settings, state, summary):
         _verify_steps(spec, items[0], audit, program, stopped)
     else:
         _verify_points(spec, raw, name.source, x, y, program, series)
+
+
+def _cancelled_prefix(stop, receipt, spec, count, stopped):
+    # The driver may stop between two reads of the same frame. A prefix
+    # must have been read *before* ESC. Drain bytes cannot complete it.
+    return (
+        stopped
+        and count < spec.length
+        and 0 < len(receipt.interrupted) < spec.size
+        and stop.get("format") == 1
+        and stop.get("sent") == 2
+        and receipt.tail == trailer.MARKER
+        and not receipt.excess
+        and type(stop.get("quiet_ms")) in (int, float)
+        and 400 <= stop["quiet_ms"] <= 3500
+        and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"])
+    )
 
 
 def _verify_points(spec, raw, source, x, y, program, series):

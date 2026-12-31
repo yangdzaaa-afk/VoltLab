@@ -450,6 +450,14 @@ class SampleStream(Stream):
             series = self.trace.get("series", {})
             if self.ocp and series.get("post_stop_input_hex"):
                 self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
+            if (
+                (self.pulses or self.steps)
+                and series.get("state") == "cancelled"
+                and series.get("partial_bytes")
+            ):
+                self.info["停止阶段"] = (
+                    f"停止前收到的最后 {series['partial_bytes']} 字节不足一个采样点，已另存，未计入曲线。"
+                )
             endpoint = series.get("endpoint")
             if endpoint and self.method == "i-t":
                 self.info["截止原因"] = endpoint["reasons"]

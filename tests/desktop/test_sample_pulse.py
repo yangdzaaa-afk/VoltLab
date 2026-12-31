@@ -59,7 +59,7 @@ def test_complete(api, sample, method):
             )
 
 
-@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+@pytest.mark.parametrize("sample", ["stop", "part_stop"], indirect=True)
 def test_partial(api, sample):
     g, p = prepare(api, sample, experiment("swv"))
     first = next_(api, p)
@@ -75,6 +75,31 @@ def test_partial(api, sample):
     assert state == "stopped" and [len(d[1]) for _, d in items] == [4, 4, 4]
     assert items[0][0].metadata["样品采集核查"]["stop"]["sent"] == 2
     assert not api.call("deviceQueueAdvance", p)["ok"]
+    if hasattr(sample[0][0], "fragment"):
+        from voltlab.workflow import sample_receipt
+
+        trace = items[0][0].metadata["样品采集核查"]
+        assert trace["series"]["partial_hex"] == trace["stop"]["partial_hex"] == "34815d10"
+        group = worklist.load(g["key"])
+        assert group["steps"][1]["state"] == "pending"
+        path = worklist.record_path(step)
+        settings = sessions.load(path, raw_sample_channels=True)[1]
+        for key, value in (("partial_hex", "34815d11"), ("partial_bytes", 3)):
+            previous = trace["series"][key]
+            trace["series"][key] = value
+            with pytest.raises(ValueError):
+                sample_receipt.inspect(group, step, items, settings, state, sessions.describe(path))
+            trace["series"][key] = previous
+        for key, value in (("quiet_ms", 33), ("replies", ["unexpected", "aa"]), ("sent", 1)):
+            previous = trace["stop"][key]
+            trace["stop"][key] = value
+            with pytest.raises(ValueError):
+                sample_receipt.inspect(group, step, items, settings, state, sessions.describe(path))
+            trace["stop"][key] = previous
+        for phase in ("stop", "series"):
+            trace[phase].update(partial_hex="34815d10" * 2, partial_bytes=8)
+        with pytest.raises(ValueError, match="采样片段"):
+            sample_receipt.inspect(group, step, items, settings, state, sessions.describe(path))
 
 
 @pytest.mark.parametrize("sample", ["overcurrent", "bad_half", "exit"], indirect=True)
