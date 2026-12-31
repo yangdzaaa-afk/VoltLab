@@ -58,6 +58,10 @@ def sample(api, monkeypatch, request):
             "ssf",
         ):
             generator = sample_steps_peer.transcript
+        if row["tech"] == "psa":
+            from tests.desktop import sample_psa_peer
+
+            generator = sample_psa_peer.transcript
         if row["tech"] == "hmv":
             from tests.desktop import sample_hmv_peer
 

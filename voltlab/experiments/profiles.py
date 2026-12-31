@@ -61,7 +61,7 @@ class Profile:
         for key in self.opts:
             field = self.d.get(key)
             if field is None or not str(field).strip():
-                if key in ("charge", "endE", "beGuard"):
+                if key in ("charge", "endE", "beGuard", "psaGuard"):
                     continue
                 raise ValueError("请填写" + self.label(key))
             if key in VOLTAGES:
@@ -817,6 +817,8 @@ class Profile:
             if a < 0:
                 raise ValueError("溶出电流用非负幅值填写")
             dt = self.num("dt", 0.0001, 50)
+            if str(self.d.get("psaGuard", "")).strip():
+                self.num("psaGuard", dt, 5_000_000 * dt)
             deposit = self.num("deposit", 0, 1e6)
             duration = self.num("duration", dt, 1e8)
             u = self.volts("ei")

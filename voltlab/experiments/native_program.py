@@ -195,6 +195,8 @@ def compile_requests(audit, *, coeff=None):
         required = set(METHODS[tech][1])
         if tech == "be":
             required -= {"beGuard", "auto"} - row["fields"].keys()
+        if tech == "psa":
+            required -= {"psaGuard"} - row["fields"].keys()
         if set(row["fields"]) != required or set(f) != required:
             raise ValueError("参数不完整，不能推定缺失设置")
         if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
@@ -286,6 +288,7 @@ def compile_requests(audit, *, coeff=None):
                 out.update(
                     depositionSeconds=float(f["deposit"]),
                     strippingIntervalSeconds=p.sample_us / 1e6,
+                    hostGuardSeconds=float(f["psaGuard"]) if str(f.get("psaGuard", "")).strip() else None,
                     strippingCurrentMA=p.ma,
                     previewOnlySeconds=float(f["duration"]),
                     depositionV=float(f["ei"]),

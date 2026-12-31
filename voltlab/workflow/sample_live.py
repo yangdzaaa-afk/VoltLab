@@ -17,6 +17,7 @@ from voltlab.workflow import (
     current_sample,
     impedance_sample,
     ocp_sample,
+    psa_sample,
     pulse_sample,
     sample_bytes,
     ssf_sample,
@@ -50,6 +51,7 @@ class SampleStream(Stream):
         self.steps = self.program.get("control") == "potential-steps"
         fields = self.audit["operationalPlan"]["fields"]
         self.bulk = None
+        self.stripping = None
         self.spectrum = None
         self.pulses = None
         self.mixed = None
@@ -58,7 +60,7 @@ class SampleStream(Stream):
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
             self.interval = self.program["interval"]
         elif (
-            self.method in ("BE", "SSF")
+            self.method in ("BE", "SSF", "PSA")
             or self.linear
             or self.steps
             or self.program.get("control") in sample_route.sample_pulse.CONTROLS
@@ -70,7 +72,10 @@ class SampleStream(Stream):
         self.current = None
         self.ocp = None
         self.matrix = None
-        if self.method == "BE":
+        if self.method == "PSA":
+            self.stripping = psa_sample.StrippingData(self.program, self.audit, self.area)
+            self.width, self.words = self.stripping.width, 1
+        elif self.method == "BE":
             self.bulk = be_sample.ElectrolysisData(self.program, self.audit, self.area)
             self.width, self.words = (
                 self.program["mode"] + int(self.program["automatic"]),
@@ -97,6 +102,7 @@ class SampleStream(Stream):
             self.words = self.native.reads
             columns = 14 if self.steps else 12 + self.words if self.scan else 9
             self.matrix = np.empty((self.native.timing.count, columns))
+        self.phases = self.current or self.bulk or self.stripping
         self.names = [
             f"原码字节 {i * self.width + 1}–{(i + 1) * self.width} / LE" for i in range(self.words)
         ]
@@ -126,6 +132,18 @@ class SampleStream(Stream):
                     "开路提醒上限 / V": self.program["alertHighV"],
                     "提醒说明": "−1 低于下限，+1 高于上限。仅提醒，不控制电极。",
                 }
+            )
+        elif self.stripping:
+            self.info.update(
+                坐标来源="沉积为主机读数开始时刻，溶出为仪器采样时钟。两段独立计时。",
+                电流说明="只在沉积阶段测电流，溶出阶段保存实测电位与设定电流。",
+                电量说明="原厂监测电量与首末读数间积分分列，不推算首点前电流。",
+                **{
+                    "沉积时长 / s": self.program["depositionSeconds"],
+                    "沉积电位 / V": self.program["depositionV"],
+                    "终止电位 / V": self.program["endpointV"],
+                    "溶出保护时长 / s": self.program["guardSeconds"],
+                },
             )
         elif self.bulk:
             self.info.update(
@@ -224,7 +242,11 @@ class SampleStream(Stream):
             )
         if "quietSeconds" in self.program:
             self.info["静置时间 / s"] = self.program["quietSeconds"]
-            self.info["静置说明"] = "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
+            self.info["静置说明"] = (
+                "溶出前静置，无电流采样。"
+                if self.stripping
+                else "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
+            )
         if self.scan:
             self.info["坐标来源"] = "原厂扫描坐标，相对实际参比；非端子实测电位"
             self.info["扫描步长 / mV"] = float(fields["si"])
@@ -253,8 +275,8 @@ class SampleStream(Stream):
             sample_bytes=self.width * self.words if self.pulses else self.width,
             path=None,
         )
-        if self.bulk:
-            source.phased, source.lengths = True, self.bulk.lengths
+        if self.bulk or self.stripping:
+            source.phased, source.lengths = True, self.phases.lengths
         elif self.current and self.program["holdPoints"]:
             source.phased, source.lengths = True, self.current.lengths
         profile, _ = offline_profile(
@@ -264,15 +286,14 @@ class SampleStream(Stream):
             or self.pulses is not None
             and self.pulses.compound.kind == "E"
             or self.current is not None
-            or self.method in ("IMPE", "OCPT"),
+            or self.method in ("IMPE", "OCPT", "PSA"),
         )
         super().__init__(
             source,
             dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
             folder=folder,
             follow_phase=bool(
-                self.bulk
-                and self.program["prePoints"]
+                (self.bulk and self.program["prePoints"] or self.stripping and self.native.depositing)
                 and profile.get("mode", "raw") == "raw"
                 and not profile.get("recipe")
             ),
@@ -305,9 +326,7 @@ class SampleStream(Stream):
         with self._point_lock:
             if self.spectrum or self.pulses:
                 return [self.count] * (self.spectrum or self.pulses).channels
-            return (
-                (self.current or self.bulk).counts.copy() if self.current or self.bulk else [self.count]
-            )
+            return self.phases.counts.copy() if self.phases else [self.count]
 
     def _items(self, status, *, counts=None):
         if counts is None:
@@ -318,8 +337,8 @@ class SampleStream(Stream):
                 title, self.info, status, counts[0]
             )
             return attach_measurement(items, getattr(self, "measurement", None))
-        if self.current or self.bulk:
-            items = (self.current or self.bulk).items(title, self.info, status, counts)
+        if self.phases:
+            items = self.phases.items(title, self.info, status, counts)
             return attach_measurement(items, getattr(self, "measurement", None))
         count = counts[0]
         name = TraceName(title)
@@ -386,6 +405,8 @@ class SampleStream(Stream):
             self.info["各分量累积除数"] = (
                 [1, 1, spec.divider] if self.pulses.integrated else list(spec.divisors)
             )
+        if self.stripping and self.native.depositing:
+            self.info["沉积标定"] = self.trace["series"]["deposition_calibration"]
         self._calibrated.set()
         self._updated.set()
         # As in WE1, establish the initial durable record before enabling the
@@ -411,8 +432,14 @@ class SampleStream(Stream):
 
     def view(self):
         items, info, all_items, options = super().view()
-        if self.program.get("variable"):
+        if self.program.get("variable") or self.stripping:
             info.update(total=None, variable=True)
+        if self.stripping:
+            series = self.trace.get("series", {})
+            if info["state"] == "stopped" and not series.get("launched"):
+                info["message"] = (
+                    "沉积已停止｜溶出未启动" if self.native.depositing else "溶出启动前已停止"
+                )
         if self.bulk:
             info.update(total=None, variable=True)
             if not self.trace.get("series", {}).get("main_started") and info["state"] == "stopped":
@@ -436,7 +463,7 @@ class SampleStream(Stream):
 
     def _point(self, raw, elapsed):
         self._store_point(raw, elapsed)
-        self._digest.update(raw.raw if self.current or self.bulk else raw)
+        self._digest.update(raw.raw if self.phases else raw)
 
     def _store_point(self, raw, elapsed):
         if not self.count:
@@ -453,9 +480,9 @@ class SampleStream(Stream):
                 self.count += 1
             self._updated.set()
             return
-        if self.current or self.bulk:
+        if self.phases:
             with self._point_lock:
-                (self.current or self.bulk).append(raw, elapsed)
+                self.phases.append(raw, elapsed)
                 self.count += 1
             self._updated.set()
             return
@@ -512,7 +539,7 @@ class SampleStream(Stream):
                 self.initial,
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
                 flexible=tuple(range(len(items)))
-                if self.method == "IMPT"
+                if self.method == "IMPT" or self.stripping
                 else (len(self.bulk.lengths) - 1,)
                 if self.bulk
                 else (0,)
@@ -529,8 +556,8 @@ class SampleStream(Stream):
             return self.spectrum.matches(items)
         if self.pulses:
             return self.pulses.matches(items, self.count)
-        if self.current or self.bulk:
-            return (self.current or self.bulk).matches(items)
+        if self.phases:
+            return self.phases.matches(items)
         name, (_, x, y, _) = items[0]
         return (
             len(items) == 1
@@ -644,6 +671,26 @@ class SampleStream(Stream):
                     and endpoint["counts"] == (self.current.counts + [0])[:2]
                 )
             )
+            if self.stripping:
+                done = bool(
+                    series.get("state") == "complete"
+                    and self.trace.get("closed") is True
+                    and self.trace.get("exit_sequence") == "sent"
+                    and series.get("terminal_hex") == "63"
+                    and endpoint
+                    and series["received"] == self.count
+                    and endpoint["stripping"] == self.stripping.counts[-1]
+                    and endpoint["deposition"] == self.count - self.stripping.counts[-1]
+                    and max(self.stripping.counts) >= 2
+                )
+                if done:
+                    self.info["截止原因"] = "仪器溶出结束标记"
+                elif self.stop.is_set() and not series.get("launched"):
+                    self.info["停止阶段"] = (
+                        "沉积已停止｜溶出未启动" if self.native.depositing else "溶出启动前已停止"
+                    )
+                elif endpoint and max(self.stripping.counts) < 2:
+                    raise IOError("溶出结束，读数不足以绘图，原码已保留")
             if self.bulk:
                 done = bool(
                     series.get("state") == "complete"
@@ -717,10 +764,8 @@ class SampleStream(Stream):
                                 if self.spectrum
                                 else (self.pulses or self.mixed).words(self.count)
                                 if self.pulses or self.mixed
-                                else self.bulk.words()
-                                if self.bulk
-                                else self.current.words()
-                                if self.current
+                                else self.phases.words()
+                                if self.phases
                                 else self.ocp.rows[: self.count, 2].tolist()
                                 if self.ocp
                                 else self.matrix[: self.count, 2].tolist(),

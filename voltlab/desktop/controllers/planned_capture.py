@@ -337,6 +337,13 @@ def review(api, _cmd, p, *, queue_owner=None):
                 maximumSamples=checked["guardPoints"],
                 maximumDurationS=checked["guardSeconds"],
             )
+        elif row["tech"] == "psa":
+            endpoint = dict(
+                ending="device-tagged-end",
+                maximumSamples=checked["guardPoints"],
+                maximumDurationS=checked["guardSeconds"],
+                previewOnlySeconds=checked["previewOnlySeconds"],
+            )
         elif checked.get("variable"):
             endpoint = dict(ending="cp-potential", maximumSamples=checked["points"])
         elif checked["chargeLimitC"] is not None:
@@ -439,7 +446,7 @@ def _start(api, p):
             or p["port"] not in capture.candidates()
             or p.get("acceptVariableEndpoint", False)
             is not (
-                row["tech"] == "be"
+                row["tech"] in ("be", "psa")
                 or program["chargeLimitC"] is not None
                 or bool(program.get("variable"))
             )

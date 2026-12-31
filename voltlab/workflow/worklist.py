@@ -472,7 +472,7 @@ def details(group):
                     }
                     if group.get("deviceQueue")
                     and step.get("frozen", {}).get("ending")
-                    in ("host-be-threshold", "sample-be-threshold")
+                    in ("host-be-threshold", "sample-be-threshold", "device-tagged-end")
                     else {}
                 ),
                 **({"timedWindow": True, "guardWindows": step["count"],

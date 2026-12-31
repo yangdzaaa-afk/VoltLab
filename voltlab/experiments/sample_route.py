@@ -24,6 +24,7 @@ from voltlab.experiments import (
     sample_impedance,
     sample_linear,
     sample_ocp,
+    sample_psa,
     sample_pulse,
     sample_ssf,
     sample_steps,
@@ -35,7 +36,7 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
 METHODS_SUPPORTED = (
-    frozenset(("it", "cv", "lsv", "ocp", "be", "ssf"))
+    frozenset(("it", "cv", "lsv", "ocp", "be", "ssf", "psa"))
     | sample_current.METHODS
     | sample_impedance.METHODS
     | sample_linear.METHODS
@@ -162,7 +163,10 @@ def resolve(row):
         or row.get("waitBefore")
     ):
         raise ValueError("不执行宏、旧版参数或人工等待")
-    if not isinstance(row.get("fields"), dict) or set(row["fields"]) != set(METHODS[row["tech"]][1]):
+    required = set(METHODS[row["tech"]][1])
+    if row["tech"] == "psa" and isinstance(row.get("fields"), dict) and "psaGuard" not in row["fields"]:
+        required.remove("psaGuard")
+    if not isinstance(row.get("fields"), dict) or set(row["fields"]) != required:
         raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
@@ -170,6 +174,8 @@ def resolve(row):
         return sample_ocp.resolve(audit)
     if row["tech"] == "be":
         return sample_be.resolve(audit)
+    if row["tech"] == "psa":
+        return sample_psa.resolve(audit)
     if row["tech"] in sample_current.METHODS:
         return sample_current.resolve(audit)
     if row["tech"] in sample_impedance.METHODS:
@@ -320,6 +326,8 @@ def checked(binding, row, program):
         return sample_current.checked(program, limit)
     if row["tech"] == "be":
         return sample_be.checked(program, limit)
+    if row["tech"] == "psa":
+        return sample_psa.checked(program, limit)
     if row["tech"] in sample_impedance.METHODS:
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
@@ -461,6 +469,12 @@ def execute(
                 cancel,
                 baseline,
                 sample_be.startup(stages, ratio),
+            )
+        elif row["tech"] == "psa":
+            from voltlab.acquisition import sample_psa as stripping_driver
+
+            stripping_driver.execute(
+                link, native, program, envelope, rows, ratio, ready, received, cancel, baseline
             )
         elif row["tech"] in sample_current.METHODS:
             current_driver.execute(

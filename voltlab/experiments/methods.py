@@ -54,7 +54,7 @@ GROUPS = {
         ),
         ("cpcr", "电流斜坡", "current final rate el eh dt"),
         ("istep", "多电流阶跃", "currents cycles el eh dt controlRange"),
-        ("psa", "电位溶出", "ei deposit ef current dt qt duration"),
+        ("psa", "电位溶出", "ei deposit ef current dt qt duration psaGuard"),
     ],
 }
 
@@ -72,6 +72,7 @@ FIELDS = {
     "duration": ("时长 / s", "60"),
     "dt": ("采样周期 / s", "0.1"),
     "charge": ("累计电量截止 / C", ""),
+    "psaGuard": ("溶出保护时长 / s", ""),
     "beGuard": ("未达截止时保护时长 / s", ""),
     "high": ("高频 / Hz", "100000"),
     "low": ("低频 / Hz", "0.1"),

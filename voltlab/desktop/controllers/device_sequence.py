@@ -72,7 +72,7 @@ def _settle_step(b, g, s):
         items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
         points = (
             sum(len(data[1]) for _, data in items)
-            if s["scope"] == SAMPLE and s["type"] == "CP"
+            if s["scope"] == SAMPLE and s["type"] in ("CP", "PSA")
             else len(items[-1][1][1])
             if s["scope"] == SAMPLE and s["type"] == "BE"
             else len(items[0][1][1])
@@ -300,7 +300,7 @@ def review(api, p):
                 else "C"
                 if method == "CC"
                 else "V"
-                if method in ("CP", "CPCR", "ISTEP", "OCPT")
+                if method in ("CP", "CPCR", "ISTEP", "OCPT", "PSA")
                 else "Z"
                 if method == "IMP"
                 else "ZT"
@@ -503,6 +503,7 @@ def advance(api, p):
                         "native-timed-window",
                         "host-it-charge-or-time",
                         "cp-potential",
+                        "device-tagged-end",
                     )
                     else {}
                 ),

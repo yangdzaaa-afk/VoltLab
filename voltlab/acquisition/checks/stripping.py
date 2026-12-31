@@ -14,6 +14,8 @@ from . import chronopotentiometry as cp
 from . import current_ramp as cr
 from . import galvanostatic as g
 
+MONITOR_SETTLE_MS = 18
+
 
 @dataclass(frozen=True)
 class DepositionPoint:
@@ -133,7 +135,7 @@ class Stripping:
                     (_packet(33, 0), 100),
                     (_packet(84, 32768), 2),
                     (_packet(6, 1, 0, 5), 100),
-                    (_packet(0, self.monitor_range), 18),
+                    (_packet(0, self.monitor_range), MONITOR_SETTLE_MS),
                 ]
             )
             base.extend([(_packet(7, 0, 9999), 0)] * monitor_count)

@@ -9,6 +9,12 @@ def covers(target, suite):
     return target in suite or target.split("::", 1)[0] in suite
 
 
+def test_each_supported_sample_method_has_a_focused_check():
+    from voltlab.experiments.sample_route import METHODS_SUPPORTED
+
+    assert METHODS_SUPPORTED == {k for group in check.FAMILIES for k in group.split()}
+
+
 def test_method_scope_preserves_protections_and_groups_without_duplicate_runs():
     for group in check.FAMILIES:
         for method in group.split():

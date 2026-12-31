@@ -31,6 +31,7 @@ def describe_items(items, *, planned=None):
         separate = type(planned) is tuple and (
             phases.phased(n)
             or phases.sample_hold(n)
+            or phases.sample_stripping(n)
             or phases.sample_electrolysis(n)
             or (getattr(n, "metadata", None) or {}).get("采集入口") == "we1-live"
         )
@@ -218,26 +219,44 @@ def read_channels(
             # A variable-length channel can have a protective cap, not a predicted
             # endpoint. Retain the unknown plan length on partial reopening.
             endpoint = (
-                name.technique == "BE"
-                and separate
-                and meta.get("结束方式") == "实测电流比/累计电量截止"
-                and meta.get("保护点数") == n
-                and meta.get("计划点数") is None
-            ) or (
-                name.technique == "PSA" and separate
-                and meta.get("结束方式") == "包边界终止标记"
-                and meta.get("保护点数") == n and meta.get("计划点数") is None
-            ) or (
-                name.technique == "CP" and separate
-                and meta.get("恒流段保护点数") == n and meta.get("计划点数") is None
-            ) or (
-                name.technique == "i-t" and separate
-                and meta.get("结束方式") == "累计电量或最长时长截止"
-                and meta.get("最长采样点数") == n and meta.get("计划点数") is None
-            ) or (
-                name.technique == "IMPT" and meta.get("外接阻抗") is True
-                and meta.get("定时策略") == "native-timed-window"
-                and meta.get("保护窗数") == n and meta.get("计划点数") is None
+                (
+                    name.technique == "BE"
+                    and separate
+                    and meta.get("结束方式") == "实测电流比/累计电量截止"
+                    and meta.get("保护点数") == n
+                    and meta.get("计划点数") is None
+                )
+                or (
+                    name.technique == "PSA"
+                    and separate
+                    and (
+                        meta.get("结束方式") == "包边界终止标记"
+                        or phases.sample_stripping(name)
+                        and meta.get("结束方式") == "沉积时间"
+                    )
+                    and meta.get("保护点数") == n
+                    and meta.get("计划点数") is None
+                )
+                or (
+                    name.technique == "CP"
+                    and separate
+                    and meta.get("恒流段保护点数") == n
+                    and meta.get("计划点数") is None
+                )
+                or (
+                    name.technique == "i-t"
+                    and separate
+                    and meta.get("结束方式") == "累计电量或最长时长截止"
+                    and meta.get("最长采样点数") == n
+                    and meta.get("计划点数") is None
+                )
+                or (
+                    name.technique == "IMPT"
+                    and meta.get("外接阻抗") is True
+                    and meta.get("定时策略") == "native-timed-window"
+                    and meta.get("保护窗数") == n
+                    and meta.get("计划点数") is None
+                )
             )
             # Flexible sample records replace the channel length with the
             # final count on disk. Cutting to a timestamp must not turn that
@@ -245,6 +264,8 @@ def read_channels(
             if counts is not None and meta.get("原码来源") in ("sample-usb", "sample-transport-replay"):
                 if name.technique == "IMPT" and meta.get("定时策略") == "native-timed-window":
                     guard = meta.get("保护窗数")
+                elif phases.sample_stripping(name):
+                    guard = meta.get("保护点数")
                 elif phases.sample_electrolysis(name) and meta.get("电解阶段") == "正式电解":
                     guard = meta.get("保护点数")
                 elif name.technique == "CP" and meta.get("通道") == "恒流电位":

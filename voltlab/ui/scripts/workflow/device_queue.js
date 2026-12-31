@@ -45,6 +45,7 @@ const deviceQueue = (() => {
       const extent=(cutoff||bulk)?t('实测截止（保护最多'+maxPoints+'点/'+Number(maxSeconds.toPrecision(8))+'秒）','Measured endpoint ('+maxPoints+' points / '+Number(maxSeconds.toPrecision(8))+' s guard)')
         :timed?t('原厂定时（保护最多'+s.plan.program.endpointGuardPoints+'窗/'+s.plan.program.endpointGuardSeconds+'秒）','Native timed endpoint ('+s.plan.program.endpointGuardPoints+'-window/'+s.plan.program.endpointGuardSeconds+'-s guard)')
         :charge?t('电量或最长时长截止','Charge or maximum-duration endpoint')+': |Q| ≥ '+s.plan.chargeLimitC+' C / '+s.plan.maximumDurationS+' s'
+        :s.plan.ending==='device-tagged-end'?t('按仪器结束标记截止','End on device marker')
         :s.plan.ending==='cp-potential'?t('电位换向，最多 ','Potential switching, up to ')+s.plan.program.points+t(' 点',' points')
         :s.plan.program.points+t(' 点',' points')
       if(sample){
@@ -59,6 +60,7 @@ const deviceQueue = (() => {
           showCurrentProgram(d,program,raw)
         }else if(program.control==='open-circuit') showOpenCircuit(d,program)
         else if(program.control==='impedance') showSampleImpedance(d,program)
+        else if(program.control==='stripping') showStripping(d,program,raw)
         else if(program.control==='electrolysis') showSampleBE(d,program)
         else if(program.control==='pulse-time') showTimedPulse(d,program,raw)
         else if(program.control==='linear-scan') showSampleLinear(d,program,raw)
@@ -67,7 +69,7 @@ const deviceQueue = (() => {
         else if(program.control==='sweep-step') showSweepAndHold(d,program,raw)
         else if(program.control==='potential-steps') showSampleSteps(d,program,raw)
         else d.append(el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))
-        if(program.quietSeconds) d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))
+        if(program.quietSeconds && program.control!=='stripping') d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))
         const fields=el('details','')
         fields.append(el('summary',t('全部参数与请求','All parameters and request')),el('pre',JSON.stringify({input:row,raw,program},null,2)))
         d.append(fields)

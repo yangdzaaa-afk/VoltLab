@@ -360,7 +360,9 @@ function planAcquisitionInfo(program) {
   const sample = program.samplePlan
   const heading = sample
     ? sample.matches
-      ? planLabel('样品参数可审核 · 最多 ', 'Reviewable sample plan · up to ') + sample.points + planLabel(' 点', ' points')
+      ? program.method === 'PSA'
+        ? planLabel('样品参数可审核 · 按仪器结束标记截止', 'Reviewable sample plan · device endpoint')
+        : planLabel('样品参数可审核 · 最多 ', 'Reviewable sample plan · up to ') + sample.points + planLabel(' 点', ' points')
       : planLabel('样品参数暂不支持 · 查看原因', 'Unsupported sample settings · see why')
     : matches.length
     ? planLabel('参数匹配 · ', 'Settings match · ') + matches.join(' / ')
@@ -587,7 +589,10 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
         }
       }
     }
-    if (['charge', 'endE', 'beGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
+    if (['charge', 'endE', 'beGuard', 'psaGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
+    if (key === 'psaGuard') {
+      node.title = planLabel('只计溶出阶段，按采样间隔的整数倍填写。留空按记录容量保护。未收到结束标记时停止并保留未完成记录。', 'Stripping only. Use whole sampling intervals. Blank uses the recording capacity. No end marker leaves the record incomplete.')
+    }
     if (key === 'beGuard') {
       node.title = planLabel('普通样品留空按记录容量和最长时长保护，台架自检留空按 20 点保护。保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Blank uses the sample recording capacity and time limit or 20 readings for the bench check. Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
     }

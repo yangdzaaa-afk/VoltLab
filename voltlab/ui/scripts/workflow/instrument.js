@@ -1012,6 +1012,21 @@ function showSamplePulse(box, program, raw) {
   if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))
 }
 
+function showStripping(box, p, raw) {
+  const t = instrumentLabel
+  const add = text => box.append(el('p', text))
+  if (p.depositionSeconds) {
+    add(t('沉积 ', 'Deposition ') + raw.ei + ' V × ' + raw.deposit + ' s · ' +
+      t('电流按实际监测时刻保存', 'Current recorded at actual poll times'))
+  } else add(t('无沉积阶段', 'No deposition stage'))
+  if (p.quietSeconds) add(t('溶出前静置 ', 'Quiet before stripping ') + raw.qt + ' s')
+  add(t('溶出设定 ', 'Stripping setpoint ') + p.requestedMA + ' mA · ' +
+    t('编码值 ', 'Digital setting ') + Number(p.digitalMA.toPrecision(7)) + ' mA · ' +
+    t('终止电位 ', 'Endpoint ') + raw.ef + ' V · Δt ' + raw.dt + ' s')
+  add(t('溶出保护上限 ', 'Stripping guard ') + p.guardSeconds + ' s · ' + p.guardPoints +
+    t(' 点。缺少仪器结束标记时保留未完成记录。', ' points. A missing end marker leaves the record incomplete.'))
+}
+
 function showHydrodynamic(box, program, raw) {
   const t = instrumentLabel
   box.append(el('p', t('背面两个 RDE 口均空置，零转速，无电机反馈。', 'Both rear RDE ports are empty. Zero speed, no motor feedback.')))
@@ -1194,6 +1209,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'open-circuit') showOpenCircuit(box, program)
     else box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
     if (program.control === 'current') showCurrentProgram(box, program, reviewed.raw)
+    else if (program.control === 'stripping') showStripping(box, program, reviewed.raw)
     else if (program.control !== 'open-circuit' && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
@@ -1204,7 +1220,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
-    if (program.quietSeconds) {
+    if (program.quietSeconds && program.control !== 'stripping') {
       box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +
         instrumentLabel(' s，期间单独监测电流。正式采样和电量累计从静置结束后开始。', ' s with separate current monitoring. Data and charge start after the hold.')))
     }
@@ -1384,7 +1400,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     )))
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
-    box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
+    if (!sample) box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s')))
   if (we1 && ['PSA', 'HMV'].includes(label) && program.we1?.profile) {
     box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
@@ -1425,7 +1441,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
-    if ((key === 'charge' || key === 'beGuard') && val === '') continue
+    if ((key === 'charge' || key === 'beGuard' || key === 'psaGuard') && val === '') continue
     const name = (psaEndpoint || beEndpoint) && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }

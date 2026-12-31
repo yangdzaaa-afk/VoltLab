@@ -30,7 +30,7 @@ def parameters(plan, rows, ratio, envelope):
                 potential = (code - 32768) * (10 * coeff["hold_gain"] / 32767)
                 if not envelope["minPotentialV"] <= potential <= envelope["maxPotentialV"]:
                     raise ValueError("保持电位数字设定超出核准保护范围")
-    if plan.method in ("CP", "CPCR"):
+    if plan.method in ("CP", "CPCR", "PSA"):
         lo, hi = (int.from_bytes(packet[i : i + 4], "little") for i in (68, 72))
         if not 0 <= hi < lo <= 65535 * voltage.divider:
             raise ValueError("标定后电位限值不能区分或超出 ADC 范围")
@@ -187,7 +187,7 @@ class CurrentState:
 
 def _frame(port, decoder, series, deadline, cancel):
     spec = decoder.voltage
-    tagged = spec.method == "CP"
+    tagged = spec.method in ("CP", "PSA")
     pending = bytearray()
     try:
         while len(pending) < spec.size:
@@ -254,7 +254,7 @@ def checked_stop(stop, method, completed):
 
 
 def interrupted_word(receipt, decoder, series, *, stopped):
-    """Account for one interrupted CP sample without publishing a partial point."""
+    """Account for one interrupted CP or PSA sample without publishing a partial point."""
     if series.get("partial_hex") != receipt.interrupted.hex() or series.get("partial_bytes", 0) != len(
         receipt.interrupted
     ):
@@ -263,7 +263,7 @@ def interrupted_word(receipt, decoder, series, *, stopped):
         return None
     lost = receipt.interrupted + receipt.tail[: receipt.excess]
     if (
-        decoder.plan.method != "CP"
+        decoder.plan.method not in ("CP", "PSA")
         or not stopped
         or "rejected" in series
         or "failure" in series

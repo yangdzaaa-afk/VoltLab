@@ -34,6 +34,7 @@ PHYSICAL_UNITS = frozenset(
         "be",
         "cp",
         "cpcr",
+        "psa",
         "istep",
         "eis",
         "impe",

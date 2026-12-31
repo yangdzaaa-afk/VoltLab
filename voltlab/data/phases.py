@@ -29,6 +29,16 @@ def sample_hold(name):
     )
 
 
+def sample_stripping(name):
+    meta = getattr(name, "metadata", None) or {}
+    return (
+        getattr(name, "technique", None) == "PSA"
+        and meta.get("格式") == "VoltLab 样品 USB"
+        and meta.get("原码来源") in ("sample-usb", "sample-transport-replay")
+        and meta.get("通道") in ("沉积电流", "溶出电位")
+    )
+
+
 def sample_electrolysis(name):
     meta = getattr(name, "metadata", None) or {}
     return (

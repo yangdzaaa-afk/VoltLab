@@ -61,6 +61,9 @@ class StrippingHost(TaggedHost):
         self.put(FRAME - 0x27C, OBJ)
         self.put(FRAME + 8, self.ui)
 
+    def poll_word(self, i):
+        return struct.pack("<I", (32730 + i * 11) * 9999 + i)
+
     def observe(self, em, addr, *args):
         Host.observe(self, em, addr, *args)
         if addr != 0x7CC592:
@@ -73,7 +76,7 @@ class StrippingHost(TaggedHost):
             assert not self.payload and self.cursor == len(self.rx)
             assert len(self.monitor) < min(2048, int(self.plan.duration * 1000) + 1)
             i = len(self.monitor)
-            data = struct.pack("<I", (32730 + i * 11) * 9999 + i)
+            data = self.poll_word(i)
             self.monitor.append(data)
             self.rx += data
         if slot == 28:
@@ -94,8 +97,8 @@ class StrippingHost(TaggedHost):
         self.values.append((elapsed, current, self.f(0x1814)))
         assert self.get(OBJ + 0x1340) == 0
 
-    def compare(self, p, raw, selector=1, *, capacity=4000):
-        self.coeff = c = dict(calibration(p), hold_gain=single(1.02564))
+    def compare(self, p, raw, selector=1, *, capacity=4000, voltage=None, current=None):
+        self.coeff = c = voltage or dict(calibration(p), hold_gain=single(1.02564))
         out = p.decode(raw, c, capacity=capacity)
         self.capacity = capacity
         self.plan = p
@@ -109,7 +112,7 @@ class StrippingHost(TaggedHost):
         assert self.payload and self.cursor == len(self.rx)
         monitor = p.monitor(
             zip((v[0] for v in self.values), self.monitor, strict=True),
-            dict(channel=1, span=10.0, zero=single(0.007), gain=single(0.993)),
+            current or dict(channel=1, span=10.0, zero=single(0.007), gain=single(0.993)),
         )
         for row, (ms, i, q) in zip(monitor, self.values, strict=True):
             assert (row.elapsed_ms, row.current, row.native_charge) == (ms, i, q), (row, i, q)

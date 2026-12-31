@@ -50,6 +50,8 @@ def hmv(row, raw):
 
 def psa(row, raw):
     """Do not convert preview duration into a cap."""
+    if str(raw.get("psaGuard", "")).strip():
+        raise ValueError("溶出保护时长只在普通样品入口执行")
     if _num(raw, "qt") != 0:
         raise ValueError("PSA WE1 沉积后只支持零静置")
     profile = dict(

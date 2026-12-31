@@ -22,6 +22,7 @@ def main(
     ipad=False,
     ssf=False,
     hmv=False,
+    psa=False,
     bulk=False,
     linear=None,
     sine=None,
@@ -82,6 +83,11 @@ def main(
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if psa:
+        from tests.desktop import sample_psa_peer
+
+        step_row = sample_psa_peer.experiment(deposit="1.1", dt=".05", duration=".2")
+        steps = True
     if hmv:
         from tests.desktop import sample_hmv_peer
 
@@ -137,6 +143,8 @@ def main(
                 if linear
                 else sample_be_peer.transcript(step_row).wire
                 if bulk
+                else sample_psa_peer.transcript(step_row).wire
+                if psa
                 else sample_hmv_peer.transcript(step_row).wire
                 if hmv
                 else step_peer.transcript(step_row).wire
@@ -294,6 +302,8 @@ def main(
                     if linear
                     else "BE"
                     if bulk
+                    else "PSA"
+                    if psa
                     else "HMV"
                     if hmv
                     else "SSF"
@@ -320,6 +330,8 @@ def main(
                     if linear
                     else "$('field_beGuard')"
                     if bulk
+                    else "$('field_psaGuard') && $('currentBasis')?.value==='density'"
+                    if psa
                     else "$('field_rpm')"
                     if hmv
                     else "$('field_sequence')"
@@ -414,6 +426,10 @@ def main(
                         else ("返程沿用首段末档", "折返停留", "每段 60 点")
                     ):
                         assert ev(visible(text)), text
+                elif psa:
+                    for text in ("按实际监测时刻", "溶出设定 0.06 mA", "溶出保护上限 3 s", "结束标记"):
+                        assert ev(visible(text)), text
+                    assert not ev(visible("300 次读包"))
                 elif hmv:
                     for text in ("零转速", "无电机反馈", "两半周期电流差", "2.5 Hz"):
                         assert ev(visible(text)), text
@@ -437,6 +453,32 @@ def main(
                     assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
                 assert not ev(visible("undefined"))
                 click("#body input[type=checkbox]")
+                if psa:
+                    if not turn:
+                        assert not calls
+                        assert ev(
+                            "[...document.querySelectorAll('#body button')].find(b=>b.innerText==='开始样品测量').disabled"
+                        )
+                        ev("document.querySelectorAll('#body input[type=checkbox]')[1].click();true")
+                    button(button_name)
+                    until("playing && $('live').textContent.includes('I原始')", "沉积监测")
+                    print(code, "deposit", ev("$('live').innerText.slice(0,120)"), flush=True)
+                    until("playing && $('live').textContent.includes('V vs. RHE')", "溶出电位")
+                    print(code, "strip", ev("$('live').innerText.slice(0,120)"), flush=True)
+                    until(
+                        "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled",
+                        "溶出记录重开",
+                    )
+                    assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                    record = api._session
+                    items, opts, state = sessions.load(record.path, raw_sample_channels=True)
+                    assert state == "complete" and [kind for _, (kind, *_) in items] == ["t", "V"]
+                    assert opts["conditionsFrom"]["currentBasis"] == "density"
+                    assert [len(d[1]) for _, d in items] == [len(calls[-1].polls), 16]
+                    assert sessions.describe(record.path)["integrity"]["plan"] == "variable"
+                    assert items[-1][0].metadata["样品采集核查"]["series"]["terminal_hex"] == "63"
+                    print(code, "reopened", [len(d[1]) for _, d in items], flush=True)
+                    continue
                 if bulk:
                     if not turn:
                         assert not calls
@@ -895,6 +937,9 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
+    )
+    mode.add_argument(
+        "--psa", action="store_true", help="Verify deposition, stripping and a variable endpoint"
     )
     mode.add_argument(
         "--hmv", action="store_true", help="Check zero rotation and separate current protection"

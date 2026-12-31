@@ -69,7 +69,7 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             current
             and isinstance(context, dict)
             and context.get("phased") is True
-            and context.get("method") in ("CP", "BE")
+            and context.get("method") in ("CP", "BE", "PSA")
             and (source, context.get("origin"))
             in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
         )
@@ -123,7 +123,13 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             meta = result[0][0].metadata
             if "实验方案" in meta or "design" in (meta.get("WE1 原始记录") or {}):
                 we1_data.check_complete(result, stopped=True)
-        if sample_phases and context["method"] == "BE":
+        if sample_phases and context["method"] == "PSA":
+            from voltlab.workflow import psa_sample
+
+            psa_sample.validate(result, complete=state == "complete" and counts is None)
+            if not raw_sample_channels:
+                result = phases.available(result, settings)
+        elif sample_phases and context["method"] == "BE":
             from voltlab.workflow import be_sample
 
             be_sample.validate(result, complete=state == "complete" and counts is None)
@@ -346,8 +352,22 @@ class Recorder:
                     raise ValueError("记录尚未完整，不能标为完成")
                 if state == "complete":
                     planned = [r[3] for r in self.meta]
+                    # An immediate PSA endpoint can leave exactly one real word in
+                    # one phase. Never draw it as a curve or duplicate that word.
+                    has_pair = (
+                        len(planned) == 2
+                        and self.flexible == {0, 1}
+                        and max(next_counts) >= 2
+                        and all(r[5] == "PSA" for r in self.meta)
+                        and meta
+                        and (meta[-1][6] or {})
+                        .get("样品采集核查", {})
+                        .get("series", {})
+                        .get("terminal_hex")
+                        == "63"
+                    )
                     for i in self.flexible:
-                        if not 2 <= next_counts[i] <= planned[i]:
+                        if not (1 if has_pair else 2) <= next_counts[i] <= planned[i]:
                             raise ValueError("可变长度的通道未收到两个有效点")
                         planned[i] = next_counts[i]
                     if next_counts != planned:

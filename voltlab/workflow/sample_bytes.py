@@ -72,6 +72,13 @@ def verify(items):
         ):
             # All derived channels came from one frame, unlike a CP hold.
             digest.update(_words(name, len(items[0][1][1]), width))
+        elif name.technique == "PSA":
+            # Deposition and stripping occupy consecutive blocks of different widths.
+            for nm, (_, x, _, _) in items:
+                size = nm.metadata["每点字节数"]
+                if type(size) is not int or size not in (4, 5):
+                    raise ValueError("PSA 原码字宽不符")
+                digest.update(_words(nm, len(x), size))
         elif name.metadata.get("电解阶段") and name.technique == "BE":
             # Each phase uses a separate clock, group size and byte width.
             for nm, (_, x, _, _) in items:

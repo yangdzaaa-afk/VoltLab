@@ -50,6 +50,7 @@ FAMILIES = {
     "be": ("be",),
     "ssf": ("ssf",),
     "hmv": ("hmv",),
+    "psa": ("psa",),
 }
 # A method change must still exercise real controller boundaries, current
 # trips, interrupted reads, exit interlocks and refusal of altered ADC data.
