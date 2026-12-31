@@ -62,6 +62,11 @@ def stop_state(api, why):
 
 def _settle_step(b, g, s):
     """Read the durable receipt after join. Never issue another command here."""
+    if s["scope"] == SAMPLE and getattr(b.run, "quiet_stopped", False):
+        # No acquisition command was sent. There is a diagnostic, not a
+        # measurement database. Never count this step or open the next one.
+        s.update(state="stopped", file="", points=0, note="静置已停止，正式采集未启动")
+        return False
     try:
         items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
         if state == "incomplete" and b.run.state == "error":

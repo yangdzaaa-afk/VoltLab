@@ -3,9 +3,10 @@
 from dataclasses import asdict, replace
 from hashlib import sha256
 from math import isfinite
-from time import perf_counter
+from time import perf_counter, sleep
 
 from voltlab.acquisition import device_gate, ocpt_run, trailer
+from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
@@ -118,10 +119,7 @@ def resolve(row):
     raw = audit["operationalPlan"]
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
-    if number(f["qt"]):
-        raise ValueError(
-            f"{method} 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零"
-        )
+    quiet_seconds = float(number(f["qt"]))
     if f["aux"] != "off" or f.get("scales", "1") != "1":
         raise ValueError("样品传输当前支持单主通道、单显示量程")
     charge = (
@@ -148,6 +146,7 @@ def resolve(row):
             hardwareVerified=False,
             requiresDeviceRatio=method == "i-t" and native.request[6:10] != bytes.fromhex("00800000"),
             previewSetpointV=setpoint(native, method, 1.0),
+            **(dict(quietSeconds=quiet_seconds) if quiet_seconds else {}),
         ),
         audit,
     )
@@ -268,7 +267,9 @@ def scan_tail_predates_stop(trace, native):
     )
 
 
-def execute(binding, port, native, program, audit, envelope, *, trace, ready, received, cancel):
+def execute(
+    binding, port, native, program, audit, envelope, *, trace, ready, received, cancel, progress=None
+):
     """Regenerate native program and run the existing Link and collection path."""
     row = audit["inputPlan"]
     if resolve(row) != (native, program, audit) or checked(binding, row, program) != envelope:
@@ -301,6 +302,11 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         trace["applied_setup_sha256"] = sha256(b"".join(p for p, _ in native.setup)).hexdigest()
         if not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]:
             raise ValueError("编码后的电位超出保护窗口，未启用输出")
+        if program.get("quietSeconds"):
+            hold = quiet.hold_voltage(native, ratio) if program["method"] == "i-t" else target
+            trace["quiet_setpoint_V"] = hold
+            if not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]:
+                raise ValueError("静置数字电位超出保护窗口，未启用输出")
         coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
         spec = channel(native, audit, coeff)
         series = trace["series"] = dict(
@@ -316,12 +322,13 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         if int.from_bytes(setup[16][0][:2], "little") != 34:
             raise ValueError("外接选择位置不一致")
         # Existing 21.02 external ADC insertion, not a sample terminal approval.
-        setup = (*setup[:17], (ocpt_run._packet(2), 17), *setup[17:])
+        # The native routine adds a 1 ms host yield after slots 34 and 2.
+        setup = (*setup[:16], (setup[16][0], setup[16][1] + 1), (ocpt_run._packet(2), 18), *setup[17:])
         baseline = tuple(
             (ocpt_run._packet(k, *v), 17 if k == 1 else 3)
             for k, v in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,)))
         )
-        launched = done = False
+        launched = done = monitor_filter_pending = False
         trace["exit_sequence"] = "pending"
         series["state"] = "interrupted"
 
@@ -348,6 +355,15 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
                         raise IOError("样品启动电位核对失败")
                 else:
                     link.request(pkt, wait_ms=ms)
+                    if monitor_filter_pending:
+                        if not quiet.monitor(
+                            link, spec, program["quietSeconds"], envelope["maxCurrentA"], cancel, progress
+                        ):
+                            # The native user-cancel branch yields before idle.
+                            # A protection trip raises immediately instead.
+                            sleep(0.1)
+                            break
+                    monitor_filter_pending = bool(program.get("quietSeconds")) and pkt == quiet.AUX_ZERO
             else:
                 if not cancel():
                     link.request(native.request, stream=True)

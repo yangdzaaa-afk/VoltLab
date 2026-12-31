@@ -192,3 +192,49 @@ def test_changed_adc_column_cannot_authorize_next_step(api, sample, monkeypatch)
     _, receipt = finished(api, p, first)
     assert receipt["state"] == "stopped" and "原码" in receipt["error"]
     assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
+
+
+def test_cancel_during_bias_does_not_report_a_missing_measurement_or_launch_cv(api, sample):
+    from time import monotonic, sleep
+
+    calls, rows = sample
+    rows[0]["fields"]["qt"] = "2"
+    g = ok(api, "deviceQueueReview", dict(title="hold stop", samples=rows))
+    p = confirmed(api, g)
+    first = next_(api, p)
+    deadline = monotonic() + 6
+    while not calls and monotonic() < deadline:
+        sleep(0.01)
+    assert calls and calls[0].ready.wait(6)
+    api._session.request_stop()
+    view, receipt = finished(api, p, first, stop=True)
+    assert view["capture"]["quietStopped"] is True
+    assert receipt["state"] == "stopped" and receipt["done"] == 0 and not receipt["error"], receipt
+    steps = worklist.load(g["key"])["steps"]
+    assert steps[0]["state"] == "stopped" and not steps[0]["file"]
+    assert "静置" in steps[0]["note"] and steps[0]["points"] == 0
+    assert len(calls) == 1 and not calls[0].started
+    assert all(s["state"] == "pending" for s in steps[1:])
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+def test_missing_quiet_monitor_receipt_blocks_next_sample(api, sample, monkeypatch):
+    calls, rows = sample
+    rows[0]["fields"]["qt"] = "0.12"
+    g = ok(api, "deviceQueueReview", dict(title="hold checks", samples=rows))
+    p = confirmed(api, g)
+    first = next_(api, p)
+    api._session.thread.join(8)
+    assert api._session.state == "complete", api._session.error
+    load = sessions.load
+
+    def missing(*args, **kwargs):
+        items, settings, state = load(*args, **kwargs)
+        phase = items[0][0].metadata["样品采集核查"]["quiet"]
+        phase["readings_ms_adc_le"] = phase["readings_ms_adc_le"][:-16]
+        return items, settings, state
+
+    monkeypatch.setattr(sessions, "load", missing)
+    _, receipt = finished(api, p, first)
+    assert receipt["state"] == "stopped" and "静置" in receipt["error"]
+    assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]

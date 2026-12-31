@@ -581,6 +581,8 @@ const signalInput = (() => {
       device,
       record: reply.record,
       noise: device && reply.options.capture?.method === 'ECN',
+      sample: ['sample-usb', 'sample-transport-replay'].includes(reply.options.capture?.origin),
+      replay: reply.options.capture?.origin === 'sample-transport-replay',
       we1: ['we1-live','we1-impedance','we1-program'].includes(reply.options.capture?.origin),
       internal: reply.options.capture?.origin === 'internal',
     }
@@ -618,14 +620,16 @@ const signalInput = (() => {
     const count = info.points.toLocaleString()
     const measurement = liveMeasurementText(info.readout)
     const action = active.device
-      ? streamNotice(s.waiting) ||
+      ? (active.sample
+        ? (active.replay ? streamLabel('样品传输回放', 'Sample replay') : streamLabel('样品测量', 'Sample measurement'))
+        : streamNotice(s.waiting) ||
         (active.we1
           ? streamLabel('WE1 台架采集', "WE1 bench acquisition")
           : active.internal
             ? streamLabel('内置电阻', "Internal resistor")
             : active.noise
               ? streamLabel('断夹电流', "Disconnected-clip current")
-              : streamLabel('USB 空载采集', "USB unloaded acquisition"))
+              : streamLabel('USB 空载采集', "USB unloaded acquisition")))
       : paused
         ? streamLabel('读取暂停', "Reading paused")
         : s.waiting
@@ -640,7 +644,7 @@ const signalInput = (() => {
     text(
       'live',
       [
-        measurement.text,
+        active.sample && s.waiting ? streamNotice(s.waiting) : measurement.text,
         streamLabel('已存 ', "Saved ") +
           count +
           (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') +
@@ -681,7 +685,7 @@ const signalInput = (() => {
 
   function finish(info) {
     if (!active) return
-    const { last, offset, device, internal, noise, we1 } = active
+    const { last, offset, device, internal, noise, we1, sample, replay } = active
     active = null
     lastProgress = null
     $('liveChannel').hidden = true
@@ -707,7 +711,10 @@ const signalInput = (() => {
     const preStop = info?.state === 'stopped' && info?.capture?.preStopped === true
       ? streamLabel('预电解已停止｜正式电解未启动', 'Pre-electrolysis stopped | Main electrolysis not started')
       : ''
-    const summary = preStop || (data
+    const holdStop = info?.state === 'stopped' && info?.capture?.quietStopped === true
+      ? streamLabel('静置已停止，正式采集未启动', 'Hold stopped. Measurement did not start.')
+      : ''
+    const summary = holdStop || preStop || (data
       ? terminal.text
       : single
         ? streamLabel('已保存单个读数', "Single reading saved")
@@ -738,12 +745,14 @@ const signalInput = (() => {
         : summary + warning,
     )
     if (we1Saved || ((data || single) && !info.error)) appendRecordCopy(info.record)
-    const label = we1 ? streamLabel('WE1 台架检查', "WE1 bench check") : internal ? streamLabel('内置电阻检查', "Internal-resistor check") : noise ? streamLabel('断夹电流检查', "Disconnected-clip current check") : streamLabel('空载检查', "Unloaded-input check")
+    const label = sample
+      ? (replay ? streamLabel('样品传输回放', 'Sample replay') : streamLabel('样品测量', 'Sample measurement'))
+      : we1 ? streamLabel('WE1 台架检查', "WE1 bench check") : internal ? streamLabel('内置电阻检查', "Internal-resistor check") : noise ? streamLabel('断夹电流检查', "Disconnected-clip current check") : streamLabel('空载检查', "Unloaded-input check")
     $('live').title = [
       streamNotice(problem),
       data ? terminal.text : '',
-      terminal.detail,
-      device ? label + streamLabel('已写入历史记录', " saved to history") : streamLabel('离线接收记录已保存到历史', "Offline reception record saved to history"),
+      data ? terminal.detail : '',
+      holdStop || (!data && !single && !we1Saved ? '' : device ? label + streamLabel('已写入历史记录', " saved to history") : streamLabel('离线接收记录已保存到历史', "Offline reception record saved to history")),
     ]
       .filter(Boolean)
       .join('；')
@@ -758,7 +767,7 @@ const signalInput = (() => {
         ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
         : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      streamNotice(problem) || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || holdStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

@@ -25,7 +25,8 @@ def main():
     from pytest import MonkeyPatch
     from serial.tools import list_ports
 
-    from tests.desktop.test_sample_route import Wire, design
+    from tests.desktop.test_sample_quiet import row_for
+    from tests.desktop.test_sample_route import Wire
     from tools.check_desktop import controls
     from voltlab.acquisition import chi660, station
     from voltlab.acquisition import sample_route as bindings
@@ -53,19 +54,21 @@ def main():
     mp.setattr(planning, "port_report", lambda: "模拟")
     mp.setattr(files, "example_files", lambda: [])
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
-    from tests.desktop.test_sample_scan import peer, scan
+    from tests.desktop.test_sample_scan import peer
 
+    quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
     calls = []
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
         technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
+        expected_row = row_for(technique, quiet_seconds[technique])
         if technique == "it":
-            native, program, _ = sample_route.resolve(design())
+            native, program, _ = sample_route.resolve(expected_row)
             wire = Wire(native, program["points"], None)
         else:
-            wire = peer(scan(technique, technique == "lsv"), None).wire
+            wire = peer(expected_row, None).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -83,7 +86,7 @@ def main():
 
     def act():
         nonlocal ev
-        ev, until, click = controls(api._window, timeout=8)
+        ev, until, click = controls(api._window, timeout=18)
         until(
             "document.querySelector('#methods [data-method-key]') && document.getElementById('plot').naturalWidth>0",
             "加载",
@@ -159,7 +162,7 @@ def main():
         if ev("document.querySelector('#basis').value") != "rhe":
             fill("#basis", "rhe")
         time.sleep(0.45)
-        for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt="0").items():
+        for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
             fill("#field_" + k, v)
 
         fill("#field_sens", "0.001")
@@ -177,7 +180,27 @@ def main():
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
-        assert not calls
+        assert not calls and ev(visible("起始电位静置 2 s"))
+        click("#body input[type=checkbox]")
+        button("开始样品测量")
+        until("$('live').innerText.includes('起始电位静置')", "静置电流")
+        until(
+            "$('live').innerText.includes('mA') && $('source').innerText.includes('样品测量')",
+            "静置读数与来源",
+        )
+        assert len(calls) == 1 and not calls[0].started
+        print("Live hold:", ev("$('source').innerText + ' · ' + $('live').innerText"), flush=True)
+        click("#finish")
+        until("$('live').textContent.includes('静置已停止') && !playing", "静置时中止")
+        cancelled = api._session
+        assert cancelled.quiet_stopped and not calls[0].started and not cancelled.path.exists()
+        assert not ev("$('live').title.includes('已写入历史记录')")
+        assert calls[0].at == len(calls[0].events)
+        print("Hold cancelled, exit verified; zero measurement points", flush=True)
+        calls.clear()
+        until("!$('runPlanSample').hidden && !$('runPlanSample').disabled", "再次审核")
+        click("#runPlanSample")
+        until(visible("Windows synthetic USB"), "静置中止后重新核对")
         click("#body input[type=checkbox]")
         button("开始样品测量")
         until(
@@ -185,7 +208,12 @@ def main():
             "samples",
         )
         for _ in range(80):
-            if api._session and not api._session.thread.is_alive() and not api._capture.pending:
+            if (
+                api._session
+                and api._session is not cancelled
+                and not api._session.thread.is_alive()
+                and not api._capture.pending
+            ):
                 break
             time.sleep(0.1)
         s = api._session
@@ -201,6 +229,8 @@ def main():
         items, settings, state = sessions.load(s.path)
         assert state == "complete" and len(items[0][1][1]) == 12
         md = items[0][0].metadata
+        assert md["静置时间 / s"] == 2
+        assert md["样品采集核查"]["quiet"]["count"] == calls[0].monitored > 0
         design_row = md["实验方案"]
         print(
             "VLT",
@@ -220,7 +250,12 @@ def main():
 
         for ordinal, method in enumerate(("cv", "lsv"), start=1):
             last = s
+            until(
+                "!playing && !$('wave').inert && $('live').innerText.includes('点数符合计划')",
+                "上一份采集已在窗口完成",
+            )
             click("#wave")
+            until("view==='wave' && $('basis').getClientRects().length", "返回可编辑的实验设计")
             click(f'#methods [data-method-key="{method}"]')
             until(f"document.querySelector('#methods .selected').dataset.methodKey==='{method}'", method)
             fill("#kind", "total")
@@ -229,7 +264,7 @@ def main():
             if ev("document.querySelector('#basis').value") != "rhe":
                 fill("#basis", "rhe")
             time.sleep(0.45)
-            expected = scan(method, ordinal == 2)
+            expected = row_for(method, quiet_seconds[method])
             for key, val in expected["fields"].items():
                 if key not in ("aux", "endE", "auto"):
                     fill("#field_" + key, val)
@@ -262,6 +297,10 @@ def main():
             if method == "lsv":
                 assert len(set(name.source["量程码"])) == 3
             assert calls[-1].at == len(calls[-1].events) and s.trace["exit_sequence"] == "sent"
+        until(
+            "!playing && !$('wave').inert && $('live').innerText.includes('点数符合计划')",
+            "LSV 已在窗口完成",
+        )
         assert len(set(sessions.home().glob("*.vlt"))) == 3
 
         from voltlab.workflow import worklist
@@ -279,6 +318,7 @@ def main():
             click("#sampleQueue")
             until(visible("开始样品序列"), "核对样品序列")
             assert ev(visible("Windows synthetic USB")) and ev(visible("核实电极位置"))
+            assert all(ev(visible(f"起始电位静置 {q} s")) for q in quiet_seconds.values())
             click("#body input[type=checkbox]")
             button("开始样品序列")
             until(visible("确认接线并继续"), "CV 尚未开始")
@@ -298,7 +338,11 @@ def main():
             else:
                 click("#body input[type=checkbox]")
                 button("确认接线并继续")
-                until("!deviceQueue.active", "样品序列结束")
+                until("!deviceQueue.active && !playing && !livePending", "样品序列结束")
+                until(
+                    "$('live').innerText.includes('点数符合计划') && !$('png').disabled && $('source').innerText.includes('条曲线') && $('plot').complete",
+                    "最后一份样品图已完成渲染",
+                )
                 assert len(calls) == 7
                 g = worklist.load(api._batch.group["key"])
                 counts = []
@@ -306,6 +350,7 @@ def main():
                     assert step["state"] == "complete", step.get("error")
                     items, settings, state = sessions.load(worklist.record_path(step))
                     assert state == "complete" and settings["deviceSequence"]["scope"] == "sample"
+                    assert items[0][0].metadata["样品采集核查"]["quiet"]["state"] == "complete"
                     counts.append(len(items[0][1][1]))
                 assert counts == [12, 160, 100] and all(w.at == len(w.events) for w in calls)
                 print("Sample sequence reopened", counts, flush=True)

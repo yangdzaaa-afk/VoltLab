@@ -166,12 +166,18 @@ class Link:
         step = {"slot": slot, "complete": False}
         self.steps.append(step)
         start = perf_counter()
-        psa_monitor = (
+        current_monitor = (
             slot == 7
             and packet == bytes.fromhex("0700020000000f27")
             and size == 4
             and self.trace.get("series", {}).get("external") is True
-            and self.trace["series"].get("spec", {}).get("method") == "PSA"
+            and (
+                self.trace["series"].get("spec", {}).get("method") == "PSA"
+                or (
+                    "quiet" in self.trace
+                    and self.trace["series"].get("spec", {}).get("method") in ("i-t", "CV", "LSV")
+                )
+            )
         )
         series = self.trace.get("series", {})
         impedance = series.get("external") is True and series.get("spec", {}).get("method") in (
@@ -186,7 +192,7 @@ class Link:
             and series.get("internal") is False
             and series.get("external_route", {}).get("slot") == 2
         )
-        finite_reply = psa_monitor or (slot == 53 and size == 50)
+        finite_reply = current_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite
             # replies keep the existing DCB throughout, including the handshake.
@@ -230,7 +236,7 @@ class Link:
                     and series.get("spec", {}).get("method") == "FTACV"
                     and series.get("internal") is False
                 )
-                self._exchange(step, record_echo=psa_monitor or impedance or ft_exit or after_passive)
+                self._exchange(step, record_echo=current_monitor or impedance or ft_exit or after_passive)
             if impedance:
                 step["body_started"] = True
             if (
@@ -261,7 +267,7 @@ class Link:
             if size:
                 if not finite_reply and p.timeout != timeout:
                     p.timeout = timeout
-                if psa_monitor and wait_ms:
+                if current_monitor and wait_ms:
                     sleep(wait_ms / 1000)
                 # A finite acquisition window is the only time between
                 # transactions when a slow preview can start without competing
@@ -276,7 +282,7 @@ class Link:
                     if notify:
                         notify(False)
                 step["bytes"] = len(data)
-                if psa_monitor:
+                if current_monitor:
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:
                     if impedance and slot in (53, 99, 100):
@@ -287,10 +293,10 @@ class Link:
                     raise TimeoutError(f"读数超时，收到 {len(data)} / {size} 字节")
             else:
                 data = b""
-            if wait_ms and not psa_monitor:
+            if wait_ms and not current_monitor:
                 sleep(wait_ms / 1000)
             if not stream and (queued := p.in_waiting):
-                if psa_monitor or impedance or after_passive:
+                if current_monitor or impedance or after_passive:
                     step["extra_bytes"] = queued
                     step["extra_prefix_hex"] = p.read(min(queued, 32)).hex()
                     if impedance and slot in (53, 99, 100):

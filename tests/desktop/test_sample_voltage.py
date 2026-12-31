@@ -43,6 +43,8 @@ def test_outside_output(value):
 def test_real_coordinates_with_synthetic_usb(monkeypatch, tmp_path, potential):
     row = design()
     row["fields"]["ei"] = potential
+    if potential != "0.42537":
+        row["fields"]["qt"] = "0.1"
     audit = compile_operating_plan(row)
     ratio_bytes = round(1.00016 * (1 << 31)).to_bytes(4, "little")
     ratio = chi660.ratio_value(ratio_bytes)
@@ -87,6 +89,14 @@ def test_real_coordinates_with_synthetic_usb(monkeypatch, tmp_path, potential):
         trace = meta["样品采集核查"]
         assert trace["series"]["request_hex"] == calibrated.request.hex()
         assert trace["digital_setpoint_V"] == target
+        if abs(target) > 3.2767:
+            from dataclasses import replace
+
+            coarse = replace(
+                calibrated, request=calibrated.request[:8] + bytes(2) + calibrated.request[10:]
+            )
+            assert trace["quiet_setpoint_V"] == timed_setpoint(coarse, ratio) != target
+            assert trace["quiet"]["state"] == "complete"
         assert trace["connection_check"]["target_V"] == target
         assert meta["实验方案"] == row and state == "complete"
     finally:

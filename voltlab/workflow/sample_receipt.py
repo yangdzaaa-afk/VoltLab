@@ -4,6 +4,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from voltlab.acquisition import trailer
+from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.decoders.adc import sweep
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
@@ -77,6 +78,19 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("spec") != asdict(spec)
     ):
         raise ValueError("样品原始请求与标定不符")
+    if nominal.get("quietSeconds"):
+        ratio = trace["ratio"]
+        hold = (
+            quiet.hold_voltage(native, ratio)
+            if nominal["method"] == "i-t"
+            else sample_route.setpoint(native, nominal["method"], ratio)
+        )
+        if (
+            trace.get("quiet_setpoint_V") != hold
+            or not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]
+        ):
+            raise ValueError("静置电位未通过记录回读核对")
+    quiet.verify(trace.get("quiet"), nominal.get("quietSeconds", 0), spec, envelope["maxCurrentA"])
     _verify_points(spec, raw, name.source, x, y, program, series)
 
 

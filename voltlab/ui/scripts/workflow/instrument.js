@@ -1017,6 +1017,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (program.automatic) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
+    if (program.quietSeconds) {
+      box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +
+        instrumentLabel(' s，期间单独监测电流。正式采样和电量累计从静置结束后开始。', ' s with separate current monitoring. Data and charge start after the hold.')))
+    }
     if (Number.isFinite(program.previewSetpointV)) {
       box.append(el('p', program.requiresDeviceRatio
         ? instrumentLabel('宽量程电位将按本机标定系数编码。', 'The wide range uses calibration read from the instrument.')

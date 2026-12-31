@@ -51,6 +51,7 @@ const deviceQueue = (() => {
         d.append(el('summary',(i+1)+'. '+row.name+' · '+program.method+' · '+extent+(s.state==='complete'?t('（已完成，跳过）',' (completed, skipped)'):'')),
           el('p',scale+t(' → 原参比电位',' → reference potential')+' · '+voltages.join(' · ')),
           el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))
+        if(program.quietSeconds) d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))
         const fields=el('details','')
         fields.append(el('summary',t('全部参数与请求','All parameters and request')),el('pre',JSON.stringify({input:row,raw,program},null,2)))
         d.append(fields)

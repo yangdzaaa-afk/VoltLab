@@ -60,6 +60,9 @@ class SampleStream(Stream):
             "计划点数": self.native.timing.count,
             "电流检查限值 / A": envelope["maxCurrentA"],
         }
+        if "quietSeconds" in self.program:
+            self.info["静置时间 / s"] = self.program["quietSeconds"]
+            self.info["静置说明"] = "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
         if self.scan:
             self.info["坐标来源"] = "原厂扫描坐标，相对实际参比；非端子实测电位"
             self.info["扫描步长 / mV"] = float(fields["si"])
@@ -157,7 +160,34 @@ class SampleStream(Stream):
     def _cancel(self):
         return self.stop.is_set() or self._abort.is_set()
 
+    @property
+    def quiet_stopped(self):
+        return (
+            self.state == "stopped"
+            and self.count == 0
+            and self.stop.is_set()
+            and self.trace.get("quiet", {}).get("state") == "cancelled"
+            and self.trace.get("exit_sequence") == "sent"
+            and self.trace.get("closed") is True
+            and "stop" not in self.trace
+        )
+
+    def view(self):
+        items, info, all_items, options = super().view()
+        if info["state"] == "stopped" and self.quiet_stopped:
+            info["capture"]["quietStopped"] = True
+        return items, info, all_items, options
+
+    def _hold_progress(self, remaining, current):
+        if remaining is None:
+            self.waiting = "正在结束静置" if self._cancel() else "静置结束，正在核对采集状态"
+        else:
+            suffix = "" if current is None else f" · {current * 1000:+.5g} mA"
+            self.waiting = f"起始电位静置 · 剩余 {remaining:.1f} s{suffix}"
+
     def _point(self, raw, elapsed):
+        if not self.count:
+            self.waiting = ""
         i = self.count
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
@@ -225,6 +255,7 @@ class SampleStream(Stream):
                     ready=self._ready,
                     received=self._point,
                     cancel=self._cancel,
+                    progress=self._hold_progress,
                 )
             except Exception as exc:
                 driver_error = exc

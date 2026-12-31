@@ -46,6 +46,9 @@ class Wire:
         self.fault = fault
         self.at = 0
         self.index = 0
+        self.started = self.in_quiet = self.monitor_filter = False
+        self.quiet_fault = None
+        self.monitored = 0
         self.ready = Event()
         self.release = Event()
         fw = bytes(16) + (2202).to_bytes(2, "big") + bytes([2, 2, 1, 0, 1, 1, 0, 0])
@@ -86,6 +89,7 @@ class Wire:
         self.primary = native.request
         tx(self.primary)
         self.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
+        self.finish_at = len(self.events)
         for pkt, _ in native.finish:
             tx(pkt)
         if fault == "exit":
@@ -98,11 +102,31 @@ class Wire:
     def write(self, pkt):
         assert self.at < len(self.events)
         want, reply = self.events[self.at]
+        if self.in_quiet and want[:2] == b"\x06\x00" and len(pkt) > 1:
+            if pkt == ocpt_run._packet(7, 0, 9999):
+                self.monitored += 1
+                count = {"current": 40000, "corrupt": 65536}.get(self.quiet_fault, 32780)
+                raw = b"\x01" if self.quiet_fault == "partial" else (count * 9999).to_bytes(4, "little")
+                self.data.extend(raw)
+                self.at -= 2  # Next read or filter request starts with 55/AA.
+                self.ready.set()
+                return len(pkt)
+            if pkt == ocpt_run._packet(1):
+                self.at = self.finish_at + 2
+                want, reply = self.events[self.at]
+            self.in_quiet = False
         if pkt != want:
             raise IOError("wire mismatch")
         self.at += 1
         self.data.extend(reply)
+        if self.monitor_filter and len(pkt) > 1:
+            assert pkt[:2] == bytes([6, 0]) and pkt[-2:] == bytes([5, 0])
+            self.in_quiet = True
+            self.monitor_filter = False
+        if pkt == ocpt_run._packet(5, 32768, 0):
+            self.monitor_filter = True
         if pkt == self.primary:
+            self.started = True
             self.streaming = True
         elif pkt == b"\x1b":
             self.streaming = False

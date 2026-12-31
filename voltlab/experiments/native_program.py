@@ -12,6 +12,7 @@ from voltlab.acquisition.checks import (
     hydrodynamic,
     native_adc,
     noise,
+    quiet,
     spectral,
 )
 from voltlab.acquisition.requests import SITES, WORDS
@@ -37,6 +38,11 @@ def _code(fields):
 
 
 def adc(row, *, ratio=1.0):
+    base = _primary_adc(row, ratio=ratio)
+    return quiet.prepare(base, float(number(row["fields"].get("qt", 0))))
+
+
+def _primary_adc(row, *, ratio):
     """Use raw setpoints after coordinate conversion. Never round a DAC input."""
     f = row["fields"]
     tech = row["tech"]
