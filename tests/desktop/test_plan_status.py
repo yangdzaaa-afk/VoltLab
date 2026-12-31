@@ -43,7 +43,7 @@ def test_window_view_flags_are_not_instrument_options(monkeypatch, detail, case)
     assert received == [detail] and report["coordinateAudit"]["inputPlan"] == row
     diagnostics = preview(row)
     assert any(route["matches"] for route in diagnostics["routes"])
-    if row["tech"] in ("scv", "tafel"):
+    if row["tech"] in ("scv", "tafel", "ipad"):
         current = report["nativeProgram"]
         assert current["samplePlan"] == dict(matches=True, points=diagnostics["points"])
         assert current["routes"] == [] and not current["sampleAllowed"] and not current["dispatchable"]

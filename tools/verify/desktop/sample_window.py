@@ -19,6 +19,7 @@ def main(
     steps=False,
     pulse=False,
     timed=False,
+    ipad=False,
     bulk=False,
     linear=None,
     sine=None,
@@ -78,6 +79,9 @@ def main(
         steps = True
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
+        steps = True
+    if ipad:
+        step_row = step_peer.experiment("ipad", qt=".12", repeat="80")
         steps = True
     if sine:
         from tests.desktop import sample_sine_peer
@@ -269,6 +273,8 @@ def main(
                     if linear
                     else "BE"
                     if bulk
+                    else "IPAD"
+                    if ipad
                     else "DDPA"
                     if timed
                     else "SWV"
@@ -289,6 +295,8 @@ def main(
                     if linear
                     else "$('field_beGuard')"
                     if bulk
+                    else "$('field_forward')"
+                    if ipad
                     else "$('field_clean2')"
                     if timed
                     else "$('field_freq')"
@@ -374,6 +382,9 @@ def main(
                         else ("返程沿用首段末档", "折返停留", "每段 60 点")
                     ):
                         assert ev(visible(text)), text
+                elif ipad:
+                    for text in ("积分窗", "编码窗长", "80 周期", "0.1835 V"):
+                        assert ev(visible(text)), text
                 elif timed:
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
@@ -420,6 +431,8 @@ def main(
                     if sine
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
                     if linear
+                    else "playing && $('live').textContent.includes('I窗均') && $('live').textContent.includes('Q窗内累计')"
+                    if ipad
                     else "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
                     if timed
                     else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
@@ -457,6 +470,13 @@ def main(
                     assert name.source["扫描段号"][-1] == (3 if linear == "scv" else 2)
                     if linear == "tafel":
                         assert name.metadata["折返停留监测次数"] > 0 and calls[-1].returned
+                    print(code, "reopened", len(y), flush=True)
+                    continue
+                if ipad:
+                    assert state == "complete" and kind == "t" and len(y) == 80
+                    assert opts["conditionsFrom"]["basis"] == "rhe"
+                    assert list(y) == list(name.source["积分平均电流 / A"])
+                    assert len(name.source["各窗累计电量 / C"]) == 80
                     print(code, "reopened", len(y), flush=True)
                     continue
                 if timed:
@@ -804,6 +824,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
+    mode.add_argument("--ipad", action="store_true", help="Check the six-phase integration window")
     mode.add_argument("--sine", choices=("acv", "shacv"), help="Exercise calibrated AC current channels")
     mode.add_argument("--linear", choices=("scv", "tafel"), help="Exercise SCV or Tafel acquisition")
     mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")

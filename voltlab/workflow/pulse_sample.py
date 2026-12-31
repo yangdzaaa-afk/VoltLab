@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from voltlab.acquisition import ocpt_run
+from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.pulse_clock import native_axis
 from voltlab.acquisition.decoders.scan_axis import staircase
 from voltlab.experiments import sample_pulse, sine_range
@@ -25,6 +26,10 @@ class PulseData:
         )
         self.channels = c.n
         self.timed = p["control"] == "pulse-time"
+        self.integrated = p["method"] == "IPAD"
+        self.cycle_charge = 0.0
+        if self.integrated:
+            self.windows = np.empty((p["points"], 2))
         self.sine = p["method"].lower() in sample_pulse.SINE
         self.codes = np.empty(p["points"]) if self.sine and p["automatic"] else None
         if self.timed and p["incrementMV"]:
@@ -45,7 +50,9 @@ class PulseData:
         c = self.compound
         if self.axis is None:
             p = self.program
-            if self.timed:
+            if self.integrated:
+                self.axis = (single((j + 1) * spec.interval) for j in range(spec.length))
+            elif self.timed:
                 self.axis = (
                     native_axis(p["startV"], p["incrementMV"] / 1000, spec.length)
                     if p["incrementMV"]
@@ -56,15 +63,25 @@ class PulseData:
                     spec,
                     dict(start=p["startV"], stop=p["endV"], increment=p["incrementMV"] / 1000, legs=1),
                 )
-        point = spec.sample(raw, index, 0)
+        point = spec.sample(raw, index, self.cycle_charge)
         amps, volts = sample_pulse.currents(spec, point)
+        components = volts if self.sine else point.volts
+        if self.integrated:
+            self.cycle_charge = point.charge
+            components = (*point.volts, *point.auxiliary)
+            # The instrument only integrates part of a cycle. Keep the
+            # full-period convention distinct from sampled-window charge.
+            dq = point.values[0] * self.program["integrationS"]
+            prior = self.windows[index - 1, 1] if index else 0.0
+            self.windows[index] = (dq, prior + dq)
         self.parts[index] = amps
         c.append(
             index,
             next(self.axis),
             SimpleNamespace(
                 values=point.values,
-                components=volts if self.sine else point.volts,
+                components=components,
+                charge=point.charge,
                 overflow=point.overflow,
             ),
             raw,
@@ -81,8 +98,18 @@ class PulseData:
                 codes = self.codes[:count].view()
                 codes.flags.writeable = False
                 name.source["量程码"] = codes
-            for j, col in enumerate(parts, 1):
-                name.source[f"采样分量 {j} 电流 / A"] = col
+            if self.integrated:
+                windows = self.windows[:count].T.view()
+                windows.flags.writeable = False
+                name.source["本窗折算电量 / C"], name.source["各窗累计电量 / C"] = windows
+                (
+                    name.source["上限检测电流 / A"],
+                    name.source["下限检测电流 / A"],
+                    name.source["积分平均电流 / A"],
+                ) = parts
+            else:
+                for j, col in enumerate(parts, 1):
+                    name.source[f"采样分量 {j} 电流 / A"] = col
             if c.kind == "E" and self.offset is not None:
                 name.source["方案折算电位 / V vs. RHE"] = x + self.offset
             if self.area is not None:

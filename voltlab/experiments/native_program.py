@@ -439,8 +439,6 @@ def compile_requests(audit, *, coeff=None):
             cfg = configuration(tech, f)
             if tech == "ssf" and "start_mv" in cfg:
                 plan = dummy.sweep_step.compile_plan(cfg)
-            elif tech == "ipad" and "phase_mv" in cfg:
-                plan = dummy.integrated.compile_plan(cfg)
             else:
                 plan = dummy.resolve(cfg, None, None)
             if plan.count != audit["nominalPoints"]:

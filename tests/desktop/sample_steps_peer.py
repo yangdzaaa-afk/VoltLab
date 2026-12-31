@@ -10,7 +10,20 @@ from voltlab.experiments.methods import FIELDS, METHODS
 def experiment(method, **changes):
     f = {k: FIELDS[k][1] for k in METHODS[method][1]}
     f.update(ei="0.30007", qt="0", sens="0.001")
-    if method in ("dpa", "ddpa", "tpa"):
+    if method == "ipad":
+        f.update(
+            ei=".31512",
+            peak=".45",
+            ret=".1819",
+            stay=".235",
+            ox=".48357",
+            red=".18254",
+            repeat="10",
+            forward=".1731",
+            backward=".246",
+            t1=".0621",
+        )
+    elif method in ("dpa", "ddpa", "tpa"):
         f.update(ei="0.32104", e1=".33512", e2=".23999", repeat="12", t1=".079", t2=".135")
         if method == "tpa":
             f.update(e3=".26", ef=".34", t3=".055")
@@ -51,7 +64,7 @@ def transcript(row, fault=None):
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
-    index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa") else 17
+    index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad") else 17
     for i, (pkt, _) in enumerate(native.setup):
         if i == index:
             tx(ocpt_run._packet(2))
@@ -79,11 +92,30 @@ def transcript(row, fault=None):
         wire.words[4] = b"".join((41000 * d).to_bytes(width, "little") for d in divisors)
     if fault == "bad_half":
         wire.words[4] = wire.words[4][:width] + bytes([255]) * width
+    if row["tech"] == "ipad":
+        from struct import pack
+
+        wire.words = [
+            pack("<HHI", 32954 + i, 32502 - i, (32737 + i) * spec.divider + i * 13)
+            for i in range(spec.length)
+        ]
+        if fault in ("overcurrent", "bad_half", "ipad_low", "ipad_mean"):
+            hi, lo, mean = {
+                "overcurrent": (43000, 32740, 32768),
+                "bad_half": (32500, 32701, 32768),
+                "ipad_low": (33000, 24000, 32768),
+                "ipad_mean": (32900, 32500, 36900),
+            }[fault]
+            wire.words[4] = pack("<HHI", hi, lo, mean * spec.divider)
+        width = 2
+        divisors = (1, 1, spec.divider)
     if fault in ("part_stop", "part_trip"):
         read = wire.read
         wire.fragment = (
             (41000 * divisors[0]).to_bytes(width, "little")
             if fault == "part_trip"
+            else wire.words[4][:3]
+            if row["tech"] == "ipad"
             else bytes.fromhex("34815d10")
         )
 
@@ -99,6 +131,7 @@ def transcript(row, fault=None):
         wire.read = split
     if fault in ("stop", "part_stop", "part_trip", "overcurrent", "bad_half") or row["tech"] in (
         "dnpv",
+        "ipad",
         "dpa",
         "ddpa",
         "tpa",

@@ -214,6 +214,8 @@ def validate_counts(raw, spec):
         return
     offset = 0
     divisors = getattr(spec, "divisors", ()) or (spec.divider,) * len(widths)
+    if spec.method == "IPAD":
+        divisors = (1, 1, spec.divider)
     if spec.method in ("ACV", "SHACV"):
         divisors = (spec.divider * (spec.cycles >> 2),) * 4 + (1, 1)
     for size, divider in zip(widths, divisors, strict=True):

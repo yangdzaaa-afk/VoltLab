@@ -1,13 +1,13 @@
 """Raw electrode coordinates and protection for pulse and AC voltammetry."""
 
-from voltlab.acquisition.checks import chrono_pulse, pulse_scan
+from voltlab.acquisition.checks import chrono_pulse, integrated, pulse_scan
 from voltlab.acquisition.decoders import pulse_clock
 from voltlab.acquisition.decoders.adc import single, word
 
 from .bench_impedance import integer, number
 
 SCANS = frozenset(("dpv", "npv", "dnpv", "swv"))
-TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS)
+TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS) | {"ipad"}
 SINE = frozenset(("acv", "shacv"))
 METHODS = SCANS | TIMED | SINE
 CONTROLS = ("pulse-scan", "pulse-time")
@@ -100,7 +100,43 @@ def describe_timed(native, row):
     )
 
 
+def integration_levels(f):
+    return tuple(float(number(f[key])) for key in ("ei", "peak", "ret", "stay", "ox", "red"))
+
+
+def describe_integrated(native, row):
+    requested = integration_levels(row["fields"])
+    values = (*native.levels, *requested, *native.edges)
+    return dict(
+        control="pulse-time",
+        lowV=min(values),
+        highV=max(values),
+        connectedV=chrono_pulse.connected(native),
+        requestedLevelsV=list(requested),
+        levelsV=list(native.levels),
+        seconds=list(native.seconds),
+        measured=[1, 2, 3, 4],
+        integrationTicks=list(native.windows),
+        integrationS=sum(native.windows) * integrated.TICK,
+        incrementMV=0,
+        startV=requested[0],
+        endV=requested[-1],
+        channels=1,
+        words=3,
+        frameBytes=8,
+        hostEnd=True,
+    )
+
+
 def compile_adc(row, code, *, ratio):
+    if row["tech"] == "ipad":
+        f = row["fields"]
+        seconds = tuple(
+            float(number(f[k])) for k in ("t1", "forward", "backward", "stayT", "oxT", "redT")
+        )
+        return integrated.encode(
+            integration_levels(f), seconds, integer(f["repeat"], "重复次数"), code, ratio
+        )
     if row["tech"] in SINE:
         return sine_plan(row["fields"], row["tech"], code, ratio)
     if row["tech"] in TIMED:
@@ -109,6 +145,8 @@ def compile_adc(row, code, *, ratio):
 
 
 def describe(native, row):
+    if row["tech"] == "ipad":
+        return describe_integrated(native, row)
     if row["tech"] in SINE:
         return describe_sine(native)
     if row["tech"] in TIMED:
@@ -140,7 +178,7 @@ def channel(native, row, coeff):
     t = native.timing
     method = row["tech"].upper()
     f = row["fields"]
-    if row["tech"] in SINE:
+    if row["tech"] in SINE or method == "IPAD":
         from voltlab.acquisition.decoders.pulse_adc import Pulse
 
         return Pulse(
@@ -155,7 +193,7 @@ def channel(native, row, coeff):
             "anodic",
             single(float(f["sens"])),
             divider=t.low,
-            cycles=native.groups,
+            cycles=native.groups if row["tech"] in SINE else None,
         )
     return pulse_scan.ScanInput(
         method=method,
@@ -175,6 +213,8 @@ def channel(native, row, coeff):
 
 
 def divisor_for(spec, i):
+    if spec.method == "IPAD" and i < 2:
+        return 1
     if spec.method.lower() in SINE:
         return spec.divider * (spec.cycles >> 2) if i < 4 else 1
     return spec.divisors[i] if spec.divisors else spec.divider
@@ -184,7 +224,7 @@ def currents(spec, point):
     # DPV cancels the ADC zero in the native difference. Checking only that
     # difference would miss two equal, excessive currents at the electrodes.
     volts = point.volts
-    if spec.method == "DPV" or spec.method.lower() in SINE:
+    if spec.method in ("DPV", "IPAD") or spec.method.lower() in SINE:
         # The four quantities used by the native lock-in arithmetic
         # contain a factor of 1/4. Bound the actual phase means instead.
         volts = tuple(
@@ -202,6 +242,8 @@ def checked_point(spec, raw, index, limit):
 
     point = spec.sample(raw, index, 0)
     amps, volts = currents(spec, point)
+    if spec.method == "IPAD" and point.counts[0] < point.counts[1]:
+        raise ValueError("IPAD 过载检测高低读数次序不符")
     if (
         point.overflow
         or any(not isfinite(v) or abs(v) >= spec.overflow_at for v in volts)

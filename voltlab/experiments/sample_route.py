@@ -53,7 +53,7 @@ def scan_bounds(f):
 def setpoint(native, method, ratio):
     if method.lower() in sample_pulse.SINE:
         return native.initial
-    if method in chrono_pulse.SLOTS:
+    if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
     if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.SCANS:
         return sample_steps.start(native)
@@ -63,7 +63,7 @@ def setpoint(native, method, ratio):
 
 
 def quiet_setpoint(native, method, ratio):
-    if method in chrono_pulse.SLOTS:
+    if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.connected(native)
     return quiet.hold_voltage(native, ratio) if method == "i-t" else setpoint(native, method, ratio)
 
@@ -206,7 +206,7 @@ def resolve(row):
                 raw["tech"] in sample_pulse.SINE
                 or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
-                or method in chrono_pulse.SLOTS
+                or method.lower() in sample_pulse.TIMED
                 and number(f["ei"]) != 0
             ),
             previewSetpointV=setpoint(native, method, 1.0),
@@ -483,7 +483,7 @@ def host_end(program):
 def external_setup(native, method):
     setup = native.setup
     sine = method.lower() in sample_pulse.SINE
-    at = 19 if sine or method in ("STEP", "DNPV") or method in chrono_pulse.SLOTS else 17
+    at = 19 if sine or method in ("STEP", "DNPV") or method.lower() in sample_pulse.TIMED else 17
     if (
         int.from_bytes(setup[16][0][:2], "little") != 34
         or int.from_bytes(setup[at][0][:2], "little") != 6
@@ -491,9 +491,9 @@ def external_setup(native, method):
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
         or at == 19
         and not sine
-        and method not in chrono_pulse.SLOTS
+        and method.lower() not in sample_pulse.TIMED
         and setup[17:19] != setup[9:11]
-        or method in chrono_pulse.SLOTS
+        or method.lower() in sample_pulse.TIMED
         and [p[0] for p, _ in setup[17:19]] != [3, 4]
     ):
         raise ValueError("外接选择位置不一致")

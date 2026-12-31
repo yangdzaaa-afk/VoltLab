@@ -31,17 +31,24 @@ def verify(trace, native, envelope, count, stopped):
         and ack != count
     ):
         raise ValueError("交流输出校准、波形表或采样应答不一致")
+    verify_packets(trace, native, native.parameters.method, wave=wave)
+
+
+def verify_packets(trace, native, method, *, wave=None):
+    """Verify actual setup and switching order, including the external selection."""
     steps = trace["steps"]
     packets = []
-    setup = sample_route.external_setup(native, native.parameters.method)
+    setup = sample_route.external_setup(native, method)
     for i, (pkt, _) in enumerate(setup):
         packets.append((pkt, 1, None, None))
-        if pkt == sine.QUERY:
+        if wave is not None and pkt == sine.QUERY:
+            previous = trace["wave"]["previous"]
+            replies = trace["wave"]["replies"]
             packets[-1] = (pkt, 1, previous.to_bytes(2, "little"), None)
             for (key, block), status in zip(wave.tables, replies, strict=True):
                 packets.append((key, 1, bytes([status]), len(block)))
             packets.append((sine.QUERY, 1, native.identifier.to_bytes(2, "little"), None))
-        if pkt == sine.PROFILE:
+        if wave is not None and pkt == sine.PROFILE:
             packets[-1] = (pkt, 1, bytes(1), None)
         if i > 0 and setup[i - 1][0] == quiet.AUX_ZERO:
             packets.append((quiet.CURRENT, trace["quiet"]["count"], None, None))
@@ -52,7 +59,7 @@ def verify(trace, native, envelope, count, stopped):
         or [s["slot"] for s in steps[:10]] != [112, 112, 112, 63, 1, 93, 94, 95, 92, 91]
         or not all(s.get("complete") is True for s in steps)
     ):
-        raise ValueError("交流仪器设置步骤不完整")
+        raise ValueError(f"{method} 仪器设置步骤不完整")
     for step, (pkt, n, reply, length) in zip(steps[10:], packets, strict=True):
         if (
             step["request_hex"] != pkt.hex()
@@ -63,7 +70,7 @@ def verify(trace, native, envelope, count, stopped):
             or length is not None
             and step.get("table_bytes") != length
         ):
-            raise ValueError("交流请求、波形长度或实际回读不一致")
+            raise ValueError(f"{method} 请求、波形长度或实际回读不一致")
 
 
 def range_codes(native, spec, name, rows, arrivals, limit, stopped):

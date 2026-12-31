@@ -1,4 +1,4 @@
-"""IPAD six-segment timing for the verified fixed-sensitivity bench path.
+"""Six-phase IPAD timing, slope encoding and calibrated startup.
 
 The first/last 10 ms windows, scan slope and timer counter use different
 rounding rules. Keep the native 32-bit ADC sum within the proven domain.
@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
-from .common import RANGE, Internal, _finish, _setup
+from . import dac, native_adc
+from .common import RANGE, Internal, _finish, _setup, input_setup
+from .common import Program as Native
 
 MINIMUM_MS = (50, 150, 150, 50, 50, 50)
 MAX_MV = 10
@@ -54,6 +56,94 @@ def _slope(start, end, ticks):
     return value >> 16, value & 65535
 
 
+def _program(levels, times, cycles, code, initial, ratio):
+    """Use the same slot 85 arithmetic for fixture and sample targets."""
+    # Preserve the 21.02 sum of six binary32 times before rounding once.
+    interval = single(sum(times))
+    scans = [single(t / TICK) for t in times[1:3]]
+    edge = int(EDGE / TICK + EPS)
+    windows = (edge, int(scans[0] + EPS), int(scans[1] + EPS), edge)
+    divider = sum(windows)
+    if not 1 <= divider <= 65535:
+        raise ValueError("IPAD 累积计数超出 16 位")
+    words = [0] * 152
+    for pos, duration in (
+        (0, single(times[0] - EDGE)),
+        (4, TICK),
+        (12, single(times[3] - EDGE)),
+        (16, times[4]),
+        (20, times[5]),
+    ):
+        reload, prescale, factor = _clock(duration)
+        # 0x74E640 leaves the previous factor untouched for the short tick.
+        words[pos : pos + 3] = [reload, prescale, factor if factor is not None else words[2]]
+    for i, n in enumerate(scans):
+        words[49 + i], words[61 + i] = _slope(levels[i], levels[i + 1], n)
+    words[72:76] = windows
+    words[84:90] = [native_adc.level(v, code) for v in levels]
+    words[114:117] = [37, words[84], 32768]
+    words[120:124] = [words[50], words[62], min(code, 9), int(code == 12)]
+    words[124:127] = words[20:23]
+    words[130:137] = [cycles, 0, 1, 1, 0, 0, divider]
+    words[139:141] = [cycles, int(single(initial) < 0)]
+    timing = Timing(interval, cycles, 4, *words[20:23], divider, 0)
+    base = input_setup(code, _setup(1, 32768, 0))
+    base[10] = (_packet(4, dac.bias(initial, ratio)[0]), 2)
+    setup = (*base[:17], (_packet(3, words[84]), 2), (_packet(4, 32768), 2), *base[17:])
+    return timing, setup, words, windows
+
+
+@dataclass(frozen=True, kw_only=True)
+class Capture(Native):
+    levels: tuple
+    seconds: tuple
+    windows: tuple
+    edges: tuple
+
+
+def encode(levels, seconds, count, code, ratio):
+    """Six phases, a monitored initial level, and one integrated frame per cycle."""
+    if (
+        type(count) is not int
+        or not 5 <= count <= 65535
+        or type(code) is not int
+        or code not in range(1, 13)
+        or len(levels) != 6
+        or len(seconds) != 6
+        or any(not abs(v) <= 3.276 for v in levels)
+        or any(not lo / 1000 <= value <= 1 for value, lo in zip(seconds, MINIMUM_MS, strict=True))
+    ):
+        raise ValueError("请核对 IPAD 六段电位、时长、循环次数及灵敏度")
+    timing, setup, words, windows = _program(
+        tuple(v * 1000 for v in levels), tuple(map(single, seconds)), count, code, levels[0], ratio
+    )
+    actual = tuple((x - 32768) / 10000 for x in words[84:90])
+    # Bound the end of each programmed sweep, including timer and signed
+    # 16.16 slope truncation. Include both a held and a reloaded vertex.
+    edges = []
+    for i in (0, 1):
+        slope = (words[49 + i] << 16) + words[61 + i]
+        if slope >= 2**31:
+            slope -= 2**32
+        step = windows[1 + i] * slope / (65536 * 10000)
+        if i:
+            edges.append(edges[0] + step)
+        edges.append(actual[i] + step)
+    if any(not -3.2768 <= v <= 3.2767 for v in edges):
+        raise ValueError("IPAD 数字斜率的终点超出输出字范围")
+    return Capture(
+        timing,
+        setup,
+        _packet(85, *words),
+        _finish(),
+        reads=3,
+        levels=actual,
+        seconds=tuple(seconds),
+        windows=windows,
+        edges=tuple(edges),
+    )
+
+
 def build(levels, durations_ms, cycles):
     return _compile(levels, durations_ms, cycles, False)
 
@@ -81,38 +171,7 @@ def _compile(levels, durations_ms, cycles, variable):
     if not variable and period * cycles > MAX_MS:
         raise ValueError("IPAD 内置电阻检查总时长不超过 30 秒")
     times = tuple(single(ms / 1000) for ms in durations_ms)
-    # Preserve the 21.02 sum of six binary32 times before rounding once.
-    interval = single(sum(times))
-    scans = [single(t / TICK) for t in times[1:3]]
-    edge = int(EDGE / TICK + EPS)
-    windows = (edge, int(scans[0] + EPS), int(scans[1] + EPS), edge)
-    divider = sum(windows)
-    if not 1 <= divider <= 65535:
-        raise ValueError("IPAD 累积计数超出 16 位")
-    words = [0] * 152
-    for pos, duration in (
-        (0, single(times[0] - EDGE)),
-        (4, TICK),
-        (12, single(times[3] - EDGE)),
-        (16, times[4]),
-        (20, times[5]),
-    ):
-        reload, prescale, factor = _clock(duration)
-        # 0x74E640 leaves the previous factor untouched for the short tick.
-        words[pos : pos + 3] = [reload, prescale, factor if factor is not None else words[2]]
-    for i, n in enumerate(scans):
-        words[49 + i], words[61 + i] = _slope(levels[i], levels[i + 1], n)
-    words[72:76] = windows
-    words[84:90] = [32768 + 10 * v for v in levels]
-    words[114:117] = [37, words[84], 32768]
-    words[120:123] = [words[50], words[62], RANGE]
-    words[124:127] = words[20:23]
-    words[130:137] = [cycles, 0, 1, 1, 0, 0, divider]
-    words[139] = cycles
-    timing = Timing(interval, cycles, 4, *words[20:23], divider, 0)
-    # The common connection check precedes the IPAD initial-potential copy.
-    base = _setup(1, 32768, 0)
-    setup = (*base[:17], (_packet(3, words[84]), 2), base[10], *base[17:])
+    timing, setup, words, windows = _program(levels, times, cycles, RANGE, 0, 1.0)
     return Program(
         "IPAD",
         0,

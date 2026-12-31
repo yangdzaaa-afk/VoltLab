@@ -175,6 +175,13 @@ class SampleStream(Stream):
                 self.info["各段时长 / s"] = self.program["seconds"]
                 self.info["各段数字设定电位 / V"] = self.program["levelsV"]
                 self.info["采样段序号"] = self.program["measured"]
+                if self.pulses.integrated:
+                    self.info.update(
+                        坐标来源="周期序号乘以原厂单精度周期时长",
+                        电量来源="各窗累计按积分平均电流和编码窗长计算，整周期折算另列，窗外电流未知",
+                        积分窗计数=self.program["integrationTicks"],
+                    )
+                    self.info["积分窗长 / s"] = self.program["integrationS"]
         if self.steps:
             self.info.update(
                 坐标来源="原厂阶跃采样时钟，电位列为 DAC 数字设定值，非端子实测",
@@ -335,7 +342,9 @@ class SampleStream(Stream):
         )
         if self.pulses and self.pulses.timed:
             self.info.pop("累积除数")
-            self.info["各分量累积除数"] = list(spec.divisors)
+            self.info["各分量累积除数"] = (
+                [1, 1, spec.divider] if self.pulses.integrated else list(spec.divisors)
+            )
         self._calibrated.set()
         self._updated.set()
         # As in WE1, establish the initial durable record before enabling the

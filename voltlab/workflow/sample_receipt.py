@@ -177,6 +177,10 @@ def inspect(group, step, items, settings, state, summary):
                 from voltlab.workflow import sine_receipt
 
                 sine_receipt.verify(trace, native, envelope, size, stopped)
+            elif spec.method == "IPAD":
+                from voltlab.workflow.sine_receipt import verify_packets
+
+                verify_packets(trace, native, spec.method)
 
             return pulse_sample.verify(native, spec, items, audit, program, stopped)
         _verify_steps(spec, items[0], audit, program, stopped)

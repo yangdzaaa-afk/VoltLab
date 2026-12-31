@@ -32,9 +32,9 @@ def prepare(program, seconds):
     setup = program.setup
     # STEP repeats the initial DAC pair. Automatic sweeps have a third
     # filter *after* the hold and must keep its position.
-    timed = int.from_bytes(program.request[:2], "little") in (69, 70, 71)
+    timed = int.from_bytes(program.request[:2], "little") in (69, 70, 71, 85)
     step = timed or int.from_bytes(program.request[:2], "little") in (72, 82)
-    # Slots 69–71 use a calibrated startup check, then a distinct
+    # Slots 69–71 and 85 use a calibrated startup check, then a distinct
     # connected DAC pair. Quiet monitoring reasserts the connected pair.
     initial = setup[17:19] if timed else setup[9:11]
     sine = int.from_bytes(program.request[:2], "little") == 24

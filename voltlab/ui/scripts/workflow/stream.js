@@ -24,6 +24,8 @@ const streamEvidence = new Map([
   ['原始扫描设定电位，未换算 RHE', 'Raw scan setpoint potential; no RHE conversion'],
   ['原始电位，未换算 RHE', 'Raw potential; no RHE conversion'],
   ['沉积监测电量按原厂主机算法复算（均值×上一次时刻），不是固件独立累计值', 'Deposition-monitor charge reconstructed using vendor host algorithm (mean × previous time); not independent firmware accumulation'],
+  ['积分窗平均电流，未按面积归一', 'Mean current within the integration window, before area normalization'],
+  ['仅累计各积分窗内的电量，未外推到整周期', 'Charge summed over the integration windows only'],
   ['原始记录电量', 'Raw recorded charge'],
   ['接收端按原始电流与采样间隔逐点累计，不是固件独立库仑计数', 'Receiver accumulation from raw current and sampling interval; not independent firmware coulomb count'],
   ['原始记录表中的电量列，来源由该记录决定', 'Charge column from original record; provenance defined by that record'],
@@ -106,7 +108,7 @@ function liveMeasurementText(readout) {
               ? [1e9, 'nA']
               : [1e12, 'pA']
     const current = fmt(value * scale) + ' ' + unit
-    const currentLabel = readout.current.magnitude ? streamLabel('I幅值 ', 'I magnitude ') : readout.current.sampleNumber ? 'I' + readout.current.sampleNumber + ' ' : readout.current.difference ? streamLabel('ΔI差值 ', 'ΔI difference ') : streamLabel('I原始 ', "I raw ")
+    const currentLabel = readout.current.windowMean ? streamLabel('I窗均 ', 'I window mean ') : readout.current.magnitude ? streamLabel('I幅值 ', 'I magnitude ') : readout.current.sampleNumber ? 'I' + readout.current.sampleNumber + ' ' : readout.current.difference ? streamLabel('ΔI差值 ', 'ΔI difference ') : streamLabel('I原始 ', "I raw ")
     values.push(currentLabel + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
@@ -125,6 +127,7 @@ function liveMeasurementText(readout) {
       {
         receiver: streamLabel('Q接收累计', "Q receiver cumulative"),
         native_model: streamLabel('Q原厂算法复算', "Q vendor-model reconstruction"),
+        window_sum: streamLabel('Q窗内累计', 'Q sampled windows'),
         integral: streamLabel('Q首末积分', "Q first-to-last integral"),
         recorded: streamLabel('Q记录', "Q recorded"),
       }[kind] || streamLabel('Q记录', "Q recorded")

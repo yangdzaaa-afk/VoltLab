@@ -948,6 +948,8 @@ function showTimedPulse(box, program, raw) {
   box.append(el('p', t('脉冲顺序（相对参比） ', 'Pulse sequence vs. reference ') + levels.join(' → ')))
   box.append(el('p', t('接通时 ', 'On connection ') + program.connectedV + ' V · ' + raw.sens + ' A/V · ' + program.points + t(' 周期', ' cycles')))
   if (program.incrementMV) box.append(el('p', t('第三脉冲每周期步进 ', 'Third pulse increment ') + program.incrementMV + ' mV → ' + raw.ef + ' V'))
+  if (program.method === 'IPAD') box.append(el('p', t('每周期一个积分窗，从第一段末 10 ms 至第四段初 10 ms。编码窗长 ', 'One window from the last 10 ms of phase one through the first 10 ms of phase four. Encoded duration ') +
+    Number((program.integrationS * 1000).toPrecision(7)) + ' ms' + t('，仅累计窗内电量。', '. Charge covers only the sampled windows.')))
   if (program.method === 'DDPA') box.append(el('p', t('每周期分别检查并保存四路电流。', 'Check and store four currents per cycle.')))
   if (program.method === 'DPA') box.append(el('p', t('保存两次采样电流及差值。', 'Save the two readings and their difference.')))
 }

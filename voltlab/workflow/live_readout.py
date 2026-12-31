@@ -30,7 +30,7 @@ def _source(name):
 def _candidate(items, capture):
     """Pick a physical signal, not the currently selected plot or derived channel."""
     method = capture.get("method")
-    if method in TIME_CURRENT or method in ("DPA", "DDPA"):
+    if method in TIME_CURRENT or method in ("DPA", "DDPA", "IPAD"):
         kinds = {"t"}
     elif method == "TPA":
         kinds = {"t", "E"}
@@ -180,6 +180,8 @@ class LiveReadout:
                 result["current"].update(
                     source="锁相电流幅值，未按面积归一", sign="幅值无正负方向", magnitude=True
                 )
+            if method == "IPAD":
+                result["current"].update(source="积分窗平均电流，未按面积归一", windowMean=True)
             if method == "DDPA":
                 result["current"].update(source="第四次采样电流，未按面积归一", sampleNumber=4)
             if method in ("DPV", "DNPV", "SWV", "DPA"):
@@ -230,6 +232,13 @@ class LiveReadout:
         kind, x, y, _ = data
         src, meta = _source(name), _meta(name)
         n = len(x)
+        if method == "IPAD" and kind == "t":
+            value = _last(src.get("各窗累计电量 / C"), n)
+            if value is not None:
+                return dict(
+                    value=value, kind="window_sum", source="仅累计各积分窗内的电量，未外推到整周期"
+                )
+            return None
         if method == "PSA" and kind == "t":
             value = _last(src.get("原厂监测电量 / C"), n)
             if value is not None:

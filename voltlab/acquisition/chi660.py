@@ -184,6 +184,7 @@ class Link:
                         "TAFEL",
                         "ACV",
                         "SHACV",
+                        "IPAD",
                         "CA",
                         "CC",
                         "STEP",
