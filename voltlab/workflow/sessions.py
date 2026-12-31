@@ -100,6 +100,15 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             split=split,
             independent=independent or current_hold,
         )
+        if (
+            counts is None
+            and state in ("complete", "stopped")
+            and isinstance(context, dict)
+            and context.get("origin") in ("sample-usb", "sample-transport-replay")
+        ):
+            from voltlab.workflow import sample_bytes
+
+            sample_bytes.verify(result)
         if isinstance(context, dict) and context.get("origin") == "we1-program":
             from voltlab.workflow.passive_record import verify
 

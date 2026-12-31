@@ -290,7 +290,7 @@ def review(api, p):
                 kind="t"
                 if method in ("i-t", "BE")
                 else "V"
-                if method in ("CP", "CPCR", "ISTEP")
+                if method in ("CP", "CPCR", "ISTEP", "OCPT")
                 else "Z"
                 if method == "IMP"
                 else "ZT"
@@ -496,6 +496,7 @@ def advance(api, p):
                     else {}
                 ),
                 **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {}),
+                **({"acceptAlertOnly": True} if f["row"]["tech"] == "ocp" else {}),
             ),
         )
         if b.run is not api._session or out["record"] != s["file"]:

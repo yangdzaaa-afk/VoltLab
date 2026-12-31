@@ -15,14 +15,16 @@ from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
-from voltlab.experiments import sample_current, sample_impedance
+from voltlab.experiments import sample_current, sample_impedance, sample_ocp
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
-METHODS_SUPPORTED = frozenset(("it", "cv", "lsv")) | sample_current.METHODS | sample_impedance.METHODS
+METHODS_SUPPORTED = (
+    frozenset(("it", "cv", "lsv", "ocp")) | sample_current.METHODS | sample_impedance.METHODS
+)
 
 
 def scan_bounds(f):
@@ -129,6 +131,8 @@ def resolve(row):
         raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
+    if row["tech"] == "ocp":
+        return sample_ocp.resolve(audit)
     if row["tech"] in sample_current.METHODS:
         return sample_current.resolve(audit)
     if row["tech"] in sample_impedance.METHODS:
@@ -240,6 +244,8 @@ def checked(binding, row, program):
         raise ValueError("样品端子、量程或保护条件未完整核对")
     if limit["maxCurrentA"] > 0.25:
         raise ValueError("超过 600E 英文手册连续电流范围")
+    if row["tech"] == "ocp":
+        return limit
     if row["tech"] in sample_current.METHODS:
         return sample_current.checked(program, limit)
     if row["tech"] in sample_impedance.METHODS:
@@ -350,7 +356,9 @@ def execute(
             (ocpt_run._packet(k, *v), 17 if k == 1 else 3)
             for k, v in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,)))
         )
-        if row["tech"] in sample_current.METHODS:
+        if row["tech"] == "ocp":
+            sample_ocp.execute(link, native, rows, ready, received, cancel)
+        elif row["tech"] in sample_current.METHODS:
             current_driver.execute(
                 link, native, program, envelope, rows, ratio, ready, received, cancel, baseline
             )

@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from hashlib import sha256
 from threading import Event, Lock, Thread
 from time import monotonic
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
-from voltlab.workflow import current_sample, impedance_sample
+from voltlab.workflow import current_sample, impedance_sample, ocp_sample, sample_bytes
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream
@@ -22,6 +23,7 @@ class SampleStream(Stream):
         self.native, self.program, self.audit = sample_route.resolve(row)
         self.binding, self.port, self.envelope = binding, port, deepcopy(envelope)
         self.trace = {}
+        self._digest = sha256()
         self.label = (
             "样品 USB 传输回放（非实机）" if binding.origin == "sample-transport-replay" else "样品 USB"
         )
@@ -46,9 +48,13 @@ class SampleStream(Stream):
             self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
         self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
         self.current = None
+        self.ocp = None
         self.matrix = None
         if self.spectrum:
             self.width, self.words = self.spectrum.compound.size, 0
+        elif self.method == "OCPT":
+            self.width, self.words = self.native.timing.mode, 1
+            self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
         elif self.program.get("control") == "current":
             self.current = current_sample.CurrentData(
                 self.program, self.interval, self.audit["referenceOffsetV"], self.area
@@ -77,6 +83,17 @@ class SampleStream(Stream):
         }
         if self.spectrum:
             self.spectrum.metadata(self.info)
+        elif self.ocp:
+            self.info.pop("电流方向")
+            self.info.pop("电流检查限值 / A")
+            self.info.update(
+                {
+                    "坐标来源": "开路实测电位，相对实际参比",
+                    "开路提醒下限 / V": self.program["alertLowV"],
+                    "开路提醒上限 / V": self.program["alertHighV"],
+                    "提醒说明": "−1 低于下限，+1 高于上限。仅提醒，不控制电极。",
+                }
+            )
         elif self.current:
             self.info.update(
                 坐标来源="各通道独立计时，另存全程累计采样时间和接收时钟",
@@ -112,7 +129,9 @@ class SampleStream(Stream):
         if self.current and self.program["holdPoints"]:
             source.phased, source.lengths = True, self.current.lengths
         profile, _ = offline_profile(
-            source, settings, has_potential=self.scan or self.current is not None or self.method == "IMPE"
+            source,
+            settings,
+            has_potential=self.scan or self.current is not None or self.method in ("IMPE", "OCPT"),
         )
         super().__init__(
             source,
@@ -150,8 +169,8 @@ class SampleStream(Stream):
         if counts is None:
             counts = self._counts()
         title = self.sample_name + " · " + self.method + " · " + self.label
-        if self.spectrum:
-            items = self.spectrum.items(title, self.info, status, counts[0])
+        if self.spectrum or self.ocp:
+            items = (self.spectrum or self.ocp).items(title, self.info, status, counts[0])
             return attach_measurement(items, getattr(self, "measurement", None))
         if self.current:
             items = self.current.items(title, self.info, status, counts)
@@ -241,10 +260,17 @@ class SampleStream(Stream):
             self.waiting = f"起始电位静置 · 剩余 {remaining:.1f} s{suffix}"
 
     def _point(self, raw, elapsed):
+        self._store_point(raw, elapsed)
+        self._digest.update(raw.raw if self.current else raw)
+
+    def _store_point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
-        if self.spectrum:
-            self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
+        if self.ocp or self.spectrum:
+            if self.ocp:
+                self.ocp.append(self.spec, self.count, raw, elapsed)
+            else:
+                self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
             with self._point_lock:
                 self.count += 1
             self._updated.set()
@@ -306,6 +332,8 @@ class SampleStream(Stream):
         self._commit(self.recorder, counts, state, items=items, meta=meta, publish_state=False)
 
     def _matches(self, items):
+        if self.ocp:
+            return self.ocp.matches(items, self.count)
         if self.spectrum:
             return self.spectrum.matches(items)
         if self.current:
@@ -434,6 +462,8 @@ class SampleStream(Stream):
             try:
                 if self.count:
                     final = "complete" if done else None if self.error else "stopped"
+                    if final:
+                        self.info[sample_bytes.FIELD] = self._digest.hexdigest()
                     self._save(final, description="异常中断" if self.error else None)
                 if max(self._counts()) >= 2:
                     items, settings, result = load(self.path, raw_sample_channels=True)

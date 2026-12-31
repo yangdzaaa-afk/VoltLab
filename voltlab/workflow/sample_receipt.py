@@ -12,6 +12,8 @@ from voltlab.experiments.native_program import adc
 
 
 def inspect(group, step, items, settings, state, summary):
+    from voltlab.workflow import sample_bytes
+
     frozen = step["frozen"]
     row = {k: v for k, v in step["plan"].items() if k != "waitBefore"}
     plan, nominal, audit = sample_route.resolve(row)
@@ -32,6 +34,11 @@ def inspect(group, step, items, settings, state, summary):
         or step["count"] != nominal["points"]
     ):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
+    sample_bytes.verify(items)
+    if nominal.get("control") == "open-circuit" and state in ("complete", "stopped"):
+        from voltlab.workflow import ocp_sample
+
+        return ocp_sample.verify(plan, nominal, audit, items, envelope, summary, state)
     if nominal.get("control") == "impedance" and state in ("complete", "stopped"):
         from voltlab.workflow import impedance_receipt
 

@@ -177,6 +177,12 @@ class LiveReadout:
             value = _last(y, len(x))
             if value is not None:
                 result["potential"] = dict(value=value, source="原始电位，未换算 RHE", setpoint=False)
+                if method == "OCPT" and "电位提醒方向" in src:
+                    result["potential"].update(
+                        alert=_last(src["电位提醒方向"], len(x)),
+                        alertCount=_last(src.get("累计提醒点数"), len(x)),
+                        rhe=_last(src.get("方案折算电位 / V vs. RHE"), len(x)),
+                    )
         if method == "IMP":
             value = _last(frequency, len(x))
             if value is not None:

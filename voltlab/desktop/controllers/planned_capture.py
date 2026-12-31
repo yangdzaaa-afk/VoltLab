@@ -434,7 +434,8 @@ def _start(api, p):
             or p.get("acceptVariableEndpoint", False)
             is not (program["chargeLimitC"] is not None or bool(program.get("variable")))
             or p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
-            or any(p.get(k, False) is not False for k in ("acceptAlertOnly", "acceptRdeDisconnected"))
+            or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
+            or p.get("acceptRdeDisconnected", False) is not False
         ):
             raise ValueError("重新核对独立样品端子、端口和保护条件")
         if capture.device_gate.blocked(p["port"]):

@@ -37,10 +37,12 @@ def sample(api, monkeypatch, request):
     def local(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM3", "sim-only")
         row = {k: v for k, v in rows[len(calls)].items() if k != "waitBefore"}
-        from tests.desktop import sample_impedance_peer
+        from tests.desktop import sample_impedance_peer, sample_ocp_peer
         from tests.desktop.sample_current_peer import transcript
 
-        generator = {"it": Replay, "cv": peer, "lsv": peer}.get(row["tech"], transcript)
+        generator = {"it": Replay, "cv": peer, "lsv": peer, "ocp": sample_ocp_peer.transcript}.get(
+            row["tech"], transcript
+        )
         if row["tech"] in ("eis", "impe", "impt"):
             from voltlab.acquisition.checks import spectral
 

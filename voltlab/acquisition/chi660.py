@@ -185,7 +185,7 @@ class Link:
             "IMPE",
             "IMPT",
         )
-        if impedance and series.get("load") == "sample":
+        if series.get("load") == "sample" and (impedance or series.get("input_only")):
             step["request_hex"] = packet.hex()
         # Preserve the failing exchange after a passive sweep. A full
         # sample count alone cannot establish that the exit packet was sent.

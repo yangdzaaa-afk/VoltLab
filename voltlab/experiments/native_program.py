@@ -3,7 +3,7 @@
 from decimal import Decimal
 from hashlib import sha256
 
-from voltlab.acquisition import dummy, ocpt_run
+from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import (
     current_ramp,
     dac,
@@ -308,13 +308,8 @@ def compile_requests(audit, *, coeff=None):
             if "dcWords" not in out:
                 out["notes"].append("直流电位字及收数换算仍需本次连接的标定")
         elif tech == "ocp":
-            ms = _whole(f, "dt", 1000)
-            if ms / 1000 not in ocpt_run.FILTER:
-                raise ValueError("尚未核对该开路采样间隔")
-            t = native_adc.timed(
-                0, ms, integer(number(f["duration"]) * 1000 / ms, "duration / dt"), 1
-            ).timing
-            out.update(primary(method, [ocpt_run._series(t)]), points=t.count, mode=t.mode)
+            ocp = native_adc.open_circuit(float(number(f["dt"])), float(number(f["duration"])))
+            out.update(primary(method, [ocp.request]), points=ocp.timing.count, mode=ocp.timing.mode)
             out["notes"].append("el / eh 仅为开路电位提醒")
         elif tech == "ecn":
             if number(f["sens"]) != Decimal("1e-4"):

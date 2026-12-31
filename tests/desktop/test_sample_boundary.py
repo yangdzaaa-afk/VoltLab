@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from tests.desktop import sample_impedance_peer
+from tests.desktop import sample_impedance_peer, sample_ocp_peer
 from tests.desktop.sample_current_peer import experiment, transcript
 from tests.desktop.test_sample_route import Replay, call, design
 from tests.desktop.test_sample_scan import peer, scan
@@ -29,7 +29,10 @@ def isolated(monkeypatch):
 
 @pytest.mark.parametrize("method", sorted(sample_route.METHODS_SUPPORTED))
 def test_review_has_no_fixture_prerequisite(isolated, method):
-    if method in ("eis", "impt", "impe"):
+    if method == "ocp":
+        row = sample_ocp_peer.experiment()
+        generator = sample_ocp_peer.transcript
+    elif method in ("eis", "impt", "impe"):
         row = sample_impedance_peer.experiment(method)
         generator = sample_impedance_peer.transcript
     else:

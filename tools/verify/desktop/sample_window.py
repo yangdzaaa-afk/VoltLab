@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False, impedance=False):
+def main(*, current=False, impedance=False, ocp=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -26,6 +26,7 @@ def main(*, current=False, impedance=False):
     from serial.tools import list_ports
 
     from tests.desktop import sample_impedance_peer as spectrum
+    from tests.desktop import sample_ocp_peer as open_peer
     from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for
     from tests.desktop.test_sample_route import Wire
@@ -58,35 +59,35 @@ def main(*, current=False, impedance=False):
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
+    open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
     calls = []
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        technique = (
-            "eis"
-            if impedance
-            else "cp"
-            if current
-            else ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
-        )
-        expected_row = (
-            spectrum.experiment()
-            if impedance
-            else experiment(switch="potential")
-            if current
-            else row_for(technique, quiet_seconds[technique])
-        )
-        if impedance:
-            wire = spectrum.transcript(expected_row).wire
+        if ocp:
+            wire = open_peer.transcript(open_row).wire
+            read = wire.read
+
+            def pace(size):
+                if getattr(wire, "streaming", False):
+                    time.sleep(0.025)
+                return read(size)
+
+            wire.read = pace
+        elif impedance:
+            wire = spectrum.transcript(spectrum.experiment()).wire
         elif current:
-            wire = transcript(expected_row).wire
-        elif technique == "it":
-            native, program, _ = sample_route.resolve(expected_row)
-            wire = Wire(native, program["points"], None)
+            wire = transcript(experiment(switch="potential")).wire
         else:
-            wire = peer(expected_row, None).wire
+            technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
+            expected_row = row_for(technique, quiet_seconds[technique])
+            if technique == "it":
+                native, program, _ = sample_route.resolve(expected_row)
+                wire = Wire(native, program["points"], None)
+            else:
+                wire = peer(expected_row, None).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -205,6 +206,17 @@ def main(*, current=False, impedance=False):
                     + ").closest('details')?.setAttribute('open','');true"
                 )
                 fill(selector, expected[k])
+        elif ocp:
+            click('#methods [data-method-key="ocp"]')
+            until("$('field_el') && !$('sampleConnection').hidden", "开路电位输入")
+            for k, v in open_row["fields"].items():
+                selector = "#field_" + k
+                ev(
+                    "document.querySelector("
+                    + json.dumps(selector)
+                    + ").closest('details')?.setAttribute('open','');true"
+                )
+                fill(selector, v)
         elif impedance:
             click('#methods [data-method-key="eis"]')
             until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
@@ -236,6 +248,39 @@ def main(*, current=False, impedance=False):
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if ocp:
+            assert not calls and ev(visible("开路观测")) and ev(visible("-0.001"))
+            assert not ev(visible("undefined")) and not ev(visible("启动电位允许偏差"))
+            button_name = "开始样品测量"
+            for turn in range(2):
+                if turn:
+                    click("#wave")
+                    until(
+                        "view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口"
+                    )
+                    click("#sampleQueue")
+                    button_name = "开始样品序列"
+                    until(visible(button_name), "开路样品序列")
+                    assert ev(visible("开路观测")) and not ev(visible("undefined"))
+                click("#body input[type=checkbox]")
+                button(button_name)
+                until(
+                    "playing && $('live').textContent.includes('V vs. RHE') && $('live').textContent.includes('E原始') && $('live').textContent.includes('开路提醒')",
+                    "开路双标度和越限提醒",
+                )
+                print("OCP live", ev("$('live').innerText.slice(0,170)"), flush=True)
+                until(
+                    "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled && $('status').innerText.includes('Potential (V vs. RHE)') && $('live').innerText.includes('200') && $('plot').complete && $('plot').naturalWidth>0",
+                    "开路电位图",
+                )
+                assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                session = api._session
+                assert session.state == "complete", session.error
+                items, opts, state = sessions.load(session.path)
+                assert state == "complete" and items[0][0].metadata["电位提醒点数"] == 133
+                assert opts["conditionsFrom"]["basis"] == "rhe"
+                print("OCPT reopened", session.count, ev("$('live').innerText.slice(-190)"), flush=True)
+            return
         if impedance:
             assert not calls and ev(visible("交流有效值 5 mV")) and ev(visible("0.07 V"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
@@ -519,4 +564,5 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
+    mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     main(**vars(parser.parse_args()))

@@ -1,0 +1,146 @@
+"""Open-circuit output isolation, alert semantics, and continuity on normal USB."""
+
+import numpy as np
+import pytest
+
+from tests.desktop.sample_ocp_peer import experiment
+from tests.desktop.test_device_sequence import api as api
+from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
+from tests.desktop.test_sample_sequence import sample as sample
+from voltlab.experiments import sample_route
+from voltlab.workflow import sessions, worklist
+from voltlab.workflow.live_readout import LiveReadout
+
+
+def prepare(api, sample, row):
+    calls, rows = sample
+    rows[:] = [row, rows[0]]
+    group = ok(api, "deviceQueueReview", dict(title="open-circuit", samples=rows))
+    assert group["steps"][0]["plan"]["program"]["alertOnly"]
+    assert not calls
+    return group, confirmed(api, group)
+
+
+@pytest.mark.parametrize(
+    "interval,duration,n,width", [("0.0025", "1", 400, 2), ("0.03", "1.2", 40, 4), ("0.4", "2", 5, 5)]
+)
+def test_ocp_limits_report_but_never_drive_or_stop(api, sample, interval, duration, n, width):
+    calls, rows = sample
+    row = experiment(dt=interval, duration=duration)
+    native, nominal, audit = sample_route.resolve(row)
+    assert native == sample_route.resolve(experiment(dt=interval, duration=duration, eh="1.25"))[0]
+    assert nominal["alertLowV"] == -0.001 and audit["referenceOffsetV"] == 0.3
+    group, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "running", (api._session.error, out)
+    path = worklist.record_path(worklist.load(group["key"])["steps"][0])
+    items, o, state = sessions.load(path)
+    name, (kind, x, y, _) = items[0]
+    assert state == "complete" and len(calls) == 1 and len(y) == n and kind == "V"
+    assert o["conditionsFrom"] == row and len(name.source[f"原码字节 1–{width} / LE"]) == n
+    assert np.array_equal(x, np.arange(1, n + 1) * float(interval))
+    assert np.array_equal(name.source["方案折算电位 / V vs. RHE"], y + 0.3)
+    assert np.array_equal(name.source["电位提醒方向"][:3], [0, -1, 1])
+    assert "电流方向" not in name.metadata and "接收累积电量 / C" not in name.source
+    live = LiveReadout(None).values(items, o["capture"])
+    assert "current" not in live and "charge" not in live
+    assert live["potential"]["rhe"] == y[-1] + 0.3 and live["potential"][
+        "alertCount"
+    ] == np.count_nonzero(np.abs(y) > 0.001)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "complete" and len(calls) == 2
+
+
+@pytest.mark.parametrize("sample", ["saturation", "exit"], indirect=True)
+def test_ocp_fault_blocks_next_output(api, sample):
+    calls, rows = sample
+    _, p = prepare(api, sample, experiment())
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "stopped" and out["done"] == 0
+    assert len(calls) == 1 and api._session.error and not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_ocp_operator_stop(api, sample):
+    from time import monotonic, sleep
+
+    calls, _ = sample
+    g, p = prepare(api, sample, experiment())
+    started = next_(api, p)
+    limit = monotonic() + 4
+    while not calls and monotonic() < limit:
+        sleep(0.01)
+    assert calls and calls[0].ready.wait(5)
+    api._session.request_stop()
+    _, out = finished(api, p, started, stop=True)
+    assert out["state"] == "stopped" and not out["error"] and len(calls) == 1, out
+    step = worklist.load(g["key"])["steps"][0]
+    items, _, state = sessions.load(worklist.record_path(step))
+    assert state == "stopped" and len(items[0][1][1]) == 4
+
+
+def test_day_plan_streams_without_shortening_the_record(api, sample):
+    """Accelerated transport. This is not 24 hours of actual elapsed time."""
+    calls, _ = sample
+    g, p = prepare(api, sample, experiment(dt="1", duration="86400"))
+    r = next_(api, p)
+    _, out = finished(api, p, r, timeout=60)
+    assert out["state"] == "running", (api._session.error, out)
+    first = worklist.load(g["key"])["steps"][0]
+    path = worklist.record_path(first)
+    items, _, state = sessions.load(path)
+    name, (_, x, y, _) = items[0]
+    assert state == "complete" and len(calls) == 1
+    assert np.array_equal(x, np.arange(1, 86401))
+    assert len(y) == 86400 and name.metadata["电位提醒点数"] == 57600
+    assert np.array_equal(
+        name.source["原码字节 1–5 / LE"], [int.from_bytes(v, "little") for v in calls[0].words]
+    )
+
+
+def test_grid_and_alert_conditions():
+    base = experiment()
+    for dt, seconds, n, mode in [
+        ("0.0027", "2.7", 1000, 2),
+        ("0.01", "1", 100, 2),
+        ("0.0101", "1.01", 100, 4),
+        ("9.998", "99.98", 10, 5),
+        ("50", "500000", 10000, 5),
+    ]:
+        native, v, _ = sample_route.resolve(experiment(dt=dt, duration=seconds))
+        assert native.timing.count == v["points"] == n and v["mode"] == mode
+        assert native.setup[0][0][0] == 6
+        assert native.setup[1][0][-2] == (4 if float(dt) < 0.01 else 5 if float(dt) < 0.1 else 8)
+    with pytest.raises(ValueError, match="0.1 ms"):
+        sample_route.resolve(experiment(dt="0.00251"))
+    with pytest.raises(ValueError):
+        sample_route.resolve(experiment(eh=base["fields"]["el"]))
+
+
+@pytest.mark.parametrize("damage", ["raw", "request", "alert", "tail"])
+def test_bad_evidence_never_starts_bias(api, sample, monkeypatch, damage):
+    calls, _ = sample
+    _, p = prepare(api, sample, experiment())
+    r = next_(api, p)
+    api._session.thread.join(6)
+    assert api._session.state == "complete"
+    load = sessions.load
+
+    def changed(*a, **kw):
+        items, opts, state = load(*a, **kw)
+        n = items[0][0]
+        trace = n.metadata["样品采集核查"]
+        if damage == "request":
+            trace["steps"][5]["request_hex"] = "02000000"
+        elif damage == "tail":
+            trace["stop"]["sent"] = 0
+        else:
+            key = "电位提醒方向" if damage == "alert" else "原码字节 1–4 / LE"
+            n.source[key] = n.source[key].copy()
+            n.source[key][1] += 1
+        return items, opts, state
+
+    monkeypatch.setattr(sessions, "load", changed)
+    _, out = finished(api, p, r)
+    assert out["state"] == "stopped" and out["error"] and len(calls) == 1
+    assert not api.call("deviceQueueAdvance", p)["ok"]

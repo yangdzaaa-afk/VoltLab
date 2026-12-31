@@ -29,11 +29,14 @@ def plan(interval, points):
 
 
 def setup(interval):
-    k = FILTER[interval]
+    return filter_setup(FILTER[interval], FILTER[interval])
+
+
+def filter_setup(k, second):
     filters = _packet(6, 1, 6, k)
     return (
         (filters, 100),
-        (_packet(126, 0, k), 100),
+        (_packet(126, 0, second), 100),
         (_packet(0, 1), 18),
         (_packet(8, 0, 0, 0), 5),
         (_packet(9, 1, 1), 5),
@@ -75,8 +78,8 @@ def _series(t, *, dac=32768, range_code=1, direction=0, special_range=False):
         int(special_range),
         t.reload,
         t.prescale,
-        t.factor & 65535,
-        t.factor >> 16,
+        (t.factor or 0) & 65535,
+        (t.factor or 0) >> 16,
         0,
         0,
         t.count & 65535,
@@ -279,14 +282,19 @@ def execute(link, interval, t, coeff, ready, received, cancel):
         t.interval,
         divider=t.low + 65536 * t.high,
     )
-    series = link.trace["series"] = {
+    link.trace["series"] = {
         "spec": asdict(spec),
         "received": 0,
         "state": "initializing",
         "isolated": True,
     }
+    receive(link, spec, setup(interval), _series(t), ready, received, cancel)
+
+
+def receive(link, spec, settings, request, ready, received, cancel, *, sample=False):
+    """Shared OCPT protocol. The settings do not include a cell-on command."""
+    series = link.trace["series"]
     ready(spec)
-    request = _series(t)
     if cancel():
         series["state"] = "cancelled"
         return
@@ -294,7 +302,7 @@ def execute(link, interval, t, coeff, ready, received, cancel):
     completed = False
     link.trace["exit_sequence"] = "pending"
     try:
-        for packet, delay in setup(interval):
+        for packet, delay in settings:
             if cancel():
                 break
             link.request(packet, wait_ms=delay)
@@ -303,7 +311,7 @@ def execute(link, interval, t, coeff, ready, received, cancel):
                 link.request(request, stream=True)
                 launched = True
                 series["state"] = "receiving"
-                completed = _collect(link, spec, received, cancel)
+                completed = _collect(link, spec, received, cancel, retain_rejected=sample)
     except BaseException:
         series["state"] = "interrupted"
         raise
@@ -318,6 +326,9 @@ def execute(link, interval, t, coeff, ready, received, cancel):
             except BaseException:
                 series["state"] = "interrupted"
                 raise
+    if sample and launched and link.trace["stop"].get("marker_bytes") != len(MARKER):
+        series["state"] = "review"
+        raise IOError("开路采集终止标记不完整")
     if completed and link.trace["stop"]["excess_bytes"]:
         series["state"] = "review"
         raise IOError("已分离尾部字节，需复核其含义和数量")

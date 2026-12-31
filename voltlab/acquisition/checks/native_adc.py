@@ -203,3 +203,30 @@ def timed_setpoint(program, ratio):
     if primary != 32768:
         raise ValueError("电位指令包含冲突的 DAC 档位")
     return (high - 32768 + low / 65536) * (10 * dc.scale(ratio) / 32767)
+
+
+# First binary32 time interval selecting each filter, for the 21.02 660E
+# settings routine. The two filter commands differ at both ends of the range.
+OCP_FILTERS = tuple(
+    unpack_from("<f", pack("<I", i))[0] for i in (0x3C23CD66, 0x3DCCC0BF, 0x3F7FF0EF, 0x411FF695)
+)
+
+
+def open_circuit(interval, seconds):
+    """Open circuit is a voltage input. Neither alert bounds nor area drive the DAC."""
+    if not 0.0025 <= interval <= 50 or not 1 <= seconds <= 500000:
+        raise ValueError("开路电位间隔或记录时长不在原厂设置范围内")
+    # Cache only the physical timing and accumulation constants. The count
+    # is a separate pair of words derived from the requested full duration.
+    t = timing(interval, 2 * interval, single(0.00199999) / 6, 60000, 2e-6, 0.0001, 50)
+    if t.mode not in (2, 4, 5) or (
+        interval < 0.01 and abs(interval * 10000 - round(interval * 10000)) > 1e-7
+    ):
+        raise ValueError("原厂会调整此开路采样间隔。10 ms 以下请按 0.1 ms 步进输入")
+    n = int(single(seconds) / t.interval + single(0.01))
+    if not 2 <= n <= 0xFFFFFFFF:
+        raise ValueError("开路电位至少需要两个完整采样间隔")
+    t = replace(t, count=n)
+    band = sum(t.interval >= edge for edge in OCP_FILTERS)
+    setup = ocpt_run.filter_setup((3, 5, 6, 7, 7)[band], 4 + band)
+    return Program(t, setup, ocpt_run._series(t), ocpt_run.finish())

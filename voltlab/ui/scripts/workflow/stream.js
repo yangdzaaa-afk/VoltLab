@@ -108,7 +108,11 @@ function liveMeasurementText(readout) {
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
   if (readout.potential && Number.isFinite(readout.potential.value)) {
-    const { value, source, setpoint } = readout.potential
+    const { value, source, setpoint, rhe, alert, alertCount } = readout.potential
+    if (Number.isFinite(rhe)) values.push('E ' + fmt(rhe) + ' V vs. RHE')
+    if (alert === 1) values.push(streamLabel('超出开路提醒上限', 'OCP above alert limit'))
+    if (alert === -1) values.push(streamLabel('低于开路提醒下限', 'OCP below alert limit'))
+    if (alertCount > 0) details.push(streamLabel('累计提醒点数 ', 'Points outside OCP limits ') + alertCount)
     values.push((setpoint ? streamLabel('E设定 ', "E setpoint ") : streamLabel('E原始 ', "E raw ")) + fmt(value) + ' V')
     details.push(streamKnown(source) + '：' + fmt(value) + ' V')
   }

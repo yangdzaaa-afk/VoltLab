@@ -913,6 +913,14 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showOpenCircuit(box, program) {
+  const t = instrumentLabel
+  box.append(el('p', t('开路观测，不施加激励。提醒范围 ', 'Open circuit, no excitation. Alert range ') +
+    program.alertLowV + ' → ' + program.alertHighV + t(' V（相对参比）。超出时标记读数，采集继续。', ' V vs. reference. Values outside these limits are flagged while recording continues.')))
+  box.append(el('p', t('采样间隔 ', 'Interval ') + program.interval + ' s · ' + t('设定时长 ', 'Requested duration ') + program.durationSeconds +
+    ' s · ' + t('末点时间 ', 'Last sample ') + Number(program.finalSeconds.toPrecision(8)) + ' s'))
+}
+
 function showSampleImpedance(box, program) {
   const t = instrumentLabel
   const fmt = x => Number(x.toPrecision(7))
@@ -1049,9 +1057,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('strong', heading))
   if (sample) {
     box.append(el('p', instrumentLabel('接线或负载  ', 'Reviewed sample connection: ') + envelope.connection))
-    box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
+    if (program.control === 'open-circuit') showOpenCircuit(box, program)
+    else box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
     if (program.control === 'current') showCurrentProgram(box, program, reviewed.raw)
-    else if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
+    else if (program.control !== 'open-circuit' && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
@@ -1256,7 +1265,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('阻抗窗接收耗时由工作站决定，不是固定采样间隔。原始记录另存合成器频率。', 'Impedance-window acquisition time is device-dependent, not a fixed sample interval. Synthesizer frequencies are separately retained.')))
   }
   if (varying) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))
-  if (label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
+  if (!sample && label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
   if (reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
     box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
       reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + (sample
