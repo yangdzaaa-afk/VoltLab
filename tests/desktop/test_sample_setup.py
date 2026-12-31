@@ -62,6 +62,15 @@ def test_no_change_to_registered_profile_or_occupied_session(desktop):
     assert desktop._capture.sample_binding is registered
 
 
+def test_recovery_does_not_pick_a_port_among_multiple_devices(desktop, monkeypatch):
+    other = SimpleNamespace(device="COM9", serial_number="other", vid=0x10C4, pid=0xEA60)
+    first = setup.list_ports.comports()[0]
+    monkeypatch.setattr(setup.list_ports, "comports", lambda: [first, other])
+    monkeypatch.setattr(setup.device_gate, "blocked", lambda port: port == "COM8")
+    monkeypatch.setattr(setup, "confirm_resistor", lambda *_: pytest.fail("ambiguous recovery"))
+    assert not desktop.call("resistorIdleRecovery", {})["ok"]
+
+
 def test_ambiguous_stale_and_blocked_port(desktop, monkeypatch):
     item = setup.list_ports.comports()[0]
     monkeypatch.setattr(setup.list_ports, "comports", lambda: [item, item])
@@ -142,7 +151,12 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
 
     monkeypatch.setattr(chi660.serial, "Serial", lambda **kw: Context())
     monkeypatch.setattr(chi660, "require_idle", lambda: None)
-    reply = desktop.call("sampleConnection", {})
+    blocked = desktop.call("sampleConnection", {})
+    assert not blocked["ok"] and "退出记录" in blocked["error"]
+    assert not calls and wire.at == 0 and setup.device_gate.blocked("COM8")
+    assert not desktop.call("resistorIdleRecovery", {"powerCycled": True})["ok"]
+    assert not calls and wire.at == 0
+    reply = desktop.call("resistorIdleRecovery", {})
     assert calls == [("COM8", "unit")]
     assert (
         desktop._session is None

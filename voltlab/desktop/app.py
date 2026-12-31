@@ -227,11 +227,13 @@ class Api:
         return [self._list(), list(range(n, len(self._items)))]
 
     def call(self, cmd, p):
-        if cmd == "sampleConnection":
+        if cmd in ("sampleConnection", "resistorIdleRecovery"):
             from voltlab.desktop.sample_setup import configure
 
             try:
-                return dict(ok=True, value=configure(self, p, lock))
+                return dict(
+                    ok=True, value=configure(self, p, lock, recovery=cmd == "resistorIdleRecovery")
+                )
             except Exception as exc:
                 return dict(ok=False, error=str(exc) or type(exc).__name__)
         if cmd in EXPORT_ROUTES:

@@ -68,7 +68,7 @@ def check_window(api):
     return work
 
 
-def configure(api, payload, lock):
+def configure(api, payload, lock, *, recovery=False):
     """Never hold the cross-window rendering lock through a modal WinForms loop."""
     if type(payload) is not dict or payload:
         raise ValueError("设备保护条件仅可在本机窗口填写")
@@ -80,11 +80,18 @@ def configure(api, payload, lock):
         work.configuring = True
         previous = work.session_binding
     try:
+        if recovery:
+            locked = devices(blocked=True)
+            if len(locked) != 1 or devices():
+                raise ValueError("仅支持核对一台锁定的本机设备，请检查设备身份和占用状态。")
+            return recover_resistor(api, lock, locked[0])
         candidates = devices()
         if not candidates:
-            locked = devices(blocked=True)
-            if len(locked) == 1:
-                return recover_resistor(api, lock, locked[0])
+            if devices(blocked=True):
+                raise ValueError(
+                    "端口被占用或上次退出未确认。请先核对占用与退出记录。"
+                    "如需恢复，请从 USB 串口窗口选择符合实际接线的操作。"
+                )
             raise ValueError("未发现可用的本机 CP210x。请检查 USB 连接、设备序列号和退出状态。")
         choice = prompt(api._window.native, candidates, previous.profile if previous else None)
         with lock:
@@ -140,7 +147,7 @@ def recover_resistor(api, lock, identity):
         return False
     with lock:
         work = check_window(api)
-        if device_sequence.owner() is not None or devices(blocked=True) != [identity]:
+        if device_sequence.owner() is not None or devices() or devices(blocked=True) != [identity]:
             raise ValueError("设备占用或身份已变化，未执行恢复")
         work.sample_binding = work.session_binding = None
         work.plan_offer = work.we1_review = None

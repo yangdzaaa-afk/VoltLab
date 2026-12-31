@@ -39,10 +39,13 @@ const ctx=vm.createContext({
   document:{getElementById:byId,createElement:t=>new Node(t),createTextNode:t=>new Node('text',t)},
   Option:class {constructor(label,value){this.textContent=label;this.value=value}},
   uiLanguage:{label:(zh,en)=>english?en:zh}, row:()=>data.draft,
-  tech:'it', playing:false, watching:false, pendingScale:false, view:'wave', files:[], defs:{},
+  tech:'it', queue:[], playing:false, watching:false, pendingScale:false, view:'wave', files:[], defs:{},
   payload:()=>({}),paper:()=>({}), signalInput:{present:async reply=>{presented=reply}},
   window:{pywebview:{api:{call:async (cmd,p)=>{
     calls.push([cmd,p])
+    if(cmd==='ports')return {ok:true,value:['synthetic ports',[]]}
+    if(cmd==='resistorIdleRecovery')return {ok:true,value:false}
+    if(cmd==='instrumentSampleStatus')return {ok:true,value:{supported:p.method!=='unknown',configured:scopes.includes('sample')}}
     if(cmd==='instrumentPlanTargets')return {ok:true,value:scopes}
     if(cmd==='instrumentPlanReview')return {ok:true,value:data.offer}
     if(cmd==='instrumentInfo')return {ok:true,value:{ports:['COM8','COM9'],blockedPorts:['COM9']}}
@@ -50,7 +53,7 @@ const ctx=vm.createContext({
     throw Error(cmd)
   }}}}
 })
-for (const src of ['/scripts/shell/controls.js','/scripts/workflow/instrument.js'])
+for (const src of ['/scripts/shell/controls.js','/scripts/workflow/instrument.js','/scripts/workflow/planning.js','/scripts/shell/tools.js'])
   vm.runInContext(fs.readFileSync(ui+src,'utf8'),ctx,{filename:src})
 const run=s=>vm.runInContext(s,ctx)
 const body=()=>byId('body')
@@ -61,15 +64,33 @@ const normalized=x=>JSON.parse(JSON.stringify(x))
   await run('refreshSampleEntry()')
   assert.equal(byId('runPlanSample').hidden,true)
   assert.match(byId('samplePlanStatus').textContent,/实际关断/)
-  assert.deepEqual(calls.map(x=>x[0]),['instrumentPlanTargets'])
+  assert.equal(byId('sampleConnection').hidden,false)
+  assert.deepEqual(calls.map(x=>x[0]),['instrumentSampleStatus'])
+  const preview = run("planAcquisitionInfo({samplePlan:{matches:true,points:12},routes:[],method:'i-t',fieldCount:4})")
+  assert.match(preview.content,/样品参数可审核.*12 点/)
+  assert.doesNotMatch(preview.content,/WE1|未开放|仅预览|台架/)
+  const rejected = run("planAcquisitionInfo({samplePlan:{matches:false,reason:'不支持静置'},routes:[],method:'CV',fieldCount:4})")
+  assert.match(rejected.content,/不支持静置/)
+  await run("tech='unknown'; refreshSampleEntry()")
+  assert.equal(byId('sampleConnection').hidden,true)
+  assert.match(byId('samplePlanStatus').textContent,/尚未接入/)
+  await run("tech='cv'; refreshSampleEntry()")
+  assert.equal(byId('sampleConnection').hidden,false)
+  assert.match(byId('samplePlanStatus').textContent,/USB/)
+  run("tech='it'")
   scopes=[...fixture,'sample']; english=true
   await run('refreshSampleEntry()')
   assert.equal(byId('runPlanSample').hidden,false)
+  assert.equal(byId('sampleQueue').disabled,true)
+  assert.match(byId('samplePlanStatus').textContent,/Review setpoints/)
+  assert.ok(calls.every(x=>x[0]==='instrumentSampleStatus'))
   await run('plannedInstrumentDialog()')
   assert.match(body().content,/dummy cell/)
   assert.doesNotMatch(body().content,/Sample measurement/)
   assert.equal(calls.filter(x=>x[0]==='instrumentPlanReview').length,0)
+  const beforeSample=calls.length
   await run('plannedSampleDialog()')
+  assert.deepEqual(calls.slice(beforeSample).map(x=>x[0]),['instrumentSampleStatus','instrumentPlanReview','instrumentInfo'])
   assert.equal(byId('title').textContent,'Review and acquire sample')
   assert.match(body().content,/12 points/)
   assert.match(body().content,/synthetic sample terminal contract, not hardware/)
@@ -103,7 +124,15 @@ const normalized=x=>JSON.parse(JSON.stringify(x))
   await new Promise(r=>setImmediate(r))
   assert.equal(presented.record,'synthetic')
   scopes=fixture
-  await assert.rejects(run('plannedSampleDialog()'),/await device validation/)
+  await assert.rejects(run('plannedSampleDialog()'),/Choose USB and limits/)
   assert.equal(calls.filter(x=>x[0]==='instrumentPlanReview').length,2)
+  assert.ok(!calls.some(x=>x[0]==='resistorIdleRecovery'))
+  const beforePorts=calls.length
+  await run('ports()')
+  assert.deepEqual(calls.slice(beforePorts).map(x=>x[0]),['ports'])
+  const recovery=body().all().find(n=>n.tag==='button'&&/Restore idle with passive resistor/.test(n.textContent))
+  assert.ok(recovery)
+  await recovery.onclick()
+  assert.deepEqual(normalized(calls.at(-1)),['resistorIdleRecovery',{}])
   console.log('sample-entry UI: PASS')
 })().catch(e=>{console.error(e);process.exitCode=1})

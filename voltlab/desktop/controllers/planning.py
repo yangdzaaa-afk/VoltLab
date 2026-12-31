@@ -51,7 +51,7 @@ def preview_wave(_api, _cmd, p):
     report["coordinateAudit"] = compile_operating_plan(
         {k: v for k, v in p.items() if k not in ("paper", "detail")}
     )
-    report["nativeProgram"] = status(report["coordinateAudit"])
+    report["nativeProgram"] = status(report["coordinateAudit"], editor=True)
     if p["tech"] in SUPPORTED:
         report["samplePreparation"] = prepare_sample_summary(report["coordinateAudit"], report)
     return report

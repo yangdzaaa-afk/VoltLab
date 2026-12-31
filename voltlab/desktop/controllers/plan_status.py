@@ -1,6 +1,7 @@
 """Read-only plan diagnostics. No port search, acknowledgement or run token."""
 
 from voltlab.acquisition import passive_program
+from voltlab.experiments import sample_route
 from voltlab.experiments.native_program import compile_requests
 
 from . import capture
@@ -33,12 +34,20 @@ def _route(row, scope):
     return dict(scope=scope, matches=True, sampleLimit=count)
 
 
-def status(audit):
+def status(audit, *, editor=False):
     row = audit["inputPlan"]
     tech = row["tech"]
     result = compile_requests(audit)
     evidence = "editor-we1" if tech in EDITOR_WE1 else FIXED.get(tech, "none")
     result.update(sampleAllowed=False, methodEvidence=evidence, routes=[])
+    if editor and tech in sample_route.METHODS_SUPPORTED:
+        try:
+            _, program, _ = sample_route.resolve(row)
+        except (ValueError, ArithmeticError) as exc:
+            result["samplePlan"] = dict(matches=False, reason=str(exc))
+        else:
+            result["samplePlan"] = dict(matches=True, points=program["points"])
+        return result
     try:
         scopes = plans.acquisition_targets(None, None, dict(method=tech))
     except ValueError as exc:

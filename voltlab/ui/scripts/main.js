@@ -19,7 +19,6 @@ async function init() {
     assertPlanReady()
     const result = await api('sampleConnection', {})
     if (result) await refreshSampleEntry()
-    if (result === 'idle') status(instrumentLabel('空闲指令已发送，串口已关闭。未启动实验，请重新设置接线与保护。', 'Idle commands sent and port closed. No experiment started. Review the connection and limits again.'))
   })
   bind('trySignal', () => signalInput.open(code(tech)))
   bind('more', tools)

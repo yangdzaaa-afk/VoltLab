@@ -1,8 +1,7 @@
 """Route editor settings to previously checked acquisition profiles.
 
-The adapter does not create packets or widen an instrument driver. Every
-parameter must be represented by the existing isolated, resistor or WE1
-program, or explicitly described as a non-controlling analysis threshold.
+Sample review and device checks have independent entry points. No profile
+may silently substitute for another or widen an instrument driver.
 """
 
 from copy import deepcopy
@@ -264,10 +263,19 @@ def _fixture_targets(_api, _cmd, p):
     return [targets.EXTERNAL] if method in ("cp", "be", "impt") else [existing, targets.EXTERNAL]
 
 
+def sample_status(api, _cmd, p):
+    """Read the configured profile only. Never enumerate ports or request a run token."""
+    if not isinstance(p, dict) or set(p) != {"method"} or not isinstance(p["method"], str):
+        raise ValueError("请核对样品采集方法")
+    supported = p["method"] in sample_route.METHODS_SUPPORTED
+    binding = getattr(getattr(api, "_capture", None), "sample_binding", None)
+    return dict(supported=supported, configured=supported and sample_route.available(binding))
+
+
 def acquisition_targets(api, cmd, p):
+    # Compatibility for callers that list diagnostic choices alongside a sample.
     choices = _fixture_targets(api, cmd, p)
-    if (p["method"] in sample_route.METHODS_SUPPORTED
-            and sample_route.available(getattr(getattr(api, "_capture", None), "sample_binding", None))):
+    if sample_status(api, cmd, p)["configured"]:
         return [*choices, sample_route.SCOPE]
     return choices
 
@@ -298,10 +306,7 @@ def review(api, _cmd, p, *, queue_owner=None):
     row = deepcopy(p["row"])
     if not isinstance(row, dict):
         raise ValueError("请选择一个实验方案")
-    choices = acquisition_targets(api, None, {"method": row.get("tech")})
-    selected = p.get("scope", choices[0])
-    if selected not in choices:
-        raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
+    selected = p.get("scope")
     token = uuid4().hex
     if selected == sample_route.SCOPE:
         if queue_owner is not None and any(s["scope"] != selected for s in queue_owner["steps"]):
@@ -317,6 +322,10 @@ def review(api, _cmd, p, *, queue_owner=None):
                             maximumDurationS=float(raw["duration"]), maximumSamples=checked["points"])
         return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected,
                              coordinateAudit=coordinates, **endpoint))
+    choices = _fixture_targets(api, None, {"method": row.get("tech")})
+    selected = p.get("scope", choices[0])
+    if selected not in choices:
+        raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
     if selected == targets.EXTERNAL:
         if row["tech"] in passive_program.METHODS:
             checked, raw = passive(row)
@@ -455,6 +464,7 @@ def _start(api, p):
 
 
 COMMANDS = {
+    "instrumentSampleStatus": sample_status,
     "instrumentPlanTargets": acquisition_targets,
     "instrumentPlanReview": review,
     "instrumentPlanStart": start,

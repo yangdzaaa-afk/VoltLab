@@ -1,0 +1,65 @@
+"""Ordinary measurements must work with every diagnostic target unavailable."""
+
+from copy import deepcopy
+
+import pytest
+
+from tests.desktop.test_sample_route import Replay, call, design
+from tests.desktop.test_sample_scan import peer, scan
+from voltlab.desktop.app import Api
+from voltlab.desktop.controllers import planned_capture, planning
+from voltlab.experiments import sample_route
+
+
+@pytest.fixture
+def isolated(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A sample action queried the diagnostic fixture list")
+
+    monkeypatch.setattr(planned_capture, "_fixture_targets", forbidden)
+    monkeypatch.setattr(planning, "waveform", lambda _: {})
+    api = Api()
+    try:
+        yield api
+    finally:
+        api._shutdown()
+
+
+@pytest.mark.parametrize("method", sorted(sample_route.METHODS_SUPPORTED))
+def test_review_has_no_fixture_prerequisite(isolated, method):
+    row = design() if method == "it" else scan(method)
+    original = deepcopy(row)
+    preview = planning.preview_wave(None, None, dict(row, paper={}))["nativeProgram"]
+    assert preview["samplePlan"]["matches"] and not preview["sampleAllowed"]
+    assert not preview["dispatchable"] and "token" not in preview
+    assert call(isolated, "instrumentSampleStatus", {"method": method}) == {
+        "supported": True,
+        "configured": False,
+    }
+    request = {"row": row, "scope": "sample"}
+    assert not isolated.call("instrumentPlanReview", request)["ok"]
+    assert isolated._capture.plan_offer is None
+    binding = (Replay if method == "it" else peer)(row, None)
+    isolated._capture.sample_binding = binding
+    assert call(isolated, "instrumentSampleStatus", {"method": method})["configured"]
+    offer = call(isolated, "instrumentPlanReview", request)
+    assert offer["scope"] == "sample" and offer["row"] == row == original
+    assert offer["program"]["points"] == preview["samplePlan"]["points"]
+    assert binding.wire.at == 0
+
+
+def test_rejected_samples_never_switch_target_or_reuse_previous_token(isolated):
+    row = design()
+    isolated._capture.sample_binding = binding = Replay(row, None)
+    call(isolated, "instrumentPlanReview", {"row": row, "scope": "sample"})
+    invalid = deepcopy(row)
+    invalid["fields"]["qt"] = "1"
+    plan = planning.preview_wave(None, None, dict(invalid, paper={}))["nativeProgram"]
+    assert not plan["samplePlan"]["matches"] and "静置" in plan["samplePlan"]["reason"]
+    denied = isolated.call("instrumentPlanReview", {"row": invalid, "scope": "sample"})
+    assert not denied["ok"] and "静置" in denied["error"]
+    assert isolated._capture.plan_offer is None and invalid["fields"]["qt"] == "1"
+    assert not call(isolated, "instrumentSampleStatus", {"method": "unknown"})["supported"]
+    unsupported = dict(row, tech="unknown")
+    assert not isolated.call("instrumentPlanReview", {"row": unsupported, "scope": "sample"})["ok"]
+    assert isolated._capture.plan_offer is None and binding.wire.at == 0

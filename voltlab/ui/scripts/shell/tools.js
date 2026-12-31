@@ -19,6 +19,12 @@ async function ports() {
     el('p', report),
     btn(toolsLabel('工作站检查与方法进度…', "Workstation check and method status…"), instrumentDialog),
     el('p', toolsLabel('下方诊断使用本机 USB 串口。实测前请保持电极夹脱离电解池。', "The diagnostics below use the local USB serial port. Keep the electrode clips disconnected from the electrochemical cell before testing.")),
+    btn(toolsLabel('无源电阻恢复空闲…', 'Restore idle with passive resistor…'), async () => {
+      const result = await api('resistorIdleRecovery', {})
+      if (result !== 'idle') return
+      await refreshSampleEntry()
+      status(toolsLabel('空闲指令已发送，串口已关闭。未启动实验，请重新设置接线与保护。', 'Idle commands sent and port closed. No experiment started. Review the connection and limits again.'))
+    }),
     btn(toolsLabel('对照原厂 CFG…', "Compare CHI CFG…"), async () => {
       const data = await api('preferences')
       if (!data) return

@@ -707,7 +707,7 @@ async function showWe1Bench(pane, choose, field, method) {
       reset()
     }
   }), 'Begin')
-  const recover = locate(btn(instrumentLabel('恢复工作站空闲', "Restore workstation idle state"), async () => {
+  const recover = locate(btn(instrumentLabel('WE1 模拟池恢复空闲', "Restore idle with WE1 dummy cell"), async () => {
     if (busy || !blocked() || !connected.checked) return
     if (!window.confirm(instrumentLabel('请确认你已给工作站断电再开机，且仍然只接 WE1 模拟电解池。继续后只发空闲指令。', "Confirm the workstation was powered off and on again and remains connected only to the WE1 dummy cell. Continuing sends only the idle command."))) return
     busy = true
@@ -914,10 +914,10 @@ function showCalibration(box, result) {
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
 let sampleEntryRevision = 0
-function sampleUnavailable(method) {
-  return method === 'it'
-    ? instrumentLabel('样品接线、量程与实际关断尚待设备验收。可继续编辑方案。', 'Sample wiring, range and shutdown await device validation. Plans remain editable.')
-    : instrumentLabel('此方法的样品采集驱动尚未接入。可继续编辑方案。', 'The sample acquisition driver is not yet connected for this method. Plans remain editable.')
+function sampleUnavailable(supported) {
+  return supported
+    ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
+    : instrumentLabel('此方法的样品采集驱动尚未接入。可继续编辑方案。', 'No sample driver for this method yet. Plans remain editable.')
 }
 async function refreshSampleEntry() {
   const button = $('runPlanSample'), note = $('samplePlanStatus')
@@ -925,26 +925,25 @@ async function refreshSampleEntry() {
   const revision = ++sampleEntryRevision, method = tech
   const setup = $('sampleConnection'), sequence = $('sampleQueue')
   if (sequence) sequence.hidden = sequence.disabled = true
-  if (setup) setup.hidden = !['it', 'cv', 'lsv'].includes(method)
+  if (setup) setup.hidden = true
   button.hidden = button.disabled = true
   note.textContent = instrumentLabel('正在核对样品测量条件…', 'Checking measurement readiness…')
   try {
-    const scopes = await api('instrumentPlanTargets', { method })
+    const state = await api('instrumentSampleStatus', { method })
     if (revision !== sampleEntryRevision || tech !== method) return
-    const ready = Array.isArray(scopes) && scopes.includes('sample')
+    if (setup) setup.hidden = !state.supported
+    const ready = state.supported && state.configured
     button.hidden = button.disabled = !ready
     if (sequence) {
       sequence.hidden = !ready
       sequence.disabled = !ready || !queue.length
     }
     note.textContent = ready
-      ? instrumentLabel('当前样品测量支持静置 0 s。多项测量请先加入实验序列。', 'Sample acquisition currently requires a 0 s quiet time. Add steps to the sequence for multiple measurements.')
-      : setup && ['it', 'cv', 'lsv'].includes(method)
-      ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
-      : sampleUnavailable(method)
+      ? instrumentLabel('启动前请核对实际设定与保护范围。多项测量请先加入实验序列。', 'Review setpoints and limits before starting. Add steps to the sequence for multiple measurements.')
+      : sampleUnavailable(state.supported)
   } catch {
     if (revision !== sampleEntryRevision || tech !== method) return
-    note.textContent = method !== 'it' ? sampleUnavailable(method) : instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
+    note.textContent = instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
   }
 }
 function assertPlanReady() {
@@ -953,12 +952,12 @@ function assertPlanReady() {
 async function plannedSampleDialog() {
   assertPlanReady()
   const draft = row()
-  const scopes = await api('instrumentPlanTargets', { method: draft.tech })
+  const state = await api('instrumentSampleStatus', { method: draft.tech })
   if (row().tech !== draft.tech) return
   assertPlanReady()
-  if (!Array.isArray(scopes) || !scopes.includes('sample')) {
+  if (!state.supported || !state.configured) {
     void refreshSampleEntry()
-    throw Error(sampleUnavailable(draft.tech))
+    throw Error(sampleUnavailable(state.supported))
   }
   await reviewPlannedInstrument(draft, 'sample')
 }

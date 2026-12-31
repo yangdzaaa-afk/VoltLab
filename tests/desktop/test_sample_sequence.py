@@ -50,7 +50,13 @@ def sample(api, monkeypatch, request):
     return calls, rows
 
 
-def test_wait_and_resume_sample(api, sample):
+def test_wait_and_resume_sample(api, sample, monkeypatch):
+    from voltlab.desktop.controllers import planned_capture
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Sample sequence depended on the fixture list")
+
+    monkeypatch.setattr(planned_capture, "_fixture_targets", forbidden)
     calls, rows = sample
     g = review(api, [(S, row) for row in rows])
     p = confirmed(api, g)

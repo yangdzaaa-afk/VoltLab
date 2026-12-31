@@ -357,7 +357,12 @@ function planAcquisitionInfo(program) {
     'detached-input-only': planLabel('断夹输入', 'Detached input'),
   }
   const matches = program.routes.filter(route => route.matches).map(route => labels[route.scope])
-  const heading = matches.length
+  const sample = program.samplePlan
+  const heading = sample
+    ? sample.matches
+      ? planLabel('样品参数可审核 · 最多 ', 'Reviewable sample plan · up to ') + sample.points + planLabel(' 点', ' points')
+      : planLabel('样品参数暂不支持 · 查看原因', 'Unsupported sample settings · see why')
+    : matches.length
     ? planLabel('参数匹配 · ', 'Settings match · ') + matches.join(' / ')
     : planLabel('仅预览 · 查看未匹配原因', 'Preview only · see why')
   box.append(el('summary', heading))
@@ -382,7 +387,14 @@ function planAcquisitionInfo(program) {
     add(planLabel('溶出电流幅值与间隔', 'Stripping magnitude and interval'), program.strippingCurrentMA + ' mA · ' + Number((program.strippingIntervalSeconds * 1000).toPrecision(9)) + ' ms')
     add(planLabel('溶出截止', 'Stripping end'), planLabel('仪器结束包 · 仅预览 ', 'Device end marker · preview only ') + program.previewOnlySeconds + ' s')
   }
-  add(planLabel('采集与存档', 'Capture and save'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
+  if (sample) {
+    add(planLabel('样品测量', 'Sample measurement'), sample.matches
+      ? planLabel('请在样品测量区核对接线与保护', 'Check connection and limits in Sample measurement')
+      : sample.reason)
+    box.append(info)
+    return box
+  }
+  add(planLabel('台架检查', 'Fixture checks'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
   const evidence = {
     'editor-we1': program.method === 'HMV'
       ? planLabel('WE1 零转速正反向及重开', 'WE1 both directions at 0 rpm and reopen')
@@ -398,8 +410,8 @@ function planAcquisitionInfo(program) {
     if (!route.matches) box.append(el('p', labels[route.scope] + ' · ' + route.reason))
   }
   box.append(el('p', planLabel(
-    '实测记录仅覆盖部分设置。此处未检查接线，真实样品采集尚未开放。',
-    'Tested on selected settings only. Wiring has not been checked. Sample acquisition is unavailable.',
+    '这里仅列出台架验证范围。样品驱动状态见样品测量区。',
+    'Fixture results cover selected settings only. See Sample measurement for driver status.',
   )))
   return box
 }
@@ -452,7 +464,7 @@ function planReport(d) {
     summary.append(el('summary', planLabel('实际设定与默认显示标度（仅预览）', 'Physical setpoints and default display scales (preview only)')))
     if (d.samplePreparation) {
       summary.append(samplePreparation(d.samplePreparation))
-      summary.append(el('p', planLabel('真实样品：上述数值仅为名义计划；实际采样时序、量程与终止动作尚待独立现场核验，不能用于真实样品启动。', 'Real samples: nominal plan only. Actual timing, range and stop behavior require separate on-site validation. Sample runs cannot be started.')))
+      summary.append(el('p', planLabel('此处仅预览计划，尚未检查接线、量程和保护条件。', 'Plan preview only. Wiring, range and limits have not been checked.')))
     }
     summary.append(el('p', audit.referenceOffsetV == null
       ? planLabel('参比条件未完整：原始电位，不推断 RHE。', 'Reference incomplete: original volts, no inferred RHE.')
