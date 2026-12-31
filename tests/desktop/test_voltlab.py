@@ -108,3 +108,18 @@ def test_port_candidates():
     assert "COM7" in report and "COM8" in report
     assert "secret" not in report and "COM2" not in report
     assert "未发现" in describe([])
+
+
+
+def test_descriptor_failure_is_not_a_port_or_a_device_identity():
+    from voltlab.acquisition.usb_info import describe
+
+    failed = dict(
+        InstanceId=r"USB\VID_0000&PID_0002\private",
+        FriendlyName="Unknown USB Device (Device Descriptor Request Failed)",
+        Status="Error",
+    )
+    result = describe([failed])
+    assert "描述符" in result and "无法判断" in result
+    assert "private" not in result and "CP210x 候选" not in result
+    assert "描述符" not in describe([dict(failed, Status="Unknown")])

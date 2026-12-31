@@ -9,9 +9,14 @@ from pathlib import Path
 
 def describe(rows):
     lines = []
+    unknown = False
     for device in rows:
         name = device.get("FriendlyName") or ""
         if not device["InstanceId"].upper().startswith("USB\\"):
+            continue
+        if device["InstanceId"].upper().startswith("USB\\VID_0000&PID_0002\\") and device.get("Status") == "Error":
+            # The failed descriptor cannot identify a particular manufacturer.
+            unknown = True
             continue
         if re.search(r"CP210|silicon labs", name, re.I):
             tag = "CP210x 候选"
@@ -22,7 +27,11 @@ def describe(rows):
         else:
             continue
         lines.append(f"{tag} · {name or '未命名'} · {device.get('Status') or '未知状态'}")
-    return "\n".join(lines) or "本机未发现 USB 串口或 Silicon Labs 候选设备。"
+    if not lines:
+        lines.append("本机未发现 USB 串口或 Silicon Labs 候选设备。")
+    if unknown:
+        lines.append("Windows 有 USB 设备描述符读取失败，无法判断是否为工作站。请核对线缆与直连端口。")
+    return "\n".join(lines)
 
 
 def port_report():
