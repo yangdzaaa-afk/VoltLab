@@ -190,6 +190,7 @@ class SampleStream(Stream):
                 meta,
                 self.initial,
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
+                flexible=(0,) if self.program["chargeLimitC"] is not None else (),
                 temporary_id=self.temporary_id,
             )
         self._commit(self.recorder, [count], state, items=items, meta=meta, publish_state=False)
@@ -243,11 +244,27 @@ class SampleStream(Stream):
                     last = monotonic()
             if driver_error is not None:
                 raise driver_error
+            series = self.trace.get("series", {})
+            endpoint = series.get("endpoint")
+            if endpoint:
+                self.info["截止原因"] = endpoint["reasons"]
+                self.info["截止电量 / C"] = endpoint["charge_C"]
+            variable = self.program["chargeLimitC"] is not None
+            charge_end = (
+                variable
+                and endpoint
+                and "charge" in endpoint["reasons"]
+                and endpoint["index"] == self.count
+                and endpoint["charge_C"] == self.charge
+                and abs(self.charge) >= self.program["chargeLimitC"]
+            )
+            if charge_end and self.count < 2:
+                raise IOError("首个采样窗已达到电量限值，已停止。保留原码，未补造曲线。")
             done = (
-                self.trace.get("series", {}).get("state") == "complete"
+                series.get("state") == "complete"
                 and self.trace.get("closed") is True
                 and self.trace.get("exit_sequence") == "sent"
-                and self.count == self.total
+                and (self.count == self.total or bool(charge_end))
             )
             if not done and not self.stop.is_set():
                 raise IOError("样品未确认完整退出")

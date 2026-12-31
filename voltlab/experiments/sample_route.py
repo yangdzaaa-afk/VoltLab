@@ -34,7 +34,7 @@ def setpoint(native, method, ratio):
     return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
 
 
-def collect_windows(link, spec, received, cancel, limit):
+def collect_windows(link, spec, received, cancel, limit, threshold=None):
     """Trip on every conversion, even if several are averaged into one plotted point."""
     series = link.trace["series"]
     unit = (
@@ -46,10 +46,12 @@ def collect_windows(link, spec, received, cancel, limit):
     )
     buffer = bytearray()
     count = 0
+    charge = 0.0
+    reached = False
 
     def accept(raw, elapsed):
-        nonlocal count
-        point = unit.sample(raw, series["received"], 0.0)
+        nonlocal count, charge, reached
+        point = unit.sample(raw, series["received"], charge)
         if point.overflow or abs(point.value) >= limit:
             series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, value_A=point.value)
             raise IOError("样品电流限值或 ADC 溢出，已停止")
@@ -58,9 +60,22 @@ def collect_windows(link, spec, received, cancel, limit):
             received(bytes(buffer), elapsed)
             buffer.clear()
             count += 1
+            if spec.method == "i-t":
+                # Match the calibrated ADC decoder exactly, including float32
+                # rounding, signed cancellation and equality at the limit.
+                charge = point.charge
+                reached = threshold is not None and abs(charge) >= threshold
+                reasons = (["charge"] if reached else []) + (["time"] if count == spec.length else [])
+                if reasons:
+                    series["endpoint"] = dict(
+                        index=count, charge_C=charge, reasons=reasons, limit_C=threshold
+                    )
 
     try:
-        return ocpt_run._collect(link, unit, accept, cancel, retain_rejected=True)
+        complete = ocpt_run._collect(
+            link, unit, accept, lambda: reached or cancel(), retain_rejected=True
+        )
+        return complete or reached
     finally:
         series["conversions"] = series["received"]
         series["received"] = count
@@ -102,8 +117,11 @@ def resolve(row):
         raise ValueError(
             f"{method} 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零"
         )
-    if f["aux"] != "off" or f.get("scales", "1") != "1" or str(f.get("charge") or "").strip():
-        raise ValueError("当前完整传输仅支持单主通道、单显示量程、定时截止；不省略未映射参数")
+    if f["aux"] != "off" or f.get("scales", "1") != "1":
+        raise ValueError("样品传输当前支持单主通道、单显示量程")
+    charge = (
+        single(float(f["charge"])) if method == "i-t" and str(f.get("charge") or "").strip() else None
+    )
     native = adc(raw)
     t = native.timing
     if t.count * native.reads > 5_000_000:
@@ -115,6 +133,7 @@ def resolve(row):
         dict(
             method=method,
             conversions=native.reads,
+            chargeLimitC=charge,
             automatic=t.mode == 14,
             interval=t.interval,
             points=t.count,
@@ -245,6 +264,7 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         spec = channel(native, audit, coeff)
         series = trace["series"] = dict(
             spec=asdict(spec),
+            external=True,
             received=0,
             state="initializing",
             request_hex=native.request.hex(),
@@ -292,7 +312,9 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
                     link.request(native.request, stream=True)
                     launched = True
                     series["state"] = "receiving"
-                    done = collect_windows(link, spec, received, cancel, envelope["maxCurrentA"])
+                    done = collect_windows(
+                        link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
+                    )
         finally:
             if link.aligned:
                 if launched:

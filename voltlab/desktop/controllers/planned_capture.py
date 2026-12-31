@@ -311,8 +311,12 @@ def review(api, _cmd, p, *, queue_owner=None):
         checked = dict(checked, sampleEnvelope=envelope)
         raw = coordinates["operationalPlan"]["fields"]
         api._capture.plan_offer = token, row, checked, raw, selected, None
+        endpoint = {}
+        if checked["chargeLimitC"] is not None:
+            endpoint = dict(ending="host-it-charge-or-time", chargeLimitC=float(raw["charge"]),
+                            maximumDurationS=float(raw["duration"]), maximumSamples=checked["points"])
         return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected,
-                             coordinateAudit=coordinates))
+                             coordinateAudit=coordinates, **endpoint))
     if selected == targets.EXTERNAL:
         if row["tech"] in passive_program.METHODS:
             checked, raw = passive(row)
@@ -389,8 +393,9 @@ def _start(api, p):
                 or p["port"] != envelope.get("devicePort", p["port"])
                 or p["port"] not in capture.candidates()
                 or api._capture.sequence_slot is not None
+                or p.get("acceptVariableEndpoint", False) is not (program["chargeLimitC"] is not None)
                 or any(p.get(k, False) is not False for k in ("acceptNativeFrequencyGrid", "acceptAlertOnly",
-                    "acceptRdeDisconnected", "acceptVariableEndpoint"))):
+                    "acceptRdeDisconnected"))):
             raise ValueError("重新核对独立样品端子、端口和保护条件")
         if capture.device_gate.blocked(p["port"]):
             raise IOError(capture.device_gate.BLOCKED)
