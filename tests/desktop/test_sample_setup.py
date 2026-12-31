@@ -15,7 +15,7 @@ def selection():
 
 
 @pytest.fixture
-def desktop(monkeypatch):
+def desktop(monkeypatch, tmp_path):
     import serial
 
     def forbidden(*args, **kwargs):
@@ -24,7 +24,7 @@ def desktop(monkeypatch):
     monkeypatch.setattr(serial, "Serial", forbidden)
     device = SimpleNamespace(device="COM8", serial_number="unit", vid=0x10C4, pid=0xEA60)
     monkeypatch.setattr(setup.list_ports, "comports", lambda: [device])
-    monkeypatch.setattr(setup.device_gate, "blocked", lambda p: False)
+    monkeypatch.setattr(setup.device_gate, "folder", lambda: tmp_path)
     monkeypatch.setattr(setup, "prompt", lambda *args: selection())
     api = Api()
     api._window = SimpleNamespace(native=object())
@@ -88,3 +88,71 @@ def test_range(field, value):
     values[field] = value
     with pytest.raises(ValueError):
         setup.profile(("COM8", "unit"), "synthetic", *values)
+
+
+@pytest.mark.parametrize("action", ["decline", "replace", "ok", "missing_exit"])
+def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
+    import sys
+
+    from tests.desktop.test_sample_route import Wire
+    from voltlab.acquisition import chi660
+    from voltlab.acquisition.checks import galvanostatic
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import sessions
+
+    if sys.platform != "win32":
+        pytest.skip("Windows file lease")
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    with setup.device_gate.hold("COM8", dict(closed=True, exit_sequence="pending")):
+        pass
+    assert not setup.devices()
+    calls = []
+
+    def confirm(owner, identity):
+        calls.append(identity)
+        if action == "replace":
+            setup.list_ports.comports()[0].serial_number = "other"
+        return action != "decline"
+
+    monkeypatch.setattr(setup, "confirm_resistor", confirm)
+    assert not desktop.call("sampleConnection", {"powerCycled": True})["ok"] and not calls
+    native = sample_route.resolve(design())[0]
+    wire = Wire(native, native.timing.count, None)
+    wire.events = wire.events[:3]
+    for packet, _ in galvanostatic.finish():
+        wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (packet, b"")])
+    if action == "missing_exit":
+        wire.events[-1] = (b"invalid", b"")
+    wire.is_open = False
+
+    class Context:
+        def __getattr__(self, key):
+            return getattr(wire, key)
+
+        def __enter__(self):
+            wire.is_open = True
+            return wire
+
+        def __exit__(self, *args):
+            wire.is_open = False
+
+        @property
+        def is_open(self):
+            return wire.is_open
+
+    monkeypatch.setattr(chi660.serial, "Serial", lambda **kw: Context())
+    monkeypatch.setattr(chi660, "require_idle", lambda: None)
+    reply = desktop.call("sampleConnection", {})
+    assert calls == [("COM8", "unit")]
+    assert (
+        desktop._session is None
+        and not desktop._capture.configuring
+        and desktop._capture.sample_binding is None
+    )
+    assert setup.device_gate.blocked("COM8") == (action != "ok"), reply
+    if action == "ok":
+        assert wire.at == len(wire.events) and reply == dict(ok=True, value="idle"), reply
+    elif action == "missing_exit":
+        assert not reply["ok"] and wire.at == len(wire.events) - 1
+    else:
+        assert wire.at == 0 and reply["ok"] == (action == "decline")

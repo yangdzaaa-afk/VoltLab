@@ -11,7 +11,7 @@ from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from .controllers import capture
 
 
-def devices():
+def devices(*, blocked=False):
     ports = [p for p in list_ports.comports() if (p.vid, p.pid) == (0x10C4, 0xEA60)]
     valid = []
     for port in ports:
@@ -21,7 +21,7 @@ def devices():
             and sn.strip() == sn
             and sum(p.serial_number == sn for p in ports) == 1
             and sum(p.device == port.device for p in ports) == 1
-            and not device_gate.blocked(port.device)
+            and device_gate.blocked(port.device) is blocked
         ):
             valid.append((port.device, sn))
     return sorted(valid)
@@ -82,6 +82,9 @@ def configure(api, payload, lock):
     try:
         candidates = devices()
         if not candidates:
+            locked = devices(blocked=True)
+            if len(locked) == 1:
+                return recover_resistor(api, lock, locked[0])
             raise ValueError("未发现可用的本机 CP210x。请检查 USB 连接、设备序列号和退出状态。")
         choice = prompt(api._window.native, candidates, previous.profile if previous else None)
         with lock:
@@ -96,6 +99,59 @@ def configure(api, payload, lock):
     finally:
         with lock:
             work.configuring = False
+
+
+def confirm_resistor(owner, identity):
+    if not hasattr(owner, "Invoke"):
+        raise ValueError("必须在本机窗口核对接线和重启状态")
+    from System import Action
+    from System.Windows import Forms as ui
+
+    port, serial = identity
+    result = []
+
+    def show():
+        answer = ui.MessageBox.Show(
+            owner,
+            f"{port} · CP210x {serial}  正在占用或上次退出未确认。\n\n"
+            "仅当以下条件全部符合时选“是”\n"
+            "• 上次中断后，工作站本体已经关机并重新通电。\n"
+            "• 工作站空闲，只接无源电阻，没有连接真实电解池。\n\n"
+            "仅核对固件并发送空闲序列，不会继续上次实验。确认恢复吗？",
+            "VoltLab   /   无源电阻恢复空闲",
+            ui.MessageBoxButtons.YesNo,
+            ui.MessageBoxIcon.Warning,
+            ui.MessageBoxDefaultButton.Button2,
+        )
+        result.append(answer == ui.DialogResult.Yes)
+
+    owner.Invoke(Action(show))
+    return result == [True]
+
+
+def recover_resistor(api, lock, identity):
+    from voltlab.desktop.controllers import device_sequence
+    from voltlab.workflow import diagnostics
+
+    if device_sequence.owner() is not None:
+        raise ValueError("已有测量序列占用设备")
+    approved = confirm_resistor(api._window.native, identity)
+    if approved is not True:
+        return False
+    with lock:
+        work = check_window(api)
+        if device_sequence.owner() is not None or devices(blocked=True) != [identity]:
+            raise ValueError("设备占用或身份已变化，未执行恢复")
+        work.sample_binding = work.session_binding = None
+        work.plan_offer = work.we1_review = None
+
+        def restore(_api, _cmd, _payload):
+            return diagnostics.resistor_idle(*identity, power_cycled=approved, resistor_only=approved)
+
+        result = api._call_device(restore, "resistorIdle", {})
+        if not result["ok"]:
+            raise IOError(result["error"])
+        return "idle"
 
 
 def prompt(owner, devices, previous):

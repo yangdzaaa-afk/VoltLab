@@ -91,6 +91,49 @@ def we1_recovery(port):
     )
 
 
+def resistor_idle(port, serial, *, power_cycled, resistor_only):
+    """Same fixed idle action as the bench recovery, never select a cell or measurement."""
+    from voltlab.acquisition import chi660, device_gate
+    from voltlab.acquisition.checks import galvanostatic
+
+    if (
+        power_cycled is not True
+        or resistor_only is not True
+        or not isinstance(serial, str)
+        or not serial.strip()
+        or not device_gate.blocked(port)
+    ):
+        raise ValueError("需要核对本次断电重启、无源电阻和原端口的退出联锁")
+    start = datetime.now().astimezone()
+    trace = dict(opened=False)
+    error = ""
+    try:
+        with chi660._local_link(port, trace=trace, recover=True, expected_usb_serial=serial) as link:
+            trace.update(opened=True, exit_sequence="pending")
+            for packet, delay in galvanostatic.finish():
+                link.request(packet, wait_ms=delay)
+            trace["exit_sequence"] = "sent"
+        if trace.get("closed") is not True or device_gate.blocked(port):
+            raise IOError("串口关闭或恢复空闲未确认")
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = str(exc) or type(exc).__name__
+    return _save(
+        dict(
+            version=__version__,
+            time=start.isoformat(timespec="milliseconds"),
+            port=port,
+            test="无源电阻恢复空闲",
+            powerCycled=True,
+            resistorOnly=True,
+            ok=not error,
+            error=error,
+            trace=trace,
+        ),
+        start,
+        "resistor-idle",
+    )
+
+
 def _save(info, start, kind):
     path = sessions.home() / "诊断" / f"{start:%Y%m%d-%H%M%S}-{uuid4().hex[:10]}.{kind}.json"
     try:
