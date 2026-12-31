@@ -43,7 +43,7 @@ def sample(api, monkeypatch, request):
         generator = {"it": Replay, "cv": peer, "lsv": peer, "ocp": sample_ocp_peer.transcript}.get(
             row["tech"], transcript
         )
-        if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv"):
+        if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa"):
             generator = sample_steps_peer.transcript
         if row["tech"] in ("eis", "impe", "impt"):
             from voltlab.acquisition.checks import spectral

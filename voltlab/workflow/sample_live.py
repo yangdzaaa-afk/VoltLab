@@ -46,7 +46,7 @@ class SampleStream(Stream):
         if self.program.get("control") == "impedance":
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
             self.interval = self.program["interval"]
-        elif self.steps or self.program.get("control") == "pulse-scan":
+        elif self.steps or self.program.get("control") in sample_route.sample_pulse.CONTROLS:
             self.interval = self.program["interval"]
         else:
             self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
@@ -56,9 +56,9 @@ class SampleStream(Stream):
         self.matrix = None
         if self.spectrum:
             self.width, self.words = self.spectrum.compound.size, 0
-        elif self.program.get("control") == "pulse-scan":
+        elif self.program.get("control") in sample_route.sample_pulse.CONTROLS:
             self.pulses = pulse_sample.PulseData(self.native, self.program, self.audit)
-            self.width, self.words = 4, self.program["words"]
+            self.width, self.words = (5 if self.pulses.timed else 4), self.program["words"]
         elif self.method == "OCPT":
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
@@ -119,6 +119,17 @@ class SampleStream(Stream):
                 电流保护="逐个采样分量检查，保存原码和分量电流",
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
+            if self.pulses.timed:
+                self.info["坐标来源"] = (
+                    "第三脉冲阶梯设定，相对实际参比"
+                    if self.program["incrementMV"]
+                    else "原厂逐周期累加时间"
+                )
+                if not self.program["incrementMV"]:
+                    self.info.pop("扫描步长 / mV")
+                self.info["各段时长 / s"] = self.program["seconds"]
+                self.info["各段数字设定电位 / V"] = self.program["levelsV"]
+                self.info["采样段序号"] = self.program["measured"]
         if self.steps:
             self.info.update(
                 坐标来源="原厂阶跃采样时钟，电位列为 DAC 数字设定值，非端子实测",
@@ -153,6 +164,7 @@ class SampleStream(Stream):
             settings,
             has_potential=self.scan
             or self.pulses is not None
+            and self.pulses.compound.kind == "E"
             or self.current is not None
             or self.method in ("IMPE", "OCPT"),
         )
@@ -254,6 +266,9 @@ class SampleStream(Stream):
                 "固件": self.trace["firmware"]["version"],
             }
         )
+        if self.pulses and self.pulses.timed:
+            self.info.pop("累积除数")
+            self.info["各分量累积除数"] = list(spec.divisors)
         self._calibrated.set()
         self._updated.set()
         # As in WE1, establish the initial durable record before enabling the

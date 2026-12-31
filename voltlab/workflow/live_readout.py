@@ -29,8 +29,10 @@ def _source(name):
 def _candidate(items, capture):
     """Pick a physical signal, not the currently selected plot or derived channel."""
     method = capture.get("method")
-    if method in TIME_CURRENT:
+    if method in TIME_CURRENT or method in ("DPA", "DDPA"):
         kinds = {"t"}
+    elif method == "TPA":
+        kinds = {"t", "E"}
     elif method in SWEEP_CURRENT:
         kinds = {"E"}
     elif method == "CP" or method == "PSA":
@@ -73,7 +75,10 @@ def _candidate(items, capture):
             return latest
         if any(c == 1 for c in counts):
             return None
-    if method == "SWV":
+    if method == "DDPA":
+        last = [r for r in rows if _meta(r[0]).get("通道") == "通道 4"]
+        return last[0] if len(last) == 1 else None
+    if method in ("SWV", "DPA"):
         diff = [r for r in rows if _meta(r[0]).get("通道") == "差值"]
         return diff[0] if len(diff) == 1 else None
     # Same-kind duplicate impedance columns share an excitation; no current
@@ -167,9 +172,11 @@ class LiveReadout:
                 sign=meta.get("电流方向", "按记录方向"),
                 overload=bool(_last(src.get("溢出标志"), len(x))),
             )
-            if method in ("DPV", "DNPV", "SWV"):
+            if method == "DDPA":
+                result["current"].update(source="第四次采样电流，未按面积归一", sampleNumber=4)
+            if method in ("DPV", "DNPV", "SWV", "DPA"):
                 result["current"].update(source="差值电流，未按面积归一", difference=True)
-        if kind == "E" and method in SWEEP_CURRENT:
+        if kind == "E" and (method in SWEEP_CURRENT or method == "TPA"):
             value = _last(x, len(x))
             if value is not None:
                 result["potential"] = dict(

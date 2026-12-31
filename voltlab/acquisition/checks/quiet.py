@@ -31,19 +31,26 @@ def prepare(program, seconds):
     setup = program.setup
     # STEP repeats the initial DAC pair. Automatic sweeps have a third
     # filter *after* the hold and must keep its position.
-    step = int.from_bytes(program.request[:2], "little") in (72, 82)
+    timed = int.from_bytes(program.request[:2], "little") in (69, 70, 71)
+    step = timed or int.from_bytes(program.request[:2], "little") in (72, 82)
+    # Slots 69–71 use a calibrated startup check, then a distinct
+    # connected DAC pair. Quiet monitoring reasserts the connected pair.
+    initial = setup[17:19] if timed else setup[9:11]
     at = 19 if step else 17
     if (
         len(setup) not in ((21,) if step else (19, 20))
         or [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, at, at + 1)]
         != [3, 4, 34, 6, 6]
         or step
-        and setup[17:19] != setup[9:11]
+        and [pkt[0] for pkt, _ in setup[17:19]] != [3, 4]
+        or step
+        and not timed
+        and setup[17:19] != initial
     ):
         raise ValueError("当前静置前后的电位或滤波设置不匹配")
     monitor_filter = (setup[at][0][:-2] + (5).to_bytes(2, "little"), 100)
     return replace(
-        program, setup=(*setup[: at + 1], *setup[9:11], (AUX_ZERO, 2), monitor_filter, *setup[at + 1 :])
+        program, setup=(*setup[: at + 1], *initial, (AUX_ZERO, 2), monitor_filter, *setup[at + 1 :])
     )
 
 

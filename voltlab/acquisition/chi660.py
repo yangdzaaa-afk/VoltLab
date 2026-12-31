@@ -176,7 +176,21 @@ class Link:
                 or (
                     "quiet" in self.trace
                     and self.trace["series"].get("spec", {}).get("method")
-                    in ("i-t", "CV", "LSV", "CA", "CC", "STEP", "DPV", "SWV", "DNPV", "NPV")
+                    in (
+                        "i-t",
+                        "CV",
+                        "LSV",
+                        "CA",
+                        "CC",
+                        "STEP",
+                        "DPV",
+                        "SWV",
+                        "DNPV",
+                        "NPV",
+                        "DPA",
+                        "DDPA",
+                        "TPA",
+                    )
                 )
             )
         )

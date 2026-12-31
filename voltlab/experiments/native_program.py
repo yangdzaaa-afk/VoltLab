@@ -42,7 +42,7 @@ def adc(row, *, ratio=1.0):
     base = (
         sample_steps.compile_adc(row, _code(row["fields"]))
         if row["tech"] in sample_steps.METHODS
-        else sample_pulse.compile_adc(row, _code(row["fields"]))
+        else sample_pulse.compile_adc(row, _code(row["fields"]), ratio=ratio)
         if row["tech"] in sample_pulse.METHODS
         else _primary_adc(row, ratio=ratio)
     )
@@ -200,7 +200,12 @@ def compile_requests(audit, *, coeff=None):
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
         if tech in ("cv", "lsv", "it") or tech in sample_steps.METHODS or tech in sample_pulse.METHODS:
-            p = adc(raw, ratio=coeff["ratio"] if tech == "it" and coeff and "ratio" in coeff else 1.0)
+            p = adc(
+                raw,
+                ratio=coeff["ratio"]
+                if (tech == "it" or tech in sample_pulse.TIMED) and coeff and "ratio" in coeff
+                else 1.0,
+            )
             if (
                 tech == "it"
                 and p.request[6:10] != bytes.fromhex("00800000")
@@ -219,6 +224,8 @@ def compile_requests(audit, *, coeff=None):
                 reads=p.reads,
                 setupSha256=sha256(b"".join(pkt for pkt, _ in p.setup)).hexdigest(),
             )
+            if tech in sample_pulse.TIMED and number(f["ei"]) != 0 and not (coeff and "ratio" in coeff):
+                out["notes"].append("启动检查使用实机参考系数，设置摘要为标称值")
             if p.timing.mode == 14:
                 out["notes"].append(
                     f"自动量程，启动档位码 {int.from_bytes(p.request[18:20], 'little')}，实收逐字读取量程码"
@@ -412,8 +419,6 @@ def compile_requests(audit, *, coeff=None):
                 plan = dummy.sweep_step.compile_plan(cfg)
             elif tech == "ipad" and "phase_mv" in cfg:
                 plan = dummy.integrated.compile_plan(cfg)
-            elif tech in ("dpa", "ddpa", "tpa") and "times_ms" in cfg:
-                plan = dummy.amperometric.sequence(cfg)
             else:
                 plan = dummy.resolve(cfg, None, None)
             if plan.count != audit["nominalPoints"]:

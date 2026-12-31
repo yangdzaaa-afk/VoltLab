@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from voltlab.acquisition import ocpt_run
+from voltlab.acquisition.decoders.pulse_clock import native_axis
 from voltlab.acquisition.decoders.scan_axis import staircase
 from voltlab.experiments import sample_pulse
 from voltlab.workflow import sample_bytes
@@ -23,7 +24,10 @@ class PulseData:
             SimpleNamespace(method=p["method"], count=p["points"], timing=native.timing), ARRIVAL
         )
         self.channels = c.n
-        if self.channels != p["channels"] or c.size != p["words"] * 4:
+        self.timed = p["control"] == "pulse-time"
+        if self.timed and p["incrementMV"]:
+            c.kind = "E"
+        if self.channels != p["channels"] or c.size != p["words"] * (5 if self.timed else 4):
             raise ValueError("脉冲通道及分量与请求不一致")
         self.parts = np.empty((p["points"], p["words"]))
         self.axis = None
@@ -32,9 +36,17 @@ class PulseData:
         c = self.compound
         if self.axis is None:
             p = self.program
-            self.axis = staircase(
-                spec, dict(start=p["startV"], stop=p["endV"], increment=p["incrementMV"] / 1000, legs=1)
-            )
+            if self.timed:
+                self.axis = (
+                    native_axis(p["startV"], p["incrementMV"] / 1000, spec.length)
+                    if p["incrementMV"]
+                    else native_axis(0.0, spec.interval, spec.length)
+                )
+            else:
+                self.axis = staircase(
+                    spec,
+                    dict(start=p["startV"], stop=p["endV"], increment=p["incrementMV"] / 1000, legs=1),
+                )
         point = spec.sample(raw, index, 0)
         self.parts[index] = sample_pulse.currents(spec, point)[0]
         c.append(
@@ -53,7 +65,7 @@ class PulseData:
         for name, (_, x, y, _) in items:
             for j, col in enumerate(parts, 1):
                 name.source[f"采样分量 {j} 电流 / A"] = col
-            if self.offset is not None:
+            if c.kind == "E" and self.offset is not None:
                 name.source["方案折算电位 / V vs. RHE"] = x + self.offset
             if self.area is not None:
                 name.source["方案折算电流密度 / (mA/cm²)"] = y * 1000 / self.area

@@ -54,7 +54,7 @@ def inspect(group, step, items, settings, state, summary):
             plan, nominal, audit, items, settings, envelope, summary, stopped=state == "stopped"
         )
     steps = nominal.get("control") == "potential-steps"
-    pulse = nominal.get("control") == "pulse-scan"
+    pulse = nominal.get("control") in sample_route.sample_pulse.CONTROLS
     stopped = (steps or pulse) and state == "stopped"
     host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
@@ -130,11 +130,7 @@ def inspect(group, step, items, settings, state, summary):
             raise ValueError("样品自动量程末档与停止回执不符")
     if nominal.get("quietSeconds"):
         ratio = trace["ratio"]
-        hold = (
-            quiet.hold_voltage(native, ratio)
-            if nominal["method"] == "i-t"
-            else sample_route.setpoint(native, nominal["method"], ratio)
-        )
+        hold = sample_route.quiet_setpoint(native, nominal["method"], ratio)
         if (
             trace.get("quiet_setpoint_V") != hold
             or not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]
@@ -143,6 +139,7 @@ def inspect(group, step, items, settings, state, summary):
     quiet.verify(trace.get("quiet"), nominal.get("quietSeconds", 0), spec, envelope["maxCurrentA"])
     if steps or pulse:
         expected = [native.request, *(pkt for pkt, _ in native.finish)]
+        target = sample_route.setpoint(native, nominal["method"], trace["ratio"])
         actual = trace["steps"][-len(expected) :]
         if (
             len(actual) != len(expected)
@@ -150,7 +147,8 @@ def inspect(group, step, items, settings, state, summary):
                 not entry.get("complete") or entry.get("request_hex") != pkt.hex()
                 for entry, pkt in zip(actual, expected, strict=True)
             )
-            or trace.get("digital_setpoint_V") != nominal["previewSetpointV"]
+            or trace.get("digital_setpoint_V") != target
+            or not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]
         ):
             raise ValueError("阶跃或脉冲请求及退出报文未逐条确认")
         if pulse:

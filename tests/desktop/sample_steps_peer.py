@@ -10,7 +10,15 @@ from voltlab.experiments.methods import FIELDS, METHODS
 def experiment(method, **changes):
     f = {k: FIELDS[k][1] for k in METHODS[method][1]}
     f.update(ei="0.30007", qt="0", sens="0.001")
-    if method in ("dpv", "npv", "swv", "dnpv"):
+    if method in ("dpa", "ddpa", "tpa"):
+        f.update(ei="0.32104", e1=".33512", e2=".23999", repeat="12", t1=".079", t2=".135")
+        if method == "tpa":
+            f.update(e3=".26", ef=".34", t3=".055")
+        else:
+            f.update(clean=".31134", cleanT=".041")
+            if method == "ddpa":
+                f.update(e3=".3467", e4=".2819", clean2=".2919", cleanT2=".05", t3=".067", t4=".088")
+    elif method in ("dpv", "npv", "swv", "dnpv"):
         f.update(ei=".26", ef=".34", si="4")
         if method != "npv":
             f.update(amp="25")
@@ -43,17 +51,24 @@ def transcript(row, fault=None):
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
-    index = 19 if row["tech"] in ("step", "dnpv") else 17
+    index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa") else 17
     for i, (pkt, _) in enumerate(native.setup):
         if i == index:
             tx(ocpt_run._packet(2))
         tx(pkt, startup if pkt == CHECK else b"")
     tx(native.request)
-    width = 4 if program.get("control") == "pulse-scan" else spec.size
+    width = (
+        5
+        if program.get("control") == "pulse-time"
+        else 4
+        if program.get("control") == "pulse-scan"
+        else spec.size
+    )
     words = program.get("words", 1)
+    divisors = getattr(spec, "divisors", ()) or (spec.divider,) * words
     wire.words = [
         b"".join(
-            int((32768 + (10 if (i // 5) % 2 == 0 else -13) + j * 18) * spec.divider + i % 5).to_bytes(
+            int((32768 + (10 if (i // 5) % 2 == 0 else -13) + j * 18) * divisors[j] + i % 5).to_bytes(
                 width, "little"
             )
             for j in range(words)
@@ -61,22 +76,33 @@ def transcript(row, fault=None):
         for i in range(spec.length)
     ]
     if fault == "overcurrent":
-        wire.words[4] = (41000 * spec.divider).to_bytes(width, "little") * words
+        wire.words[4] = b"".join((41000 * d).to_bytes(width, "little") for d in divisors)
     if fault == "bad_half":
         wire.words[4] = wire.words[4][:width] + bytes([255]) * width
-    if fault == "part_stop":
+    if fault in ("part_stop", "part_trip"):
         read = wire.read
-        wire.fragment = bytes.fromhex("34815d10")
+        wire.fragment = (
+            (41000 * divisors[0]).to_bytes(width, "little")
+            if fault == "part_trip"
+            else bytes.fromhex("34815d10")
+        )
 
         def split(size):
             if getattr(wire, "streaming", False) and wire.index == 4 and wire.fault != "stop":
                 wire.fault = "stop"
                 assert size > len(wire.fragment)
                 return wire.fragment
+            if fault == "part_trip" and wire.fault == "stop" and getattr(wire, "streaming", False):
+                raise AssertionError("过流后不应再读下一段")
             return read(size)
 
         wire.read = split
-    if fault in ("stop", "part_stop", "overcurrent", "bad_half") or row["tech"] == "dnpv":
+    if fault in ("stop", "part_stop", "part_trip", "overcurrent", "bad_half") or row["tech"] in (
+        "dnpv",
+        "dpa",
+        "ddpa",
+        "tpa",
+    ):
         wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
     wire.finish_at = len(wire.events)
     for pkt, _ in native.finish:

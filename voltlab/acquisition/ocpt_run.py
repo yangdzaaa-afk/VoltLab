@@ -222,7 +222,9 @@ def validate_counts(raw, spec):
         offset += size
 
 
-def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_rejected=False):
+def _collect(
+    link, spec, received, cancel, *, offset=0, origin=None, retain_rejected=False, inspect_partial=None
+):
     port = link.port
     port.timeout = 0.05
     series = link.trace["series"]
@@ -245,7 +247,12 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_reje
             if cancel():
                 series.update(partial_bytes=len(partial), partial_hex=partial.hex())
                 return False
-            partial.extend(port.read(frame.size - len(partial)))
+            chunk = port.read(frame.size - len(partial))
+            partial.extend(chunk)
+            if inspect_partial is not None and chunk and len(partial) < frame.size:
+                # Do not defer multi-phase current protection until the final
+                # measured phase. Only complete cycles are delivered to plots.
+                inspect_partial(partial, len(partial) - len(chunk), perf_counter() - start)
             if perf_counter() > limit:
                 series.update(partial_bytes=len(partial), partial_hex=partial.hex())
                 raise TimeoutError(

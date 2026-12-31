@@ -292,7 +292,9 @@ def review(api, p):
                 source=port + " · " + scope,
                 type=method,
                 kind="t"
-                if method in ("i-t", "BE", "CA", "STEP")
+                if method in ("i-t", "BE", "CA", "STEP", "DPA", "DDPA")
+                or method == "TPA"
+                and not f["program"].get("incrementMV")
                 else "C"
                 if method == "CC"
                 else "V"

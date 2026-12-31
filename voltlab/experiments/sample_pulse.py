@@ -1,17 +1,21 @@
 """Raw electrode coordinates for fixed-sensitivity pulse voltammetry."""
 
-from voltlab.acquisition.checks import pulse_scan
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.checks import chrono_pulse, pulse_scan
+from voltlab.acquisition.decoders import pulse_clock
+from voltlab.acquisition.decoders.adc import single, word
 
 from .bench_impedance import integer, number
 
-METHODS = frozenset(("dpv", "npv", "dnpv", "swv"))
+SCANS = frozenset(("dpv", "npv", "dnpv", "swv"))
+TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS)
+METHODS = SCANS | TIMED
+CONTROLS = ("pulse-scan", "pulse-time")
 
 
 def settings(row):
     tech = row["tech"]
     f = row["fields"]
-    if tech not in METHODS or f.get("open1", "off") != "off":
+    if tech not in SCANS or f.get("open1", "off") != "off":
         raise ValueError("首阶段开路的双脉冲请求尚未核对")
     cfg = dict(
         method=tech.upper(),
@@ -34,11 +38,76 @@ def settings(row):
     return cfg
 
 
-def compile_adc(row, code):
+def phases(row):
+    f, tech = row["fields"], row["tech"]
+    if f["open1"] != "off" or f.get("open2", "off") != "off" or str(f["scales"]) != "1":
+        raise ValueError("当前计时脉冲未核对开路阶段或多量程")
+    if tech == "tpa":
+        keys = ("e1", "e2", "e3")
+        durations = ("t1", "t2", "t3")
+    else:
+        keys = ("clean", "e1", "e2")
+        durations = ("cleanT", "t1", "t2")
+        if tech == "ddpa":
+            keys += ("clean2", "e3", "e4")
+            durations += ("cleanT2", "t3", "t4")
+    levels = tuple(float(number(f[k])) for k in keys)
+    times = tuple(float(number(f[k])) for k in durations)
+    step = float(number(f["incr"]) / 1000) if tech == "tpa" else 0.0
+    stop = float(number(f["ef"])) if step else levels[-1]
+    count = pulse_clock.third_count(levels[-1], stop, step) if step else integer(f["repeat"], "周期数")
+    return chrono_pulse.Phases(
+        tech.upper(),
+        float(number(f["ei"])),
+        levels,
+        times,
+        count,
+        step if stop >= levels[-1] else -step,
+        stop,
+        number(f["qt"]) > 0,
+    )
+
+
+def describe_timed(native, row):
+    p = phases(row)
+    requested = list(p.levels)
+    programmed = [
+        (int.from_bytes(native.request[4 + 2 * j : 6 + 2 * j], "little") - 32768) / 10000
+        for j in range(len(requested))
+    ]
+    lo = chrono_pulse.connected(native)
+    span = [lo, *requested, *programmed]
+    if p.step:
+        # The DAC increment is a signed 16.16 count of 0.1 mV units.
+        delta = int.from_bytes(native.request[10:14], "little", signed=True) / 65536 / 10000
+        span.extend([p.stop, programmed[-1] + delta * p.count])
+    return dict(
+        control="pulse-time",
+        lowV=min(span),
+        highV=max(span),
+        connectedV=lo,
+        requestedLevelsV=requested,
+        levelsV=programmed,
+        seconds=list(p.seconds),
+        measured=[j + 1 for j in p.sampled],
+        incrementMV=p.step * 1000,
+        startV=p.levels[-1],
+        endV=p.stop,
+        channels=3 if p.method == "DPA" else len(p.sampled),
+        words=len(p.sampled),
+        hostEnd=True,
+    )
+
+
+def compile_adc(row, code, *, ratio):
+    if row["tech"] in TIMED:
+        return chrono_pulse.encode(phases(row), code, ratio)
     return pulse_scan.resolve(settings(row), code=code, monitored=number(row["fields"]["qt"]) > 0)
 
 
 def describe(native, row):
+    if row["tech"] in TIMED:
+        return describe_timed(native, row)
     cfg = settings(row)
     a, b = cfg["start_mv"] / 1000, cfg["end_mv"] / 1000
     delta = cfg.get("amplitude_mv", 0) / 1000
@@ -78,6 +147,7 @@ def channel(native, row, coeff):
         positive="anodic",
         sensitivity=single(float(f["sens"])),
         divider=t.low,
+        divisors=phases(row).divisors if row["tech"] in TIMED else (),
         pulse=single(float(f["amp"]) / 1000) if method == "DPV" else None,
     )
 
@@ -124,4 +194,29 @@ def collect(link, spec, received, cancel, limit):
         received(raw, elapsed)
         series["conversions"] += len(spec.widths)
 
-    return ocpt_run._collect(link, spec, accept, cancel, retain_rejected=True)
+    def inspect_partial(fragment, prior, elapsed):
+        # All native accumulators in a given method have equal byte width.
+        width = spec.widths[0]
+        for i in range(prior // width, len(fragment) // width):
+            divisor = spec.divisors[i] if spec.divisors else spec.divider
+            part = fragment[i * width : (i + 1) * width]
+            v = single(
+                spec.offset(word(part), single(divisor), single(spec.adc_zero)) / single(spec.adc_gain)
+            )
+            amps = single(v * spec.sensitivity)
+            if (
+                int.from_bytes(part, "little") > 65535 * divisor
+                or not abs(v) < spec.overflow_at
+                or not abs(amps) < limit
+            ):
+                series["rejected"] = dict(
+                    raw_hex=fragment.hex(),
+                    component=i + 1,
+                    elapsed_s=elapsed,
+                    index=series["received"] + 1,
+                )
+                raise ValueError("脉冲分量达到电流或量程限值，已停止后续采样")
+
+    return ocpt_run._collect(
+        link, spec, accept, cancel, retain_rejected=True, inspect_partial=inspect_partial
+    )

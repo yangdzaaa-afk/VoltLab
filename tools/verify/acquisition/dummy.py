@@ -250,7 +250,10 @@ class InternalHost(Host):
         parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
         if self.plan.method in dummy.amperometric.MEASURED:
             assert size == 0
-            n = int(self.f(0x15F4))
+            # An incremented TPA has a separate potential-dependent end.
+            # Keep the real repeat field in the object and feed only the
+            # independently predicted number of frames. Replay must consume all.
+            n = self.plan.count if self.plan.method == "TPA" and self.f(0x15EC) else int(self.f(0x15F4))
             size = 5
             words = struct.unpack_from("<56H", self.records[-1][0], 6)
             offsets = {"DPA": (35, 37), "DDPA": (35, 37, 41, 43), "TPA": (37,)}[self.plan.method]
@@ -271,8 +274,21 @@ class InternalHost(Host):
             <= (
                 256000
                 if self.plan.method
-                in ("CV", "LSV", "i-t", *dummy.STEPS, "STEP", "DPV", "NPV", "DNPV", "SWV")
-                and (n * 3 if self.plan.method == "SWV" else n) <= 256000
+                in (
+                    "CV",
+                    "LSV",
+                    "i-t",
+                    *dummy.STEPS,
+                    "STEP",
+                    "DPV",
+                    "NPV",
+                    "DNPV",
+                    "SWV",
+                    "DPA",
+                    "DDPA",
+                    "TPA",
+                )
+                and n * {"SWV": 3, "DPA": 2, "DDPA": 4}.get(self.plan.method, 1) <= 256000
                 and self.get(OBJ + 0x1348) == 256000
                 and self.get(OBJ + 0x197C) == 0x3500000
                 and self.get(OBJ + 0x1980) == 0x3700000

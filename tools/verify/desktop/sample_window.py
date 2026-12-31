@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False):
+def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False, timed=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -63,6 +63,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
     step_row = step_peer.experiment("cc", qt="0.5", fast="0.025", pulse="1.25", count="4")
     if pulse:
         step_row = step_peer.experiment("swv", ei=".2", ef=".4", si="2", qt="0.5")
+        steps = True
+    if timed:
+        step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
     open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
@@ -214,7 +217,7 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
         elif ocp or steps:
             if steps:
                 click("#methodMore")
-                code = "SWV" if pulse else "CC"
+                code = "DDPA" if timed else "SWV" if pulse else "CC"
                 fill("#methodQuery", code)
                 ev(
                     "[...document.querySelectorAll('#methodLibrary button:not([hidden])')].find(b=>b.querySelector('b').innerText.trim()==='"
@@ -224,7 +227,15 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
             else:
                 click('#methods [data-method-key="ocp"]')
             until(
-                ("$('field_freq')" if pulse else "$('field_fast')" if steps else "$('field_el')")
+                (
+                    "$('field_clean2')"
+                    if timed
+                    else "$('field_freq')"
+                    if pulse
+                    else "$('field_fast')"
+                    if steps
+                    else "$('field_el')"
+                )
                 + " && !$('sampleConnection').hidden",
                 "测量参数",
             )
@@ -278,7 +289,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
                     click("#sampleQueue")
                     button_name = "开始样品序列"
                     until(visible(button_name), "阶跃样品序列")
-                if pulse:
+                if timed:
+                    assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
+                elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
                 else:
                     assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
@@ -286,7 +299,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
                 click("#body input[type=checkbox]")
                 button(button_name)
                 until(
-                    "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
+                    "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
+                    if timed
+                    else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
                     if pulse
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q记录') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')",
                     "方波实时电位与差值" if pulse else "实时阶跃",
@@ -301,6 +316,12 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False)
                 assert session.state == "complete", session.error
                 items, opts, state = sessions.load(session.path)
                 name, (kind, x, y, _) = items[0]
+                if timed:
+                    assert state == "complete" and kind == "t"
+                    assert [n.metadata["通道"] for n, d in items] == [f"通道 {i}" for i in range(1, 5)]
+                    assert [len(d[1]) for _, d in items] == [100] * 4
+                    print(code, "reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
+                    continue
                 if pulse:
                     assert (
                         state == "complete" and kind == "E" and opts["conditionsFrom"]["basis"] == "rhe"
@@ -636,6 +657,9 @@ if __name__ == "__main__":
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
         "--pulse", action="store_true", help="Exercise the SWV and difference-channel window"
+    )
+    mode.add_argument(
+        "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     mode.add_argument(

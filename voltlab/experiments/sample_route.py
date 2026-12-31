@@ -8,7 +8,7 @@ from time import perf_counter, sleep
 from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
-from voltlab.acquisition.checks import quiet
+from voltlab.acquisition.checks import chrono_pulse, quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
@@ -41,11 +41,19 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
-    if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.METHODS:
+    if method in chrono_pulse.SLOTS:
+        return chrono_pulse.startup(native, ratio)
+    if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.SCANS:
         return sample_steps.start(native)
     if method == "i-t":
         return timed_setpoint(native, ratio)
     return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
+
+
+def quiet_setpoint(native, method, ratio):
+    if method in chrono_pulse.SLOTS:
+        return chrono_pulse.connected(native)
+    return quiet.hold_voltage(native, ratio) if method == "i-t" else setpoint(native, method, ratio)
 
 
 def conversion_channel(spec):
@@ -173,7 +181,12 @@ def resolve(row):
             requestSha256=sha256(native.request).hexdigest(),
             setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
-            requiresDeviceRatio=method == "i-t" and native.request[6:10] != bytes.fromhex("00800000"),
+            requiresDeviceRatio=(
+                method == "i-t"
+                and native.request[6:10] != bytes.fromhex("00800000")
+                or method in chrono_pulse.SLOTS
+                and number(f["ei"]) != 0
+            ),
             previewSetpointV=setpoint(native, method, 1.0),
             **(dict(quietSeconds=quiet_seconds) if quiet_seconds else {}),
         ),
@@ -277,7 +290,7 @@ def checked(binding, row, program):
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
     if row["tech"] in sample_pulse.METHODS:
-        potentials.extend((program["lowV"], program["highV"]))
+        potentials.extend((program["lowV"], program["highV"], program["previewSetpointV"]))
     if row["tech"] in sample_steps.METHODS:
         potentials.extend(
             (program["previewSetpointV"], *program["levelsV"], *program["requestedLevelsV"])
@@ -416,19 +429,22 @@ def execute(
 
 
 def host_end(program):
-    if program.get("control") == "pulse-scan":
+    if program.get("control") in sample_pulse.CONTROLS:
         return program["hostEnd"]
     return program.get("control") != "potential-steps"
 
 
 def external_setup(native, method):
     setup = native.setup
-    at = 19 if method in ("STEP", "DNPV") else 17
+    at = 19 if method in ("STEP", "DNPV") or method in chrono_pulse.SLOTS else 17
     if (
         int.from_bytes(setup[16][0][:2], "little") != 34
         or int.from_bytes(setup[at][0][:2], "little") != 6
         or at == 19
+        and method not in chrono_pulse.SLOTS
         and setup[17:19] != setup[9:11]
+        or method in chrono_pulse.SLOTS
+        and [p[0] for p, _ in setup[17:19]] != [3, 4]
     ):
         raise ValueError("外接选择位置不一致")
     # A 1 ms host yield before and after the external switch.
@@ -449,7 +465,7 @@ def _execute_adc(
     if not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]:
         raise ValueError("编码后的电位超出保护窗口，未启用输出")
     if program.get("quietSeconds"):
-        hold = quiet.hold_voltage(native, ratio) if program["method"] == "i-t" else target
+        hold = quiet_setpoint(native, program["method"], ratio)
         trace["quiet_setpoint_V"] = hold
         if not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]:
             raise ValueError("静置数字电位超出保护窗口，未启用输出")
@@ -516,7 +532,7 @@ def _execute_adc(
                 link.request(native.request, stream=True)
                 launched = True
                 series["state"] = "receiving"
-                if program.get("control") == "pulse-scan":
+                if program.get("control") in sample_pulse.CONTROLS:
                     done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 else:
                     done = collect_windows(
