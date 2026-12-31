@@ -93,15 +93,31 @@ def pulse_scan(method, raw):
     a, b = number(raw["ei"]), number(raw["ef"])
     up = a < b
     if method in ("acv", "shacv"):
-        width = symmetric(a, b, dummy.SPANS)
+        if raw["bias"] != "off":
+            raise ValueError("交流直流偏置附件尚未核对")
+        m = method.upper()
+        start, end = integer(a * 1000, "起点 mV"), integer(b * 1000, "终点 mV")
+        si, amp = integer(raw["si"], "步长 mV"), integer(raw["amp"], "交流振幅 mV")
+        period = integer(number(raw["period"]) * 1000, "周期 ms")
+        freq = integer(raw["freq"], "频率 Hz")
         if (
-            number(raw["si"]) != 2
-            or number(raw["amp"]) != 5
-            or number(raw["period"]) != Decimal("0.2")
-            or raw["bias"] != "off"
+            start == -end
+            and abs(start) in dummy.SPANS
+            and si == 2
+            and amp == 5
+            and period == 200
+            and freq in dummy.alternating.AVERAGES
         ):
-            raise ValueError("交流内阻仅支持 2 mV 步长、5 mV 正弦和 200 ms 周期，无直流偏置附件")
-        return dict(method=method.upper(), width=width, frequency=integer(raw["freq"], "频率"), up=up)
+            return dict(method=m, width=abs(start), frequency=freq, up=up)
+        return dict(
+            method=m,
+            start_mv=start,
+            end_mv=end,
+            step_mv=si,
+            amplitude_mv=amp,
+            frequency=freq,
+            period_ms=period,
+        )
     if method == "dnpv" and raw["open1"] != "off":
         raise ValueError("DNPV 首段开路尚未映射")
     cfg = dict(

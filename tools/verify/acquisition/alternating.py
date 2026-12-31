@@ -9,6 +9,9 @@ from unicorn import UC_HOOK_CODE
 from tools.verify.acquisition.dummy import ECHO, OBJ, InternalHost, X, Y
 from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import alternating as ac
+from voltlab.acquisition.decoders.adc import single
+
+from .daily_native import forbid_serial
 
 
 class AlternatingHost(InternalHost):
@@ -37,17 +40,17 @@ class AlternatingHost(InternalHost):
         self.put(OBJ + 0xFF4, 0)
         self.floats(
             {
-                0x15D8: -p.mv / 1000,
-                0x15DC: p.width / 1000,
-                0x15E0: -p.width / 1000,
-                0x15EC: 0.002,
+                0x15D8: p.end_mv / 1000,
+                0x15DC: max(p.mv, p.end_mv) / 1000,
+                0x15E0: min(p.mv, p.end_mv) / 1000,
+                0x15EC: p.step_mv / 1000,
                 0x15F0: int(p.up),
                 0x15F4: 1,
                 0x15F8: 1,
-                0x15FC: 0.002,
+                0x15FC: p.step_mv / 1000,
                 0x1604: 0.001,
-                0x1624: 0.2,
-                0x1628: 0.005,
+                0x1624: p.period_ms / 1000,
+                0x1628: p.amplitude_mv / 1000,
                 0x162C: p.frequency,
             }
         )
@@ -128,13 +131,11 @@ class AlternatingHost(InternalHost):
         )
         if not self.partial:
             expected.extend((packet, b"", (ms,) if ms else ()) for packet, ms in plan.finish)
+        assert sum(k == 2 for k, _ in self.frames) == int(not self.internal)
         if not self.internal:
-            assert sum(k == 2 for k, _ in self.frames) == 1
-            assert [tx for tx, _ in self.records if tx[2:4] != b"\x02\0"] == [
-                ECHO + q for q, _, _ in expected
-            ]
-            return count
-        assert all(slot != 2 for slot, _ in self.frames)
+            switch = 19 if cached else 21
+            expected.insert(switch, (bytes([2, 0, 0, 0]), b"", (17,)))
+            assert [i for i, d in self.waits if d == 1 and i <= switch + 1] == [switch, switch + 1]
         for i, ((tx, echo), (frame, _, _)) in enumerate(zip(self.records, expected, strict=True), 1):
             assert tx == ECHO + frame and echo == ECHO, (i, tx.hex(), frame.hex())
         assert self.tx == b"".join(ECHO + frame + suffix for frame, suffix, _ in expected)
@@ -142,7 +143,9 @@ class AlternatingHost(InternalHost):
             (i, d) for i, (_, _, delays) in enumerate(expected, 1) for d in delays
         ]
         # The emulated timer advances once on GetTickCount and Sleep.
-        assert sum(d == 1 for _, d in self.waits) == 100 * count + 1
+        assert self.f(0x1624) == plan.timing.interval
+        ticks = int(plan.timing.interval * 1000) // 2
+        assert sum(d == 1 for _, d in self.waits) == ticks * count + 1 + 2 * int(not self.internal)
         spec = plan.channel(coeff)
         decode = dummy.Decoder(spec)
         for i, x in enumerate(dummy.coordinates(plan, spec)):
@@ -181,9 +184,49 @@ def verify(exe):
     return cases, total
 
 
+def variable(exe):
+    host = AlternatingHost(exe)
+    cases = total = 0
+    for method in ac.WAVE_COUNTS:
+        for amp, (freq, period) in enumerate(
+            ((11, 200), (25, 250), (33, 300), (50, 333), (80, 400), (87, 500), (94, 220), (100, 200)), 1
+        ):
+            a, b, si = (15, -14, 3) if amp % 2 == 0 else (-6, 11, 1)
+            p = ac.compile_plan(
+                dict(
+                    method=method,
+                    start_mv=a,
+                    end_mv=b,
+                    step_mv=si,
+                    amplitude_mv=amp,
+                    frequency=freq,
+                    period_ms=period,
+                )
+            )
+            for internal in (True, False):
+                ratio = single(0.993 if internal else 1.007)
+                total += host.verify(p, cached=False, internal=internal, ratio=ratio)
+                cases += 1
+                assert (
+                    host.verify(
+                        p,
+                        cached=True,
+                        internal=internal,
+                        ratio=ratio,
+                        raw=host.raw[: 24 * 3],
+                        partial=True,
+                    )
+                    == 3
+                )
+    return cases, total
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print("交流方法核查 %d 组、%d 点，未连接仪器。" % verify(parser.parse_args().exe))
+    parser.add_argument("--variable", action="store_true")
+    args = parser.parse_args()
+    forbid_serial()
+    print("交流方法核查 %d 组、%d 点，未连接仪器。" % (variable if args.variable else verify)(args.exe))

@@ -1014,6 +1014,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (['CA', 'CC', 'STEP'].includes(label) && pulse.start_mv !== undefined) {
     box.append(el('p', instrumentLabel('已核对原厂时序，新参数组合待实机验证。', 'Native timing checked. New combinations await device verification.')))
   }
+  if (['ACV', 'SHACV'].includes(label) && pulse?.start_mv !== undefined) {
+    box.append(el('p', instrumentLabel(
+      `${pulse.start_mv} → ${pulse.end_mv} mV，步长 ${pulse.step_mv} mV，每点 ${pulse.period_ms} ms。正弦 ${pulse.amplitude_mv} mV、${pulse.frequency} Hz。`,
+      `${pulse.start_mv} → ${pulse.end_mv} mV, ${pulse.step_mv} mV per step, ${pulse.period_ms} ms per point. Sine ${pulse.amplitude_mv} mV at ${pulse.frequency} Hz.`
+    )))
+    box.append(el('p', instrumentLabel('幅值、同相、正交分量一并保存。新参数组合待实机验证。', 'Magnitude, in-phase and quadrature channels are saved together. New combinations await device verification.')))
+  }
   if (['DPA', 'DDPA', 'TPA'].includes(label) && pulse?.times_ms) {
     const phases = pulse.levels_mv.map((v, i) => v + ' mV × ' + pulse.times_ms[i] + ' ms')
     box.append(el('p', phases.join(' → ') + ' · ' + pulse.cycles + instrumentLabel(' 周期', ' cycles')))

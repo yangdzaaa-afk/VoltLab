@@ -564,3 +564,37 @@ def test_remote_current_only_requires_an_exclusive_request(config, monkeypatch):
     assert not {"--internal", "--ocpt", "--millivolts"}.intersection(cmd)
     assert cmd[cmd.index("--interval") + 1] == "0.25" and cmd[cmd.index("--points") + 1] == "40"
     assert sink.call_args.kwargs["noise_current"] is True
+
+
+@pytest.mark.parametrize(
+    "internal",
+    [
+        dict(method="CA", start_mv=0, first_mv=10, second_mv=-6, hold_ms=500, sample_ms=5, segments=2),
+        dict(method="CC", start_mv=-5, first_mv=15, second_mv=-5, hold_ms=500, sample_ms=5, segments=2),
+        dict(method="STEP", start_mv=0, levels=[5, 0], durations_ms=[30, 60], cycles=2, sample_ms=15),
+        dict(
+            method="ACV", start_mv=-10, end_mv=9, step_mv=2, frequency=50, period_ms=200, amplitude_mv=3
+        ),
+        dict(
+            method="SHACV", start_mv=10, end_mv=-9, step_mv=2, frequency=50, period_ms=200, amplitude_mv=3
+        ),
+    ],
+)
+def test_remote_helper_cannot_drop_variable_parameters(config, monkeypatch, internal):
+    from voltlab.acquisition import dummy
+
+    p = dummy.resolve(internal)
+    remote = station.Station(**config)
+    monkeypatch.setattr(station.Station, "_worker", lambda *args: pytest.fail("unexpected worker"))
+    with pytest.raises(ValueError, match="本机 USB"):
+        remote.acquire(
+            "COM3",
+            confirmed=True,
+            interval=p.interval,
+            points=p.count,
+            internal=internal,
+            trace={},
+            ready=None,
+            received=None,
+            cancel=lambda: False,
+        )

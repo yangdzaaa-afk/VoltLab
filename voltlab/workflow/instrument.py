@@ -320,12 +320,8 @@ class InstrumentStream(Stream):
                 p = self.check
                 self.info.update(
                     {
-                        "扫描范围 / mV": f"±{p.width}",
+                        **p.metadata(),
                         "初始方向": "正向" if p.up else "负向",
-                        "周期 / ms": p.period_ms,
-                        "电位增量 / mV": 2,
-                        "正弦幅度 / mV": 5,
-                        "频率 / Hz": p.frequency,
                         "提取谐波": 2 if self.method == "SHACV" else 1,
                         "每点读数": len(self.compound.widths),
                         "每组相位计数": p.phase_count // 4,

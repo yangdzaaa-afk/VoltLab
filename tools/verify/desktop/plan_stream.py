@@ -18,15 +18,24 @@ from voltlab.desktop.controllers import capture, files, planning
 from voltlab.desktop.windows import Windows
 from voltlab.workflow import sessions
 
-STEP_CASES = {"ca": (85, 17, "17 点"), "cc": (44, 11, "11 点"), "step": (110, 10, "11 次循环")}
+PASSIVE_CASES = {
+    "acv": (17, 5, "80 Hz"),
+    "shacv": (10, 4, "50 Hz"),
+    "ca": (85, 17, "17 点"),
+    "cc": (44, 11, "11 点"),
+    "step": (110, 10, "11 次循环"),
+}
 
 
 def scenario(case):
-    if case in STEP_CASES:
-        from tests.desktop import test_step_sequences
+    if case in PASSIVE_CASES:
+        from tests.desktop import test_ac_sweep, test_step_sequences
 
         row = design("pulse-" + case)
-        row["fields"].update(getattr(test_step_sequences, case.upper()))
+        fields = {"acv": test_ac_sweep.UP, "shacv": test_ac_sweep.DOWN}
+        row["fields"].update(
+            fields[case] if case in fields else getattr(test_step_sequences, case.upper())
+        )
         return row
     return (
         test_cp_switching.switch_row()
@@ -42,7 +51,8 @@ def exercise(api, case, home, release):
     row = scenario(case)
     fields, tech = row["fields"], row["tech"]
     ev(f"setBasis('raw');pick('{tech}');true")
-    clock_field = "fast" if case in ("ca", "cc") else "dt"
+    channels = 3 if case in ("acv", "shacv") else 1
+    clock_field = "period" if channels == 3 else "fast" if case in ("ca", "cc") else "dt"
     until(f"tech==='{tech}' && $('field_{clock_field}')", "选择方法")
     ev(
         "for (const [k,v] of Object.entries("
@@ -61,8 +71,8 @@ def exercise(api, case, home, release):
         "确认页",
     )
     note = ev("$('body').textContent")
-    if case in STEP_CASES:
-        assert STEP_CASES[case][2] in note and "待实机验证" in note, note
+    if case in PASSIVE_CASES:
+        assert PASSIVE_CASES[case][2] in note and "待实机验证" in note, note
     elif case in ("pre-charge", "pre-stop"):
         assert "无预电解" not in note and all(
             text in note
@@ -99,7 +109,7 @@ def exercise(api, case, home, release):
         ev("$('liveChannel').value='1';$('liveChannel').dispatchEvent(new Event('change'));true")
         until(plot + " && activeKind==='t' && $('liveChannel').value==='1'", "切换至保持电流")
     click("#snapshot")
-    if case in STEP_CASES:
+    if case in PASSIVE_CASES:
         # The stream writer commits a marker at the next ADC block, while
         # preserving the position at which the user clicked.
         until("$('live').textContent.includes('标记正在落盘')", "实时标记排队")
@@ -112,8 +122,8 @@ def exercise(api, case, home, release):
     assert state == "complete", state
     counts = [len(data[1]) for _, data in items]
     assert counts == (
-        [STEP_CASES[case][0]]
-        if case in STEP_CASES
+        [PASSIVE_CASES[case][0]] * channels
+        if case in PASSIVE_CASES
         else [8, 6]
         if case == "pre-charge"
         else [32, 35]
@@ -131,8 +141,8 @@ def exercise(api, case, home, release):
     until(plot + " && !$('box').open && $('live').textContent.includes('已恢复至标记点')", "重开标记")
     mark = sessions.timeline(saved)[0]["points"]
     prefix = (
-        [STEP_CASES[case][1]]
-        if case in STEP_CASES
+        [PASSIVE_CASES[case][1]] * channels
+        if case in PASSIVE_CASES
         else [4, 6]
         if case == "pre-charge"
         else [11, 7]
@@ -141,13 +151,15 @@ def exercise(api, case, home, release):
         if tech == "cp"
         else [10]
     )
-    assert mark == sum(prefix)
-    if case in STEP_CASES:
+    # Three simultaneous AC components are one acquired sample. Only
+    # asynchronous phase channels (CP and BE) have additive lengths.
+    assert mark == (prefix[0] if channels == 3 else sum(prefix)), (mark, prefix)
+    if case in PASSIVE_CASES:
         from voltlab.workflow.passive_record import verify
 
         verify(items, settings, state)
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
-        assert kind == "bookmark"
+        assert kind == "bookmark" and [len(data[1]) for _, data in cut] == prefix
         verify(cut, settings, kind, prefix=True)
     if case in ("cp-potential", "pre-charge"):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
@@ -181,7 +193,8 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "case", choices=(*STEP_CASES, "hold", "be-timed-charge", "cp-potential", "pre-charge", "pre-stop")
+        "case",
+        choices=(*PASSIVE_CASES, "hold", "be-timed-charge", "cp-potential", "pre-charge", "pre-stop"),
     )
     case = parser.parse_args().case
 
@@ -204,14 +217,16 @@ def main():
         mp.setattr(planning, "probe", forbidden)
         mp.setattr(planning, "port_report", lambda: "模拟串口")
         d = scenario(case)
-        if case in STEP_CASES:
+        if case in PASSIVE_CASES:
             from tests.desktop.test_passive_program import install_peer
             from voltlab.acquisition import passive_program
             from voltlab.experiments.bench_program import configuration
 
             plan = passive_program.resolve(configuration(case, d["fields"]))
             wire, _ = install_peer(mp, case, plan)
-            remaining = (plan.count - STEP_CASES[case][1]) * plan.timing.mode
+            remaining = (plan.count - PASSIVE_CASES[case][1]) * plan.channel(
+                dict(zero=0.0, gain=1.0)
+            ).size
         elif case == "cp-potential":
             wire, _ = test_cp_switching.simulate(mp, d)
             remaining = (67 - 18) * 5 + 1

@@ -138,7 +138,7 @@ def run(api, monkeypatch, t, fault="", *, fields=None):
     )
     assert not api.call("instrumentPlanStart", launch)["ok"]
     if t in ("acv", "shacv"):
-        assert writes == [1] * p.count, session.error
+        assert writes == [1] * (4 if fault in ("guard", "stop", "short") else p.count), session.error
     return session, wire
 
 

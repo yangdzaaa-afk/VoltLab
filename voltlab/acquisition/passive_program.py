@@ -86,7 +86,13 @@ def limit(plan):
     # extend past the last staircase potential. Do not use averaged net Y.
     mv = (
         max(plan.width, 10)
-        + (5 if plan.method in WAVE else 0)
+        + (
+            plan.amplitude_mv
+            if isinstance(plan, dummy.alternating.Scan)
+            else 5
+            if plan.method == "FTACV"
+            else 0
+        )
         + {"DPV": 5, "SWV": 5, "DNPV": 5}.get(plan.method, 0)
     )
     return 1.25 * 2 * mv / 1000 / 100

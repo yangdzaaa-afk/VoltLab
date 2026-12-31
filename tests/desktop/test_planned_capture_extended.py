@@ -285,7 +285,7 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
         ("dnpv", {"open1": "on"}),
         ("swv", {"freq": "15.5"}),
         ("acv", {"bias": "on"}),
-        ("shacv", {"period": "0.3"}),
+        ("shacv", {"period": "0.100"}),
         ("dpa", {"cleanT": "0.1005"}),
         ("ddpa", {"clean2": "0.001"}),
         ("tpa", {"incr": "1"}),

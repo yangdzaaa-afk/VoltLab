@@ -401,6 +401,14 @@ class Station:
             selection = ["--ocpt"]
         else:
             trial = dummy.resolve(internal, interval, points)
+            # The remote helper only carries width/direction and legacy timing.
+            # Never compress an asymmetric or nonzero-start plan into those flags.
+            if "start_mv" in internal and trial.method in (
+                *dummy.STEPS,
+                "STEP",
+                *dummy.alternating.WAVE_COUNTS,
+            ):
+                raise ValueError("可调阶跃和交流程序仅支持实验电脑本机 USB")
             if isinstance(trial, (dummy.pulse_scan.Scan, dummy.amperometric.Sequence)):
                 raise ValueError("可调脉冲程序仅支持实验电脑本机 USB")
             selection = ["--internal", trial.method]

@@ -52,6 +52,10 @@ def verify(items, settings, state, *, prefix=False):
         ratio = meta["设备参考系数"]
         p = dummy.alternating.calibrated(p, ratio)
         wave = meta["交流波形核对"]
+        if "start_mv" in cfg["externalProgram"] and any(
+            name.metadata.get(k) != v for name, _ in items for k, v in p.metadata().items()
+        ):
+            raise ValueError("交流扫描的阶段参数与原始计划不符")
         key = dummy.alternating.identifier(p)
         if (
             meta.get("外接交流设置") != dummy.alternating.verification(p, ratio)

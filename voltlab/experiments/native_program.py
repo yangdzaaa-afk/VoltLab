@@ -329,6 +329,8 @@ def compile_requests(audit, *, coeff=None):
             cfg = configuration(tech, f)
             if tech in ("dpv", "npv", "swv", "dnpv") and "start_mv" in cfg:
                 plan = dummy.pulse_scan.resolve(cfg)
+            elif tech in ("acv", "shacv") and "start_mv" in cfg:
+                plan = dummy.alternating.compile_plan(cfg)
             elif tech == "step" and "start_mv" in cfg:
                 plan = dummy.multistep.compile_plan(cfg)
             elif tech in ("ca", "cc") and "start_mv" in cfg:
@@ -341,7 +343,18 @@ def compile_requests(audit, *, coeff=None):
                 raise ValueError("主请求与计划点数不一致")
             out.update(points=plan.count, intervalS=plan.interval)
             if tech in ("acv", "shacv"):
-                out.update(encoding="calibration", required="交流 DAC 参考系数")
+                ac = dummy.alternating
+                out.update(
+                    waveformId=ac.identifier(plan),
+                    averagedCycles=plan.timing.low,
+                    waveformSha256=sha256(
+                        b"".join(pkt + table for pkt, table in ac.tables(plan))
+                    ).hexdigest(),
+                )
+                if coeff is None or "ratio" not in coeff:
+                    out.update(encoding="calibration", required="交流 DAC 参考系数")
+                else:
+                    out.update(primary(method, [ac.calibrated(plan, coeff["ratio"]).request]))
             else:
                 out.update(primary(method, [plan.request]))
     except (ValueError, ArithmeticError) as exc:

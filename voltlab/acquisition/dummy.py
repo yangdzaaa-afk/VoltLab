@@ -453,6 +453,8 @@ def resolve(settings, interval=None, points=None, *, external_step=False):
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:
         p = step_check(**settings)
+    elif "start_mv" in settings and settings.get("method") in ("ACV", "SHACV"):
+        p = alternating.resolve(settings)
     elif set(settings) == {"method", "width", "frequency", "up"}:
         p = alternating.alternating_check(**settings)
     elif set(settings) in (
