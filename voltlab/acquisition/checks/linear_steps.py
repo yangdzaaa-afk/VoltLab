@@ -166,10 +166,10 @@ def compile_plan(cfg):
     )
 
 
-def resolve(cfg):
+def resolve(cfg, *, external=False):
     p = compile_plan(cfg)
-    if p.turnaround:
-        raise ValueError("Tafel 往返请求已核对。仍需确认固件首段退出后可安全切换至返程")
+    if p.turnaround and not external:
+        raise ValueError("Tafel 往返切换仅核对外接 WE1 路径，内阻尚未支持")
     if p.width > 20:
         raise ValueError("当前电阻夹具扫描需在 ±20 mV 范围内")
     if p.count > 4000 or p.interval * p.count >= 3600:

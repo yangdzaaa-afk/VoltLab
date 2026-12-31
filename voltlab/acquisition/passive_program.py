@@ -4,7 +4,7 @@ Only the passive WE1 adapter applies the load envelope. No caller-supplied
 packets, mode switches, alternate transports, holds or implicit retries.
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from time import perf_counter, sleep
 
 from . import dummy, ocpt_run, trailer
@@ -149,6 +149,21 @@ def return_exit(plan, version, count, stop):
     )
 
 
+def tafel_boundary(stop, *, check_echo=True):
+    if not isinstance(stop, dict) or type(stop.get("quiet_ms")) not in (float, int):
+        return False
+    receipt = trailer.inspect(stop)
+    return (
+        stop.get("format") == 1
+        and stop.get("sent") == 2
+        and receipt.marker == len(trailer.MARKER)
+        and not receipt.interrupted
+        and not receipt.excess
+        and 400 <= stop.get("quiet_ms", 0) <= 3500
+        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
+    )
+
+
 def accept(plan, point):
     if point.overflow or not abs(point.current) < limit(plan):
         raise IOError(f"WE1 电流达到 ±{limit(plan) * 1e6:g} µA 或 ADC 溢出，已中止")
@@ -178,6 +193,9 @@ def acquire(port, *, confirmed, interval, points, internal, trace, ready, receiv
 
 def _execute(link, plan, coeff, ready, received, cancel):
     setup = external_setup(plan)
+    turn = getattr(plan, "turnaround", ())
+    if turn and link.trace.get("firmware", {}).get("version") != "22.02":
+        raise ValueError("Tafel 往返未核对当前固件")
     spec = plan.channel(coeff)
     trace = link.trace
     series = trace["series"] = dict(
@@ -238,7 +256,30 @@ def _execute(link, plan, coeff, ready, received, cancel):
         link.request(plan.request, stream=True)
         launched = True
         series["state"] = "receiving"
-        done = ocpt_run._collect(link, spec, sample, cancel)
+        if turn:
+            leg = replace(spec, length=spec.length // 2)
+            origin = ocpt_run.perf_counter()
+            if ocpt_run._collect(link, leg, sample, cancel, origin=origin):
+                series["state"] = "turning"
+                launched = False
+                ocpt_run._stop(link)
+                transition = series["tafel_turn"] = dict(
+                    at=series["received"], stop=trace["stop"], commands=[]
+                )
+                if not tafel_boundary(trace["stop"], check_echo=False):
+                    raise IOError("Tafel 首段结束标记异常，未启动返程")
+                for j, (pkt, ms) in enumerate(turn):
+                    if cancel():
+                        break
+                    launch = j == len(turn) - 1
+                    link.request(pkt, wait_ms=ms, stream=launch, tafel_turn=plan if j == 0 else None)
+                    launched = launch
+                    transition["commands"].append(pkt.hex())
+                if launched:
+                    series["state"] = "receiving"
+                    done = ocpt_run._collect(link, leg, sample, cancel, offset=leg.length, origin=origin)
+        else:
+            done = ocpt_run._collect(link, spec, sample, cancel)
         if (
             done
             and plan.method in dummy.alternating.WAVE_COUNTS
@@ -258,6 +299,12 @@ def _execute(link, plan, coeff, ready, received, cancel):
                     if echo := trace["steps"][-1].get("echo"):
                         trace["stop"]["ft_exit_echo"] = echo
             trace["exit_sequence"] = "sent"
+    if turn and "tafel_turn" in series and not tafel_boundary(series["tafel_turn"]["stop"]):
+        series["state"] = "review"
+        raise IOError("Tafel 首段退出回显未核实")
+    if turn and done and not tafel_boundary(trace["stop"]):
+        series["state"] = "review"
+        raise IOError("Tafel 返程退出回显未核实")
     if (
         done
         and plan.method == "FTACV"

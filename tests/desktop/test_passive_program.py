@@ -98,7 +98,22 @@ def install_peer(monkeypatch, t, p, fault=""):
         data += frame(spec, 4, True)
     if fault in ("extra", "short", "stop"):
         data += b"\x71"
-    wire.steps.append((hdr + p.request, data))
+    if getattr(p, "turnaround", ()) and len(data) >= spec.size * spec.length:
+        split = spec.size * spec.length // 2
+        wire.two_stage = True
+        wire.steps.append((hdr + p.request, data[:split]))
+        if fault == "turn-extra":
+            wire.late = bytes([1])
+        elif fault != "stop-turn":
+            wire.steps.extend((hdr + pkt, b"") for pkt, _ in p.turnaround[:-1])
+            wire.launch = p.turnaround[-1][0]
+            back = data[split:]
+            if fault == "stop-return":
+                wire.fault = "stop"
+                back = back[: 4 * spec.size + 1]
+            wire.steps.append((hdr + wire.launch, back))
+    else:
+        wire.steps.append((hdr + p.request, data))
     wire.steps.extend((hdr + pkt, b"") for pkt, _ in p.finish)
 
     @contextmanager
@@ -129,9 +144,17 @@ def run(api, monkeypatch, t, fault="", *, fields=None):
     p = adapter.resolve(offer["program"]["externalProgram"])
     wire, writes = install_peer(monkeypatch, t, p, fault)
     launch = dict(token=offer["token"], confirmed=True, scope=scope, port="COM3", paper={})
+    if fault == "stop-turn":
+        original_stop = ocpt_run._stop
+
+        def at_vertex(link):
+            original_stop(link)
+            api._session.request_stop()
+
+        monkeypatch.setattr(ocpt_run, "_stop", at_vertex)
     call(api, "instrumentPlanStart", launch)
     session = api._session
-    if fault == "stop":
+    if fault in ("stop", "stop-return"):
         assert wire.gate.wait(4)
         session.close()
     session.thread.join(4)

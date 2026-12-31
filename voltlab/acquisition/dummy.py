@@ -451,7 +451,7 @@ def resolve(settings, interval=None, points=None, *, external_step=False):
         if p.width > 15 or p.width + abs(p.amplitude_mv) > 50:
             raise ValueError("当前电阻夹具要求起止电位在 ±15 mV 内，含脉冲不超过 ±50 mV")
     elif settings.get("method") in ("SCV", "TAFEL") and "start_mv" in settings:
-        p = linear_steps.resolve(settings)
+        p = linear_steps.resolve(settings,external=external_step)
     elif set(settings) == {"method", "width", "rate", "up"}:
         p = sweep_check(**settings)
     elif set(settings) == {"method", "width", "hold_ms", "segments", "up"}:

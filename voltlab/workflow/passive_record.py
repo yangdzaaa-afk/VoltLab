@@ -113,6 +113,25 @@ def verify(items, settings, state, *, prefix=False):
     if not prefix and state in ("complete", "stopped"):
         stop = meta.get("停止通信", {})
         receipt = passive_program.trailer.inspect(stop)
+        if getattr(p, "turnaround", ()):
+            boundary = p.count // 2
+            turn = meta.get("Tafel 段间切换")
+            commands = [packet.hex() for packet, _ in p.turnaround]
+            if n >= boundary and (
+                not isinstance(turn, dict)
+                or turn.get("at") != boundary
+                or not passive_program.tafel_boundary(turn.get("stop"))
+                or turn.get("commands") not in [commands[:i] for i in range(len(commands) + 1)]
+                or len(turn["commands"]) < len(commands)
+                and turn["stop"] != stop
+                or n > boundary
+                and turn["commands"] != commands
+                or state == "complete"
+                and not passive_program.tafel_boundary(stop)
+            ):
+                raise ValueError("Tafel 段间切换证据或退出标记不符")
+            if n < boundary and turn is not None:
+                raise ValueError("Tafel 尚未到达转折却有切换证据")
         if "ssf_frame_bytes" in stop and (
             p.method != "SSF"
             or n >= p.count

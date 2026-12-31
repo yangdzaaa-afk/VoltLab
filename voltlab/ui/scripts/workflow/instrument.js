@@ -1003,6 +1003,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('起始电位 ', 'Initial potential ') + pulse.start_mv + ' mV · ' + pulse.pairs.length + instrumentLabel(' 组扫描与阶跃。新组合待实机验证。', ' sweep/step pairs. New combinations await device verification.')))
   }
   if (['SCV', 'TAFEL'].includes(label) && pulse?.start_mv != null) {
+    if (label === 'TAFEL' && pulse.segments === 2) {
+      box.append(el('p', instrumentLabel('首段退出确认后才设定返程电位。段间停止将保留首段。', 'Return starts only after a confirmed first-leg exit. Stopping at the turn preserves the first leg.')))
+    }
     const timing = label === 'SCV'
       ? instrumentLabel('阶梯周期 ', 'Step period ') + pulse.period_ms + ' ms · ' + instrumentLabel('采样窗 ', 'Sampling window ') + pulse.sample_us / 1000 + ' ms'
       : instrumentLabel('扫速 ', 'Scan rate ') + pulse.rate_uv_s / 1000 + ' mV/s'

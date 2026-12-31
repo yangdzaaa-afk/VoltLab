@@ -70,13 +70,13 @@ def test_10_ms_sample_is_encoded():
     assert int.from_bytes(p.request[46:48], "little") == 5000
 
 
-def test_return_uses_two_requests_and_does_not_authorize_an_unproven_switch():
+def test_two_requests_only_on_the_external_route():
     row = design("pulse-tafel")
     row["fields"].update(TAFEL, segments="2")
     status = describe(row)
     assert status["primarySlots"] == [13] and status["packetCount"] == 2 and status["points"] == 50
     with pytest.raises(ValueError, match="切换"):
-        passive_program.resolve(configuration("tafel", row["fields"]))
+        dummy.resolve(configuration("tafel", row["fields"]))
 
 
 @pytest.mark.parametrize("tech", ["scv", "tafel"])
@@ -92,3 +92,44 @@ def test_tafel_no_ignored_fields():
     for change in (dict(segments="2"), dict(hold="1"), dict(si="2")):
         with pytest.raises(ValueError):
             dummy.resolve(configuration("tafel", row["fields"] | TAFEL | change))
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_tafel_return(api, monkeypatch, sign):
+    fields = dict(TAFEL, ei=str(sign * -0.011), ef=str(sign * 0.014), segments="2")
+    session, wire = peer.run(api, monkeypatch, "tafel", fields=fields)
+    assert not session.error, session.error
+    items, settings, state = sessions.load(session.path)
+    assert state == "complete" and wire.stops == 4
+    verify(items, settings, state)
+    name, (_, x, _, _) = items[0]
+    assert len(x) == 50 and x[[0, 24, 25, 49]] == pytest.approx(
+        [v * sign for v in [-0.011, 0.013, 0.014, -0.010]]
+    )
+    turn = name.metadata["Tafel 段间切换"]
+    assert turn["at"] == 25 and [int(cmd[:2], 16) for cmd in turn["commands"]] == [3, 4, 13]
+    turn["stop"]["replies"] = ["e0e0e0e0e055", "aa"]
+    verify(items, settings, state)
+    turn["stop"]["replies"] = ["e055", "aa"]
+    with pytest.raises(ValueError, match="段间"):
+        verify(items, settings, state)
+    turn["stop"]["replies"] = ["55", "aa"]
+    turn["commands"].pop()
+    with pytest.raises(ValueError, match="段间"):
+        verify(items, settings, state)
+
+
+@pytest.mark.parametrize(
+    ("fault", "n"), [("stop", 4), ("stop-turn", 25), ("stop-return", 29), ("turn-extra", 25)]
+)
+def test_tafel_interruption(api, monkeypatch, fault, n):
+    session, wire = peer.run(api, monkeypatch, "tafel", fault, fields=dict(TAFEL, segments="2"))
+    items, settings, state = sessions.load(session.path)
+    assert len(items[0][1][1]) == n and wire.stops == (4 if n > 25 else 2)
+    if n == 25:
+        assert items[0][0].metadata["Tafel 段间切换"]["commands"] == []
+    if fault == "turn-extra":
+        assert state == "incomplete" and session.error
+    else:
+        assert state == "stopped" and not session.error
+        verify(items, settings, state)

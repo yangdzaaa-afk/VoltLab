@@ -24,6 +24,7 @@ PASSIVE_CASES = {
     "ssf": (15, 10, "起始电位 5 mV"),
     "scv": (27, 9, "阶梯周期 125 ms"),
     "tafel": (25, 8, "扫速 2.5 mV/s"),
+    "tafel-return": (50, 29, "首段退出确认"),
     "acv": (17, 5, "80 Hz"),
     "shacv": (10, 4, "50 Hz"),
     "ca": (85, 17, "17 点"),
@@ -41,12 +42,13 @@ def scenario(case):
             test_step_sequences,
         )
 
-        row = design("pulse-" + case)
+        row = design("pulse-" + case.removesuffix("-return"))
         fields = {
             "ipad": test_phase_sequences.IPAD,
             "ssf": test_phase_sequences.SSF,
             "scv": test_linear_steps.SCV,
             "tafel": test_linear_steps.TAFEL,
+            "tafel-return": dict(test_linear_steps.TAFEL, segments="2"),
             "ftacv": dict(segments="2"),
             "acv": test_ac_sweep.UP,
             "shacv": test_ac_sweep.DOWN,
@@ -78,7 +80,7 @@ def exercise(api, case, home, release):
         else "period"
         if channels == 3 or case == "scv"
         else "slow"
-        if case == "tafel"
+        if tech == "tafel"
         else "fast"
         if case in ("ca", "cc")
         else "dt"
@@ -252,8 +254,8 @@ def main():
             from voltlab.acquisition import passive_program
             from voltlab.experiments.bench_program import configuration
 
-            plan = passive_program.resolve(configuration(case, d["fields"]))
-            wire, _ = install_peer(mp, case, plan)
+            plan = passive_program.resolve(configuration(d["tech"], d["fields"]))
+            wire, _ = install_peer(mp, d["tech"], plan)
             start = PASSIVE_CASES[case][1]
             spec = plan.channel(dict(zero=0.0, gain=1.0))
             remaining = (
@@ -280,7 +282,12 @@ def main():
         read = wire.read
 
         def paced(size):
-            if wire.started and wire.in_waiting == remaining and not release.wait(20):
+            if (
+                wire.started
+                and (case != "tafel-return" or wire.stops >= 2)
+                and wire.in_waiting == remaining
+                and not release.wait(20)
+            ):
                 raise TimeoutError("synthetic port release")
             return read(size)
 

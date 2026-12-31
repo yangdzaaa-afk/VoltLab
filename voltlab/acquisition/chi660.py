@@ -131,7 +131,9 @@ class Link:
                     break
         raise TimeoutError("退出回显超时")
 
-    def request(self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False, table=None):
+    def request(
+        self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False, table=None, tafel_turn=None
+    ):
         """Perform one internally selected transaction. Never infer a missing echo."""
         if not self.aligned:
             raise IOError("通信边界未确认，已停止")
@@ -183,7 +185,31 @@ class Link:
             # replies keep the existing DCB throughout, including the handshake.
             if not finite_reply or p.timeout != TIMEOUT:
                 p.timeout = TIMEOUT
-            if self.stop_reply:
+            if tafel_turn is not None:
+                # Only a regenerated, exact WE1 vertex may follow a verified
+                # first-leg marker. Never use an ordinary command as a retry.
+                from .checks import linear_steps
+                from .passive_program import tafel_boundary
+
+                if (
+                    not isinstance(tafel_turn, linear_steps.Scan)
+                    or not tafel_turn.turnaround
+                    or tafel_turn != linear_steps.resolve(tafel_turn.settings(), external=True)
+                    or (packet, wait_ms) != tafel_turn.turnaround[0]
+                    or size
+                    or stream
+                    or table is not None
+                    or series.get("internal") is not False
+                    or series.get("request_hex") != tafel_turn.request.hex()
+                    or series.get("received") != tafel_turn.count // 2
+                    or series.get("state") != "turning"
+                    or not tafel_boundary(self.trace.get("stop", {}), check_echo=False)
+                ):
+                    raise IOError("Tafel 转折条件与首段接收状态不符")
+                self._resume()
+                if not tafel_boundary(self.trace["stop"]):
+                    raise IOError("Tafel 段间退出回显异常，未重新设定电位")
+            elif self.stop_reply:
                 if packet != bytes((1, 0, 0, 0)) and not (
                     packet == bytes((11, 0, 1, 0, 0, 128))
                     and self.trace.get("series", {}).get("spec", {}).get("method") in ("ACV", "SHACV")

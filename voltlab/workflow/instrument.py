@@ -727,6 +727,9 @@ class InstrumentStream(Stream):
                 p.current or 0.0,
             )
         if self.external_program:
+            if self.method == "TAFEL" and i == self.total // 2:
+                if turn := self.trace["series"].get("tafel_turn"):
+                    self.info["Tafel 段间切换"] = deepcopy(turn)
             self.adc_digest.update(raw)
             self.info["外接原码 SHA256"] = self.adc_digest.hexdigest()
         self.last_time = elapsed
@@ -907,6 +910,8 @@ class InstrumentStream(Stream):
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
+            if self.external_program and (turn := self.trace.get("series", {}).get("tafel_turn")):
+                self.info["Tafel 段间切换"] = deepcopy(turn)
             if self.external_program and (rejected := self.trace.get("series", {}).get("rejected")):
                 self.info["拒绝的外接原码"] = rejected
             if self.external_impedance:

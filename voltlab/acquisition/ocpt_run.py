@@ -216,11 +216,11 @@ def validate_counts(raw, spec):
         offset += size
 
 
-def _collect(link, spec, received, cancel):
+def _collect(link, spec, received, cancel, *, offset=0, origin=None):
     port = link.port
     port.timeout = 0.05
     series = link.trace["series"]
-    start = perf_counter()
+    start = perf_counter() if origin is None else origin
     ack_at = start + spec.interval
     for index in range(spec.length):
         frame = spec.at(index)[0] if spec.method == "SSF" else spec
@@ -238,7 +238,9 @@ def _collect(link, spec, received, cancel):
             partial.extend(port.read(frame.size - len(partial)))
             if perf_counter() > limit:
                 series.update(partial_bytes=len(partial), partial_hex=partial.hex())
-                raise TimeoutError(f"第 {index + 1} 点超时，已收到 {len(partial)}/{frame.size} 字节")
+                raise TimeoutError(
+                    f"第 {offset + index + 1} 点超时，已收到 {len(partial)}/{frame.size} 字节"
+                )
         raw = bytes(partial)
         elapsed = perf_counter() - start
         try:
@@ -246,7 +248,7 @@ def _collect(link, spec, received, cancel):
         except ValueError as exc:
             raise ValueError(f"第 {index + 1} 点{exc}") from exc
         received(raw, elapsed)
-        series["received"] = index + 1
+        series["received"] = offset + index + 1
         if spec.method in ("ACV", "SHACV"):
             # Fixed range. The next point waits for a single host byte,
             # sent no earlier than one period after the previous byte.
