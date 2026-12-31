@@ -22,6 +22,7 @@ def main(
     ipad=False,
     ssf=False,
     hmv=False,
+    ecn=False,
     psa=False,
     bulk=False,
     linear=None,
@@ -83,6 +84,11 @@ def main(
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if ecn:
+        from tests.desktop import sample_ecn_peer
+
+        step_row = sample_ecn_peer.experiment(dt=".15", qt=".12")
+        steps = True
     if psa:
         from tests.desktop import sample_psa_peer
 
@@ -143,6 +149,8 @@ def main(
                 if linear
                 else sample_be_peer.transcript(step_row).wire
                 if bulk
+                else sample_ecn_peer.transcript(step_row).wire
+                if ecn
                 else sample_psa_peer.transcript(step_row).wire
                 if psa
                 else sample_hmv_peer.transcript(step_row).wire
@@ -245,6 +253,9 @@ def main(
                             assert not f["rde"].Checked
                             if hmv:
                                 f["rde"].Checked = True
+                            if ecn:
+                                f["wiring"].SelectedIndex = 2
+                                assert not f["rde"].Visible
                             f["ack"].Checked = True
                             f["save"].PerformClick()
                             native_result.append(True)
@@ -302,6 +313,8 @@ def main(
                     if linear
                     else "BE"
                     if bulk
+                    else "ECN"
+                    if ecn
                     else "PSA"
                     if psa
                     else "HMV"
@@ -330,6 +343,8 @@ def main(
                     if linear
                     else "$('field_beGuard')"
                     if bulk
+                    else "$('field_signal') && $('field_gain')"
+                    if ecn
                     else "$('field_psaGuard') && $('currentBasis')?.value==='density'"
                     if psa
                     else "$('field_rpm')"
@@ -426,6 +441,17 @@ def main(
                         else ("返程沿用首段末档", "折返停留", "每段 60 点")
                     ):
                         assert ev(visible(text)), text
+                elif ecn:
+                    for text in (
+                        "电流与电压同步",
+                        "ECN 专用接线",
+                        "电压噪声不加 RHE 偏移",
+                        "80 × 0.15 s",
+                    ):
+                        assert ev(visible(text)), text
+                    for text in ("输入方案为 RHE", "恒电位与扫描启动容差", "原始参比设定及绝对电流"):
+                        assert not ev(visible(text)), text
+                    assert ev(visible("无外加激励"))
                 elif psa:
                     for text in ("按实际监测时刻", "溶出设定 0.06 mA", "溶出保护上限 3 s", "结束标记"):
                         assert ev(visible(text)), text
@@ -453,6 +479,26 @@ def main(
                     assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
                 assert not ev(visible("undefined"))
                 click("#body input[type=checkbox]")
+                if ecn:
+                    from voltlab.data import noise
+
+                    button(button_name)
+                    until(
+                        "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('电压噪声')",
+                        "同步噪声读数",
+                    )
+                    assert not ev("$('live').textContent.includes('V vs. RHE')")
+                    until(
+                        "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled",
+                        "噪声记录重开",
+                    )
+                    assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                    items, _, state = sessions.load(api._session.path, raw_sample_channels=True)
+                    assert state == "complete" and [d[0] for _, d in items] == ["t", "U"]
+                    assert [len(d[1]) for _, d in items] == [80, 80]
+                    assert noise.statistics([items[0]])["paired"]
+                    print(code, "reopened", [len(d[1]) for _, d in items], flush=True)
+                    continue
                 if psa:
                     if not turn:
                         assert not calls
@@ -937,6 +983,9 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
+    )
+    mode.add_argument(
+        "--ecn", action="store_true", help="Check simultaneous noise, wiring and paired records"
     )
     mode.add_argument(
         "--psa", action="store_true", help="Verify deposition, stripping and a variable endpoint"

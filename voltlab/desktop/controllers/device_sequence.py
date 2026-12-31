@@ -293,8 +293,10 @@ def review(api, p):
                 count=_budget_points(f),
                 source=port + " · " + scope,
                 type=method,
-                kind="t"
-                if method in ("i-t", "BE", "CA", "STEP", "DPA", "DDPA")
+                kind="U"
+                if method == "ECN" and prog.get("noiseSignal") == "U"
+                else "t"
+                if method in ("i-t", "BE", "CA", "STEP", "DPA", "DDPA", "ECN")
                 or method == "TPA"
                 and not f["program"].get("incrementMV")
                 else "C"

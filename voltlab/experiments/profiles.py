@@ -641,6 +641,12 @@ class Profile:
         if dt > duration:
             raise ValueError("采样周期超过时长")
         self.samples = intervals(duration, dt)
+        if k == "ecn":
+            from voltlab.acquisition.checks.noise import point_count
+
+            self.samples = point_count(duration, dt)
+            if abs(self.samples * dt - duration) > 1e-9:
+                self.notes.append(f"ECN 按最接近的完整采样周期停止，预计末点 {self.samples * dt:g} s")
         self.note = f"每 {dt:g} s 记录一次"
         self.duration = self.quiet + duration
         if k in ("ocp", "ecn"):

@@ -52,6 +52,15 @@ SEQUENCE_CONFLICTS = DEVICE_COMMANDS | {
 
 
 def check_sequence(api, command):
+    if command in DEVICE_COMMANDS - {
+        "instrumentPlanStart",
+        "deviceQueueAdvance",
+        "probe",
+        "instrumentCalibration",
+    }:
+        profile = getattr(getattr(api._capture, "sample_binding", None), "profile", None)
+        if getattr(profile, "noise_wiring", "none") != "none":
+            raise ValueError("当前已选择 ECN 专用接线，请先核对实际接线与本机工作站设置")
     # Only the current device queue may ask its own advance handler to check
     # the step-specific permit. All other active queue types keep their lock.
     if command == "deviceQueueAdvance" and (api._batch.group or {}).get("deviceQueue"):

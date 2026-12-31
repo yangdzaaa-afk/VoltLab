@@ -64,6 +64,7 @@ def verify(items):
         if width * total > 128 * 1024 * 1024:
             raise ValueError("样品原码总长度异常")
         if name.metadata.get("样品采集核查", {}).get("series", {}).get("spec", {}).get("method") in (
+            "ECN",
             "SWV",
             "ACV",
             "SHACV",

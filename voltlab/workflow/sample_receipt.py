@@ -40,6 +40,10 @@ def inspect(group, step, items, settings, state, summary):
     ):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
     sample_bytes.verify(items)
+    if nominal.get("control") == "noise" and state in ("complete", "stopped"):
+        from . import ecn_receipt
+
+        return ecn_receipt.verify(plan, nominal, audit, items, envelope, summary, state)
     if nominal.get("control") == "stripping":
         if state in ("complete", "stopped"):
             from voltlab.workflow import psa_receipt

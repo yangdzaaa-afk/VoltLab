@@ -145,7 +145,7 @@ def _stop(link, *, abort=True):
             or method in ("TAFEL", "FTACV", "ACV", "SHACV")
             and series.get("load") == "sample"
         )
-        or method == "OCPT"
+        or method in ("OCPT", "ECN")
         and series.get("input_only") is True
     )
 

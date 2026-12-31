@@ -21,6 +21,7 @@ from voltlab.acquisition.spot import reading
 from voltlab.experiments import (
     sample_be,
     sample_current,
+    sample_ecn,
     sample_impedance,
     sample_linear,
     sample_ocp,
@@ -36,7 +37,7 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
 METHODS_SUPPORTED = (
-    frozenset(("it", "cv", "lsv", "ocp", "be", "ssf", "psa"))
+    frozenset(("it", "cv", "lsv", "ocp", "be", "ssf", "psa", "ecn"))
     | sample_current.METHODS
     | sample_impedance.METHODS
     | sample_linear.METHODS
@@ -170,6 +171,8 @@ def resolve(row):
         raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
+    if row["tech"] == "ecn":
+        return sample_ecn.resolve(audit)
     if row["tech"] == "ocp":
         return sample_ocp.resolve(audit)
     if row["tech"] == "be":
@@ -320,7 +323,7 @@ def checked(binding, row, program):
         raise ValueError("样品端子、量程或保护条件未完整核对")
     if limit["maxCurrentA"] > 0.25:
         raise ValueError("超过 600E 英文手册连续电流范围")
-    if row["tech"] == "ocp":
+    if row["tech"] in ("ocp", "ecn"):
         return limit
     if row["tech"] in sample_current.METHODS:
         return sample_current.checked(program, limit)
@@ -470,6 +473,10 @@ def execute(
                 baseline,
                 sample_be.startup(stages, ratio),
             )
+        elif row["tech"] == "ecn":
+            from voltlab.acquisition import sample_ecn as noise_driver
+
+            noise_driver.execute(link, native, envelope, rows, ratio, ready, received, cancel)
         elif row["tech"] == "psa":
             from voltlab.acquisition import sample_psa as stripping_driver
 

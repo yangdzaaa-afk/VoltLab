@@ -112,6 +112,12 @@ function liveMeasurementText(readout) {
     values.push(currentLabel + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
+  if (Number.isFinite(readout.noiseVoltage?.value)) {
+    const label = streamLabel('电压噪声 ', 'Voltage noise ')
+    const voltage = fmt(readout.noiseVoltage.value * 1e6) + ' µV'
+    values.push(label + voltage)
+    details.push(label + voltage + streamLabel(' · 无参比偏移', ' · No reference shift'))
+  }
   if (readout.potential && Number.isFinite(readout.potential.value)) {
     const { value, source, setpoint, rhe, alert, alertCount } = readout.potential
     if (Number.isFinite(rhe)) values.push('E ' + fmt(rhe) + ' V vs. RHE')

@@ -15,6 +15,7 @@ from voltlab.experiments import sample_route
 from voltlab.workflow import (
     be_sample,
     current_sample,
+    ecn_sample,
     impedance_sample,
     ocp_sample,
     psa_sample,
@@ -71,6 +72,7 @@ class SampleStream(Stream):
         self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
         self.current = None
         self.ocp = None
+        self.noise = None
         self.matrix = None
         if self.method == "PSA":
             self.stripping = psa_sample.StrippingData(self.program, self.audit, self.area)
@@ -89,6 +91,9 @@ class SampleStream(Stream):
         elif self.method == "SSF":
             self.mixed = ssf_sample.MixedData(self.native, self.audit)
             self.width, self.words = 0, 0
+        elif self.method == "ECN":
+            self.noise = ecn_sample.NoiseData(self.program, self.area)
+            self.width, self.words = 5, self.noise.channels
         elif self.method == "OCPT":
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
@@ -122,6 +127,19 @@ class SampleStream(Stream):
         }
         if self.spectrum:
             self.spectrum.metadata(self.info)
+        elif self.noise:
+            self.info.update(
+                噪声通道=self.noise.signals,
+                坐标来源="物理采样间隔乘以序号，另存原厂累加时间与主机接收时间",
+                电压说明="电压噪声是补偿后的波动量，不加参比偏移或基线",
+                静置秒数=self.native.quiet,
+                电位增益=self.native.gain,
+            )
+            if "I" in self.noise.signals:
+                self.info["灵敏度 / (A/V)"] = self.program["sensitivity"]
+            else:
+                self.info.pop("电流方向")
+                self.info.pop("电流检查限值 / A")
         elif self.ocp:
             self.info.pop("电流方向")
             self.info.pop("电流检查限值 / A")
@@ -272,7 +290,7 @@ class SampleStream(Stream):
             design=deepcopy(row),
             origin=binding.origin,
             planned=self.program["points"],
-            sample_bytes=self.width * self.words if self.pulses else self.width,
+            sample_bytes=self.width * self.words if self.pulses or self.noise else self.width,
             path=None,
         )
         if self.bulk or self.stripping:
@@ -314,7 +332,13 @@ class SampleStream(Stream):
         self.preview_deferred = state == "running" and (
             self._cancel()
             or self.count >= self.total
-            or (self.scan or self.pulses is not None or self.ocp is not None or self.mixed is not None)
+            or (
+                self.scan
+                or self.pulses is not None
+                or self.ocp is not None
+                or self.mixed is not None
+                or self.noise is not None
+            )
             and self.count >= 2
             and remaining <= 0.15
             or self.spectrum is not None
@@ -324,16 +348,16 @@ class SampleStream(Stream):
 
     def _counts(self):
         with self._point_lock:
-            if self.spectrum or self.pulses:
-                return [self.count] * (self.spectrum or self.pulses).channels
+            if self.spectrum or self.pulses or self.noise:
+                return [self.count] * (self.spectrum or self.pulses or self.noise).channels
             return self.phases.counts.copy() if self.phases else [self.count]
 
     def _items(self, status, *, counts=None):
         if counts is None:
             counts = self._counts()
         title = self.sample_name + " · " + self.method + " · " + self.label
-        if self.spectrum or self.ocp or self.pulses or self.mixed:
-            items = (self.spectrum or self.ocp or self.pulses or self.mixed).items(
+        if self.spectrum or self.ocp or self.pulses or self.mixed or self.noise:
+            items = (self.spectrum or self.ocp or self.pulses or self.mixed or self.noise).items(
                 title, self.info, status, counts[0]
             )
             return attach_measurement(items, getattr(self, "measurement", None))
@@ -432,6 +456,15 @@ class SampleStream(Stream):
 
     def view(self):
         items, info, all_items, options = super().view()
+        if self.noise and info["state"] == "running" and not self.count:
+            msg = {
+                "quiet": "ECN 静置中",
+                "stabilizing": "正在等待参比初读稳定",
+                "compensating": "正在补偿电压基线",
+            }
+            phase = self.trace.get("series", {}).get("state")
+            if phase in msg:
+                info["waiting"] = msg[phase]
         if self.program.get("variable") or self.stripping:
             info.update(total=None, variable=True)
         if self.stripping:
@@ -468,12 +501,12 @@ class SampleStream(Stream):
     def _store_point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
-        if self.ocp or self.spectrum or self.pulses or self.mixed:
+        if self.ocp or self.spectrum or self.pulses or self.mixed or self.noise:
             if self.pulses:
                 code = self.trace["series"].get("range_code")
                 self.pulses.append(self.spec, self.count, raw, elapsed, code)
-            elif self.ocp or self.mixed:
-                (self.ocp or self.mixed).append(self.spec, self.count, raw, elapsed)
+            elif self.ocp or self.mixed or self.noise:
+                (self.ocp or self.mixed or self.noise).append(self.spec, self.count, raw, elapsed)
             else:
                 self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
             with self._point_lock:
@@ -550,8 +583,8 @@ class SampleStream(Stream):
         self._commit(self.recorder, counts, state, items=items, meta=meta, publish_state=False)
 
     def _matches(self, items):
-        if self.ocp or self.mixed:
-            return (self.ocp or self.mixed).matches(items, self.count)
+        if self.ocp or self.mixed or self.noise:
+            return (self.ocp or self.mixed or self.noise).matches(items, self.count)
         if self.spectrum:
             return self.spectrum.matches(items)
         if self.pulses:
@@ -625,7 +658,7 @@ class SampleStream(Stream):
             if self.ocp and series.get("post_stop_input_hex"):
                 self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
             if (
-                (self.pulses or self.steps or self.linear or self.mixed)
+                (self.pulses or self.steps or self.linear or self.mixed or self.noise)
                 and series.get("state") == "cancelled"
                 and series.get("partial_bytes")
             ):
@@ -762,8 +795,8 @@ class SampleStream(Stream):
                                 row=self.audit["inputPlan"],
                                 words=[raw.hex() for raw in self.spectrum.compound.frames]
                                 if self.spectrum
-                                else (self.pulses or self.mixed).words(self.count)
-                                if self.pulses or self.mixed
+                                else (self.pulses or self.mixed or self.noise).words(self.count)
+                                if self.pulses or self.mixed or self.noise
                                 else self.phases.words()
                                 if self.phases
                                 else self.ocp.rows[: self.count, 2].tolist()
@@ -780,7 +813,8 @@ class SampleStream(Stream):
                     )
             except Exception as exc:
                 done = False
-                self.error = str(exc) or type(exc).__name__
+                detail = str(exc) or type(exc).__name__
+                self.error = f"{self.error}。记录核对失败，{detail}" if self.error else detail
                 if self.recorder is not None:
                     with self.recorder.db:
                         self.recorder.db.execute("update run set state='incomplete'")

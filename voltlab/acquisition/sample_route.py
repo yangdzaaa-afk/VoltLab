@@ -44,10 +44,12 @@ class LocalProfile:
     startup_tolerance: float
     usb_serial: str
     rde_disconnected: bool = False
+    noise_wiring: str = "none"
 
     def __post_init__(self):
         if (
             type(self.rde_disconnected) is not bool
+            or self.noise_wiring not in ("none", "current", "reference")
             or type(self.port) is not str
             or not self.port.startswith("COM")
             or not self.port[3:].isascii()
@@ -87,6 +89,13 @@ class LocalBinding(Binding):
 
     def review(self, row, program):
         p = self.profile
+        if row and row.get("tech") == "ecn":
+            if p.noise_wiring == "none":
+                raise ValueError("请在本机工作站设置中单独核对 ECN 零电阻电流计接线")
+            if row["fields"].get("signal") != "i" and p.noise_wiring != "reference":
+                raise ValueError("电位噪声须在 ECN 专用接线上另接参比电极")
+        elif row and p.noise_wiring != "none":
+            raise ValueError("当前为 ECN 专用接线，其他测量须先改接并更新本机设置")
         if row and row.get("tech") == "hmv" and not p.rde_disconnected:
             raise ValueError("请在本机工作站设置中核对 HMV 背面两个 RDE 口均空置")
         return dict(

@@ -32,6 +32,8 @@ def _candidate(items, capture):
     method = capture.get("method")
     if method in TIME_CURRENT or method in ("DPA", "DDPA", "IPAD", "SSF"):
         kinds = {"t"}
+    elif method == "ECN":
+        kinds = {"t", "U"}
     elif method == "TPA":
         kinds = {"t", "E"}
     elif method in SWEEP_CURRENT:
@@ -48,6 +50,12 @@ def _candidate(items, capture):
         return None
     rows = [(n, d) for n, d in items if d[0] in kinds and len(d[1])]
     if not rows:
+        return None
+    if method == "ECN" and len(rows) == 2:
+        from voltlab.data import noise
+
+        if all(_meta(n).get("ECN 同步") == noise.PAIRED for n, _ in rows):
+            return next((r for r in rows if r[1][0] == "t"), None)
         return None
     counts, labels = capture.get("counts") or [], capture.get("labels") or []
     if method == "CP" and capture.get("independent"):
@@ -102,7 +110,7 @@ def _elapsed(name, data):
         value = _last(src.get(key), len(x))
         if value is not None and value >= 0:
             return dict(value=value, source=label)
-    if kind in ("t", "V", "C", "ZT"):
+    if kind in ("t", "V", "C", "ZT", "U"):
         value = _last(x, len(x))
         if value is not None and value >= 0:
             return dict(value=value, source="原始采样时间坐标")
@@ -165,6 +173,23 @@ class LiveReadout:
         if elapsed := _elapsed(name, data):
             result["elapsed"] = elapsed
         current = _last(y, len(x)) if kind in ("t", "E") else None
+        if method == "ECN":
+            from voltlab.data import noise
+
+            paired = meta.get("ECN 同步") == noise.PAIRED
+            if kind == "U" and paired:
+                current = _last(src.get(noise.CURRENT), len(x))
+            noise_v = (
+                _last(y, len(x))
+                if kind == "U"
+                else _last(src.get(noise.VOLTAGE), len(x))
+                if paired
+                else None
+            )
+            if noise_v is not None:
+                result["noiseVoltage"] = dict(
+                    value=noise_v, source="同步电压噪声" if paired else "电压噪声"
+                )
         if kind == "C" and method == "CC":
             # A dedicated charge channel is not itself a measured current.
             # Some USB CC records explicitly carry their physical current.

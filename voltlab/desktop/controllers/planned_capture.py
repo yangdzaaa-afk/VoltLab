@@ -269,12 +269,18 @@ def sample_status(api, _cmd, p):
         raise ValueError("请核对样品采集方法")
     supported = p["method"] in sample_route.METHODS_SUPPORTED
     binding = getattr(getattr(api, "_capture", None), "sample_binding", None)
-    return dict(supported=supported, configured=supported and sample_route.available(binding))
+    configured = supported and sample_route.available(binding)
+    if configured and binding.origin == "sample-usb":
+        configured = (binding.profile.noise_wiring != "none") == (p["method"] == "ecn")
+    return dict(supported=supported, configured=configured)
 
 
 def acquisition_targets(api, cmd, p):
     # Compatibility for callers that list diagnostic choices alongside a sample.
     choices = _fixture_targets(api, cmd, p)
+    connection = getattr(getattr(api._capture, "sample_binding", None), "profile", None)
+    if getattr(connection, "noise_wiring", "none") != "none":
+        choices = []
     if sample_status(api, cmd, p)["configured"]:
         return [*choices, sample_route.SCOPE]
     return choices
@@ -307,6 +313,9 @@ def review(api, _cmd, p, *, queue_owner=None):
     if not isinstance(row, dict):
         raise ValueError("请选择一个实验方案")
     selected = p.get("scope")
+    connection = getattr(getattr(api._capture, "sample_binding", None), "profile", None)
+    if selected != sample_route.SCOPE and getattr(connection, "noise_wiring", "none") != "none":
+        raise ValueError("ECN 专用接线下不能启动台架程序")
     token = uuid4().hex
     if selected == sample_route.SCOPE:
         if queue_owner is not None and any(s["scope"] != selected for s in queue_owner["steps"]):

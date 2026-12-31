@@ -76,7 +76,7 @@ def test_gain_and_reference(gain):
         dict(channel="I"),
         dict(channel="E"),
         dict(points=99),
-        dict(points=1001),
+        dict(points=1_000_001),
         dict(interval=0.01),
         dict(positive=""),
         dict(amplification=True),

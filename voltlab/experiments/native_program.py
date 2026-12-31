@@ -9,7 +9,6 @@ from voltlab.acquisition.checks import (
     dac,
     frequency,
     native_adc,
-    noise,
     quiet,
     spectral,
 )
@@ -370,14 +369,20 @@ def compile_requests(audit, *, coeff=None):
             out.update(primary(method, [ocp.request]), points=ocp.timing.count, mode=ocp.timing.mode)
             out["notes"].append("el / eh 仅为开路电位提醒")
         elif tech == "ecn":
-            if number(f["sens"]) != Decimal("1e-4"):
-                raise ValueError("ECN 定量程尚限 1e-4 A/V")
-            channel = {"i": "I", "e": "U", "both": "IU"}[f["signal"]]
-            dt = number(f["dt"])
-            n = integer(number(f["duration"]) / dt, "duration / dt")
-            request, interval, _ = noise.primary(channel, float(dt), n, _whole(f, "gain"))
-            out.update(primary(method, [request]), points=n, intervalS=interval)
-            out["notes"].append("采集仍需通道标定，电位通道另需基线读数")
+            from .sample_ecn import compile_fields
+
+            ec = compile_fields(f)
+            out.update(
+                primary(method, [ec.request]),
+                points=ec.count,
+                intervalS=ec.step,
+                mode=5,
+                rangeCode=ec.code,
+                noiseSignal=ec.channel,
+                quietSeconds=ec.quiet,
+                divider=ec.divider,
+            )
+            out["notes"].append("ECN 需要零电阻电流计专用接线，电位噪声还需实测基线和参比")
         elif tech == "be":
             calibrated = coeff is not None and "ratio" in coeff
             stages = sample_be.compile_stages(f, coeff["ratio"] if calibrated else 1.0)

@@ -22,11 +22,16 @@ class NoiseHost(InternalHost):
         self.put(OBJ + 0xF98, int(self.connection))
         c = self.plan.spec
         self.put(OBJ + 0xF68, 0)
-        self.put(OBJ + 0x12FC, 3)
+        index, sensitivity = self.range_pair(m.range_base(self.plan.range_code))
+        assert index + 1 == self.plan.range_code
+        self.put(OBJ + 0x12FC, index)
+        if c.channel == "IU":
+            self.em.mem_write(0xE177AC, struct.pack("<f", c.second_zero))
+            self.em.mem_write(0xD9161C, struct.pack("<f", c.second_gain))
         self.put(OBJ + 0x1304, m.CHANNELS.index(c.channel))
         self.put(OBJ + 0x13B4, m.GAINS.index(c.amplification))
         self.put(OBJ + 0xF18, int(c.positive == "cathodic"))
-        self.floats({0x1608: m.SENSITIVITY, 0x15CC: 0})
+        self.floats({0x1608: sensitivity, 0x15CC: 0, 0x1610: self.plan.quiet})
         self.put(FRAME - 0x27C, OBJ)
         self.put(FRAME + 8, self.ui)
 
@@ -64,7 +69,7 @@ class NoiseHost(InternalHost):
         assert len(raw) == n * spec.size
         self.init(
             spec.interval,
-            spec.interval * spec.length,
+            p.seconds if p.seconds is not None else spec.interval * spec.length,
             37,
             raw=raw,
             zero=spec.adc_zero,
@@ -94,6 +99,9 @@ class NoiseHost(InternalHost):
             tx += sent
             if wait:
                 waits.append((i, wait))
+            if p.quiet and body == m._packet(5, 32768, 0):
+                # Each fake GetTickCount and each Sleep advances one millisecond.
+                waits.extend([(i, 1)] * ((int(single(p.quiet) * 1000) + 1) // 2))
             if not prefix and i == len(setup) + 1:
                 tx += bytes((27, 27))
                 waits.extend([(i, 100)] * 2)
@@ -160,6 +168,38 @@ def trials():
                 )
 
 
+def verify_sample(exe):
+    """Exercise each range on each input and stop early on large designs."""
+    h = NoiseHost(exe)
+    samples = large = 0
+    ratio = single(0.998)
+    for ch in m.CHANNELS:
+
+        def case(code, dt, seconds):
+            return m.build(
+                ch,
+                dt,
+                m.point_count(seconds, dt),
+                first=dict(channel=1, span=10.0, zero=0.0024, gain=0.995),
+                second=dict(channel=2, span=10.0, zero=-0.0027, gain=1.015) if ch == "IU" else None,
+                reference=(33000 * 50000,) * 2 if "U" in ch else (),
+                amplification=1 if ch == "I" else m.GAINS[code % 4],
+                code=code,
+                quiet=0.035,
+                ratio=ratio,
+                seconds=seconds,
+            )
+
+        for code in range(1, 10):
+            plan = case(code, 0.137, 11.645)
+            samples += h.compare(plan, ratio, selector=0)
+        for dt, duration in ((0.5, 86400), (0.1, 100000)):
+            plan = case(3, dt, duration)
+            assert plan.spec.length == round(duration / dt)
+            large += h.compare(plan, ratio, selector=0, prefix=5)
+    return samples, large
+
+
 def verify_detached(exe):
     host = NoiseHost(exe)
     count = points = stopped = 0
@@ -195,6 +235,15 @@ if __name__ == "__main__":
         raise SystemExit("核对依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
+    parser.add_argument(
+        "--sample-only", action="store_true", help="Only variable ECN ranges and long request prefixes"
+    )
     parser_args = parser.parse_args()
+    print(
+        "ECN 样品三通道与九档对照 %d 点，长方案仅读前缀 %d 点。未连接仪器。"
+        % verify_sample(parser_args.exe)
+    )
+    if parser_args.sample_only:
+        raise SystemExit(0)
     print("ECN 断夹电流输入 %d 组，完整 %d 点，提前停止 %d 点。" % verify_detached(parser_args.exe))
     print("ECN 三种通道对照 %d 组，完整 %d 点，提前停止 %d 点。未连接仪器。" % verify(parser_args.exe))

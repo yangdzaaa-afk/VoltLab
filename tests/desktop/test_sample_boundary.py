@@ -37,6 +37,11 @@ def test_review_has_no_fixture_prerequisite(isolated, method, auto):
 
         row = sample_be_peer.experiment()
         generator = sample_be_peer.transcript
+    elif method == "ecn":
+        from tests.desktop import sample_ecn_peer
+
+        row = sample_ecn_peer.experiment()
+        generator = sample_ecn_peer.transcript
     elif method == "psa":
         from tests.desktop import sample_psa_peer
 

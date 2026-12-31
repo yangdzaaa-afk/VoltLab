@@ -27,7 +27,17 @@ def devices(*, blocked=False):
     return sorted(valid)
 
 
-def profile(identity, connection, low, high, current_ma, tolerance_mv, *, rde_disconnected=False):
+def profile(
+    identity,
+    connection,
+    low,
+    high,
+    current_ma,
+    tolerance_mv,
+    *,
+    rde_disconnected=False,
+    noise_wiring="none",
+):
     """Bounds relative to the physical reference, independent of display basis or load."""
     try:
         lo, hi, current, tolerance = map(float, (low, high, current_ma, tolerance_mv))
@@ -53,6 +63,7 @@ def profile(identity, connection, low, high, current_ma, tolerance_mv, *, rde_di
         max_potential=hi,
         startup_tolerance=tolerance / 1000,
         rde_disconnected=rde_disconnected,
+        noise_wiring=noise_wiring,
     )
 
 
@@ -82,6 +93,8 @@ def configure(api, payload, lock, *, recovery=False):
         previous = work.session_binding
     try:
         if recovery:
+            if previous and previous.profile.noise_wiring != "none":
+                raise ValueError("ECN 专用接线不可使用电阻恢复程序")
             locked = devices(blocked=True)
             if len(locked) != 1 or devices():
                 raise ValueError("仅支持核对一台锁定的本机设备，请检查设备身份和占用状态。")
@@ -189,7 +202,7 @@ def dialog(owner, devices, previous):
     window.FormBorderStyle = ui.FormBorderStyle.FixedDialog
     window.StartPosition = ui.FormStartPosition.CenterParent
     window.ShowInTaskbar = window.MaximizeBox = window.MinimizeBox = False
-    window.ClientSize = Size(520, 553)
+    window.ClientSize = Size(520, 605)
     window.BackColor = Color.White
     window.ForeColor = Color.FromArgb(28, 46, 61)
     window.AutoScaleMode = ui.AutoScaleMode.Dpi
@@ -216,6 +229,13 @@ def dialog(owner, devices, previous):
         usb.SelectedIndex = devices.index((previous.port, previous.usb_serial))
     elif len(devices) == 1:
         usb.SelectedIndex = 0
+    control(ui.Label, "wiringLabel", "电极连接", 25, 133, 142)
+    wiring = control(ui.ComboBox, "wiring", "", 166, 129, 326)
+    wiring.DropDownStyle = ui.ComboBoxStyle.DropDownList
+    for option in ("常规测量", "ECN · 双电极测电流", "ECN · 双电极加参比"):
+        wiring.Items.Add(option)
+    modes = ("none", "current", "reference")
+    wiring.SelectedIndex = modes.index(previous.noise_wiring) if previous else 0
     fields = {}
     rows = [
         ("connection", "接线或负载", previous.connection if previous else ""),
@@ -225,26 +245,44 @@ def dialog(owner, devices, previous):
         ("tolerance", "启动偏差 / mV", str(previous.startup_tolerance * 1000) if previous else "100"),
     ]
     for i, (name, label, value) in enumerate(rows):
-        y = 130 + i * 40
+        y = 170 + i * 40
         control(ui.Label, "label" + name, label, 25, y + 3, 142)
         fields[name] = control(ui.TextBox, name, value, 166, y, 326)
-    control(
+    detail = control(
         ui.Label,
         "basis",
         "电位按实际参比填写。±10 V 是仪器范围，按负载缩小。\n电流按每次采样检查，瞬态可能先于软件截止。",
         25,
-        334,
-        478,
-        52,
+        370,
+        480,
+        74,
     )
-    ack = control(ui.CheckBox, "ack", "我已核对实际接线、仪器空闲及本次允许的范围", 26, 391, 470)
-    rde = control(ui.CheckBox, "rde", "仅 HMV 零转速需要勾选 · 已核对背面两个 RDE 口均空置", 26, 424, 482)
-    msg = control(ui.Label, "status", "", 25, 458, 480)
+    ack = control(ui.CheckBox, "ack", "我已核对实际接线、仪器空闲及本次允许的范围", 26, 443, 470)
+    rde = control(ui.CheckBox, "rde", "仅 HMV 零转速需要勾选 · 已核对背面两个 RDE 口均空置", 26, 476, 482)
+    normal = detail.Text
+
+    def update_wiring(*_):
+        if wiring.SelectedIndex == 0:
+            detail.Text = normal
+        else:
+            detail.Text = (
+                "两支相同电极同液，一支接 WE，另一支接背面 GND。\n"
+                "WE 不可直接接地，CE 不用。"
+                + ("电压通道须另接 RE。" if wiring.SelectedIndex == 2 else "仅记录电流。")
+                + "\n未采集的通道不提供在线越限判断。"
+            )
+        ack.Checked = False
+        rde.Checked = False
+        rde.Visible = wiring.SelectedIndex == 0
+
+    update_wiring()
+    wiring.SelectedIndexChanged += update_wiring
+    msg = control(ui.Label, "status", "", 25, 508, 480)
     msg.ForeColor = Color.Firebrick
-    cancel = control(ui.Button, "cancel", "取消", 258, 495, 94, 34)
+    cancel = control(ui.Button, "cancel", "取消", 258, 547, 94, 34)
     cancel.DialogResult = ui.DialogResult.Cancel
     window.CancelButton = cancel
-    save = control(ui.Button, "save", "使用这些设置", 362, 495, 130, 34)
+    save = control(ui.Button, "save", "使用这些设置", 362, 547, 130, 34)
     save.BackColor = Color.FromArgb(18, 93, 112)
     save.ForeColor = Color.White
     save.FlatStyle = ui.FlatStyle.Flat
@@ -259,6 +297,7 @@ def dialog(owner, devices, previous):
                 devices[usb.SelectedIndex],
                 *(fields[key].Text for key, _, _ in rows),
                 rde_disconnected=bool(rde.Checked),
+                noise_wiring=modes[wiring.SelectedIndex],
             )
         except ValueError as exc:
             msg.Text = str(exc)

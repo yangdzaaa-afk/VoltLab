@@ -36,6 +36,7 @@ const deviceQueue = (() => {
     const g=await api('deviceQueueReview',request), first=g.steps.find(s=>s.state==='pending')
     const sample=first.scope==='sample'
     const envelope=sample?first.plan.program.sampleEnvelope:null
+    const noiseOnly=sample&&first.plan.program.control==='noise'
     const details=g.steps.map((s,i)=>{
       const d=el('details','');d.open=true
       const cutoff=s.plan.ending==='host-be-threshold',timed=s.plan.ending==='native-timed-window',charge=s.plan.ending==='host-it-charge-or-time'
@@ -54,11 +55,12 @@ const deviceQueue = (() => {
         const range=program.automatic?t('自动量程','Auto range'):raw.sens+' A/V'
         const scale=row.basis==='rhe'?'RHE':t('原参比','Reference')
         d.append(el('summary',(i+1)+'. '+row.name+' · '+program.method+' · '+extent+(s.state==='complete'?t('（已完成，跳过）',' (completed, skipped)'):'')),
-          el('p',scale+t(' → 原参比电位',' → reference potential')+' · '+voltages.join(' · ')))
+          el('p',program.control==='noise'?t('无外加激励','No applied waveform'):scale+t(' → 原参比电位',' → reference potential')+' · '+voltages.join(' · ')))
         if(program.control==='current'){
           if(row.currentBasis==='density')d.append(el('p',t('面积 ','Area ')+row.area+' cm² · '+t('电流密度已折算为电流','Current density converted to current')))
           showCurrentProgram(d,program,raw)
-        }else if(program.control==='open-circuit') showOpenCircuit(d,program)
+        }else if(program.control==='noise') showNoiseProgram(d,program)
+        else if(program.control==='open-circuit') showOpenCircuit(d,program)
         else if(program.control==='impedance') showSampleImpedance(d,program)
         else if(program.control==='stripping') showStripping(d,program,raw)
         else if(program.control==='electrolysis') showSampleBE(d,program)
@@ -80,7 +82,7 @@ const deviceQueue = (() => {
       if(s.plan.frequencyHz){d.append(el('p',t('实际原厂频率格 / Hz（已核对点数，而非理想预览）：','Checked native frequency grid / Hz (not the ideal preview):')+s.plan.frequencyHz.join(', ')));if(s.plan.frequencyHz.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))}
       if(s.wait)d.append(el('p',s.wait));return d
     })
-    const [approve,a]=check(sample?t('已核对样品接线、实际参比电位、量程、保护和各项参数。同一接线按顺序测量，有等待标记时由我确认继续。','I verified sample wiring, reference potentials, ranges, limits and all steps. Proceed on the same connection and pause at manual waits.'):t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
+    const [approve,a]=check(noiseOnly?t('已核对 ECN 专用接线、各项通道和限值，有等待标记时由我确认继续。','I checked ECN wiring, channels and limits for each step. Pause at manual waits.'):sample?t('已核对样品接线、实际参比电位、量程、保护和各项参数。同一接线按顺序测量，有等待标记时由我确认继续。','I verified sample wiring, reference potentials, ranges, limits and all steps. Proceed on the same connection and pause at manual waits.'):t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
     const hasTimed=g.steps.some(s=>s.state==='pending'&&s.plan.ending==='native-timed-window')
     const [timedApproval,timedRow]=hasTimed?check(t('我接受 IMPT 的实际原厂定时存点，点数随完整窗变化；各项保护上限仅用于异常中止。','I explicitly accept native IMPT timed storage with variable point counts. The indicated limits abort abnormal runs.')):[null,null]
     const hasPotential=g.steps.some(s=>s.state==='pending'&&s.plan.ending==='cp-potential')
@@ -97,7 +99,7 @@ const deviceQueue = (() => {
     })
     const refresh=()=>{go.disabled=!approve.checked||!!(retry&&!retry.checked)||!!(timedApproval&&!timedApproval.checked)||!!(chargeApproval&&!chargeApproval.checked)||!!(potentialApproval&&!potentialApproval.checked)}
     approve.onchange=refresh;if(retry)retry.onchange=refresh;if(timedApproval)timedApproval.onchange=refresh;if(chargeApproval)chargeApproval.onchange=refresh;if(potentialApproval)potentialApproval.onchange=refresh;refresh()
-    const limits=sample?[el('p',envelope.connection+' · USB '+envelope.usbSerial),el('p',t('原参比保护范围 ','Reference limits ')+envelope.minPotentialV+' … '+envelope.maxPotentialV+' V · |I| < '+envelope.maxCurrentA*1000+' mA'+(g.steps.some(s=>s.plan.program.control!=='current')?' · '+t('恒电位与扫描启动容差 ','Potential/scan startup tolerance ')+envelope.startupToleranceV*1000+' mV':'')),el('p',t('端子实际关断尚待独立核验。停止或异常将终止整个序列。','Physical shutdown awaits independent verification. Stop or fault ends the sequence.'))]:[]
+    const limits=sample?[el('p',envelope.connection+' · USB '+envelope.usbSerial),el('p',noiseOnly?t('ECN 仅对采集中的通道检查读数。','ECN checks only the channels being recorded.'):t('原参比保护范围 ','Reference limits ')+envelope.minPotentialV+' … '+envelope.maxPotentialV+' V · |I| < '+envelope.maxCurrentA*1000+' mA'+(g.steps.some(s=>s.plan.program.control!=='current')?' · '+t('恒电位与扫描启动容差 ','Potential/scan startup tolerance ')+envelope.startupToleranceV*1000+' mV':'')),el('p',t('端子实际关断尚待独立核验。停止或异常将终止整个序列。','Physical shutdown awaits independent verification. Stop or fault ends the sequence.'))]:[]
     dialog(sample?t('核对样品序列','Review sample sequence'):t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...limits,...details,a,...(timedRow?[timedRow]:[]),...(chargeRow?[chargeRow]:[]),...(potentialRow?[potentialRow]:[]),...(z?[z]:[]),go])
   }
   async function abort(){

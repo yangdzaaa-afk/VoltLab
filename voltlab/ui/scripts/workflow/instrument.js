@@ -1112,6 +1112,24 @@ function sampleUnavailable(supported) {
     ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
     : instrumentLabel('此方法的样品采集驱动尚未接入。可继续编辑方案。', 'No sample driver for this method yet. Plans remain editable.')
 }
+function showNoiseProgram(box, p) {
+  const t = instrumentLabel
+  const label = p.noiseSignal === 'IU' ? t('电流与电压同步', 'Simultaneous current and voltage') :
+    p.noiseSignal === 'I' ? t('电流噪声', 'Current noise') : t('电压噪声', 'Voltage noise')
+  const envelope = p.sampleEnvelope
+  box.append(el('p', label + ' · ' + p.points + ' × ' + p.interval + ' s · ' + t('静置 ', 'Quiet ') + p.noiseQuietSeconds + ' s'))
+  box.append(el('p', t('ECN 专用接线 · 两支相同电极在同一溶液中，CE 不用。', 'ECN · Matched electrodes in one solution. Leave CE disconnected.')))
+  box.append(el('p', t('零点核对容差 ±', 'Zero check tolerance ±') + Number((envelope.startupToleranceV * 1000).toPrecision(8)) + ' mV'))
+  if (Math.abs(p.durationSeconds - p.finalSeconds) > 1e-9) {
+    box.append(el('p', t('设定时长 ', 'Duration ') + p.durationSeconds + ' s · ' + t('完整采样末点 ', 'Last complete interval ') + Number(p.finalSeconds.toPrecision(10)) + ' s'))
+  }
+  if (p.noiseSignal !== 'U') box.append(el('p', t('灵敏度 ', 'Sensitivity ') + p.sensitivity + ' A/V · |I| < ' + envelope.maxCurrentA + ' A'))
+  else box.append(el('p', t('电压单通道不采集电流，无法按电流停止。', 'Voltage-only input cannot stop on current.')))
+  if (p.requiresReference) {
+    box.append(el('p', t('另接参比 · 初读范围 ', 'Reference required · Initial range ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ×' + p.gain))
+    box.append(el('p', t('保存初始基线。电压噪声不加 RHE 偏移。', 'The initial baseline is stored. Voltage noise has no RHE shift.')))
+  }
+}
 async function refreshSampleEntry() {
   const button = $('runPlanSample'), note = $('samplePlanStatus')
   if (!button || !note) return
@@ -1133,7 +1151,9 @@ async function refreshSampleEntry() {
     }
     note.textContent = ready
       ? instrumentLabel('启动前请核对实际设定与保护范围。多项测量请先加入实验序列。', 'Review setpoints and limits before starting. Add steps to the sequence for multiple measurements.')
-      : sampleUnavailable(state.supported)
+      : method === 'ecn' && state.supported
+        ? instrumentLabel('请在本机工作站设置中选择 ECN 专用接线。', 'Select ECN wiring in workstation settings.')
+        : sampleUnavailable(state.supported)
   } catch {
     if (revision !== sampleEntryRevision || tech !== method) return
     note.textContent = instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
@@ -1206,11 +1226,12 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('strong', heading))
   if (sample) {
     box.append(el('p', instrumentLabel('接线或负载  ', 'Reviewed sample connection: ') + envelope.connection))
-    if (program.control === 'open-circuit') showOpenCircuit(box, program)
+    if (program.control === 'noise') showNoiseProgram(box, program)
+    else if (program.control === 'open-circuit') showOpenCircuit(box, program)
     else box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
     if (program.control === 'current') showCurrentProgram(box, program, reviewed.raw)
     else if (program.control === 'stripping') showStripping(box, program, reviewed.raw)
-    else if (program.control !== 'open-circuit' && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
+    else if (!['open-circuit', 'noise'].includes(program.control) && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
@@ -1426,13 +1447,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   if (varying && !sample) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))
   if (!sample && label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
-  if (reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
+  if (program.control !== 'noise' && reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
     box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
       reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + (sample
         ? instrumentLabel(' V。扫速、相对幅度和时间不变。', ' V. Scan rate, relative amplitudes and timing do not change.')
         : instrumentLabel(' V。扫速、相对幅度和时间不变。此台架仍只显示和保存实际原始值；RHE 条件仅保留为设计审核依据。', ' V. Scan rate, relative amplitudes and timing do not change. The bench still displays and saves actual raw values; RHE conditions are design audit only.'))))
   }
-  if (reviewed.coordinateAudit?.sourceCurrentBasis === 'density') {
+  if (program.control !== 'noise' && reviewed.coordinateAudit?.sourceCurrentBasis === 'density') {
     const area = reviewed.coordinateAudit.inputPlan.area
     box.append(el('p', instrumentLabel(
       `方案面积 ${area} cm²。电流密度已乘以面积，下方显示实际设定电流（mA）。`,
@@ -1445,7 +1466,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const name = (psaEndpoint || beEndpoint) && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }
-  box.append(el('p', instrumentLabel('下方为仪器实际使用的原始参比设定及绝对电流。', 'Instrument settings use the original reference and absolute current.')), verified)
+  box.append(el('p', program.control === 'noise'
+    ? instrumentLabel('测量自然波动，无外加激励。', 'Measure spontaneous fluctuations with no applied waveform.')
+    : instrumentLabel('下方为仪器实际使用的原始参比设定及绝对电流。', 'Instrument settings use the original reference and absolute current.')), verified)
   const statusLine = el('p', instrumentLabel('正在读取可用本机端口…', 'Reading available local ports…'))
   box.append(statusLine)
   dialog(sample ? instrumentLabel('核对并测量样品', 'Review and acquire sample') : instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])
@@ -1456,7 +1479,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const isolated = el('input', '')
   isolated.type = 'checkbox'
   const confirmation = el('label', '')
-  confirmation.append(isolated, document.createTextNode(sample
+  confirmation.append(isolated, document.createTextNode(program.control === 'noise'
+    ? instrumentLabel(' 已核对 ECN 专用接线、采集通道与限值，仪器空闲，端口正确。', 'I checked ECN wiring, channels and limits. Instrument idle, correct port confirmed.')
+    : sample
     ? instrumentLabel(' 仪器空闲、端口正确，实际样品接线符合上方审核条件，已核对电位与电流保护范围。', ' Instrument idle, correct port confirmed; actual sample wiring matches the reviewed connection above, and I confirm the potential and current protection limits.')
     : we1
     ? instrumentLabel(' 仪器空闲，已确认端口，只接原科思特 WE1 模拟电解池，无其他样品或负载。', ' Instrument idle, port confirmed; only the original Corrtest WE1 dummy cell connected, no other load or sample.')

@@ -323,9 +323,30 @@ class Link:
                 if not check_turn(True):
                     raise IOError("Tafel 段间退出回显异常，未重新设定电位")
             elif self.stop_reply:
-                if packet != bytes((1, 0, 0, 0)) and not (
-                    packet == bytes((11, 0, 1, 0, 0, 128))
-                    and self.trace.get("series", {}).get("spec", {}).get("method") in ("ACV", "SHACV")
+                # The 21.02 ECN voltage path leaves its input selector
+                # before slot 1. Never permit this as a generic post-ESC command.
+                spec = series.get("spec", {})
+                voltage_noise = (
+                    series.get("load") == "sample"
+                    and series.get("input_only") is True
+                    and series.get("launched") is True
+                    and spec.get("method") == "ECN"
+                    and spec.get("channel") in ("U", "IU")
+                )
+                if voltage_noise and (
+                    packet != bytes((47, 0, 0, 0))
+                    or size
+                    or stream
+                    or wait_ms != (3 if spec["channel"] == "IU" else 0)
+                ):
+                    raise IOError("ECN 电压输入退出顺序不符")
+                if (
+                    not voltage_noise
+                    and packet != bytes((1, 0, 0, 0))
+                    and not (
+                        packet == bytes((11, 0, 1, 0, 0, 128))
+                        and self.trace.get("series", {}).get("spec", {}).get("method") in ("ACV", "SHACV")
+                    )
                 ):
                     raise IOError("需先发送退出请求")
                 self._resume()
