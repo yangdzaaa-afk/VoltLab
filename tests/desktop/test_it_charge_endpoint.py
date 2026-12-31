@@ -323,3 +323,51 @@ def test_new_fractional_axis_preserves_native_counter_and_legacy(api, monkeypatc
     trace["time_axis"]="invalid"
     with pytest.raises(ValueError,match="时间轴"):
         we1_data.items(verify(trace))
+
+
+@pytest.mark.parametrize("mv", range(-10, 11))
+def test_review_every_integer_mv_in_existing_fixed_range(api, monkeypatch, mv):
+    from voltlab.acquisition.checks import common, native_adc
+
+    row = design(voltage=f"{mv / 1000:.3f}", dt=".125")
+    monkeypatch.setattr("voltlab.desktop.controllers.capture.candidates",
+                        lambda: pytest.fail("review opened serial"))
+    q = review(api, row)
+    cfg, _ = we1_plan.resolve(row)
+    assert cfg["profile"]["mv"] == mv and cfg["reverse"] == (mv < 0)
+    p = we1_check.program(**we1_check.configuration(cfg))
+    native = native_adc.timed(mv, 125, 8, common.RANGE)
+    assert p.range_code == common.RANGE and p.sensitivity == common.SENSITIVITY
+    assert (p.setup, p.request, p.finish) == (native.setup, native.request, native.finish)
+    assert int.from_bytes(p.request[4:6], "little") == 32768 + 10 * mv
+    assert p.setup[9][0] == bytes.fromhex("03000100") + (32768 + 10 * mv).to_bytes(2, "little")
+    assert q["program"]["points"] == 8 and "loadLimits" not in q
+
+
+@pytest.mark.parametrize("voltage", ["-.011", ".011", "-.0061", ".0061", ".0001"])
+def test_fixed_range_rejects_outside_or_off_grid_before_open(api, monkeypatch, voltage):
+    monkeypatch.setattr("voltlab.desktop.controllers.capture.candidates",
+                        lambda: pytest.fail("invalid input opened serial"))
+    row = design(voltage=voltage)
+    assert not api.call("instrumentPlanReview", {"row": row, "scope": SCOPE})["ok"]
+
+
+@pytest.mark.parametrize("mv", [-6, 6])
+def test_new_grid_capture_vlt_and_restore(api, monkeypatch, tmp_path, mv):
+    row = design(voltage=f"{mv / 1000:.3f}")
+    wire, plan = wirepoints(monkeypatch, row, [mv * 1e-6] * 10)
+    r = start(api, review(api, row))
+    api._session.thread.join(5)
+    status = call(api, "poll")
+    assert status["state"] == "complete", status
+    [(name, (_, x, y, _))], settings, state = sessions.load(tmp_path / r["record"])
+    assert state == "complete" and len(x) == 10 and x[-1] == pytest.approx(1)
+    assert all(v * mv > 0 for v in y)
+    trace = name.metadata["WE1 原始记录"]
+    assert trace["configuration"]["profile"]["mv"] == mv
+    assert verify(trace).plan.request == plan.request
+    assert settings["plannedDeviceCheck"]["row"] == row
+    (_, ids), use, restored = call(api, "restore", r["record"])
+    assert restored == "complete" and ids
+    assert call(api, "preview", dict(ids=ids, o=use))
+    assert wire.stops == 2 and not wire.steps

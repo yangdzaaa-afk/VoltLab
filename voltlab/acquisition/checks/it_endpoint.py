@@ -9,7 +9,10 @@ from . import native_adc, we1_range
 from .common import RANGE, Internal
 
 INTERVALS_MS = native_adc.TIMED_MS
-LEVELS_MV = (-10, -5, 0, 5, 10)
+# Retain the original low-amplitude envelope and fixed current guard.
+# The timed DAC encodes every integer mV; the five legacy settings
+# were bench replay examples, not a discrete DAC or timer restriction.
+MAX_LEGACY_MV = 10
 PROFILE_KEYS = {"ms", "count", "mv", "charge_pc"}
 CHARGE_SCALE = 10**12
 # Use the observed uncompressed 21.02 display domain. Above this the
@@ -44,7 +47,7 @@ def bounds(profile):
         or (
             profile["range_code"] not in we1_range.CODES or abs(profile["mv"]) > we1_range.START_MV
             if "range_code" in profile
-            else profile["mv"] not in LEVELS_MV
+            else abs(profile["mv"]) > MAX_LEGACY_MV
         )
         or profile["ms"] not in INTERVALS_MS
         or not 2 <= profile["count"] <= MAX_COUNT
@@ -52,7 +55,7 @@ def bounds(profile):
         or not 0 <= profile["charge_pc"] <= LIMIT_CHARGE_PC
     ):
         raise ValueError(
-            "i-t WE1 在 100 µA/V 支持 0、±5、±10 mV，1 或 10 mA/V 按负载校验，11–50000 ms 整数间隔，2–256000 点（原厂未合并数据区间），最长 500000 s，选填电量截止至 100000 C"
+            "i-t WE1 在 100 µA/V 支持 ±10 mV 内整数毫伏，1 或 10 mA/V 按负载校验，11–50000 ms 整数间隔，2–256000 点（原厂未合并数据区间），最长 500000 s，选填电量截止至 100000 C"
         )
 
 
