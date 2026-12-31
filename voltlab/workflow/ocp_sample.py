@@ -125,7 +125,7 @@ def verify(native, program, audit, items, envelope, summary, state):
         or stop.marker != len(trailer.MARKER)
         or stop.missing
         or complete
-        and (stop.excess or stop.interrupted)
+        and stop.interrupted
     ):
         raise ValueError("开路电位计划、输入状态或结束记录不完整")
     expected = (*native.setup, (native.request, 0), *native.finish)
@@ -157,5 +157,12 @@ def verify(native, program, audit, items, envelope, summary, state):
         ocpt_run.validate_counts(raw, spec)
         data.append(spec, i, raw, stamp)
         previous = stamp
+    if complete and (stop.excess or "post_stop_input_hex" in series):
+        if (
+            series.get("post_stop_input_hex") != raw.hex()
+            or series.get("final_input_hex") != raw.hex()
+            or not ocpt_run.repeated_ocp_word(trace, spec, raw)
+        ):
+            raise ValueError("开路停止后的额外字与原码或回执不一致")
     if not data.matches(items, n) or np.max(np.abs(data.rows[:, 1])) >= spec.overflow_at:
         raise ValueError("开路电位原码复算与测量、标度或提醒记录不符")

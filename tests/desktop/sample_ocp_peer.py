@@ -35,15 +35,17 @@ def transcript(row, fault=None):
             ch.size, "little"
         )
     wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
-    if fault in ("prequeued", "inflight"):
+    if fault in ("prequeued", "inflight", "matching", "different"):
         word = wire.words[-1]
         if fault == "prequeued":
             wire.words[-1] += word
         else:
-            wire.events[-2] = (bytes([27]), word)
+            wire.events[-2] = (bytes([27]), bytes(2) if fault == "different" else word)
     wire.finish_at = len(wire.events)
     for pkt, _ in native.finish:
         tx(pkt)
+    if fault in ("matching", "different"):
+        wire.events[wire.finish_at] = (bytes([85]), bytes([224]) * 5 + bytes([85]))
     if fault == "exit":
         wire.events[-1] = (b"exit mismatch", b"")
     return peer

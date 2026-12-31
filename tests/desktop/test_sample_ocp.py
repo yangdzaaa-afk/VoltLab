@@ -180,3 +180,41 @@ def test_ocp_short_failure_retains_exact_word(api, sample, n):
     assert data["words"] == [int.from_bytes(w, "little") for w in calls[0].words[:n]]
     assert data["trace"]["series"]["rejected"]["raw_hex"] == calls[0].words[n].hex()
     assert data["count"] == n and data["trace"]["closed"]
+
+
+@pytest.mark.parametrize("sample", ["matching", "different"], indirect=True)
+def test_ocp_guarded_stop_word(api, sample):
+    from copy import deepcopy
+
+    from voltlab.workflow import sample_receipt
+
+    calls, _ = sample
+    g, p = prepare(api, sample, experiment(dt="0.005", duration="1"))
+    _, out = finished(api, p, next_(api, p))
+    group = worklist.load(g["key"])
+    step = group["steps"][0]
+    path = worklist.record_path(step)
+    items, o, state = sessions.load(path)
+    name, (_, x, _, _) = items[0]
+    trace = name.metadata["样品采集核查"]
+    assert len(x) == 200 and len(calls) == 1
+    if trace["stop"]["tail_hex"].startswith("0000"):
+        assert out["state"] == "stopped" and state == "incomplete"
+        assert out["error"] and not api.call("deviceQueueAdvance", p)["ok"]
+        return
+    assert out["state"] == "running" and out["done"] == 1 and not out["error"], out
+    assert state == "complete" and "停止阶段" in name.metadata
+    summary = sessions.describe(path)
+    sample_receipt.inspect(group, step, items, o, state, summary)
+    for key, value in (
+        ("before_esc", 2),
+        ("after_esc", [0, 13]),
+        ("first_esc_write_ms", 9),
+        ("tail_hex", "00ff" + trace["stop"]["tail_hex"][4:]),
+        ("replies", ["55", "aa"]),
+    ):
+        bad = deepcopy(trace)
+        bad["stop"][key] = value
+        name.metadata["样品采集核查"] = bad
+        with pytest.raises(ValueError):
+            sample_receipt.inspect(group, step, items, o, state, summary)

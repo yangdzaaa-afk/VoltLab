@@ -433,6 +433,8 @@ class SampleStream(Stream):
             if driver_error is not None:
                 raise driver_error
             series = self.trace.get("series", {})
+            if self.ocp and series.get("post_stop_input_hex"):
+                self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
             endpoint = series.get("endpoint")
             if endpoint and self.method == "i-t":
                 self.info["截止原因"] = endpoint["reasons"]

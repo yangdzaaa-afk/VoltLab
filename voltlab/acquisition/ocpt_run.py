@@ -255,6 +255,7 @@ def _collect(link, spec, received, cancel, *, offset=0, origin=None, retain_reje
         read_at = perf_counter()
         elapsed = read_at - start
         if observe_final:
+            series["final_input_hex"] = raw.hex()
             series["final_read_ms"] = round(1000 * (read_at - last_start), 3)
         try:
             validate_counts(raw, frame)
@@ -303,6 +304,58 @@ def execute(link, interval, t, coeff, ready, received, cancel):
     receive(link, spec, setup(interval), _series(t), ready, received, cancel)
 
 
+def repeated_ocp_word(trace, spec, last):
+    """22.02 OCPT only. No inference about when the device generated a word.
+
+    A complete two-byte read first visible after ESC1 may match the last
+    sample. Verify it separately from the accepted stream. A clean marker
+    alone or a matching ADC value alone is insufficient.
+    """
+    from .trailer import inspect
+
+    series, stop = trace["series"], trace["stop"]
+    receipt = inspect(stop)
+    depth = stop.get("after_esc")
+    elapsed = [series.get("final_delivery_ms"), stop.get("first_esc_write_ms")]
+    exit_packets = finish()
+    ending = trace["steps"][-len(exit_packets) :]
+    return (
+        (trace["firmware"].get("version"), trace["firmware"].get("revision")) == ("22.02", "2022-10-11")
+        and series.get("input_only") is True
+        and series.get("load") == "sample"
+        and spec.method == "OCPT"
+        and spec.mode == spec.size == 2
+        and series.get("received") == spec.length
+        and "rejected" not in series
+        and not series.get("partial_hex")
+        and not series.get("partial_bytes")
+        and type(last) is bytes
+        and len(last) == spec.size
+        and stop.get("format") == 1
+        and stop.get("sent") == 2
+        and receipt.excess == spec.size
+        and receipt.marker == len(MARKER)
+        and not receipt.interrupted
+        and not receipt.missing
+        and receipt.tail == last + MARKER
+        and type(stop.get("before_esc")) is int
+        and stop["before_esc"] == 0
+        and depth == [spec.size, spec.size + len(MARKER)]
+        and all(type(v) is int for v in depth)
+        and all(type(v) in (int, float) and v >= 0 for v in elapsed)
+        and sum(elapsed) < 1000 * spec.interval
+        and type(stop.get("quiet_ms")) in (int, float)
+        and 400 <= stop["quiet_ms"] <= 3500
+        and stop.get("replies") == ["e0e0e0e0e055", "aa"]
+        and trace.get("exit_sequence") == "sent"
+        and len(ending) == len(exit_packets)
+        and all(
+            x.get("complete") is True and x.get("request_hex") == packet.hex()
+            for x, (packet, _) in zip(ending, exit_packets, strict=True)
+        )
+    )
+
+
 def receive(link, spec, settings, request, ready, received, cancel, *, sample=False):
     """Shared OCPT protocol. The settings do not include a cell-on command."""
     series = link.trace["series"]
@@ -342,8 +395,13 @@ def receive(link, spec, settings, request, ready, received, cancel, *, sample=Fa
         series["state"] = "review"
         raise IOError("开路采集终止标记不完整")
     if completed and link.trace["stop"]["excess_bytes"]:
-        series["state"] = "review"
-        raise IOError("已分离尾部字节，需复核其含义和数量")
+        if sample and repeated_ocp_word(
+            link.trace, spec, bytes.fromhex(series.get("final_input_hex", ""))
+        ):
+            series["post_stop_input_hex"] = series["final_input_hex"]
+        else:
+            series["state"] = "review"
+            raise IOError("已分离尾部字节，需复核其含义和数量")
     series["state"] = "complete" if completed else "cancelled"
 
 
