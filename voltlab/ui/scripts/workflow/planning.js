@@ -369,6 +369,17 @@ function planAcquisitionInfo(program) {
       ? planLabel('待本机标定', 'Calibration needed')
       : planLabel('未映射', 'Unmapped')
   add(planLabel('原厂主请求', 'Primary request'), encoding)
+  if (program.method === 'HMV' && program.rotationTableWords) {
+    const rpm = value => Number(value.toPrecision(6))
+    add(planLabel('目标转速范围', 'Target rotation range'), rpm(program.rotationMinRPM) + ' – ' + rpm(program.rotationMaxRPM) + ' rpm')
+    add(planLabel('调制计划', 'Modulation'), program.rotationTableWords + planLabel(' 个设定值/周期 · 每步 ', ' settings/cycle · ') + program.periodCount + planLabel(' 周期', ' cycles/step'))
+  }
+  if (program.method === 'PSA' && program.ending === 'device-tagged-end') {
+    add(planLabel('原始参比电位', 'Original reference'), program.depositionV + ' → ' + program.endpointV + ' V')
+    add(planLabel('沉积时长', 'Deposition'), program.depositionSeconds + ' s')
+    add(planLabel('溶出电流幅值与间隔', 'Stripping magnitude and interval'), program.strippingCurrentMA + ' mA · ' + Number((program.strippingIntervalSeconds * 1000).toPrecision(9)) + ' ms')
+    add(planLabel('溶出截止', 'Stripping end'), planLabel('仪器结束包 · 仅预览 ', 'Device end marker · preview only ') + program.previewOnlySeconds + ' s')
+  }
   add(planLabel('采集与存档', 'Capture and save'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
   const evidence = {
     'editor-we1': program.method === 'HMV'

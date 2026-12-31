@@ -44,7 +44,11 @@ def preview_wave(_api, _cmd, p):
     from .plan_status import status
 
     report = waveform(p)
-    report["coordinateAudit"] = compile_operating_plan({k: v for k, v in p.items() if k != "paper"})
+    # Full/zoom and plot styling belong only to the preview. Do not let
+    # them invalidate the real editor row, or relax the driver whitelist.
+    report["coordinateAudit"] = compile_operating_plan(
+        {k: v for k, v in p.items() if k not in ("paper", "detail")}
+    )
     report["nativeProgram"] = status(report["coordinateAudit"])
     return report
 

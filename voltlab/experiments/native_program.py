@@ -9,6 +9,7 @@ from voltlab.acquisition.checks import (
     dac,
     electrolysis,
     frequency,
+    hydrodynamic,
     native_adc,
     noise,
     spectral,
@@ -199,8 +200,21 @@ def compile_requests(audit, *, coeff=None):
                     out.update(switch="potential", nominalPoints=None)
                     out["notes"].append("电位优先，恒流段实收点数随到达限值的时刻变化。保持段单独计数")
             if tech == "psa":
+                out.update(
+                    depositionSeconds=float(f["deposit"]),
+                    strippingIntervalSeconds=p.sample_us / 1e6,
+                    strippingCurrentMA=p.ma,
+                    previewOnlySeconds=float(f["duration"]),
+                    depositionV=float(f["ei"]),
+                    endpointV=float(f["ef"]),
+                    inputSpanV=p.span,
+                    ending="device-tagged-end",
+                    nominalPoints=None,
+                )
                 out["notes"].append("duration 仅预览，溶出以仪器结束包为准")
-            if callable(p.request) and coeff is None:
+            if callable(p.request) and (
+                coeff is None or tech == "psa" and not {"channel", "span", "zero", "gain"} <= coeff.keys()
+            ):
                 out.update(encoding="calibration", required="本机电位量程标定")
                 if tech == "cp" and p.current_count:
                     out["required"] += "及保持电位标定"
@@ -316,9 +330,42 @@ def compile_requests(audit, *, coeff=None):
             wave = resolve_modulation(raw)
             if not wave or wave.count != audit["nominalPoints"]:
                 raise ValueError("调制波形与请求时序不匹配")
-            out.update(encoding="calibration", required="DAC 参考系数及波形表", points=wave.count)
+            out.update(points=wave.count)
             if tech == "hmv":
+                out.update(
+                    rotationMinRPM=min(wave.speeds),
+                    rotationMaxRPM=max(wave.speeds),
+                    periodCount=wave.cycles,
+                    intervalS=wave.cycles / float(f["modfreq"]),
+                    rotationTableWords=len(wave.speeds),
+                )
                 out["notes"].append("涉及背面转速控制口，零转速也要确认 RDE 接线")
+                if coeff is None or "ratio" not in coeff:
+                    out.update(
+                        encoding="calibration", required="HMV 转速表及电位请求需要本机 DAC 参考系数"
+                    )
+                else:
+                    # Rebuild both the 200-word table and the fine potential
+                    # increment. A slot-51 hash alone cannot identify an RPM edit.
+                    coded = hydrodynamic.hmv(
+                        float(f["ei"]),
+                        float(f["ef"]),
+                        float(f["si"]) / 1000,
+                        wave.rpm,
+                        wave.modulation,
+                        float(f["modfreq"]),
+                        wave.cycles,
+                        decade=wave.decade,
+                        positive=wave.positive,
+                        ratio=coeff["ratio"],
+                    )
+                    if coded.count != wave.count or coded.speeds != wave.speeds:
+                        raise ValueError("HMV 标定后转速或采样点数与设计不一致")
+                    out.update(
+                        primary(method, [coded.request]), waveformSha256=sha256(coded.table).hexdigest()
+                    )
+            else:
+                out.update(encoding="calibration", required="DAC 参考系数及波形表")
         else:
             if (
                 "sens" in f

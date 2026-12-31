@@ -9,6 +9,7 @@ import pytest
 from tests.desktop.test_planned_capture import plan
 from tests.experiments.test_station import setup_row
 from tests.fixtures.we1 import COEFF
+from tools.verify.acquisition.modulation_preview import examples
 from tools.verify.acquisition.we1_editor import CASES, design
 from voltlab.acquisition import we1_check
 from voltlab.acquisition.checks import noise
@@ -27,6 +28,57 @@ def preview(row):
     assert report["dispatchable"] is report["sampleAllowed"] is False
     assert "token" not in json.dumps(report, allow_nan=False)
     return report
+
+
+@pytest.mark.parametrize("detail", ["full", "zoom"])
+@pytest.mark.parametrize(
+    "case", ["pulse-scv", "pulse-tafel", "pulse-hmv", "strip", "pulse-ssf", "pulse-ipad", "pulse-ftacv"]
+)
+def test_window_view_flags_are_not_instrument_options(monkeypatch, detail, case):
+    row = design(case)
+    received = []
+    monkeypatch.setattr(planning, "waveform", lambda p: received.append(p["detail"]) or {})
+    payload = dict(row, paper={}, detail=detail)
+    report = planning.preview_wave(None, None, payload)
+    assert received == [detail] and report["coordinateAudit"]["inputPlan"] == row
+    assert report["nativeProgram"] == preview(row)
+    assert any(route["matches"] for route in report["nativeProgram"]["routes"])
+    bad = planning.preview_wave(None, None, dict(payload, unknownControl=True))["nativeProgram"]
+    assert bad["encoding"] == "unmapped" and not any(route["matches"] for route in bad["routes"])
+
+
+def test_nonzero_rotation_needs_its_own_calibrated_table_and_does_not_match_zero_rpm():
+    row, _ = examples()
+    report = preview(row)
+    assert not any(r["matches"] for r in report["routes"])
+    assert report["encoding"] == "calibration" and report["rotationTableWords"] == 200
+    assert (report["rotationMinRPM"], report["rotationMaxRPM"]) == (100, 900)
+    assert report["intervalS"] == 1.2 and report["points"] == 15
+    info = describe(row, coeff=dict(ratio=1.0))
+    assert info["primarySlots"] == [51] and not info["dispatchable"]
+    row["fields"]["rpm"] = "625"
+    changed = describe(row, coeff=dict(ratio=1.0))
+    assert changed["bodySha256"] == info["bodySha256"]
+    assert changed["waveformSha256"] != info["waveformSha256"]
+    assert describe(row, coeff=dict(ratio=0))["encoding"] == "unmapped"
+
+
+def test_stripping_preview_is_not_a_stop_time_or_sample_count():
+    _, row = examples()
+    report = preview(row)
+    assert not any(r["matches"] for r in report["routes"])
+    assert report["ending"] == "device-tagged-end" and report["nominalPoints"] is None
+    assert report["depositionSeconds"] == 2 and report["strippingIntervalSeconds"] == 0.01
+    assert report["strippingCurrentMA"] == 0.02 and report["previewOnlySeconds"] == 4
+    assert describe(row, coeff={"ratio": 1.0})["encoding"] == "calibration"
+    coeff = dict(channel=1, span=report["inputSpanV"], zero=0.0, gain=1.0)
+    result = describe(row, coeff=coeff)
+    assert result["primarySlots"] == [28] and not result["dispatchable"]
+    row["fields"]["duration"] = "42"
+    changed = describe(row, coeff=coeff)
+    assert changed["bodySha256"] == result["bodySha256"] and changed["previewOnlySeconds"] == 42
+    row["fields"]["current"] = "0.03"
+    assert describe(row, coeff=coeff)["bodySha256"] != result["bodySha256"]
 
 
 def test_six_scan_segments_keep_the_user_step_instead_of_the_small_fixture_limit():

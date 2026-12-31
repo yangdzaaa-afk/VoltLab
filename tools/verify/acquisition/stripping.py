@@ -67,7 +67,11 @@ class StrippingHost(TaggedHost):
             return
         slot = self.frames[-1][0]
         if slot == 7:
-            assert not self.payload and self.cursor == len(self.rx) and len(self.monitor) < 50
+            # The emulated clock may deliver more than 50 slot-7 reads
+            # during an ordinary two-second deposition. Still bound the
+            # loop by the requested time and the synthetic ADC range.
+            assert not self.payload and self.cursor == len(self.rx)
+            assert len(self.monitor) < min(2048, int(self.plan.duration * 1000) + 1)
             i = len(self.monitor)
             data = struct.pack("<I", (32730 + i * 11) * 9999 + i)
             self.monitor.append(data)
