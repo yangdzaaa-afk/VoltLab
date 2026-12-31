@@ -996,6 +996,12 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', (switchCP ? instrumentLabel('阴极/阳极每段最多 ', 'Maximum cathodic/anodic readings per segment ') : instrumentLabel('阴极/阳极每段 ', 'Cathodic/anodic readings per segment ')) + reviewed.nativeCP.cathodicPoints + '/' + reviewed.nativeCP.anodicPoints + instrumentLabel('；共 ', '; segments ') + reviewed.nativeCP.segments + instrumentLabel(' 段。恒流段记录设定电流和实测电位。', '. Current-controlled periods record the set current and measured potential.')))
   }
   const pulse = program.externalProgram || program.internal
+  if (label === 'IPAD' && pulse?.phase_mv) {
+    box.append(el('p', pulse.phase_mv.join(' → ') + ' mV · ' + pulse.cycles + instrumentLabel(' 轮。积分窗以外的电流不参与平均。新组合待实机验证。', ' cycles. Only readings inside the integration window are averaged. New combinations await device verification.')))
+  }
+  if (label === 'SSF' && pulse?.start_mv != null) {
+    box.append(el('p', instrumentLabel('起始电位 ', 'Initial potential ') + pulse.start_mv + ' mV · ' + pulse.pairs.length + instrumentLabel(' 组扫描与阶跃。新组合待实机验证。', ' sweep/step pairs. New combinations await device verification.')))
+  }
   if (['SCV', 'TAFEL'].includes(label) && pulse?.start_mv != null) {
     const timing = label === 'SCV'
       ? instrumentLabel('阶梯周期 ', 'Step period ') + pulse.period_ms + ' ms · ' + instrumentLabel('采样窗 ', 'Sampling window ') + pulse.sample_us / 1000 + ' ms'

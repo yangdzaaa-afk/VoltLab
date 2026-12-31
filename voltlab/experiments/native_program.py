@@ -333,6 +333,10 @@ def compile_requests(audit, *, coeff=None):
                 plan = dummy.alternating.compile_plan(cfg)
             elif tech in ("scv", "tafel") and "start_mv" in cfg:
                 plan = dummy.linear_steps.compile_plan(cfg)
+            elif tech == "ssf" and "start_mv" in cfg:
+                plan = dummy.sweep_step.compile_plan(cfg)
+            elif tech == "ipad" and "phase_mv" in cfg:
+                plan = dummy.integrated.compile_plan(cfg)
             elif tech == "step" and "start_mv" in cfg:
                 plan = dummy.multistep.compile_plan(cfg)
             elif tech in ("ca", "cc") and "start_mv" in cfg:

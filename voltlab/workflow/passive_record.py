@@ -36,6 +36,28 @@ def verify(items, settings, state, *, prefix=False):
             or meta.get("起始电位 / mV") != p.mv
         ):
             raise ValueError("阶跃时序与原始计划不符")
+    if (
+        p.method == "SSF"
+        and p.variable
+        and (
+            meta.get("起始电位 / mV") != p.mv
+            or meta.get("扫描阶跃序列") != p.settings()["pairs"]
+            or meta.get("扫描增量 / mV") != p.increment
+            or meta.get("阶跃采样间隔 / ms") != p.sample_ms
+        )
+    ):
+        raise ValueError("SSF 段参数与原始计划不符")
+    if (
+        p.method == "IPAD"
+        and p.variable
+        and (
+            meta.get("电位序列 / mV") != list(p.levels)
+            or meta.get("各段时长 / ms") != list(p.durations)
+            or meta.get("积分计数") != list(p.windows)
+            or meta.get("积分窗 / ms") != p.window_ms
+        )
+    ):
+        raise ValueError("IPAD 积分参数与原始计划不符")
     if p.method == "STEP":
         schedule = p.schedule()
         if (
@@ -91,6 +113,14 @@ def verify(items, settings, state, *, prefix=False):
     if not prefix and state in ("complete", "stopped"):
         stop = meta.get("停止通信", {})
         receipt = passive_program.trailer.inspect(stop)
+        if "ssf_frame_bytes" in stop and (
+            p.method != "SSF"
+            or n >= p.count
+            or stop["ssf_frame_bytes"] != p.positions[n].reads * 4
+            or state != "stopped"
+            or not receipt.interrupted
+        ):
+            raise ValueError("SSF 停止片段与对应段的原码宽度不符")
         if (
             state == "complete"
             and p.method == "FTACV"

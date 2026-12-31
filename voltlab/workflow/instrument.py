@@ -359,6 +359,9 @@ class InstrumentStream(Stream):
             elif self.method == "SSF":
                 p = self.check
                 self.info.pop("采样间隔 / s")
+                if p.variable:
+                    self.info["起始电位 / mV"] = p.mv
+                    self.info["扫描阶跃序列"] = p.settings()["pairs"]
                 self.info.update(
                     {
                         "扫描增量 / mV": p.increment,

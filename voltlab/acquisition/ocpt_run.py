@@ -137,6 +137,8 @@ def _stop(link, *, abort=True):
     series = link.trace.get("series", {})
     if series.get("partial_bytes"):
         stop.update(partial_bytes=series["partial_bytes"], partial_hex=series["partial_hex"])
+        if series.get("spec", {}).get("method") == "SSF" and series.get("ssf_frame_bytes"):
+            stop["ssf_frame_bytes"] = series["ssf_frame_bytes"]
     observe_scan = series.get("external") is True and series.get("spec", {}).get("method") in (
         "CV",
         "LSV",
@@ -222,6 +224,8 @@ def _collect(link, spec, received, cancel):
     ack_at = start + spec.interval
     for index in range(spec.length):
         frame = spec.at(index)[0] if spec.method == "SSF" else spec
+        if spec.method == "SSF":
+            series["ssf_frame_bytes"] = frame.size
         partial = bytearray()
         # One bounded waiting period per point, including short reads.
         # The first word includes a startup conversion. Real arrival was

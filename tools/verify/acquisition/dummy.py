@@ -336,6 +336,7 @@ class InternalHost(Host):
             "CV",
             "LSV",
             "TAFEL",
+            "IPAD",
             "SCV",
             "i-t",
             "DPV",
@@ -346,7 +347,7 @@ class InternalHost(Host):
             "STEP",
             *dummy.amperometric.MEASURED,
         )
-        switch = 19 if plan.method in (*dummy.amperometric.MEASURED, "DNPV", "STEP") else 17
+        switch = 19 if plan.method in (*dummy.amperometric.MEASURED, "DNPV", "STEP", "IPAD") else 17
         if external_adc:
             # Check the independent host transcript, including the two
             # separate 1 ms sleeps around the external switch.

@@ -20,6 +20,8 @@ from voltlab.workflow import sessions
 
 PASSIVE_CASES = {
     "ftacv": (8192, 4128, "外接往返"),
+    "ipad": (83, 10, "83 轮"),
+    "ssf": (15, 10, "起始电位 5 mV"),
     "scv": (27, 9, "阶梯周期 125 ms"),
     "tafel": (25, 8, "扫速 2.5 mV/s"),
     "acv": (17, 5, "80 Hz"),
@@ -32,10 +34,17 @@ PASSIVE_CASES = {
 
 def scenario(case):
     if case in PASSIVE_CASES:
-        from tests.desktop import test_ac_sweep, test_linear_steps, test_step_sequences
+        from tests.desktop import (
+            test_ac_sweep,
+            test_linear_steps,
+            test_phase_sequences,
+            test_step_sequences,
+        )
 
         row = design("pulse-" + case)
         fields = {
+            "ipad": test_phase_sequences.IPAD,
+            "ssf": test_phase_sequences.SSF,
             "scv": test_linear_steps.SCV,
             "tafel": test_linear_steps.TAFEL,
             "ftacv": dict(segments="2"),
@@ -62,7 +71,9 @@ def exercise(api, case, home, release):
     ev(f"setBasis('raw');pick('{tech}');true")
     channels = 3 if case in ("acv", "shacv") else 1
     clock_field = (
-        "freq"
+        "repeat"
+        if case == "ipad"
+        else "freq"
         if case == "ftacv"
         else "period"
         if channels == 3 or case == "scv"
@@ -243,9 +254,13 @@ def main():
 
             plan = passive_program.resolve(configuration(case, d["fields"]))
             wire, _ = install_peer(mp, case, plan)
-            remaining = (plan.count - PASSIVE_CASES[case][1]) * plan.channel(
-                dict(zero=0.0, gain=1.0)
-            ).size
+            start = PASSIVE_CASES[case][1]
+            spec = plan.channel(dict(zero=0.0, gain=1.0))
+            remaining = (
+                sum(spec.at(i)[0].size for i in range(start, plan.count))
+                if case == "ssf"
+                else (plan.count - start) * spec.size
+            )
         elif case == "cp-potential":
             wire, _ = test_cp_switching.simulate(mp, d)
             remaining = (67 - 18) * 5 + 1

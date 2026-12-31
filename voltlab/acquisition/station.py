@@ -409,6 +409,8 @@ class Station:
                 *dummy.alternating.WAVE_COUNTS,
             ):
                 raise ValueError("可调阶跃和交流程序仅支持实验电脑本机 USB")
+            if trial.method in ("IPAD", "SSF") and trial.variable:
+                raise ValueError("可调 IPAD 和 SSF 程序仅支持实验电脑本机 USB")
             if isinstance(trial, dummy.linear_steps.Scan):
                 raise ValueError("可调 SCV 和 Tafel 程序仅支持实验电脑本机 USB")
             if isinstance(trial, (dummy.pulse_scan.Scan, dummy.amperometric.Sequence)):

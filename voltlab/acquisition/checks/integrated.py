@@ -27,6 +27,7 @@ class Program(Internal):
     levels: tuple[int, ...]
     durations: tuple[int, ...]
     windows: tuple[int, ...]
+    variable: bool = False
 
     @property
     def pulse(self):
@@ -35,7 +36,7 @@ class Program(Internal):
     def settings(self):
         return dict(
             method=self.method,
-            levels=list(self.levels),
+            **({"phase_mv": list(self.levels)} if self.variable else {"levels": list(self.levels)}),
             durations_ms=list(self.durations),
             cycles=self.count,
         )
@@ -54,8 +55,12 @@ def _slope(start, end, ticks):
 
 
 def build(levels, durations_ms, cycles):
-    if type(cycles) is not int or not 5 <= cycles <= MAX_CYCLES:
-        raise ValueError("IPAD 内置电阻检查需 5 至 60 轮")
+    return _compile(levels, durations_ms, cycles, False)
+
+
+def _compile(levels, durations_ms, cycles, variable):
+    if type(cycles) is not int or not 5 <= cycles <= (65535 if variable else MAX_CYCLES):
+        raise ValueError("IPAD 重复次数超出范围")
     if (
         not isinstance(levels, list)
         or not isinstance(durations_ms, list)
@@ -63,8 +68,9 @@ def build(levels, durations_ms, cycles):
         or len(durations_ms) != 6
     ):
         raise ValueError("IPAD 需六段电位和时长")
-    if any(type(x) is not int or abs(x) > MAX_MV for x in levels):
-        raise ValueError("IPAD 内置电阻检查电位限 ±10 mV 范围内的整数")
+    limit = 3276 if variable else MAX_MV
+    if any(type(x) is not int or abs(x) > limit for x in levels):
+        raise ValueError(f"IPAD 各段电位限 ±{limit} mV 范围内的整数")
     if any(
         type(x) is not int or not lo <= x <= 1000 for x, lo in zip(durations_ms, MINIMUM_MS, strict=True)
     ):
@@ -72,7 +78,7 @@ def build(levels, durations_ms, cycles):
     if sum(durations_ms[1:3]) > MAX_SCAN_MS:
         raise ValueError("正反两段扫描合计最多 980 ms，避免累积计数超出已核对范围")
     period = sum(durations_ms)
-    if period * cycles > MAX_MS:
+    if not variable and period * cycles > MAX_MS:
         raise ValueError("IPAD 内置电阻检查总时长不超过 30 秒")
     times = tuple(single(ms / 1000) for ms in durations_ms)
     # Preserve the 21.02 sum of six binary32 times before rounding once.
@@ -120,10 +126,25 @@ def build(levels, durations_ms, cycles):
         levels=tuple(levels),
         durations=tuple(durations_ms),
         windows=windows,
+        variable=variable,
+        width=max(map(abs, levels)) if variable else 0,
     )
 
 
+def compile_plan(settings):
+    if set(settings) != {"method", "phase_mv", "durations_ms", "cycles"} or settings["method"] != "IPAD":
+        raise ValueError("IPAD 六段计划不完整或有多余选项")
+    return _compile(settings["phase_mv"], settings["durations_ms"], settings["cycles"], True)
+
+
 def resolve(settings):
+    if "phase_mv" in settings:
+        p = compile_plan(settings)
+        if p.width > 20:
+            raise ValueError("当前电阻夹具 IPAD 各段限 ±20 mV")
+        if p.count > 4000 or p.period_ms * p.count >= 3600000:
+            raise ValueError("当前 IPAD 采集缓存限 4000 轮，采集时长须短于 1 小时")
+        return p
     if set(settings) != {"method", "levels", "durations_ms", "cycles"} or settings["method"] != "IPAD":
         raise ValueError("IPAD 检查参数不完整或有多余选项")
     return build(settings["levels"], settings["durations_ms"], settings["cycles"])

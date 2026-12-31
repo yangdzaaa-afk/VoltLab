@@ -64,13 +64,21 @@ class Host(InternalHost):
             assert [(tx, echo) for tx, echo in self.records if tx[2:4] != b"\x02\0"] == [
                 (ECHO + tx, ECHO) for tx, _ in expected
             ]
-        if internal:
-            assert self.waits == [(i, delay) for i, (_, delay) in enumerate(expected, 1) if delay]
+        if not internal:
+            assert self.records[19][0] == ECHO + b"\x02\0\0\0"
+            expected.insert(19, (b"\x02\0\0\0", 17))
+        waits = []
+        for i, (_, delay) in enumerate(expected, 1):
+            if delay:
+                waits.append((i, delay))
+            if not internal and i in (19, 20):
+                waits.append((i, 1))
+        assert self.waits == waits, (self.waits, waits)
         assert self.tx == b"".join(tx for tx, _ in self.records)
         assert (
             self.start_V
             == dummy.preflight(
-                self.check, dict(channel=1, span=10.0, zero=self.f(0x1820), gain=self.f(0x1828)), 0
+                self.check, dict(channel=1, span=10.0, zero=self.f(0x1820), gain=self.f(0x1828)), p.mv
             )["potential_V"]
         )
         spec = p.channel(dict(zero=self.f(0x1820), gain=self.f(0x1828)))

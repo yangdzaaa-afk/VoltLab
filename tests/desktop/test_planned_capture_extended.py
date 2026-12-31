@@ -289,7 +289,7 @@ def test_real_editor_route_fixed_we1_methods(monkeypatch, tmp_path, method):
         ("dpa", {"cleanT": "0.1005"}),
         ("ddpa", {"clean2": "0.001"}),
         ("tpa", {"incr": "1"}),
-        ("ipad", {"peak": "0.011"}),
+        ("ipad", {"peak": "0.021"}),
         ("ssf", {"sequence": "-0.01:0.009:20:0.005:0.15"}),
         ("ftacv", {"total": "16384"}),
         ("cpcr", {"final": "0.06"}),

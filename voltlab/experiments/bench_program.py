@@ -205,7 +205,7 @@ def pulse_timed(method, raw):
 
 def complex_inner(method, raw):
     if method == "ipad":
-        return dict(
+        cfg = dict(
             method="IPAD",
             levels=[
                 integer(number(raw[k]) * 1000, "电位 mV")
@@ -217,9 +217,14 @@ def complex_inner(method, raw):
             ],
             cycles=integer(raw["repeat"], "重复次数"),
         )
+        if (
+            any(abs(v) > dummy.integrated.MAX_MV for v in cfg["levels"])
+            or sum(cfg["durations_ms"]) * cfg["cycles"] > dummy.integrated.MAX_MS
+        ):
+            cfg["phase_mv"] = cfg.pop("levels")
+        return cfg
     if method == "ssf":
-        if number(raw["ei"]) != 0:
-            raise ValueError("SSF 内阻仅支持起始电位 0 V")
+        start = integer(number(raw["ei"]) * 1000, "SSF 起始电位 mV")
         rows = (
             str(raw["sequence"])
             .strip()
@@ -232,12 +237,21 @@ def complex_inner(method, raw):
             [integer(number(v) * (1 if j == 2 else 1000), "扫阶参数") for j, v in enumerate(r.split(":"))]
             for r in rows
         ]
-        return dict(
+        cfg = dict(
             method="SSF",
             pairs=pairs,
             sample_ms=integer(number(raw["dt"]) * 1000, "采样间隔 ms"),
             increment=integer(raw["si"], "扫描增量 mV"),
         )
+        if not start:
+            # Keep the original plan schema for existing saved records.
+            try:
+                dummy.sweep_step.resolve(cfg)
+            except ValueError:
+                pass
+            else:
+                return cfg
+        return dict(cfg, start_mv=start)
     if (
         number(raw["ei"]) != 0
         or number(raw["amp"]) != 5

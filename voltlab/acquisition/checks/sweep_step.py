@@ -42,6 +42,7 @@ class Program(Internal):
     sample_ms: int
     increment: int
     positions: tuple[Position, ...]
+    variable: bool = False
 
     @property
     def duration(self):
@@ -50,6 +51,7 @@ class Program(Internal):
     def settings(self):
         return dict(
             method="SSF",
+            **({"start_mv": self.mv} if self.variable else {}),
             pairs=[list(row) for row in self.pairs],
             sample_ms=self.sample_ms,
             increment=self.increment,
@@ -92,7 +94,7 @@ class Input:
         if (
             self.method != "SSF"
             or type(self.length) is not int
-            or not 1 <= self.length <= MAX_POINTS
+            or not 1 <= self.length <= 4000
             or self.mode != 4
             or self.full_scale != 10.0
             or self.sensitivity != SENSITIVITY
@@ -108,8 +110,8 @@ class Input:
             segment, count, reads, div, ms = part
             if not (
                 last < segment <= 12
-                and 1 <= count <= MAX_POINTS
-                and reads in INCREMENTS
+                and 1 <= count <= 4000
+                and 1 <= reads <= 50
                 and 1 <= div <= 65535
                 and 1 <= ms <= 1000
             ):
@@ -173,11 +175,17 @@ def _timer(dt):
 
 
 def build(pairs, sample_ms, increment):
+    return _compile(pairs, sample_ms, increment, 0, False)
+
+
+def _compile(pairs, sample_ms, increment, start_mv, variable):
+    if type(start_mv) is not int or abs(start_mv) > 3276:
+        raise ValueError("SSF 起始电位超出 DAC 范围")
     if (
         type(sample_ms) is not int
-        or sample_ms not in INTERVALS_MS
+        or sample_ms not in (range(1, 1001) if variable else INTERVALS_MS)
         or type(increment) is not int
-        or increment not in INCREMENTS
+        or increment not in (range(1, 51) if variable else INCREMENTS)
     ):
         raise ValueError("请选择 SSF 的扫描增量和阶跃采样间隔")
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_PAIRS:
@@ -187,7 +195,8 @@ def build(pairs, sample_ms, increment):
     words = [0] * 152
     words[84:96] = [32768] * 12
     words[108:114] = [1] * 6
-    words[114:117] = [37, 32768, 32768]
+    dac = 32768 + 10 * start_mv
+    words[114:117] = [37, dac, 32768]
     words[122] = RANGE
     words[130] = words[133] = 1
     words[132] = increment
@@ -207,7 +216,14 @@ def build(pairs, sample_ms, increment):
         if not isinstance(row, list) or len(row) != 5 or any(type(v) is not int for v in row):
             raise ValueError("每组需填写起点、终点、扫速、阶跃电位与时长，均用整数")
         start, end, rate, hold, ms = row
-        if any(abs(v) > MAX_MV for v in (start, end, hold)) or rate not in RATES or not 0 <= ms <= MAX_MS:
+        if variable:
+            if max(map(abs, (start, end, hold))) > 3276 or not 0 <= ms <= 10000000:
+                raise ValueError(f"第 {j + 1} 组电位或时长超出编码范围")
+            if not 8 <= rate <= 200 or 1000 * increment % rate or 1000 * increment // rate > 1000:
+                raise ValueError("SSF 累积模式限 8–200 mV/s 且每个扫描点为 1–1000 整毫秒")
+        elif (
+            any(abs(v) > MAX_MV for v in (start, end, hold)) or rate not in RATES or not 0 <= ms <= MAX_MS
+        ):
             raise ValueError(f"第 {j + 1} 组电位限 ±10 mV，请核对扫速与时长")
         slot = 2 * j
         words[84 + slot : 86 + slot] = [32768 + 10 * start, 32768 + 10 * hold]
@@ -236,13 +252,18 @@ def build(pairs, sample_ms, increment):
             if ms < 3 * sample_ms or ms % sample_ms:
                 raise ValueError(f"第 {slot + 2} 段至少 3 个整间隔，时长填 0 可跳过")
             dt = single(sample_ms / 1000)
-            div = min(65535, 500 * sample_ms - 200)
+            div = min(65535, int(single((dt - 4 * single(0.0001)) / single(2e-6))))
             n = ms // sample_ms
+            ratio = single(ms / 1000) / dt
+            if n > 65535 or ratio < 3 or int(ratio + 0.001) != n:
+                raise ValueError(f"第 {slot + 2} 段按原厂精度点数不符、不足 3 点或超出 16 位计数")
             enable(slot + 1, n, _timer(dt), div)
             for i in range(1, n + 1):
                 elapsed += sample_ms
                 positions.append(Position(slot + 2, i, elapsed, single(i * dt), hold, sample_ms, div, 1))
-        if elapsed > MAX_MS or len(positions) > MAX_POINTS:
+        if variable and len(positions) > 256000:
+            raise ValueError("SSF 总点数超过原厂接收缓存")
+        if not variable and (elapsed > MAX_MS or len(positions) > MAX_POINTS):
             raise ValueError("SSF 内置电阻检查限 30 秒、600 点")
     # The native builder visits all sweeps, then all holds. Clocks using
     # the short timer leave the preceding long-timer factor unchanged.
@@ -258,11 +279,17 @@ def build(pairs, sample_ms, increment):
     # accumulates the actual per-segment intervals in integer milliseconds.
     limit = max(p.interval_ms for p in positions) / 1000
     timing = Timing(single(limit), len(positions), 4, *words[124:127], words[136], 0)
-    base = _setup(3, 32768, 4 if increment <= 2 else 5, second_filter=3 if increment <= 2 else 4)
+    band = 4 if increment <= 2 else 5 if increment < 30 or any(row[2] > 50 for row in pairs) else 6
+    base = _setup(
+        5 if increment >= 30 else 3,
+        dac,
+        band,
+        second_filter=3 if increment <= 2 else 4 if increment < 30 else 5,
+    )
     setup = (*base[:17], *base[9:11], *base[17:])
     return Program(
         "SSF",
-        0,
+        start_mv,
         limit,
         len(positions),
         timing,
@@ -273,10 +300,30 @@ def build(pairs, sample_ms, increment):
         sample_ms=sample_ms,
         increment=increment,
         positions=tuple(positions),
+        variable=variable,
+        width=max(abs(start_mv), *(abs(row[j]) for row in pairs for j in (0, 1, 3))) if variable else 0,
+    )
+
+
+def compile_plan(settings):
+    if (
+        set(settings) != {"method", "start_mv", "pairs", "sample_ms", "increment"}
+        or settings["method"] != "SSF"
+    ):
+        raise ValueError("SSF 扫描阶跃计划不完整或有多余选项")
+    return _compile(
+        settings["pairs"], settings["sample_ms"], settings["increment"], settings["start_mv"], True
     )
 
 
 def resolve(settings):
+    if "start_mv" in settings:
+        p = compile_plan(settings)
+        if p.width > 20:
+            raise ValueError("当前电阻夹具 SSF 各段限 ±20 mV")
+        if p.count > 4000 or p.duration >= 3600:
+            raise ValueError("当前 SSF 采集缓存限 4000 点，采集时长须短于 1 小时")
+        return p
     if set(settings) != {"method", "pairs", "sample_ms", "increment"} or settings["method"] != "SSF":
         raise ValueError("SSF 检查参数不完整或有多余选项")
     return build(settings["pairs"], settings["sample_ms"], settings["increment"])

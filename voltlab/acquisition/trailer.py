@@ -50,11 +50,17 @@ def inspect(stop):
     marker = stop.get("marker_bytes", 0)
     partial = stop.get("partial_bytes", 0)
     version = stop.get("format", 0)
+    limit = 24
+    if "ssf_frame_bytes" in stop:
+        size = stop["ssf_frame_bytes"]
+        if type(size) is not int or not 4 <= size <= 200 or size % 4:
+            raise ValueError("SSF 原码帧长度无效")
+        limit = size - 1
     if (
         any(type(v) is not int for v in (n, excess, marker, partial, version))
         or not 0 <= n <= MAX_BYTES
         or version not in (0, 1)
-        or not 0 <= partial <= 24
+        or not 0 <= partial <= limit
         or marker not in (0, len(MARKER))
         or excess < 0
         or excess + marker != n
