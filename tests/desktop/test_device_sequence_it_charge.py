@@ -29,9 +29,9 @@ def confirmed(api, g):
 
 
 def test_queue_signed_charge_or_time_and_fixed_trace(api, monkeypatch, tmp_path):
-    threshold = design(charge=".00000015", rhe=True)
-    maximum = design(dt=".125", duration=".875", charge=".00001")
-    fixed = design(dt=".125", duration=".875")
+    threshold = design(voltage="-.006", charge=".00000015", rhe=True)
+    maximum = design(voltage=".006", dt=".125", duration=".875", charge=".00001")
+    fixed = design(voltage=".006", dt=".125", duration=".875")
     g = review(api, [(E,threshold), (E,maximum), (E,fixed), (I,internal_plan("it"))])
     assert g["steps"][0]["plan"]["program"]["points"] is None
     assert g["steps"][1]["plan"]["maximumSamples"] == 7
@@ -52,7 +52,9 @@ def test_queue_signed_charge_or_time_and_fixed_trace(api, monkeypatch, tmp_path)
         assert settings["deviceSequence"]["plan"] == g["steps"][j]["plan"]
         endpoint = name.metadata["截止证据"]
         assert endpoint["index"] == len(vals) and endpoint["reasons"] == reasons
-        assert verify(name.metadata["WE1 原始记录"]).trace["series"]["endpoint"] == endpoint
+        verified = verify(name.metadata["WE1 原始记录"])
+        assert verified.trace["series"]["endpoint"] == endpoint
+        assert verified.plan.mv == (-6 if j == 0 else 6) and verified.plan.range_code == 4
         assert name.source["接收累积电量 / C"][-1] == endpoint["charge_C"]
         if j == 0:
             assert endpoint["charge_C"] < -1.5e-7 and data[2][0] < 0 < data[2][1]
@@ -74,7 +76,7 @@ def test_queue_signed_charge_or_time_and_fixed_trace(api, monkeypatch, tmp_path)
 
 @pytest.mark.parametrize("fault", ["first", "extra", "operator", "short", "exit", "guard"])
 def test_charge_stop_faults_preserve_raw_without_advancing(api, monkeypatch, tmp_path, fault):
-    row = design(charge=".000000001" if fault == "first" else ".00000015" if fault in ("extra","exit") else ".00001")
+    row = design(voltage=".006", charge=".000000001" if fault == "first" else ".00000015" if fault in ("extra","exit") else ".00001")
     vals = [1e-6] if fault == "first" else [1e-6]*2 if fault in ("extra","exit") else [1e-6]*3
     if fault == "guard":
         vals = [1e-6, 150e-6]
