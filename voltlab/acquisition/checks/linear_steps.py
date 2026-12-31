@@ -15,6 +15,7 @@ class Scan(Internal):
     end_mv: int
     step_mv: int
     sample_us: int
+    turnaround: tuple = ()
 
     def settings(self):
         cfg = dict(
@@ -58,7 +59,12 @@ class Scan(Internal):
         else:
             v = single(self.mv / 1000)
             increment = single(0.001 if self.up else -0.001)
-            for _ in range(spec.length):
+            for i in range(spec.length):
+                if self.turnaround and i == self.count // 2:
+                    # The host reloads the exact nominal vertex, not the
+                    # rounded sum of all preceding binary32 increments.
+                    v = single(self.end_mv / 1000)
+                    increment = -increment
                 yield v
                 v = single(v + increment)
 
@@ -74,6 +80,8 @@ def compile_plan(cfg):
     ):
         raise ValueError("阶梯或 Tafel 扫描设置不完整，需原始整数单位")
     a, b, step, legs = (cfg[k] for k in ("start_mv", "end_mv", "step_mv", "segments"))
+    if abs(b - a) <= 10:
+        raise ValueError("21.02 扫描跨度须大于 10 mV，较短扫描未进入主请求")
     width = max(abs(a), abs(b))
     if width > 3276 or not 1 <= step <= min(50, abs(a - b)) or not 1 <= legs <= 1000:
         raise ValueError("请核对扫描 DAC 范围、步长与段数")
@@ -107,8 +115,8 @@ def compile_plan(cfg):
         slot = 20
     else:
         uv = cfg["rate_uv_s"]
-        if not 30 <= uv <= 10000 or step != 1 or legs != 1:
-            raise ValueError("Tafel 当前核对单段、1 mV 步长、0.03–10 mV/s 定量程")
+        if not 30 <= uv <= 10000 or step != 1 or legs not in (1, 2):
+            raise ValueError("Tafel 已核对 1–2 段、1 mV 步长、0.03–10 mV/s 定量程")
         ms = us = 0
         count = abs(b - a)
         interval, rate = 1000 / uv, uv / 1000
@@ -129,6 +137,12 @@ def compile_plan(cfg):
     words[9:12] = [r, p, f or 0]
     words[19] = mode
     words[21:23] = [div & 65535, div >> 16]
+    turn = ()
+    if method == "TAFEL" and legs == 2:
+        reverse = words.copy()
+        reverse[0], reverse[25] = 32768 + 10 * b, int(a > b)
+        turn = ((_packet(3, reverse[0]), 2), (_packet(4, 32768), 2), (_packet(13, *reverse), 0))
+        count *= 2
     total = div if method == "SCV" else 10 * div
     timing = Timing(single(interval), count, mode, r, p, f, total & 65535, total >> 16)
     return Scan(
@@ -148,11 +162,14 @@ def compile_plan(cfg):
         end_mv=b,
         step_mv=step,
         sample_us=us,
+        turnaround=turn,
     )
 
 
 def resolve(cfg):
     p = compile_plan(cfg)
+    if p.turnaround:
+        raise ValueError("Tafel 往返请求已核对。仍需确认固件首段退出后可安全切换至返程")
     if p.width > 20:
         raise ValueError("当前电阻夹具扫描需在 ±20 mV 范围内")
     if p.count > 4000 or p.interval * p.count >= 3600:

@@ -408,6 +408,9 @@ def compile_requests(audit, *, coeff=None):
                     out.update(encoding="calibration", required="交流 DAC 参考系数")
                 else:
                     out.update(primary(method, [ac.calibrated(plan, coeff["ratio"]).request]))
+            elif isinstance(plan, dummy.linear_steps.Scan) and plan.turnaround:
+                out.update(primary(method, [plan.request, plan.turnaround[-1][0]]))
+                out["notes"].append("往返两次主请求，首段退出后重新设定转折电位，切换回显待实机核对")
             else:
                 out.update(primary(method, [plan.request]))
     except (ValueError, ArithmeticError) as exc:

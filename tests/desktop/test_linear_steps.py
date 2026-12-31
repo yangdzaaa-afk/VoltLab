@@ -70,6 +70,23 @@ def test_10_ms_sample_is_encoded():
     assert int.from_bytes(p.request[46:48], "little") == 5000
 
 
+def test_return_uses_two_requests_and_does_not_authorize_an_unproven_switch():
+    row = design("pulse-tafel")
+    row["fields"].update(TAFEL, segments="2")
+    status = describe(row)
+    assert status["primarySlots"] == [13] and status["packetCount"] == 2 and status["points"] == 50
+    with pytest.raises(ValueError, match="切换"):
+        passive_program.resolve(configuration("tafel", row["fields"]))
+
+
+@pytest.mark.parametrize("tech", ["scv", "tafel"])
+def test_short_span_cannot_reach_primary_request(tech):
+    row = design("pulse-" + tech)
+    row["fields"].update(ei="0", ef="0.010", si="1")
+    with pytest.raises(ValueError, match="跨度"):
+        passive_program.resolve(configuration(tech, row["fields"]))
+
+
 def test_tafel_no_ignored_fields():
     row = design("pulse-tafel")
     for change in (dict(segments="2"), dict(hold="1"), dict(si="2")):

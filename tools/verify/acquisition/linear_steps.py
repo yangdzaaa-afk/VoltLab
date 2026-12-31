@@ -42,10 +42,27 @@ def cases():
             method="TAFEL", start_mv=0, end_mv=23 if i % 2 else -25, segments=1, step_mv=1, rate_uv_s=uv
         )
 
+    for start, end, uv in ((-20, 9, 2000), (20, -9, 10000)):
+        yield dict(method="TAFEL", start_mv=start, end_mv=end, segments=2, step_mv=1, rate_uv_s=uv)
+
+
+class ScanHost(InternalHost):
+    def observe(self, em, addr, *args):
+        # Two independent receive loops. Supply bytes only after each
+        # corresponding slot 13 actually occurs in the original code.
+        second = addr == 0x7CC592 and self.frames[-1][0] == 13 and self.payload
+        if second:
+            assert self.plan.turnaround and self.cursor == len(self.rx)
+            first = self.raw
+            self.raw = None
+        super().observe(em, addr, *args)
+        if second:
+            self.raw = first + self.raw
+
 
 def compare(exe):
     forbid_serial()
-    h = InternalHost(exe)
+    h = ScanHost(exe)
     runs = points = 0
     for cfg in cases():
         p = compile_plan(cfg)

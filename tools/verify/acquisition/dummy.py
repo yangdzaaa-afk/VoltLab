@@ -329,7 +329,8 @@ class InternalHost(Host):
             assert self.f(0x1E5C) == range_value(self.raw[-3])
         else:
             assert self.f(0x1E5C) == plan.sensitivity
-        expected = [*plan.setup, (plan.request, 0)]
+        turn = getattr(plan, "turnaround", ())
+        expected = [*plan.setup, (plan.request, 0), *turn]
         if not self.partial:
             expected.extend(plan.finish)
         external_adc = not self.internal and plan.method in (
@@ -367,17 +368,18 @@ class InternalHost(Host):
             if plan.method not in ("SCV", *dummy.STEPS, "STEP", "NPV", "DPV", "SWV") and not self.partial
             else -1
         )
+        stops = {launch, launch + len(turn)}
         for i, ((tx, echo), (frame, delay)) in enumerate(zip(self.records, expected, strict=True), 1):
             assert echo == ECHO and tx == ECHO + frame, (i, tx.hex(), frame.hex())
             if delay:
                 waits.append((i, delay))
             if external_adc and i in (switch, switch + 1):
                 waits.append((i, 1))
-            if i == launch:
+            if i in stops:
                 waits.extend([(i, 100), (i, 100)])
         assert self.waits == waits, (self.waits, waits)
         assert self.tx == b"".join(
-            row[0] + (bytes((27, 27)) if i == launch else b"") for i, row in enumerate(self.records, 1)
+            row[0] + (bytes((27, 27)) if i in stops else b"") for i, row in enumerate(self.records, 1)
         )
         spec = plan.channel(coeff)
         decode = dummy.Decoder(spec)
