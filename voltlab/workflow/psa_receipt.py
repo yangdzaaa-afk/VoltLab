@@ -14,6 +14,17 @@ from voltlab.workflow.incoming import measurement
 
 def _packets(t, setup, packet, plan, counts):
     s = t["series"]
+    previous = 0
+    for event in s.get("monitor_echoes", []):
+        index, frames = event["poll"], event["echo"]
+        if (
+            type(index) is not int
+            or not previous < index <= counts[0]
+            or [(e["tx"], e["rx"]) for e in frames] != [("55", "55"), ("AA", "55AA")]
+            or any(not 0 <= e["ms"] <= 110 for e in frames)
+        ):
+            raise ValueError("PSA 沉积回显记录与实际读数不符")
+        previous = index
     prefix = s["prepared"]
     base = [
         (ocpt_run._packet(k, *words), 0)

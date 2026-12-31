@@ -220,3 +220,50 @@ def test_late_first_reply(adapter, monkeypatch):
     assert link_check.main(ARGS) == 1
     assert adapter.return_value.sent == [b"\x55"]
     assert not adapter.return_value.is_open
+
+
+@pytest.mark.parametrize("mode", ["normal", "other", "psa", "late", "extra"])
+def test_only_psa_polls_can_wait_for_a_single_duplicate_before_aa(monkeypatch, mode):
+    clock = [0.0]
+    monkeypatch.setattr(link660, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(link660, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    class Wire:
+        def __init__(self):
+            self.tx, self.buf = [], bytearray()
+            self.after = None
+
+        @property
+        def in_waiting(self):
+            if self.after is not None and clock[0] >= self.after:
+                self.buf += b"\xaa"
+                if mode == "extra":
+                    self.buf += b"\xab"
+                self.after = None
+            return len(self.buf)
+
+        def write(self, value):
+            self.tx.append(value)
+            if value == b"\x55" or mode == "normal":
+                self.buf += value
+            else:
+                self.buf += b"\x55"
+                self.after = 0.2 if mode == "late" else 0.003
+            return len(value)
+
+        def read(self, count):
+            assert count == 1
+            return bytes([self.buf.pop(0)])
+
+    wire = Wire()
+    frames = []
+    options = dict(frames=frames, psa_monitor=mode not in ("normal", "other"))
+    if mode in ("normal", "psa"):
+        link660.exchange(wire, **options)
+        assert frames[-1]["rx"] == ("55AA" if mode == "psa" else "AA")
+    else:
+        with pytest.raises((OSError, RuntimeError)):
+            link660.exchange(wire, **options)
+    assert wire.tx == [b"\x55", b"\xaa"] and clock[0] <= link660.TIMEOUT + 0.002
+    if mode == "extra":
+        assert wire.buf == b"\xab"

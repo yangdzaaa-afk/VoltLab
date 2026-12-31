@@ -85,6 +85,13 @@ def transcript(row, fault=None):
             if pkt == plan.finish[0][0]:
                 wire.at = wire.finish_at + 2
         n = write(pkt)
+        if wire.at == monitor_at and len(wire.polls) == 2 and pkt == b"\xaa":
+            if fault in ("duplicate", "lost_aa", "wrong_aa", "trailing"):
+                wire.data[:] = bytes.fromhex(
+                    {"duplicate": "55aa", "lost_aa": "55", "wrong_aa": "55ab", "trailing": "55aa01"}[
+                        fault
+                    ]
+                )
         wire.monitor_filter = False
         return n
 

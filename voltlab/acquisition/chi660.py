@@ -64,13 +64,15 @@ class Link:
         self.window_status = None
         self.stop_reply = b""
 
-    def _exchange(self, step, *, record_echo=False):
+    def _exchange(self, step, *, record_echo=False, psa_monitor=False):
         # The native 0x7CA290 allows another 55/AA after waiting 200 ms.
         # Permit a single fresh attempt for internal IMP only, only when no
         # reply to the first 55 was seen and no command has been transmitted.
         series = self.trace.get("series", {})
         if record_echo:
             step["echo"] = []
+            if psa_monitor:
+                return exchange(self.port, frames=step["echo"], psa_monitor=True)
             return exchange(self.port, frames=step["echo"])
         if not (
             series.get("isolated")
@@ -242,6 +244,12 @@ class Link:
             and series.get("external") is True
             and not impedance
         )
+        psa_monitor = (
+            current_monitor
+            and series.get("load") == "sample"
+            and series.get("state") == "depositing"
+            and series.get("spec", {}).get("method") == "PSA"
+        )
         finite_reply = current_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite
@@ -308,7 +316,11 @@ class Link:
                     and series.get("spec", {}).get("method") == "FTACV"
                     and series.get("internal") is False
                 )
-                self._exchange(step, record_echo=current_monitor or impedance or ft_exit or after_passive)
+                self._exchange(
+                    step,
+                    record_echo=current_monitor or impedance or ft_exit or after_passive,
+                    psa_monitor=psa_monitor,
+                )
             if impedance:
                 step["body_started"] = True
             if (
@@ -321,7 +333,7 @@ class Link:
                 )
             ):
                 raise ValueError("交流波形表长度异常")
-            if after_passive:
+            if after_passive or psa_monitor:
                 step["body_started"] = True
             if p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
@@ -384,7 +396,7 @@ class Link:
             raise IOError(f"第 {len(self.steps)} 步通信失败（{slot}），{exc}") from exc
         finally:
             step["ms"] = round(1000 * (perf_counter() - start), 3)
-            if (impedance or after_passive) and not step["complete"]:
+            if (impedance or after_passive or psa_monitor) and not step["complete"]:
                 # Keep a bounded trace even when the failure preceded the
                 # command body. Never use this evidence to resume a handshake.
                 series["failed_transaction"] = dict(

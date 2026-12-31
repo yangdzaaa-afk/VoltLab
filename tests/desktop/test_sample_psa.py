@@ -178,3 +178,27 @@ def test_edited_columns_and_missing_terminator_block_handoff(api, sample):
         n.metadata["样品采集核查"]["series"].pop("terminal_hex", None)
     with pytest.raises(ValueError):
         sample_receipt.inspect(group, step, original, options, state, info)
+
+
+@pytest.mark.parametrize("sample", ["duplicate", "lost_aa", "wrong_aa", "trailing"], indirect=True)
+def test_monitor_requires_confirmed_aa_before_command_body(api, sample, request):
+    fault = request.node.callspec.params["sample"]
+    group, permit = review(api, sample, experiment(deposit=".20"))
+    _, out = finished(api, permit, next_(api, permit))
+    (wire,) = sample[0]
+    g = worklist.load(group["key"])
+    s = g["steps"][0]
+    t = api._session.trace
+    if fault == "duplicate":
+        assert out["done"] == 1 and out["state"] == "running", api._session.error
+        items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
+        assert state == "complete" and len(items[0][1][1]) == len(wire.polls)
+        (event,) = items[0][0].metadata["样品采集核查"]["series"]["monitor_echoes"]
+        assert event["poll"] == 3 and event["echo"][-1]["rx"] == "55AA"
+        return
+    assert not wire.started and len(wire.polls) == 2
+    assert out["state"] != "running" and not api.call("deviceQueueAdvance", permit)["ok"]
+    failure = t["series"]["failed_transaction"]
+    assert failure["slot"] == 7 and not failure["body_started"]
+    assert failure["echo"][-1]["rx"] == {"lost_aa": "55", "wrong_aa": "55AB", "trailing": "55AA"}[fault]
+    assert not t["steps"][-1]["complete"] and t["closed"] and t["exit_sequence"] == "pending"

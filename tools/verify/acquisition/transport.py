@@ -283,6 +283,11 @@ def verify_reference(native):
         native.reset(rx)
         result = native.run(HANDSHAKE, obj=OBJ + 8)
         assert result == int(len(rx) == 2) and native.tx == expected
+    # A delayed AA after a repeated 55 differs from a missing AA.
+    for rx, ok in ((b"\x55\x55", 0), (b"\x55\x55\xaa", 1)):
+        native.reset(rx)
+        assert native.run(HANDSHAKE, obj=OBJ + 8) == ok
+        assert native.cursor == len(rx) and native.tx == b"\x55\xaa"
     # The older program retries an unanswered handshake. Never do this live.
     native.reset()
     native.run(SEND, 26)

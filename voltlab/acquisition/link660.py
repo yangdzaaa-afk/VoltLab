@@ -115,7 +115,7 @@ def _adc_read(port, *, frames):
     return dict(ms=timing, **converter_fields(prefix, data))
 
 
-def exchange(port, *, frames=None):
+def exchange(port, *, frames=None, psa_monitor=False):
     for token in (b"\x55", b"\xaa"):
         if port.in_waiting:
             raise RuntimeError("串口已有额外数据，取消握手")
@@ -123,12 +123,23 @@ def exchange(port, *, frames=None):
         if port.write(token) != 1:
             raise IOError("写入失败")
         response = port.read(1)
+        # Native 21.02 (431D90) waits for AA until its original deadline.
+        # Only a deposition poll can consume ONE repeated 55, never by
+        # transmitting another token or accepting an absent/late AA.
+        if psa_monitor and frames is not None and token == b"\xaa" and response == b"\x55":
+            while perf_counter() - start < TIMEOUT:
+                if port.in_waiting:
+                    response += port.read(1)
+                    break
+                sleep(0.001)
         elapsed = perf_counter() - start
         if frames is not None:
             frames.append(
                 dict(tx=token.hex().upper(), rx=response.hex().upper(), ms=round(elapsed * 1000, 3))
             )
-        if response != token:
+        if response != token and not (
+            psa_monitor and frames is not None and token == b"\xaa" and response == b"\x55\xaa"
+        ):
             raise IOError(
                 f"等待 {token.hex().upper()} 回显失败，收到 {response.hex().upper() or '超时'}。已停止。"
             )

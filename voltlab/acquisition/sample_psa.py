@@ -92,7 +92,7 @@ class Decoder:
 
     def endpoint(self):
         if not self.stripped:
-            raise ValueError("已收到溶出结束标记，但没有完整电位读数")
+            raise ValueError("溶出首点前已收到结束标记，未生成电位曲线。请核对起始响应与截止电位")
         return dict(deposition=self.deposited, stripping=self.stripped, ending="device-tagged-end")
 
 
@@ -113,6 +113,11 @@ def _deposit(link, decoder, series, received, cancel, start):
         if decoder.deposited >= decoder.program["depositionGuardPoints"]:
             raise IOError("沉积记录达到接收容量，已停止")
         raw = link.request(MONITOR, size=4, timeout=0.55, wait_ms=1)
+        handshake = link.steps[-1]["echo"]
+        if handshake[-1]["rx"] == "55AA":
+            series.setdefault("monitor_echoes", []).append(
+                dict(poll=decoder.deposited + 1, echo=handshake)
+            )
         if len(link.steps) > first + 1:
             # Only successful contiguous polls share a step. Each full word
             # and its actual read-start clock remain in the VLT.
