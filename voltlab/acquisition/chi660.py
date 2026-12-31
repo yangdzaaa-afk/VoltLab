@@ -344,6 +344,16 @@ def isolated(port_name, *, confirmed, trace, recover=False):
         or not (port_name.startswith("COM") and port_name[3:].isascii() and port_name[3:].isdigit())
     ):
         raise ValueError("需确认电极夹已脱离电解池且仪器空闲，再选择串口")
+    with _local_link(port_name, trace=trace, recover=recover) as link:
+        yield link
+
+
+@contextmanager
+def _local_link(port_name, *, trace, recover=False):
+    """Common leased transport; callers establish their own load conditions."""
+    if (not isinstance(port_name, str) or not port_name.startswith("COM")
+            or not port_name[3:].isascii() or not port_name[3:].isdigit()):
+        raise ValueError("请核对本机串口")
     match = [
         p for p in list_ports.comports() if p.device == port_name and (p.vid, p.pid) == (0x10C4, 0xEA60)
     ]

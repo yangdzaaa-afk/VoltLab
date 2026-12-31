@@ -22,8 +22,9 @@ def title(api):
 
 
 class Windows:
-    def __init__(self, *, hidden=False):
+    def __init__(self, *, hidden=False, sample_binding=None):
         self.hidden = hidden
+        self._sample_binding = sample_binding
         self._windows = {}
         self._discard_on_close = set()
         self._counter = 0
@@ -74,7 +75,7 @@ class Windows:
         with self._lock:
             self._counter += 1
             key = self._counter
-        api = Api()
+        api = Api(sample_binding=self._sample_binding if history_of is None else None)
         api._host = self
         api._number = key
         api._history_of = history_of

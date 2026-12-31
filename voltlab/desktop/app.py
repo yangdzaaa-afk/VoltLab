@@ -76,7 +76,7 @@ COMMANDS.update({name: export for name, (_, export) in EXPORT_ROUTES.items()})
 
 
 class Api:
-    def __init__(self):
+    def __init__(self, *, sample_binding=None):
         self._lifecycle = threading.Condition()
         self._retired = False
         self._device_action = False
@@ -107,6 +107,7 @@ class Api:
         self._temporary_outcomes = {}
         self._temporary_offer = None
         self._capture = capture.Workspace()
+        self._capture.sample_binding = sample_binding
         self._imported_macro = None
         self._eis = impedance.Workspace()
         self._cv = simulation.Workspace()
