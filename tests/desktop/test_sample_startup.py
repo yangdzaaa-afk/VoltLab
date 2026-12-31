@@ -220,3 +220,44 @@ def test_mismatched_bridge_never_constructs_port(monkeypatch, devices):
     with pytest.raises(ValueError):
         with chi660._local_link("COM8", trace={}, expected_usb_serial="CLOUD-TEST-ONLY"):
             pytest.fail("no link")
+
+
+
+@pytest.mark.parametrize("code", [121, 433])
+@pytest.mark.parametrize("during_open", [True, False])
+def test_usb_loss_stage_is_not_confused_with_active_io(monkeypatch, code, during_open):
+    from contextlib import nullcontext
+
+    calls = []
+    trace = {}
+
+    class Port:
+        is_open = False
+
+        def __enter__(self):
+            calls.append("open")
+            if during_open:
+                raise chi660.serial.SerialException(f"COM8 open failed ({code})")
+            self.is_open = True
+            return self
+
+        def __exit__(self, *args):
+            self.is_open = False
+
+    def fail(port):
+        calls.append("exchange")
+        raise OSError(f"interrupted ({code})")
+
+    monkeypatch.setattr(chi660.list_ports, "comports", lambda: [
+        SimpleNamespace(device="COM8", serial_number="synthetic", vid=0x10C4, pid=0xEA60)
+    ])
+    monkeypatch.setattr(chi660.serial, "Serial", lambda **kwargs: Port())
+    monkeypatch.setattr(chi660, "require_idle", lambda: None)
+    monkeypatch.setattr(chi660.device_gate, "hold", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(chi660, "exchange", fail)
+    with pytest.raises(OSError, match=str(code)) as err:
+        with chi660._local_link("COM8", trace=trace, expected_usb_serial="synthetic"):
+            pytest.fail("no acquisition on connection loss")
+    assert calls == (["open"] if during_open else ["open", "exchange"])
+    assert trace["closed"] and ("open_failure" in trace) == during_open
+    assert ("未发送工作站指令" in str(err.value)) == during_open

@@ -377,10 +377,13 @@ def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
     port.dtr = port.rts = False
     port.port = port_name
     with device_gate.hold(port_name, trace, recover=recover):
+        opening = False
         try:
             if expected_usb_serial is not None:
                 identify()  # recheck under the device lease before opening
+            opening = True
             with port:
+                opening = False
                 sleep(0.030)
                 exchange(port)
                 fw = _firmware(port)
@@ -388,6 +391,15 @@ def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
                 if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
                     raise ValueError("固件版本或日期与已核查工作站不一致")
                 yield Link(port, trace)
+        except OSError as exc:
+            # A bridge can remain in Device Manager after its USB handle is gone.
+            # Never call a later handshake, stream or shutdown error an open failure.
+            if not opening:
+                raise
+            trace["open_failure"] = str(exc)
+            raise IOError(
+                f"{port_name} 打开失败，本次未发送工作站指令。请检查 USB 连接及端口占用。原始错误 {exc}"
+            ) from exc
         finally:
             trace["closed"] = not port.is_open
     if not trace["closed"]:
