@@ -420,10 +420,16 @@ def check_record(path, case, stop, mark):
         [(name, (_, x, _, _))] = items
         tr = name.metadata["WE1 原始记录"]
         slots = [s["slot"] for s in tr["steps"]]
-        sign = 1 if float(plan["row"]["fields"]["ef"]) > 0 else -1
+        fields = plan["coordinateAudit"]["operationalPlan"]["fields"]
+        end = float(fields["ef"])
+        sign = 1 if end > 0 else -1
+        step = float(fields["si"]) / 1000
+        count = plan["program"]["points"]
         if (
-            len(x) != 12
-            or not np.allclose(x, sign * np.arange(1, 13) / 1000, rtol=0, atol=2e-9)
+            len(x) != count
+            or len(tr["series"]["readings"]) != count
+            or abs(step * count - abs(end)) > 1e-12
+            or not np.allclose(x, sign * np.arange(1, count + 1) * step, rtol=0, atol=2e-9)
             or tr["configuration"]["reverse"] is not (sign < 0)
             or not slots.index(50) < slots.index(2) < slots.index(51) < slots.index(84)
             or any(
@@ -510,10 +516,16 @@ def check_record(path, case, stop, mark):
             planned=None,
         )
     if stop and case in STOP_AT:
-        from voltlab.acquisition.we1_record import verify_stopped
+        if "externalProgram" in plan["program"]:
+            from voltlab.workflow import passive_record
 
-        saved = items[0][0].metadata["WE1 原始记录"]
-        n = len(verify_stopped(saved).samples)
+            passive_record.verify(items, settings, state)
+            n = len(items[0][1][1])
+        else:
+            from voltlab.acquisition.we1_record import verify_stopped
+
+            saved = items[0][0].metadata["WE1 原始记录"]
+            n = len(verify_stopped(saved).samples)
         if not STOP_AT[case] <= n < plan["program"]["points"] or n != len(items[0][1][1]):
             raise ValueError("提前停止未包含指定的换向或分段读数")
     # A two-point BE endpoint may precede the first live frame. Require
@@ -872,7 +884,7 @@ def main(argv=None):
     if args.case in ("hold", "hold-reverse") and args.stop != (args.case == "hold-reverse"):
         parser.error("hold is a full run, hold-reverse requires --stop")
     if hmv and args.stop:
-        parser.error("HMV 零转速验收仅核对完整的 12 个采样点")
+        parser.error("HMV 零转速验收需收齐方案中的全部采样点")
     if hmv and not args.rde_disconnected:
         parser.error("零转速测试需明确核实工作站背面两个 RDE 口均空置")
     if (

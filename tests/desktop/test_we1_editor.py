@@ -749,3 +749,48 @@ def test_hmv_requires_unused_rde_and_complete_run_before_io(case, tmp_path):
         with pytest.raises(SystemExit) as e:
             we1_editor.main(args + extra)
         assert e.value.code == 2 and not (tmp_path / "unused").exists()
+
+
+@pytest.mark.parametrize("case", ["hmv-variable", "tafel-return"])
+def test_edited_program_acceptance_uses_the_correct_record(api, monkeypatch, tmp_path, case):
+    from tests.desktop import test_modulated_capture, test_passive_program
+    from voltlab.acquisition import passive_program
+    from voltlab.desktop.controllers import capture
+
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "candidates", lambda: ["COM3"])
+    monkeypatch.setattr(we1_editor.link660, "require_idle", lambda: None)
+    stop = case == "tafel-return"
+    if stop:
+        monkeypatch.setitem(
+            we1_editor.CASES, case, ("tafel", dict(ei=".014", ef="-.011", slow="2.5", segments="2"))
+        )
+        monkeypatch.setitem(we1_editor.STOP_AT, case, 29)
+        offer = we1_editor.review(api, case)
+        program = passive_program.resolve(offer["program"]["externalProgram"])
+        wire, _ = test_passive_program.install_peer(monkeypatch, "tafel", program, "stop-return")
+    else:
+        row = test_modulated_capture.scenario("hmv")
+        monkeypatch.setitem(we1_editor.CASES, case, ("hmv", row["fields"]))
+        wire = test_modulated_capture.install_peer(monkeypatch, we1_editor.design(case))
+        polled = Event()
+        read, call = wire.read, we1_editor.call
+
+        def wait_for_frame(size):
+            if wire.started and wire.in_waiting == 22:
+                assert polled.wait(6)
+            return read(size)
+
+        def tracked(a, cmd, **payload):
+            result = call(a, cmd, **payload)
+            if cmd == "poll" and result.get("frame"):
+                polled.set()
+            return result
+
+        wire.read = wait_for_frame
+        monkeypatch.setattr(we1_editor, "call", tracked)
+    result = we1_editor.measure(api, case, "COM3", stop, tmp_path)
+    assert not wire.steps and result["frames"] and result["marked"] >= 2
+    assert (result["state"], result["points"], result["planned"]) == (
+        ("stopped", 29, 50) if stop else ("complete", 5, 5)
+    )
