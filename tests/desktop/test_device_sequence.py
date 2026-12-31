@@ -344,3 +344,34 @@ def test_external_RHE_queue_uses_the_frozen_operational_row_not_double_shift(api
         assert status == "complete" and settings["deviceSequence"]["plan"]["row"] == row
         assert data[0][0].metadata["实验方案"] == source and settings["basis"] == "original"
     assert end["state"] == "complete" and end["done"] == 2
+
+
+@pytest.mark.parametrize("port_failure", [True, False])
+def test_close_after_worker_exit_before_receipt(api, monkeypatch, tmp_path, port_failure):
+    import json
+
+    from tests.desktop.test_it_charge_endpoint import design
+    from voltlab.workflow import we1_live
+
+    def failed(*args, trace, **kwargs):
+        trace.update(opened=False, closed=True)
+        raise OSError("COM3 open timed out (121)")
+
+    monkeypatch.setattr(we1_live, "_local", failed)
+    head = (E, design()) if port_failure else (I, internal_plan("it"))
+    group = review(api, [head, (I, internal_plan("it"))])
+    args = confirmed(api, group)
+    next_(api, args)
+    api._session.thread.join(5)
+    assert not api._session.thread.is_alive()
+    api._shutdown()
+    saved = json.loads(next(tmp_path.rglob("Sequences/*.json")).read_text(encoding="utf8"))
+    assert saved["state"] == "stopped" and device_sequence.owner() is None
+    first, second = saved["steps"]
+    assert second["state"] == "pending" and not second.get("file")
+    if port_failure:
+        assert first["state"] == "error" and "121" in first["error"]
+        assert not list(tmp_path.glob("*.vlt"))
+    else:
+        assert first["state"] == "complete" and first["points"] > 0
+        assert len(list(tmp_path.glob("*.vlt"))) == 1

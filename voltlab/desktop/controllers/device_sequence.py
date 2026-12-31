@@ -56,10 +56,38 @@ def stop_state(api, why):
         release(api)
 
 
+def _settle_step(b, g, s):
+    """Read the durable receipt after join. Never issue another command here."""
+    try:
+        items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
+        if state == "incomplete" and b.run.state == "error":
+            # BE guard expiry or loss may save genuine complete words while
+            # the procedure itself did not finish. Preserve access to that
+            # prefix without classifying it as a completed step.
+            s.update(state=state, points=len(items[0][1][1]), error=b.run.error or "采集未达正常截止")
+            return False
+        else:
+            if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
+                raise ValueError("采集终态与原始文件不一致")
+            s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
+            return state == "complete"
+    except Exception as exc:
+        s.update(state="error", error=b.run.error or str(exc))
+        return False
+
+
 def closed_window(api):
     # Called after normal device shutdown/join. A crash never starts a queued item;
     # recovery only reads stored records into a NEW review in a new window.
     if owner() is api:
+        batch = api._batch
+        step, run = batch.current, batch.run
+        if step and step["state"] == "recording":
+            if run is not None and run is api._session and not run.thread.is_alive():
+                _settle_step(batch, batch.group, step)
+            else:
+                step.update(state="error", error="关闭时未能核对当前记录")
+            batch.run = batch.current = None
         stop_state(api, "采集窗口关闭；请重新核对未完成项")
 
 
@@ -414,22 +442,7 @@ def finish(api, p, *, stop=False):
         or b.run.thread.is_alive()
     ):
         raise ValueError("等待当前记录结束、保存并显示后才能继续")
-    try:
-        items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
-        if state == "incomplete" and b.run.state == "error":
-            # BE guard expiry or loss may save genuine complete words while
-            # the procedure itself did not finish. Preserve access to that
-            # prefix without classifying it as a completed step.
-            s.update(state=state, points=len(items[0][1][1]), error=b.run.error or "采集未达正常截止")
-            stop = True
-        else:
-            if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
-                raise ValueError("采集终态与原始文件不一致")
-            s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
-            if state != "complete":
-                stop = True
-    except Exception as exc:
-        s.update(state="error", error=str(exc))
+    if not _settle_step(b, g, s):
         stop = True
     # An operator can stop while the last complete IMPT window is in flight.
     # The native timer may legitimately reach its endpoint on that window;
