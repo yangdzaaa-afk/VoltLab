@@ -236,10 +236,33 @@ aside .head h2 {
   padding: 4px 8px;
   min-height: 26px;
 }
+#sampleEntry {
+  display: grid;
+  gap: 5px;
+  padding: 8px 0;
+  margin-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+#samplePlanStatus {
+  line-height: 1.45;
+}
+#samplePlanStatus:empty {
+  display: none;
+}
+#sampleEntry button[hidden] {
+  display: none;
+}
+#fixtureEntry {
+  margin-bottom: 7px;
+}
+#fixtureEntry strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
 #runPlanBench {
   width: 100%;
   margin-bottom: 5px;
-  color: var(--key);
   font-size: 12px;
 }
 #caption {
@@ -982,3 +1005,4 @@ body:has(#languagePreview:not([hidden])) #options #modes .deskIcon {
     display: none;
   }
 }
+
