@@ -11,22 +11,44 @@ from voltlab.acquisition.trailer import MARKER
 
 def fixture(points, before, excess):
     raw = b"".join(i.to_bytes(4, "little") for i in range(points))
-    tail = bytes(range(1, excess+1)) + MARKER
-    trace = dict(configuration={"method": "CV"}, closed=True, exit_sequence="sent",
-                 series={"received": points, "readings": [
-                     dict(index=i+1, raw_hex=raw[4*i:4*i+4].hex(), elapsed_s=(i+1)*0.005)
-                     for i in range(points)]},
-                 stop=dict(format=1, sent=2, trailing_bytes=len(tail), excess_bytes=excess,
-                           marker_bytes=11, partial_bytes=0, tail_hex=tail.hex(),
-                           before_esc=before, after_esc=[excess, len(tail)]))
-    data = dict(schema=1, vlt_sha256="synthetic", esc=[
-        dict(payload_hex="1b", submit_ns=100, complete_ns=120, submit_frame=4, complete_frame=6),
-        dict(payload_hex="1b", submit_ns=200, complete_ns=220, submit_frame=8, complete_frame=9)],
+    tail = bytes(range(1, excess + 1)) + MARKER
+    trace = dict(
+        configuration={"method": "CV"},
+        closed=True,
+        exit_sequence="sent",
+        series={
+            "received": points,
+            "readings": [
+                dict(index=i + 1, raw_hex=raw[4 * i : 4 * i + 4].hex(), elapsed_s=(i + 1) * 0.005)
+                for i in range(points)
+            ],
+        },
+        stop=dict(
+            format=1,
+            sent=2,
+            trailing_bytes=len(tail),
+            excess_bytes=excess,
+            marker_bytes=11,
+            partial_bytes=0,
+            tail_hex=tail.hex(),
+            before_esc=before,
+            after_esc=[excess, len(tail)],
+        ),
+    )
+    data = dict(
+        schema=1,
+        vlt_sha256="synthetic",
+        esc=[
+            dict(payload_hex="1b", submit_ns=100, complete_ns=120, submit_frame=4, complete_frame=6),
+            dict(payload_hex="1b", submit_ns=200, complete_ns=220, submit_frame=8, complete_frame=9),
+        ],
         in_complete=[
             dict(frame=1, complete_ns=80, payload_hex=raw[:-4].hex()),
-            dict(frame=3, complete_ns=90, payload_hex=(raw[-4:]+tail[:before]).hex()),
+            dict(frame=3, complete_ns=90, payload_hex=(raw[-4:] + tail[:before]).hex()),
             dict(frame=7, complete_ns=150, payload_hex=tail[before:excess].hex()),
-            dict(frame=10, complete_ns=230, payload_hex=tail[excess:].hex())])
+            dict(frame=10, complete_ns=230, payload_hex=tail[excess:].hex()),
+        ],
+    )
     return trace, data
 
 
@@ -38,7 +60,10 @@ def test_boundary(points, before, excess):
     assert report["points"] == points
     assert report["usb_last_point_batch"]["bytes_after_last_point"] == before
     assert report["usb_excess_completion_counts"] == {
-        "before_first_submit": before, "overlaps_first_urb": 0, "after_first_complete": excess-before}
+        "before_first_submit": before,
+        "overlaps_first_urb": 0,
+        "after_first_complete": excess - before,
+    }
     assert report["usb_marker_completion_counts"]["after_first_complete"] == 11
 
 
@@ -86,7 +111,7 @@ def test_reject(damage):
 
 def test_cli_read_only(tmp_path, monkeypatch, capsys):
     trace, data = fixture(1400, 9, 12)
-    vlt, usb = tmp_path/"test.vlt", tmp_path/"usb.json"
+    vlt, usb = tmp_path / "test.vlt", tmp_path / "usb.json"
     vlt.write_bytes(b"synthetic VLT adapter stub")
     digest = hashlib.sha256(vlt.read_bytes()).hexdigest()
     data["vlt_sha256"] = digest

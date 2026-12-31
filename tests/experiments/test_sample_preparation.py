@@ -1,4 +1,5 @@
 """Daily sample preparation follows the same validated editor coordinates."""
+
 import json
 
 import pytest
@@ -13,8 +14,13 @@ def row(method, **fields):
     values = {k: FIELDS[k][1] for k in METHODS[method][1]}
     values.update(fields)
     return dict(
-        version=2, name="sample", tech=method, basis="rhe", ref={"kind": "total", "offset": 0.8},
-        area="0.25", fields=values,
+        version=2,
+        name="sample",
+        tech=method,
+        basis="rhe",
+        ref={"kind": "total", "offset": 0.8},
+        area="0.25",
+        fields=values,
     )
 
 
@@ -22,7 +28,9 @@ def prep(plan):
     return prepare_sample_summary(compile_operating_plan(plan), program(plan))
 
 
-@pytest.mark.parametrize("up,segments,end", [("p", 3, 0.2), ("n", 3, -0.2), ("p", 2, -0.2), ("n", 2, 0.2)])
+@pytest.mark.parametrize(
+    "up,segments,end", [("p", 3, 0.2), ("n", 3, -0.2), ("p", 2, -0.2), ("n", 2, 0.2)]
+)
 def test_cv_final_vertex_uses_direction_and_segment_count(up, segments, end):
     plan = row("cv", ei=".8", el=".6", eh="1", pn=up, cl=str(segments), v="50", si="1", endE="")
     result = prep(plan)
@@ -48,7 +56,9 @@ def test_it_charge_time_cutoff_is_a_nominal_target_not_hardware_confirmation():
     result = prep(plan)
     assert result["setpointV"] == -0.3
     assert result["sampleCount"] == 600 and result["durationS"] == 62
-    assert result["cutoff"] == dict(timeS=60, chargeC=1.5, firstConditionTarget=True, verifiedHardwareStop=False)
+    assert result["cutoff"] == dict(
+        timeS=60, chargeC=1.5, firstConditionTarget=True, verifiedHardwareStop=False
+    )
     plan["fields"]["charge"] = ""
     assert prep(plan)["cutoff"]["chargeC"] is None
 
