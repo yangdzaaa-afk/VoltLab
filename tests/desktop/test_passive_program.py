@@ -104,6 +104,11 @@ def install_peer(monkeypatch, t, p, fault=""):
             round(32768 + 350 * sin(tau * i / 128) + (1 if p.up else -1) * min(i, 8192 - i) / 12)
             for i in range(8192)
         ]
+        # Phase-zero increments differ on the two ramps. A pooled
+        # median of 18 incorrectly rejects a valid 15 on the return.
+        if not p.up:
+            for i in range(128, 8192, 128):
+                counts[i] = counts[i - 1] + (19 if i < 4096 else 15 if i == 4096 else 17)
         counts.insert(4096, counts[4095])
         ft_tail = counts.pop().to_bytes(2, "little")
         data = b"".join(w.to_bytes(2, "little") for w in counts)

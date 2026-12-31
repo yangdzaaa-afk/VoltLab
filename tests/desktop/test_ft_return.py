@@ -74,6 +74,16 @@ def test_we1_turn_receipt_and_explicit_analysis_copy(api, monkeypatch, end, hz):
     assert raw is y and y[4095] == y[4096]
     assert np.array_equal(aligned[:-1], np.delete(y, 4096)) and aligned[-1] == turn.current
     assert abs(report["aligned_lag"]) < 0.15
+    if hz == "10":
+        from voltlab.acquisition import passive_program
+
+        words = name.source["原码字节 1–2 / LE"].astype(int).tolist()
+        assert words[4097] - words[4096] == 15
+        words[4097] -= 1
+        plan = passive_program.resolve(meta["检查设置"])
+        spec = plan.channel(dict(zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"]))
+        with pytest.raises(ValueError, match="同段相邻周期"):
+            passive_program.ft_return_report(plan, spec, "22.02", stop, words)
     for part in ("tail", "evidence", "echo", "quiet", "words", "phase"):
         bad = deepcopy(items)
         m = bad[0][0].metadata

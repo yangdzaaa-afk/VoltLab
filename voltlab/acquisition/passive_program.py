@@ -166,18 +166,16 @@ def ft_return_report(plan, spec, version, stop, words):
         if direction * (sum(leg[-n:]) - sum(leg[:n])) <= 0:
             raise ValueError("FTACV 两段直流方向与计划不符")
         direction *= -1
-    # Compare the three joins with the same phase in intact cycles.
-    # Use a robust spread since the two measured frequencies differ.
-    for offset, edges in ((0, (mid, plan.count)), (1, (mid + 1,))):
-        steps = [
-            aligned[i + offset - 1] - aligned[i + offset - 2] for i in range(n, plan.count, n) if i != mid
-        ]
+    # Each slope belongs to one sweep direction. Mixing forward and
+    # reverse cycles biases the central difference at the vertex.
+    for start, end, edge in ((0, mid, mid), (mid, plan.count, mid + 1), (mid, plan.count, plan.count)):
+        offset = int(edge == mid + 1)
+        steps = [aligned[i + offset - 1] - aligned[i + offset - 2] for i in range(start + n, end, n)]
         step = median(steps)
         tolerance = max(2, 2 * median(abs(x - step) for x in steps))
-        for i in edges:
-            delta = aligned[i - 1] - aligned[i - 2]
-            if step <= 0 or delta <= 0 or abs(delta - step) > tolerance:
-                raise ValueError("FTACV 换向或末端读数与相邻周期不连续")
+        delta = aligned[edge - 1] - aligned[edge - 2]
+        if step <= 0 or delta <= 0 or abs(delta - step) > tolerance:
+            raise ValueError("FTACV 换向或末端读数与同段相邻周期不连续")
     return dict(
         rule="22.02/WE1-FTACV-turn-1",
         repeat_at=mid + 1,
