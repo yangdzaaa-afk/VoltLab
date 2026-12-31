@@ -61,6 +61,7 @@ const deviceQueue = (() => {
         else if(program.control==='impedance') showSampleImpedance(d,program)
         else if(program.control==='electrolysis') showSampleBE(d,program)
         else if(program.control==='pulse-time') showTimedPulse(d,program,raw)
+        else if(program.control==='linear-scan') showSampleLinear(d,program,raw)
         else if(program.control==='pulse-scan') showSamplePulse(d,program,raw)
         else if(program.control==='potential-steps') showSampleSteps(d,program,raw)
         else d.append(el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))

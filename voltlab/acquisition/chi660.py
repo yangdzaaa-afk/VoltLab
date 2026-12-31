@@ -180,6 +180,8 @@ class Link:
                         "i-t",
                         "CV",
                         "LSV",
+                        "SCV",
+                        "TAFEL",
                         "CA",
                         "CC",
                         "STEP",
@@ -195,6 +197,15 @@ class Link:
             )
         )
         series = self.trace.get("series", {})
+        if slot == 7 and size == 4 and series.get("state") == "turning" and "vertex" in self.trace:
+            from .checks.common import VERTEX_CURRENT
+
+            current_monitor = (
+                packet == VERTEX_CURRENT
+                and series.get("load") == "sample"
+                and series.get("external") is True
+                and series.get("spec", {}).get("method") == "TAFEL"
+            )
         impedance = series.get("external") is True and series.get("spec", {}).get("method") in (
             "IMP",
             "IMPE",
@@ -220,22 +231,37 @@ class Link:
             if not finite_reply or p.timeout != TIMEOUT:
                 p.timeout = TIMEOUT
             if tafel_turn is not None:
-                # Only a regenerated, exact WE1 vertex may follow a verified
-                # first-leg marker. Never use an ordinary command as a retry.
-                from .checks import linear_steps
+                # Regenerate the voltage pair from the selected physical path.
+                # No implicit conversion between a diagnostic and a sample.
+                from .checks import linear_adc, linear_steps
                 from .trailer import tafel_boundary
 
+                if type(tafel_turn) is linear_adc.Parameters:
+                    plan = linear_adc.encode(tafel_turn)
+                    valid = (
+                        series.get("load") == "sample"
+                        and series.get("external") is True
+                        and series.get("spec", {}).get("method") == "TAFEL"
+                        and series.get("conversions") == plan.timing.count // 2
+                    )
+                    count = plan.timing.count
+                elif isinstance(tafel_turn, linear_steps.Scan):
+                    plan = tafel_turn
+                    valid = series.get("internal") is False and plan == linear_steps.resolve(
+                        plan.settings(), external=True
+                    )
+                    count = plan.count
+                else:
+                    raise IOError("Tafel 转折参数类型不符")
                 if (
-                    not isinstance(tafel_turn, linear_steps.Scan)
-                    or not tafel_turn.turnaround
-                    or tafel_turn != linear_steps.resolve(tafel_turn.settings(), external=True)
-                    or (packet, wait_ms) != tafel_turn.turnaround[0]
+                    not valid
+                    or not plan.turnaround
+                    or (packet, wait_ms) != plan.turnaround[0]
                     or size
                     or stream
                     or table is not None
-                    or series.get("internal") is not False
-                    or series.get("request_hex") != tafel_turn.request.hex()
-                    or series.get("received") != tafel_turn.count // 2
+                    or series.get("request_hex") != plan.request.hex()
+                    or series.get("received") != count // 2
                     or series.get("state") != "turning"
                     or not tafel_boundary(self.trace.get("stop", {}), check_echo=False)
                 ):

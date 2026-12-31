@@ -952,6 +952,28 @@ function showTimedPulse(box, program, raw) {
   if (program.method === 'DPA') box.append(el('p', t('保存两次采样电流及差值。', 'Save the two readings and their difference.')))
 }
 
+function showSampleLinear(box, program, raw) {
+  const t = instrumentLabel
+  const details = [
+    raw.ei + ' → ' + raw.ef + ' V ' + t('相对参比', 'vs. reference'),
+    program.segments + t(' 段', ' segments'),
+    t('每段 ', 'Points per segment ') + program.pointsPerLeg + t(' 点', ''),
+    t('步长 ', 'Step ') + raw.si + ' mV',
+    program.automatic ? t('自动量程', 'Auto range') : raw.sens + ' A/V',
+  ]
+  if (program.method === 'SCV') {
+    details.push(t('阶梯周期 ', 'Step period ') + raw.period + ' s', t('采样窗 ', 'Sampling window ') + raw.sample + ' s')
+  } else {
+    details.push(t('扫速 ', 'Scan rate ') + raw.slow + ' mV/s')
+  }
+  box.append(el('p', details.join(' · ')))
+  if (program.method !== 'TAFEL' || program.segments !== 2) return
+  const turn = [t('折返设定 ', 'Reversal setpoint ') + program.turnSetpointV + ' V']
+  if (program.returnRangeFromLast) turn.push(t('返程沿用首段末档', 'Return starts on the last forward range'))
+  if (program.vertexHoldS) turn.push(t('折返停留 ', 'Hold at reversal ') + raw.hold + t(' s，单独监测电流', ' s with separate current monitoring'))
+  box.append(el('p', turn.join(' · ')))
+}
+
 function showSamplePulse(box, program, raw) {
   const t = instrumentLabel
   const labels = [raw.sens + ' A/V', t('步长 ', 'Step ') + raw.si + ' mV']
@@ -1129,6 +1151,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
+    if (program.control === 'linear-scan') showSampleLinear(box, program, reviewed.raw)
     if (program.control === 'pulse-scan') showSamplePulse(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))

@@ -13,7 +13,17 @@ from ..requests import packet as _packet
 RANGE = 4
 SENSITIVITY = single(1e-4)
 CHECK = _packet(12, 50000)
+VERTEX_CURRENT = _packet(7, 0, 50000)
 PERIODS = {"DPV": (100, 200), "NPV": (100, 200), "SWV": (50, 100, 200), "DNPV": (200, 300)}
+
+
+@dataclass(frozen=True)
+class Program:
+    timing: Timing
+    setup: tuple
+    request: bytes
+    finish: tuple
+    reads: int = 1
 
 
 @dataclass(frozen=True)
@@ -164,3 +174,16 @@ def input_setup(code, base):
     setup[5] = (_packet(43, int(code >= 9)), 0)
     setup[6] = (_packet(145, int(code <= 2)), 0)
     return setup
+
+
+def step_input(k, dac, band, second, code):
+    """No terminal selection here. Profile 0 uses relay 9 for its last four decades."""
+    if type(code) is not int or code not in range(1, 13):
+        raise ValueError("阶跃灵敏度超出已核对的量程")
+    bandwidth = max(0, min(6, band - min(code, 9)))
+    setup = input_setup(code, _setup(k, dac, bandwidth, second_filter=second))
+    # 21.02, slot 46: settle the high-gain filter before connecting the cell.
+    decade = min(code - 3, band - 9)
+    if decade >= 2:
+        setup[14] = (setup[14][0], 10**decade)
+    return tuple(setup)

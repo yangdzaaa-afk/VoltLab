@@ -205,7 +205,7 @@ def validate_counts(raw, spec):
     widths = getattr(spec, "widths", (spec.size,))
     if len(raw) != spec.size or sum(widths) != len(raw):
         raise ValueError("每点接收的原码字节数异常")
-    if spec.method in ("CV","LSV") and spec.mode == 14:
+    if spec.method in ("CV", "LSV", "TAFEL") and spec.mode == 14:
         # Each native mode-14 tuple is one range byte and one uint16,
         # not a single unsigned 24-bit accumulated count.
         for code in raw[::3]:

@@ -12,6 +12,7 @@ from time import perf_counter, sleep
 
 from ..decoders.adc import offset_voltage, single, word
 from ..requests import packet
+from .common import VERTEX_CURRENT as VERTEX
 
 AUX_ZERO = packet(5, 32768, 0)
 CURRENT = packet(7, 0, 9999)
@@ -67,25 +68,34 @@ def hold_voltage(program, ratio):
     return timed_setpoint(replace(program, request=request[:8] + bytes(2) + request[10:]), ratio)
 
 
-def current(raw, spec):
-    if len(raw) != 4 or int.from_bytes(raw, "little") > 65535 * 9999:
+def current(raw, spec, *, vertex_sensitivity=None):
+    divisor = 9999 if vertex_sensitivity is None else 50000
+    if len(raw) != 4 or int.from_bytes(raw, "little") > 65535 * divisor:
         raise ValueError("静置电流原码超出 ADC 累积范围")
     # Slot 7 reads channel 1 at the initial range. Mode 14 will only switch
     # ranges after slot 13. Its initial relay is 3, independent of UI sens.
     sens = single(0.001) if spec.mode == 14 else spec.sensitivity
-    v = offset_voltage(word(raw), 9999, 10.0, 0.0)
-    corrected = single(single(v - single(spec.adc_zero)) / single(spec.adc_gain))
+    if vertex_sensitivity is None:
+        v = offset_voltage(word(raw), 9999, 10.0, 0.0)
+        centered = single(v - single(spec.adc_zero))
+    else:
+        # 0x71EC58 keeps the quotient extended until subtracting ADC zero.
+        sens = vertex_sensitivity
+        centered = offset_voltage(word(raw), divisor, 10.0, single(spec.adc_zero))
+    corrected = single(centered / single(spec.adc_gain))
     amps = single(corrected * sens)
     if not isfinite(amps) or abs(corrected) >= spec.overflow_at:
         raise ValueError("静置电流超出启动量程")
     return amps
 
 
-def monitor(link, spec, seconds, limit, cancel, progress):
+def monitor(link, spec, seconds, limit, cancel, progress, *, vertex_sensitivity=None):
+    vertex = vertex_sensitivity is not None
+    request = VERTEX if vertex else CURRENT
     start = perf_counter()
     readings = bytearray()
-    phase = link.trace["quiet"] = dict(
-        requested_s=seconds, state="error", count=0, peak_abs_A=0.0, request_hex=CURRENT.hex()
+    phase = link.trace["vertex" if vertex else "quiet"] = dict(
+        requested_s=seconds, state="error", count=0, peak_abs_A=0.0, request_hex=request.hex()
     )
     first = len(link.steps)
     next_read = start
@@ -108,7 +118,7 @@ def monitor(link, spec, seconds, limit, cancel, progress):
                 continue
             next_read = now + _PERIOD
             try:
-                raw = link.request(CURRENT, size=4, wait_ms=1, timeout=_TIMEOUT)
+                raw = link.request(request, size=4, wait_ms=1, timeout=_TIMEOUT)
             except OSError:
                 if len(link.steps) > first:
                     phase["partial_hex"] = link.steps[-1].get("reply_hex", "")
@@ -121,9 +131,11 @@ def monitor(link, spec, seconds, limit, cancel, progress):
                 link.steps.pop()
             readings.extend(_READING.pack(int(1000 * elapsed), int.from_bytes(raw, "little")))
             phase["count"] += 1
-            value = current(raw, spec)
+            value = current(raw, spec, vertex_sensitivity=vertex_sensitivity)
             phase["peak_abs_A"] = max(phase["peak_abs_A"], abs(value))
             if abs(value) >= limit:
+                if vertex:
+                    raise IOError("折返停留电流达到保护限值，未启动返程")
                 raise IOError("静置阶段电流达到保护限值，未启动正式采集")
             if progress:
                 progress(max(0.0, seconds - (perf_counter() - start)), value)
@@ -133,7 +145,7 @@ def monitor(link, spec, seconds, limit, cancel, progress):
             progress(None, None)
 
 
-def verify(phase, seconds, spec, limit):
+def verify(phase, seconds, spec, limit, *, vertex_sensitivity=None, cancelled=False):
     """Recalculate actual protection readings before allowing the next step."""
     if not seconds:
         if phase is not None:
@@ -141,13 +153,13 @@ def verify(phase, seconds, spec, limit):
         return
     if (
         not isinstance(phase, dict)
-        or phase.get("request_hex") != CURRENT.hex()
-        or phase.get("state") != "complete"
+        or phase.get("request_hex") != (VERTEX if vertex_sensitivity is not None else CURRENT).hex()
+        or phase.get("state") != ("cancelled" if cancelled else "complete")
         or phase.get("requested_s") != seconds
         or not isfinite(phase.get("elapsed_s", -1))
-        or phase.get("elapsed_s", -1) < seconds
+        or phase.get("elapsed_s", -1) < (0 if cancelled else seconds)
         or type(phase.get("count")) is not int
-        or phase["count"] < 1
+        or phase["count"] < (0 if cancelled else 1)
         or phase.get("partial_hex")
     ):
         raise ValueError("静置阶段缺少完整的保护核对记录")
@@ -157,7 +169,7 @@ def verify(phase, seconds, spec, limit):
     previous, peak = -1, 0.0
     max_gap_ms = round((_PERIOD + _TIMEOUT) * 1000) + 1
     for ms, code in _READING.iter_unpack(raw):
-        amps = current(code.to_bytes(4, "little"), spec)
+        amps = current(code.to_bytes(4, "little"), spec, vertex_sensitivity=vertex_sensitivity)
         if (
             not previous < ms <= phase["elapsed_s"] * 1000
             or ms - previous > max_gap_ms
@@ -166,7 +178,7 @@ def verify(phase, seconds, spec, limit):
             raise ValueError("静置时序或电流限值不符")
         previous = ms
         peak = max(peak, abs(amps))
-    if seconds * 1000 - previous > max_gap_ms:
+    if not cancelled and seconds * 1000 - previous > max_gap_ms:
         raise ValueError("静置末段缺少电流保护记录")
     if peak != phase["peak_abs_A"]:
         raise ValueError("静置电流原码与峰值不符")

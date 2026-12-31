@@ -11,7 +11,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False, timed=False, bulk=False):
+def main(
+    *,
+    current=False,
+    impedance=False,
+    ocp=False,
+    steps=False,
+    pulse=False,
+    timed=False,
+    bulk=False,
+    linear=None,
+):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -67,6 +77,11 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if linear:
+        from tests.desktop import sample_linear_peer
+
+        step_row = sample_linear_peer.experiment(linear, qt=".25")
+        steps = True
     if bulk:
         from tests.desktop import sample_be_peer
 
@@ -81,7 +96,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
         if ocp or steps:
             wire = (
-                sample_be_peer.transcript(step_row).wire
+                sample_linear_peer.transcript(step_row).wire
+                if linear
+                else sample_be_peer.transcript(step_row).wire
                 if bulk
                 else step_peer.transcript(step_row).wire
                 if steps
@@ -228,7 +245,17 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
         elif ocp or steps:
             if steps:
                 click("#methodMore")
-                code = "BE" if bulk else "DDPA" if timed else "SWV" if pulse else "CC"
+                code = (
+                    linear.upper()
+                    if linear
+                    else "BE"
+                    if bulk
+                    else "DDPA"
+                    if timed
+                    else "SWV"
+                    if pulse
+                    else "CC"
+                )
                 fill("#methodQuery", code)
                 ev(
                     "[...document.querySelectorAll('#methodLibrary button:not([hidden])')].find(b=>b.querySelector('b').innerText.trim()==='"
@@ -239,7 +266,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                 click('#methods [data-method-key="ocp"]')
             until(
                 (
-                    "$('field_beGuard')"
+                    "$('field_segments')"
+                    if linear
+                    else "$('field_beGuard')"
                     if bulk
                     else "$('field_clean2')"
                     if timed
@@ -313,6 +342,13 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                     ):
                         assert ev(visible(label)), label
                     assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
+                elif linear:
+                    for text in (
+                        ("阶梯周期", "采样窗", "每段 24 点")
+                        if linear == "scv"
+                        else ("返程沿用首段末档", "折返停留", "每段 60 点")
+                    ):
+                        assert ev(visible(text)), text
                 elif timed:
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
@@ -355,7 +391,9 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                     continue
                 button(button_name)
                 until(
-                    "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
+                    "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
+                    if linear
+                    else "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
                     if timed
                     else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
                     if pulse
@@ -372,6 +410,16 @@ def main(*, current=False, impedance=False, ocp=False, steps=False, pulse=False,
                 assert session.state == "complete", session.error
                 items, opts, state = sessions.load(session.path)
                 name, (kind, x, y, _) = items[0]
+                if linear:
+                    assert (
+                        state == "complete" and kind == "E" and opts["conditionsFrom"]["basis"] == "rhe"
+                    )
+                    assert len(x) == (72 if linear == "scv" else 120)
+                    assert name.source["扫描段号"][-1] == (3 if linear == "scv" else 2)
+                    if linear == "tafel":
+                        assert name.metadata["折返停留监测次数"] > 0 and calls[-1].returned
+                    print(code, "reopened", len(y), flush=True)
+                    continue
                 if timed:
                     assert state == "complete" and kind == "t"
                     assert [n.metadata["通道"] for n, d in items] == [f"通道 {i}" for i in range(1, 5)]
@@ -717,6 +765,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
+    mode.add_argument("--linear", choices=("scv", "tafel"), help="Exercise SCV or Tafel acquisition")
     mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     mode.add_argument(

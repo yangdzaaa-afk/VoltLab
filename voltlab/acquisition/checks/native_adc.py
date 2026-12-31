@@ -4,7 +4,7 @@ Generate the fixed-range primary and settings *before* either relay path.
 Do not silently thin a sweep or round away its last sample.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from math import isfinite
 from struct import pack, unpack_from
 
@@ -13,16 +13,9 @@ from ..decoders.adc import single
 from ..ocpt import Timing, _clock, timing
 from . import dac as dc
 from . import galvanostatic
+from .common import Program as Program
 from .common import _finish, _setup, input_setup
-
-
-@dataclass(frozen=True)
-class Program:
-    timing: Timing
-    setup: tuple
-    request: bytes
-    finish: tuple
-    reads: int = 1
+from .common import step_input as step_input
 
 
 def level(millivolts, code):
@@ -31,19 +24,6 @@ def level(millivolts, code):
     if type(millivolts) not in (int, float) or not -3276.8 <= millivolts <= 3276.7:
         raise ValueError("阶跃电位超出已核对的 DAC 编码范围")
     return galvanostatic.dac(millivolts / 1000)
-
-
-def step_input(k, dac, band, second, code):
-    """No terminal selection here. Profile 0 uses relay 9 for its last four decades."""
-    if type(code) is not int or code not in range(1, 13):
-        raise ValueError("阶跃灵敏度超出已核对的量程")
-    bandwidth = max(0, min(6, band - min(code, 9)))
-    setup = input_setup(code, _setup(k, dac, bandwidth, second_filter=second))
-    # 21.02, slot 46: settle the high-gain filter before connecting the cell.
-    decade = min(code - 3, band - 9)
-    if decade >= 2:
-        setup[14] = (setup[14][0], 10**decade)
-    return tuple(setup)
 
 
 def _range(mv, code):

@@ -17,7 +17,7 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
-from . import sample_be, sample_pulse, sample_steps
+from . import sample_be, sample_linear, sample_pulse, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
 from .methods import CODES, METHODS
@@ -43,6 +43,8 @@ def adc(row, *, ratio=1.0):
         if row["tech"] in sample_steps.METHODS
         else sample_pulse.compile_adc(row, _code(row["fields"]), ratio=ratio)
         if row["tech"] in sample_pulse.METHODS
+        else sample_linear.compile_adc(row, _code(row["fields"]))
+        if row["tech"] in sample_linear.METHODS
         else _primary_adc(row, ratio=ratio)
     )
     return quiet.prepare(base, float(number(row["fields"].get("qt", 0))))
@@ -198,7 +200,12 @@ def compile_requests(audit, *, coeff=None):
             raise ValueError("宏、旧版附加字段或人工等待需要另行核对")
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
-        if tech in ("cv", "lsv", "it") or tech in sample_steps.METHODS or tech in sample_pulse.METHODS:
+        if (
+            tech in ("cv", "lsv", "it")
+            or tech in sample_steps.METHODS
+            or tech in sample_pulse.METHODS
+            or tech in sample_linear.METHODS
+        ):
             p = adc(
                 raw,
                 ratio=coeff["ratio"]
@@ -215,8 +222,17 @@ def compile_requests(audit, *, coeff=None):
                 return out
             if p.timing.count != audit["nominalPoints"]:
                 raise ValueError("原厂时钟与计划点数不一致")
+            packets = [p.request]
+            if tech in sample_linear.METHODS:
+                out.update(sample_linear.describe(p))
+                if p.turnaround:
+                    if p.parameters.automatic:
+                        out["notes"].append("返程请求需要首段实际末档码，预览只列首段主请求")
+                    else:
+                        packets.append(p.turnaround[-1][0])
+                    out["notes"].append("首段退出后重新设定转折电位，停留期间单独监测电流")
             out.update(
-                primary(method, [p.request]),
+                primary(method, packets),
                 points=p.timing.count,
                 mode=p.timing.mode,
                 intervalS=p.timing.interval,
@@ -405,8 +421,6 @@ def compile_requests(audit, *, coeff=None):
             cfg = configuration(tech, f)
             if tech in ("acv", "shacv") and "start_mv" in cfg:
                 plan = dummy.alternating.compile_plan(cfg)
-            elif tech in ("scv", "tafel") and "start_mv" in cfg:
-                plan = dummy.linear_steps.compile_plan(cfg)
             elif tech == "ssf" and "start_mv" in cfg:
                 plan = dummy.sweep_step.compile_plan(cfg)
             elif tech == "ipad" and "phase_mv" in cfg:
@@ -429,9 +443,6 @@ def compile_requests(audit, *, coeff=None):
                     out.update(encoding="calibration", required="交流 DAC 参考系数")
                 else:
                     out.update(primary(method, [ac.calibrated(plan, coeff["ratio"]).request]))
-            elif isinstance(plan, dummy.linear_steps.Scan) and plan.turnaround:
-                out.update(primary(method, [plan.request, plan.turnaround[-1][0]]))
-                out["notes"].append("往返两次主请求，首段退出后重新设定转折电位，切换回显待实机核对")
             else:
                 out.update(primary(method, [plan.request]))
     except (ValueError, ArithmeticError) as exc:

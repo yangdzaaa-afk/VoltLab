@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from voltlab.acquisition import trailer
 from voltlab.acquisition.checks import quiet
-from voltlab.acquisition.decoders.adc import single, sweep
+from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
 from voltlab.experiments.native_program import adc
@@ -59,7 +59,8 @@ def inspect(group, step, items, settings, state, summary):
         )
     steps = nominal.get("control") == "potential-steps"
     pulse = nominal.get("control") in sample_route.sample_pulse.CONTROLS
-    stopped = (steps or pulse) and state == "stopped"
+    linear = nominal.get("control") == sample_route.sample_linear.CONTROL
+    stopped = (steps or pulse or linear) and state == "stopped"
     host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
         return
@@ -91,7 +92,7 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("window_prefix_hex")
         or "rejected" in series
         or receipt.marker != (len(trailer.MARKER) if host_end else 0)
-        or (steps or pulse)
+        or (steps or pulse or linear)
         and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
@@ -161,7 +162,22 @@ def inspect(group, step, items, settings, state, summary):
             return pulse_sample.verify(native, spec, items, audit, program, stopped)
         _verify_steps(spec, items[0], audit, program, stopped)
     else:
-        _verify_points(spec, raw, name.source, x, y, program, series)
+        if linear:
+            import numpy as np
+
+            from voltlab.workflow import linear_receipt
+
+            linear_receipt.verify(trace, native, spec, name.source, envelope["maxCurrentA"], stopped)
+            offset = audit["referenceOffsetV"]
+            area = float(row["area"]) if str(row.get("area", "")).strip() else None
+            if (
+                offset is not None
+                and not np.array_equal(name.source["方案折算电位 / V vs. RHE"], x + offset)
+                or area
+                and not np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"], y * 1000 / area)
+            ):
+                raise ValueError("换算后的电位或电流密度与方案不符")
+        _verify_points(spec, raw, name.source, x, y, program, series, stopped=stopped)
 
 
 def _cancelled_prefix(stop, receipt, spec, count, stopped):
@@ -181,12 +197,16 @@ def _cancelled_prefix(stop, receipt, spec, count, stopped):
     )
 
 
-def _verify_points(spec, raw, source, x, y, program, series):
+def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False):
     unit = sample_route.conversion_channel(spec)
     width = spec.size // spec.reads
     words = [source[f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"] for i in range(spec.reads)]
     timed = spec.method == "i-t"
-    axis = None if timed else sweep(spec, *sample_route.scan_bounds(raw))
+    linear = program.get("control") == sample_route.sample_linear.CONTROL
+    if not timed:
+        axis, first, span = sample_route.sample_linear.coordinates(
+            spec, raw, sample_route.scan_bounds(raw)
+        )
     threshold, q = program["chargeLimitC"], 0.0
     for i, value in enumerate(y):
         parts = []
@@ -213,7 +233,16 @@ def _verify_points(spec, raw, source, x, y, program, series):
             or point.overflow
             or point.value != value
             or abs(value) >= program["sampleEnvelope"]["maxCurrentA"]
-            or source["接收累积电量 / C"][i] != q
+            or not linear
+            and source["接收累积电量 / C"][i] != q
+            or linear
+            and (
+                "接收累积电量 / C" in source
+                or source["扫描段号"][i] != (1 if i < first else 2 + (i - first) // span)
+                or source["实际灵敏度 / (A/V)"][i] != point.sensitivity
+                or source["ADC 校正电压 / V"][i] != point.volts
+                or source["接收序号"][i] != i + 1
+            )
             or threshold is not None
             and abs(q) >= threshold
             and i + 1 < len(y)
@@ -228,7 +257,7 @@ def _verify_points(spec, raw, source, x, y, program, series):
             index=len(y), charge_C=q, reasons=reasons, limit_C=threshold
         ):
             raise ValueError("样品 i–t 未达到核对的电量或时长截止")
-    elif not full:
+    elif not full and not stopped:
         raise ValueError("样品扫描未收齐")
 
 

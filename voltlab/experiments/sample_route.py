@@ -8,6 +8,7 @@ from time import perf_counter, sleep
 from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
+from voltlab.acquisition import sample_linear as linear_driver
 from voltlab.acquisition.checks import chrono_pulse, quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
@@ -20,6 +21,7 @@ from voltlab.experiments import (
     sample_be,
     sample_current,
     sample_impedance,
+    sample_linear,
     sample_ocp,
     sample_pulse,
     sample_steps,
@@ -34,6 +36,7 @@ METHODS_SUPPORTED = (
     frozenset(("it", "cv", "lsv", "ocp", "be"))
     | sample_current.METHODS
     | sample_impedance.METHODS
+    | sample_linear.METHODS
     | sample_steps.METHODS
     | sample_pulse.METHODS
 )
@@ -74,7 +77,7 @@ def conversion_channel(spec):
     )
 
 
-def collect_windows(link, spec, received, cancel, limit, threshold=None):
+def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offset=0, origin=None):
     """Trip on every conversion, even if several are averaged into one plotted point."""
     series = link.trace["series"]
     unit = conversion_channel(spec)
@@ -113,14 +116,20 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
 
     try:
         complete = ocpt_run._collect(
-            link, unit, accept, lambda: reached or cancel(), retain_rejected=True
+            link,
+            unit,
+            accept,
+            lambda: reached or cancel(),
+            retain_rejected=True,
+            offset=offset,
+            origin=origin,
         )
         return complete or reached
     finally:
         if last_word is not None and spec.method in ("CV", "LSV"):
             series["last_read_to_stop_ms"] = round(1000 * (perf_counter() - last_word), 3)
         series["conversions"] = series["received"]
-        series["received"] = count
+        series["received"] = offset + count
         if buffer:
             series["window_prefix_hex"] = buffer.hex()
 
@@ -179,6 +188,7 @@ def resolve(row):
         native,
         dict(
             method=method,
+            **(sample_linear.describe(native) if raw["tech"] in sample_linear.METHODS else {}),
             **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
             conversions=native.reads,
@@ -230,7 +240,7 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
         )
     scan = tech in ("cv", "lsv")
     return channel_type(
-        tech.upper() if scan else "i-t",
+        tech.upper() if scan or tech in sample_linear.METHODS else "i-t",
         t.mode,
         t.count,
         10.0,
@@ -300,7 +310,7 @@ def checked(binding, row, program):
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
-    if row["tech"] in sample_pulse.METHODS:
+    if row["tech"] in sample_pulse.METHODS or row["tech"] in sample_linear.METHODS:
         potentials.extend((program["lowV"], program["highV"], program["previewSetpointV"]))
     if row["tech"] in sample_steps.METHODS:
         potentials.extend(
@@ -461,7 +471,7 @@ def execute(
 
 
 def host_end(program):
-    if program.get("control") in sample_pulse.CONTROLS:
+    if program.get("control") in sample_pulse.CONTROLS or program.get("control") == sample_linear.CONTROL:
         return program["hostEnd"]
     return program.get("control") != "potential-steps"
 
@@ -564,7 +574,19 @@ def _execute_adc(
                 link.request(native.request, stream=True)
                 launched = True
                 series["state"] = "receiving"
-                if program.get("control") in sample_pulse.CONTROLS:
+                if program.get("method") == "TAFEL" and native.turnaround:
+                    leg = replace(spec, length=spec.length // 2)
+                    origin = perf_counter()
+                    limit = envelope["maxCurrentA"]
+                    if collect_windows(link, leg, received, cancel, limit, origin=origin):
+                        launched = False
+                        ocpt_run._stop(link)
+                        if linear_driver.reverse(link, native, spec, limit, cancel, progress):
+                            launched = True
+                            done = collect_windows(
+                                link, leg, received, cancel, limit, offset=leg.length, origin=origin
+                            )
+                elif program.get("control") in sample_pulse.CONTROLS:
                     done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 else:
                     done = collect_windows(
@@ -603,5 +625,10 @@ def _execute_adc(
                         "退出指令已发送，记录不完整，序列已停止"
                     )
                 raise IOError("样品停止收尾有未核实余码，保留联锁")
+            if "tafel_turn" in series:
+                if not trailer.tafel_boundary(series["tafel_turn"]["stop"]):
+                    raise IOError("首段停止或转折回显未确认")
+                if done and not trailer.tafel_boundary(trace["stop"]):
+                    raise IOError("返程退出未确认")
             trace["exit_sequence"] = "sent"
     series["state"] = "complete" if done else "cancelled"

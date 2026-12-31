@@ -45,6 +45,10 @@ def sample(api, monkeypatch, request):
         )
         if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa"):
             generator = sample_steps_peer.transcript
+        if row["tech"] in ("scv", "tafel"):
+            from tests.desktop import sample_linear_peer
+
+            generator = sample_linear_peer.transcript
         if row["tech"] == "be":
             from tests.desktop import sample_be_peer
 

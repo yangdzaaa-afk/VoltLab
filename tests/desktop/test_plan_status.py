@@ -41,8 +41,15 @@ def test_window_view_flags_are_not_instrument_options(monkeypatch, detail, case)
     payload = dict(row, paper={}, detail=detail)
     report = planning.preview_wave(None, None, payload)
     assert received == [detail] and report["coordinateAudit"]["inputPlan"] == row
-    assert report["nativeProgram"] == preview(row)
-    assert any(route["matches"] for route in report["nativeProgram"]["routes"])
+    diagnostics = preview(row)
+    assert any(route["matches"] for route in diagnostics["routes"])
+    if row["tech"] in ("scv", "tafel"):
+        current = report["nativeProgram"]
+        assert current["samplePlan"] == dict(matches=True, points=diagnostics["points"])
+        assert current["routes"] == [] and not current["sampleAllowed"] and not current["dispatchable"]
+        assert current["bodySha256"] == diagnostics["bodySha256"]
+    else:
+        assert report["nativeProgram"] == diagnostics
     bad = planning.preview_wave(None, None, dict(payload, unknownControl=True))["nativeProgram"]
     assert bad["encoding"] == "unmapped" and not any(route["matches"] for route in bad["routes"])
 

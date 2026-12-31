@@ -3,11 +3,9 @@
 from dataclasses import dataclass
 
 from ..decoders.adc import single
-from ..decoders.scan_axis import intervals, staircase
-from ..ocpt import Timing, _clock
-from ..requests import packet as _packet
-from .common import RANGE, Internal, _finish, _setup
-from .dac import delta
+from ..decoders.scan_axis import staircase
+from .common import RANGE, Internal
+from .linear_adc import Parameters, encode
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -85,75 +83,24 @@ def compile_plan(cfg):
     width = max(abs(a), abs(b))
     if width > 3276 or not 1 <= step <= min(50, abs(a - b)) or not 1 <= legs <= 1000:
         raise ValueError("请核对扫描 DAC 范围、步长与段数")
-    dac = 32768 + 10 * a
-    words = [0] * 37
-    words[0], words[1], words[7] = dac, 32768, RANGE
-    words[24:26] = [legs, int(b > a)]
-    if method == "SCV":
-        ms, us = cfg["period_ms"], cfg["sample_us"]
-        if not 1 <= ms <= 50000 or not 100 <= us <= 500 * ms:
-            raise ValueError("阶梯采样窗需至少 100 µs，且不得超过周期一半")
-        per = intervals(method, a / 1000, b / 1000, step / 1000)
-        count = per * legs
-        if count > 65535:
-            raise ValueError("SCV 总点数超出已核对的 16 位计数字段")
-        interval = ms / 1000
-        tick = single(interval)
-        rate = step * 1000 / ms
-        # Separate 16.16 increments for the two directions, including
-        # asymmetric truncation at e.g. a 9 mV step.
-        words[3:7] = [*delta(step / 1000), *delta(-step / 1000)]
-        words[15], words[17], words[18] = per, 1, count
-        div = int(single(single(us / 1e6) / single(2e-6)) + 0.001)
-        if not 1 <= div <= 0xFFFFFF:
-            raise ValueError("SCV 采样窗超出 ADC 累积范围")
-        mode = 3 if div < 256 else 4 if div <= 65535 else 5
-        k = 3 if ms < 30 else 5 if ms < 300 else 6 if ms < 3000 else 7
-        secondary = 3 if ms < 3 else 4 if ms < 30 else 8 if ms >= 29994 else k
-        band = 4 if ms < 3 else 5 if ms < 30 else 6
-        setup = _setup(k, dac, band, second_filter=secondary)
-        slot = 20
-    else:
-        uv = cfg["rate_uv_s"]
-        if not 30 <= uv <= 10000 or step != 1 or legs not in (1, 2):
-            raise ValueError("Tafel 已核对 1–2 段、1 mV 步长、0.03–10 mV/s 定量程")
-        ms = us = 0
-        count = abs(b - a)
-        interval, rate = 1000 / uv, uv / 1000
-        tick = single(single(0.0001) / single(uv / 1e6))
-        div = 50_000_000 // uv
-        mode = 5 if uv <= 7629 else 4
-        words[15], words[17], words[18], words[20], words[23] = count, count, count, 10, 1
-        pole = 7 if uv <= 1002 else 6
-        secondary = 8 if uv <= 501 else 7 if uv <= 5011 else 6
-        setup = list(_setup(min(7, secondary), dac, 6, pole, second_filter=secondary))
-        if pole == 7:
-            setup[14] = (setup[14][0], 10000 if uv <= 100 else 1000)
-        setup = tuple(setup)
-        slot = 13
-    if count < 2:
-        raise ValueError("至少需要两个采样点")
-    r, p, f = _clock(tick)
-    words[9:12] = [r, p, f or 0]
-    words[19] = mode
-    words[21:23] = [div & 65535, div >> 16]
-    turn = ()
-    if method == "TAFEL" and legs == 2:
-        reverse = words.copy()
-        reverse[0], reverse[25] = 32768 + 10 * b, int(a > b)
-        turn = ((_packet(3, reverse[0]), 2), (_packet(4, 32768), 2), (_packet(13, *reverse), 0))
-        count *= 2
-    total = div if method == "SCV" else 10 * div
-    timing = Timing(single(interval), count, mode, r, p, f, total & 65535, total >> 16)
+    ms, us = cfg.get("period_ms", 0), cfg.get("sample_us", 0)
+    uv = cfg.get("rate_uv_s", 0)
+    if method == "TAFEL" and (not 30 <= uv <= 10000 or step != 1 or legs not in (1, 2)):
+        raise ValueError("Tafel 已核对 1–2 段、1 mV 步长、0.03–10 mV/s 定量程")
+    native = encode(
+        Parameters(method, a / 1000, b / 1000, step / 1000, legs, RANGE, ms / 1000, us / 1e6, uv)
+    )
+    interval = ms / 1000 if method == "SCV" else 1000 / uv
+    rate = step * 1000 / ms if method == "SCV" else uv / 1000
     return Scan(
         method,
         a,
         interval,
-        count,
-        timing,
-        setup,
-        _packet(slot, *words),
-        _finish(),
+        native.timing.count,
+        native.timing,
+        native.setup,
+        native.request,
+        native.finish,
         width=width,
         rate=rate,
         up=b > a,
@@ -162,7 +109,7 @@ def compile_plan(cfg):
         end_mv=b,
         step_mv=step,
         sample_us=us,
-        turnaround=turn,
+        turnaround=native.turnaround,
     )
 
 

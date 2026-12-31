@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from ..decoders.adc import single
 from ..decoders.potential_adc import Potential
 from ..ocpt import Timing, _clock
-from ..ocpt_run import _packet
+from ..requests import packet as _packet
 from .common import _finish, _setup
 
 # Profile 0. The 660E code uses a separate 10.1 multiplier on range 1.

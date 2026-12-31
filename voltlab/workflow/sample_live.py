@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import single, sweep
+from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
 from voltlab.workflow import (
@@ -44,7 +44,8 @@ class SampleStream(Stream):
         self.charge = 0.0
         self.native_time = 0.0
         self.method = self.program["method"]
-        self.scan = self.method in ("CV", "LSV")
+        self.linear = self.program.get("control") == sample_route.sample_linear.CONTROL
+        self.scan = self.method in ("CV", "LSV") or self.linear
         self.steps = self.program.get("control") == "potential-steps"
         fields = self.audit["operationalPlan"]["fields"]
         self.bulk = None
@@ -56,6 +57,7 @@ class SampleStream(Stream):
             self.interval = self.program["interval"]
         elif (
             self.method == "BE"
+            or self.linear
             or self.steps
             or self.program.get("control") in sample_route.sample_pulse.CONTROLS
         ):
@@ -168,7 +170,17 @@ class SampleStream(Stream):
         if self.scan:
             self.info["坐标来源"] = "原厂扫描坐标，相对实际参比；非端子实测电位"
             self.info["扫描步长 / mV"] = float(fields["si"])
-            self.info["扫速 / (mV/s)"] = float(fields["v"])
+            if self.linear:
+                self.info["扫描段数"] = self.program["segments"]
+                self.info["每段点数"] = self.program["pointsPerLeg"]
+                if self.method == "SCV":
+                    self.info["阶梯周期 / s"] = self.program["periodS"]
+                    self.info["采样窗 / s"] = self.program["sampleWindowS"]
+                else:
+                    self.info["扫速 / (mV/s)"] = float(fields["slow"])
+                    self.info["折返停留 / s"] = self.program["vertexHoldS"]
+            else:
+                self.info["扫速 / (mV/s)"] = float(fields["v"])
             self.info["自动量程"] = self.native.timing.mode == 14
             if self.info["自动量程"]:
                 self.info.pop("灵敏度 / (A/V)")
@@ -261,6 +273,9 @@ class SampleStream(Stream):
             "原厂累加时间 / s": a[6],
             "接收序号": a[7],
         }
+        if self.linear:
+            del name.source["接收累积电量 / C"]
+            name.source["名义采样时间 / s"] = name.source.pop("原厂累加时间 / s")
         if self.area:
             name.source["方案折算电流密度 / (mA/cm²)"] = a[8]
         if self.scan:
@@ -287,11 +302,10 @@ class SampleStream(Stream):
         if self.steps:
             self.positions = sample_route.sample_steps.positions(self.program)
         if self.scan:
-            args = sample_route.scan_bounds(self.audit["operationalPlan"]["fields"])
-            self.axis = sweep(spec, *args)
-            start, lo, hi, up = args
-            self.first = round(((hi - start) if up else (start - lo)) / spec.step)
-            self.span = round((hi - lo) / spec.step)
+            fields = self.audit["operationalPlan"]["fields"]
+            self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
+                spec, fields, sample_route.scan_bounds(fields)
+            )
         self.info.update(
             {
                 "ADC 零点 / V": spec.adc_zero,
@@ -343,7 +357,11 @@ class SampleStream(Stream):
         return items, info, all_items, options
 
     def _hold_progress(self, remaining, current):
-        if remaining is None:
+        vertex = self.trace.get("series", {}).get("state") == "turning"
+        if vertex:
+            suffix = "" if current is None else f" · {current * 1000:+.5g} mA"
+            self.waiting = "" if remaining is None else f"折返停留 · 剩余 {remaining:.1f} s{suffix}"
+        elif remaining is None:
             self.waiting = "正在结束静置" if self._cancel() else "静置结束，正在核对采集状态"
         else:
             suffix = "" if current is None else f" · {current * 1000:+.5g} mA"
@@ -393,7 +411,7 @@ class SampleStream(Stream):
             int.from_bytes(raw[: self.width], "little"),
             elapsed,
             point.volts,
-            point.charge,
+            0.0 if self.linear else point.charge,
             self.native_time,
             i + 1,
             point.value * 1000 / self.area if self.area else 0.0,
@@ -510,13 +528,19 @@ class SampleStream(Stream):
             if self.ocp and series.get("post_stop_input_hex"):
                 self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
             if (
-                (self.pulses or self.steps)
+                (self.pulses or self.steps or self.linear)
                 and series.get("state") == "cancelled"
                 and series.get("partial_bytes")
             ):
                 self.info["停止阶段"] = (
                     f"停止前收到的最后 {series['partial_bytes']} 字节不足一个采样点，已另存，未计入曲线。"
                 )
+            if self.linear and "tafel_turn" in series:
+                if "vertex" in self.trace:
+                    self.info["折返停留监测次数"] = self.trace["vertex"]["count"]
+                    self.info["折返停留峰值 / A"] = self.trace["vertex"]["peak_abs_A"]
+                if series["state"] == "cancelled" and len(series["tafel_turn"]["commands"]) < 3:
+                    self.info["停止阶段"] = "首段已结束，返程未启动"
             endpoint = series.get("endpoint")
             if endpoint and self.method == "i-t":
                 self.info["截止原因"] = endpoint["reasons"]

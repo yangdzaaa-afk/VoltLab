@@ -277,6 +277,8 @@ class InternalHost(Host):
                 in (
                     "CV",
                     "LSV",
+                    "SCV",
+                    "TAFEL",
                     "i-t",
                     *dummy.STEPS,
                     "STEP",
@@ -296,7 +298,7 @@ class InternalHost(Host):
             )
         )
         if size == 14:
-            assert self.plan.method in ("CV", "LSV") and self.plan.timing.mode == 14
+            assert self.plan.method in ("CV", "LSV", "TAFEL") and self.plan.timing.mode == 14
             size = 3
             if self.raw is None:
                 self.raw = b"".join(
