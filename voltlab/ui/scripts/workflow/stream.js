@@ -704,13 +704,16 @@ const signalInput = (() => {
     const single = device && !data && info?.points === 1 && !info?.error
     const we1Saved = we1 && info?.savedFile
     const terminal = terminalMeasurementText(info)
-    const summary = data
+    const preStop = info?.state === 'stopped' && info?.capture?.preStopped === true
+      ? streamLabel('预电解已停止｜正式电解未启动', 'Pre-electrolysis stopped | Main electrolysis not started')
+      : ''
+    const summary = preStop || (data
       ? terminal.text
       : single
         ? streamLabel('已保存单个读数', "Single reading saved")
         : we1Saved
           ? streamLabel('已保存检查记录', "Check record saved")
-          : streamLabel('未生成记录', "No record generated")
+          : streamLabel('未生成记录', "No record generated"))
     const overflow = info?.capture?.overflows
     const warning = overflow ? streamLabel(' · 溢出 ', " · Overflow: ") + overflow + streamLabel(' 点', " points") : ''
     const receipt = info?.capture
@@ -755,7 +758,7 @@ const signalInput = (() => {
         ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
         : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      streamNotice(problem) || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

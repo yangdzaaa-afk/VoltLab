@@ -401,6 +401,7 @@ class We1Stream(Stream):
                 self.accepting = False
                 self.state, self.error, self.waiting = status, error, ""
                 self.receipt = dict(
+                    preStopped=status=="stopped" and we1_data.pre_stopped(self.trace),
                     closed=self.trace.get("closed") is True,
                     exitSent=self.trace.get("exit_sequence") == "sent",
                 )

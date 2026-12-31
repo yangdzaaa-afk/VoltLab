@@ -361,11 +361,13 @@ def test_pre_stop_keeps_live_pre_only(api, monkeypatch, tmp_path):
     assert wire.gate.wait(3)
     frame = test_we1_live.wait_for_frame(api)
     assert frame["capture"]["channel"] == 1 and frame["capture"]["counts"] == [0, 3]
-    call(api, "end", dict(record=start["record"]))
+    stopped=call(api, "end", dict(record=start["record"]))
+    assert stopped["capture"]["preStopped"] is True
     assert not wire.steps and wire.stops == 2
     items, _, state = sessions.load(tmp_path / start["record"])
     assert state == "stopped" and sum(len(t[1]) for _, t in items) == 3
     assert items[-1][0].metadata["电解阶段"] == "预电解"
+    assert items[-1][0].metadata["阶段结果"]=="预电解已停止｜正式电解未启动"
     assert "截止证据" not in items[-1][0].metadata
 
 
@@ -391,7 +393,7 @@ def test_pre_charge_single_reading_is_not_promoted_to_complete(api, monkeypatch,
     )
     api._session.thread.join(6)
     assert not wire.steps and wire.stops == 4
-    assert "正式段首点" in api._session.error and "12 µC" in api._session.error
+    assert "首点采样窗平均电流" in api._session.error and "12 µC" in api._session.error
     items, _, state = sessions.load(tmp_path / reply["record"])
     assert state == "incomplete" and [len(d[1]) for _, d in items] == [1, 6]
     name = items[0][0]

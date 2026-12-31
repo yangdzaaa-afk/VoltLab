@@ -19,11 +19,19 @@ from voltlab.desktop.windows import Windows
 from voltlab.workflow import sessions
 
 
+def scenario(case):
+    return (
+        test_cp_switching.switch_row()
+        if case == "cp-potential"
+        else design("pre-charge" if case == "pre-stop" else case)
+    )
+
+
 def exercise(api, case, home, release):
     ev, until, click = controls(api._window, timeout=8)
     plot = "$('plot').naturalWidth > 0 && !$('plot').classList.contains('pending')"
     until(plot + " && view==='wave'", "实验设计")
-    row = test_cp_switching.switch_row() if case == "cp-potential" else design(case)
+    row = scenario(case)
     fields, tech = row["fields"], row["tech"]
     ev(f"setBasis('raw');pick('{tech}');true")
     until(f"tech==='{tech}' && $('field_dt')", "选择方法")
@@ -44,9 +52,10 @@ def exercise(api, case, home, release):
         "确认页",
     )
     note = ev("$('body').textContent")
-    if case == "pre-charge":
+    if case in ("pre-charge", "pre-stop"):
         assert "无预电解" not in note and all(
-            text in note for text in ("预电解", "6 点", "60 µA", "12 µC", "正式段最多 40 点")
+            text in note
+            for text in ("预电解", "6 点", "首个采样窗的平均电流", "60 µA", "12 µC", "正式段最多 40 点")
         ), note
     elif case == "cp-potential":
         assert all(
@@ -59,6 +68,16 @@ def exercise(api, case, home, release):
     ev("for (const b of $('body').querySelectorAll('input[type=checkbox]')) b.click();true")
     click("#body button.primary")
     until(plot + " && playing && signalInput.we1 && livePointCount>=2 && !$('snapshot').disabled", "采集")
+    if case == "pre-stop":
+        click("#finish")
+        until(
+            "!playing && $('live').textContent.includes('预电解已停止｜正式电解未启动')", "预电解单独停止"
+        )
+        (saved,) = home.glob("*.vlt")
+        items, _, state = sessions.load(saved)
+        assert state == "stopped" and [len(d[1]) for _, d in items] == [0, 3]
+        assert items[1][0].metadata["阶段结果"] == "预电解已停止｜正式电解未启动"
+        return dict(method=tech, channels=[0, 3], main=False)
     if tech == "cp":
         until("[...$('liveChannel').options].some(o=>o.value==='1' && !o.disabled)", "电流通道")
         until(
@@ -134,7 +153,9 @@ def main():
     import webview
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("hold", "be-timed-charge", "cp-potential", "pre-charge"))
+    parser.add_argument(
+        "case", choices=("hold", "be-timed-charge", "cp-potential", "pre-charge", "pre-stop")
+    )
     case = parser.parse_args().case
 
     def forbidden(*args, **kwargs):
@@ -155,10 +176,13 @@ def main():
             mp.setattr(mod, "candidates", lambda: ["COM3"])
         mp.setattr(planning, "probe", forbidden)
         mp.setattr(planning, "port_report", lambda: "模拟串口")
-        d = test_cp_switching.switch_row() if case == "cp-potential" else design(case)
+        d = scenario(case)
         if case == "cp-potential":
             wire, _ = test_cp_switching.simulate(mp, d)
             remaining = (67 - 18) * 5 + 1
+        elif case == "pre-stop":
+            wire = test_be_endpoint.two_stage(mp, d, fault="cancel")
+            remaining = -1
         elif case == "pre-charge":
             wire = test_be_endpoint.two_stage(mp, d, main_ua=[8] * 8)
             remaining = 4 * 6

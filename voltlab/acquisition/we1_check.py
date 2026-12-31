@@ -552,7 +552,11 @@ def execute(
             raise IOError(f"BE 台架达到 {spec.length} 点保护上限但截止条件未满足；保留不完整记录")
         if not complete:
             raise IOError("WE1 检查未收到完整结束条件")
-    except BaseException:
+    except BaseException as exc:
+        if isinstance(exc, InterruptedError) and pre is not None and report["state"] == "preparing":
+            # This state ends *before* attempting to write the main request.
+            # A cancellation waiting for its first reply is not a pre-stage stop.
+            report["pre_stop_before_main"] = True
         report["state"] = "interrupted"
         raise
     finally:
@@ -598,7 +602,7 @@ def execute(
             if endpoint is not None and endpoint.result and "charge" in endpoint.result["reasons"]:
                 current = report["readings"][0]["value"]
                 raise IOError(
-                    f"BE 正式段首点电流 {current * 1e6:.6g} µA，"
+                    f"BE 正式段首点采样窗平均电流 {current * 1e6:.6g} µA，"
                     f"累计电量绝对值 {abs(endpoint.result['charge_C']) * 1e6:.6g} µC "
                     f"已达截止值 {endpoint.charge * 1e6:.6g} µC。已保留原码，单点不能作为完整曲线"
                 )

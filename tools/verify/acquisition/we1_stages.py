@@ -3,6 +3,7 @@
 import argparse
 import struct
 from hashlib import sha256
+from math import isclose
 from pathlib import Path
 
 from voltlab.acquisition.checks import be_history, electrolysis, pulse_scan
@@ -58,7 +59,23 @@ def first_charge(exe, items, state):
     q = h.f(0x1814)
     assert h.series(Y, 1) == (q,) and q == s["endpoint"]["charge_C"] == name.source["接收累积电量 / C"][0]
     assert abs(q) >= p["charge_pc"] / 1e12 and s["endpoint"]["reasons"] == ["charge"]
-    print("21.02 BE prefix only", len(t), len(x), "current A", y[0], "charge C", q)
+    background = h.measured[0] * x[0]
+    net = name.source["净电量 / C"][0]
+    assert isclose(background, name.source["扣除电量 / C"][0])
+    assert isclose(net, q - background) and isclose(q, y[0] * h.interval, rel_tol=1e-6)
+    print(
+        "21.02 BE prefix only",
+        len(t),
+        len(x),
+        "mean A",
+        y[0],
+        "charge C",
+        q,
+        "background C",
+        background,
+        "net C",
+        net,
+    )
 
 
 def dual(exe, items, settings, state):

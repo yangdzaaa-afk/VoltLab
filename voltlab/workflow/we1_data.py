@@ -288,6 +288,19 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     return result
 
 
+def pre_stopped(trace):
+    series = trace.get("series", {})
+    return (
+        trace.get("method") == "BE"
+        and trace.get("operator_stop") is True
+        and trace.get("closed") is True
+        and trace.get("exit_sequence") == "sent"
+        and series.get("pre_stop_before_main") is True
+        and series.get("readings") == []
+        and sum(step.get("slot") == 27 for step in trace.get("steps", [])) == 1
+    )
+
+
 def _background(record, profile, main, x):
     """Preserve both measured time bases. Corrected charge never controls cutoff."""
     from voltlab.acquisition.checks import be_endpoint, be_history
@@ -296,6 +309,8 @@ def _background(record, profile, main, x):
     n = be_endpoint.pre_points(profile)
     timing = be_history.PRE
     main.metadata.update(通道="正式电解电流", 电解阶段="正式电解", 预电解点数=n)
+    if pre_stopped(record.trace):
+        main.metadata["阶段结果"]="预电解已停止｜正式电解未启动"
     pre = TraceName(str(main) + " · 预电解")
     pre.technique = "BE"
     width = timing.width + int(record.plan.automatic)

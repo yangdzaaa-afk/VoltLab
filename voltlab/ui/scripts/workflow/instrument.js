@@ -1063,8 +1063,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (firstUA > 0 && firstUA <= 100) {
       const q = Number(chargeUC.toPrecision(6)), i = Number(firstUA.toPrecision(6))
       box.append(el('p', instrumentLabel(
-        `正式段首点电流绝对值达到约 ${i} µA 时，按 ${program.interval} s 采样即达到 ${q} µC。届时保留原始读数，单点无法形成完整曲线。`,
-        `At a ${program.interval} s interval, a first main-stage current magnitude of about ${i} µA reaches ${q} µC in one reading. The reading is saved but cannot form a complete curve.`
+        `正式段首个采样窗的平均电流绝对值达到约 ${i} µA 时，按 ${program.interval} s 采样即达到 ${q} µC。届时保留原始读数，单点无法形成完整曲线。`,
+        `At a ${program.interval} s interval, an average current magnitude of about ${i} µA over the first main-stage window reaches ${q} µC. The reading is saved but cannot form a complete curve.`
       )))
     }
     box.append(el('p', reviewed.automaticRange
