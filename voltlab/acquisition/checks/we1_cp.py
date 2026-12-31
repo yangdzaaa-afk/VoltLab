@@ -82,16 +82,35 @@ class Switching:
         self.remaining = 0
         self.count = 0
         self.lengths = []
+        self.hold_transitions = []
+        self.last_voltage = None
 
     def _advance(self):
         self.segment += 1
         self.side ^= 1
         self.count = 0
+        self.last_voltage = None
+
+    def _end_current(self):
+        self.lengths.append(self.count)
+        self.remaining = self.plan.counts[self.side + 2]
+        if not self.remaining:
+            self._advance()
 
     def accept(self, tag, value):
         p, side, segment = self.plan, self.side, self.segment
         if segment > p.segments:
             raise ValueError("CP 已完成全部换向段，仍收到额外数据")
+        # 22.02 can report a programmed hold before a stored voltage
+        # reaches the limit. The hold is evidence of the mode change,
+        # never a substitute voltage sample. Only the passive WE1 path
+        # has the polarity and load checks needed for this transition.
+        if not self.remaining and tag == 3 - side and p.counts[side + 2]:
+            sign = 1 if side else -1
+            if self.last_voltage is None or not (self.last_voltage * sign > 0 and value * sign > 0):
+                raise ValueError("CP 保持前缺少同极性电位或首个保持电流方向不符")
+            self.hold_transitions.append(segment)
+            self._end_current()
         expected = 3 - side if self.remaining else side
         if tag != expected:
             raise ValueError("CP 电位优先状态与实际换向或保持顺序不符")
@@ -102,11 +121,9 @@ class Switching:
             return segment, tag, None
         self.count += 1
         reached = value >= p.high if side else value <= p.low
+        self.last_voltage = value
         if reached:
-            self.lengths.append(self.count)
-            self.remaining = p.counts[side + 2]
-            if not self.remaining:
-                self._advance()
+            self._end_current()
         elif self.count >= p.counts[side]:
             raise ValueError(f"CP 第 {segment} 段达到保护时长，尚无实测电位到阈证据")
         return segment, tag, -(p.cathodic, p.anodic)[tag]

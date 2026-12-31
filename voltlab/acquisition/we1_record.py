@@ -454,7 +454,9 @@ def _verify(trace, *, stopped):
         _require(planned and series.get("cp_guard_uv") == we1_cp.GUARD_UV, "CP 电位保护证据不符")
     elif method == "CP":
         _require(
-            "cp_guard_uv" not in series and "cp_segment_points" not in series,
+            "cp_guard_uv" not in series
+            and "cp_segment_points" not in series
+            and "cp_hold_transitions" not in series,
             "定时 CP 不应带电位切换证据",
         )
     expected = None if method == "PSA" or be_planned or it_variable or switching else spec.length
@@ -539,6 +541,10 @@ def _verify(trace, *, stopped):
             switching.accept(point.tag, point.value)
         points.append(point)
     if switching:
+        _require(
+            _same(series.get("cp_hold_transitions", []), switching.hold_transitions),
+            "CP 保持状态换段依据与实收帧不符",
+        )
         if stopped:
             _require(
                 "cp_segment_points" not in series and "terminal_hex" not in series,

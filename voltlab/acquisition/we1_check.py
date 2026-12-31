@@ -542,6 +542,8 @@ def execute(
             row["value"] = _guard(spec, raw, i + 1, plan=plan)
             if switching:
                 switching.accept(row["tag"], row["value"])
+                if switching.hold_transitions:
+                    report["cp_hold_transitions"] = switching.hold_transitions.copy()
             if tags is not None and (i >= len(tags) or row["tag"] != tags[i]):
                 raise IOError("CP 各段极性状态字节或点数与计划不符")
             if endpoint is not None:

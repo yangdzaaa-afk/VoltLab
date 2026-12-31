@@ -39,6 +39,20 @@ def simulate(monkeypatch, row, fault=""):
             value = end * i / n
             blocks.append(bytes([tag]) + word(spec, value)[1:])
         blocks.extend([bytes([3 - tag]) + word(spec, 0)[1:]] * p.counts[tag + 2])
+    if fault in ("hold-first", "wrong-sign", "missing-voltage", "unplanned-hold", "no-limit"):
+        # No voltage point at the limit. Preserve measured samples only.
+        tag = int(first == "a")
+        entry = bytes([3 - tag]) + word(spec, (-0.1 if tag else 0.1))[1:]
+        if fault == "wrong-sign":
+            entry = bytes([3 - tag]) + word(spec, (0.1 if tag else -0.1))[1:]
+        if fault == "missing-voltage":
+            blocks[:12] = [entry]
+        elif fault == "unplanned-hold":
+            blocks[10:11] = [entry]
+        elif fault == "no-limit":
+            blocks.pop(10)
+        else:
+            blocks[10:12] = [entry]
     terminal = b"\x63"
     if fault == "split":
         terminal = blocks[15][:1]
@@ -112,6 +126,33 @@ def test_switching_and_reopen(api, monkeypatch, tmp_path, first, holds):
     assert lab.call(api, "restore", reply["record"])[2] == "complete"
 
 
+@pytest.mark.parametrize("first", ["a", "c"])
+def test_device_enters_hold_before_a_stored_limit_sample(api, monkeypatch, tmp_path, first):
+    wire, reply = prepare(api, monkeypatch, first=first, fault="hold-first")
+    api._session.thread.join(6)
+    assert lab.call(api, "poll")["state"] == "complete"
+    items, _, state = sessions.load(tmp_path / reply["record"])
+    assert state == "complete" and not wire.steps
+    v, (_, x, y, _) = items[0]
+    assert len(x) == 31
+    assert all(-0.025 < value < 0.021 for value in y[:10])
+    assert v.metadata["已换向段实收点数"] == [10, 14, 7]
+    assert v.metadata["未采到限值的保持切换段"] == [1]
+    assert "已到限段实收点数" not in v.metadata
+    for name, _ in items:
+        prefix = visible_name(name, 2, bookmark=True)
+        assert "未采到限值的保持切换段" not in prefix.metadata
+        assert "已换向段实收点数" not in prefix.metadata
+    trace = v.metadata["WE1 原始记录"]
+    assert trace["series"]["cp_hold_transitions"] == [1]
+    assert we1_record.verify(trace).samples[10].tag == (3 if first == "c" else 2)
+    bad = deepcopy(trace)
+    del bad["series"]["cp_hold_transitions"]
+    with pytest.raises(ValueError, match="换段依据"):
+        we1_record.verify(bad)
+    assert lab.call(api, "restore", reply["record"])[2] == "complete"
+
+
 @pytest.mark.parametrize("fault", ["stop", "split"])
 def test_switching_stop_in_hold(api, monkeypatch, tmp_path, fault):
     wire, reply = prepare(api, monkeypatch, fault=fault)
@@ -131,9 +172,24 @@ def test_switching_stop_in_hold(api, monkeypatch, tmp_path, fault):
             we1_record.verify_stopped(bad)
 
 
-@pytest.mark.parametrize("fault", ["early", "wrong", "timeout", "guard", "tail"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "early",
+        "wrong",
+        "timeout",
+        "guard",
+        "tail",
+        "wrong-sign",
+        "missing-voltage",
+        "unplanned-hold",
+        "no-limit",
+    ],
+)
 def test_invalid_switch_never_completes(api, monkeypatch, tmp_path, fault):
-    wire, reply = prepare(api, monkeypatch, fault=fault)
+    wire, reply = prepare(
+        api, monkeypatch, fault=fault, holds=fault not in ("unplanned-hold", "no-limit")
+    )
     api._session.thread.join(6)
     assert not api._session.thread.is_alive()
     assert api._session.error

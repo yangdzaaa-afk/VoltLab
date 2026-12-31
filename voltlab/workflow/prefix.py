@@ -57,6 +57,9 @@ def visible_name(name, count, *, bookmark=False):
             if "恒流段保护点数" in info:
                 # The eventual segment lengths are unknown at a live mark.
                 info.pop("已到限段实收点数", None)
+                info["结束方式"] = "电位优先，按电位读数或保持状态识别换向"
+                info.pop("已换向段实收点数", None)
+                info.pop("未采到限值的保持切换段", None)
                 if info.get("通道") != "保持段电流":
                     info["计划点数"] = None
             events = info.get("定时窗核查")

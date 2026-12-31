@@ -181,10 +181,15 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             info.update(
                 结束方式="实测到达电位限值换向及包边界终止",
                 恒流段保护点数=record.plan.voltage_count,
-                已到限段实收点数=switching.lengths,
                 电位保护范围=f"±{we1_cp.GUARD_UV / 1000:g} mV",
                 计划点数=len(p) if finished else None,
             )
+            if switching.hold_transitions:
+                info["结束方式"] = "电位优先，按电位读数或保持状态识别换向，包边界终止"
+                info["已换向段实收点数"] = switching.lengths
+                info["未采到限值的保持切换段"] = switching.hold_transitions
+            else:
+                info["已到限段实收点数"] = switching.lengths
         else:
             phases = tuple(islice(we1_cp.phases(record.plan), len(p)))
         name.source["恒流段号"] = np.array([phase for phase, _, _ in phases])
