@@ -911,12 +911,56 @@ function showCalibration(box, result) {
   finishInspection(box, result, title, table, data)
 }
 
-// Directly use the experiment editor, not another editable bench form. The
-// backend freezes the checked parameters and rejects unsupported fields.
-async function plannedInstrumentDialog() {
+// The sample command is separately advertised by the backend. The editor
+// never selects a test fixture as a substitute for a real sample.
+let sampleEntryRevision = 0
+function sampleUnavailable(method) {
+  return method === 'it'
+    ? instrumentLabel('样品接线、量程与实际关断尚待设备验收。可继续编辑方案。', 'Sample wiring, range and shutdown await device validation. Plans remain editable.')
+    : instrumentLabel('此方法的样品采集驱动尚未接入。可继续编辑方案。', 'The sample acquisition driver is not yet connected for this method. Plans remain editable.')
+}
+async function refreshSampleEntry() {
+  const button = $('runPlanSample'), note = $('samplePlanStatus')
+  if (!button || !note) return
+  const revision = ++sampleEntryRevision, method = tech
+  button.hidden = button.disabled = true
+  note.textContent = instrumentLabel('正在核对样品测量条件…', 'Checking measurement readiness…')
+  try {
+    const scopes = await api('instrumentPlanTargets', { method })
+    if (revision !== sampleEntryRevision || tech !== method) return
+    const ready = Array.isArray(scopes) && scopes.includes('sample')
+    button.hidden = button.disabled = !ready
+    note.textContent = ready ? '' : sampleUnavailable(method)
+  } catch {
+    if (revision !== sampleEntryRevision || tech !== method) return
+    note.textContent = method !== 'it' ? sampleUnavailable(method) : instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
+  }
+}
+function assertPlanReady() {
   if (playing || watching || pendingScale || view !== 'wave') throw Error(instrumentLabel('请先结束采集并回到实验设计', 'Finish acquisition and return to experiment design'))
+}
+async function plannedSampleDialog() {
+  assertPlanReady()
   const draft = row()
   const scopes = await api('instrumentPlanTargets', { method: draft.tech })
+  if (tech !== draft.tech) return
+  assertPlanReady()
+  if (!Array.isArray(scopes) || !scopes.includes('sample')) {
+    void refreshSampleEntry()
+    throw Error(sampleUnavailable(draft.tech))
+  }
+  await reviewPlannedInstrument(draft, 'sample')
+}
+
+// Independent instrument self-check using the experiment editor's parameters.
+// Never offer the sample scope in this fixture-only chooser.
+async function plannedInstrumentDialog() {
+  assertPlanReady()
+  const draft = row()
+  const offered = await api('instrumentPlanTargets', { method: draft.tech })
+  if (tech !== draft.tech) return
+  assertPlanReady()
+  const scopes = offered.filter(scope => ['internal-resistor-only', 'detached-input-only', 'external-we1-only', 'we1-dummy-only'].includes(scope))
   if (scopes.length > 1) {
     const chooser = el('div', '')
     chooser.append(el('p', instrumentLabel('请选择实际接线。内阻与外接 WE1 有不同的已核对参数域，不自动切换。', 'Choose actual wiring. The internal resistor and external WE1 have different checked ranges; never switch automatically.')))
@@ -927,7 +971,7 @@ async function plannedInstrumentDialog() {
       )))
     }
     for (const scope of scopes) {
-      const targetLabel = scope === 'external-we1-only' ? instrumentLabel('外接原 WE1 模拟电解池', 'Original external WE1 dummy cell') : instrumentLabel('内置 1 kΩ 电阻（全部外夹断开）', 'Internal 1 kΩ resistor (all external clips disconnected)')
+      const targetLabel = ['external-we1-only', 'we1-dummy-only'].includes(scope) ? instrumentLabel('外接原 WE1 模拟电解池', 'Original external WE1 dummy cell') : scope === 'detached-input-only' ? instrumentLabel('断夹空载输入', 'Disconnected input') : instrumentLabel('内置 1 kΩ 电阻（全部外夹断开）', 'Internal 1 kΩ resistor (all external clips disconnected)')
       chooser.append(btn(targetLabel, () => reviewPlannedInstrument(draft, scope, chooser)))
     }
     dialog(instrumentLabel('选择本次台架接线', 'Choose bench wiring'), [chooser])
@@ -940,17 +984,30 @@ async function plannedInstrumentDialog() {
 async function reviewPlannedInstrument(draft, scope, owner = null) {
   const reviewed = await api('instrumentPlanReview', { row: draft, scope })
   if (owner && (!owner.isConnected || !$('box').open)) return
+  if (reviewed.scope !== scope) throw Error(instrumentLabel('审核返回的接线类型不符，未启动。', 'Reviewed connection does not match the requested target; nothing started.'))
   const box = el('div', '')
   const program = reviewed.program
+  const sample = reviewed.scope === 'sample'
+  const envelope = program.sampleEnvelope
+  if (sample && (!envelope || !Number.isFinite(envelope.maxCurrentA) || envelope.maxCurrentA <= 0 || !Number.isFinite(envelope.minPotentialV) || !Number.isFinite(envelope.maxPotentialV) || envelope.minPotentialV >= envelope.maxPotentialV || typeof envelope.connection !== 'string' || !envelope.connection)) {
+    throw Error(instrumentLabel('样品驱动未返回完整接线与保护条件，未启动。', 'Sample driver returned no complete wiring and protection conditions; nothing started.'))
+  }
   const we1 = ['we1-dummy-only', 'external-we1-only'].includes(reviewed.scope)
   const detached = reviewed.scope === 'detached-input-only'
-  const label = program.externalProgram?.method || program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
+  const label = (sample ? program.method : null) || program.externalProgram?.method || program.internal?.method || program.we1?.method || (program.noiseCurrent ? 'ECN' : 'OCPT')
   const impedance = ['IMP', 'IMPE', 'IMPT'].includes(label)
   const varying = label === 'SSF'
-  const heading = we1 ? instrumentLabel('仅外接原 WE1 模拟电解池 · 不是样品', 'Original external WE1 dummy cell only · not a sample')
+  const heading = sample ? instrumentLabel('样品测量 · 核对实际接线与保护条件', 'Sample measurement · verify wiring and protection') : we1 ? instrumentLabel('仅外接原 WE1 模拟电解池 · 不是样品', 'Original external WE1 dummy cell only · not a sample')
     : detached ? instrumentLabel('仅断夹空载输入 · 不是样品', 'Disconnected input only · not a sample')
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
+  if (sample) {
+    box.append(el('p', instrumentLabel('已审核的样品接线：', 'Reviewed sample connection: ') + envelope.connection))
+    box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
+    if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
+    if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设备配置核准记录：', 'Approved device configuration record: ') + envelope.evidence))
+    if (program.hardwareVerified !== true) box.append(el('p', instrumentLabel('此方案已通过软件审核，尚无实机通过记录。', 'Plan passed software review; no verified hardware result yet.')))
+  }
   if (we1 && impedance) {
     const sweep = program.externalImpedance
     const dcTitle = instrumentLabel('实际参比下的直流电位', 'DC potential vs. reference')
@@ -1049,14 +1106,14 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
         [width, pulse.sample_us / 1000, pulse.period_ms].join(' / ') + ' ms'
     box.append(el('p', pulse.start_mv + ' → ' + pulse.end_mv + ' mV · ' + step + ' ' + pulse.step_mv + ' mV' + amp + ' · ' + timing))
   }
-  if (program.externalProgram) {
+  if (we1 && program.externalProgram) {
     const ua = Number((program.currentTripA * 1e6).toPrecision(4))
     box.append(el('p', instrumentLabel(
       `各分量电流达到 ±${ua} µA 或 ADC 溢出即中止。启动电位须在 ±50 mV 内。仅限原 WE1 无源模拟池单项采集，已实测部分参数组合。`,
       `Stop on any component reaching ±${ua} µA or ADC overflow. Startup within ±50 mV. Single run on the original passive WE1 only. Selected settings have been tested.`
     )))
   }
-  if (reviewed.loadLimits) {
+  if (we1 && reviewed.loadLimits) {
     const b = reviewed.loadLimits
     const ma = value => Number((value * 1000).toPrecision(4))
     box.append(el('p', instrumentLabel(
@@ -1065,7 +1122,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     )))
   }
   if (reviewed.nativeScan) {
-    if (!reviewed.loadLimits && reviewed.nativeScan.fullLegPoints === 40) box.append(el('p', instrumentLabel('±20 mV 对称扫描仅限原 WE1 无源模拟池单项运行，不能接实际样品。', 'Run a single ±20 mV symmetric scan on the original WE1 dummy cell only. No actual samples.')))
+    if (we1 && !reviewed.loadLimits && reviewed.nativeScan.fullLegPoints === 40) box.append(el('p', instrumentLabel('±20 mV 对称扫描仅限原 WE1 无源模拟池单项运行，不能接实际样品。', 'Run a single ±20 mV symmetric scan on the original WE1 dummy cell only. No actual samples.')))
     box.append(el('p', instrumentLabel('首段采样 ', 'First leg readings ') + reviewed.nativeScan.firstLegPoints + instrumentLabel('，以后每完整段 ', ', each subsequent full leg ') + reviewed.nativeScan.fullLegPoints + instrumentLabel('；共 ', '; legs ') + reviewed.nativeScan.legs + instrumentLabel(' 段。请核对扫描方向与各段点数。', '. Check the direction and count for each leg.')))
   }
   const psaEndpoint = label === 'PSA' && reviewed.ending === 'device-tagged-end'
@@ -1080,7 +1137,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (itEndpoint) {
     box.append(el('p', reviewed.row.name + ' · i-t · ' + instrumentLabel('累计电量截止 |Q| ≥ ', 'Accumulated charge cutoff |Q| ≥ ') + reviewed.chargeLimitC + ' C · ' + instrumentLabel('最长时长 ', 'Maximum duration ') + reviewed.maximumDurationS + ' s'))
     box.append(el('p', instrumentLabel('按原始有符号电流累积电量（不是电流绝对值的累加），以累计电量绝对值达到阈值或最长时长先到者停止。最多 ', 'Integrate the signed raw current, not absolute current. Stop at the first absolute accumulated-charge limit or duration. At most ') + reviewed.maximumSamples + instrumentLabel(' 点。记录中保留实际截止原因。', ' readings. The record retains the observed stop reason.')))
-    if (Number.isFinite(reviewed.guardChargeEstimateC)) {
+    if (we1 && Number.isFinite(reviewed.guardChargeEstimateC)) {
       const cap = Number(reviewed.guardChargeEstimateC.toPrecision(6))
       box.append(el('p', instrumentLabel(
         `所设电量超过当前 WE1 负载条件。按最大保护电流持续到结束也只有约 ${cap} C。请核对电量单位和时长，若继续，预计将按时长截止。`,
@@ -1117,7 +1174,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
-  if (['PSA', 'HMV'].includes(label) && program.we1?.profile) {
+  if (we1 && ['PSA', 'HMV'].includes(label) && program.we1?.profile) {
     box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
   }
   if (reviewed.frequencyHz) {
@@ -1143,7 +1200,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
   if (reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
     box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
-      reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + instrumentLabel(' V。扫速、相对幅度和时间不变。此台架仍只显示和保存实际原始值；RHE 条件仅保留为设计审核依据。', ' V. Scan rate, relative amplitudes and timing do not change. The bench still displays and saves actual raw values; RHE conditions are design audit only.')))
+      reviewed.coordinateAudit.referenceOffsetV.toPrecision(8) + (sample
+        ? instrumentLabel(' V。扫速、相对幅度和时间不变。', ' V. Scan rate, relative amplitudes and timing do not change.')
+        : instrumentLabel(' V。扫速、相对幅度和时间不变。此台架仍只显示和保存实际原始值；RHE 条件仅保留为设计审核依据。', ' V. Scan rate, relative amplitudes and timing do not change. The bench still displays and saves actual raw values; RHE conditions are design audit only.'))))
   }
   if (reviewed.coordinateAudit?.sourceCurrentBasis === 'density') {
     const area = reviewed.coordinateAudit.inputPlan.area
@@ -1161,7 +1220,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   box.append(el('p', instrumentLabel('下方为仪器实际使用的原始参比设定及绝对电流。', 'Instrument settings use the original reference and absolute current.')), verified)
   const statusLine = el('p', instrumentLabel('正在读取可用本机端口…', 'Reading available local ports…'))
   box.append(statusLine)
-  dialog(instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])
+  dialog(sample ? instrumentLabel('核对并测量样品', 'Review and acquire sample') : instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])
   const info = await api('instrumentInfo', { target: 'local' })
   if (!box.isConnected || !$('box').open) return
   const port = select([['', instrumentLabel('选择端口', 'Choose port')], ...info.ports.filter(p => !(info.blockedPorts || []).includes(p)).map(p => [p, p])])
@@ -1169,7 +1228,9 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const isolated = el('input', '')
   isolated.type = 'checkbox'
   const confirmation = el('label', '')
-  confirmation.append(isolated, document.createTextNode(we1
+  confirmation.append(isolated, document.createTextNode(sample
+    ? instrumentLabel(' 仪器空闲、端口正确，实际样品接线符合上方审核条件，已核对电位与电流保护范围。', ' Instrument idle, correct port confirmed; actual sample wiring matches the reviewed connection above, and I confirm the potential and current protection limits.')
+    : we1
     ? instrumentLabel(' 仪器空闲，已确认端口，只接原科思特 WE1 模拟电解池，无其他样品或负载。', ' Instrument idle, port confirmed; only the original Corrtest WE1 dummy cell connected, no other load or sample.')
     : instrumentLabel(' 仪器空闲，已确认端口，所有外部电极夹断开。', ' Instrument idle, correct port confirmed, all external electrode clips disconnected.')))
   if (reviewed.frequencyHz) confirmation.append(document.createTextNode(instrumentLabel(' 已确认以上实际频率格，不以理想点数为准。', ' I accept the displayed actual frequency grid rather than the ideal point count.')))
@@ -1180,7 +1241,10 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     endpoint.type = 'checkbox'
     box.append(line(itEndpoint ? instrumentLabel('接受累计电量/最长时长先达截止，实收点数可变。', 'Accept the first charge/duration endpoint; actual sample count may vary.') : imptEndpoint ? instrumentLabel('接受按完整窗定时存点与保护界限；实际时长/点数可变。', 'Accept timed storage of complete windows and guard limits; actual duration/count may vary.') : beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
   }
-  const go = btn(instrumentLabel('开始采集', 'Start acquisition'), async () => {
+  let attempted = false
+  const go = btn(sample ? instrumentLabel('开始样品测量', 'Start sample measurement') : instrumentLabel('开始采集', 'Start acquisition'), async () => {
+    if (attempted || go.disabled || !port.value || !isolated.checked || (endpoint && !endpoint.checked)) return
+    attempted = true
     go.disabled = true
     const last = { files, view, ...payload() }
     try {
@@ -1193,10 +1257,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
   })
   go.className = 'primary'
-  const update = () => { go.disabled = !port.value || !isolated.checked || (!!endpoint && !endpoint.checked) }
+  const update = () => { go.disabled = attempted || !port.value || !isolated.checked || (!!endpoint && !endpoint.checked) }
   if (endpoint) endpoint.onchange = update
   port.onchange = isolated.onchange = update
   statusLine.textContent = info.ports.length ? '' : instrumentLabel('未发现可用端口。', 'No available ports.')
   box.append(line(instrumentLabel('本机端口', 'Local port'), port), confirmation, go)
   update()
 }
+

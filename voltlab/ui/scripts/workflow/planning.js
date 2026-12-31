@@ -575,11 +575,11 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     }
     if (['charge', 'endE', 'beGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
     if (key === 'beGuard') {
-      node.title = planLabel('WE1 保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The WE1 guard stops with an incomplete record if neither threshold is met.')
+      node.title = planLabel('保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
-      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。在 WE1 模拟池上核对过，真实样品待验证。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Verified on a WE1 dummy. Real-cell cutoff has not been validated.')
+      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。实测截止能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Actual cutoff capability depends on the sample driver review.')
     }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       node.title = planLabel('可直接编辑，或打开表格', 'Edit directly or open the table')
@@ -607,8 +607,8 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   }
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
-    ? planLabel('时长和累计电量截止可同时设置。受限 WE1 台架支持按原始实收电量自动请求截止；实际样品及外接自动截止仍待实机验收。', 'Duration and accumulated charge cutoff can both be set. The bounded WE1 fixture can request stop from measured raw charge; real samples and hardware cutoff are not yet validated.')
-    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，WE1 采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and WE1 guard are separate.')
+    ? planLabel('时长和累计电量截止可同时设置。运行时须核对实际驱动是否支持电量截止。', 'Duration and accumulated charge cutoff can both be set. The acquisition driver must support the selected charge limit.')
+    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and acquisition guard are separate.')
   const current = $('currentBasis')
   if (current) {
     const label = current.parentElement.querySelector('label')
@@ -618,6 +618,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   syncConfirmedPlanConditions()
   if (typeof refreshReferenceLabels === 'function') refreshReferenceLabels()
   if (includeSequence && typeof refreshSequenceLabels === 'function') refreshSequenceLabels()
+  if (typeof refreshSampleEntry === "function") void refreshSampleEntry()
   // The bench check labels are known controls, never firmware-provided output.
   const bench = $('benchStart')
   if (bench) {
@@ -631,3 +632,4 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     bench.title = benchLimits[code(tech)]?.title || planLabel('查看可用的独立检查与接线要求。不会发送左侧实验参数。', 'View available independent checks and wiring requirements. Experiment parameters on the left will not be sent.')
   }
 }
+
