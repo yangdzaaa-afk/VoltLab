@@ -1121,8 +1121,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     )))
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
-    box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存；溶出电位独立按 20 ms 采样。溶出预览 ', 'Deposition current uses actual read times; stripping potential uses its own 20 ms clock. The stripping preview of ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
+    box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
   } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
+  if (['PSA', 'HMV'].includes(label) && program.we1?.profile) {
+    box.append(el('p', instrumentLabel('新参数组合待实机验证。仅用于 WE1 无源模拟电解池。', 'New settings await hardware verification. Passive WE1 only.')))
+  }
   if (reviewed.frequencyHz) {
     const first = reviewed.frequencyHz[0]
     const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]

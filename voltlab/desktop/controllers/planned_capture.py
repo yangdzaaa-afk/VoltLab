@@ -18,7 +18,6 @@ from voltlab.experiments.bench_program import PULSE_SCAN, PULSE_TIMED, configura
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import (
-    resolve_modulation,
     resolve_phases,
     validate,
 )
@@ -71,24 +70,10 @@ def timed(raw, summary):
 
 def we1_extra(method, row, raw, summary):
     if method == "hmv":
-        stop = number(raw["ef"])
-        if (
-            number(raw["ei"]) != 0
-            or abs(stop) != Decimal("0.012")
-            or number(raw["si"]) != 1
-            or number(raw["rpm"]) != 0
-            or number(raw["modulation"]) != 0
-            or number(raw["modfreq"]) != 2
-            or number(raw["cycles"]) != 1
-        ):
-            raise ValueError("HMV 仅支持已有 WE1 零转速、零调制、0 至 ±12mV、12点程序")
-        reverse = stop < 0
-        native = we1_check.program("HMV", reverse=reverse)
-        ideal = resolve_modulation(row)
-        if ideal != native.native or native.count != summary["samples"]:
-            raise ValueError("HMV 方案与已有零转速程序不一致")
-        config = we1_check.selection("HMV", reverse=reverse, rde_disconnected=True)
-        return dict(we1=config, interval=native.interval, points=native.count)
+        program = remaining_capture.hmv(row, raw)
+        if program["points"] != summary["samples"]:
+            raise ValueError("HMV 方案点数与采集程序不一致")
+        return program
     actual = compile_operating_plan(row)["operationalPlan"]
     config, offer = we1_plan.resolve(actual)
     if offer["samples"] != summary["samples"]:
@@ -393,7 +378,7 @@ def _start(api, p):
         return targets.start(api, row, backend_token, p["port"], p["paper"], plan_context=context)
     if expected == "we1-dummy-only":
         cfg = checked["we1"]
-        if cfg["method"] in ("ISTEP", "CPCR") and "profile" in cfg:
+        if cfg["method"] in ("ISTEP", "CPCR", "HMV", "PSA") and "profile" in cfg:
             return capture._start_we1(
                 api, dict(target="local", port=p["port"], we1Connected=True, options={"paper": p["paper"]}),
                 cfg, design=context["coordinateAudit"]["operationalPlan"], plan_context=context,

@@ -212,7 +212,7 @@ def read_channels(
             if size is not None:
                 name.frames = name.frames[: len(arr)]
         if len(arr) < n:
-            # BE's storage allocation is a protective cap, not a predicted
+            # A variable-length channel can have a protective cap, not a predicted
             # endpoint. Retain the unknown plan length on partial reopening.
             endpoint = (
                 name.technique == "BE"
@@ -220,6 +220,10 @@ def read_channels(
                 and meta.get("结束方式") == "实测电流比/累计电量截止"
                 and meta.get("保护点数") == n
                 and meta.get("计划点数") is None
+            ) or (
+                name.technique == "PSA" and separate
+                and meta.get("结束方式") == "包边界终止标记"
+                and meta.get("保护点数") == n and meta.get("计划点数") is None
             ) or (
                 name.technique == "CP" and separate
                 and meta.get("恒流段保护点数") == n and meta.get("计划点数") is None

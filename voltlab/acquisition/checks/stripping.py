@@ -234,3 +234,21 @@ def psa(dep, end, ma, duration, quiet, sample_us, *, positive="anodic"):
         drive,
         (*tail[:2], (_packet(47), 0), *tail[2:]),
     )
+
+
+def external(profile, reverse):
+    """Bounds of the passive WE1 check, separate from the native PSA encoder."""
+    if profile.keys() != {"dep_mv", "end_mv", "current_ua", "deposit_ms", "sample_us"}:
+        raise ValueError("PSA 外接沉积和溶出字段不完整")
+    dep, end = profile["dep_mv"], profile["end_mv"]
+    ua, ms, us = profile["current_ua"], profile["deposit_ms"], profile["sample_us"]
+    if not (
+        reverse == (dep < 0)
+        and dep * end < 0
+        and max(abs(dep), abs(end)) <= 20
+        and 10 <= ua <= 20
+        and 500 <= ms <= 2000
+        and 10000 <= us <= 20000
+    ):
+        raise ValueError("PSA 无源 WE1 需异号电位且均不超过 20 mV、10–20 µA、沉积 0.5–2 s、采样 10–20 ms")
+    return psa(dep / 1000, end / 1000, ua / 1000, ms / 1000, 0, us)

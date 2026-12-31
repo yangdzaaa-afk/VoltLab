@@ -27,6 +27,30 @@ def _exact(fields, key, value):
         return False
 
 
+def resolve_record(row):
+    """Rebuild a stored plan without exposing an acknowledgement-free HMV/PSA start."""
+    if not isinstance(row, dict) or row.get("tech") not in ("hmv", "psa"):
+        return resolve(row)
+    from . import remaining_capture
+
+    method = row["tech"]
+    if (
+        row.keys() - KEYS
+        or row.get("version", 2) != 2
+        or row.get("basis") != "raw"
+        or row.get("currentBasis", "absolute") != "absolute"
+        or str(row.get("area", "")).strip()
+        or not isinstance(row.get("fields"), dict)
+        or set(row["fields"]) != set(METHODS[method][1])
+    ):
+        raise ValueError("HMV/PSA 回读需要完整原始参比方案")
+    row = deepcopy(row)
+    validate([row])
+    build = remaining_capture.hmv if method == "hmv" else remaining_capture.psa
+    config = build(row, row["fields"])["we1"]
+    return config, dict(inputPlan=row, method=config["method"], rawFields=row["fields"])
+
+
 def resolve(row):
     """Freeze explicit raw inputs. Never infer a passive load from the potential."""
     if type(row) is not dict or type(row.get("tech")) is not str or row["tech"] not in TECH:

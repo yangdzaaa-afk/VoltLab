@@ -66,7 +66,7 @@ def test_nonzero_rotation_needs_its_own_calibrated_table_and_does_not_match_zero
 def test_stripping_preview_is_not_a_stop_time_or_sample_count():
     _, row = examples()
     report = preview(row)
-    assert not any(r["matches"] for r in report["routes"])
+    assert report["routes"] == [dict(scope="we1-dummy-only", matches=True, sampleLimit=None)]
     assert report["ending"] == "device-tagged-end" and report["nominalPoints"] is None
     assert report["depositionSeconds"] == 2 and report["strippingIntervalSeconds"] == 0.01
     assert report["strippingCurrentMA"] == 0.02 and report["previewOnlySeconds"] == 4
@@ -77,8 +77,10 @@ def test_stripping_preview_is_not_a_stop_time_or_sample_count():
     row["fields"]["duration"] = "42"
     changed = describe(row, coeff=coeff)
     assert changed["bodySha256"] == result["bodySha256"] and changed["previewOnlySeconds"] == 42
+    assert preview(row)["routes"] == report["routes"]
     row["fields"]["current"] = "0.03"
     assert describe(row, coeff=coeff)["bodySha256"] != result["bodySha256"]
+    assert not any(route["matches"] for route in preview(row)["routes"])
 
 
 def test_six_scan_segments_keep_the_user_step_instead_of_the_small_fixture_limit():

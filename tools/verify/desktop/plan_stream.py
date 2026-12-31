@@ -33,7 +33,14 @@ PASSIVE_CASES = {
 }
 
 
+MODULATED = {"hmv": ([5], [3]), "psa": ([13, 127], [6, 127])}
+
+
 def scenario(case):
+    if case in MODULATED:
+        from tests.desktop import test_modulated_capture
+
+        return test_modulated_capture.scenario(case)
     if case in PASSIVE_CASES:
         from tests.desktop import (
             test_ac_sweep,
@@ -73,7 +80,9 @@ def exercise(api, case, home, release):
     ev(f"setBasis('raw');pick('{tech}');true")
     channels = 3 if case in ("acv", "shacv") else 1
     clock_field = (
-        "repeat"
+        "modfreq"
+        if case == "hmv"
+        else "repeat"
         if case == "ipad"
         else "freq"
         if case == "ftacv"
@@ -103,7 +112,10 @@ def exercise(api, case, home, release):
         "确认页",
     )
     note = ev("$('body').textContent")
-    if case in PASSIVE_CASES:
+    if case in MODULATED:
+        assert "新参数组合待实机验证" in note, note
+        assert ("零转速" if case == "hmv" else "溶出采样间隔 10 ms") in note, note
+    elif case in PASSIVE_CASES:
         assert PASSIVE_CASES[case][2] in note and "待实机验证" in note, note
     elif case in ("pre-charge", "pre-stop"):
         assert "无预电解" not in note and all(
@@ -154,7 +166,9 @@ def exercise(api, case, home, release):
     assert state == "complete", state
     counts = [len(data[1]) for _, data in items]
     assert counts == (
-        [PASSIVE_CASES[case][0]] * channels
+        MODULATED[case][0]
+        if case in MODULATED
+        else [PASSIVE_CASES[case][0]] * channels
         if case in PASSIVE_CASES
         else [8, 6]
         if case == "pre-charge"
@@ -173,7 +187,9 @@ def exercise(api, case, home, release):
     until(plot + " && !$('box').open && $('live').textContent.includes('已恢复至标记点')", "重开标记")
     mark = sessions.timeline(saved)[0]["points"]
     prefix = (
-        [PASSIVE_CASES[case][1]] * channels
+        MODULATED[case][1]
+        if case in MODULATED
+        else [PASSIVE_CASES[case][1]] * channels
         if case in PASSIVE_CASES
         else [4, 6]
         if case == "pre-charge"
@@ -193,6 +209,13 @@ def exercise(api, case, home, release):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
         assert kind == "bookmark" and [len(data[1]) for _, data in cut] == prefix
         verify(cut, settings, kind, prefix=True)
+    if case in MODULATED:
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items)
+        assert settings["plannedDeviceCheck"]["row"]["fields"] == fields
+        cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
+        assert kind == "bookmark" and [len(data[1]) for _, data in cut] == prefix
     if case in ("cp-potential", "pre-charge"):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
         assert kind == "bookmark" and "已到限段实收点数" not in cut[0][0].metadata
@@ -226,7 +249,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "case",
-        choices=(*PASSIVE_CASES, "hold", "be-timed-charge", "cp-potential", "pre-charge", "pre-stop"),
+        choices=(
+            *PASSIVE_CASES,
+            *MODULATED,
+            "hold",
+            "be-timed-charge",
+            "cp-potential",
+            "pre-charge",
+            "pre-stop",
+        ),
     )
     case = parser.parse_args().case
 
@@ -249,7 +280,12 @@ def main():
         mp.setattr(planning, "probe", forbidden)
         mp.setattr(planning, "port_report", lambda: "模拟串口")
         d = scenario(case)
-        if case in PASSIVE_CASES:
+        if case in MODULATED:
+            from tests.desktop import test_modulated_capture
+
+            wire = test_modulated_capture.install_peer(mp, d)
+            remaining = 22 if case == "hmv" else 36
+        elif case in PASSIVE_CASES:
             from tests.desktop.test_passive_program import install_peer
             from voltlab.acquisition import passive_program
             from voltlab.experiments.bench_program import configuration
@@ -292,7 +328,8 @@ def main():
             return read(size)
 
         wire.read = paced
-        mp.setattr(we1_check, "perf_counter", lambda: monotonic() / 10)
+        if case not in MODULATED:
+            mp.setattr(we1_check, "perf_counter", lambda: monotonic() / 10)
         host = Windows(hidden=True)
         api = host.create()
         result = []

@@ -320,6 +320,7 @@ def _verify(trace, *, stopped):
     planned = trace.get("driver_revision") == we1_check.PLAN_REVISION
     _require(not planned or "schema" in trace, "WE1 计划缺少版本")
     be_planned = method == "BE" and planned
+    phase_planned = planned and method in ("HMV", "PSA")
     config_profile = trace.get("configuration", {}).get("profile")
     it_extended = method == "i-t" and planned and it_endpoint.extended(config_profile)
     it_variable = it_extended and it_endpoint.has_charge(config_profile)
@@ -337,7 +338,11 @@ def _verify(trace, *, stopped):
     _require(_same(series["load"], we1_check.LOAD), "WE1 网络参数不符")
     if stopped:
         _require(
-            (method in (*we1_check.ADC_METHODS, "CP") or planned and method in we1_current.METHODS or be_planned)
+            (
+                method in (*we1_check.ADC_METHODS, "CP")
+                or planned and method in we1_current.METHODS
+                or be_planned or phase_planned
+            )
             and "schema" in trace
             and trace.get("operator_stop") is True
             and series.get("state") == "interrupted"
@@ -368,7 +373,15 @@ def _verify(trace, *, stopped):
             and not receipt.missing,
             "提前停止未确认完整结束标记",
         )
-        if be_planned or it_extended:
+        if phase_planned:
+            _require(
+                not series.get("pending_tag_hex")
+                and not series.get("partial_hex")
+                and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"])
+                and 400 <= stop.get("quiet_ms", 0) <= 3500,
+                "HMV/PSA 只接受完整帧边界的人工停止及明确退出回显",
+            )
+        if be_planned or it_extended or phase_planned:
             _require(receipt.excess == 0, "截止后仍有未归属字节")
         tail = tail[receipt.excess :]
     elif planned and method in we1_check.SCANS and stop.get("excess_bytes"):
@@ -421,7 +434,10 @@ def _verify(trace, *, stopped):
     if "window_prefix_hex" in series:
         _require(stopped and method in we1_check.SCANS and spec.reads > 1, "无效的扫描采样窗片段")
     rows = series["readings"]
-    if not stopped and method == "PSA" and trace.get("driver_revision") == 7 and type(rows) is list:
+    if (
+        not stopped and method == "PSA" and (planned or trace.get("driver_revision") == 7)
+        and type(rows) is list
+    ):
         _require(len(rows) < we1_check.MAX_STRIP, "PSA 结束标记也占一个读包预算；无法确认完整记录")
     if we1_range.active(plan):
         _require(_same(series.get("load_limits"), we1_range.limits(plan)), "WE1 负载保护与量程不符")
@@ -447,7 +463,7 @@ def _verify(trace, *, stopped):
     _require(series.get("expected_points") == expected, "计划点数记录不符")
     if stopped:
         _require(
-            len(rows) < (spec.length if be_planned or it_extended or switching else expected),
+            len(rows) < (we1_check.MAX_STRIP if method == "PSA" else spec.length),
             "操作员提前停止应只保留已收前缀",
         )
         if "window_prefix_hex" in series:
@@ -495,7 +511,7 @@ def _verify(trace, *, stopped):
         _require(series.get("terminal_hex") == "63", "缺少包边界结束标记")
     if method == "HMV":
         _require(
-            trace.get("driver_revision") in (4, 5, 6, 7)
+            trace.get("driver_revision") in (4, 5, 6, 7, we1_check.PLAN_REVISION)
             and "schema" in trace
             and series.get("rde_disconnected") is True,
             "HMV 缺少 RDE 空置确认",
@@ -570,7 +586,7 @@ def _verify(trace, *, stopped):
         monitor = stripping.DepositionMonitor(plan, coeff)
         _require(bool(series["monitor"]), "缺少沉积阶段原码")
         monitored = [_monitor(monitor, row) for row in series["monitor"]]
-        if trace.get("driver_revision") == 7:
+        if planned or trace.get("driver_revision") == 7:
             exchanges = [step for step in steps if step["slot"] == 7]
             _require(len(exchanges) == len(monitored), "沉积读数与传输条数不符")
             for step, row in zip(exchanges, series["monitor"], strict=True):

@@ -60,15 +60,25 @@ class We1Stream(Stream):
         self.driver = driver or _local
         self.location = "本机 USB" if driver is None else "实验电脑 USB"
         if design is not None or "profile" in config:
-            resolved, review = we1_plan.resolve(design)
+            resolved, review = we1_plan.resolve_record(design)
             if driver is not None or resolved != config:
                 raise ValueError("WE1 方案与本机 USB 采集设置不一致")
             design = review["inputPlan"]
         context = settings.get("plannedDeviceCheck", {})
         coordinates = context.get("coordinateAudit") if (
             context.get("scope") == "external-we1-only"
-            or context.get("scope") == "we1-dummy-only" and design is not None and design["tech"] in ("cpcr", "istep")
+            or context.get("scope") == "we1-dummy-only" and design is not None and design["tech"] in ("cpcr", "istep", "hmv", "psa")
         ) else None
+        if (
+            config["method"] in ("HMV", "PSA")
+            and "profile" in config
+            and (
+                not coordinates
+                or context.get("scope") != "we1-dummy-only"
+                or context.get("program", {}).get("we1") != config
+            )
+        ):
+            raise ValueError("非默认 HMV/PSA 需经专用方案审核及接线确认")
         if coordinates is not None and coordinates.get("operationalPlan") != design:
             raise ValueError("原始参比编译与 WE1 方案不一致")
         params = we1_check.configuration(config)

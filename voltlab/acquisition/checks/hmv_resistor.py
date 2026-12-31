@@ -1,7 +1,7 @@
-"""One fixed HMV acquisition check with an unused RDE output.
+"""Fixed internal and parameterized passive HMV with an unused RDE output.
 
-The only speed table is 200 DAC midpoint words. Both the cell and the rear
-RDE jacks must be disconnected. This checks the acquisition, not rotation.
+Both routes use 200 DAC midpoint words and require empty RDE jacks.
+Only the external route uses the passive WE1 fixture.
 """
 
 import struct
@@ -24,6 +24,7 @@ INTERVAL = 0.5
 @dataclass(frozen=True, kw_only=True)
 class Program(Internal):
     native: hydrodynamic.Modulation
+    frequency: float = FREQUENCY
 
     @property
     def pulse(self):
@@ -38,7 +39,7 @@ class Program(Internal):
         return replace(self.native.channel(), adc_zero=coeff["zero"], adc_gain=coeff["gain"])
 
     def coordinates(self):
-        return (self.native.coordinate(j) for j in range(1, POINTS + 1))
+        return (self.native.coordinate(j) for j in range(1, self.count + 1))
 
 
 def resolve(settings, ratio=1.0):
@@ -80,6 +81,44 @@ def resolve(settings, ratio=1.0):
         width=WIDTH,
         up=up,
         frequency=FREQUENCY,
+        native=q,
+    )
+
+
+def external(profile, reverse, ratio):
+    """Apply passive WE1 timing and wiring limits only after native encoding."""
+    if profile.keys() != {"end_mv", "step_mv", "mhz", "cycles"}:
+        raise ValueError("HMV 外接扫描字段不符")
+    end, step = profile["end_mv"], profile["step_mv"]
+    cycles, frequency = profile["cycles"], profile["mhz"] / 1000
+    if not (10 <= abs(end) <= 20 and 1 <= step <= 20 and abs(end) % step == 0 and reverse == (end < 0)):
+        raise ValueError("HMV 无源 WE1 要求从 0 起扫至 ±10–20 mV，步长须整除跨度")
+    q = hydrodynamic.hmv(0, end / 1000, step / 1000, 0, 0, frequency, cycles, decade=4, ratio=ratio)
+    interval = cycles / q.frequency
+    if (
+        q.table != IDLE
+        or any(q.speeds)
+        or q.setup[17] != (UPLOAD, 0)
+        or q.finish[-2] != (RESET, 2)
+        or q.count != abs(end) // step
+        or q.count < 2
+        or q.count * cycles * 1000 > 7 * profile["mhz"]
+        or q.divider * 65535 >= 1 << 40
+    ):
+        raise ValueError("HMV 需零转速、至少两点、总采集不超过 7 s，累加值须适合五字节")
+    w = struct.unpack_from("<37H", q.request, 4)
+    return Program(
+        method="HMV",
+        mv=0,
+        interval=interval,
+        count=q.count,
+        timing=Timing(interval, q.count, 5, *w[9:12], w[21], 0),
+        setup=q.setup,
+        request=q.request,
+        finish=q.finish,
+        width=abs(end),
+        up=not reverse,
+        frequency=frequency,
         native=q,
     )
 

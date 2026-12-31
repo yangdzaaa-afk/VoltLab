@@ -58,6 +58,8 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
         if method in ("HMV", *SCANS)
         else "采样序号乘仪器间隔，按原厂 float32 保存。主机收到时间另列。",
     }
+    if method == "PSA" and trace.get("driver_revision") == we1_check.PLAN_REVISION:
+        info["保护点数"] = we1_check.MAX_STRIP - 1
     if endpoint_profile is not None:
         info["保护点数"] = spec.length
         if trace.get("series", {}).get("endpoint") is not None:
@@ -97,7 +99,7 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
     reverse = trace.get("reverse", trace.get("configuration", {}).get("reverse")) is True
     name = TraceName(f"{record.plan.method} · WE1" + (" · 反向" if reverse else ""))
     if "design" in trace:
-        config, review = we1_plan.resolve(trace["design"])
+        config, review = we1_plan.resolve_record(trace["design"])
         if we1_check.configuration(config) != trace.get("configuration") or review["method"] != method:
             raise ValueError("WE1 保存方案与实际采集设置不符")
         info["实验方案"] = review["inputPlan"]
@@ -268,6 +270,10 @@ def items(record, *, digest=None, label="", status="已完成", live=False, reta
             计划点数=len(record.monitor) if finished else None,
             坐标来源="实际沉积监测时刻，不与溶出段共用采样时钟。",
         )
+        if trace.get("driver_revision") == we1_check.PLAN_REVISION:
+            # Only stripping uses the requested sampling clock.
+            monitor.metadata.pop("采样间隔 / s", None)
+            monitor.metadata["保护点数"] = int(record.plan.duration * 1000)
         monitor.source = {
             "原码字节 1–4 / LE": np.array(
                 [int.from_bytes(s.raw, "little") for s in record.monitor], dtype=float

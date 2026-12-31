@@ -71,6 +71,10 @@ def program(method, *, reverse=False, ratio=1.0, cp_segments=2, profile=None):
     if profile is not None or method in SCANS:
         if type(profile) is not dict or not all(type(x) is int for x in profile.values()):
             raise ValueError("WE1 计划缺少有效的采样参数")
+        if method == "HMV":
+            return hmv_resistor.external(profile, reverse, ratio)
+        if method == "PSA":
+            return stripping.external(profile, reverse)
         if method in SCANS and we1_scan.extended(profile):
             return we1_scan.build(method, profile, up=not reverse)
         if method in SCANS and profile.keys() == {"rate"} and profile["rate"] in SCAN_RATES[method]:
@@ -334,6 +338,22 @@ def execute(
         ):
             raise ValueError("i-t 电量/时长截止方案与实际采集程序不符")
         report.update(expected_points=None if it_stop.limit else spec.length, endpoint_limit=spec.length)
+    config = link.trace.get("configuration", {})
+    variable_phase = method in ("HMV", "PSA") and "profile" in config
+    if variable_phase and (
+        link.trace.get("driver_revision") != PLAN_REVISION
+        or config.get("method") != method
+        or config.get("reverse") is not link.trace.get("reverse")
+        or config != configuration(selection(**config, rde_disconnected=rde_disconnected))
+        or plan != program(**config, ratio=link.trace["ratio"])
+    ):
+        raise ValueError("外接程序与审核的 HMV/PSA 设置不符")
+    if (
+        method == "PSA"
+        and not variable_phase
+        and plan not in (program("PSA"), program("PSA", reverse=True))
+    ):
+        raise ValueError("非默认 PSA 必须使用已审核的外接方案")
     setup = plan.setup(coeff, 1) if method == "PSA" else plan.setup
     pre = None
     if be_profile and "pre_ms" in be_profile:
@@ -346,7 +366,7 @@ def execute(
         if (
             rde_disconnected is not True
             or not isinstance(plan, hmv_resistor.Program)
-            or plan != hmv_resistor.canonical(plan)
+            or (not variable_phase and plan != hmv_resistor.canonical(plan))
         ):
             raise ValueError("HMV 要求背面两个 RDE 孔空置且使用固定零转速程序")
         report.update(rde_disconnected=True, rde=hmv_resistor.verification(plan))
