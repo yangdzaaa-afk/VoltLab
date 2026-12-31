@@ -238,7 +238,23 @@ def read_channels(
                 and meta.get("定时策略") == "native-timed-window"
                 and meta.get("保护窗数") == n and meta.get("计划点数") is None
             )
-            name.metadata = dict(name.metadata or {}, 已记录点数=len(arr), 计划点数=None if endpoint else n)
+            # Flexible sample records replace the channel length with the
+            # final count on disk. Cutting to a timestamp must not turn that
+            # count into an advance prediction.
+            if counts is not None and meta.get("原码来源") in ("sample-usb", "sample-transport-replay"):
+                if name.technique == "IMPT" and meta.get("定时策略") == "native-timed-window":
+                    guard = meta.get("保护窗数")
+                elif name.technique == "CP" and meta.get("通道") == "恒流电位":
+                    guard = meta.get("恒流段保护点数")
+                elif name.technique == "i-t" and meta.get("结束方式") == "累计电量或最长时长截止":
+                    guard = meta.get("最长采样点数")
+                else:
+                    guard = None
+                if type(guard) is int and guard >= n and meta.get("计划点数") is None:
+                    endpoint = True
+            name.metadata = dict(
+                name.metadata or {}, 已记录点数=len(arr), 计划点数=None if endpoint else n
+            )
         name.source = {key: arr[:, j] for j, key in enumerate(labels, primary)}
         restore_usb_volts(name)
         if recording:

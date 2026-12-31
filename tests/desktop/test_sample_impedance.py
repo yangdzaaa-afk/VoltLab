@@ -207,3 +207,22 @@ def test_current_trip_precedes_pilot_change_and_respects_ac_peaks():
     with pytest.raises(IOError, match="电流限值"):
         active.changed(1, raw)
     assert active.code == 4 and active.change is None
+
+
+def test_bookmarked_timed_record_keeps_no_predicted_count(api, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    row = peer.experiment("impt", duration="8")
+    run, _, _ = launch(api, monkeypatch, row)
+    assert run.count >= 3 and run.state == "complete"
+    with closing(sqlite3.connect(run.path)) as db, db:
+        options = db.execute("select settings from run").fetchone()[0]
+        db.execute(
+            "insert into revisions values(?,?,?,?,?)", sessions.revision_row(1, [2] * 3, options, "early")
+        )
+    items, _, state = sessions.load(run.path, 1, cut=True)
+    assert state == "bookmark"
+    for name, _ in items:
+        assert len(name.frames) == 2 and name.metadata["计划点数"] is None
+        assert name.metadata["已记录点数"] == 2 and name.metadata["保护窗数"] > run.count
