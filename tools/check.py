@@ -18,14 +18,53 @@ def check(module, *args):
     print(f"{module} 通过，耗时 {perf_counter() - start:.2f} 秒", flush=True)
 
 
+def sample_tests():
+    # Explicit paths make removal of a required boundary check fail visibly.
+    required = (
+        "tests/desktop/test_sample_boundary.py",
+        "tests/desktop/test_sample_entry_ui.py",
+        "tests/desktop/test_sample_sequence.py",
+        "tests/desktop/test_sample_setup.py",
+    )
+    discovered = sorted(
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "tests/desktop").glob("test_sample_*.py")
+    )
+    return (*required, *(path for path in discovered if path not in required))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--focus",
-        choices=("we1",),
+        choices=("sample", "we1"),
         help="Only affected tests. No USB, SSH, packaging or hardware access.",
     )
     args = parser.parse_args(argv)
+    if args.focus == "sample":
+        node = shutil.which("node")
+        if not node:
+            raise SystemExit("普通样品窗口检查需要 Node.js，不能跳过")
+        files = validate_resources()
+        for script in files:
+            if script.name in {"main.js", "tools.js", "instrument.js", "planning.js", "device_queue.js"}:
+                subprocess.run([node, "--check", str(script)], cwd=ROOT, check=True)
+        check(
+            "pytest",
+            "-q",
+            "--tb=short",
+            *sample_tests(),
+            "tests/desktop/test_plan_status.py",
+            "tests/desktop/test_real_device_boundary.py",
+            "tests/desktop/test_device_sequence.py",
+            "tests/desktop/test_device_sequence_ui.py",
+            "tests/desktop/test_record_quality.py",
+            "tests/desktop/test_package.py",
+            "tests/acquisition/test_device_gate.py",
+            "tests/experiments/test_sample_plan.py",
+            "tests/experiments/test_sample_preparation.py",
+        )
+        print("普通样品离线专项通过，未使用真实设备")
+        return
     packages = ("voltlab", "tools", "tests")
     check("ruff", "check", "--no-cache", *packages)
     check("ruff", "format", "--check", "--no-cache", *packages)
@@ -39,6 +78,7 @@ def main(argv=None):
     print(f"已检查 {len(files)} 个界面文件，其中包含 {len(scripts)} 个 JavaScript 脚本", flush=True)
     tests = (
         (
+            *sample_tests(),
             "tests/acquisition",
             "tests/desktop/test_instrument.py",
             "tests/desktop/test_we1_live.py",

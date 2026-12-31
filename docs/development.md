@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [使用指南](guide.md) · [数值核查](verification/README.md)
 
-[按操作找源码](../voltlab/) · [按现象找测试](../tests/) · [开发执行规范](../AGENTS.md) · [WE1 开发复盘](development/开发复盘与调整.md)
+[按操作找源码](../voltlab/) · [按现象找测试](../tests/) · [开发执行规范](../AGENTS.md) · [从用户操作复盘开发](development/开发复盘与调整.md)
 
 ## 从哪个文件改起
 
@@ -64,6 +64,7 @@ flowchart TD
 | 导入文件、演示 | [files](../voltlab/desktop/controllers/files.py) | [格式解析](../voltlab/formats/) |
 | 并排对照采集条件 | [files](../voltlab/desktop/controllers/files.py) | [字段与缺失值](../voltlab/data/conditions.py) · [工作簿](../voltlab/reporting/sheets/conditions.py) · [回读测试](../tests/desktop/test_conditions.py) |
 | 离线分块接收、通道选择 | [capture](../voltlab/desktop/controllers/capture.py) | [接收线程](../voltlab/workflow/streaming.py) · [文件读取](../voltlab/acquisition/source.py) · [记录与恢复](../voltlab/workflow/) |
+| 普通样品设计、审核与采集 | [设计审核](../voltlab/desktop/controllers/planned_capture.py) · [样品驱动](../voltlab/experiments/sample_route.py) | [独立入口](../tests/desktop/test_sample_boundary.py) · [样品序列](../tests/desktop/test_sample_sequence.py) |
 | 本机 USB、WE1 实时检查和中止 | [capture](../voltlab/desktop/controllers/capture.py) | [采集](../voltlab/acquisition/we1_check.py) · [实收记录](../voltlab/workflow/we1_live.py) · [端口状态](../voltlab/acquisition/device_gate.py) |
 | 监测目录和自动存档 | [monitor](../voltlab/desktop/controllers/monitor.py) | [文件监测与历史](../voltlab/workflow/monitor.py) · [文件状态核对](../voltlab/formats/snapshot.py) |
 | 批量转换 BIN、查看预览和停止 | [conversion](../voltlab/desktop/controllers/conversion.py) | [批次与清单](../voltlab/workflow/conversion.py) · [数值列](../voltlab/formats/text_export.py) |
@@ -90,11 +91,14 @@ python -X utf8 -m voltlab
 |---|---|
 | Python 格式和导入、脚本、界面资源、测试和渲染 | `python -X utf8 -m tools.check` |
 | Windows 隐藏窗口，模拟 CV 寻峰、标注、多窗口项目、历史、目录监测和文本回读 | `python -X utf8 -m tools.check_desktop` |
-| WE1 受影响回归，含采集、桌面记录、原始电位标度和分层检查 | `python -X utf8 -m tools.check --focus we1` |
+| 普通样品改动优先执行，含入口隔离、模拟采集、停止、序列、存档重开与窗口脚本 | `python -X utf8 -m tools.check --focus sample` |
+| WE1 台架专项，附带样品隔离检查 | `python -X utf8 -m tools.check --focus we1` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |
 | 只测特征图 | `python -X utf8 -m pytest tests/analysis/test_graphs.py -q` |
 | 仅自检，不打开主窗口 | `python -X utf8 -m voltlab --check-renderers` |
 | 指定本机原厂样本复核 | [工具用法与输入说明](../tools/README.md) |
+
+样品专项只运行相关离线用例和窗口脚本，缺 Node 会报错。它不能替代集成前的全仓检查、真实 Windows 窗口操作或仪器验收。复盘和交接应说明用户能从哪个入口做什么、具体缺口和影响，不单报用例数量。
 
 运行依赖集中在 [runtime.txt](../requirements/runtime.txt)，[dev.txt](../requirements/dev.txt) 在此基础上添加核查、打包与测试工具。可选样例测试在没有对应外部文件时跳过。离线测试不能说明仪器控制已通过验证。
 
