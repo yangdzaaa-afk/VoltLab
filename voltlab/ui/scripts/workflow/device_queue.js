@@ -2,15 +2,19 @@
 // Foreground only: restarting this window does not resume or authorize a device.
 const deviceQueue = (() => {
   const t=(a,b)=>typeof planLabel==='function'?planLabel(a,b):a
-  const wiring=s=>s==='external-we1-only'?t('外接原 WE1 无源模拟电解池','Original external passive WE1 dummy cell'):t('内置 1 kΩ，所有外夹断开','Internal 1 kΩ; all external clips disconnected')
+  const wiring=s=>s==='sample'?t('样品测量','Sample measurement'):s==='external-we1-only'?t('外接原 WE1 无源模拟电解池','Original external passive WE1 dummy cell'):t('内置 1 kΩ，所有外夹断开','Internal 1 kΩ; all external clips disconnected')
   let run=null, preparing=false
   const auth=a=>({key:a.key,index:a.index,permit:a.permit})
   function check(label){const c=el('input','');c.type='checkbox';return [c,line(label,c)]}
-  async function open(parent=null){
+  async function open(parent=null,samples=false){
     if(preparing||run||playing||watching)return
     preparing=true
     try{
       if(parent)return await review({parent:parent.key})
+      if(samples){
+        if(!queue.length||queue.length>32)throw Error(t('请选择 1–32 项样品实验','Choose 1–32 sample measurements'))
+        return await review({title:queue[0].name+' · '+t('样品序列','Sample sequence'),samples:JSON.parse(JSON.stringify(queue))})
+      }
       if(!queue.length||queue.length>32)throw Error(t('连续台架需要1–32项方案','Choose 1–32 bench steps'))
       const rows=JSON.parse(JSON.stringify(queue)), selectors=[], nodes=[]
       for(const row of rows){
@@ -30,6 +34,8 @@ const deviceQueue = (() => {
   }
   async function review(request){
     const g=await api('deviceQueueReview',request), first=g.steps.find(s=>s.state==='pending')
+    const sample=first.scope==='sample'
+    const envelope=sample?first.plan.program.sampleEnvelope:null
     const details=g.steps.map((s,i)=>{
       const d=el('details','');d.open=true
       const cutoff=s.plan.ending==='host-be-threshold',timed=s.plan.ending==='native-timed-window',charge=s.plan.ending==='host-it-charge-or-time'
@@ -37,29 +43,41 @@ const deviceQueue = (() => {
         :timed?t('原厂定时（保护最多'+s.plan.program.endpointGuardPoints+'窗/'+s.plan.program.endpointGuardSeconds+'秒）','Native timed endpoint ('+s.plan.program.endpointGuardPoints+'-window/'+s.plan.program.endpointGuardSeconds+'-s guard)')
         :charge?t('电量或最长时长截止','Charge or maximum-duration endpoint')+': |Q| ≥ '+s.plan.chargeLimitC+' C / '+s.plan.maximumDurationS+' s'
         :s.plan.program.points+t(' 点',' points')
-      d.append(el('summary',(i+1)+'. '+s.plan.row.name+' · '+wiring(s.scope)+' · '+extent),el('pre',JSON.stringify({input:s.plan.row.fields,basis:s.plan.row.basis,raw:s.plan.raw,program:s.plan.program},null,2)))
+      if(sample){
+        const {row,raw,program}=s.plan
+        const voltages=['ei','eh','el','ef'].filter(k=>k in raw).map(k=>k.toUpperCase()+' '+row.fields[k]+' → '+Number(Number(raw[k]).toPrecision(10))+' V')
+        const range=program.automatic?t('自动量程','Auto range'):raw.sens+' A/V'
+        const scale=row.basis==='rhe'?'RHE':t('原参比','Reference')
+        d.append(el('summary',(i+1)+'. '+row.name+' · '+program.method+' · '+extent+(s.state==='complete'?t('（已完成，跳过）',' (completed, skipped)'):'')),
+          el('p',scale+t(' → 原参比电位',' → reference potential')+' · '+voltages.join(' · ')),
+          el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))
+        const fields=el('details','')
+        fields.append(el('summary',t('全部参数与请求','All parameters and request')),el('pre',JSON.stringify({input:row,raw,program},null,2)))
+        d.append(fields)
+      }else d.append(el('summary',(i+1)+'. '+s.plan.row.name+' · '+wiring(s.scope)+' · '+extent),el('pre',JSON.stringify({input:s.plan.row.fields,basis:s.plan.row.basis,raw:s.plan.raw,program:s.plan.program},null,2)))
       if(cutoff)d.append(el('p',t('BE 仅在实测电流比或累计电量达到截止且原始记录核对通过后推进。20点/4秒保护、停止或通信异常会停止整个序列。','BE advances only after a verified measured current-ratio or cumulative-charge endpoint. The 20-point/4-s guard, stop, or communication failure stops the whole sequence.')))
       if(timed)d.append(el('p',t('IMPT 存点间隔 ', 'IMPT storage interval ')+s.plan.spacingSeconds+' s'+t(' · 逻辑时长 ', ' · logical duration ')+s.plan.durationSeconds+' s'+t('。点数随完整实收窗而变；仅原厂定时截止及三路原始窗复算通过后推进。触发保护、人工停止或失联均停止整个序列。','; stored point count depends on complete received windows. Advance only after native timed completion and verified original windows for all three channels. The reviewed guard, operator stop or lost communication stops the sequence.')))
       if(charge)d.append(el('p',t('i–t 有符号累计电量（取累计值绝对值判断截止，而非逐点绝对值相加）或最长时长达到后，须原码复算及正常退出才推进；停止或通信异常不会推进。最长 ','i-t advances only after original-data verification and normal exit at the absolute signed cumulative charge threshold or maximum duration; operator stop or lost communication never advances. Maximum ')+s.plan.maximumSamples+t(' 点。',' samples.')))
       if(s.plan.frequencyHz){d.append(el('p',t('实际原厂频率格 / Hz（已核对点数，而非理想预览）：','Checked native frequency grid / Hz (not the ideal preview):')+s.plan.frequencyHz.join(', ')));if(s.plan.frequencyHz.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))}
       if(s.wait)d.append(el('p',s.wait));return d
     })
-    const [approve,a]=check(t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
+    const [approve,a]=check(sample?t('已核对样品接线、实际参比电位、量程、保护和各项参数。同一接线按顺序测量，有等待标记时由我确认继续。','I verified sample wiring, reference potentials, ranges, limits and all steps. Proceed on the same connection and pause at manual waits.'):t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
     const hasTimed=g.steps.some(s=>s.state==='pending'&&s.plan.ending==='native-timed-window')
     const [timedApproval,timedRow]=hasTimed?check(t('我接受 IMPT 的实际原厂定时存点，点数随完整窗变化；各项保护上限仅用于异常中止。','I explicitly accept native IMPT timed storage with variable point counts. The indicated limits abort abnormal runs.')):[null,null]
     const hasCharge=g.steps.some(s=>s.state==='pending'&&s.plan.ending==='host-it-charge-or-time')
     const [chargeApproval,chargeRow]=hasCharge?check(t('我接受 i–t 按实际累计电量绝对值或最长时长截止，实收点数可变；人工停止或故障不推进。','I explicitly accept the i-t absolute signed cumulative charge or maximum-duration endpoint with variable received counts. Stop or failure never advances.')):[null,null]
     const [retry,z]=g.parent?check(t('已确认先前实验不再运行。仅重新核对未完成项，不清除设备保护。','I verified the previous run is no longer active; re-review unfinished steps only, without resetting the device guard.')):[null,null]
-    const go=btn(t('开始已核对的台架序列','Start approved bench sequence'),async()=>{
+    const go=btn(sample?t('开始样品序列','Start sample sequence'):t('开始已核对的台架序列','Start approved bench sequence'),async()=>{
       if(run||go.disabled||!go.isConnected||!$('box').open)return;go.disabled=true
       const p=await api('deviceQueueConfirm',{key:g.key,port:g.port,firstScope:first.scope,confirmed:approve.checked,recoveryConfirmed:!!retry?.checked,...(timedApproval?{acceptTimedEndpoint:timedApproval.checked}:{}),...(chargeApproval?{acceptChargeEndpoint:chargeApproval.checked}:{})})
-      run={...p,steps:g.steps,record:null,port:g.port}
+      run={...p,sample,steps:g.steps,record:null,port:g.port}
       if(!go.isConnected||!$('box').open)return await abort()
       await advance()
     })
     const refresh=()=>{go.disabled=!approve.checked||!!(retry&&!retry.checked)||!!(timedApproval&&!timedApproval.checked)||!!(chargeApproval&&!chargeApproval.checked)}
     approve.onchange=refresh;if(retry)retry.onchange=refresh;if(timedApproval)timedApproval.onchange=refresh;if(chargeApproval)chargeApproval.onchange=refresh;refresh()
-    dialog(t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...details,a,...(timedRow?[timedRow]:[]),...(chargeRow?[chargeRow]:[]),...(z?[z]:[]),go])
+    const limits=sample?[el('p',envelope.connection+' · USB '+envelope.usbSerial),el('p',t('原参比保护范围 ','Reference limits ')+envelope.minPotentialV+' … '+envelope.maxPotentialV+' V · |I| < '+envelope.maxCurrentA*1000+' mA · '+t('启动容差 ','Startup tolerance ')+envelope.startupToleranceV*1000+' mV'),el('p',t('端子实际关断尚待独立核验。停止或异常将终止整个序列。','Physical shutdown awaits independent verification. Stop or fault ends the sequence.'))]:[]
+    dialog(sample?t('核对样品序列','Review sample sequence'):t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...limits,...details,a,...(timedRow?[timedRow]:[]),...(chargeRow?[chargeRow]:[]),...(z?[z]:[]),go])
   }
   async function abort(){
     const a=run;if(!a)return
@@ -85,7 +103,7 @@ const deviceQueue = (() => {
         const observer=new MutationObserver(dismiss);observer.observe(modal,{attributes:true,attributeFilter:['open']});modal.addEventListener('close',dismiss);a.cleanup=()=>{observer.disconnect();modal.removeEventListener('close',dismiss)}
       }else{
         a.record=r.record;await signalInput.present(r,last,true)
-        text('finish',t('停止整个序列','Stop entire sequence'));status(t('台架采集 · ','Bench acquisition · ')+(a.index+1)+' / '+a.steps.length)
+        text('finish',t('停止整个序列','Stop entire sequence'));status((a.sample?t('样品测量 · ','Sample measurement · '):t('台架采集 · ','Bench acquisition · '))+(a.index+1)+' / '+a.steps.length)
       }
     }catch(e){try{await abort()}catch(_){run=null}issue(e)}
   }
@@ -97,7 +115,7 @@ const deviceQueue = (() => {
       const r=stop||!info||info.state!=='complete'||info.error||info.capture?.issue?await api('deviceQueueStop',p):await api('deviceQueueFinish',p)
       a.record=null
       if(r.state==='running'){a.index=r.index;a.permit=r.permit;return await advance()}
-      run=null;status(t('台架序列结束，确认完成 ','Bench sequence ended; verified ')+r.done+' / '+a.steps.length)
+      run=null;status((a.sample?t('样品序列结束，确认完成 ','Sample sequence ended; verified '):t('台架序列结束，确认完成 ','Bench sequence ended; verified '))+r.done+' / '+a.steps.length)
       if(r.error)issue(Error(r.error))
     }catch(e){try{await abort()}catch(_){run=null}issue(e)}
   }

@@ -342,7 +342,7 @@ class SampleStream(Stream):
 
     def change(self, settings, note="", *, channel=None, persist=True):
         initial = json.loads(self.initial)
-        for key in ("conditionsFrom", "plannedDeviceCheck", "sample"):
+        for key in ("conditionsFrom", "plannedDeviceCheck", "sample", "deviceSequence"):
             if key in initial:
                 settings = dict(settings, **{key: initial[key]})
         return super().change(settings, note, channel=channel, persist=persist)

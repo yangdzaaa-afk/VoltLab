@@ -304,8 +304,8 @@ def review(api, _cmd, p, *, queue_owner=None):
         raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
     token = uuid4().hex
     if selected == sample_route.SCOPE:
-        if queue_owner is not None:
-            raise ValueError("样品采集须单项确认，暂不进入设备自动序列")
+        if queue_owner is not None and any(s["scope"] != selected for s in queue_owner["steps"]):
+            raise ValueError("样品不能加入台架序列")
         _, checked, coordinates = sample_route.resolve(row)
         envelope = sample_route.checked(api._capture.sample_binding, row, checked)
         checked = dict(checked, sampleEnvelope=envelope)
@@ -392,7 +392,6 @@ def _start(api, p):
                 or coordinates["operationalPlan"]["fields"] != raw
                 or p["port"] != envelope.get("devicePort", p["port"])
                 or p["port"] not in capture.candidates()
-                or api._capture.sequence_slot is not None
                 or p.get("acceptVariableEndpoint", False) is not (program["chargeLimitC"] is not None)
                 or any(p.get(k, False) is not False for k in ("acceptNativeFrequencyGrid", "acceptAlertOnly",
                     "acceptRdeDisconnected"))):
@@ -402,6 +401,11 @@ def _start(api, p):
         settings = dict(mode="raw", paper=preferences(p["paper"]),
                         plannedDeviceCheck=dict(row=row, raw=raw, program=checked, scope=expected,
                                                 coordinateAudit=coordinates))
+        if api._capture.sequence_slot is not None:
+            tag, _ = api._capture.sequence_slot
+            if tag["scope"] != expected or tag["port"] != p["port"] or tag["plan"]["program"] != checked:
+                raise ValueError("样品序列与本次审核的接线或程序不符")
+            settings["deviceSequence"] = tag
         return capture._start_record(api, SampleStream(row, binding, p["port"], envelope, settings=settings))
     if expected != targets.EXTERNAL and resolve(row) != (checked, raw):
         raise ValueError("方案与采集程序已变化，请重新核对")

@@ -60,11 +60,12 @@ def main():
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        if not calls:
+        technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
+        if technique == "it":
             native, program, _ = sample_route.resolve(design())
             wire = Wire(native, program["points"], None)
         else:
-            wire = peer(scan("cv" if len(calls) == 1 else "lsv", len(calls) == 2), None).wire
+            wire = peer(scan(technique, technique == "lsv"), None).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -147,7 +148,10 @@ def main():
                 native_result.append(False)
 
         click('#methods [data-method-key="it"]')
-        until("document.querySelector('#methods .selected').dataset.methodKey==='it' && document.querySelector('#field_duration') && !document.querySelector('#sampleConnection').hidden", "设备入口")
+        until(
+            "document.querySelector('#methods .selected').dataset.methodKey==='it' && document.querySelector('#field_duration') && !document.querySelector('#sampleConnection').hidden",
+            "设备入口",
+        )
         time.sleep(0.55)
         fill("#kind", "total")
         fill("#offset", "0.3")
@@ -160,6 +164,8 @@ def main():
 
         fill("#field_sens", "0.001")
         time.sleep(0.6)
+        click("#enqueue")
+        until("queue.length===1", "加入 i–t")
         click("#sampleConnection")
         for i in range(50):
             time.sleep(0.08)
@@ -229,6 +235,8 @@ def main():
                     fill("#field_" + key, val)
             fill("#field_auto", expected["fields"]["auto"])
             time.sleep(0.45)
+            click("#enqueue")
+            until(f"queue.length==={ordinal + 1}", "加入 " + method)
             until("!document.querySelector('#runPlanSample').hidden", "review " + method)
             click("#runPlanSample")
             until(visible("Windows synthetic USB"), "reviewed")
@@ -255,6 +263,52 @@ def main():
                 assert len(set(name.source["量程码"])) == 3
             assert calls[-1].at == len(calls[-1].events) and s.trace["exit_sequence"] == "sent"
         assert len(set(sessions.home().glob("*.vlt"))) == 3
+
+        from voltlab.workflow import worklist
+
+        click("#wave")
+        until("view==='wave' && queue.length===3", "查看样品序列")
+        ev(
+            "[...$('queue').rows[2].querySelectorAll('button')].find(b=>b.textContent==='人工等待').click();true"
+        )
+        fill("#waitBeforeNote", "核实电极位置")
+        button("保存等待")
+        until("queue[1].waitBefore==='核实电极位置' && !$('box').open", "已设置等待")
+        for cancel in (True, False):
+            until("!$('sampleQueue').hidden && !$('sampleQueue').disabled", "样品序列入口")
+            click("#sampleQueue")
+            until(visible("开始样品序列"), "核对样品序列")
+            assert ev(visible("Windows synthetic USB")) and ev(visible("核实电极位置"))
+            click("#body input[type=checkbox]")
+            button("开始样品序列")
+            until(visible("确认接线并继续"), "CV 尚未开始")
+            assert len(calls) == (4 if cancel else 5) and ev(visible("核实电极位置"))
+            if cancel:
+                button("停止序列")
+                until("!deviceQueue.active && !$('box').open", "等待时停止")
+                assert len(calls) == 4
+                key = api._batch.group["key"]
+                assert [s["state"] for s in worklist.load(key)["steps"]] == [
+                    "complete",
+                    "pending",
+                    "pending",
+                ]
+                print("Sample wait cancelled before CV", flush=True)
+                click("#wave")
+            else:
+                click("#body input[type=checkbox]")
+                button("确认接线并继续")
+                until("!deviceQueue.active", "样品序列结束")
+                assert len(calls) == 7
+                g = worklist.load(api._batch.group["key"])
+                counts = []
+                for step in g["steps"]:
+                    assert step["state"] == "complete", step.get("error")
+                    items, settings, state = sessions.load(worklist.record_path(step))
+                    assert state == "complete" and settings["deviceSequence"]["scope"] == "sample"
+                    counts.append(len(items[0][1][1]))
+                assert counts == [12, 160, 100] and all(w.at == len(w.events) for w in calls)
+                print("Sample sequence reopened", counts, flush=True)
 
     def start():
         try:

@@ -4,12 +4,16 @@ from copy import deepcopy
 from uuid import uuid4
 from weakref import ref
 
+from voltlab.acquisition.sample_route import LocalBinding
 from voltlab.desktop.controllers import capture, planned_capture, trial_batch
+from voltlab.experiments import sample_route
 from voltlab.experiments.station import wait_before
 from voltlab.workflow import sequence_plan, sequence_receipt, worklist
 
 INTERNAL, EXTERNAL = "internal-resistor-only", "external-we1-only"
+SAMPLE = sample_route.SCOPE
 METHODS = {
+    SAMPLE: sample_route.METHODS_SUPPORTED,
     INTERNAL: frozenset(("it", "cv", "lsv", "eis")),
     EXTERNAL: frozenset(("it", "cv", "lsv", "cp", "be", "eis", "impt")),
 }
@@ -27,14 +31,14 @@ def interlock(api, cmd):
         and active is not api
         and cmd in capture.DEVICE_COMMANDS | {"deviceQueueConfirm", "instrumentInfo", "ports"}
     ):
-        raise ValueError("另一采集窗口占用连续台架序列；未操作端口")
+        raise ValueError("另一采集窗口占用连续测量序列；未操作端口")
     if (
         api._batch.group
         and api._batch.group.get("deviceQueue")
         and api._batch.group["state"] in ("ready", "running")
         and cmd in {"batchConfirm", "batchNext", "batchFinish", "batchStop", "trialNext"}
     ):
-        raise ValueError("连续台架序列只接受本次冻结的确认与单段操作")
+        raise ValueError("连续测量序列只接受本次冻结的确认与单段操作")
 
 
 def release(api):
@@ -99,6 +103,9 @@ def clear_tokens(api):
 def _budget_points(offer):
     """Fixed points or a bounded read/window budget, never a guessed endpoint count."""
     program = offer["program"]
+    if offer["scope"] == SAMPLE:
+        # Each stream is independently sized by the vendor ADC compiler.
+        return program["points"]
     if offer["row"]["tech"] == "be":
         from voltlab.desktop.controllers.planned_capture_targets import operational
         from voltlab.experiments import we1_plan
@@ -168,7 +175,11 @@ def compile_step(api, row, scope, *, group=None):
         or not isinstance(scope, str) or scope not in METHODS
         or not isinstance(row.get("tech"), str) or row["tech"] not in METHODS[scope]
     ):
+        if scope == SAMPLE:
+            raise ValueError("样品序列当前支持 i–t、CV 和 LSV")
         raise ValueError("连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS/IMPT 或内阻 CV/LSV/i–t/EIS；不替代执行")
+    if scope == SAMPLE and type(api._capture.sample_binding) is not LocalBinding:
+        raise ValueError("样品序列需要本机 USB 接线和保护设置")
     wait_before(row)
     row.pop("waitBefore", None)
     offer = planned_capture.review(
@@ -206,6 +217,14 @@ def review(api, p):
         port = old["port"]
         title = old["title"]
         specs = [dict(row=s["plan"], scope=s["scope"]) for s in old["steps"]]
+    elif p.keys() == {"title", "samples"}:
+        binding = api._capture.sample_binding
+        if type(binding) is not LocalBinding or not isinstance(p["samples"], list):
+            raise ValueError("请在样品测量中设置接线与保护，再核对序列")
+        port = binding.profile.port
+        title = p["title"]
+        specs = [dict(row=row, scope=SAMPLE) for row in p["samples"]]
+        old = None
     elif p.keys() == {"port", "title", "steps"}:
         port = p["port"]
         title = p["title"]
@@ -223,6 +242,9 @@ def review(api, p):
         raise ValueError("请选择有效本机 COM 端口")
     if not isinstance(specs, list) or not 1 <= len(specs) <= sequence_plan.MAX_STEPS:
         raise ValueError(f"请选择 1 至 {sequence_plan.MAX_STEPS} 项实验")
+    samples = any(isinstance(s, dict) and s.get("scope") == SAMPLE for s in specs)
+    if samples and not all(isinstance(s, dict) and s.get("scope") == SAMPLE for s in specs):
+        raise ValueError("样品与台架不能混在同一序列中")
     g = worklist.new_group(title)
     g.update(deviceQueue=True, port=port)
     if old:
@@ -241,7 +263,12 @@ def review(api, p):
             scope = s["scope"]
             _, f = compile_step(api, row, scope)
             prog = f["program"]
-            method = (prog.get("internal") or prog["we1"])["method"]
+            if samples:
+                method = prog["method"]
+                if prog["sampleEnvelope"]["devicePort"] != port:
+                    raise ValueError("样品序列端口与已核对的本机 USB 不符")
+            else:
+                method = (prog.get("internal") or prog["we1"])["method"]
             step = dict(
                 ordinal=i,
                 plan=row,
@@ -258,13 +285,19 @@ def review(api, p):
                 state="pending",
             )
             g["steps"].append(step)
-        # The worklist shows the main-stage guard. Both streams use space.
-        sequence_plan.budget(
-            [
-                {"count": s["count"] + s["frozen"].get("preElectrolysis", {}).get("points", 0)}
-                for s in g["steps"]
-            ]
-        )
+        if samples:
+            # A recovered run must not attach a former record to new leads or limits.
+            envelopes = [s["frozen"]["program"]["sampleEnvelope"] for s in g["steps"]]
+            if any(e != envelopes[0] for e in envelopes):
+                raise ValueError("样品序列的接线、设备或保护条件已变化，请另建序列")
+        else:
+            # The worklist shows the main-stage guard. Both streams use space.
+            sequence_plan.budget(
+                [
+                    {"count": s["count"] + s["frozen"].get("preElectrolysis", {}).get("points", 0)}
+                    for s in g["steps"]
+                ]
+            )
         if all(s["state"] == "complete" for s in g["steps"]):
             raise ValueError("所有步骤已有核对完成的记录，无须再启动")
         b.accept(g)
@@ -295,7 +328,7 @@ def _auth(api, p):
         or g["state"] != "running"
         or owner() is not api
     ):
-        raise ValueError("此窗口没有运行中的台架序列")
+        raise ValueError("此窗口没有运行中的测量序列")
     a = b.queue_authority
     if (
         not a
@@ -448,7 +481,7 @@ def finish(api, p, *, stop=False):
     # The native timer may legitimately reach its endpoint on that window;
     # the resulting file stays valid, but a stop request never authorizes
     # the next sequence item even if a final poll races the stop button.
-    if (s["type"] == "IMPT" or s["frozen"].get("ending") == "host-it-charge-or-time") and b.run.stop.is_set():
+    if (s["scope"] == SAMPLE or s["type"] == "IMPT" or s["frozen"].get("ending") == "host-it-charge-or-time") and b.run.stop.is_set():
         stop = True
     b.run = b.current = None
     b.position = next((i for i, s in enumerate(g["steps"]) if s["state"] == "pending"), len(g["steps"]))

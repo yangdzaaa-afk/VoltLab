@@ -540,7 +540,7 @@ const batches = (() => {
     }
     const foot = node('batchFoot', btn(worklistLabel('全部序列', 'All sequences'), history))
     if (canContinue && group.deviceQueue) {
-      foot.append(btn(worklistLabel('现场核对并续做未完成台架步骤','Re-review unfinished device steps on site'), () => deviceQueue.open(group)))
+      foot.append(btn(worklistLabel('现场核对并续做未完成测量','Re-review unfinished device steps on site'), () => deviceQueue.open(group)))
     } else if (canContinue && group.trial) {
       const resume = btn(worklistLabel('继续试读未完成项', 'Resume unfinished trials'), () => trialQueue.open(group))
       resume.id = 'resumeTrial'

@@ -11,6 +11,10 @@ async function init() {
   bind('benchStart', instrumentDialog)
   bind('runPlanBench', plannedInstrumentDialog)
   bind('runPlanSample', plannedSampleDialog)
+  bind('sampleQueue', () => {
+    assertPlanReady()
+    return deviceQueue.open(null, true)
+  })
   bind('sampleConnection', async () => {
     assertPlanReady()
     if (await api('sampleConnection', {})) await refreshSampleEntry()

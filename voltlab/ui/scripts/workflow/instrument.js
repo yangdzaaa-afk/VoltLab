@@ -923,7 +923,8 @@ async function refreshSampleEntry() {
   const button = $('runPlanSample'), note = $('samplePlanStatus')
   if (!button || !note) return
   const revision = ++sampleEntryRevision, method = tech
-  const setup = $('sampleConnection')
+  const setup = $('sampleConnection'), sequence = $('sampleQueue')
+  if (sequence) sequence.hidden = sequence.disabled = true
   if (setup) setup.hidden = !['it', 'cv', 'lsv'].includes(method)
   button.hidden = button.disabled = true
   note.textContent = instrumentLabel('正在核对样品测量条件…', 'Checking measurement readiness…')
@@ -932,7 +933,13 @@ async function refreshSampleEntry() {
     if (revision !== sampleEntryRevision || tech !== method) return
     const ready = Array.isArray(scopes) && scopes.includes('sample')
     button.hidden = button.disabled = !ready
-    note.textContent = ready ? '' : setup && ['it', 'cv', 'lsv'].includes(method)
+    if (sequence) {
+      sequence.hidden = !ready
+      sequence.disabled = !ready || !queue.length
+    }
+    note.textContent = ready
+      ? instrumentLabel('当前样品测量支持静置 0 s。多项测量请先加入实验序列。', 'Sample acquisition currently requires a 0 s quiet time. Add steps to the sequence for multiple measurements.')
+      : setup && ['it', 'cv', 'lsv'].includes(method)
       ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
       : sampleUnavailable(method)
   } catch {

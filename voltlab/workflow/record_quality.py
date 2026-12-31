@@ -121,7 +121,20 @@ def summarize(db, source, state, rows, options):
         and type(details[0].get("累计电量截止 / C")) in (int, float)
         and 0 < details[0]["累计电量截止 / C"] <= LIMIT_CHARGE_PC / CHARGE_SCALE
     )
-    variable = charge_endpoint or timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
+    sample = options.get("plannedDeviceCheck") or {}
+    sample_charge = (
+        context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") == "i-t"
+        and len(details) == 1
+        and isinstance(sample, dict)
+        and sample.get("scope") == "sample"
+        and isinstance(sample.get("program"), dict)
+        and type(sample["program"].get("chargeLimitC")) in (int, float)
+        and sample["program"]["chargeLimitC"] > 0
+        and _count(details[0].get("计划点数"), 2) is not None
+        and sample["program"].get("points") == details[0]["计划点数"]
+    )
+    variable = sample_charge or charge_endpoint or timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
         context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA"
     )
     # A variable-termination record may write its final observed count to

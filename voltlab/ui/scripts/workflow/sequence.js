@@ -45,7 +45,7 @@ function table(rows, info) {
     if (waiting) tr.cells[2].title = info[i].note + sequenceLabel(' · 人工等待：', ' · Manual wait: ') + waiting
     const ops = tr.insertCell()
     const waitButton = btn(waiting ? sequenceLabel('编辑等待', 'Edit wait') : sequenceLabel('人工等待', 'Manual wait'), () => editWaiting(rows, i))
-    waitButton.title = sequenceLabel('在 ' + r.name + ' 试读前设置人工等待', 'Set a manual wait before the trial of ' + r.name)
+    waitButton.title = sequenceLabel('在 ' + r.name + ' 运行前设置人工等待', 'Set a manual wait before ' + r.name)
     waitButton.setAttribute('aria-label', waitButton.title)
     ops.append(
       btn(sequenceLabel('编辑', 'Edit'), () => openDesign(r, i)),
@@ -66,6 +66,7 @@ function table(rows, info) {
   $('save').disabled = !rows.length
   $('trialQueue').disabled = !rows.length
   if ($('deviceQueue')) $('deviceQueue').disabled = !rows.length
+  if ($('sampleQueue')) $('sampleQueue').disabled = $('sampleQueue').hidden || !rows.length
   if ($('frameQueue')) $('frameQueue').disabled = !rows.length
 }
 function editWaiting(rows, index) {
@@ -100,10 +101,10 @@ function editWaiting(rows, index) {
   dialog(sequenceLabel('运行前人工等待', 'Manual wait before run'), [
     el(
       'p',
-      sequenceLabel('在第 ' + (index + 1) + ' 项（' + prior.name + '）之前等待人工确认。仅用于本地连续试读；本项尚未开始。', 'Wait for manual confirmation before item ' + (index + 1) + ' (' + prior.name + '). Only for local sequential trials; this item has not started.'),
+      sequenceLabel('在第 ' + (index + 1) + ' 项（' + prior.name + '）之前等待人工确认。适用于连续试读和本机测量序列。', 'Wait for manual confirmation before item ' + (index + 1) + ' (' + prior.name + '). Applies to trials and local measurement sequences.'),
     ),
     line(sequenceLabel('等待说明', 'Wait instruction'), note),
-    el('p', sequenceLabel('例如：更换样品、补加电解液、确认连接。试读时必须明确点击继续；关闭等待提示会停止序列。', 'For example: replace the sample, add electrolyte or check connections. Explicitly continue the trial to proceed; closing the wait dialog stops the sequence.')),
+    el('p', sequenceLabel('确认准备就绪后再点击继续。关闭提示会停止序列。接线或保护范围变化时请重新核对方案。', 'Continue only when ready. Closing the prompt stops the sequence. Review the plan again if wiring or limits change.')),
     ...(prior.waitBefore ? [btn(sequenceLabel('取消此等待', 'Remove this wait'), () => update(''))] : []),
     btn(sequenceLabel('取消', 'Cancel'), () => $('box').close()),
     btn(sequenceLabel('保存等待', 'Save wait'), () => {
@@ -208,7 +209,7 @@ function refreshSequenceLabels() {
     if (editButton) editButton.textContent = sequenceLabel('编辑', 'Edit')
     if (waitButton) {
       waitButton.textContent = waiting ? sequenceLabel('编辑等待', 'Edit wait') : sequenceLabel('人工等待', 'Manual wait')
-      waitButton.title = sequenceLabel('在 ' + r.name + ' 试读前设置人工等待', 'Set a manual wait before the trial of ' + r.name)
+      waitButton.title = sequenceLabel('在 ' + r.name + ' 运行前设置人工等待', 'Set a manual wait before ' + r.name)
       waitButton.setAttribute('aria-label', waitButton.title)
     }
     if (removeButton) removeButton.textContent = sequenceLabel('移除', 'Remove')

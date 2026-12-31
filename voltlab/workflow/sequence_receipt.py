@@ -49,6 +49,11 @@ def inspect(group, step, path):
         or step["type"] != items[0][0].technique
     ):
         raise ValueError("原始记录与当前序列、方案、接线或方法不符")
+    if step["scope"] == "sample":
+        from voltlab.workflow import sample_receipt
+
+        sample_receipt.inspect(group, step, items, settings, state, summary)
+        return items, settings, state
     name, data = items[0]
     size = len(data[1])
     meta = name.metadata or {}
