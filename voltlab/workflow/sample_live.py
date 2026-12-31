@@ -148,6 +148,12 @@ class SampleStream(Stream):
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
             if self.pulses.sine:
+                if self.program["automatic"]:
+                    self.info.pop("灵敏度 / (A/V)")
+                    self.info["自动量程"] = True
+                    self.info["扫描起始灵敏度 / (A/V)"] = 1e-3
+                    if self.program.get("quietSeconds"):
+                        self.info["静置灵敏度 / (A/V)"] = 10.0**-self.native.quiet_code
                 self.info.update(
                     {
                         "请求频率 / Hz": self.program["frequencyHz"],
@@ -386,8 +392,11 @@ class SampleStream(Stream):
         if not self.count:
             self.waiting = ""
         if self.ocp or self.spectrum or self.pulses:
-            if self.ocp or self.pulses:
-                (self.ocp or self.pulses).append(self.spec, self.count, raw, elapsed)
+            if self.pulses:
+                code = self.trace["series"].get("range_code")
+                self.pulses.append(self.spec, self.count, raw, elapsed, code)
+            elif self.ocp:
+                self.ocp.append(self.spec, self.count, raw, elapsed)
             else:
                 self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
             with self._point_lock:

@@ -40,7 +40,7 @@ def prepare(program, seconds):
     sine = int.from_bytes(program.request[:2], "little") == 24
     at = 19 if step or sine else 17
     if (
-        len(setup) not in ((24,) if sine else (21,) if step else (19, 20))
+        len(setup) not in ((24 - int(program.timing.mode == 1),) if sine else (21,) if step else (19, 20))
         or sine
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
         or [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, at, at + 1)]
@@ -78,6 +78,9 @@ def current(raw, spec, *, vertex_sensitivity=None):
     # Slot 7 reads channel 1 at the initial range. Mode 14 will only switch
     # ranges after slot 13. Its initial relay is 3, independent of UI sens.
     sens = single(0.001) if spec.mode == 14 else spec.sensitivity
+    if spec.method == "ACV" and spec.mode == 1:
+        # SHACV keeps the configured quiet range until slot 120.
+        sens = single(1e-5)
     if vertex_sensitivity is None:
         v = offset_voltage(word(raw), 9999, 10.0, 0.0)
         centered = single(v - single(spec.adc_zero))

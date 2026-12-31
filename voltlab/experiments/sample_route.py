@@ -195,7 +195,7 @@ def resolve(row):
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
             conversions=native.reads,
             chargeLimitC=charge,
-            automatic=t.mode == 14,
+            automatic=t.mode == 14 or raw["tech"] in sample_pulse.SINE and t.mode == 1,
             interval=t.interval,
             points=t.count,
             mode=t.mode,
@@ -605,6 +605,13 @@ def _execute_adc(
                             done = collect_windows(
                                 link, leg, received, cancel, limit, offset=leg.length, origin=origin
                             )
+                elif wave is not None and native.parameters.automatic:
+                    from voltlab.acquisition import sample_sine
+
+                    from .sine_range import Ranger
+
+                    ranger = Ranger(native, spec, envelope["maxCurrentA"])
+                    done = sample_sine.collect(link, ranger, received, cancel)
                 elif program.get("control") in sample_pulse.CONTROLS:
                     done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 else:

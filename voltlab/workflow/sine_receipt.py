@@ -64,3 +64,78 @@ def verify(trace, native, envelope, count, stopped):
             and step.get("table_bytes") != length
         ):
             raise ValueError("交流请求、波形长度或实际回读不一致")
+
+
+def range_codes(native, spec, name, rows, arrivals, limit, stopped):
+    """Replay interleaved trial and plotted frames with their wire range."""
+    from math import isfinite
+
+    from voltlab.experiments.sine_range import Ranger
+
+    s = name.metadata["样品采集核查"]["series"]
+    trials = s.get("range_trials")
+    decisions, ack = s.get("decisions"), s["acknowledged"]
+    count = len(rows)
+    # At most six steps up from range 3 and nine steps down. A down
+    # transition suppresses any subsequent upward transition in this sweep.
+    if (
+        type(trials) is not list
+        or len(trials) > 15
+        or type(decisions) is not int
+        or not ack <= decisions <= count
+        or decisions > ack + 1
+        or type(s.get("range_code")) is not int
+    ):
+        raise ValueError("交流量程的确认或试读次数不符")
+    ranger = Ranger(native, spec, limit)
+    codes = []
+    at = 0
+    last = 0.0
+    for i in range(count + 1):
+        while at < len(trials) and trials[at]["index"] == i + 1:
+            if i >= spec.length or i > ack:
+                raise ValueError("交流试读出现在结束之后")
+            trial = trials[at]
+            at += 1
+            elapsed = trial["elapsed_s"]
+            if (
+                type(elapsed) not in (int, float)
+                or not isfinite(elapsed)
+                or elapsed < last
+                or type(trial["index"]) is not int
+                or type(trial["code"]) is not int
+                or not isinstance(trial["raw_hex"], str)
+                or len(trial["raw_hex"]) != 48
+            ):
+                raise ValueError("交流试读缺少原码、量程或时钟")
+            raw = bytes.fromhex(trial["raw_hex"])
+            change = ranger.decide(raw, i)
+            expected = ranger.trial(raw, i, elapsed, change)
+            if change == ranger.code:
+                raise ValueError("交流试读没有触发换档")
+            if (
+                stopped
+                and i == count
+                and at == len(trials)
+                and not s.get("partial_hex")
+                and trial["control_hex"] == ""
+            ):
+                expected["control_hex"] = ""
+                change = ranger.code
+            if trial != expected:
+                raise ValueError("交流试读的量程与应答不符")
+            ranger.switch(trial, change)
+            last = elapsed
+        if i < count:
+            if last > arrivals[i] or ranger.decide(rows[i].tobytes(), i) != ranger.code:
+                raise ValueError("交流自动量程尚需重测或采样时钟异常")
+            codes.append(ranger.code)
+            last = arrivals[i]
+    if (
+        at != len(trials)
+        or s["range_code"] != ranger.code
+        or s.get("trial_sha256") != ranger.digest.hexdigest()
+    ):
+        raise ValueError("交流试读原码、次序或末档不一致")
+    ranger.protect(bytes.fromhex(s.get("partial_hex", "")))
+    return codes

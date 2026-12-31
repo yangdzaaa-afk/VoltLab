@@ -22,6 +22,7 @@ def main(
     bulk=False,
     linear=None,
     sine=None,
+    sine_auto=False,
 ):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
@@ -82,7 +83,13 @@ def main(
         from tests.desktop import sample_sine_peer
 
         step_row = sample_sine_peer.experiment(
-            sine, qt=".25", si="1.5", amp="13.1", freq="45", period=".129"
+            sine,
+            qt=".25",
+            si="1.5",
+            amp="13.1",
+            freq="45",
+            period=".129",
+            auto="on" if sine_auto else "off",
         )
         steps = True
     if linear:
@@ -355,6 +362,9 @@ def main(
                         assert ev(visible(label)), label
                     assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
                 elif sine:
+                    if sine_auto:
+                        assert ev(visible("扫描从 1 mA/V 开始"))
+                        assert ev(visible("同一电位重新采样"))
                     for part in ("45 Hz", "13.1 mV", "时钟折算", "幅值、同相、正交"):
                         assert ev(visible(part)), part
                 elif linear:
@@ -434,6 +444,9 @@ def main(
                     assert [n.metadata["通道"] for n, d in items] == ["幅值", "同相", "正交"]
                     assert [len(d[1]) for n, d in items] == [36] * 3
                     assert name.metadata["样品采集核查"]["series"]["acknowledged"] == 36
+                    if sine_auto:
+                        assert all(list(n.source["量程码"]) == [3] * 4 + [4] * 32 for n, _ in items)
+                        assert len(name.metadata["样品采集核查"]["series"]["range_trials"]) == 3
                     print(code, "reopened", len(y), len(items), flush=True)
                     continue
                 if linear:
@@ -798,4 +811,5 @@ if __name__ == "__main__":
     mode.add_argument(
         "--steps", action="store_true", help="Exercise the charge and potential step window"
     )
+    parser.add_argument("--sine-auto", action="store_true", help="Exercise AC range changes")
     main(**vars(parser.parse_args()))

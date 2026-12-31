@@ -1,4 +1,4 @@
-"""Raw electrode coordinates for fixed-sensitivity pulse voltammetry."""
+"""Raw electrode coordinates and protection for pulse and AC voltammetry."""
 
 from voltlab.acquisition.checks import chrono_pulse, pulse_scan
 from voltlab.acquisition.decoders import pulse_clock
@@ -263,8 +263,8 @@ def collect(link, spec, received, cancel, limit):
 def sine_plan(f, method, code, ratio):
     from voltlab.acquisition.checks import sine
 
-    if f["auto"] != "off" or f["bias"] != "off":
-        raise ValueError("交流自动档及直流偏置所需的额外读数与逐点应答尚未核对")
+    if f["auto"] not in ("on", "off") or f["bias"] != "off":
+        raise ValueError("请选择有效量程设置，交流直流偏置所需的额外读数与逐点应答尚未核对")
     params = sine.Parameters(
         method.upper(),
         float(number(f["ei"])),
@@ -274,6 +274,7 @@ def sine_plan(f, method, code, ratio):
         float(number(f["freq"])),
         float(number(f["period"])),
         code,
+        automatic=f["auto"] == "on",
     )
     return sine.encode(params, ratio)
 

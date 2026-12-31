@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from voltlab.acquisition.checks import quiet, sine
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.scan_axis import staircase
-from voltlab.experiments import sample_route
+from voltlab.experiments import sample_route, sine_range
 from voltlab.experiments.methods import FIELDS, METHODS
 
 from .alternating import AlternatingHost
@@ -31,6 +31,47 @@ class Host(WithQuiet, AlternatingHost):
     def settings_boundary(self):
         super().settings_boundary()
         self.put(OBJ + 0x139C, 0)
+        self.put(OBJ + 0xFF0, int(self.plan.automatic))
+
+
+def automatic_raw(scan, record, raw):
+    if record is not None:
+        t = record[0][0].metadata["样品采集核查"]["series"]
+        words = [raw[i : i + 24] for i in range(0, len(raw), 24)]
+        for trial in reversed(t["range_trials"]):
+            words.insert(trial["index"] - 1, bytes.fromhex(trial["raw_hex"]))
+        return b"".join(words)
+    # Six upward steps, one accepted point, a reduction and a small
+    # signal. The reduction inhibits subsequent upward transitions.
+    d = scan.timing.low * (scan.groups >> 2)
+    tiny = (33197, 32280)
+    reads = [tiny] * 6 + [(39100, 21288), (65300, 470)] + [tiny] * (scan.timing.count - 1)
+    return b"".join(
+        b"".join((d * (32761 + i + j) + i).to_bytes(5, "little") for j in (7, 21, -3, -15))
+        + struct.pack("<HH", *peaks)
+        for i, peaks in enumerate(reads)
+    )
+
+
+def decisions(scan, spec, raw):
+    replies = bytearray()
+    accepted = []
+    auto = sine_range.Ranger(scan, spec, 0.25) if scan.parameters.automatic else None
+    for start in range(0, len(raw), 24):
+        data = raw[start : start + 24]
+        i = len(accepted)
+        if auto:
+            code = auto.decide(data, i)
+            if code != auto.code:
+                trial = auto.trial(data, i, 0, code)
+                replies.extend(bytes.fromhex(trial["control_hex"]))
+                auto.switch(trial, code)
+                continue
+            replies.append(0)
+        accepted.append((auto.spec if auto else spec).sample(data, i, 0))
+        replies.append(0)
+    assert len(accepted) == scan.timing.count
+    return accepted, bytes(replies)
 
 
 def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
@@ -52,6 +93,7 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
     p = scan.parameters
     plan = SimpleNamespace(
         method=p.method,
+        automatic=p.automatic,
         mv=1000 * p.start,
         end_mv=1000 * p.stop,
         width=1000 * max(abs(p.start), abs(p.stop)),
@@ -67,6 +109,8 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
         timing=scan.timing,
         count=scan.timing.count,
     )
+    if p.automatic:
+        raw = automatic_raw(scan, record, raw)
     host.seconds = pr.get("quietSeconds", 0)
     host.profile = 0
     host.em.mem_write(0xD915E8, struct.pack("<f", ratio))
@@ -92,7 +136,8 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
         expected.append((pkt, b"", waits))
         if i and setup[i - 1][0] == quiet.AUX_ZERO:
             expected.extend((quiet.CURRENT, b"", ()) for _ in host.codes)
-    expected.append((scan.request, bytes(plan.count) + bytes([27, 27]), (100, 100)))
+    points, acks = decisions(scan, spec, host.raw)
+    expected.append((scan.request, acks + bytes([27, 27]), (100, 100)))
     expected.extend((pkt, b"", (ms,) if ms else ()) for pkt, ms in scan.finish)
     for (tx, echo), (packet, _, _) in zip(host.records, expected, strict=True):
         assert tx == ECHO + packet and echo == ECHO, (tx.hex(), packet.hex())
@@ -102,7 +147,7 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
     ]
     coords = staircase(spec, dict(start=p.start, stop=p.stop, increment=p.step, legs=1))
     for i, x in enumerate(coords):
-        point = spec.sample(host.raw[24 * i : 24 * i + 24], i, 0)
+        point = points[i]
         assert host.series(X + 4 * i, 1)[0] == x
         for j, y in enumerate(point.values):
             assert host.series(Y + 4 * (i + j * plan.count), 1)[0] == y
@@ -111,7 +156,7 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
     return plan.count
 
 
-def verify(exe):
+def verify(exe, *, automatic=False):
     forbid_serial()
     host = Host(exe)
     total = cases = 0
@@ -148,7 +193,7 @@ def verify(exe):
                     sens="1e-" + str(1 + (i + 5 * j) % 12),
                     qt="0.06" if i % 3 else "0",
                     amp=str((1.67, 8.8, 12.1, 44, 46, 79.2, 120, 360)[(i * 2 + j) % 8]),
-                    auto="off",
+                    auto="on" if automatic else "off",
                     bias="off",
                 )
                 row = dict(
@@ -171,4 +216,11 @@ if __name__ == "__main__":
         raise SystemExit("请勿禁用断言")
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("exe", type=Path)
-    print("ACV / SHACV matched %d programs and %d three-channel frames" % verify(cli.parse_args().exe))
+    cli.add_argument(
+        "--auto", action="store_true", help="Include repeated range trials before each accepted point"
+    )
+    args = cli.parse_args()
+    print(
+        "ACV / SHACV matched %d programs and %d three-channel frames"
+        % verify(args.exe, automatic=args.auto)
+    )

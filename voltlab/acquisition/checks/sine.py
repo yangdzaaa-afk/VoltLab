@@ -28,6 +28,7 @@ class Parameters:
     frequency: float
     period: float
     code: int
+    automatic: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -36,9 +37,15 @@ class Scan(Program):
     band: int
     n: int
     effective: float
+    range_frequency: float
     groups: int
     cycles: int
     ratio: float
+
+    @property
+    def quiet_code(self):
+        p = self.parameters
+        return 5 if p.automatic and p.method == "ACV" else p.code
 
     @property
     def signed_amplitude(self):
@@ -81,10 +88,11 @@ _GAINS = (
     (),
     (),
     (),
-    (9528.34765625,),
-    (999.0000610351562, 9528.34765625),
-    (999.0000610351562, 9528.34765625),
-    (9.99000072479248, 999.0000610351562, 9528.34765625),
+    # 0x7c6b07 tests the adjusted frequency > 9999, not the requested Hz.
+    (9999.0009765625,),
+    (999.0000610351562, 9999.0009765625),
+    (999.0000610351562, 9999.0009765625),
+    (9.99000072479248, 999.0000610351562, 9999.0009765625),
     (0.9990000128746033, 9.99000072479248, 999.0000610351562),
     (0.9990000128746033, 0.9990000128746033, 99.9000015258789),
     (0, 0.9990000128746033, 99.9000015258789),
@@ -93,24 +101,32 @@ _GAINS = (
 )
 
 
-def _initial(code, frequency, high):
+def _initial(p, frequency, high):
+    code, automatic = p.code, p.automatic
     f = frequency
     secondary = 6 - sum(f >= edge for edge in _FILTER)
     slow = secondary if secondary != 4 else 3
     pole = 6 if f <= single(0.1) else 5 if f <= 1 else 3 if f <= 100 else 2 if f <= 1000 else 1
-    width = 0 if secondary == 1 else max(0, min(6, secondary + 5 - min(code, 9)))
+    width = 0 if automatic or secondary == 1 else max(0, min(6, secondary + 5 - min(code, 9)))
     setup = input_setup(code, _setup(slow, 32768, width, pole, second_filter=secondary))
     if (code == 8 and f >= 999.9998168945312) or (code == 7 and f >= 9999.9970703125):
         setup[2] = (packet(0, code - 1), 18)
         setup[3] = (packet(8, 0, 0, 1), 5)
+    if automatic:
+        setup[6] = (packet(145, 1), 0)
+        if p.method == "ACV":
+            # 21.02: ACV overrides the initial relay, SHACV keeps it.
+            setup[2] = (packet(0, 5), 18)
+            setup[3] = (packet(8, 0, 1, 1) if code == 12 else setup[3][0], 5)
+            setup[5] = (packet(43, 0), 0)
     setup[10] = (packet(4, high), 2)
-    if secondary == 6 and code >= 5:
+    if not automatic and secondary == 6 and code >= 5:
         setup[14] = (setup[14][0], 100)
     return setup
 
 
 def _relay(code, frequency):
-    shift = sum(frequency >= edge for edge in _GAINS[code - 1])
+    shift = sum(frequency >= edge for edge in _GAINS[code - 1]) if code else 0
     relay = code - shift
     gain = relay + (0, 64, 96, 112)[shift]
     index = 9 - sum(frequency > x for x in (1, 10, 100, 1000))
@@ -133,6 +149,7 @@ def band_for(amp):
 def encode(p, ratio=1.0):
     if (
         p.method not in LENGTH
+        or type(p.automatic) is not bool
         or type(p.code) is not int
         or not 1 <= p.code <= 12
         or not 0.1 <= p.frequency <= (10000 if p.method == "ACV" else 5000)
@@ -154,19 +171,19 @@ def encode(p, ratio=1.0):
     dt = single(1 / f / n)
     r, scale, factor = _clock(dt)
     high, fine = dac.bias(p.start, ratio)
-    setup = _initial(p.code, f, high)
+    setup = _initial(p, f, high)
     # The frequency used for the gain/averaging decision can change after
     # integer timer conversion. Keep both requested and actual frequency.
     hz = single(1e8 / int(dt * 1e8 + single(0.01)) / n)
     if single(abs(single(hz - f)) / f) > 0.01:
         f = float(int(hz + single(0.01)))
-    gain, anti = _relay(p.code, f)
+    gain, anti = _relay(3 if p.automatic else p.code, f)
     setup = (
         *setup[:17],
         (packet(74, band), 3),
         (QUERY, 0),
         *setup[17:],
-        (PROFILE, 0),
+        *(() if p.automatic else ((PROFILE, 0),)),
         (packet(120, gain), 5),
         (packet(117, anti), 115),
     )
@@ -181,11 +198,11 @@ def encode(p, ratio=1.0):
     w[7:12] = [gain & 15, int(bool(gain & 16)), r, scale, factor or 0]
     w[15] = count
     w[17:19] = [n, average * groups]
-    w[20:22] = [skip, 1]
+    w[19:22] = [int(p.automatic), skip, 1]
     w[23:26] = [1, cycles, int(up)]
     quarter = 1250 if n > 1000 else 125
     w[29:36] = [quarter, 2 * quarter, 3 * quarter, 4 * quarter, 258 if slow else 517, 1, groups]
-    timing = Timing(single(p.period), count, 0, r, scale, factor, average, 0)
+    timing = Timing(single(p.period), count, int(p.automatic), r, scale, factor, average, 0)
     actual = 1e8 / ((65536 - r) * (12 if scale else 1) * n)
     scan = Scan(
         timing,
@@ -197,6 +214,7 @@ def encode(p, ratio=1.0):
         n=n,
         band=band,
         effective=actual,
+        range_frequency=f,
         groups=groups,
         cycles=cycles,
         ratio=ratio,

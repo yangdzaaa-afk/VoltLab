@@ -231,6 +231,9 @@ def compile_requests(audit, *, coeff=None):
                 out.update(
                     sample_pulse.describe_sine(p), points=p.timing.count, intervalS=p.timing.interval
                 )
+                if p.parameters.automatic:
+                    out.update(automatic=True, initialRangeCode=3, quietRangeCode=p.quiet_code)
+                    out["notes"].append("交流自动档在同一电位重新采样，换档试读保留原码但不计入曲线")
                 if not coeff or "ratio" not in coeff:
                     out.update(encoding="calibration", required="本机 DAC 参考系数及交流分档校准")
                     return out

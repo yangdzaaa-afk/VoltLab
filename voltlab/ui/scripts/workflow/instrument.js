@@ -979,6 +979,11 @@ function showSamplePulse(box, program, raw) {
   const labels = [raw.sens + ' A/V', t('步长 ', 'Step ') + raw.si + ' mV']
   if (program.method !== 'NPV') labels.push(t('幅度 ', 'Amplitude ') + raw.amp + ' mV')
   if (['ACV', 'SHACV'].includes(program.method)) {
+    if (program.automatic) {
+      labels[0] = t('自动量程，扫描从 1 mA/V 开始', 'Auto, sweep starts at 1 mA/V')
+      if (program.quietSeconds) labels.push(t('静置 ', 'Quiet ') + (program.method === 'ACV' ? '10 µA/V' : raw.sens + ' A/V'))
+      box.append(el('p', t('换档时在同一电位重新采样，保留试读原码，实际用时可能延长。', 'Range changes repeat the same potential. Trial readings are retained and can extend the run.')))
+    }
     labels.push(raw.freq + ' Hz', t('周期 ', 'Period ') + raw.period + ' s')
     box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
     box.append(el('p', t('时钟折算 ', 'Clock frequency ') + Number(program.clockHz.toPrecision(7)) + ' Hz · ' +

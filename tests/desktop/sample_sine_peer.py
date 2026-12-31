@@ -95,7 +95,29 @@ def transcript(row, fault=None):
         if fault == "last"
         else count
     )
-    wire.events.extend([(b"\0", b"")] * limit)
+    if program["automatic"]:
+        # Four ordinary points. At the next position the native selector
+        # moves 3->4->5->4 and then stays at 4 despite the weak signal.
+        for i in range(4):
+            wire.words[i] = wire.words[i][:20] + pack("<HH", 35100, 30500)
+        small = wire.words[4]
+        peak = small[:20] + pack("<HH", 65100, 501)
+        wire.words[4:4] = [small, small, peak]
+        wire.events.extend([(b"\0", b"")] * 8)
+        if fault in ("limit-trial", "railed", "inverted"):
+            hi, lo = {
+                "limit-trial": (40100, 32300),
+                "railed": (65535, 32000),
+                "inverted": (32121, 33000),
+            }[fault]
+            wire.words[4] = small[:20] + pack("<HH", hi, lo)
+        elif fault != "short-trial":
+            wire.events.append((b"\x01\x04", b""))
+            if fault not in ("stop-trial", "partial-trial"):
+                wire.events.extend([(b"\x01\x05", b""), (b"\x01\x04", b"")])
+                wire.events.extend([(b"\0", b"")] * (2 * (count - 4) - int(fault == "decision-only")))
+    else:
+        wire.events.extend([(b"\0", b"")] * limit)
     wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
     wire.finish_at = len(wire.events)
     for pkt, _ in p.finish:
@@ -103,6 +125,10 @@ def transcript(row, fault=None):
     base = wire.write
 
     def write(pkt):
+        if fault == "short-trial" and pkt == b"\x01\x04":
+            return 1
+        if fault == "decision-only" and pkt == b"\x00" and wire.index == len(wire.words):
+            wire.pause.set()
         if pkt == ocpt_run._packet(2):
             wire.connected = True
         if pkt == b"\0" and fault == "broken-ack" and wire.index == 5:
@@ -122,6 +148,13 @@ def transcript(row, fault=None):
 
     def read(size):
         if getattr(wire, "streaming", False):
+            if fault in ("stop-trial", "partial-trial") and wire.index >= 5:
+                if wire.index == 5 and fault == "partial-trial":
+                    wire.index += 1
+                    return wire.words[5][:13]
+                wire.pause.set()
+                wire.release.wait(0.01)
+                return b""
             if fault in ("last", "prefix", "stop") and wire.index >= limit:
                 if fault == "prefix" and wire.index == limit:
                     wire.index += 1

@@ -7,7 +7,7 @@ import numpy as np
 from voltlab.acquisition import ocpt_run
 from voltlab.acquisition.decoders.pulse_clock import native_axis
 from voltlab.acquisition.decoders.scan_axis import staircase
-from voltlab.experiments import sample_pulse
+from voltlab.experiments import sample_pulse, sine_range
 from voltlab.workflow import sample_bytes
 from voltlab.workflow.components import Components
 
@@ -26,6 +26,7 @@ class PulseData:
         self.channels = c.n
         self.timed = p["control"] == "pulse-time"
         self.sine = p["method"].lower() in sample_pulse.SINE
+        self.codes = np.empty(p["points"]) if self.sine and p["automatic"] else None
         if self.timed and p["incrementMV"]:
             c.kind = "E"
         if (
@@ -37,7 +38,10 @@ class PulseData:
         self.parts = np.empty((p["points"], p["words"]))
         self.axis = None
 
-    def append(self, spec, index, raw, elapsed):
+    def append(self, spec, index, raw, elapsed, code=None):
+        if self.codes is not None:
+            spec = sine_range.at_range(spec, code)
+            self.codes[index] = code
         c = self.compound
         if self.axis is None:
             p = self.program
@@ -73,6 +77,10 @@ class PulseData:
         parts = self.parts[:count].T.view()
         parts.flags.writeable = False
         for name, (_, x, y, _) in items:
+            if self.codes is not None:
+                codes = self.codes[:count].view()
+                codes.flags.writeable = False
+                name.source["量程码"] = codes
             for j, col in enumerate(parts, 1):
                 name.source[f"采样分量 {j} 电流 / A"] = col
             if c.kind == "E" and self.offset is not None:
@@ -128,8 +136,19 @@ def verify(native, spec, items, audit, program, stopped):
     ):
         raise ValueError("脉冲接收时钟不连续")
     data = PulseData(native, program, audit)
-    for i, row in enumerate(sample_bytes._words(name, count, spec.size)):
+    rows = sample_bytes._words(name, count, spec.size)
+    codes = None
+    if data.codes is not None:
+        from .sine_receipt import range_codes
+
+        codes = range_codes(
+            native, spec, name, rows, arrivals, program["sampleEnvelope"]["maxCurrentA"], stopped
+        )
+    for i, row in enumerate(rows):
         raw = row.tobytes()
+        if codes is not None:
+            data.append(spec, i, raw, arrivals[i], codes[i])
+            continue
         ocpt_run.validate_counts(raw, spec)
         sample_pulse.checked_point(spec, raw, i, program["sampleEnvelope"]["maxCurrentA"])
         data.append(spec, i, raw, arrivals[i])

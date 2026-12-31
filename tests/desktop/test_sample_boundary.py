@@ -27,8 +27,11 @@ def isolated(monkeypatch):
         api._shutdown()
 
 
-@pytest.mark.parametrize("method", sorted(sample_route.METHODS_SUPPORTED))
-def test_review_has_no_fixture_prerequisite(isolated, method):
+@pytest.mark.parametrize(
+    "method,auto",
+    [(m, "off") for m in sorted(sample_route.METHODS_SUPPORTED)] + [(m, "on") for m in ("acv", "shacv")],
+)
+def test_review_has_no_fixture_prerequisite(isolated, method, auto):
     if method == "be":
         from tests.desktop import sample_be_peer
 
@@ -37,7 +40,7 @@ def test_review_has_no_fixture_prerequisite(isolated, method):
     elif method in ("acv", "shacv"):
         from tests.desktop import sample_sine_peer
 
-        row = sample_sine_peer.experiment(method)
+        row = sample_sine_peer.experiment(method, auto=auto)
         generator = sample_sine_peer.transcript
     elif method in ("scv", "tafel"):
         from tests.desktop import sample_linear_peer

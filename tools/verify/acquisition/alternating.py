@@ -85,7 +85,8 @@ class AlternatingHost(InternalHost):
                 + struct.pack("<HH", 33291, 31817)
                 for i in range(n)
             )
-        assert len(self.raw) % 24 == 0 and 0 < len(self.raw) <= 24 * n
+        extra = 15 if getattr(self.plan, "automatic", False) else 0
+        assert len(self.raw) % 24 == 0 and 0 < len(self.raw) <= 24 * (n + extra)
         assert self.partial == (len(self.raw) < 24 * n)
         self.payload = True
         self.rx += self.raw

@@ -188,6 +188,116 @@ def test_sweep_parameters_independent_of_envelope():
         and p.band != q.band
         and waveform(p, 1.0).digest != waveform(q, 1.0).digest
     )
-    for kw in (dict(auto="on"), dict(bias="on"), dict(amp="44.5"), dict(freq="10", period=".15")):
+    for kw in (dict(auto="invalid"), dict(bias="on"), dict(amp="44.5"), dict(freq="10", period=".15")):
         with pytest.raises(ValueError):
             sample_route.resolve(experiment("acv", **kw))
+
+
+@pytest.mark.parametrize("tech", ["acv", "shacv"])
+def test_auto_range_trials_are_not_points(api, sample, tech):
+    from voltlab.experiments.native_program import describe
+    from voltlab.workflow import sine_receipt
+
+    row = experiment(tech, auto="on", qt=".08", sens="1e-6")
+    preview = describe(row)
+    assert preview["automatic"] and preview["initialRangeCode"] == 3
+    assert preview["quietRangeCode"] == (5 if tech == "acv" else 6)
+    g, p = review(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], (out, api._session.error)
+    g = worklist.load(g["key"])
+    step = g["steps"][0]
+    items, _, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    (wire,) = sample[0]
+    assert len(wire.words) == 15 and wire.at == len(wire.events)
+    assert state == "complete" and len(items) == 3
+    for name, (_, x, _, _) in items:
+        assert len(x) == 12 and list(name.source["量程码"]) == [3] * 4 + [4] * 8
+        assert name.metadata["自动量程"] and "灵敏度 / (A/V)" not in name.metadata
+        assert name.metadata["静置灵敏度 / (A/V)"] == (1e-5 if tech == "acv" else 1e-6)
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    s = trace["series"]
+    assert s["acknowledged"] == s["decisions"] == 12 and s["conversions"] == 72
+    trials = s["range_trials"]
+    assert [t["raw_hex"] for t in trials] == [w.hex() for w in wire.words[4:7]]
+    assert [t["code"] for t in trials] == [3, 4, 5] and [t["index"] for t in trials] == [5, 5, 5]
+    from voltlab.workflow import sample_bytes
+
+    native, _, audit = sample_route.resolve(row)
+    coeff = next(v for v in trace["calibration"]["rows"] if v["channel"] == 1 and v["span"] == 10.0)
+    spec = sample_route.channel(native, audit, coeff)
+    rows = sample_bytes._words(name, 12, 24)
+    assert rows.tobytes() == b"".join(wire.words[:4] + wire.words[7:])
+
+    def check():
+        return sine_receipt.range_codes(
+            native, spec, name, rows, name.source["主机收到时间 / s"], 0.001, False
+        )
+
+    assert check() == [3] * 4 + [4] * 8
+    for obj, k, v in (
+        (trials[1], "index", 6),
+        (trials[1], "code", 3),
+        (trials[2], "control_hex", "0103"),
+        (trials[0], "raw_hex", wire.words[0].hex()),
+        (s, "decisions", 11),
+        (s, "trial_sha256", "x"),
+    ):
+        old = obj[k]
+        obj[k] = v
+        with pytest.raises(ValueError):
+            check()
+        obj[k] = old
+
+
+@pytest.mark.parametrize("sample", ["limit-trial", "railed", "inverted", "short-trial"], indirect=True)
+def test_auto_range_reject_bad_trial(api, sample, request):
+    g, p = review(api, sample, experiment("acv", auto="on"))
+    _, out = finished(api, p, next_(api, p))
+    assert out["error"] and out["done"] == 0 and not api.call("deviceQueueAdvance", p)["ok"]
+    trace = api._session.trace
+    assert trace["exit_sequence"] == "sent" and trace["closed"]
+    s = trace["series"]
+    assert s["received"] == s["decisions"] == s["acknowledged"] == 4
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+    if request.node.callspec.params["sample"] == "short-trial":
+        assert s["range_trials"][0]["short_write"] == 1
+    else:
+        assert s["rejected"]["index"] == 5 and not s["range_trials"]
+
+
+@pytest.mark.parametrize(
+    "sample,prefix,n",
+    [("stop-trial", 0, 4), ("partial-trial", 13, 4), ("decision-only", 0, 12)],
+    indirect=["sample"],
+)
+def test_auto_range_stop_during_repeat_or_ack(api, sample, prefix, n):
+    g, p = review(api, sample, experiment("shacv", auto="on", period=".23"))
+    started = next_(api, p)
+    limit = monotonic() + 6
+    while not sample[0] and monotonic() < limit:
+        sleep(0.003)
+    (wire,) = sample[0]
+    assert wire.pause.wait(6)
+    api._session.request_stop()
+    _, out = finished(api, p, started, stop=True)
+    assert out["state"] == "stopped" and not out["error"], (out, api._session.error)
+    g = worklist.load(g["key"])
+    first, second = g["steps"]
+    assert second["state"] == "pending" and wire.at == len(wire.events)
+    items, _, state = sequence_receipt.inspect(g, first, worklist.record_path(first))
+    assert state == "stopped" and {len(d[1]) for _, d in items} == {n}
+    s = items[0][0].metadata["样品采集核查"]["series"]
+    assert len(s["range_trials"]) == (3 if n == 12 else 1)
+    assert s.get("partial_bytes", 0) == prefix and s["decisions"] == n and s["acknowledged"] == min(11, n)
+
+
+def test_adjusted_relay_cutoffs():
+    for f, expected in [(9529, 67), (9900, 67), (9901, 4), (9999, 4), (9999.001, 67), (10000, 67)]:
+        for auto in ("on", "off"):
+            native, _, _ = sample_route.resolve(experiment("acv", auto=auto, freq=str(f), sens="1e-4"))
+            from voltlab.acquisition.checks.sine import _relay
+
+            assert _relay(4, native.range_frequency)[0] == expected
+            assert native.setup[-2][0][4] == (3 if auto == "on" else expected)
