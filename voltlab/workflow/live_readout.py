@@ -30,7 +30,7 @@ def _source(name):
 def _candidate(items, capture):
     """Pick a physical signal, not the currently selected plot or derived channel."""
     method = capture.get("method")
-    if method in TIME_CURRENT or method in ("DPA", "DDPA", "IPAD"):
+    if method in TIME_CURRENT or method in ("DPA", "DDPA", "IPAD", "SSF"):
         kinds = {"t"}
     elif method == "TPA":
         kinds = {"t", "E"}
@@ -194,12 +194,14 @@ class LiveReadout:
                 )
                 if "方案折算电位 / V vs. RHE" in src:
                     result["potential"].update(rhe=_last(src["方案折算电位 / V vs. RHE"], len(x)))
-        elif method in ("CA", "CC", "STEP") and kind in ("t", "C"):
+        elif method in ("CA", "CC", "STEP", "SSF") and kind in ("t", "C"):
             value = _last(src.get("设定电位 / V"), len(x))
             if value is not None:
                 result["potential"] = dict(
                     value=value,
-                    source="阶跃数字设定电位，相对实际参比",
+                    source="扫描与阶跃数字设定电位，相对实际参比"
+                    if method == "SSF"
+                    else "阶跃数字设定电位，相对实际参比",
                     setpoint=True,
                     rhe=_last(src.get("方案折算电位 / V vs. RHE"), len(x)),
                 )
@@ -232,6 +234,10 @@ class LiveReadout:
         kind, x, y, _ = data
         src, meta = _source(name), _meta(name)
         n = len(x)
+        if method == "SSF" and kind == "t" and _last(src.get("扫描标志"), n) == 0:
+            value = _last(src.get("阶跃段内累积电量 / C"), n)
+            if value is not None:
+                return dict(value=value, kind="receiver", source="当前阶跃段独立累计电量")
         if method == "IPAD" and kind == "t":
             value = _last(src.get("各窗累计电量 / C"), n)
             if value is not None:

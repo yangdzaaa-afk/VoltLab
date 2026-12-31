@@ -17,7 +17,7 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
-from . import sample_be, sample_linear, sample_pulse, sample_steps
+from . import sample_be, sample_linear, sample_pulse, sample_ssf, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
 from .methods import CODES, METHODS
@@ -39,7 +39,9 @@ def _code(fields):
 
 def adc(row, *, ratio=1.0):
     base = (
-        sample_steps.compile_adc(row, _code(row["fields"]))
+        sample_ssf.compile_adc(row, _code(row["fields"]))
+        if row["tech"] == "ssf"
+        else sample_steps.compile_adc(row, _code(row["fields"]))
         if row["tech"] in sample_steps.METHODS
         else sample_pulse.compile_adc(row, _code(row["fields"]), ratio=ratio)
         if row["tech"] in sample_pulse.METHODS
@@ -201,7 +203,7 @@ def compile_requests(audit, *, coeff=None):
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
         if (
-            tech in ("cv", "lsv", "it")
+            tech in ("cv", "lsv", "it", "ssf")
             or tech in sample_steps.METHODS
             or tech in sample_pulse.METHODS
             or tech in sample_linear.METHODS
@@ -244,6 +246,10 @@ def compile_requests(audit, *, coeff=None):
                     out["waveformSha256"] = waveform(p, coeff["waveFactor"]).digest
                 else:
                     out["notes"].append("已计算直流主请求，正弦表需读取对应交流档校准")
+            if tech == "ssf":
+                out.update(sample_ssf.describe(p, raw))
+                if p.deferred:
+                    out["notes"].append("高速段需事后回读，无法逐点执行电流保护，仅供预览")
             if tech in sample_linear.METHODS:
                 out.update(sample_linear.describe(p))
                 if p.turnaround:
@@ -257,7 +263,7 @@ def compile_requests(audit, *, coeff=None):
                 points=p.timing.count,
                 mode=p.timing.mode,
                 intervalS=p.timing.interval,
-                reads=p.reads,
+                reads=None if tech == "ssf" else p.reads,
                 setupSha256=sha256(b"".join(pkt for pkt, _ in p.setup)).hexdigest(),
             )
             if tech in sample_pulse.TIMED and number(f["ei"]) != 0 and not (coeff and "ratio" in coeff):
@@ -435,10 +441,7 @@ def compile_requests(audit, *, coeff=None):
             ):
                 raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
             cfg = configuration(tech, f)
-            if tech == "ssf" and "start_mv" in cfg:
-                plan = dummy.sweep_step.compile_plan(cfg)
-            else:
-                plan = dummy.resolve(cfg, None, None)
+            plan = dummy.resolve(cfg, None, None)
             if plan.count != audit["nominalPoints"]:
                 raise ValueError("主请求与计划点数不一致")
             out.update(points=plan.count, intervalS=plan.interval)

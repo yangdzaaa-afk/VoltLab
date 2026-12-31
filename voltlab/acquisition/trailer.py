@@ -54,7 +54,16 @@ def inspect(stop):
     limit = 24
     if "ssf_frame_bytes" in stop:
         size = stop["ssf_frame_bytes"]
-        if type(size) is not int or not 4 <= size <= 200 or size % 4:
+        word_size = stop.get("ssf_word_bytes", 4)
+        if (
+            type(size) is not int
+            or type(word_size) is not int
+            or word_size not in (2, 3, 4)
+            or not word_size <= size <= word_size * 50
+            or size % word_size
+            or word_size == 3
+            and size != 3
+        ):
             raise ValueError("SSF 原码帧长度无效")
         limit = size - 1
     if (

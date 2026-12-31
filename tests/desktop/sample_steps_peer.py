@@ -43,6 +43,8 @@ def experiment(method, **changes):
                 f.update(width1="0.05", width2="0.045")
             else:
                 f.update(width="0.05")
+    elif method == "ssf":
+        f.update(ei=".31456", si="2", dt=".015", sequence=".24:.32:100:.318:.15,.32:.25:500:.267:.09")
     elif method == "step":
         f.update(steps="0.32:0.3,0.24:0.6,0.30:0.15", cycles="2", dt="0.015")
     else:
@@ -57,14 +59,14 @@ def transcript(row, fault=None):
     wire = peer.wire
     del wire.events[33:]
     native, program, audit = sample_route.resolve(row)
-    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0, channel=1, span=10.0))
     wire.primary = native.request
     startup = round((32768 - program["previewSetpointV"] * 32768 / 10) * 50000).to_bytes(4, "little")
 
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
-    index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad") else 17
+    index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad", "ssf") else 17
     for i, (pkt, _) in enumerate(native.setup):
         if i == index:
             tx(ocpt_run._packet(2))
@@ -78,7 +80,7 @@ def transcript(row, fault=None):
         else spec.size
     )
     words = program.get("words", 1)
-    divisors = getattr(spec, "divisors", ()) or (spec.divider,) * words
+    divisors = (1,) if row["tech"] == "ssf" else getattr(spec, "divisors", ()) or (spec.divider,) * words
     wire.words = [
         b"".join(
             int((32768 + (10 if (i // 5) % 2 == 0 else -13) + j * 18) * divisors[j] + i % 5).to_bytes(
@@ -92,6 +94,22 @@ def transcript(row, fault=None):
         wire.words[4] = b"".join((41000 * d).to_bytes(width, "little") for d in divisors)
     if fault == "bad_half":
         wire.words[4] = wire.words[4][:width] + bytes([255]) * width
+    if row["tech"] == "ssf":
+        wire.words = []
+        for i in range(spec.length):
+            frame, j = spec.at(i)
+            levels = [32748 + (i + 7 * k) % 41 for k in range(frame.reads)]
+            if i == 4 and fault == "overcurrent":
+                levels[:2] = [41000, 24536]
+            wire.words.append(
+                b"".join(
+                    (value * frame.divider).to_bytes(w, "little")
+                    for value, w in zip(levels, frame.widths, strict=True)
+                )
+            )
+        frame = spec.at(4)[0]
+        width = frame.widths[0]
+        divisors = (frame.divider,)
     if row["tech"] == "ipad":
         from struct import pack
 
@@ -114,6 +132,8 @@ def transcript(row, fault=None):
         wire.fragment = (
             (41000 * divisors[0]).to_bytes(width, "little")
             if fault == "part_trip"
+            else wire.words[4][: width - 1]
+            if row["tech"] == "ssf"
             else wire.words[4][:3]
             if row["tech"] == "ipad"
             else bytes.fromhex("34815d10")

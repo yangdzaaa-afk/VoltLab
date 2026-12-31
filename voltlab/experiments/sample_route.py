@@ -24,6 +24,7 @@ from voltlab.experiments import (
     sample_linear,
     sample_ocp,
     sample_pulse,
+    sample_ssf,
     sample_steps,
 )
 from voltlab.experiments.bench_impedance import number
@@ -33,7 +34,7 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
 METHODS_SUPPORTED = (
-    frozenset(("it", "cv", "lsv", "ocp", "be"))
+    frozenset(("it", "cv", "lsv", "ocp", "be", "ssf"))
     | sample_current.METHODS
     | sample_impedance.METHODS
     | sample_linear.METHODS
@@ -51,7 +52,7 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
-    if method.lower() in sample_pulse.WAVES:
+    if method == "SSF" or method.lower() in sample_pulse.WAVES:
         return native.initial
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
@@ -182,7 +183,10 @@ def resolve(row):
     )
     native = adc(raw)
     t = native.timing
-    if t.count * native.reads > 5_000_000:
+    mixed = method == "SSF"
+    if mixed and native.deferred:
+        raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
+    if (native.conversions if mixed else t.count * native.reads) > 5_000_000:
         raise ValueError("原始 ADC 转换数超过单流容量")
     if t.count != audit["nominalPoints"] or not 2 <= t.count <= 256_000:
         raise ValueError("采样点数不一致或超过原厂未合并记录范围")
@@ -193,7 +197,8 @@ def resolve(row):
             **(sample_linear.describe(native) if raw["tech"] in sample_linear.METHODS else {}),
             **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
-            conversions=native.reads,
+            **(sample_ssf.describe(native, raw) if mixed else {}),
+            conversions=None if mixed else native.reads,
             chargeLimitC=charge,
             automatic=t.mode == 14 or raw["tech"] in sample_pulse.SINE and t.mode == 1,
             interval=t.interval,
@@ -226,6 +231,8 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
     t = native.timing
     f = audit["operationalPlan"]["fields"]
     tech = audit["operationalPlan"]["tech"]
+    if tech == "ssf":
+        return native.channel(coeff)
     if tech in sample_pulse.METHODS:
         return sample_pulse.channel(native, audit["operationalPlan"], coeff)
     if tech in sample_steps.METHODS:
@@ -313,7 +320,11 @@ def checked(binding, row, program):
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
-    if row["tech"] in sample_pulse.METHODS or row["tech"] in sample_linear.METHODS:
+    if (
+        row["tech"] == "ssf"
+        or row["tech"] in sample_pulse.METHODS
+        or row["tech"] in sample_linear.METHODS
+    ):
         potentials.extend((program["lowV"], program["highV"], program["previewSetpointV"]))
     if row["tech"] in sample_steps.METHODS:
         potentials.extend(
@@ -477,7 +488,7 @@ def execute(
 def host_end(program):
     if program.get("control") in sample_pulse.CONTROLS or program.get("control") == sample_linear.CONTROL:
         return program["hostEnd"]
-    return program.get("control") != "potential-steps"
+    return program.get("control") not in ("potential-steps", sample_ssf.CONTROL)
 
 
 def external_setup(native, method):
@@ -487,7 +498,7 @@ def external_setup(native, method):
         21
         if method == "FTACV"
         else 19
-        if sine or method in ("STEP", "DNPV") or method.lower() in sample_pulse.TIMED
+        if sine or method in ("STEP", "DNPV", "SSF") or method.lower() in sample_pulse.TIMED
         else 17
     )
     if (
@@ -622,6 +633,8 @@ def _execute_adc(
 
                     ranger = Ranger(native, spec, envelope["maxCurrentA"])
                     done = sample_sine.collect(link, ranger, received, cancel)
+                elif program.get("control") == sample_ssf.CONTROL:
+                    done = sample_ssf.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 elif program.get("control") in sample_pulse.CONTROLS:
                     done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 else:

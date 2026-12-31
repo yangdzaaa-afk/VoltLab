@@ -63,6 +63,7 @@ const deviceQueue = (() => {
         else if(program.control==='pulse-time') showTimedPulse(d,program,raw)
         else if(program.control==='linear-scan') showSampleLinear(d,program,raw)
         else if(program.control==='pulse-scan') showSamplePulse(d,program,raw)
+        else if(program.control==='sweep-step') showSweepAndHold(d,program,raw)
         else if(program.control==='potential-steps') showSampleSteps(d,program,raw)
         else d.append(el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))
         if(program.quietSeconds) d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))

@@ -51,7 +51,7 @@ def test_review_has_no_fixture_prerequisite(isolated, method, auto):
     elif method == "ocp":
         row = sample_ocp_peer.experiment()
         generator = sample_ocp_peer.transcript
-    elif method in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa", "ipad"):
+    elif method in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa", "ipad", "ssf"):
         row = sample_steps_peer.experiment(method)
         generator = sample_steps_peer.transcript
     elif method in ("eis", "impt", "impe"):

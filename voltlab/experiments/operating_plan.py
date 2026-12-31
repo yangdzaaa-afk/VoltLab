@@ -22,6 +22,7 @@ PHYSICAL_UNITS = frozenset(
         "ca",
         "cc",
         "step",
+        "ssf",
         "dpv",
         "npv",
         "dnpv",

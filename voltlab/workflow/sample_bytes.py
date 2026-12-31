@@ -48,7 +48,12 @@ def verify(items):
     if expected is None:
         return
     digest = sha256()
-    if getattr(name, "frames", None):
+    if getattr(name,"technique",None) == "SSF":
+        from .ssf_sample import frames
+
+        for raw in frames(name, len(items[0][1][1])):
+            digest.update(raw)
+    elif getattr(name, "frames", None):
         for raw in name.frames:
             digest.update(raw)
     else:

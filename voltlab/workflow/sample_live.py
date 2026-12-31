@@ -19,6 +19,7 @@ from voltlab.workflow import (
     ocp_sample,
     pulse_sample,
     sample_bytes,
+    ssf_sample,
 )
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
@@ -51,12 +52,13 @@ class SampleStream(Stream):
         self.bulk = None
         self.spectrum = None
         self.pulses = None
+        self.mixed = None
         self._preview_until = 0.0
         if self.program.get("control") == "impedance":
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
             self.interval = self.program["interval"]
         elif (
-            self.method == "BE"
+            self.method in ("BE", "SSF")
             or self.linear
             or self.steps
             or self.program.get("control") in sample_route.sample_pulse.CONTROLS
@@ -79,6 +81,9 @@ class SampleStream(Stream):
         elif self.program.get("control") in sample_route.sample_pulse.CONTROLS:
             self.pulses = pulse_sample.PulseData(self.native, self.program, self.audit)
             self.width, self.words = self.pulses.compound.size, 1
+        elif self.method == "SSF":
+            self.mixed = ssf_sample.MixedData(self.native, self.audit)
+            self.width, self.words = 0, 0
         elif self.method == "OCPT":
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
@@ -194,6 +199,15 @@ class SampleStream(Stream):
                         积分窗计数=self.program["integrationTicks"],
                     )
                     self.info["积分窗长 / s"] = self.program["integrationS"]
+        if self.mixed:
+            self.info.pop("每点字节数")
+            self.info.pop("采样间隔 / s")
+            self.info.update(
+                分段时序=ssf_sample.schedule(self.native, self.program),
+                坐标来源="时间为各段采样时钟累计，原厂扫描电位与实际下发的数字设定值单独保存",
+                原码说明="每点按本点字节数和原码个数恢复小端字，未使用的列补零",
+                电量说明="阶跃电量各段独立累计，扫描段不累计。设定电位未经独立端子测量。",
+            )
         if self.steps:
             self.info.update(
                 坐标来源="原厂阶跃采样时钟，电位列为 DAC 数字设定值，非端子实测",
@@ -266,10 +280,12 @@ class SampleStream(Stream):
         # Never schedule a new chart render inside the final short receive
         # window. Polling, live values, recording and operator stop stay active.
         remaining = (self.total - self.count) * self.interval
+        if self.mixed:
+            remaining = self.program["acquisitionSeconds"] - self.mixed.clock
         self.preview_deferred = state == "running" and (
             self._cancel()
             or self.count >= self.total
-            or (self.scan or self.pulses is not None or self.ocp is not None)
+            or (self.scan or self.pulses is not None or self.ocp is not None or self.mixed is not None)
             and self.count >= 2
             and remaining <= 0.15
             or self.spectrum is not None
@@ -289,8 +305,10 @@ class SampleStream(Stream):
         if counts is None:
             counts = self._counts()
         title = self.sample_name + " · " + self.method + " · " + self.label
-        if self.spectrum or self.ocp or self.pulses:
-            items = (self.spectrum or self.ocp or self.pulses).items(title, self.info, status, counts[0])
+        if self.spectrum or self.ocp or self.pulses or self.mixed:
+            items = (self.spectrum or self.ocp or self.pulses or self.mixed).items(
+                title, self.info, status, counts[0]
+            )
             return attach_measurement(items, getattr(self, "measurement", None))
         if self.current or self.bulk:
             items = (self.current or self.bulk).items(title, self.info, status, counts)
@@ -352,6 +370,9 @@ class SampleStream(Stream):
                 "固件": self.trace["firmware"]["version"],
             }
         )
+        if self.mixed:
+            self.info["各段采样模式"] = [frame.mode for frame in spec.frames]
+            self.info.pop("采样模式")
         if self.pulses and self.pulses.timed:
             self.info.pop("累积除数")
             self.info["各分量累积除数"] = (
@@ -412,12 +433,12 @@ class SampleStream(Stream):
     def _store_point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
-        if self.ocp or self.spectrum or self.pulses:
+        if self.ocp or self.spectrum or self.pulses or self.mixed:
             if self.pulses:
                 code = self.trace["series"].get("range_code")
                 self.pulses.append(self.spec, self.count, raw, elapsed, code)
-            elif self.ocp:
-                self.ocp.append(self.spec, self.count, raw, elapsed)
+            elif self.ocp or self.mixed:
+                (self.ocp or self.mixed).append(self.spec, self.count, raw, elapsed)
             else:
                 self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
             with self._point_lock:
@@ -494,8 +515,8 @@ class SampleStream(Stream):
         self._commit(self.recorder, counts, state, items=items, meta=meta, publish_state=False)
 
     def _matches(self, items):
-        if self.ocp:
-            return self.ocp.matches(items, self.count)
+        if self.ocp or self.mixed:
+            return (self.ocp or self.mixed).matches(items, self.count)
         if self.spectrum:
             return self.spectrum.matches(items)
         if self.pulses:
@@ -569,7 +590,7 @@ class SampleStream(Stream):
             if self.ocp and series.get("post_stop_input_hex"):
                 self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
             if (
-                (self.pulses or self.steps or self.linear)
+                (self.pulses or self.steps or self.linear or self.mixed)
                 and series.get("state") == "cancelled"
                 and series.get("partial_bytes")
             ):
@@ -686,8 +707,8 @@ class SampleStream(Stream):
                                 row=self.audit["inputPlan"],
                                 words=[raw.hex() for raw in self.spectrum.compound.frames]
                                 if self.spectrum
-                                else self.pulses.words(self.count)
-                                if self.pulses
+                                else (self.pulses or self.mixed).words(self.count)
+                                if self.pulses or self.mixed
                                 else self.bulk.words()
                                 if self.bulk
                                 else self.current.words()

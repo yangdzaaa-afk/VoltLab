@@ -43,7 +43,20 @@ def sample(api, monkeypatch, request):
         generator = {"it": Replay, "cv": peer, "lsv": peer, "ocp": sample_ocp_peer.transcript}.get(
             row["tech"], transcript
         )
-        if row["tech"] in ("ca", "cc", "step", "dpv", "npv", "swv", "dnpv", "dpa", "ddpa", "tpa", "ipad"):
+        if row["tech"] in (
+            "ca",
+            "cc",
+            "step",
+            "dpv",
+            "npv",
+            "swv",
+            "dnpv",
+            "dpa",
+            "ddpa",
+            "tpa",
+            "ipad",
+            "ssf",
+        ):
             generator = sample_steps_peer.transcript
         if row["tech"] in ("acv", "shacv", "ftacv"):
             from tests.desktop import sample_sine_peer

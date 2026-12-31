@@ -58,9 +58,10 @@ def inspect(group, step, items, settings, state, summary):
             plan, nominal, audit, items, settings, envelope, summary, stopped=state == "stopped"
         )
     steps = nominal.get("control") == "potential-steps"
+    mixed = nominal.get("control") == sample_route.sample_ssf.CONTROL
     pulse = nominal.get("control") in sample_route.sample_pulse.CONTROLS
     linear = nominal.get("control") == sample_route.sample_linear.CONTROL
-    stopped = (steps or pulse or linear) and state == "stopped"
+    stopped = (mixed or steps or pulse or linear) and state == "stopped"
     host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
         return
@@ -100,13 +101,14 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("external") is not True
         or series.get("state") != ("cancelled" if stopped else "complete")
         or series.get("received") != size
-        or series.get("conversions") != size * nominal["conversions"]
+        or series.get("conversions")
+        != (sample_route.sample_ssf.conversions(native, size) if mixed else size * nominal["conversions"])
         or series.get("window_prefix_hex")
         or "rejected" in series
         or "failure" in series
         or not extended
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
-        or (steps or pulse or linear)
+        or (mixed or steps or pulse or linear)
         and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
@@ -169,6 +171,26 @@ def inspect(group, step, items, settings, state, summary):
         ):
             raise ValueError("静置电位未通过记录回读核对")
     quiet.verify(trace.get("quiet"), nominal.get("quietSeconds", 0), spec, envelope["maxCurrentA"])
+    if mixed:
+        from voltlab.workflow import ssf_sample
+        from voltlab.workflow.sine_receipt import verify_packets
+
+        if (
+            trace.get("digital_setpoint_V") != native.initial
+            or series.get("arithmetic") != sample_route.ADC_ARITHMETIC
+        ):
+            raise ValueError("SSF 启动电位或原码换算版本异常")
+        if fragment:
+            frame = spec.at(size)[0]
+            if (
+                trace["stop"].get("ssf_frame_bytes") != frame.size
+                or trace["stop"].get("ssf_word_bytes") != frame.widths[0]
+                or len(fragment) >= frame.size
+            ):
+                raise ValueError("SSF 半帧与停止段不符")
+            sample_route.sample_ssf.check_frame(frame, fragment, 0, envelope["maxCurrentA"])
+        verify_packets(trace, native, spec.method)
+        return ssf_sample.verify(native, spec, items, audit, program, series, stopped)
     if steps or pulse:
         expected = [native.request, *(pkt for pkt, _ in native.finish)]
         target = sample_route.setpoint(native, nominal["method"], trace["ratio"])

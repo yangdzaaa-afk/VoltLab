@@ -186,6 +186,7 @@ class Link:
                         "SHACV",
                         "FTACV",
                         "IPAD",
+                        "SSF",
                         "CA",
                         "CC",
                         "STEP",

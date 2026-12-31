@@ -1012,6 +1012,21 @@ function showSamplePulse(box, program, raw) {
   if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))
 }
 
+function showSweepAndHold(box, program, raw) {
+  const t = instrumentLabel, fmt = v => Number(v.toPrecision(8))
+  box.append(el('p', t('扫描与阶跃（实际参比） ', 'Sweep and hold vs. reference ') +
+    fmt(program.acquisitionSeconds) + ' s · ' + raw.sens + ' A/V'))
+  for (const p of program.segments) {
+    const start = fmt(p.programmed), end = fmt(p.programmed + p.count * p.delta)
+    const path = p.delta
+      ? t('扫描 ', 'Sweep ') + start + ' → ' + end + ' V · ' + fmt(Math.abs(p.delta) * 1000 / p.interval) + ' mV/s'
+      : t('阶跃 ', 'Hold ') + start + ' V · ' + fmt(p.count * p.interval) + ' s'
+    box.append(el('p', p.number + ' · ' + path + ' · ' + p.count + t(' 点 × ', ' points × ') + fmt(p.interval * 1000) + ' ms'))
+  }
+  box.append(el('p', t('按时间连续显示电流。每个阶跃段单独累计电量，扫描段另存电位坐标。',
+    'Current is shown over time. Charge resets for each hold. Sweeps retain their potential axes.')))
+}
+
 function showSampleSteps(box, program, raw) {
   const t = instrumentLabel, dt = Number(program.interval.toPrecision(7))
   const levels = program.levelsV.slice(0, program.segments).map((v,i) =>
@@ -1177,6 +1192,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
     if (program.control === 'linear-scan') showSampleLinear(box, program, reviewed.raw)
     if (program.control === 'pulse-scan') showSamplePulse(box, program, reviewed.raw)
+    if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds) {
@@ -1383,7 +1399,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('合成器实际频率 Hz：', 'Synthesized frequencies, Hz: ') + reviewed.synthesizedHz.map(f => Number(f.toPrecision(7))).join(', ')))
     box.append(el('p', instrumentLabel('阻抗窗接收耗时由工作站决定，不是固定采样间隔。原始记录另存合成器频率。', 'Impedance-window acquisition time is device-dependent, not a fixed sample interval. Synthesizer frequencies are separately retained.')))
   }
-  if (varying) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))
+  if (varying && !sample) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))
   if (!sample && label === 'OCPT') box.append(el('p', instrumentLabel('电位上下限仅作原始电位提醒，不控制或停止设备。', 'Potential limits only warn on original readings; they do not control or stop the instrument.')))
   if (reviewed.coordinateAudit?.sourcePotentialBasis === 'rhe') {
     box.append(el('p', instrumentLabel('输入方案为 RHE；仅将绝对电位减去参比偏移 ', 'RHE input: subtract the reference offset only from absolute potentials: ') +
