@@ -44,25 +44,30 @@ def scan(method, raw):
 
 
 def chrono(method, raw):
-    if number(raw["ei"]) != 0:
-        raise ValueError("CA/CC 内阻仅支持起始电位 0 V")
+    start = integer(number(raw["ei"]) * 1000, "起始电位 mV")
     if method == "ca":
-        width = symmetric(number(raw["el"]), number(raw["eh"]), dummy.STEP_MV["CA"])
-        up = raw["pn"] == "p"
+        low, high = (integer(number(raw[k]) * 1000, "阶跃电位 mV") for k in ("el", "eh"))
+        if low >= high or raw["pn"] not in ("p", "n"):
+            raise ValueError("请核对 CA 上下限和方向")
+        first, second = (high, low) if raw["pn"] == "p" else (low, high)
     else:
-        end = number(raw["ef"]) * 1000
-        if abs(end) not in dummy.STEP_MV["CC"]:
-            raise ValueError("CC 内阻仅支持 ±15 或 ±20 mV")
-        width, up = int(abs(end)), end > 0
+        first, second = integer(number(raw["ef"]) * 1000, "终点 mV"), start
     hold = integer(number(raw["pulse"]) * 1000, "每段毫秒")
-    if hold not in dummy.HOLD_MS or number(raw["pulse"]) != 100 * number(raw["fast"]):
-        raise ValueError("CA/CC 内阻每段仅支持 500、1000、2000 ms 和准确 100 点")
+    ms = integer(number(raw["fast"]) * 1000, "采样毫秒")
+    n = integer(raw["count"], "阶跃次数")
+    m = method.upper()
+    # Keep the exact original plan identity when reopening old VLTs.
+    if (
+        start == 0
+        and abs(first) in dummy.STEP_MV[m]
+        and (m == "CC" or first == -second)
+        and n in (1, 2)
+        and hold in dummy.HOLD_MS
+        and hold == 100 * ms
+    ):
+        return dict(method=m, width=abs(first), hold_ms=hold, segments=n, up=first > 0)
     return dict(
-        method=method.upper(),
-        width=width,
-        hold_ms=hold,
-        segments=integer(raw["count"], "阶跃次数"),
-        up=up,
+        method=m, start_mv=start, first_mv=first, second_mv=second, hold_ms=hold, sample_ms=ms, segments=n
     )
 
 

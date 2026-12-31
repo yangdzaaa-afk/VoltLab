@@ -229,11 +229,12 @@ class InstrumentStream(Stream):
             )
             if self.method in dummy.STEPS:
                 self.levels = dummy.step_levels(self.check)
+                self.per_step = self.check.count // self.check.segments
                 self.info.update(
                     {
                         "阶跃序列 / mV": list(self.levels),
                         "脉宽 / ms": self.check.hold_ms,
-                        "每段点数": 100,
+                        "每段点数": self.per_step,
                         "设定值说明": "按采集计划标注，并非独立测得的端子电压",
                     }
                 )
@@ -517,7 +518,9 @@ class InstrumentStream(Stream):
                 # The host rounds every programmed phase to binary32 before
                 # summing. Rounding the sum alone differs for e.g. 100+77+130 ms.
                 self.check.timing.interval
-                if self.method in ("IPAD", "FTACV") or isinstance(self.check, dummy.amperometric.Sequence)
+                # CA/CC re-quantize intervals below 10 ms in 100 µs units.
+                if self.method in ("IPAD", "FTACV", *dummy.STEPS)
+                or isinstance(self.check, dummy.amperometric.Sequence)
                 else single(self.interval)
             )
             or spec.size != self.source.sample_bytes
@@ -717,7 +720,7 @@ class InstrumentStream(Stream):
                 int(bool(p.overflow)),
                 self.schedule[i, 2] / 1000
                 if self.schedule is not None
-                else self.levels[i // 100] / 1000
+                else self.levels[i // self.per_step] / 1000
                 if self.method in dummy.STEPS
                 else 0.0,
                 p.current or 0.0,
@@ -732,7 +735,7 @@ class InstrumentStream(Stream):
         # cannot keep up. The final save below also commits a short last block.
         if self.count % self.batch_size and self.count != self.total and not p.overflow:
             # Publish each completed step, even where its boundary splits a batch.
-            end_step = (self.method in dummy.STEPS and self.count % 100 == 0) or (
+            end_step = (self.method in dummy.STEPS and self.count % self.per_step == 0) or (
                 self.schedule is not None
                 and not np.array_equal(self.schedule[i, :2], self.schedule[i + 1, :2])
             )

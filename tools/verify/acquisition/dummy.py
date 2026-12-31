@@ -147,6 +147,14 @@ class InternalHost(Host):
                     0x1614: p.hold_ms / 1000,
                 }
             )
+            if isinstance(p, dummy.chrono.Program):
+                self.floats(
+                    {
+                        0x15D8: p.first_mv / 1000,
+                        0x15DC: max(p.first_mv, p.second_mv) / 1000,
+                        0x15E0: min(p.first_mv, p.second_mv) / 1000,
+                    }
+                )
         if self.plan.method in dummy.amperometric.MEASURED:
             p = self.plan
             first = p.width / 1000 if p.up else -p.width / 1000
@@ -252,7 +260,7 @@ class InternalHost(Host):
             <= n
             <= (
                 256000
-                if self.plan.method in ("CV", "LSV", "i-t")
+                if self.plan.method in ("CV", "LSV", "i-t", *dummy.STEPS, "STEP")
                 and self.get(OBJ + 0x1348) == 256000
                 and self.get(OBJ + 0x197C) == 0x3500000
                 and self.get(OBJ + 0x1980) == 0x3700000
@@ -322,9 +330,11 @@ class InternalHost(Host):
             "NPV",
             "SWV",
             "DNPV",
+            *dummy.STEPS,
+            "STEP",
             *dummy.amperometric.MEASURED,
         )
-        switch = 19 if plan.method in (*dummy.amperometric.MEASURED, "DNPV") else 17
+        switch = 19 if plan.method in (*dummy.amperometric.MEASURED, "DNPV", "STEP") else 17
         if external_adc:
             # Check the independent host transcript, including the two
             # separate 1 ms sleeps around the external switch.

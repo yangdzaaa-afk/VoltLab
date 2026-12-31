@@ -1,0 +1,118 @@
+"""21.02 fixed-range CA/CC slot 16. No relay or load selection here."""
+
+from dataclasses import dataclass
+
+from ..decoders.adc import single
+from ..ocpt import Timing, _clock, _round_interval
+from ..ocpt_run import _packet
+from .common import RANGE, Internal, _finish, _setup
+from .native_adc import _range
+
+
+@dataclass(frozen=True, kw_only=True)
+class Program(Internal):
+    first_mv: int
+    second_mv: int
+
+    def settings(self):
+        return dict(
+            method=self.method,
+            start_mv=self.mv,
+            first_mv=self.first_mv,
+            second_mv=self.second_mv,
+            segments=self.segments,
+            hold_ms=self.hold_ms,
+            sample_ms=self.hold_ms // (self.count // self.segments),
+        )
+
+
+def clock(ms, count):
+    # The host rounds the fast clock before computing the ADC divisor.
+    # 0x7227b1..0x72289a uses the stored float, truncates, then splits it.
+    dt = _round_interval(single(ms / 1000))
+    mode = 4
+    divisor = single((dt - mode * single(1e-4)) / single(2e-6))
+    if divisor > 65536:
+        mode = 5
+        divisor = single((dt - mode * single(1e-4)) / single(2e-6))
+    high, low = divmod(int(divisor), 65536)
+    return Timing(dt, count, mode, *_clock(dt), low, high)
+
+
+def compile_plan(cfg):
+    if (
+        type(cfg) is not dict
+        or set(cfg) != {"method", "start_mv", "first_mv", "second_mv", "hold_ms", "sample_ms", "segments"}
+        or cfg["method"] not in ("CA", "CC")
+        or any(type(v) is not int for k, v in cfg.items() if k != "method")
+    ):
+        raise ValueError("CA/CC 需要完整的整数 mV、ms 和段数参数")
+    m = cfg["method"]
+    start, first, second = cfg["start_mv"], cfg["first_mv"], cfg["second_mv"]
+    up = first > start
+    if first == start or not min(first, second) <= start <= max(first, second):
+        raise ValueError("请核对起始电位和第一段方向")
+    if m == "CC" and (second != start or abs(first - start) <= 10):
+        raise ValueError("已核对的 CC 要求阶跃大于 10 mV，回程回到起始电位")
+    dac, a, b = (_range(v, RANGE)[0] for v in (start, first, second))
+    ms, hold, n = cfg["sample_ms"], cfg["hold_ms"], cfg["segments"]
+    if not 1 <= ms <= 10000 or not 1 <= hold <= 1000000 or not 1 <= n <= 320 or hold % ms:
+        raise ValueError("CA/CC 采样需 1–10000 ms，每段不超过 1000 s 且整除采样间隔，共 1–320 段")
+    per = hold // ms
+    count = per * n
+    # 0x7221c7..0x722242 adjusts the first two cases to 100, longer
+    # trains to 5. Never replace the requested interval behind the editor.
+    minimum = 100 if n <= 2 else 5
+    if not minimum <= per <= 65500:
+        raise ValueError(f"当前 {n} 段方案每段需 {minimum}–65500 点，以避免原机改变采样间隔")
+    seconds, requested = single(hold / 1000), single(ms / 1000)
+    capacity = 256000 if m == "CA" else 128000
+    if count > capacity or seconds * n / requested > capacity or seconds / requested > 65500:
+        raise ValueError("原厂缓存会改变采样间隔，请减小总点数或每段点数")
+    t = clock(ms, count)
+    # Native stores the adjusted pulse duration as float and calculates
+    # the count a second time (0x7224fa..0x722562).
+    ticks = int(seconds / t.interval + single(0.001))
+    if int(single(ticks * t.interval) / t.interval + 0.001) != per:
+        raise ValueError("原厂单精度计时会改变每段点数，请调整脉宽或采样间隔")
+    args = [0] * 37
+    args[:2] = [dac, 32768]
+    args[5:8] = [a, b, RANGE]
+    args[9:12] = [t.reload, t.prescale, t.factor or 0]
+    args[15:20] = [count & 65535, count >> 16, per, 1, t.mode]
+    args[21:23] = [t.low, t.high]
+    args[24:26] = [n, int(up)]
+    k, band, second_filter = (
+        (3, 5, 4)
+        if ms < 10
+        else (5, 6, 5)
+        if ms < 100
+        else (6, 6, 6)
+        if ms < 1000
+        else (7, 6, 7 if ms < 9998 else 8)
+    )
+    return Program(
+        m,
+        start,
+        ms / 1000,
+        count,
+        t,
+        _setup(k, dac, band, second_filter=second_filter),
+        _packet(16, *args),
+        _finish(),
+        width=max(abs(start), abs(first), abs(second)),
+        hold_ms=hold,
+        segments=n,
+        up=up,
+        first_mv=first,
+        second_mv=second,
+    )
+
+
+def resolve(cfg):
+    p = compile_plan(cfg)
+    if p.width > 20:
+        raise ValueError("当前电阻夹具 CA/CC 使用 ±20 mV 内的电位")
+    if p.count > 4000 or p.hold_ms * p.segments >= 3600000:
+        raise ValueError("当前阶跃采集缓存限 4000 点，采集时长须短于 1 小时")
+    return p

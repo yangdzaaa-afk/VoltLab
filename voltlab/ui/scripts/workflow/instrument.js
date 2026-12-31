@@ -407,7 +407,8 @@ async function instrumentDialog(initial = code(tech)) {
     } else if (isStep()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       const sequence = [0, v, method === 'CC' ? 0 : -v].slice(0, 1 + p.internal.segments)
-      path = sequence.join(' → ') + instrumentLabel(' mV，每段 100 点，间隔 ', " mV, 100 points per segment, interval ") + (p.interval * 1000) + instrumentLabel(' ms。', " ms.")
+      const per = p.points / p.internal.segments
+      path = sequence.join(' → ') + instrumentLabel(` mV，每段 ${per} 点，间隔 `, ` mV, ${per} points per segment, interval `) + (p.interval * 1000) + instrumentLabel(' ms。', " ms.")
     } else if (isScan()) {
       const v = p.internal.width * (p.internal.up ? 1 : -1)
       path = (method === 'CV' ? [0, v, -v] : [-v, v]).join(' → ') + ' mV，' +

@@ -83,7 +83,7 @@ class Internal:
                 overflow_at=single(10 * single(0.98)),
                 sensitivity=self.sensitivity,
                 positive="anodic",
-                divider=t.low,
+                divider=t.low + 65536 * t.high,
             )
         return Channel(
             self.method,

@@ -25,6 +25,16 @@ def verify(items, settings, state, *, prefix=False):
         name.metadata.get(key) != value for name, _ in items for key, value in p.metadata().items()
     ):
         raise ValueError("脉冲参数与原始计划不符")
+    if p.method in dummy.STEPS:
+        per = p.count // p.segments
+        levels = dummy.step_levels(p)
+        if (
+            meta.get("每段点数") != per
+            or meta.get("脉宽 / ms") != p.hold_ms
+            or meta.get("阶跃序列 / mV") != list(levels)
+            or meta.get("起始电位 / mV") != p.mv
+        ):
+            raise ValueError("阶跃时序与原始计划不符")
     if p.method == "FTACV":
         p = dummy.ft_resistor.recheck(p, meta.get("外接交流设置"), meta.get("外接标定字"))
         dummy.ft_resistor.check_wave(p, meta.get("交流波形核对"))
@@ -108,6 +118,8 @@ def verify(items, settings, state, *, prefix=False):
             or items[0][1][2][i] != pt.value
             or src["ADC 校正电压 / V"][i] != pt.volts
             or src["溢出标志"][i] != 0
+            or p.method in dummy.STEPS
+            and src["名义阶跃电位 / V"][i] != levels[i // per] / 1000
             or p.method == "CC"
             and src["电流 / A"][i] != pt.current
             or p.method in ("CA", "STEP")

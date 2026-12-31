@@ -429,8 +429,9 @@ class Profile:
         points = intervals(duration, dt)
         if not points:
             raise ValueError("采样间隔不能长于阶跃")
-        if points < 1000:
-            self.warnings.append("每步不足 1000 点，原机可能调整采样间隔")
+        minimum = 100 if n <= 2 else 5
+        if points < minimum:
+            self.warnings.append(f"当前 {n} 段方案每步不足 {minimum} 点，原机可能调整采样间隔")
         self.stage_rows = [[i + 1, duration, dt, pair[i % 2] - self.shift, None] for i in range(n)]
         t = self.init(a)
         for i in range(self.count(n)):

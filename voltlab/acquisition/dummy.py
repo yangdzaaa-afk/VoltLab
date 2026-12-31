@@ -12,6 +12,7 @@ from . import ocpt_run
 from .checks import (
     alternating,
     amperometric,
+    chrono,
     frequency,
     ft_boundary,
     ft_resistor,
@@ -196,6 +197,8 @@ def sweep_check(method, width, rate, up):
 def step_levels(plan):
     if plan.method not in STEPS:
         raise ValueError("需要阶跃检查设置")
+    if isinstance(plan, chrono.Program):
+        return tuple((plan.first_mv, plan.second_mv)[i % 2] for i in range(plan.segments))
     first = plan.width if plan.up else -plan.width
     return (first, 0 if plan.method == "CC" else -first)[: plan.segments]
 
@@ -214,35 +217,17 @@ def step_check(method, width, hold_ms, segments, up):
         or type(up) is not bool
     ):
         raise ValueError("请核对内置电阻阶跃电位、脉宽、段数和方向")
-    dt = hold_ms / 100000
-    count = 100 * segments
-    delta = width * 10 * (1 if up else -1)
-    args = [0] * 37
-    args[0] = args[1] = 32768
-    args[5] = 32768 + delta
-    args[6] = 32768 if method == "CC" else 32768 - delta
-    args[7] = RANGE
-    reload, prescale, factor = _clock(single(dt))
-    args[9:12] = [reload, prescale, factor or 0]
-    args[15] = count
-    args[17:20] = [100, 1, 4]
-    args[21] = divider = hold_ms * 5 - 200
-    args[24:26] = [segments, int(up)]
-    t = Timing(single(dt), count, 4, reload, prescale, factor, divider, 0)
-    k, band = (3, 5) if hold_ms == 500 else (5, 6)
-    return Internal(
-        method,
-        0,
-        dt,
-        count,
-        t,
-        _setup(k, 32768, band, second_filter=max(k, 4)),
-        _packet(16, *args),
-        _finish(),
-        width=width,
-        hold_ms=hold_ms,
-        segments=segments,
-        up=up,
+    first = width if up else -width
+    return chrono.resolve(
+        dict(
+            method=method,
+            start_mv=0,
+            first_mv=first,
+            second_mv=0 if method == "CC" else -first,
+            hold_ms=hold_ms,
+            sample_ms=hold_ms // 100,
+            segments=segments,
+        )
     )
 
 
@@ -452,6 +437,8 @@ def resolve(settings, interval=None, points=None):
         p = sweep_step.resolve(settings)
     elif settings.get("method") == "IPAD":
         p = integrated.resolve(settings)
+    elif settings.get("method") in STEPS and "start_mv" in settings:
+        p = chrono.resolve(settings)
     elif settings.get("method") == "STEP":
         p = multistep.resolve(settings)
     elif settings.get("method") == "IMP":

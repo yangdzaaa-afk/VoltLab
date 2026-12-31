@@ -204,8 +204,9 @@ def statistics(items):
                 break
             pos -= num
         return result
-    if name.technique in ("CA", "CC") and levels and meta.get("每段点数") == 100:
-        phase = (len(x) - 1) // 100
+    per = meta.get("每段点数")
+    if name.technique in ("CA", "CC") and levels and type(per) is int and per > 0:
+        phase = (len(x) - 1) // per
         if phase < len(levels):
             values = y if kind == "t" else name.source.get("电流 / A")
             q = y if kind == "C" else name.source.get("接收累积电量 / C")
@@ -214,7 +215,7 @@ def statistics(items):
                     levels=levels,
                     phase=phase + 1,
                     hold=meta.get("脉宽 / ms"),
-                    segmentMean=float(np.mean(values[phase * 100 : len(x)]) * 1e6),
+                    segmentMean=float(np.mean(values[phase * per : len(x)]) * 1e6),
                     charge=float(q[len(x) - 1] * 1e6),
                 )
         return result
