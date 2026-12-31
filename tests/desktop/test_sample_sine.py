@@ -301,3 +301,32 @@ def test_adjusted_relay_cutoffs():
 
             assert _relay(4, native.range_frequency)[0] == expected
             assert native.setup[-2][0][4] == (3 if auto == "on" else expected)
+
+
+@pytest.mark.parametrize("sample", ["guard-and-tail"], indirect=True)
+def test_primary_trip_survives_unconfirmed_shutdown(api, sample):
+    import json
+
+    g, p = review(api, sample, experiment("acv", auto="on"))
+    _, out = finished(api, p, next_(api, p))
+    (wire,) = sample[0]
+    run = api._session
+    t = run.trace
+    s = t["series"]
+    assert out["done"] == run.count == 0 and s["decisions"] == s["acknowledged"] == 0
+    assert not s["range_trials"] and not api.call("deviceQueueAdvance", p)["ok"]
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+    assert s["state"] == "interrupted" and s["failure"]["stage"] == "receiving"
+    assert t["exit_sequence"] == "pending" and t["closed"] and not run.path.exists()
+    rejected = s["rejected"]
+    assert rejected["reason"] == s["failure"]["message"] and rejected["complete_frame"]
+    assert "下限检测" in rejected["reason"] and rejected["component"] == 6
+    assert rejected["index"] == 1 and rejected["code"] == 3
+    assert bytes.fromhex(rejected["raw_hex"]) == wire.words[0]
+    assert t["stop"]["before_esc"] == 0 and t["stop"]["after_esc"] == [0, 24]
+    assert t["stop"]["tail_hex"] == bytes(range(24)).hex() and wire.at == wire.finish_at
+    assert "停止标记未确认" in t["exit_error"]
+    assert out["error"].index("下限检测") < out["error"].index("停止标记未确认")
+    side = json.loads(run.path.with_suffix(".sample-usb.json").read_text(encoding="utf8"))
+    assert side["count"] == 0 and side["trace"]["series"]["rejected"] == rejected
+    assert rejected["reason"] in side["error"] and t["exit_error"] in side["error"]

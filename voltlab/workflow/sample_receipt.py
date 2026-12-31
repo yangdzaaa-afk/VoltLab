@@ -103,6 +103,7 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("conversions") != size * nominal["conversions"]
         or series.get("window_prefix_hex")
         or "rejected" in series
+        or "failure" in series
         or not extended
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
         or (steps or pulse or linear)

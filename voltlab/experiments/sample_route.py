@@ -548,7 +548,7 @@ def _execute_adc(
     setup = external_setup(native, program["method"])
     launched = done = monitor_filter_pending = False
     trace["exit_sequence"] = "pending"
-    series["state"] = "interrupted"
+    series["state"] = "initializing"
 
     try:
         for pkt, ms in (*baseline, *setup):
@@ -628,6 +628,12 @@ def _execute_adc(
                     done = collect_windows(
                         link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
                     )
+    except Exception as exc:
+        # Preserve the original trip even if draining the port or the fresh
+        # idle handshake fails in the finally block.
+        series["failure"] = dict(stage=series["state"], message=str(exc) or type(exc).__name__)
+        series["state"] = "interrupted"
+        raise
     finally:
         if link.aligned:
             if launched:

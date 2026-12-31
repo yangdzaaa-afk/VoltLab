@@ -16,6 +16,15 @@ def at_range(spec, code):
     return replace(spec, sensitivity=range_value(code))
 
 
+class ComponentTrip(ValueError):
+    """A range-dependent guard reading, not a measured sample current."""
+
+    def __init__(self, index, message):
+        self.component = index + 1
+        label = ("相位 1", "相位 2", "相位 3", "相位 4", "上限检测", "下限检测")[index]
+        super().__init__(f"交流第 {self.component} 分量（{label}）{message}")
+
+
 class Ranger:
     """Same decisions at acquisition and at VLT verification, including trial reads."""
 
@@ -41,11 +50,11 @@ class Ranger:
             value = int.from_bytes(part, "little")
             divisor = divisor_for(s, i)
             if not 0 < value < 65535 * divisor:
-                raise ValueError("交流读数触及 ADC 端点或累加无效，停止换档")
+                raise ComponentTrip(i, "触及 ADC 端点或累加无效，停止换档")
             count = single(value) if 1 <= i <= 3 else word(part)
             v = single(s.offset(count, single(divisor), single(s.adc_zero)) / single(s.adc_gain))
             if not abs(single(v * s.sensitivity)) < self.limit:
-                raise ValueError("交流分量达到电流限值，停止换档")
+                raise ComponentTrip(i, "按当前档折算达到电流限值，停止换档")
 
     def decide(self, raw, index):
         """0x72d58c compares the two uncorrected peak words, not the plotted amplitude."""

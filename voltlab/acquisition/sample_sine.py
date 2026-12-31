@@ -73,10 +73,18 @@ def collect(link, ranger, received, cancel):
                     else:
                         raw = bytes(pending)
                         change = ranger.decide(raw, i)
-                except ValueError:
-                    series["rejected"] = dict(
-                        index=i + 1, code=ranger.code, elapsed_s=elapsed, raw_hex=pending.hex()
+                except ValueError as exc:
+                    rejected = series["rejected"] = dict(
+                        index=i + 1,
+                        code=ranger.code,
+                        elapsed_s=elapsed,
+                        raw_hex=pending.hex(),
+                        range_sensitivity_A_V=ranger.spec.sensitivity,
+                        complete_frame=len(pending) == spec.size,
+                        reason=str(exc),
                     )
+                    if hasattr(exc, "component"):
+                        rejected["component"] = exc.component
                     raise
             if change == ranger.code:
                 break

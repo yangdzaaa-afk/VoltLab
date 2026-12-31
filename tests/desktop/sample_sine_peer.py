@@ -123,6 +123,7 @@ def transcript(row, fault=None):
             else count
         )
         if program["automatic"]:
+            controls_at = len(wire.events)
             # Four ordinary points. At the next position the native selector
             # moves 3->4->5->4 and then stays at 4 despite the weak signal.
             for i in range(4):
@@ -146,6 +147,13 @@ def transcript(row, fault=None):
         else:
             wire.events.extend([(b"\0", b"")] * limit)
     tail = ocpt_run.MARKER
+    if fault == "guard-and-tail":
+        # Synthetic lower monitor limit with no range or next-point ACK.
+        # A different, unframed word sequence follows ESC in lieu of a marker.
+        assert program["automatic"]
+        del wire.events[controls_at:]
+        wire.words[0] = wire.words[0][:20] + pack("<HH", 33400, 27100)
+        tail = bytes(range(24))
     if fault == "extra":
         tail = bytes.fromhex("7788") + tail
     if fault == "ft-tail":
