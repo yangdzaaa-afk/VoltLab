@@ -5,6 +5,7 @@ packets, mode switches, alternate transports, holds or implicit retries.
 """
 
 from dataclasses import asdict, replace
+from statistics import median
 from time import perf_counter, sleep
 
 from . import dummy, ocpt_run, trailer
@@ -103,10 +104,15 @@ FT_EXIT = "55" + "e0" * 15 + "5555"
 
 
 def ft_exit(plan, version, count, stop):
+    return _ft_receipt(plan, version, count, stop, 1)
+
+
+def _ft_receipt(plan, version, count, stop, segments):
+    extra = 2 * (segments - 1)
     if (
         plan.method != "FTACV"
         or version != "22.02"
-        or plan.segments != 1
+        or plan.segments != segments
         or count != plan.count
         or count != 8192
         or plan.native.points != 128
@@ -114,8 +120,8 @@ def ft_exit(plan, version, count, stop):
         or plan.frequency not in (5, 10)
         or stop.get("format") != 1
         or stop.get("sent") != 2
-        or stop.get("tail_hex") != FT_EXIT
-        or stop.get("excess_bytes") != 18
+        or stop.get("excess_bytes") != 18 + extra
+        or stop.get("tail_hex", "")[extra * 2 :] != FT_EXIT
         or not 400 <= stop.get("quiet_ms", 0) <= 3500
         or trailer.inspect(stop).interrupted
     ):
@@ -131,8 +137,60 @@ def ft_exit(plan, version, count, stop):
     )
 
 
+def ft_return_report(plan, spec, version, stop, words):
+    """Recognise the external WE1 signature without changing any samples."""
+    if (
+        not _ft_receipt(plan, version, len(words), stop, 2)
+        or (plan.up, plan.frequency) not in ((True, 5), (False, 10))
+        or spec.method != "FTACV"
+        or spec.size != 2
+        or any(type(w) is not int or not 0 <= w <= 65535 for w in words)
+    ):
+        raise ValueError("外接 FTACV 往返收尾或方案不匹配")
+    mid, n = dummy.ft_boundary.MID, plan.native.points
+    tail = bytes.fromhex(stop["tail_hex"][:4])
+    last = int.from_bytes(tail, "little")
+    sample = spec.sample(tail, plan.count + 1, 0)
+    if sample.overflow or abs(sample.values[0]) >= limit(plan) or words[mid - 1] != words[mid]:
+        raise ValueError("FTACV 末字越限或缺少换向重复点")
+    lag, amplitude = dummy.ft_boundary._offset(words, n)
+    aligned = words[:mid] + words[mid + 1 :] + [last]
+    residual, _ = dummy.ft_boundary._offset(aligned, n)
+    peak = amplitude * spec.full_scale / 32768 / spec.adc_gain * spec.sensitivity * 1e6
+    # 5 mV across the passive 100 Ω + (1 kΩ || C) path. Unlike the
+    # internal resistor the AC amplitude depends on frequency.
+    if not (4.5 <= peak <= 50 and 0.85 <= lag <= 1.15 and abs(residual) <= 0.15):
+        raise ValueError("外接 FTACV 两段基波不符合单点错位")
+    direction = 1 if plan.up else -1
+    for leg in (aligned[:mid], aligned[mid:]):
+        if direction * (sum(leg[-n:]) - sum(leg[:n])) <= 0:
+            raise ValueError("FTACV 两段直流方向与计划不符")
+        direction *= -1
+    # Compare the three joins with the same phase in intact cycles.
+    # Use a robust spread since the two measured frequencies differ.
+    for offset, edges in ((0, (mid, plan.count)), (1, (mid + 1,))):
+        steps = [
+            aligned[i + offset - 1] - aligned[i + offset - 2] for i in range(n, plan.count, n) if i != mid
+        ]
+        step = median(steps)
+        tolerance = max(2, 2 * median(abs(x - step) for x in steps))
+        for i in edges:
+            delta = aligned[i - 1] - aligned[i - 2]
+            if step <= 0 or delta <= 0 or abs(delta - step) > tolerance:
+                raise ValueError("FTACV 换向或末端读数与相邻周期不连续")
+    return dict(
+        rule="22.02/WE1-FTACV-turn-1",
+        repeat_at=mid + 1,
+        repeated=words[mid],
+        tail=last,
+        native_lag=round(lag, 6),
+        aligned_lag=round(residual, 6),
+        peak_uA=round(peak, 6),
+    )
+
+
 def return_exit(plan, version, count, stop):
-    """External two-leg FTACV has no proven turn correction or special trailer."""
+    """Clean two-leg receipt with no extra word or inferred alignment."""
     receipt = trailer.inspect(stop)
     return (
         plan.method == "FTACV"
@@ -208,6 +266,7 @@ def _execute(link, plan, coeff, ready, received, cancel):
     )
     ready(spec)
     decode = dummy.Decoder(spec)
+    ft_words = [] if plan.method == "FTACV" and plan.segments == 2 else None
 
     def sample(raw, elapsed):
         i = series["received"]
@@ -216,6 +275,8 @@ def _execute(link, plan, coeff, ready, received, cancel):
         except Exception:
             series["rejected"] = dict(index=i, raw_hex=raw.hex(), received_s=elapsed)
             raise
+        if ft_words is not None:
+            ft_words.append(int.from_bytes(raw, "little"))
         received(raw, elapsed)
 
     launched = done = False
@@ -305,15 +366,15 @@ def _execute(link, plan, coeff, ready, received, cancel):
     if turn and done and not tafel_boundary(trace["stop"]):
         series["state"] = "review"
         raise IOError("Tafel 返程退出回显未核实")
-    if (
-        done
-        and plan.method == "FTACV"
-        and plan.segments == 2
-        and not return_exit(plan, trace["firmware"]["version"], series["received"], trace["stop"])
-    ):
-        series["state"] = "review"
-        raise IOError("外接 FTACV 往返收尾未核实，已保留转折与尾部原码")
-    if trace["stop"]["excess_bytes"] and not (
+    if done and ft_words is not None:
+        version, stop = trace["firmware"]["version"], trace["stop"]
+        if not return_exit(plan, version, series["received"], stop):
+            try:
+                stop["we1_ft_turn"] = ft_return_report(plan, spec, version, stop, ft_words)
+            except ValueError as exc:
+                series["state"] = "review"
+                raise IOError("外接 FTACV 往返收尾未核实，已保留转折与尾部原码") from exc
+    elif trace["stop"]["excess_bytes"] and not (
         done and ft_exit(plan, trace["firmware"]["version"], series["received"], trace["stop"])
     ):
         series["state"] = "review"

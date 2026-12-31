@@ -98,6 +98,8 @@ def verify(items, settings, state, *, prefix=False):
         ):
             raise ValueError("外接交流波形核对失败")
     n = len(items[0][1][1])
+    coeff = dict(channel=1, span=10.0, zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"])
+    spec = p.channel(coeff)
     if (
         audit["scope"] != "external-we1-only"
         or cfg["currentTripA"] != passive_program.limit(p)
@@ -140,15 +142,22 @@ def verify(items, settings, state, *, prefix=False):
             or not receipt.interrupted
         ):
             raise ValueError("SSF 停止片段与对应段的原码宽度不符")
+        returning = state == "complete" and p.method == "FTACV" and p.segments == 2
+        if returning and not passive_program.return_exit(p, meta["固件"], n, stop):
+            if "we1_ft_turn" not in stop:
+                raise ValueError("外接 FTACV 往返收尾未核实")
+            raw = items[0][0].source["原码字节 1–2 / LE"]
+            observed = passive_program.ft_return_report(
+                p, spec, meta["固件"], stop, raw.astype(int).tolist()
+            )
+            if stop["we1_ft_turn"] != observed:
+                raise ValueError("外接 FTACV 往返收尾复算不一致")
+        elif "we1_ft_turn" in stop:
+            raise ValueError("非外接 FTACV 往返记录含多余换向证据")
         if (
-            state == "complete"
-            and p.method == "FTACV"
-            and p.segments == 2
-            and not passive_program.return_exit(p, meta["固件"], n, stop)
-        ):
-            raise ValueError("外接 FTACV 往返收尾未核实")
-        if receipt.excess and not (
-            state == "complete" and passive_program.ft_exit(p, meta["固件"], n, stop)
+            receipt.excess
+            and not returning
+            and not (state == "complete" and passive_program.ft_exit(p, meta["固件"], n, stop))
         ):
             raise ValueError("WE1 收尾字节未核实")
         if (
@@ -160,11 +169,9 @@ def verify(items, settings, state, *, prefix=False):
             != (2 if state == "stopped" or p.method in passive_program.HOST_END else 0)
         ):
             raise ValueError("WE1 退出、停止或完整点数未确认")
-    coeff = dict(channel=1, span=10.0, zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"])
     startup = dummy.preflight(bytes.fromhex(meta["启动原码"]), coeff, p.mv)
     if not startup["passed"] or abs(startup["potential_V"]) > 0.05 or startup != meta["启动检查"]:
         raise ValueError("WE1 启动检查原码不符")
-    spec = p.channel(coeff)
     decode = dummy.Decoder(spec)
     axis = dummy.coordinates(p, spec)
     compound = (

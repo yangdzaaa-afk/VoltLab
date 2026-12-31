@@ -5,9 +5,11 @@ Only a full two-leg record with matching ADC evidence can offer this view.
 """
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 import numpy as np
 
+from voltlab.acquisition import dummy, passive_program
 from voltlab.acquisition.checks import ft_boundary, ft_resistor, resistor
 from voltlab.data.bench import internal
 
@@ -35,7 +37,6 @@ def _check(item, meta, stop):
     name, (kind, x, y, _) = item
     if (
         kind != "E"
-        or not internal(name)
         or name.technique != "FTACV"
         or meta.get("格式") != "VoltLab USB"
         or meta.get("固件") != "22.02"
@@ -48,12 +49,27 @@ def _check(item, meta, stop):
         or len(x) != len(y)
     ):
         return None
-    if "ft_turn" in stop:
+    external = stop.get("excess_bytes") == 20
+    if external:
+        if (
+            meta.get("内置电阻") is not False
+            or meta.get("外接模拟电解池") != "原科思特 WE1"
+            or meta.get("外接切换证据") != {"slot": 2, "wait_ms": 17}
+            or meta.get("连接位置") != "本机 USB"
+            or "ft_turn" in stop
+        ):
+            return None
+        proof_key = "we1_ft_turn"
+        warning = "外接 FTACV 往返收尾未核实，已保留转折与尾部原码"
+    else:
+        if not internal(name) or "we1_ft_turn" in stop:
+            return None
+        proof_key = "ft_turn"
+        warning = "内置电阻读数后有额外字节，请核对"
+    if proof_key in stop:
         if meta.get("接收状态") != "已收齐" or meta.get("恢复提示"):
             return None
-    elif not (
-        meta.get("接收状态") == "异常中断" and meta.get("恢复提示") == "内置电阻读数后有额外字节，请核对"
-    ):
+    elif not (meta.get("接收状态") == "异常中断" and meta.get("恢复提示") == warning):
         return None
     plan = ft_resistor.resolve(meta["检查设置"])
     if (meta["每周期点数"], meta["交流频率 / Hz"], meta["扫描段数"], meta["计划总点数"]) != (
@@ -63,11 +79,23 @@ def _check(item, meta, stop):
         plan.count,
     ):
         return None
-    spec = plan.channel(dict(zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"]))
-    proof = resistor.recheck(meta["启动检查"], spec)
+    coeff = dict(channel=1, span=10.0, zero=meta["ADC 零点 / V"], gain=meta["ADC 增益"])
+    spec = plan.channel(coeff)
+    if external:
+        proof = dummy.preflight(bytes.fromhex(meta["启动原码"]), coeff, plan.mv)
+        physical = ft_resistor.recheck(plan, meta["外接交流设置"], meta["外接标定字"])
+        if (
+            proof != meta["启动检查"]
+            or abs(proof["potential_V"]) > 0.05
+            or physical.request.hex() != meta["外接主请求"]
+            or meta["电流检查上限 / A"] != passive_program.limit(plan)
+        ):
+            return None
+    else:
+        proof = resistor.recheck(meta["启动检查"], spec)
+        physical = ft_resistor.recheck(plan, meta["波形设置"], proof["words"])
     if not proof["passed"]:
         return None
-    physical = ft_resistor.recheck(plan, meta["波形设置"], proof["words"])
     ft_resistor.check_wave(physical, meta["交流波形核对"])
     raw = np.asarray(name.source["原码字节 1–2 / LE"], dtype=np.float64)
     if raw.shape != (len(y),) or not np.all((raw >= 0) & (raw <= 65535) & (raw == np.floor(raw))):
@@ -80,12 +108,15 @@ def _check(item, meta, stop):
     converted = (volts.astype(float) * (-float(np.float32(spec.sensitivity)))).astype(np.float32)
     if (
         not np.array_equal(converted, y)
-        or np.any(np.abs(converted) >= 1e-4)
+        or np.any(np.abs(converted) >= (passive_program.limit(plan) if external else 1e-4))
         or not np.array_equal(np.fromiter(physical.coordinates(), float), x)
     ):
         return None
-    report = ft_boundary.inspect(plan, spec, meta["固件"], stop, raw.astype(int).tolist())
-    if "ft_turn" in stop and stop["ft_turn"] != report:
+    if external and sha256(raw.astype("<u2").tobytes()).hexdigest() != meta["外接原码 SHA256"]:
+        return None
+    inspect = passive_program.ft_return_report if external else ft_boundary.inspect
+    report = inspect(plan, spec, meta["固件"], stop, raw.astype(int).tolist())
+    if proof_key in stop and stop[proof_key] != report:
         return None
     tail = spec.sample(report["tail"].to_bytes(2, "little"), plan.count + 1, 0)
     return Turn(report, tail.values[0])
@@ -95,7 +126,7 @@ def review(item):
     name = item[0]
     meta = getattr(name, "metadata", None) or {}
     stop = meta.get("停止通信")
-    if not isinstance(stop, dict) or stop.get("excess_bytes") != 2:
+    if not isinstance(stop, dict) or stop.get("excess_bytes") not in (2, 20):
         return None
     try:
         return _check(item, meta, stop)

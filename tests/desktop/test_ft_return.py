@@ -44,3 +44,53 @@ def test_return_not_clean(api, monkeypatch, fault):
         assert items[0][0].metadata["停止通信"] == session.trace["stop"]
         with pytest.raises(ValueError, match="往返收尾"):
             verify(items, settings, "complete")
+
+
+@pytest.mark.parametrize("end,hz", [("0.012", "5"), ("-0.012", "10")])
+def test_we1_turn_receipt_and_explicit_analysis_copy(api, monkeypatch, end, hz):
+    from copy import deepcopy
+
+    import numpy as np
+
+    from voltlab.workflow import fourier, ft_alignment
+
+    session, _ = peer.run(
+        api, monkeypatch, "ftacv", "we1-repeat", fields=dict(segments="2", ef=end, freq=hz)
+    )
+    assert not session.error, (session.error, session.trace["stop"])
+    items, settings, state = sessions.load(session.path)
+    assert state == "complete"
+    verify(items, settings, state)
+    item = items[0]
+    name, (_, _, y, _) = item
+    assert fourier.available(item, check_turn=True)["turn"]
+    meta = name.metadata
+    stop = meta["停止通信"]
+    report = stop["we1_ft_turn"]
+    assert stop["excess_bytes"] == 20 and report["repeat_at"] == 4097
+    assert report["tail"] == int.from_bytes(bytes.fromhex(stop["tail_hex"])[:2], "little")
+    raw, _ = ft_alignment.signal(item, {})
+    aligned, turn = ft_alignment.signal(item, dict(ftAlignment="aligned"))
+    assert raw is y and y[4095] == y[4096]
+    assert np.array_equal(aligned[:-1], np.delete(y, 4096)) and aligned[-1] == turn.current
+    assert abs(report["aligned_lag"]) < 0.15
+    for part in ("tail", "evidence", "echo", "quiet", "words", "phase"):
+        bad = deepcopy(items)
+        m = bad[0][0].metadata
+        receipt = m["停止通信"]
+        if part == "tail":
+            receipt["tail_hex"] = "0000" + receipt["tail_hex"][4:]
+        elif part == "evidence":
+            del receipt["we1_ft_turn"]
+        elif part == "echo":
+            receipt["ft_exit_echo"][1]["rx"] = "55"
+        elif part == "quiet":
+            receipt["quiet_ms"] = 1
+        elif part == "words":
+            bad[0][0].source["原码字节 1–2 / LE"][4096] += 1
+        else:
+            receipt["we1_ft_turn"]["aligned_lag"] = 1
+        assert ft_alignment.review(bad[0]) is None
+        with pytest.raises(ValueError):
+            verify(bad, settings, state)
+    assert sessions.load(session.path)[2] == "complete"

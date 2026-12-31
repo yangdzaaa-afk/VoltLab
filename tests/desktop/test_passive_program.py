@@ -60,7 +60,9 @@ def install_peer(monkeypatch, t, p, fault=""):
             wire.stops += 1
             wire.started = False
             if wire.stops == 2:
-                if p.segments == 1 or fault == "single-tail":
+                if fault == "we1-repeat":
+                    wire.rx += ft_tail + bytes.fromhex("55" + "e0" * 15 + "5555")
+                elif p.segments == 1 or fault == "single-tail":
                     wire.rx += bytes.fromhex("55" + "e0" * 15 + "5555")
                 elif fault != "missing-tail":
                     wire.rx += (b"\xaa\x7f" if fault == "turn-extra" else b"") + trailer.MARKER
@@ -94,6 +96,17 @@ def install_peer(monkeypatch, t, p, fault=""):
     data = b"".join(
         frame(spec, i) for i in range(4 if fault in ("guard", "short", "stop") else spec.length)
     )
+    if fault == "we1-repeat":
+        from math import sin, tau
+
+        assert t == "ftacv" and len(data) == 16384
+        counts = [
+            round(32768 + 350 * sin(tau * i / 128) + (1 if p.up else -1) * min(i, 8192 - i) / 12)
+            for i in range(8192)
+        ]
+        counts.insert(4096, counts[4095])
+        ft_tail = counts.pop().to_bytes(2, "little")
+        data = b"".join(w.to_bytes(2, "little") for w in counts)
     if fault == "guard":
         data += frame(spec, 4, True)
     if fault in ("extra", "short", "stop"):
