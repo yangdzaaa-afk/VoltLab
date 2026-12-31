@@ -772,8 +772,15 @@ class InstrumentStream(Stream):
         self._preview_until = monotonic() + 0.30 if reading else 0.0
 
     def defer_preview(self, state):
-        self.preview_deferred = (
-            self.external_impedance and state == "running" and monotonic() >= self._preview_until
+        # Keep poll and operator stop responsive, but publish the final
+        # plot only after the exit result. Do not start a render at a turn.
+        finishing = self.external_program and (
+            self.count >= self.total
+            or self.stop.is_set()
+            or self.trace.get("series", {}).get("state") == "turning"
+        )
+        self.preview_deferred = state == "running" and (
+            finishing or (self.external_impedance and monotonic() >= self._preview_until)
         )
         return self.preview_deferred
 
@@ -910,6 +917,8 @@ class InstrumentStream(Stream):
             if not done and not problem and state != "cancelled":
                 problem = "收数或退出未完成，请核对仪器状态"
             self.info.update(退出序列="已发送" if sent else "未确认", 端口关闭=closed)
+            if self.external_program and (failure := self.trace.get("series", {}).get("failed_transaction")):
+                self.info["外接通信中断"] = deepcopy(failure)
             if self.external_program and (turn := self.trace.get("series", {}).get("tafel_turn")):
                 self.info["Tafel 段间切换"] = deepcopy(turn)
             if self.external_program and (rejected := self.trace.get("series", {}).get("rejected")):

@@ -35,6 +35,7 @@ def visible_name(name, count, *, bookmark=False):
                 "端口关闭",
                 "停止通信",
                 "阻抗通信中断",
+                "外接通信中断",
                 "拒绝的阻抗原码",
                 "拒绝的外接原码",
                 "外接原码 SHA256",
@@ -50,6 +51,9 @@ def visible_name(name, count, *, bookmark=False):
                 "原始 JSON SHA-256",
             ):
                 info.pop(key, None)
+            turn = info.get("Tafel 段间切换")
+            if isinstance(turn, dict) and type(turn.get("at")) is int and count <= turn["at"]:
+                info.pop("Tafel 段间切换", None)
             if "恒流段保护点数" in info:
                 # The eventual segment lengths are unknown at a live mark.
                 info.pop("已到限段实收点数", None)

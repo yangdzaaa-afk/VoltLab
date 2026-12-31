@@ -179,6 +179,13 @@ class Link:
             "IMPE",
             "IMPT",
         )
+        # Preserve the failing exchange after a passive sweep. A full
+        # sample count alone cannot establish that the exit packet was sent.
+        after_passive = (
+            "stop" in self.trace
+            and series.get("internal") is False
+            and series.get("external_route", {}).get("slot") == 2
+        )
         finite_reply = psa_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite
@@ -223,7 +230,7 @@ class Link:
                     and series.get("spec", {}).get("method") == "FTACV"
                     and series.get("internal") is False
                 )
-                self._exchange(step, record_echo=psa_monitor or impedance or ft_exit)
+                self._exchange(step, record_echo=psa_monitor or impedance or ft_exit or after_passive)
             if impedance:
                 step["body_started"] = True
             if (
@@ -236,6 +243,8 @@ class Link:
                 )
             ):
                 raise ValueError("交流波形表长度异常")
+            if after_passive:
+                step["body_started"] = True
             if p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
             if table is not None:
@@ -281,8 +290,9 @@ class Link:
             if wait_ms and not psa_monitor:
                 sleep(wait_ms / 1000)
             if not stream and (queued := p.in_waiting):
-                if psa_monitor or impedance:
-                    step.update(extra_bytes=queued, extra_prefix_hex=p.read(min(queued, 32)).hex())
+                if psa_monitor or impedance or after_passive:
+                    step["extra_bytes"] = queued
+                    step["extra_prefix_hex"] = p.read(min(queued, 32)).hex()
                     if impedance and slot in (53, 99, 100):
                         step["partial_hex"] = data.hex()
                 raise IOError("发现额外数据，无法确定下一条记录的起点")
@@ -293,7 +303,7 @@ class Link:
             raise IOError(f"第 {len(self.steps)} 步通信失败（{slot}），{exc}") from exc
         finally:
             step["ms"] = round(1000 * (perf_counter() - start), 3)
-            if impedance and not step["complete"]:
+            if (impedance or after_passive) and not step["complete"]:
                 # Keep a bounded trace even when the failure preceded the
                 # command body. Never use this evidence to resume a handshake.
                 series["failed_transaction"] = dict(
@@ -306,7 +316,7 @@ class Link:
                 )
                 if "extra_bytes" in step:
                     series["failed_transaction"].update(
-                        extra_bytes=step["extra_bytes"], extra_prefix_hex=step["extra_prefix_hex"]
+                        extra_bytes=step["extra_bytes"], extra_prefix_hex=step.get("extra_prefix_hex", "")
                     )
 
     def read_calibration(self):

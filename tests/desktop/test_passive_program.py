@@ -362,3 +362,82 @@ def test_reject_wrong_family():
         adapter.resolve(dict(method="CV", width=10, rate=10, up=True))
     with pytest.raises(ValueError):
         planned_capture.passive(dict(tech="ca"))
+
+
+@pytest.mark.parametrize("tech,slot", [("swv", 39), ("dpa", 47), ("swv", None)])
+def test_exit_handshake_keeps_evidence_and_defers_last_plot(api, monkeypatch, tech, slot):
+    from threading import Event
+
+    from voltlab.workflow.prefix import visible_name
+
+    row = design("pulse-" + tech)
+    if tech == "swv":
+        row["fields"].update(freq="15", ei="-0.012", ef="0.015", si="3")
+    else:
+        row["fields"].update(cleanT="0.1", t1="0.077", t2="0.13", e1="0.006", repeat="11")
+    scope = "external-we1-only"
+    offer = call(api, "instrumentPlanReview", dict(row=row, scope=scope))
+    p = adapter.resolve(offer["program"]["externalProgram"])
+    wire, _ = install_peer(monkeypatch, tech, p)
+    entered, release = Event(), Event()
+    write = wire.write
+    at = slot or 39
+    seen = []
+    tail = bytes(range(36))
+
+    def inject(data):
+        if wire.started or wire.stops:
+            if wire.steps and wire.steps[0][0][2:] == ocpt_run._packet(at):
+                if data == bytes([170]):
+                    entered.set()
+                    assert release.wait(5)
+                    if slot == 39:
+                        seen.append(data)
+                        wire.rx += bytes([85])
+                        return 1
+                if data == ocpt_run._packet(47) and slot == 47:
+                    seen.append(data)
+                    n = write(data)
+                    wire.rx += tail
+                    return n
+        assert not seen, "no command after failed exchange"
+        return write(data)
+
+    wire.write = inject
+    call(
+        api,
+        "instrumentPlanStart",
+        dict(token=offer["token"], port="COM3", confirmed=True, scope=scope, paper={}),
+    )
+    run = api._session
+    try:
+        assert entered.wait(4), run.error
+        poll = call(api, "poll")
+        assert poll["state"] == "running" and poll["points"] == p.count
+        assert "frame" not in poll and run.preview_deferred
+        known = dict(points=poll["points"], revision=poll["revision"])
+    finally:
+        release.set()
+        run.thread.join(4)
+    assert not run.thread.is_alive() and run.trace["closed"]
+    info = call(api, "poll", known)
+    assert info.get("frame") and not run.preview_deferred
+    items, settings, state = sessions.load(run.path)
+    verify(items, settings, state)
+    if not slot:
+        assert not wire.steps and state == "complete" and not run.error
+        return
+    assert state == "incomplete" and run.trace["exit_sequence"] == "pending" and len(seen) == 1
+    for name, (_, x, _, _) in items:
+        failure = name.metadata["外接通信中断"]
+        assert len(x) == p.count and name.metadata["退出序列"] == "未确认"
+        assert failure["slot"] == slot and failure["body_started"] is (slot == 47)
+        assert failure["previous_slot"] == (11 if slot == 39 else 123)
+        assert [(e["tx"], e["rx"]) for e in failure["echo"]] == [
+            ("55", "55"),
+            ("AA", "55" if slot == 39 else "AA"),
+        ]
+        assert "外接通信中断" not in visible_name(name, 2, bookmark=True).metadata
+        if slot == 47:
+            assert failure["extra_bytes"] == len(tail)
+            assert failure["extra_prefix_hex"] == tail[:32].hex()
