@@ -240,3 +240,128 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
     with binding.open("COM8", row=row, envelope=envelope, trace=trace):
         assert trace["sample_profile"]["evidence"] == "unit-test-evidence"
     assert calls == ["COM8"]
+
+
+@pytest.mark.parametrize(("interval", "fault"), [(1, None), (50, "stop"), (50, "exit")])
+def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval, fault):
+    """Ordinary editor bridge, shared local binding, real writer, memory USB only."""
+    from time import monotonic, sleep
+
+    from voltlab.workflow.sessions import Recorder
+
+    row = design()
+    row["name"] = "催化剂 A · 第 3 次"
+    row["fields"].update(dt=str(interval), duration=str(interval * 130))
+    native, program, _ = sample_route.resolve(row)
+    checkpoints = {n: (Event(), Event()) for n in (3, 4, 127)}
+
+    class PausedWire(Wire):
+        def read(self, size):
+            if not self.data and getattr(self, "streaming", False) and self.index in checkpoints:
+                arrived, resume = checkpoints[self.index]
+                arrived.set()
+                if not resume.wait(0.01):
+                    return b""
+            return super().read(size)
+
+    wire = PausedWire(native, program["points"], fault if fault == "exit" else None)
+    binding = sample_route.LocalBinding(
+        sample_route.LocalProfile("COM8", "memory link only", "test evidence", 0.001, -0.5, 0.8, 0.05)
+    )
+
+    @contextmanager
+    def transport(port, *, trace):
+        assert port == "COM8"
+        exchange(wire)
+        trace["firmware"] = _firmware(wire)
+        try:
+            yield chi660.Link(wire, trace)
+        finally:
+            trace["closed"] = True
+
+    monkeypatch.setattr(sample_route, "_local_link", transport)
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda _: False)
+    api = Api(sample_binding=binding)
+
+    # Deliberately hold one writer call while real ADC callbacks continue.
+    # A callback writing SQLite would stall the link at point 4.
+    block_next, writer_entered, release_writer = (Event() for _ in range(3))
+    write = Recorder.write
+
+    def delayed_write(self, *args, **kwargs):
+        if block_next.is_set() and not writer_entered.is_set():
+            writer_entered.set()
+            assert release_writer.wait(5)
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Recorder, "write", delayed_write)
+    try:
+        review = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        start = call(
+            api,
+            "instrumentPlanStart",
+            dict(token=review["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+
+        def durable(n):
+            deadline = monotonic() + 1
+            while monotonic() < deadline:
+                if (
+                    run.path.exists()
+                    and sessions.describe(run.path)["points"] == n
+                    and run.view()[1]["points"] == n
+                ):
+                    return
+                sleep(0.01)
+            assert False, (n, run.count, run.counts, run.error)
+
+        assert checkpoints[3][0].wait(10)
+        durable(3)
+        block_next.set()
+        checkpoints[3][1].set()
+        assert checkpoints[4][0].wait(1)
+        assert writer_entered.wait(1)
+        checkpoints[4][1].set()
+        assert checkpoints[127][0].wait(1)
+        assert wire.index == 127 and run.count == 127
+        assert sessions.describe(run.path)["points"] == 3
+        release_writer.set()
+        durable(127)
+        if fault == "stop":
+            run.request_stop()
+        else:
+            checkpoints[127][1].set()
+        run.thread.join(10)
+        assert not run.thread.is_alive(), run.error
+        end = call(api, "end", dict(record=start["record"]))
+        expected = 127 if fault == "stop" else 130
+        expected_state = "stopped" if fault == "stop" else "incomplete" if fault == "exit" else "complete"
+        assert end["points"] == expected
+        assert end["state"] == ("error" if fault == "exit" else expected_state)
+        items, options, state = sessions.load(run.path)
+        name, (_, times, _, _) = items[0]
+        assert state == expected_state
+        assert options["sample"] == row["name"] and options["conditionsFrom"] == row
+        assert str(name).startswith(row["name"] + " · i-t")
+        assert np.array_equal(times, np.arange(1, expected + 1) * interval)
+        assert np.array_equal(
+            name.source[f"原码字节 1–{run.width} / LE"],
+            [int.from_bytes(w, "little") for w in wire.words[:expected]],
+        )
+        assert name.metadata["硬件验收"] is False
+        summary = sessions.describe(run.path)
+        assert summary["sample"] == summary["plan"] == row["name"]
+        assert summary["expected"] == 130 and summary["points"] == expected
+        assert summary["closed"] is True
+        assert summary["exitSent"] is (fault != "exit")
+        assert summary["integrity"]["plan"] == ("short" if fault == "stop" else "matched")
+        assert summary["integrity"]["device"]["exit"] == ("unconfirmed" if fault == "exit" else "sent")
+        assert options["capture"]["origin"] == "sample-usb"
+    finally:
+        release_writer.set()
+        for _, resume in checkpoints.values():
+            resume.set()
+        api._shutdown()
