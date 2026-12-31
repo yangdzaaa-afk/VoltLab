@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
 from voltlab.workflow.incoming import attach_measurement, offline_profile
@@ -33,10 +33,17 @@ class SampleStream(Stream):
         self.count = 0
         self.charge = 0.0
         self.native_time = 0.0
-        self.ms = int(float(self.audit["operationalPlan"]["fields"]["dt"]) * 1000 + 0.5)
-        self.width = self.native.timing.mode
+        self.method = self.program["method"]
+        self.scan = self.method in ("CV", "LSV")
+        fields = self.audit["operationalPlan"]["fields"]
+        self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
+        self.width = 3 if self.native.timing.mode == 14 else self.native.timing.mode
+        self.words = self.native.reads
+        self.names = [
+            f"原码字节 {i * self.width + 1}–{(i + 1) * self.width} / LE" for i in range(self.words)
+        ]
         self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
-        self.matrix = np.empty((self.native.timing.count, 9))
+        self.matrix = np.empty((self.native.timing.count, 9 if not self.scan else 12 + self.words))
         self.info = {
             "格式": "VoltLab 样品 USB",
             "来源": self.label,
@@ -44,27 +51,34 @@ class SampleStream(Stream):
             "硬件验收": False,
             "实验方案": deepcopy(row),
             "输入方案标度审核": deepcopy(self.audit),
-            "采样间隔 / s": self.ms / 1000,
+            "采样间隔 / s": self.interval,
             "坐标来源": "方案间隔乘以序号；另存接收时钟和原厂累加时间",
             "名义设定电位 / V": float(self.audit["operationalPlan"]["fields"]["ei"]),
             "电流方向": "氧化为正",
             "灵敏度 / (A/V)": float(self.audit["operationalPlan"]["fields"]["sens"]),
-            "每点字节数": self.width,
+            "每点字节数": self.width * self.words,
             "计划点数": self.native.timing.count,
             "电流检查限值 / A": envelope["maxCurrentA"],
         }
+        if self.scan:
+            self.info["坐标来源"] = "原厂扫描坐标，相对实际参比；非端子实测电位"
+            self.info["扫描步长 / mV"] = float(fields["si"])
+            self.info["扫速 / (mV/s)"] = float(fields["v"])
+            self.info["自动量程"] = self.native.timing.mode == 14
+            if self.info["自动量程"]:
+                self.info.pop("灵敏度 / (A/V)")
         if binding.origin == "sample-transport-replay":
             self.info["时钟说明"] = "回放时钟不是实机时钟"
         source = SimpleNamespace(
             items=self._items("等待采集"),
-            method="i-t",
+            method=self.method,
             design=deepcopy(row),
             origin=binding.origin,
             planned=self.native.timing.count,
             sample_bytes=self.width,
             path=None,
         )
-        profile, _ = offline_profile(source, settings, has_potential=False)
+        profile, _ = offline_profile(source, settings, has_potential=self.scan)
         super().__init__(
             source,
             dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
@@ -77,13 +91,13 @@ class SampleStream(Stream):
         if count is None:
             with self._point_lock:
                 count = self.count
-        name = TraceName(self.sample_name + " · i-t · " + self.label)
-        name.technique = "i-t"
+        name = TraceName(self.sample_name + " · " + self.method + " · " + self.label)
+        name.technique = self.method
         name.metadata = dict(self.info, 接收状态=status, 有效点数=count)
         a = self.matrix[:count].T.view()
         a.flags.writeable = False
         name.source = {
-            f"原码字节 1–{self.width} / LE": a[2],
+            self.names[0]: a[2],
             "主机收到时间 / s": a[3],
             "ADC 校正电压 / V": a[4],
             "接收累积电量 / C": a[5],
@@ -92,11 +106,26 @@ class SampleStream(Stream):
         }
         if self.area:
             name.source["方案折算电流密度 / (mA/cm²)"] = a[8]
-        items = [(name, ("t", a[0], a[1], None))]
+        if self.scan:
+            name.source["扫描段号"] = a[9]
+            name.source["实际灵敏度 / (A/V)"] = a[10]
+            if self.native.timing.mode == 14:
+                name.source["量程码"] = a[11]
+            if self.audit["referenceOffsetV"] is not None:
+                name.source["方案折算电位 / V vs. RHE"] = a[12]
+            for index, label in enumerate(self.names[1:]):
+                name.source[label] = a[13 + index]
+        items = [(name, ("E" if self.scan else "t", a[0], a[1], None))]
         return attach_measurement(items, getattr(self, "measurement", None))
 
     def _ready(self, spec):
         self.spec = spec
+        if self.scan:
+            args = sample_route.scan_bounds(self.audit["operationalPlan"]["fields"])
+            self.axis = sweep(spec, *args)
+            start, lo, hi, up = args
+            self.first = round(((hi - start) if up else (start - lo)) / spec.step)
+            self.span = round((hi - lo) / spec.step)
         self.info.update(
             {
                 "ADC 零点 / V": spec.adc_zero,
@@ -123,10 +152,11 @@ class SampleStream(Stream):
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
         self.native_time = single(self.native_time + self.spec.interval)
-        self.matrix[i] = (
-            (i + 1) * self.ms / 1000,
+        x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1000) / 1000
+        self.matrix[i, :9] = (
+            x,
             point.value,
-            int.from_bytes(raw, "little"),
+            int.from_bytes(raw[: self.width], "little"),
             elapsed,
             point.volts,
             point.charge,
@@ -134,6 +164,17 @@ class SampleStream(Stream):
             i + 1,
             point.value * 1000 / self.area if self.area else 0.0,
         )
+        if self.scan:
+            self.matrix[i, 9:13] = (
+                1 if i < self.first else 2 + (i - self.first) // self.span,
+                point.sensitivity,
+                point.code or 0,
+                x + (self.audit["referenceOffsetV"] or 0),
+            )
+            for j in range(1, self.words):
+                self.matrix[i, 12 + j] = int.from_bytes(
+                    raw[j * self.width : (j + 1) * self.width], "little"
+                )
         with self._point_lock:
             self.count += 1
         self._updated.set()
@@ -236,9 +277,13 @@ class SampleStream(Stream):
                         result != ("complete" if done else "incomplete" if self.error else "stopped")
                         or len(items[0][1][1]) != self.count
                         or not np.array_equal(items[0][1][2], self.matrix[: self.count, 1])
-                        or not np.array_equal(
-                            items[0][0].source[f"原码字节 1–{self.width} / LE"],
-                            self.matrix[: self.count, 2],
+                        or not np.array_equal(items[0][1][1], self.matrix[: self.count, 0])
+                        or any(
+                            not np.array_equal(
+                                items[0][0].source[name],
+                                self.matrix[: self.count, 2 if not i else 12 + i],
+                            )
+                            for i, name in enumerate(self.names)
                         )
                         or settings["conditionsFrom"] != self.audit["inputPlan"]
                     ):
@@ -253,6 +298,9 @@ class SampleStream(Stream):
                                 error=self.error,
                                 row=self.audit["inputPlan"],
                                 words=self.matrix[: self.count, 2].tolist(),
+                                other_words=self.matrix[: self.count, 13 : 12 + self.words].tolist()
+                                if self.scan
+                                else [],
                             ),
                             ensure_ascii=False,
                             allow_nan=False,

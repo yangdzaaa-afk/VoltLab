@@ -924,7 +924,7 @@ async function refreshSampleEntry() {
   if (!button || !note) return
   const revision = ++sampleEntryRevision, method = tech
   const setup = $('sampleConnection')
-  if (setup) setup.hidden = method !== 'it'
+  if (setup) setup.hidden = !['it', 'cv', 'lsv'].includes(method)
   button.hidden = button.disabled = true
   note.textContent = instrumentLabel('正在核对样品测量条件…', 'Checking measurement readiness…')
   try {
@@ -932,7 +932,7 @@ async function refreshSampleEntry() {
     if (revision !== sampleEntryRevision || tech !== method) return
     const ready = Array.isArray(scopes) && scopes.includes('sample')
     button.hidden = button.disabled = !ready
-    note.textContent = ready ? '' : setup && method === 'it'
+    note.textContent = ready ? '' : setup && ['it', 'cv', 'lsv'].includes(method)
       ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
       : sampleUnavailable(method)
   } catch {
@@ -1010,6 +1010,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
     if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
+    if (program.automatic) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (Number.isFinite(program.previewSetpointV)) {
       box.append(el('p', program.requiresDeviceRatio
         ? instrumentLabel('宽量程电位将按本机标定系数编码。', 'The wide range uses calibration read from the instrument.')

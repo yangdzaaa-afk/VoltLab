@@ -57,14 +57,21 @@ def adc(row, *, ratio=1.0):
             code,
             ratio=ratio,
         )
-    a = _whole(f, "ei", 1000)
+    # RHE translation shifts every absolute level by the same fractional mV.
+    # Preserve it in the DAC and axis, and encode distances in whole mV.
+    start = number(f["ei"])
+    a = int(round(start * 1000))
+
+    def relative(key):
+        return a + integer((number(f[key]) - start) * 1000, key)
+
     if tech == "cv":
         if str(f["endE"]).strip():
             raise ValueError("endE 自定义终点尚未映射")
-        lo, hi, legs = _whole(f, "el", 1000), _whole(f, "eh", 1000), _whole(f, "cl")
+        lo, hi, legs = relative("el"), relative("eh"), _whole(f, "cl")
         up = f["pn"] == "p"
     else:
-        end = _whole(f, "ef", 1000)
+        end = relative("ef")
         lo, hi, legs = min(a, end), max(a, end), 1
         up = a < end
     return native_adc.sweep(
@@ -78,6 +85,7 @@ def adc(row, *, ratio=1.0):
         _whole(f, "si"),
         code,
         automatic=f["auto"] == "on",
+        origin_v=float(start),
     )
 
 

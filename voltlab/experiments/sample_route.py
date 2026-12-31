@@ -1,6 +1,6 @@
 """Compile and execute an independent sample ADC program on a validated connection."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 from math import isfinite
 
@@ -17,12 +17,60 @@ from voltlab.experiments.native_program import adc
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
-METHODS_SUPPORTED = frozenset(("it",))
+METHODS_SUPPORTED = frozenset(("it", "cv", "lsv"))
+
+
+def scan_bounds(f):
+    start = float(f["ei"])
+    if "ef" in f:
+        end = float(f["ef"])
+        return start, min(start, end), max(start, end), end > start
+    return start, float(f["el"]), float(f["eh"]), f["pn"] == "p"
+
+
+def setpoint(native, method, ratio):
+    if method == "i-t":
+        return timed_setpoint(native, ratio)
+    return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
+
+
+def collect_windows(link, spec, received, cancel, limit):
+    """Trip on every conversion, even if several are averaged into one plotted point."""
+    series = link.trace["series"]
+    unit = (
+        spec
+        if spec.reads == 1
+        else replace(
+            spec, reads=1, length=spec.length * spec.reads, step=0.001, interval=0.001 / spec.rate
+        )
+    )
+    buffer = bytearray()
+    count = 0
+
+    def accept(raw, elapsed):
+        nonlocal count
+        point = unit.sample(raw, series["received"], 0.0)
+        if point.overflow or abs(point.value) >= limit:
+            series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, value_A=point.value)
+            raise IOError("样品电流限值或 ADC 溢出，已停止")
+        buffer.extend(raw)
+        if len(buffer) == spec.size:
+            received(bytes(buffer), elapsed)
+            buffer.clear()
+            count += 1
+
+    try:
+        return ocpt_run._collect(link, unit, accept, cancel, retain_rejected=True)
+    finally:
+        series["conversions"] = series["received"]
+        series["received"] = count
+        if buffer:
+            series["window_prefix_hex"] = buffer.hex()
 
 
 def resolve(row):
     if not isinstance(row, dict) or row.get("tech") not in METHODS_SUPPORTED:
-        raise ValueError("独立样品采集当前支持定时 i-t")
+        raise ValueError("独立样品采集当前支持 i-t、CV、LSV")
     if (
         set(row)
         - {
@@ -44,31 +92,38 @@ def resolve(row):
         or row.get("waitBefore")
     ):
         raise ValueError("不执行宏、旧版参数或人工等待")
-    if not isinstance(row.get("fields"), dict) or set(row["fields"]) != set(METHODS["it"][1]):
-        raise ValueError("i-t 样品方案字段必须完整")
+    if not isinstance(row.get("fields"), dict) or set(row["fields"]) != set(METHODS[row["tech"]][1]):
+        raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
     f = raw["fields"]
+    method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     if number(f["qt"]):
-        raise ValueError("i-t 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零")
-    if f["aux"] != "off" or f["scales"] != "1" or str(f["charge"] or "").strip():
+        raise ValueError(
+            f"{method} 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零"
+        )
+    if f["aux"] != "off" or f.get("scales", "1") != "1" or str(f.get("charge") or "").strip():
         raise ValueError("当前完整传输仅支持单主通道、单显示量程、定时截止；不省略未映射参数")
     native = adc(raw)
     t = native.timing
+    if t.count * native.reads > 5_000_000:
+        raise ValueError("原始 ADC 转换数超过单流容量")
     if t.count != audit["nominalPoints"] or not 2 <= t.count <= 256_000:
         raise ValueError("采样点数不一致或超过原厂未合并记录范围")
     return (
         native,
         dict(
-            method="i-t",
+            method=method,
+            conversions=native.reads,
+            automatic=t.mode == 14,
             interval=t.interval,
             points=t.count,
             mode=t.mode,
             requestSha256=sha256(native.request).hexdigest(),
             setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
-            requiresDeviceRatio=native.request[6:10] != bytes.fromhex("00800000"),
-            previewSetpointV=timed_setpoint(native, 1.0),
+            requiresDeviceRatio=method == "i-t" and native.request[6:10] != bytes.fromhex("00800000"),
+            previewSetpointV=setpoint(native, method, 1.0),
         ),
         audit,
     )
@@ -77,8 +132,10 @@ def resolve(row):
 def channel(native, audit, coeff):
     t = native.timing
     f = audit["operationalPlan"]["fields"]
+    tech = audit["operationalPlan"]["tech"]
+    scan = tech in ("cv", "lsv")
     return Channel(
-        "i-t",
+        tech.upper() if scan else "i-t",
         t.mode,
         t.count,
         10.0,
@@ -87,7 +144,10 @@ def channel(native, audit, coeff):
         single(10 * single(0.98)),
         t.interval,
         positive="anodic",
-        sensitivity=single(float(f["sens"])),
+        sensitivity=None if t.mode == 14 else single(float(f["sens"])),
+        step=float(f["si"]) / 1000 if scan else None,
+        rate=float(f["v"]) / 1000 if scan else None,
+        reads=native.reads,
         divider=t.low + 65536 * t.high,
     )
 
@@ -116,9 +176,14 @@ def checked(binding, row, program):
         or type(limit["connection"]) is not str
         or not limit["connection"]
         or binding.origin == "sample-usb"
-        and (type(limit["evidence"]) is not str or not limit["evidence"].strip()
-             or type(limit["devicePort"]) is not str or not limit["devicePort"]
-             or type(limit["usbSerial"]) is not str or not limit["usbSerial"].strip())
+        and (
+            type(limit["evidence"]) is not str
+            or not limit["evidence"].strip()
+            or type(limit["devicePort"]) is not str
+            or not limit["devicePort"]
+            or type(limit["usbSerial"]) is not str
+            or not limit["usbSerial"].strip()
+        )
         or any(
             type(limit[k]) not in (int, float) or not isfinite(limit[k])
             for k in ("maxCurrentA", "minPotentialV", "maxPotentialV", "startupToleranceV")
@@ -129,9 +194,16 @@ def checked(binding, row, program):
     ):
         raise ValueError("样品端子、量程或保护条件未完整核对")
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
-    if not limit["minPotentialV"] <= float(raw["ei"]) <= limit["maxPotentialV"]:
+    potentials = [float(raw["ei"])]
+    if row["tech"] in ("cv", "lsv"):
+        start, low, high, _ = scan_bounds(raw)
+        delta = program["previewSetpointV"] - start
+        potentials.extend((low, high, low + delta, high + delta))
+    if not all(limit["minPotentialV"] - 1e-12 <= v <= limit["maxPotentialV"] + 1e-12 for v in potentials):
         raise ValueError("样品设定电位超出独立核准范围")
-    if limit["maxCurrentA"] > float(raw["sens"]) * 9.8:
+    if limit["maxCurrentA"] > 0.25:
+        raise ValueError("超过 600E 英文手册连续电流范围")
+    if not program["automatic"] and limit["maxCurrentA"] > float(raw["sens"]) * 9.8:
         raise ValueError("所选量程不能验证该电流限值")
     return limit
 
@@ -163,7 +235,7 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         # The sample plan hashes are for the nominal ratio, not authority to
         # reuse a DAC word from another device. Bind only after calibration.
         native = adc(audit["operationalPlan"], ratio=ratio)
-        target = timed_setpoint(native, ratio)
+        target = setpoint(native, program["method"], ratio)
         trace["digital_setpoint_V"] = target
         trace["applied_request_sha256"] = sha256(native.request).hexdigest()
         trace["applied_setup_sha256"] = sha256(b"".join(p for p, _ in native.setup)).hexdigest()
@@ -191,13 +263,6 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
         launched = done = False
         trace["exit_sequence"] = "pending"
         series["state"] = "interrupted"
-
-        def accept(raw, elapsed):
-            point = spec.sample(raw, series["received"], 0.0)
-            if point.overflow or abs(point.value) >= envelope["maxCurrentA"]:
-                series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, value_A=point.value)
-                raise IOError("样品电流限值或 ADC 溢出，已停止")
-            received(raw, elapsed)
 
         try:
             for pkt, ms in (*baseline, *setup):
@@ -227,7 +292,7 @@ def execute(binding, port, native, program, audit, envelope, *, trace, ready, re
                     link.request(native.request, stream=True)
                     launched = True
                     series["state"] = "receiving"
-                    done = ocpt_run._collect(link, spec, accept, cancel, retain_rejected=True)
+                    done = collect_windows(link, spec, received, cancel, envelope["maxCurrentA"])
         finally:
             if link.aligned:
                 if launched:

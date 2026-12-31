@@ -53,13 +53,18 @@ def main():
     mp.setattr(planning, "port_report", lambda: "模拟")
     mp.setattr(files, "example_files", lambda: [])
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
+    from tests.desktop.test_sample_scan import peer, scan
+
     calls = []
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        native, program, _ = sample_route.resolve(design())
-        wire = Wire(native, program["points"], None)
+        if not calls:
+            native, program, _ = sample_route.resolve(design())
+            wire = Wire(native, program["points"], None)
+        else:
+            wire = peer(scan("cv" if len(calls) == 1 else "lsv", len(calls) == 2), None).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -142,12 +147,14 @@ def main():
                 native_result.append(False)
 
         click('#methods [data-method-key="it"]')
-        until("!document.querySelector('#sampleConnection').hidden", "设备入口")
+        until("document.querySelector('#methods .selected').dataset.methodKey==='it' && document.querySelector('#field_duration') && !document.querySelector('#sampleConnection').hidden", "设备入口")
+        time.sleep(0.55)
         fill("#kind", "total")
         fill("#offset", "0.3")
         fill("#area", "0.25")
         if ev("document.querySelector('#basis').value") != "rhe":
             fill("#basis", "rhe")
+        time.sleep(0.45)
         for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt="0").items():
             fill("#field_" + k, v)
 
@@ -204,6 +211,50 @@ def main():
         )
         assert md["样品采集核查"]["connection_check"]["target_V"] == 0.25
         assert s.trace["exit_sequence"] == "sent" and calls[0].at == len(calls[0].events)
+
+        for ordinal, method in enumerate(("cv", "lsv"), start=1):
+            last = s
+            click("#wave")
+            click(f'#methods [data-method-key="{method}"]')
+            until(f"document.querySelector('#methods .selected').dataset.methodKey==='{method}'", method)
+            fill("#kind", "total")
+            fill("#offset", "0.300247")
+            fill("#area", "0.25")
+            if ev("document.querySelector('#basis').value") != "rhe":
+                fill("#basis", "rhe")
+            time.sleep(0.45)
+            expected = scan(method, ordinal == 2)
+            for key, val in expected["fields"].items():
+                if key not in ("aux", "endE", "auto"):
+                    fill("#field_" + key, val)
+            fill("#field_auto", expected["fields"]["auto"])
+            time.sleep(0.45)
+            until("!document.querySelector('#runPlanSample').hidden", "review " + method)
+            click("#runPlanSample")
+            until(visible("Windows synthetic USB"), "reviewed")
+            assert len(calls) == ordinal
+            click("#body input[type=checkbox]")
+            button("开始样品测量")
+            for _ in range(130):
+                s = api._session
+                if s and s is not last and not s.thread.is_alive() and not api._capture.pending:
+                    break
+                time.sleep(0.1)
+            print(method, s.state, s.error, s.count, flush=True)
+            assert s is not last and s.state == "complete" and s.count == (160 if method == "cv" else 100)
+            items, settings, state = sessions.load(s.path)
+            name, (axis, x, y, _) = items[0]
+            assert (
+                axis == "E"
+                and state == "complete"
+                and len(x) == s.count
+                and name.technique == method.upper()
+            )
+            assert "方案折算电位 / V vs. RHE" in name.source
+            if method == "lsv":
+                assert len(set(name.source["量程码"])) == 3
+            assert calls[-1].at == len(calls[-1].events) and s.trace["exit_sequence"] == "sent"
+        assert len(set(sessions.home().glob("*.vlt"))) == 3
 
     def start():
         try:

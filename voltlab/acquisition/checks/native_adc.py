@@ -67,7 +67,7 @@ def scan_count(start, lo, hi, legs, up, step):
     return count
 
 
-def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False):
+def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False, origin_v=None):
     if (
         method not in ("CV", "LSV")
         or type(up) is not bool
@@ -84,6 +84,15 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False)
     if type(automatic) is not bool or automatic and rate > 10:
         raise ValueError(f"{method} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
     dac, relay = _range(start, code)
+    if origin_v is not None:
+        if (
+            not isfinite(origin_v)
+            or abs(origin_v * 1000 - start) > 0.500000001
+            or single(origin_v + (lo - start) / 1000) < -single(3.2767)
+            or single(origin_v + (hi - start) / 1000) > single(3.2767)
+        ):
+            raise ValueError("连续扫描超出当前已核对的 DAC 路径")
+        dac = galvanostatic.dac(origin_v)
     # 21.02 always starts slow auto scans on relay 3. This is independent
     # of the last manual selection in the editor.
     if automatic:

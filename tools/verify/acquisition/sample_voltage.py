@@ -60,5 +60,70 @@ def verify(exe):
     return total
 
 
+def verify_scans(exe):
+    from types import SimpleNamespace
+
+    from tests.desktop.test_sample_scan import scan
+    from voltlab.acquisition.decoders.adc import sweep
+    from voltlab.experiments.sample_route import channel, resolve, scan_bounds
+
+    from .daily_native import Scan
+    from .dummy import X, Y
+
+    forbid_serial()
+    host = Scan(exe)
+    total = 0
+    for tech in ("cv", "lsv"):
+        for auto in (False, True):
+            row = scan(tech, auto)
+            program, meta, audit = resolve(row)
+            fields = audit["operationalPlan"]["fields"]
+            a, lo, hi, up = scan_bounds(fields)
+            host.a, host.lo, host.hi, host.up = 1000 * a, 1000 * lo, 1000 * hi, up
+            host.legs, host.rate = int(fields.get("cl", 1)), int(fields["v"])
+            base = dummy.sweep_check(tech.upper(), 10, 20, up)
+            proxy = SimpleNamespace(
+                **dict(
+                    vars(base),
+                    sensitivity=single(float(fields["sens"])),
+                    range_code=3,
+                    step_mv=int(fields["si"]),
+                    timing=program.timing,
+                )
+            )
+            check = round((32768 - a * 32768 / 10) * 50000).to_bytes(4, "little")
+            host.replay(proxy, zero=0, gain=1, internal=False, check=check)
+            commands = [p for p, _ in program.setup]
+            commands.insert(17, ocpt_run._packet(2))
+            commands += [program.request] + [p for p, _ in program.finish]
+            count = host.get(OBJ + 0x1340)
+            assert not host.halted and host.cursor == len(host.rx) and count == meta["points"]
+            assert commands == [tx[2:] for tx, _ in host.records]
+            spec = channel(program, audit, dict(zero=0.0, gain=1.0))
+            xs = list(sweep(spec, a, lo, hi, up))
+            ys = [
+                spec.sample(host.raw[i * spec.size : (i + 1) * spec.size], i, 0.0).value
+                for i in range(count)
+            ]
+            for address, actual in [(X, xs), (Y, ys)]:
+                expected = list(host.series(address, count))
+                if expected != actual:
+                    ix = next(i for i, (x, y) in enumerate(zip(expected, actual)) if x != y)
+                    raise AssertionError(
+                        (
+                            tech,
+                            auto,
+                            address,
+                            ix,
+                            expected[ix],
+                            actual[ix],
+                            max(abs(x - y) for x, y in zip(actual, expected)),
+                        )
+                    )
+            total += count
+    return total
+
+
 if __name__ == "__main__":
+    print(verify_scans(Path(sys.argv[1])), "CV/LSV points and original packets match")
     print(verify(Path(sys.argv[1])), "external i-t 21.02 programs match")
