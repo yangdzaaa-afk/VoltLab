@@ -18,7 +18,7 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
-from . import sample_steps
+from . import sample_pulse, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
 from .methods import CODES, METHODS
@@ -42,6 +42,8 @@ def adc(row, *, ratio=1.0):
     base = (
         sample_steps.compile_adc(row, _code(row["fields"]))
         if row["tech"] in sample_steps.METHODS
+        else sample_pulse.compile_adc(row, _code(row["fields"]))
+        if row["tech"] in sample_pulse.METHODS
         else _primary_adc(row, ratio=ratio)
     )
     return quiet.prepare(base, float(number(row["fields"].get("qt", 0))))
@@ -197,7 +199,7 @@ def compile_requests(audit, *, coeff=None):
             raise ValueError("宏、旧版附加字段或人工等待需要另行核对")
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
-        if tech in ("cv", "lsv", "it") or tech in sample_steps.METHODS:
+        if tech in ("cv", "lsv", "it") or tech in sample_steps.METHODS or tech in sample_pulse.METHODS:
             p = adc(raw, ratio=coeff["ratio"] if tech == "it" and coeff and "ratio" in coeff else 1.0)
             if (
                 tech == "it"
@@ -402,9 +404,7 @@ def compile_requests(audit, *, coeff=None):
             ):
                 raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
             cfg = configuration(tech, f)
-            if tech in ("dpv", "npv", "swv", "dnpv") and "start_mv" in cfg:
-                plan = dummy.pulse_scan.resolve(cfg)
-            elif tech in ("acv", "shacv") and "start_mv" in cfg:
+            if tech in ("acv", "shacv") and "start_mv" in cfg:
                 plan = dummy.alternating.compile_plan(cfg)
             elif tech in ("scv", "tafel") and "start_mv" in cfg:
                 plan = dummy.linear_steps.compile_plan(cfg)

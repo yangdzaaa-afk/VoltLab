@@ -7,7 +7,7 @@ from ..decoders.scan_axis import intervals, staircase
 from ..ocpt import Timing, _clock
 from ..requests import packet as _packet
 from .common import RANGE, Internal, _finish, _setup
-from .pulse_scan import delta
+from .dac import delta
 
 
 @dataclass(frozen=True, kw_only=True)

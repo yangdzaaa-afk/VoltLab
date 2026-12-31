@@ -5,7 +5,8 @@ from math import isfinite
 import numpy as np
 
 TIME_CURRENT = {"i-t", "CA", "STEP", "BE"}
-SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL"}
+PULSE_SWEEP = {"DPV", "SWV", "NPV", "DNPV"}
+SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL"} | PULSE_SWEEP
 RECEIVER_CHARGE = TIME_CURRENT | {"CV", "LSV"}
 VOLTAGE = {"OCPT", "CP", "CPCR", "ISTEP", "PSA"}
 
@@ -72,6 +73,9 @@ def _candidate(items, capture):
             return latest
         if any(c == 1 for c in counts):
             return None
+    if method == "SWV":
+        diff = [r for r in rows if _meta(r[0]).get("通道") == "差值"]
+        return diff[0] if len(diff) == 1 else None
     # Same-kind duplicate impedance columns share an excitation; no current
     # or potential should be fabricated from their measured impedance.
     if method in ("IMP", "IMPE", "IMPT"):
@@ -163,12 +167,16 @@ class LiveReadout:
                 sign=meta.get("电流方向", "按记录方向"),
                 overload=bool(_last(src.get("溢出标志"), len(x))),
             )
+            if method in ("DPV", "DNPV", "SWV"):
+                result["current"].update(source="差值电流，未按面积归一", difference=True)
         if kind == "E" and method in SWEEP_CURRENT:
             value = _last(x, len(x))
             if value is not None:
                 result["potential"] = dict(
                     value=value, source="原始扫描设定电位，未换算 RHE", setpoint=True
                 )
+                if "方案折算电位 / V vs. RHE" in src:
+                    result["potential"].update(rhe=_last(src["方案折算电位 / V vs. RHE"], len(x)))
         elif method in ("CA", "CC", "STEP") and kind in ("t", "C"):
             value = _last(src.get("设定电位 / V"), len(x))
             if value is not None:

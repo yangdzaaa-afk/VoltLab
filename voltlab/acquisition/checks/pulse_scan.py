@@ -7,7 +7,9 @@ from ..decoders.pulse_adc import Pulse
 from ..decoders.scan_axis import intervals, staircase
 from ..ocpt import Timing
 from ..requests import packet as _packet
+from . import galvanostatic, native_adc
 from .common import RANGE, Internal, _finish, _setup
+from .dac import delta
 from .pulses import clock
 
 
@@ -55,14 +57,6 @@ class Scan(Internal):
         return data
 
 
-def delta(v):
-    # Signed 16.16 in units of the binary32 0.1 mV increment. In particular
-    # 1 mV - 25 mV is not an exact multiple of the native quantum.
-    value = single(v) / single(0.0001) * 65536
-    code = int(value + (2**32 if value < 0 else 0))
-    return code & 65535, (code >> 16) & 65535
-
-
 def _double(cfg, dac, sign, inc, period, divider):
     first, second = cfg["width_ms"], cfg["second_ms"]
     if (
@@ -85,7 +79,7 @@ def _double(cfg, dac, sign, inc, period, divider):
     return args, clk
 
 
-def resolve(cfg):
+def resolve(cfg, *, code=None, monitored=False):
     k = cfg["method"]
     keys = {"method", "start_mv", "end_mv", "step_mv"}
     keys |= {"frequency"} if k == "SWV" else {"width_ms", "period_ms", "sample_us"}
@@ -96,7 +90,11 @@ def resolve(cfg):
     if (
         k not in ("DPV", "NPV", "SWV", "DNPV")
         or set(cfg) != keys
-        or any(type(cfg[key]) is not int for key in keys - {"method"})
+        or any(
+            type(cfg[key])
+            not in ((int, float) if code is not None and key in ("start_mv", "end_mv") else (int,))
+            for key in keys - {"method"}
+        )
     ):
         raise ValueError("脉冲参数字段或单位不符")
     start, end, step = (cfg[key] for key in ("start_mv", "end_mv", "step_mv"))
@@ -111,12 +109,16 @@ def resolve(cfg):
     ):
         raise ValueError("脉冲电位、步长或幅度超出已核对的 DAC 编码范围")
     n = intervals(k, start / 1000, end / 1000, step / 1000)
-    if not 2 <= n <= 4000:
-        raise ValueError("脉冲扫描需 2 至 4000 个完整台阶")
+    # The finite fixture has its own limit. For an explicit physical
+    # program, validate the original constructor's X/Y capacity including
+    # all three simultaneous SWV traces. DAC limits apply independently.
+    capacity = 4000 if code is None else 256000 // (3 if k == "SWV" else 1)
+    if not 2 <= n <= capacity:
+        raise ValueError(f"脉冲扫描需 2 至 {capacity} 个完整台阶")
     sign = 1 if end > start else -1
     inc = single(step / 1000)
     amplitude = single(amp / 1000)
-    dac = 32768 + 10 * start
+    dac = 32768 + 10 * start if code is None else native_adc.level(start, code)
     args = [0] * 37
     args[:2] = [dac, 32768]
     args[17:20] = [1, 1, 4]
@@ -172,6 +174,31 @@ def resolve(cfg):
         args[21] = divider
     t = Timing(single(period), n, 4, *clk, divider, 0)
     first, band, second = filters
+    if code is not None:
+        # 21.02 changes relay 8 to 7 plus x10 for a short first pulse.
+        # DNPV slot 72 keeps its literal word 4 across all twelve decades.
+        # Only the setup packets select its range.
+        fast = hz == 100 if k == "SWV" else width <= 10
+        special = fast and code == 8
+        relay = 7 if special else min(code, 9)
+        setting_code = 7 if special else code
+        base = list(native_adc.step_input(first, dac, band + 4, second, setting_code))
+        if special:
+            base[3] = (_packet(8, 0, 0, 1), 5)
+        v = single(start / 1000)
+        if k == "DNPV":
+            args[2] = galvanostatic.dac(v + sign * amplitude)
+            base = (*base[:17], *base[9:11], *base[17:])
+        else:
+            pos = 7 if k == "SWV" else 6
+            args[pos : pos + 2] = [relay, int(code == 12)]
+            if k == "DPV":
+                # After the monitored quiet branch the host reuses slot 3,
+                # while the unmonitored path biases by one scan increment.
+                args[0] = dac if monitored else galvanostatic.dac(v + sign * inc)
+            if k == "SWV":
+                args[0] = galvanostatic.dac(v + sign * (inc - amplitude))
+        return native_adc.Program(t, tuple(base), _packet(slot, *args), _finish(), 1 if k == "NPV" else 2)
     setup = _setup(first, dac, band, second_filter=second)
     if k == "DNPV":
         setup = (*setup[:17], *setup[9:11], *setup[17:])

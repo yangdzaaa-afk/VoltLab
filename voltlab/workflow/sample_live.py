@@ -12,7 +12,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
-from voltlab.workflow import current_sample, impedance_sample, ocp_sample, sample_bytes
+from voltlab.workflow import current_sample, impedance_sample, ocp_sample, pulse_sample, sample_bytes
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream
@@ -41,11 +41,12 @@ class SampleStream(Stream):
         self.steps = self.program.get("control") == "potential-steps"
         fields = self.audit["operationalPlan"]["fields"]
         self.spectrum = None
+        self.pulses = None
         self._preview_until = 0.0
         if self.program.get("control") == "impedance":
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
             self.interval = self.program["interval"]
-        elif self.steps:
+        elif self.steps or self.program.get("control") == "pulse-scan":
             self.interval = self.program["interval"]
         else:
             self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
@@ -55,6 +56,9 @@ class SampleStream(Stream):
         self.matrix = None
         if self.spectrum:
             self.width, self.words = self.spectrum.compound.size, 0
+        elif self.program.get("control") == "pulse-scan":
+            self.pulses = pulse_sample.PulseData(self.native, self.program, self.audit)
+            self.width, self.words = 4, self.program["words"]
         elif self.method == "OCPT":
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
@@ -109,6 +113,12 @@ class SampleStream(Stream):
         else:
             self.info["名义设定电位 / V"] = float(fields["ei"])
             self.info["灵敏度 / (A/V)"] = float(fields["sens"])
+        if self.pulses:
+            self.info.update(
+                坐标来源="原厂阶梯坐标，相对实际参比，非端子实测电位",
+                电流保护="逐个采样分量检查，保存原码和分量电流",
+                **{"扫描步长 / mV": self.program["incrementMV"]},
+            )
         if self.steps:
             self.info.update(
                 坐标来源="原厂阶跃采样时钟，电位列为 DAC 数字设定值，非端子实测",
@@ -133,7 +143,7 @@ class SampleStream(Stream):
             design=deepcopy(row),
             origin=binding.origin,
             planned=self.program["points"],
-            sample_bytes=self.width,
+            sample_bytes=self.width * self.words if self.pulses else self.width,
             path=None,
         )
         if self.current and self.program["holdPoints"]:
@@ -141,7 +151,10 @@ class SampleStream(Stream):
         profile, _ = offline_profile(
             source,
             settings,
-            has_potential=self.scan or self.current is not None or self.method in ("IMPE", "OCPT"),
+            has_potential=self.scan
+            or self.pulses is not None
+            or self.current is not None
+            or self.method in ("IMPE", "OCPT"),
         )
         super().__init__(
             source,
@@ -162,7 +175,7 @@ class SampleStream(Stream):
         self.preview_deferred = state == "running" and (
             self._cancel()
             or self.count >= self.total
-            or (self.scan or self.ocp is not None)
+            or (self.scan or self.pulses is not None or self.ocp is not None)
             and self.count >= 2
             and remaining <= 0.15
             or self.spectrum is not None
@@ -172,16 +185,16 @@ class SampleStream(Stream):
 
     def _counts(self):
         with self._point_lock:
-            if self.spectrum:
-                return [self.count] * self.spectrum.channels
+            if self.spectrum or self.pulses:
+                return [self.count] * (self.spectrum or self.pulses).channels
             return self.current.counts.copy() if self.current else [self.count]
 
     def _items(self, status, *, counts=None):
         if counts is None:
             counts = self._counts()
         title = self.sample_name + " · " + self.method + " · " + self.label
-        if self.spectrum or self.ocp:
-            items = (self.spectrum or self.ocp).items(title, self.info, status, counts[0])
+        if self.spectrum or self.ocp or self.pulses:
+            items = (self.spectrum or self.ocp or self.pulses).items(title, self.info, status, counts[0])
             return attach_measurement(items, getattr(self, "measurement", None))
         if self.current:
             items = self.current.items(title, self.info, status, counts)
@@ -286,9 +299,9 @@ class SampleStream(Stream):
     def _store_point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
-        if self.ocp or self.spectrum:
-            if self.ocp:
-                self.ocp.append(self.spec, self.count, raw, elapsed)
+        if self.ocp or self.spectrum or self.pulses:
+            if self.ocp or self.pulses:
+                (self.ocp or self.pulses).append(self.spec, self.count, raw, elapsed)
             else:
                 self.spectrum.append(self.spec, self.trace["series"], raw, elapsed)
             with self._point_lock:
@@ -367,6 +380,8 @@ class SampleStream(Stream):
             return self.ocp.matches(items, self.count)
         if self.spectrum:
             return self.spectrum.matches(items)
+        if self.pulses:
+            return self.pulses.matches(items, self.count)
         if self.current:
             return self.current.matches(items)
         name, (_, x, y, _) = items[0]
@@ -517,6 +532,8 @@ class SampleStream(Stream):
                                 row=self.audit["inputPlan"],
                                 words=[raw.hex() for raw in self.spectrum.compound.frames]
                                 if self.spectrum
+                                else self.pulses.words(self.count)
+                                if self.pulses
                                 else self.current.words()
                                 if self.current
                                 else self.ocp.rows[: self.count, 2].tolist()

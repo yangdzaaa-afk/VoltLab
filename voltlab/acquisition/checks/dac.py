@@ -24,3 +24,11 @@ def increment(potential, ratio):
     if not 0 < code <= 0xFFFFFFFF:
         raise ValueError("无效电位增量")
     return code & 0xFFFF, code >> 16
+
+
+def delta(v):
+    # Signed 16.16 in units of the binary32 0.1 mV increment. In particular
+    # 1 mV - 25 mV is not an exact multiple of the native quantum.
+    value = single(v) / single(0.0001) * 65536
+    code = int(value + (2**32 if value < 0 else 0))
+    return code & 65535, (code >> 16) & 65535

@@ -270,7 +270,9 @@ class InternalHost(Host):
             <= n
             <= (
                 256000
-                if self.plan.method in ("CV", "LSV", "i-t", *dummy.STEPS, "STEP")
+                if self.plan.method
+                in ("CV", "LSV", "i-t", *dummy.STEPS, "STEP", "DPV", "NPV", "DNPV", "SWV")
+                and (n * 3 if self.plan.method == "SWV" else n) <= 256000
                 and self.get(OBJ + 0x1348) == 256000
                 and self.get(OBJ + 0x197C) == 0x3500000
                 and self.get(OBJ + 0x1980) == 0x3700000

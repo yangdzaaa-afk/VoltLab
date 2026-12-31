@@ -16,7 +16,7 @@ from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.decoders.step_adc import Steps
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
-from voltlab.experiments import sample_current, sample_impedance, sample_ocp, sample_steps
+from voltlab.experiments import sample_current, sample_impedance, sample_ocp, sample_pulse, sample_steps
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
@@ -28,6 +28,7 @@ METHODS_SUPPORTED = (
     | sample_current.METHODS
     | sample_impedance.METHODS
     | sample_steps.METHODS
+    | sample_pulse.METHODS
 )
 
 
@@ -40,7 +41,7 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
-    if method in ("CA", "CC", "STEP"):
+    if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.METHODS:
         return sample_steps.start(native)
     if method == "i-t":
         return timed_setpoint(native, ratio)
@@ -162,6 +163,7 @@ def resolve(row):
         dict(
             method=method,
             **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
+            **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
             conversions=native.reads,
             chargeLimitC=charge,
             automatic=t.mode == 14,
@@ -189,6 +191,8 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
     t = native.timing
     f = audit["operationalPlan"]["fields"]
     tech = audit["operationalPlan"]["tech"]
+    if tech in sample_pulse.METHODS:
+        return sample_pulse.channel(native, audit["operationalPlan"], coeff)
     if tech in sample_steps.METHODS:
         return Steps(
             tech.upper(),
@@ -272,6 +276,8 @@ def checked(binding, row, program):
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
+    if row["tech"] in sample_pulse.METHODS:
+        potentials.extend((program["lowV"], program["highV"]))
     if row["tech"] in sample_steps.METHODS:
         potentials.extend(
             (program["previewSetpointV"], *program["levelsV"], *program["requestedLevelsV"])
@@ -409,13 +415,19 @@ def execute(
         raise IOError("样品连接关闭未确认")
 
 
+def host_end(program):
+    if program.get("control") == "pulse-scan":
+        return program["hostEnd"]
+    return program.get("control") != "potential-steps"
+
+
 def external_setup(native, method):
     setup = native.setup
-    at = 19 if method == "STEP" else 17
+    at = 19 if method in ("STEP", "DNPV") else 17
     if (
         int.from_bytes(setup[16][0][:2], "little") != 34
         or int.from_bytes(setup[at][0][:2], "little") != 6
-        or method == "STEP"
+        or at == 19
         and setup[17:19] != setup[9:11]
     ):
         raise ValueError("外接选择位置不一致")
@@ -504,15 +516,18 @@ def _execute_adc(
                 link.request(native.request, stream=True)
                 launched = True
                 series["state"] = "receiving"
-                done = collect_windows(
-                    link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
-                )
+                if program.get("control") == "pulse-scan":
+                    done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
+                else:
+                    done = collect_windows(
+                        link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
+                    )
     finally:
         if link.aligned:
             if launched:
-                # Slots 16 and 82 terminate in firmware at their exact count.
-                # Only a premature stop uses ESC and the associated reply.
-                abort = not done or program.get("control") != "potential-steps"
+                # DNPV is host-terminated even at full count. Other pulse scans
+                # and potential steps use ESC only on interrupted reception.
+                abort = not done or host_end(program)
                 ocpt_run._stop(link, abort=abort)
                 receipt = trailer.inspect(trace["stop"])
                 if receipt.marker != (len(ocpt_run.MARKER) if abort else 0):

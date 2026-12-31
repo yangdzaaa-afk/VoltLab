@@ -1,0 +1,112 @@
+"""One validated pulse frame per staircase position, shared by all plotted channels."""
+
+from types import SimpleNamespace
+
+import numpy as np
+
+from voltlab.acquisition import ocpt_run
+from voltlab.acquisition.decoders.scan_axis import staircase
+from voltlab.experiments import sample_pulse
+from voltlab.workflow import sample_bytes
+from voltlab.workflow.components import Components
+
+ARRIVAL = "主机收到时间 / s"
+
+
+class PulseData:
+    def __init__(self, native, program, audit):
+        self.program = p = program
+        self.offset = audit["referenceOffsetV"]
+        area = audit["inputPlan"].get("area")
+        self.area = float(area) if str(area or "").strip() else None
+        self.compound = c = Components(
+            SimpleNamespace(method=p["method"], count=p["points"], timing=native.timing), ARRIVAL
+        )
+        self.channels = c.n
+        if self.channels != p["channels"] or c.size != p["words"] * 4:
+            raise ValueError("脉冲通道及分量与请求不一致")
+        self.parts = np.empty((p["points"], p["words"]))
+        self.axis = None
+
+    def append(self, spec, index, raw, elapsed):
+        c = self.compound
+        if self.axis is None:
+            p = self.program
+            self.axis = staircase(
+                spec, dict(start=p["startV"], stop=p["endV"], increment=p["incrementMV"] / 1000, legs=1)
+            )
+        point = spec.sample(raw, index, 0)
+        self.parts[index] = sample_pulse.currents(spec, point)[0]
+        c.append(
+            index,
+            next(self.axis),
+            SimpleNamespace(values=point.values, components=point.volts, overflow=point.overflow),
+            raw,
+            elapsed,
+        )
+
+    def items(self, title, info, status, count):
+        c = self.compound
+        items = c.items(title, count, dict(info, 接收状态=status, 有效点数=count))
+        parts = self.parts[:count].T.view()
+        parts.flags.writeable = False
+        for name, (_, x, y, _) in items:
+            for j, col in enumerate(parts, 1):
+                name.source[f"采样分量 {j} 电流 / A"] = col
+            if self.offset is not None:
+                name.source["方案折算电位 / V vs. RHE"] = x + self.offset
+            if self.area is not None:
+                name.source["方案折算电流密度 / (mA/cm²)"] = y * 1000 / self.area
+        return items
+
+    def words(self, count):
+        c = self.compound
+        return c.values[:count, 3 + c.n : 3 + c.n + len(c.parts)].tolist()
+
+    def matches(self, items, count):
+        expected = self.items("", {}, "", count)
+        if len(items) != len(expected):
+            return False
+        for (name, (kind, x, y, f)), (other, (k, ex, ey, _)) in zip(items, expected, strict=True):
+            if (
+                kind != k
+                or f is not None
+                or name.technique != other.technique
+                or name.metadata.get("通道") != other.metadata.get("通道")
+                or not np.array_equal(x, ex)
+                or not np.array_equal(y, ey)
+                or not all(
+                    np.array_equal(name.source.get(key), values) for key, values in other.source.items()
+                )
+            ):
+                return False
+        return True
+
+
+def verify(native, spec, items, audit, program, stopped):
+    name, (_, x, _, _) = items[0]
+    count = len(x)
+    if (count < spec.length) != stopped:
+        raise ValueError("脉冲接收点数与结束原因不符")
+    if any(
+        n.metadata.get("样品采集核查") != name.metadata["样品采集核查"]
+        or n.metadata.get(sample_bytes.FIELD) != name.metadata[sample_bytes.FIELD]
+        for n, _ in items
+    ):
+        raise ValueError("脉冲各通道的原码或退出记录不一致")
+    arrivals = name.source[ARRIVAL]
+    if (
+        len(arrivals) != count
+        or not np.all(np.isfinite(arrivals))
+        or arrivals[0] < 0
+        or np.any(np.diff(arrivals) < 0)
+    ):
+        raise ValueError("脉冲接收时钟不连续")
+    data = PulseData(native, program, audit)
+    for i, row in enumerate(sample_bytes._words(name, count, spec.size)):
+        raw = row.tobytes()
+        ocpt_run.validate_counts(raw, spec)
+        sample_pulse.checked_point(spec, raw, i, program["sampleEnvelope"]["maxCurrentA"])
+        data.append(spec, i, raw, arrivals[i])
+    if not data.matches(items, count):
+        raise ValueError("脉冲原码重算与保存的分量或曲线不符")

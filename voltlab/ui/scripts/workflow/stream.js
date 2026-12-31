@@ -104,7 +104,8 @@ function liveMeasurementText(readout) {
               ? [1e9, 'nA']
               : [1e12, 'pA']
     const current = fmt(value * scale) + ' ' + unit
-    values.push(streamLabel('I原始 ', "I raw ") + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
+    const currentLabel = readout.current.difference ? streamLabel('ΔI差值 ', 'ΔI difference ') : streamLabel('I原始 ', "I raw ")
+    values.push(currentLabel + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
   if (readout.potential && Number.isFinite(readout.potential.value)) {

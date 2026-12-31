@@ -1,5 +1,6 @@
 """Validate a saved sample against its own approved step before another output."""
 
+import json
 from dataclasses import asdict
 from hashlib import sha256
 
@@ -24,7 +25,10 @@ def inspect(group, step, items, settings, state, summary):
     context = settings.get("capture", {})
     if (
         not items
-        or (nominal.get("control") not in ("current", "impedance") and len(items) != 1)
+        or (
+            nominal.get("control") not in ("current", "impedance")
+            and len(items) != nominal.get("channels", 1)
+        )
         or settings.get("plannedDeviceCheck") != check
         or any(frozen.get(k) != v for k, v in check.items())
         or settings.get("conditionsFrom") != row
@@ -50,7 +54,9 @@ def inspect(group, step, items, settings, state, summary):
             plan, nominal, audit, items, settings, envelope, summary, stopped=state == "stopped"
         )
     steps = nominal.get("control") == "potential-steps"
-    stopped = steps and state == "stopped"
+    pulse = nominal.get("control") == "pulse-scan"
+    stopped = (steps or pulse) and state == "stopped"
+    host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
         return
     name, (_, x, y, _) = items[0]
@@ -82,9 +88,9 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("window_prefix_hex")
         or "rejected" in series
         or receipt.interrupted
-        or receipt.marker != (0 if steps and not stopped else len(trailer.MARKER))
-        or steps
-        and trace["stop"]["sent"] != (2 if stopped else 0)
+        or receipt.marker != (len(trailer.MARKER) if host_end else 0)
+        or (steps or pulse)
+        and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
         raise ValueError("样品记录的点数、启动或退出证据不完整")
@@ -97,7 +103,7 @@ def inspect(group, step, items, settings, state, summary):
         series.get("request_hex") != native.request.hex()
         or trace.get("applied_request_sha256") != sha256(native.request).hexdigest()
         or trace.get("applied_setup_sha256") != sha256(b"".join(p for p, _ in native.setup)).hexdigest()
-        or series.get("spec") != asdict(spec)
+        or series.get("spec") != json.loads(json.dumps(asdict(spec)))
     ):
         raise ValueError("样品原始请求与标定不符")
     if receipt.excess or "post_stop_range" in series:
@@ -128,7 +134,7 @@ def inspect(group, step, items, settings, state, summary):
         ):
             raise ValueError("静置电位未通过记录回读核对")
     quiet.verify(trace.get("quiet"), nominal.get("quietSeconds", 0), spec, envelope["maxCurrentA"])
-    if steps:
+    if steps or pulse:
         expected = [native.request, *(pkt for pkt, _ in native.finish)]
         actual = trace["steps"][-len(expected) :]
         if (
@@ -139,7 +145,11 @@ def inspect(group, step, items, settings, state, summary):
             )
             or trace.get("digital_setpoint_V") != nominal["previewSetpointV"]
         ):
-            raise ValueError("阶跃请求或退出报文未逐条确认")
+            raise ValueError("阶跃或脉冲请求及退出报文未逐条确认")
+        if pulse:
+            from voltlab.workflow import pulse_sample
+
+            return pulse_sample.verify(native, spec, items, audit, program, stopped)
         _verify_steps(spec, items[0], audit, program, stopped)
     else:
         _verify_points(spec, raw, name.source, x, y, program, series)

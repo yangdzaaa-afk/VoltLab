@@ -10,7 +10,19 @@ from voltlab.experiments.methods import FIELDS, METHODS
 def experiment(method, **changes):
     f = {k: FIELDS[k][1] for k in METHODS[method][1]}
     f.update(ei="0.30007", qt="0", sens="0.001")
-    if method == "step":
+    if method in ("dpv", "npv", "swv", "dnpv"):
+        f.update(ei=".26", ef=".34", si="4")
+        if method != "npv":
+            f.update(amp="25")
+        if method == "swv":
+            f.update(freq="15")
+        else:
+            f.update(sample="0.0167", period="0.2")
+            if method == "dnpv":
+                f.update(width1="0.05", width2="0.045")
+            else:
+                f.update(width="0.05")
+    elif method == "step":
         f.update(steps="0.32:0.3,0.24:0.6,0.30:0.15", cycles="2", dt="0.015")
     else:
         f.update(count="3", pulse="0.125", fast="0.005")
@@ -31,21 +43,28 @@ def transcript(row, fault=None):
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
-    index = 19 if row["tech"] == "step" else 17
+    index = 19 if row["tech"] in ("step", "dnpv") else 17
     for i, (pkt, _) in enumerate(native.setup):
         if i == index:
             tx(ocpt_run._packet(2))
         tx(pkt, startup if pkt == CHECK else b"")
     tx(native.request)
+    width = 4 if program.get("control") == "pulse-scan" else spec.size
+    words = program.get("words", 1)
     wire.words = [
-        int((32768 + (10 if (i // 5) % 2 == 0 else -13)) * spec.divider + i % 5).to_bytes(
-            spec.size, "little"
+        b"".join(
+            int((32768 + (10 if (i // 5) % 2 == 0 else -13) + j * 18) * spec.divider + i % 5).to_bytes(
+                width, "little"
+            )
+            for j in range(words)
         )
         for i in range(spec.length)
     ]
     if fault == "overcurrent":
-        wire.words[4] = (41000 * spec.divider).to_bytes(spec.size, "little")
-    if fault in ("stop", "overcurrent"):
+        wire.words[4] = (41000 * spec.divider).to_bytes(width, "little") * words
+    if fault == "bad_half":
+        wire.words[4] = wire.words[4][:width] + bytes([255]) * width
+    if fault in ("stop", "overcurrent", "bad_half") or row["tech"] == "dnpv":
         wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
     wire.finish_at = len(wire.events)
     for pkt, _ in native.finish:

@@ -31,7 +31,7 @@ def prepare(program, seconds):
     setup = program.setup
     # STEP repeats the initial DAC pair. Automatic sweeps have a third
     # filter *after* the hold and must keep its position.
-    step = int.from_bytes(program.request[:2], "little") == 82
+    step = int.from_bytes(program.request[:2], "little") in (72, 82)
     at = 19 if step else 17
     if (
         len(setup) not in ((21,) if step else (19, 20))

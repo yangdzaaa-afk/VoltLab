@@ -913,6 +913,20 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showSamplePulse(box, program, raw) {
+  const t = instrumentLabel
+  const labels = [raw.sens + ' A/V', t('步长 ', 'Step ') + raw.si + ' mV']
+  if (program.method !== 'NPV') labels.push(t('幅度 ', 'Amplitude ') + raw.amp + ' mV')
+  if (program.method === 'SWV') labels.push(raw.freq + ' Hz')
+  else {
+    const widths = program.method === 'DNPV' ? raw.width1 + ' + ' + raw.width2 : raw.width
+    labels.push(t('脉宽 ', 'Width ') + widths + ' s', t('采样窗 ', 'Window ') + raw.sample + ' s', t('周期 ', 'Period ') + raw.period + ' s')
+  }
+  box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
+  if (program.words > 1) box.append(el('p', t('按两次采样电流分别检查越限。', 'Current limits apply to both readings separately.')))
+  if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))
+}
+
 function showSampleSteps(box, program, raw) {
   const t = instrumentLabel, dt = Number(program.interval.toPrecision(7))
   const levels = program.levelsV.slice(0, program.segments).map((v,i) =>
@@ -1075,6 +1089,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     else if (program.control !== 'open-circuit' && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
+    if (program.control === 'pulse-scan') showSamplePulse(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds) {

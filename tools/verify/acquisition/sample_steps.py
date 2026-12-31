@@ -74,6 +74,20 @@ def compare(host, row, abort=False, *, record=None):
     count = host.get(OBJ + 0x1340)
     assert count == (0 if abort else source.count)
     spec = sample_route.channel(native, audit, dict(zero=host.f(0x1820), gain=host.f(0x1828)))
+    check_control(host, native, program, spec, abort)
+    charge = 0.0
+    for i, (x, y) in enumerate(zip(host.series(X, count), host.series(Y, count), strict=True)):
+        point = spec.sample(host.raw[i * spec.size : (i + 1) * spec.size], i, charge)
+        charge = point.charge
+        assert x == single((i + 1) * spec.interval), (i, x, spec.interval)
+        expected_y = charge if source.method == "CC" else point.value
+        assert expected_y == y, (i, y, expected_y)
+        if record is not None:
+            assert (x, y) == (saved_x[i], saved_y[i]), (i, x, y, saved_x[i], saved_y[i])
+    return count
+
+
+def check_control(host, native, program, spec, abort, *, host_end=False):
     assert bool(host.codes) == bool(host.seconds)
     assert [quiet.current(raw, spec) for raw in host.codes] == host.current
     setup = sample_route.external_setup(native, program["method"])
@@ -96,22 +110,15 @@ def compare(host, row, abort=False, *, record=None):
         ):
             n += 1
         delays[n - 1] += ms
-    if abort:
-        delays[before_exit - 1] -= 100
+    if abort or host_end:
+        delays[before_exit - 1] -= 100 if abort else 200
     for i, ((tx, echo), (packet, delay)) in enumerate(zip(host.records, expected, strict=True)):
         assert tx == ECHO + packet and echo == ECHO, (i, tx.hex(), packet.hex())
         assert delays[i] == delay, (i, delay, delays[i], host.waits)
-    assert host.tx == b"".join(tx for tx, _ in host.records)
-    charge = 0.0
-    for i, (x, y) in enumerate(zip(host.series(X, count), host.series(Y, count), strict=True)):
-        point = spec.sample(host.raw[i * spec.size : (i + 1) * spec.size], i, charge)
-        charge = point.charge
-        assert x == single((i + 1) * spec.interval), (i, x, spec.interval)
-        expected_y = charge if source.method == "CC" else point.value
-        assert expected_y == y, (i, y, expected_y)
-        if record is not None:
-            assert (x, y) == (saved_x[i], saved_y[i]), (i, x, y, saved_x[i], saved_y[i])
-    return count
+    assert host.tx == b"".join(
+        tx + (bytes([27, 27]) if host_end and not abort and i == before_exit else b"")
+        for i, (tx, _) in enumerate(host.records, 1)
+    )
 
 
 def design(tech, code, ms, quiet_seconds=0.0, start=0.007954):

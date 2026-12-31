@@ -58,7 +58,14 @@ def verify(items):
         total = sum(len(x) for _, (_, x, _, _) in items)
         if width * total > 128 * 1024 * 1024:
             raise ValueError("样品原码总长度异常")
-        if len(items) == 1:
+        if name.metadata.get("样品采集核查", {}).get("series", {}).get("spec", {}).get("method") in (
+            "SWV",
+            "DPA",
+            "DDPA",
+        ):
+            # All derived channels came from one frame, unlike a CP hold.
+            digest.update(_words(name, len(items[0][1][1]), width))
+        elif len(items) == 1:
             digest.update(_words(name, total, width))
         else:
             # CP potential and hold-current channels interleave on the wire.
