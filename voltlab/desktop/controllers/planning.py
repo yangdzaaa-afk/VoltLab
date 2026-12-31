@@ -41,6 +41,8 @@ def probe_port(_api, _cmd, p):
 
 
 def preview_wave(_api, _cmd, p):
+    from voltlab.experiments.sample_preparation import SUPPORTED, prepare_sample_summary
+
     from .plan_status import status
 
     report = waveform(p)
@@ -50,6 +52,8 @@ def preview_wave(_api, _cmd, p):
         {k: v for k, v in p.items() if k not in ("paper", "detail")}
     )
     report["nativeProgram"] = status(report["coordinateAudit"])
+    if p["tech"] in SUPPORTED:
+        report["samplePreparation"] = prepare_sample_summary(report["coordinateAudit"], report)
     return report
 
 

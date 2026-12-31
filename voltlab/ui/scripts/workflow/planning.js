@@ -402,6 +402,35 @@ function planAcquisitionInfo(program) {
   return box
 }
 
+function samplePreparation(nominal) {
+  const info = el('dl', '')
+  info.className = 'planRecording'
+  const add = (zh, en, value) => info.append(el('dt', planLabel(zh, en)), el('dd', value))
+  const number = value => String(Number(value.toPrecision(12)))
+  const unit = (value, suffix) => number(value) + ' ' + suffix
+  if (nominal.cutoff) {
+    add('实际恒电位（原始参比）', 'Hold potential (raw reference)', unit(nominal.setpointV, 'V'))
+    const cutoff = nominal.cutoff
+    add('采集截止目标', 'Acquisition cutoff target', unit(cutoff.timeS, 's') +
+      (cutoff.chargeC == null
+        ? ''
+        : planLabel(' 或 |Q| ≥ ', ' or |Q| ≥ ') + unit(cutoff.chargeC, 'C') + planLabel('（先达到）', ' (whichever comes first)')))
+  } else {
+    add('实际起点 → 最终终点（原始参比）', 'Start → final endpoint (raw reference)', unit(nominal.startV, 'V') + ' → ' + unit(nominal.endV, 'V'))
+    if (nominal.segments != null)
+      add('设定扫描下限 / 上限（原始参比）', 'Configured lower / upper sweep limits (raw reference)', unit(nominal.lowV, 'V') + ' / ' + unit(nominal.highV, 'V'))
+    add('起始扫描方向', 'Initial scan direction', nominal.direction === 'increasing'
+      ? planLabel('正向（电位升高）', 'Increasing potential')
+      : planLabel('反向（电位降低）', 'Decreasing potential'))
+    add('扫速 · 步长', 'Scan rate · increment', unit(nominal.scanRateVPerS * 1000, 'mV/s') + ' · ' + unit(nominal.stepV * 1000, 'mV'))
+  }
+  add('名义采样间隔', 'Nominal sample interval', unit(nominal.intervalS, 's'))
+  add('名义采集时间上限（不含静置）', 'Nominal acquisition limit (excluding quiet time)', unit(nominal.acquisitionDurationS, 's'))
+  add('静置 · 总时长上限', 'Quiet time · total time limit', unit(nominal.quietS, 's') + ' · ' + unit(nominal.durationS, 's'))
+  add('名义点数上限（每通道）', 'Nominal point limit (per channel)', nominal.sampleCount.toLocaleString())
+  return info
+}
+
 function planReport(d) {
   const box = $('notes')
   const extra = el('div', '')
@@ -417,7 +446,12 @@ function planReport(d) {
   if (d.coordinateAudit) {
     const audit = d.coordinateAudit
     const summary = el('details', '')
+    summary.open = Boolean(d.samplePreparation)
     summary.append(el('summary', planLabel('实际设定与默认显示标度（仅预览）', 'Physical setpoints and default display scales (preview only)')))
+    if (d.samplePreparation) {
+      summary.append(samplePreparation(d.samplePreparation))
+      summary.append(el('p', planLabel('真实样品：上述数值仅为名义计划；实际采样时序、量程与终止动作尚待独立现场核验，不能用于真实样品启动。', 'Real samples: nominal plan only. Actual timing, range and stop behavior require separate on-site validation. Sample runs cannot be started.')))
+    }
     summary.append(el('p', audit.referenceOffsetV == null
       ? planLabel('参比条件未完整：原始电位，不推断 RHE。', 'Reference incomplete: original volts, no inferred RHE.')
       : planLabel('E_RHE = E_raw + ', 'E_RHE = E_raw + ') + audit.referenceOffsetV.toPrecision(8) + ' V'))
@@ -431,7 +465,11 @@ function planReport(d) {
       if (String(value).trim() === '') continue
       resolved.append(el('dt', planCatalogLabel(defs[key]?.[0] || key)), el('dd', String(value)))
     }
-    summary.append(resolved)
+    if (d.samplePreparation) {
+      const all = el('details', '')
+      all.append(el('summary', planLabel('完整原始参比参数', 'All raw-reference settings')), resolved)
+      summary.append(all)
+    } else summary.append(resolved)
     extra.append(summary)
   }
   if (d.recording.length) {
