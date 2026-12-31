@@ -11,6 +11,10 @@ async function init() {
   bind('benchStart', instrumentDialog)
   bind('runPlanBench', plannedInstrumentDialog)
   bind('runPlanSample', plannedSampleDialog)
+  bind('sampleConnection', async () => {
+    assertPlanReady()
+    if (await api('sampleConnection', {})) await refreshSampleEntry()
+  })
   bind('trySignal', () => signalInput.open(code(tech)))
   bind('more', tools)
   bind('wave', () => switchView('wave'))

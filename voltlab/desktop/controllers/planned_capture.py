@@ -386,6 +386,7 @@ def _start(api, p):
         envelope = sample_route.checked(binding, row, program)
         if (dict(program, sampleEnvelope=envelope) != checked
                 or coordinates["operationalPlan"]["fields"] != raw
+                or p["port"] != envelope.get("devicePort", p["port"])
                 or p["port"] not in capture.candidates()
                 or api._capture.sequence_slot is not None
                 or any(p.get(k, False) is not False for k in ("acceptNativeFrequencyGrid", "acceptAlertOnly",

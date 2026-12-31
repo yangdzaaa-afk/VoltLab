@@ -96,6 +96,8 @@ class Workspace:
     def __init__(self):
         self.sequence_slot = None  # trusted host callback, never provided by a JS payload
         self.station = None
+        self.session_binding = None
+        self.configuring = False
         self.sample_binding = None  # host-only; never populated by a browser payload
         self.plan_offer = None
         self.we1_review = None
@@ -106,6 +108,8 @@ class Workspace:
         self.ids = []
 
     def check(self, command):
+        if self.configuring and command in MUTATIONS:
+            raise ValueError("请先完成本机工作站设置")
         if command in MUTATIONS:
             if command not in ("instrumentWe1PlanStart", "instrumentPlanStart"):
                 self.we1_review = None

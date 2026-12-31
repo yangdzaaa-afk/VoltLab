@@ -1,0 +1,241 @@
+"""Windows native setup and WebView2 sample i-t. Memory USB only, isolated configuration."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import traceback
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def main():
+    root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
+    home = Path(root.name)
+    for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
+        d = home / k
+        d.mkdir()
+        os.environ[k] = str(d)
+    os.environ["TMP"] = os.environ["TEMP"]
+    os.environ.pop("VOLTLAB_STATION", None)
+    import serial
+    import webview
+    from pytest import MonkeyPatch
+    from serial.tools import list_ports
+
+    from tests.desktop.test_sample_route import Wire, design
+    from tools.check_desktop import controls
+    from voltlab.acquisition import chi660, station
+    from voltlab.acquisition import sample_route as bindings
+    from voltlab.acquisition.link660 import _firmware, exchange
+    from voltlab.desktop.controllers import capture, files, planning
+    from voltlab.desktop.windows import Windows
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import sessions
+
+    mp = MonkeyPatch()
+
+    def deny(*a, **k):
+        raise AssertionError("no external access")
+
+    mp.setattr(serial, "Serial", deny)
+    mp.setattr(station, "configured", deny)
+    mp.setattr(planning, "probe", deny)
+    mp.setattr(
+        list_ports,
+        "comports",
+        lambda: [SimpleNamespace(vid=0x10C4, pid=0xEA60, serial_number="SYNTHETIC-ONLY", device="COM8")],
+    )
+    for mod in (capture, planning):
+        mp.setattr(mod, "candidates", lambda: ["COM8"])
+    mp.setattr(planning, "port_report", lambda: "模拟")
+    mp.setattr(files, "example_files", lambda: [])
+    mp.setattr(capture.device_gate, "blocked", lambda p: False)
+    calls = []
+
+    @contextmanager
+    def synthetic(port, *, trace, expected_usb_serial):
+        assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
+        native, program, _ = sample_route.resolve(design())
+        wire = Wire(native, program["points"], None)
+        calls.append(wire)
+        try:
+            exchange(wire)
+            trace["firmware"] = _firmware(wire)
+            yield chi660.Link(wire, trace)
+        finally:
+            trace["closed"] = True
+
+    mp.setattr(bindings, "_local_link", synthetic)
+    host = Windows(hidden=True)
+    api = host.create()
+    res = []
+
+    ev = None
+
+    def act():
+        nonlocal ev
+        ev, until, click = controls(api._window, timeout=8)
+        until(
+            "document.querySelector('#methods [data-method-key]') && document.getElementById('plot').naturalWidth>0",
+            "加载",
+        )
+
+        def button(title, root="#body"):
+            func = (
+                "Array.from(document.querySelectorAll("
+                + json.dumps(root + " button")
+                + ")).find(b=>b.innerText.trim()==="
+                + json.dumps(title)
+                + " && b.getClientRects().length)"
+            )
+            until("(" + func + ") && !(" + func + ").disabled", title)
+            ev(func + ".click();true")
+
+        def fill(selector, val):
+            expr = f"document.querySelector({json.dumps(selector)})"
+            until(
+                expr + " && !" + expr + ".disabled && " + expr + ".getClientRects().length",
+                "可编辑 " + selector,
+            )
+            ev(
+                "(()=>{let e="
+                + expr
+                + ";e.focus();e.value="
+                + json.dumps(val)
+                + ";e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));e.blur()})();true"
+            )
+            assert ev(expr + ".value") == val, selector
+
+        def visible(title):
+            return f"document.querySelector('#box[open]') && document.querySelector('#box').innerText.includes({json.dumps(title)})"
+
+        from System import Action
+
+        owner = api._window.native
+        native_result = []
+
+        def operate_native():
+            try:
+                for modal in owner.OwnedForms:
+                    if modal.Text.endswith("本机工作站"):
+                        f = {ctrl.Name: ctrl for ctrl in modal.Controls}
+                        try:
+                            assert "SYNTHETIC-ONLY" in f["ports"].Text
+                            f["connection"].Text = "Windows synthetic USB"
+                            f["current"].Text = "1"
+                            f["low"].Text = "-0.5"
+                            f["high"].Text = "0.8"
+                            f["tolerance"].Text = "50"
+                            f["save"].PerformClick()
+                            assert f["status"].Text
+                            f["ack"].Checked = True
+                            f["save"].PerformClick()
+                            native_result.append(True)
+                        except Exception:
+                            modal.Close()
+                            raise
+            except Exception:
+                traceback.print_exc()
+                native_result.append(False)
+
+        click('#methods [data-method-key="it"]')
+        until("!document.querySelector('#sampleConnection').hidden", "设备入口")
+        fill("#kind", "total")
+        fill("#offset", "0.3")
+        fill("#area", "0.25")
+        if ev("document.querySelector('#basis').value") != "rhe":
+            fill("#basis", "rhe")
+        for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt="0").items():
+            fill("#field_" + k, v)
+
+        fill("#field_sens", "0.001")
+        time.sleep(0.6)
+        click("#sampleConnection")
+        for i in range(50):
+            time.sleep(0.08)
+            owner.Invoke(Action(operate_native))
+            if native_result:
+                break
+        print("Native confirmation checked:", native_result)
+        assert native_result == [True]
+        until("!document.querySelector('#runPlanSample').hidden", "sample run")
+        click("#runPlanSample")
+        until(visible("Windows synthetic USB"), "profile")
+        assert not calls
+        click("#body input[type=checkbox]")
+        button("开始样品测量")
+        until(
+            "document.querySelector('#live').innerText.includes('12') || document.querySelector('#status').innerText.includes('12')",
+            "samples",
+        )
+        for _ in range(80):
+            if api._session and not api._session.thread.is_alive() and not api._capture.pending:
+                break
+            time.sleep(0.1)
+        s = api._session
+        print(
+            "END",
+            s.state,
+            s.count,
+            s.error,
+            s.trace.get("exit_sequence"),
+            s.trace.get("digital_setpoint_V"),
+        )
+        assert s.state == "complete" and s.count == 12 and s.trace["closed"] and len(calls) == 1
+        items, settings, state = sessions.load(s.path)
+        assert state == "complete" and len(items[0][1][1]) == 12
+        md = items[0][0].metadata
+        design_row = md["实验方案"]
+        print(
+            "VLT",
+            state,
+            design_row["basis"],
+            design_row["fields"]["ei"],
+            design_row["area"],
+            md["样品采集核查"]["connection_check"]["target_V"],
+        )
+        assert (
+            float(design_row["fields"]["ei"]) == 0.55
+            and design_row["basis"] == "rhe"
+            and float(design_row["area"]) == 0.25
+        )
+        assert md["样品采集核查"]["connection_check"]["target_V"] == 0.25
+        assert s.trace["exit_sequence"] == "sent" and calls[0].at == len(calls[0].events)
+
+    def start():
+        try:
+            act()
+            res.append(True)
+        except Exception:
+            traceback.print_exc(limit=5)
+            try:
+                print(
+                    ev(
+                        "[...document.querySelectorAll('#status,#live,#box[open] #body,#caption,#total,#samplePlanStatus')].map(e=>[e.id,e.innerText.slice(-290)])"
+                    )
+                )
+            except Exception:
+                pass
+        finally:
+            if (s := api._session) and s.thread.is_alive():
+                s.close()
+            for wnd in reversed(list(webview.windows)):
+                wnd.destroy()
+
+    try:
+        webview.start(start, gui="edgechromium", private_mode=True)
+    finally:
+        host.shutdown()
+        mp.undo()
+        root.cleanup()
+        if home.exists():
+            raise RuntimeError(f"临时数据未清理 {home}")
+    if not res:
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

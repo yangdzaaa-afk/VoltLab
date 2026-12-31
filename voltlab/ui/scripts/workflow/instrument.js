@@ -923,6 +923,8 @@ async function refreshSampleEntry() {
   const button = $('runPlanSample'), note = $('samplePlanStatus')
   if (!button || !note) return
   const revision = ++sampleEntryRevision, method = tech
+  const setup = $('sampleConnection')
+  if (setup) setup.hidden = method !== 'it'
   button.hidden = button.disabled = true
   note.textContent = instrumentLabel('正在核对样品测量条件…', 'Checking measurement readiness…')
   try {
@@ -930,7 +932,9 @@ async function refreshSampleEntry() {
     if (revision !== sampleEntryRevision || tech !== method) return
     const ready = Array.isArray(scopes) && scopes.includes('sample')
     button.hidden = button.disabled = !ready
-    note.textContent = ready ? '' : sampleUnavailable(method)
+    note.textContent = ready ? '' : setup && method === 'it'
+      ? instrumentLabel('先选择本机 USB 和保护范围。端子实际关断尚待独立核验。', 'Choose USB and limits. Physical shutdown still needs independent verification.')
+      : sampleUnavailable(method)
   } catch {
     if (revision !== sampleEntryRevision || tech !== method) return
     note.textContent = method !== 'it' ? sampleUnavailable(method) : instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
@@ -1002,10 +1006,15 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       : instrumentLabel('仅内置 1 kΩ 电阻 · 不是样品测量', 'Internal 1 kΩ resistor only · not a sample measurement')
   box.append(el('strong', heading))
   if (sample) {
-    box.append(el('p', instrumentLabel('已审核的样品接线：', 'Reviewed sample connection: ') + envelope.connection))
+    box.append(el('p', instrumentLabel('接线或负载  ', 'Reviewed sample connection: ') + envelope.connection))
     box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
     if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
-    if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设备配置核准记录：', 'Approved device configuration record: ') + envelope.evidence))
+    if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
+    if (Number.isFinite(program.previewSetpointV)) {
+      box.append(el('p', program.requiresDeviceRatio
+        ? instrumentLabel('宽量程电位将按本机标定系数编码。', 'The wide range uses calibration read from the instrument.')
+        : instrumentLabel('数字设定值（实际参比） ', 'Digital setpoint vs. reference ') + program.previewSetpointV + ' V'))
+    }
     if (program.hardwareVerified !== true) box.append(el('p', instrumentLabel('此方案已通过软件审核，尚无实机通过记录。', 'Plan passed software review; no verified hardware result yet.')))
   }
   if (we1 && impedance) {
@@ -1223,7 +1232,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   dialog(sample ? instrumentLabel('核对并测量样品', 'Review and acquire sample') : instrumentLabel('核对实验方案并采集', 'Review and acquire plan'), [box])
   const info = await api('instrumentInfo', { target: 'local' })
   if (!box.isConnected || !$('box').open) return
-  const port = select([['', instrumentLabel('选择端口', 'Choose port')], ...info.ports.filter(p => !(info.blockedPorts || []).includes(p)).map(p => [p, p])])
+  const port = select([['', instrumentLabel('选择端口', 'Choose port')], ...info.ports.filter(p => !(info.blockedPorts || []).includes(p) && (!sample || !envelope.devicePort || p === envelope.devicePort)).map(p => [p, p])])
   if (port.options.length === 2) port.selectedIndex = 1
   const isolated = el('input', '')
   isolated.type = 'checkbox'
@@ -1260,7 +1269,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const update = () => { go.disabled = attempted || !port.value || !isolated.checked || (!!endpoint && !endpoint.checked) }
   if (endpoint) endpoint.onchange = update
   port.onchange = isolated.onchange = update
-  statusLine.textContent = info.ports.length ? '' : instrumentLabel('未发现可用端口。', 'No available ports.')
+  statusLine.textContent = port.options.length > 1 ? '' : instrumentLabel('未发现可用端口。', 'No available ports.')
   box.append(line(instrumentLabel('本机端口', 'Local port'), port), confirmation, go)
   update()
 }
