@@ -4,6 +4,7 @@ No serial port is opened at import. Operations are explicit, synchronous and
 exclusive. A byte echo is not a command acknowledgement or an output monitor.
 """
 
+import gc
 from contextlib import contextmanager
 from time import perf_counter, sleep
 
@@ -90,6 +91,25 @@ class Link:
             sleep(0.2)
             # exchange checks the queue before writing even the first token.
             exchange(self.port, frames=frames)
+
+    def _deposit_request(self, step, packet):
+        # A cyclic collection in the plot thread can suspend every Python
+        # thread between 55, AA and the slot body. Defer automatic collections
+        # only across these three bounded writes. Restore the caller's policy
+        # before ADC integration, cancellation, or any subsequent command.
+        active = gc.isenabled()
+        start = perf_counter()
+        try:
+            if active:
+                gc.disable()
+            self._exchange(step, record_echo=True, psa_monitor=True)
+            step["body_started"] = True
+            if self.port.write(packet) != len(packet):
+                raise IOError("沉积监测请求只写入了部分字节")
+        finally:
+            if active:
+                gc.enable()
+            step["send_ms"] = round((perf_counter() - start) * 1000, 3)
 
     def _resume(self):
         """First handshake after ESC only. Never match against stored sample bytes.
@@ -309,6 +329,8 @@ class Link:
                 ):
                     raise IOError("需先发送退出请求")
                 self._resume()
+            elif psa_monitor:
+                self._deposit_request(step, packet)
             else:
                 ft_exit = (
                     slot == 1
@@ -319,7 +341,6 @@ class Link:
                 self._exchange(
                     step,
                     record_echo=current_monitor or impedance or ft_exit or after_passive,
-                    psa_monitor=psa_monitor,
                 )
             if impedance:
                 step["body_started"] = True
@@ -333,9 +354,9 @@ class Link:
                 )
             ):
                 raise ValueError("交流波形表长度异常")
-            if after_passive or psa_monitor:
+            if after_passive:
                 step["body_started"] = True
-            if p.write(packet) != len(packet):
+            if not psa_monitor and p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
             if table is not None:
                 # At 115200 baud a full 61,440-word table takes at least

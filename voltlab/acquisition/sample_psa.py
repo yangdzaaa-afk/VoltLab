@@ -113,7 +113,14 @@ def _deposit(link, decoder, series, received, cancel, start):
         if decoder.deposited >= decoder.program["depositionGuardPoints"]:
             raise IOError("沉积记录达到接收容量，已停止")
         raw = link.request(MONITOR, size=4, timeout=0.55, wait_ms=1)
-        handshake = link.steps[-1]["echo"]
+        poll = link.steps[-1]
+        handshake = poll["echo"]
+        # Completed repeats are compressed. Keep the slowest send and its
+        # ordinal, rather than misrepresenting the first poll as typical.
+        if poll["send_ms"] > series.get("slowest_poll", {}).get("send_ms", -1):
+            series["slowest_poll"] = dict(
+                poll=decoder.deposited + 1, send_ms=poll["send_ms"], echo=handshake
+            )
         if handshake[-1]["rx"] == "55AA":
             series.setdefault("monitor_echoes", []).append(
                 dict(poll=decoder.deposited + 1, echo=handshake)

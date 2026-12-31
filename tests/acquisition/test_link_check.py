@@ -267,3 +267,67 @@ def test_only_psa_polls_can_wait_for_a_single_duplicate_before_aa(monkeypatch, m
     assert wire.tx == [b"\x55", b"\xaa"] and clock[0] <= link660.TIMEOUT + 0.002
     if mode == "extra":
         assert wire.buf == b"\xab"
+
+
+@pytest.mark.parametrize("fault", ["ok", "mismatch", "partial", "caller_disabled", "ordinary"])
+def test_monitor_defers_gc_only_until_body_and_restores_on_error(fault):
+    import gc
+
+    from voltlab.acquisition import chi660, sample_psa
+
+    before = gc.isenabled()
+    try:
+        if fault == "caller_disabled":
+            gc.disable()
+        else:
+            gc.enable()
+        original = gc.isenabled()
+        status = []
+
+        class Wire:
+            timeout = link660.TIMEOUT
+            data = bytearray()
+
+            @property
+            def in_waiting(self):
+                return len(self.data)
+
+            def write(self, packet):
+                status.append((packet, gc.isenabled()))
+                if packet == sample_psa.MONITOR:
+                    if fault == "partial":
+                        return len(packet) - 1
+                    self.data.extend(b"data")
+                elif packet == b"\xaa" and fault == "mismatch":
+                    self.data.extend(b"\x55\xe0")
+                else:
+                    self.data.extend(packet)
+                return len(packet)
+
+            def read(self, n):
+                if n == 4:
+                    assert gc.isenabled() is original
+                out = bytes(self.data[:n])
+                del self.data[:n]
+                return out
+
+        s = dict(
+            load="sample",
+            external=True,
+            state="depositing",
+            spec=dict(method="i-t" if fault == "ordinary" else "PSA"),
+        )
+        link = chi660.Link(Wire(), dict(series=s, quiet={}))
+        if fault in ("mismatch", "partial"):
+            with pytest.raises(OSError):
+                link.request(sample_psa.MONITOR, size=4)
+            assert s["failed_transaction"]["body_started"] == (fault == "partial")
+        else:
+            assert link.request(sample_psa.MONITOR, size=4) == b"data"
+        assert gc.isenabled() is original
+        assert [a for a, _ in status] == [b"\x55", b"\xaa"] + (
+            [] if fault == "mismatch" else [sample_psa.MONITOR]
+        )
+        assert all(active == (fault == "ordinary") for _, active in status)
+    finally:
+        (gc.enable if before else gc.disable)()
