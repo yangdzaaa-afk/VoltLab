@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main():
+def main(*, current=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -25,6 +25,7 @@ def main():
     from pytest import MonkeyPatch
     from serial.tools import list_ports
 
+    from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for
     from tests.desktop.test_sample_route import Wire
     from tools.check_desktop import controls
@@ -62,9 +63,13 @@ def main():
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
-        expected_row = row_for(technique, quiet_seconds[technique])
-        if technique == "it":
+        technique = "cp" if current else ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
+        expected_row = (
+            experiment(switch="potential") if current else row_for(technique, quiet_seconds[technique])
+        )
+        if current:
+            wire = transcript(expected_row).wire
+        elif technique == "it":
             native, program, _ = sample_route.resolve(expected_row)
             wire = Wire(native, program["points"], None)
         else:
@@ -162,10 +167,36 @@ def main():
         if ev("document.querySelector('#basis').value") != "rhe":
             fill("#basis", "rhe")
         time.sleep(0.45)
-        for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
-            fill("#field_" + k, v)
+        if current:
+            click('#methods [data-method-key="cp"]')
+            until("$('field_anodic') && $('currentBasis')?.value==='density'", "恒流密度输入")
+            assert ev("Number($('field_current').value)<0 && Number($('field_anodic').value)>0")
+            expected = experiment(switch="potential")["fields"]
+            for k in (
+                "current",
+                "anodic",
+                "cathTime",
+                "anTime",
+                "el",
+                "eh",
+                "lowT",
+                "highT",
+                "segments",
+                "dt",
+                "switch",
+            ):
+                selector = "#field_" + k
+                ev(
+                    "document.querySelector("
+                    + json.dumps(selector)
+                    + ").closest('details')?.setAttribute('open','');true"
+                )
+                fill(selector, expected[k])
+        else:
+            for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
+                fill("#field_" + k, v)
 
-        fill("#field_sens", "0.001")
+            fill("#field_sens", "0.001")
         time.sleep(0.6)
         click("#enqueue")
         until("queue.length===1", "加入 i–t")
@@ -180,6 +211,43 @@ def main():
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if current:
+            assert not calls and ev(visible("保持期间的实测电流")) and ev(visible("-0.05 mA"))
+            assert ev(visible("接受 CP 按电位换向"))
+            click("#body input[type=checkbox]")
+            assert ev(
+                "[...$('body').querySelectorAll('button')].some(b=>b.innerText==='开始样品测量'&&b.disabled)"
+            )
+            click("#body input[type=checkbox]:not(:checked)")
+            button("开始样品测量")
+            until(
+                "!playing && !livePending && !$('png').disabled && $('status').innerText.includes('Potential (V vs. RHE)') && $('live').innerText.includes('保持电流 6 点') && $('plot').complete && $('plot').naturalWidth>0",
+                "恒流实窗曲线",
+            )
+            session = api._session
+            assert session.state == "complete", session.error
+            assert len(calls) == 1 and calls[0].at == len(calls[0].events)
+            items, opts, state = sessions.load(session.path)
+            assert state == "complete" and opts["conditionsFrom"]["currentBasis"] == "density"
+            assert [len(d[1]) for _, d in items] == [10, 6]
+            assert items[0][0].source["设定电流 / mA"][0] == -0.05
+            assert opts["conditionsFrom"]["basis"] == "rhe"
+            print("CP VLT reopened", session.count, ev("$('live').innerText"), flush=True)
+            click("#wave")
+            until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
+            click("#sampleQueue")
+            until(visible("开始样品序列"), "核对恒流序列")
+            assert ev(visible("电位换向，最多")) and ev(visible("保持期间的实测电流"))
+            assert not ev(visible("undefined"))
+            click("#body input[type=checkbox]")
+            click("#body input[type=checkbox]:not(:checked)")
+            button("开始样品序列")
+            until("!deviceQueue.active && !playing && !livePending && !$('box').open", "配方序列结束")
+            assert len(calls) == 2 and api._session is not session
+            assert api._session.state == "complete" and api._session.path != session.path
+            assert sessions.load(api._session.path)[2] == "complete"
+            print("CP sequence accepted", api._session.count, flush=True)
+            return
         assert not calls and ev(visible("起始电位静置 2 s"))
         click("#body input[type=checkbox]")
         button("开始样品测量")
@@ -388,4 +456,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
+    main(current=parser.parse_args().current)

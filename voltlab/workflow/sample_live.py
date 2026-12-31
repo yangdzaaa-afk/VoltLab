@@ -11,6 +11,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
+from voltlab.workflow import current_sample
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
 from voltlab.workflow.streaming import Stream
@@ -37,13 +38,21 @@ class SampleStream(Stream):
         self.scan = self.method in ("CV", "LSV")
         fields = self.audit["operationalPlan"]["fields"]
         self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
-        self.width = 3 if self.native.timing.mode == 14 else self.native.timing.mode
-        self.words = self.native.reads
+        self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
+        self.current = None
+        self.matrix = None
+        if self.program.get("control") == "current":
+            self.current = current_sample.CurrentData(
+                self.program, self.interval, self.audit["referenceOffsetV"], self.area
+            )
+            self.width, self.words = current_sample.width(self.program), 1
+        else:
+            self.width = 3 if self.native.timing.mode == 14 else self.native.timing.mode
+            self.words = self.native.reads
+            self.matrix = np.empty((self.native.timing.count, 9 if not self.scan else 12 + self.words))
         self.names = [
             f"原码字节 {i * self.width + 1}–{(i + 1) * self.width} / LE" for i in range(self.words)
         ]
-        self.area = float(row["area"]) if str(row.get("area", "")).strip() else None
-        self.matrix = np.empty((self.native.timing.count, 9 if not self.scan else 12 + self.words))
         self.info = {
             "格式": "VoltLab 样品 USB",
             "来源": self.label,
@@ -53,13 +62,22 @@ class SampleStream(Stream):
             "输入方案标度审核": deepcopy(self.audit),
             "采样间隔 / s": self.interval,
             "坐标来源": "方案间隔乘以序号；另存接收时钟和原厂累加时间",
-            "名义设定电位 / V": float(self.audit["operationalPlan"]["fields"]["ei"]),
             "电流方向": "氧化为正",
-            "灵敏度 / (A/V)": float(self.audit["operationalPlan"]["fields"]["sens"]),
             "每点字节数": self.width * self.words,
             "计划点数": self.native.timing.count,
             "电流检查限值 / A": envelope["maxCurrentA"],
         }
+        if self.current:
+            self.info.update(
+                坐标来源="各通道独立计时，另存全程累计采样时间和接收时钟",
+                保持通道=bool(self.program["holdPoints"]),
+                控制电流说明="设定电流为方案值，电位为实测值。仅电位保持时测电流。",
+                结束方式="电位换向" if self.program["variable"] else "按计划结束",
+                总保护点数=self.native.timing.count,
+            )
+        else:
+            self.info["名义设定电位 / V"] = float(fields["ei"])
+            self.info["灵敏度 / (A/V)"] = float(fields["sens"])
         if "quietSeconds" in self.program:
             self.info["静置时间 / s"] = self.program["quietSeconds"]
             self.info["静置说明"] = "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
@@ -81,7 +99,11 @@ class SampleStream(Stream):
             sample_bytes=self.width,
             path=None,
         )
-        profile, _ = offline_profile(source, settings, has_potential=self.scan)
+        if self.current and self.program["holdPoints"]:
+            source.phased, source.lengths = True, self.current.lengths
+        profile, _ = offline_profile(
+            source, settings, has_potential=self.scan or self.current is not None
+        )
         super().__init__(
             source,
             dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
@@ -100,11 +122,19 @@ class SampleStream(Stream):
         )
         return self.preview_deferred
 
-    def _items(self, status, *, count=None):
-        if count is None:
-            with self._point_lock:
-                count = self.count
-        name = TraceName(self.sample_name + " · " + self.method + " · " + self.label)
+    def _counts(self):
+        with self._point_lock:
+            return self.current.counts.copy() if self.current else [self.count]
+
+    def _items(self, status, *, counts=None):
+        if counts is None:
+            counts = self._counts()
+        title = self.sample_name + " · " + self.method + " · " + self.label
+        if self.current:
+            items = self.current.items(title, self.info, status, counts)
+            return attach_measurement(items, getattr(self, "measurement", None))
+        count = counts[0]
+        name = TraceName(title)
         name.technique = self.method
         name.metadata = dict(self.info, 接收状态=status, 有效点数=count)
         a = self.matrix[:count].T.view()
@@ -188,6 +218,12 @@ class SampleStream(Stream):
     def _point(self, raw, elapsed):
         if not self.count:
             self.waiting = ""
+        if self.current:
+            with self._point_lock:
+                self.current.append(raw, elapsed)
+                self.count += 1
+            self._updated.set()
+            return
         i = self.count
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
@@ -220,20 +256,35 @@ class SampleStream(Stream):
         self._updated.set()
 
     def _save(self, state=None, *, description=None):
-        with self._point_lock:
-            count = self.count
-        items = self._items(description or ("正在采集" if state is None else state), count=count)
-        meta = describe_items(items, planned=self.total)
+        counts = self._counts()
+        items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        meta = describe_items(items, planned=self.source.lengths if self.phased else self.total)
         if self.recorder is None:
             self.recorder = Recorder(
                 self.path,
                 meta,
                 self.initial,
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
-                flexible=(0,) if self.program["chargeLimitC"] is not None else (),
+                flexible=(0,)
+                if self.program["chargeLimitC"] is not None or self.program.get("variable")
+                else (),
                 temporary_id=self.temporary_id,
             )
-        self._commit(self.recorder, [count], state, items=items, meta=meta, publish_state=False)
+        self._commit(self.recorder, counts, state, items=items, meta=meta, publish_state=False)
+
+    def _matches(self, items):
+        if self.current:
+            return self.current.matches(items)
+        name, (_, x, y, _) = items[0]
+        return (
+            len(items) == 1
+            and np.array_equal(x, self.matrix[: self.count, 0])
+            and np.array_equal(y, self.matrix[: self.count, 1])
+            and all(
+                np.array_equal(name.source[label], self.matrix[: self.count, 2 if not i else 12 + i])
+                for i, label in enumerate(self.names)
+            )
+        )
 
     def _work(self):
         self.recorder = None
@@ -279,7 +330,7 @@ class SampleStream(Stream):
                 with self._point_lock:
                     count = self.count
                 with self.lock:
-                    changed = count != self.counts[0] or bool(self.pending)
+                    changed = count != sum(self.counts) or bool(self.pending)
                 if changed:
                     self._save()
                     last = monotonic()
@@ -287,7 +338,7 @@ class SampleStream(Stream):
                 raise driver_error
             series = self.trace.get("series", {})
             endpoint = series.get("endpoint")
-            if endpoint:
+            if endpoint and self.method == "i-t":
                 self.info["截止原因"] = endpoint["reasons"]
                 self.info["截止电量 / C"] = endpoint["charge_C"]
             variable = self.program["chargeLimitC"] is not None
@@ -305,13 +356,23 @@ class SampleStream(Stream):
                 series.get("state") == "complete"
                 and self.trace.get("closed") is True
                 and self.trace.get("exit_sequence") == "sent"
-                and (self.count == self.total or bool(charge_end))
+                and (
+                    self.count == self.total
+                    or bool(charge_end)
+                    or self.program.get("variable")
+                    and endpoint
+                    and endpoint["counts"] == (self.current.counts + [0])[:2]
+                )
             )
             if not done and not self.stop.is_set():
                 raise IOError("样品未确认完整退出")
         except Exception as exc:
             self._abort.set()
             self.error = str(exc) or type(exc).__name__
+            first_error = self.trace.get("series", {}).get("failure", {}).get("message")
+            if first_error and first_error != self.error:
+                self.trace["exit_error"] = self.error
+                self.error = f"{first_error}。{self.error}"
         finally:
             if worker.ident is not None:
                 worker.join()
@@ -329,20 +390,11 @@ class SampleStream(Stream):
                 if self.count:
                     final = "complete" if done else None if self.error else "stopped"
                     self._save(final, description="异常中断" if self.error else None)
-                if self.count >= 2:
-                    items, settings, result = load(self.path)
+                if max(self._counts()) >= 2:
+                    items, settings, result = load(self.path, raw_sample_channels=True)
                     if (
                         result != ("complete" if done else "incomplete" if self.error else "stopped")
-                        or len(items[0][1][1]) != self.count
-                        or not np.array_equal(items[0][1][2], self.matrix[: self.count, 1])
-                        or not np.array_equal(items[0][1][1], self.matrix[: self.count, 0])
-                        or any(
-                            not np.array_equal(
-                                items[0][0].source[name],
-                                self.matrix[: self.count, 2 if not i else 12 + i],
-                            )
-                            for i, name in enumerate(self.names)
-                        )
+                        or not self._matches(items)
                         or settings["conditionsFrom"] != self.audit["inputPlan"]
                     ):
                         raise IOError("样品记录重开不一致")
@@ -355,7 +407,9 @@ class SampleStream(Stream):
                                 count=self.count,
                                 error=self.error,
                                 row=self.audit["inputPlan"],
-                                words=self.matrix[: self.count, 2].tolist(),
+                                words=self.current.words()
+                                if self.current
+                                else self.matrix[: self.count, 2].tolist(),
                                 other_words=self.matrix[: self.count, 13 : 12 + self.words].tolist()
                                 if self.scan
                                 else [],

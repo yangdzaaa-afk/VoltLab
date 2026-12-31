@@ -14,14 +14,15 @@ from voltlab.experiments.native_program import adc
 def inspect(group, step, items, settings, state, summary):
     frozen = step["frozen"]
     row = {k: v for k, v in step["plan"].items() if k != "waitBefore"}
-    _, nominal, audit = sample_route.resolve(row)
+    plan, nominal, audit = sample_route.resolve(row)
     envelope = frozen["program"]["sampleEnvelope"]
     program = dict(nominal, sampleEnvelope=envelope)
     raw = audit["operationalPlan"]["fields"]
     check = dict(row=row, scope="sample", raw=raw, coordinateAudit=audit, program=program)
     context = settings.get("capture", {})
     if (
-        len(items) != 1
+        not items
+        or (nominal.get("control") != "current" and len(items) != 1)
         or settings.get("plannedDeviceCheck") != check
         or any(frozen.get(k) != v for k, v in check.items())
         or settings.get("conditionsFrom") != row
@@ -33,6 +34,10 @@ def inspect(group, step, items, settings, state, summary):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
     if state != "complete":
         return
+    if nominal.get("control") == "current":
+        from voltlab.workflow import current_receipt
+
+        return current_receipt.verify(plan, nominal, audit, items, settings, envelope, summary)
     name, (_, x, y, _) = items[0]
     size, meta = len(x), name.metadata
     trace = meta["样品采集核查"]

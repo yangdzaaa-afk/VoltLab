@@ -69,16 +69,21 @@ def _settle_step(b, g, s):
         return False
     try:
         items, _, state = sequence_receipt.inspect(g, s, worklist.record_path(s))
+        points = (
+            sum(len(data[1]) for _, data in items)
+            if s["scope"] == SAMPLE and s["type"] == "CP"
+            else len(items[0][1][1])
+        )
         if state == "incomplete" and b.run.state == "error":
             # BE guard expiry or loss may save genuine complete words while
             # the procedure itself did not finish. Preserve access to that
             # prefix without classifying it as a completed step.
-            s.update(state=state, points=len(items[0][1][1]), error=b.run.error or "采集未达正常截止")
+            s.update(state=state, points=points, error=b.run.error or "采集未达正常截止")
             return False
         else:
             if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
                 raise ValueError("采集终态与原始文件不一致")
-            s.update(state=state, points=len(items[0][1][1]), note=getattr(b.run, "message", "") or "")
+            s.update(state=state, points=points, note=getattr(b.run, "message", "") or "")
             return state == "complete"
     except Exception as exc:
         s.update(state="error", error=b.run.error or str(exc))
@@ -282,7 +287,15 @@ def review(api, p):
                 count=_budget_points(f),
                 source=port + " · " + scope,
                 type=method,
-                kind="t" if method in ("i-t", "BE") else "V" if method == "CP" else "Z" if method == "IMP" else "ZT" if method == "IMPT" else "E",
+                kind="t"
+                if method in ("i-t", "BE")
+                else "V"
+                if method in ("CP", "CPCR", "ISTEP")
+                else "Z"
+                if method == "IMP"
+                else "ZT"
+                if method == "IMPT"
+                else "E",
                 sample=row["name"],
                 settings={"mode": "raw"},
                 warnings=[],
@@ -358,7 +371,13 @@ def confirm(api, p):
         s["state"] == "pending" and s.get("frozen", {}).get("ending") == "host-it-charge-or-time"
         for s in g["steps"]
     )
+    potential = g.get("deviceQueue") and any(
+        s["state"] == "pending" and s.get("frozen", {}).get("ending") == "cp-potential"
+        for s in g["steps"]
+    )
     fields = {"key", "port", "firstScope", "confirmed", "recoveryConfirmed"}
+    if potential:
+        fields.add("acceptPotentialEndpoint")
     if charge:
         fields.add("acceptChargeEndpoint")
     if timed:
@@ -367,8 +386,12 @@ def confirm(api, p):
         not g.get("deviceQueue")
         or g["state"] != "ready"
         or p.keys() != fields
-        or timed and p.get("acceptTimedEndpoint") is not True
-        or charge and p.get("acceptChargeEndpoint") is not True
+        or timed
+        and p.get("acceptTimedEndpoint") is not True
+        or charge
+        and p.get("acceptChargeEndpoint") is not True
+        or potential
+        and p.get("acceptPotentialEndpoint") is not True
         or p["confirmed"] is not True
         or p["recoveryConfirmed"] is not bool(g.get("parent"))
         or p["port"] != g["port"]
@@ -383,7 +406,13 @@ def confirm(api, p):
         raise ValueError(capture.device_gate.BLOCKED)
     b.start({"key": g["key"]})
     _owner = ref(api)
-    b.queue_authority = dict(permit=uuid4().hex, scope=p["firstScope"], timedAccepted=bool(timed), chargeAccepted=bool(charge))
+    b.queue_authority = dict(
+        permit=uuid4().hex,
+        scope=p["firstScope"],
+        timedAccepted=bool(timed),
+        chargeAccepted=bool(charge),
+        potentialAccepted=bool(potential),
+    )
     return dict(key=g["key"], index=b.position, permit=b.queue_authority["permit"])
 
 
@@ -428,6 +457,8 @@ def advance(api, p):
         token, f = compile_step(api, s["plan"], s["scope"], group=g)
         if f.get("ending") == "native-timed-window" and a.get("timedAccepted") is not True:
             raise ValueError("未单独确认 IMPT 原厂定时，未启动")
+        if f.get("ending") == "cp-potential" and a.get("potentialAccepted") is not True:
+            raise ValueError("本次未核对 CP 电位换向条件，未启动")
         if f.get("ending") == "host-it-charge-or-time" and a.get("chargeAccepted") is not True:
             raise ValueError("未单独确认 i-t 实测累计电量或最长时长截止，未启动")
         if f != s["frozen"] or _budget_points(f) != s["count"]:
@@ -445,9 +476,25 @@ def advance(api, p):
         out = planned_capture.start(
             api,
             "instrumentPlanStart",
-            dict(token=token, port=g["port"], confirmed=True, scope=s["scope"], paper={},
-                 **({"acceptVariableEndpoint": True} if f.get("ending") in ("host-be-threshold", "native-timed-window", "host-it-charge-or-time") else {}),
-                 **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {})),
+            dict(
+                token=token,
+                port=g["port"],
+                confirmed=True,
+                scope=s["scope"],
+                paper={},
+                **(
+                    {"acceptVariableEndpoint": True}
+                    if f.get("ending")
+                    in (
+                        "host-be-threshold",
+                        "native-timed-window",
+                        "host-it-charge-or-time",
+                        "cp-potential",
+                    )
+                    else {}
+                ),
+                **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {}),
+            ),
         )
         if b.run is not api._session or out["record"] != s["file"]:
             raise ValueError("序列与采集记录没有正确绑定")

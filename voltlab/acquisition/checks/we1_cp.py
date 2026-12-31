@@ -1,5 +1,6 @@
 """CP settings and tagged switching for the original passive WE1 fixture only."""
 
+from . import chronopotentiometry
 from .chronopotentiometry import cp
 
 KEYS = frozenset(("cath_ua", "an_ua", "cath_ms", "an_ms", "sample_ms"))
@@ -41,24 +42,10 @@ def wire_request(plan, packet):
             plan.counts[2] and int.from_bytes(packet[6:8], "little") >= 32768
         ):
             raise ValueError("CP 电位保持目标在标定后不能保持指定极性")
-    # Word 15 selects the segment count. Hold duration words follow the
-    # high/low DAC order, whereas the plan stores low/high.
-    if plan.current_count:
-        packet = packet[:30] + packet[32:34] + packet[30:32] + packet[34:]
-    return packet[:34] + plan.segments.to_bytes(2, "little") + packet[36:]
+    return chronopotentiometry.firmware_request(plan, packet)
 
 
-def phases(plan):
-    """Segment sequence and physical signed current (setpoint, not measured)."""
-    first = int(plan.first == "a")
-    for phase in range(plan.segments):
-        tag = first ^ (phase % 2)
-        for _ in range(plan.counts[tag]):
-            yield phase + 1, tag, -(plan.cathodic, plan.anodic)[tag]
-        for _ in range(plan.counts[tag + 2]):
-            # Firmware 22.02 uses tag 3 (word 29) for cathodic low
-            # hold, tag 2 (word 30) for anodic high hold.
-            yield phase + 1, 3 - tag, None
+phases = chronopotentiometry.phases
 
 
 # Separate from the requested switch levels. This is the existing 50 mV

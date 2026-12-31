@@ -91,7 +91,9 @@ function method(k, values = {}, entryBasis = null) {
   $('inputs').replaceChildren()
   for (const key of keys) {
     const label = fieldName(k, key),
-      initial = defs[key][1]
+      initial = k === 'cp' && fresh && ['current', 'anodic'].includes(key)
+        ? String((key === 'current' ? -1 : 1) * Math.abs(Number(defs[key][1])))
+        : defs[key][1]
     const presets =
       k === 'ftacv'
         ? {

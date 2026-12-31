@@ -134,8 +134,23 @@ def summarize(db, source, state, rows, options):
         and _count(details[0].get("计划点数"), 2) is not None
         and sample["program"].get("points") == details[0]["计划点数"]
     )
-    variable = sample_charge or charge_endpoint or timed_impedance or any(d.get("结束方式") == VARIABLE_END for d in details) or (
-        context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA"
+    sample_cp = (
+        context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") == "CP"
+        and isinstance(sample, dict)
+        and sample.get("scope") == "sample"
+        and isinstance(sample.get("program"), dict)
+        and sample["program"].get("variable") is True
+        and sample["program"].get("voltagePoints") == details[0].get("恒流段保护点数")
+        and _count(details[0].get("恒流段保护点数"), 2) is not None
+    )
+    variable = (
+        sample_cp
+        or sample_charge
+        or charge_endpoint
+        or timed_impedance
+        or any(d.get("结束方式") == VARIABLE_END for d in details)
+        or (context.get("origin") in ("we1", "we1-live") and context.get("method") == "PSA")
     )
     # A variable-termination record may write its final observed count to
     # 计划点数. It is not evidence of a fixed pre-acquisition point target.

@@ -40,7 +40,9 @@ def _internal_impedance(name, data, config):
 
 
 def inspect(group, step, path):
-    items, settings, state = sessions.load(path, single_input=True)
+    items, settings, state = sessions.load(
+        path, single_input=True, raw_sample_channels=step["scope"] == "sample"
+    )
     summary = sessions.describe(path)
     if (
         settings.get("deviceSequence") != tag(group, step)

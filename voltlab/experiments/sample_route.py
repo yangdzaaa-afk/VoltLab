@@ -6,6 +6,7 @@ from math import isfinite
 from time import perf_counter, sleep
 
 from voltlab.acquisition import device_gate, ocpt_run, trailer
+from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
@@ -13,13 +14,14 @@ from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
+from voltlab.experiments import sample_current
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
-METHODS_SUPPORTED = frozenset(("it", "cv", "lsv"))
+METHODS_SUPPORTED = frozenset(("it", "cv", "lsv")) | sample_current.METHODS
 
 
 def scan_bounds(f):
@@ -100,7 +102,7 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None):
 
 def resolve(row):
     if not isinstance(row, dict) or row.get("tech") not in METHODS_SUPPORTED:
-        raise ValueError("独立样品采集当前支持 i-t、CV、LSV")
+        raise ValueError("独立样品采集当前支持 i-t、CV、LSV、CP、CPCR 和 ISTEP")
     if (
         set(row)
         - {
@@ -126,6 +128,8 @@ def resolve(row):
         raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
+    if row["tech"] in sample_current.METHODS:
+        return sample_current.resolve(audit)
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
@@ -231,6 +235,10 @@ def checked(binding, row, program):
         or limit["minPotentialV"] >= limit["maxPotentialV"]
     ):
         raise ValueError("样品端子、量程或保护条件未完整核对")
+    if limit["maxCurrentA"] > 0.25:
+        raise ValueError("超过 600E 英文手册连续电流范围")
+    if row["tech"] in sample_current.METHODS:
+        return sample_current.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
     if row["tech"] in ("cv", "lsv"):
@@ -239,8 +247,6 @@ def checked(binding, row, program):
         potentials.extend((low, high, low + delta, high + delta))
     if not all(limit["minPotentialV"] - 1e-12 <= v <= limit["maxPotentialV"] + 1e-12 for v in potentials):
         raise ValueError("样品设定电位超出独立核准范围")
-    if limit["maxCurrentA"] > 0.25:
-        raise ValueError("超过 600E 英文手册连续电流范围")
     if not program["automatic"] and limit["maxCurrentA"] > float(raw["sens"]) * 9.8:
         raise ValueError("所选量程不能验证该电流限值")
     return limit
@@ -335,119 +341,139 @@ def execute(
         if link.profile() != 0:
             raise ValueError("样品设备配置与当前 ADC 编码不符")
         trace["opened"] = True
-        # The sample plan hashes are for the nominal ratio, not authority to
-        # reuse a DAC word from another device. Bind only after calibration.
-        native = adc(audit["operationalPlan"], ratio=ratio)
-        target = setpoint(native, program["method"], ratio)
-        trace["digital_setpoint_V"] = target
-        trace["applied_request_sha256"] = sha256(native.request).hexdigest()
-        trace["applied_setup_sha256"] = sha256(b"".join(p for p, _ in native.setup)).hexdigest()
-        if not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]:
-            raise ValueError("编码后的电位超出保护窗口，未启用输出")
-        if program.get("quietSeconds"):
-            hold = quiet.hold_voltage(native, ratio) if program["method"] == "i-t" else target
-            trace["quiet_setpoint_V"] = hold
-            if not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]:
-                raise ValueError("静置数字电位超出保护窗口，未启用输出")
-        coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
-        spec = channel(native, audit, coeff)
-        series = trace["series"] = dict(
-            spec=asdict(spec),
-            arithmetic=ADC_ARITHMETIC,
-            external=True,
-            received=0,
-            state="initializing",
-            request_hex=native.request.hex(),
-            partial_hex="",
-        )
-        ready(spec)
-        setup = native.setup
-        if int.from_bytes(setup[16][0][:2], "little") != 34:
-            raise ValueError("外接选择位置不一致")
-        # Existing 21.02 external ADC insertion, not a sample terminal approval.
-        # The native routine adds a 1 ms host yield after slots 34 and 2.
-        setup = (*setup[:16], (setup[16][0], setup[16][1] + 1), (ocpt_run._packet(2), 18), *setup[17:])
         baseline = tuple(
             (ocpt_run._packet(k, *v), 17 if k == 1 else 3)
             for k, v in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,)))
         )
-        launched = done = monitor_filter_pending = False
-        trace["exit_sequence"] = "pending"
-        series["state"] = "interrupted"
-
-        try:
-            for pkt, ms in (*baseline, *setup):
-                if cancel():
-                    break
-                if pkt == CHECK:
-                    raw = link.request(pkt, size=4, timeout=0.55)
-                    series["startup_raw_hex"] = raw.hex()
-                    check = reading(raw, coeff)
-                    check.update(
-                        target_V=target,
-                        tolerance_V=envelope["startupToleranceV"],
-                        passed=abs(check["potential_V"] - target) <= envelope["startupToleranceV"],
-                    )
-                    trace["connection_check"] = check
-                    if (
-                        not check["passed"]
-                        or not envelope["minPotentialV"]
-                        <= check["potential_V"]
-                        <= envelope["maxPotentialV"]
-                    ):
-                        raise IOError("样品启动电位核对失败")
-                else:
-                    link.request(pkt, wait_ms=ms)
-                    if monitor_filter_pending:
-                        if not quiet.monitor(
-                            link, spec, program["quietSeconds"], envelope["maxCurrentA"], cancel, progress
-                        ):
-                            # The native user-cancel branch yields before idle.
-                            # A protection trip raises immediately instead.
-                            sleep(0.1)
-                            break
-                    monitor_filter_pending = bool(program.get("quietSeconds")) and pkt == quiet.AUX_ZERO
-            else:
-                if not cancel():
-                    link.request(native.request, stream=True)
-                    launched = True
-                    series["state"] = "receiving"
-                    done = collect_windows(
-                        link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
-                    )
-        finally:
-            if link.aligned:
-                if launched:
-                    ocpt_run._stop(link)
-                    receipt = trailer.inspect(trace["stop"])
-                    if receipt.marker != len(ocpt_run.MARKER):
-                        raise IOError("样品停止标记未确认")
-                # A valid marker permits the native idle exchange even if
-                # residual bytes require a failed/incomplete record.
-                for pkt, ms in native.finish:
-                    link.request(pkt, wait_ms=ms)
-                if (
-                    launched
-                    and receipt.excess
-                    and done
-                    and link.aligned
-                    and scan_range_repeat(
-                        trace, native, bytes.fromhex(series.get("last_conversion_hex", ""))
-                    )
-                ):
-                    series["post_stop_range"] = receipt.tail[0]
-                elif launched and receipt.excess:
-                    series["state"] = "review"
-                    if done and link.aligned and scan_tail_predates_stop(trace, native):
-                        # All finish requests succeeded. Never append residual words,
-                        # report this run as complete, or let the queue advance.
-                        trace["exit_sequence"] = "sent"
-                        raise IOError(
-                            f"停止指令前接收队列已有 {receipt.excess} 个额外字节，未计入曲线。"
-                            "退出指令已发送，记录不完整，序列已停止"
-                        )
-                    raise IOError("样品停止收尾有未核实余码，保留联锁")
-                trace["exit_sequence"] = "sent"
-        series["state"] = "complete" if done else "cancelled"
+        if row["tech"] in sample_current.METHODS:
+            current_driver.execute(
+                link, native, program, envelope, rows, ratio, ready, received, cancel, baseline
+            )
+        else:
+            _execute_adc(
+                link,
+                trace,
+                program,
+                audit,
+                envelope,
+                rows,
+                ratio,
+                ready,
+                received,
+                cancel,
+                baseline,
+                progress,
+            )
     if trace.get("closed") is not True:
         raise IOError("样品连接关闭未确认")
+
+
+def _execute_adc(
+    link, trace, program, audit, envelope, rows, ratio, ready, received, cancel, baseline, progress
+):
+    # The sample plan hashes are for the nominal ratio, not authority to
+    # reuse a DAC word from another device. Bind only after calibration.
+    native = adc(audit["operationalPlan"], ratio=ratio)
+    target = setpoint(native, program["method"], ratio)
+    trace["digital_setpoint_V"] = target
+    trace["applied_request_sha256"] = sha256(native.request).hexdigest()
+    trace["applied_setup_sha256"] = sha256(b"".join(p for p, _ in native.setup)).hexdigest()
+    if not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]:
+        raise ValueError("编码后的电位超出保护窗口，未启用输出")
+    if program.get("quietSeconds"):
+        hold = quiet.hold_voltage(native, ratio) if program["method"] == "i-t" else target
+        trace["quiet_setpoint_V"] = hold
+        if not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]:
+            raise ValueError("静置数字电位超出保护窗口，未启用输出")
+    coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
+    spec = channel(native, audit, coeff)
+    series = trace["series"] = dict(
+        spec=asdict(spec),
+        arithmetic=ADC_ARITHMETIC,
+        external=True,
+        received=0,
+        state="initializing",
+        request_hex=native.request.hex(),
+        partial_hex="",
+    )
+    ready(spec)
+    setup = native.setup
+    if int.from_bytes(setup[16][0][:2], "little") != 34:
+        raise ValueError("外接选择位置不一致")
+    # Existing 21.02 external ADC insertion, not a sample terminal approval.
+    # The native routine adds a 1 ms host yield after slots 34 and 2.
+    setup = (*setup[:16], (setup[16][0], setup[16][1] + 1), (ocpt_run._packet(2), 18), *setup[17:])
+    launched = done = monitor_filter_pending = False
+    trace["exit_sequence"] = "pending"
+    series["state"] = "interrupted"
+
+    try:
+        for pkt, ms in (*baseline, *setup):
+            if cancel():
+                break
+            if pkt == CHECK:
+                raw = link.request(pkt, size=4, timeout=0.55)
+                series["startup_raw_hex"] = raw.hex()
+                check = reading(raw, coeff)
+                check.update(
+                    target_V=target,
+                    tolerance_V=envelope["startupToleranceV"],
+                    passed=abs(check["potential_V"] - target) <= envelope["startupToleranceV"],
+                )
+                trace["connection_check"] = check
+                if (
+                    not check["passed"]
+                    or not envelope["minPotentialV"] <= check["potential_V"] <= envelope["maxPotentialV"]
+                ):
+                    raise IOError("样品启动电位核对失败")
+            else:
+                link.request(pkt, wait_ms=ms)
+                if monitor_filter_pending:
+                    if not quiet.monitor(
+                        link, spec, program["quietSeconds"], envelope["maxCurrentA"], cancel, progress
+                    ):
+                        # The native user-cancel branch yields before idle.
+                        # A protection trip raises immediately instead.
+                        sleep(0.1)
+                        break
+                monitor_filter_pending = bool(program.get("quietSeconds")) and pkt == quiet.AUX_ZERO
+        else:
+            if not cancel():
+                link.request(native.request, stream=True)
+                launched = True
+                series["state"] = "receiving"
+                done = collect_windows(
+                    link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
+                )
+    finally:
+        if link.aligned:
+            if launched:
+                ocpt_run._stop(link)
+                receipt = trailer.inspect(trace["stop"])
+                if receipt.marker != len(ocpt_run.MARKER):
+                    raise IOError("样品停止标记未确认")
+            # A valid marker permits the native idle exchange even if
+            # residual bytes require a failed/incomplete record.
+            for pkt, ms in native.finish:
+                link.request(pkt, wait_ms=ms)
+            if (
+                launched
+                and receipt.excess
+                and done
+                and link.aligned
+                and scan_range_repeat(trace, native, bytes.fromhex(series.get("last_conversion_hex", "")))
+            ):
+                series["post_stop_range"] = receipt.tail[0]
+            elif launched and receipt.excess:
+                series["state"] = "review"
+                if done and link.aligned and scan_tail_predates_stop(trace, native):
+                    # All finish requests succeeded. Never append residual words,
+                    # report this run as complete, or let the queue advance.
+                    trace["exit_sequence"] = "sent"
+                    raise IOError(
+                        f"停止指令前接收队列已有 {receipt.excess} 个额外字节，未计入曲线。"
+                        "退出指令已发送，记录不完整，序列已停止"
+                    )
+                raise IOError("样品停止收尾有未核实余码，保留联锁")
+            trace["exit_sequence"] = "sent"
+    series["state"] = "complete" if done else "cancelled"

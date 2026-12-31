@@ -29,7 +29,9 @@ def describe_items(items, *, planned=None):
     meta = []
     for index, (n, (k, x, y, f)) in enumerate(items):
         separate = type(planned) is tuple and (
-            phases.phased(n) or (getattr(n, "metadata", None) or {}).get("采集入口") == "we1-live"
+            phases.phased(n)
+            or phases.sample_hold(n)
+            or (getattr(n, "metadata", None) or {}).get("采集入口") == "we1-live"
         )
         length = planned[index] if separate else planned
         extra = getattr(n, "source", None) or {}

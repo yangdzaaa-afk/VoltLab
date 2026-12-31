@@ -913,6 +913,21 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showCurrentProgram(box, program, raw) {
+  const t = instrumentLabel
+  const number = n => Number(n.toPrecision(8))
+  const levels = program.levels.map(s => number(s.requestedMA) + ' mA (' + t('档码 ', 'range code ') + s.rangeCode + ')')
+  const title = program.method === 'CPCR' ? t('斜坡起止电流', 'Ramp endpoints') : t('设定电流', 'Commanded current')
+  box.append(el('p', title + '　' + levels.join(' · ')))
+  const limits = program.variable ? t('电位换向', 'Switch at') : t('电位保护', 'Potential limits')
+  box.append(el('p', limits + '　' + raw.el + ' … ' + raw.eh + t(' V（相对原参比）', ' V vs. reference') +
+    ' · ' + raw.dt + ' s · ' + t('实测电位', 'Measured potential') + (program.variable ? t('最多 ', ' up to ') : ' ') +
+    program.voltagePoints + t(' 点', ' points')))
+  if (program.holdPoints) box.append(el('p', t('另存电位保持期间的实测电流，共 ', 'A separate hold current trace has ') +
+    program.holdPoints + t(' 点，保留两路的接收次序。', ' points. Both channels retain their acquisition order.')))
+  if (program.variable) box.append(el('p', t('每段时长是保护上限。换向可能发生在采样间隙，记录会保留实际换向依据。', 'Segment durations are safety limits. Changes between readings retain their actual transition evidence.')))
+  box.append(el('p', t('恒流段仅测电位，设定电流按仪器量程编码。请核对极性和负载。', 'Current control measures potential only. Review polarity, load and the instrument current ranges.')))
+}
 let sampleEntryRevision = 0
 function sampleUnavailable(supported) {
   return supported
@@ -1014,7 +1029,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (sample) {
     box.append(el('p', instrumentLabel('接线或负载  ', 'Reviewed sample connection: ') + envelope.connection))
     box.append(el('p', instrumentLabel('电位保护窗口（实际参比）：', 'Potential protection window vs. reference: ') + envelope.minPotentialV + ' → ' + envelope.maxPotentialV + ' V · ' + instrumentLabel('最大电流绝对值：', 'Maximum absolute current: ') + envelope.maxCurrentA + ' A'))
-    if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
+    if (program.control === 'current') showCurrentProgram(box, program, reviewed.raw)
+    else if (Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (program.automatic) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds) {
@@ -1149,7 +1165,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const beEndpoint = label === 'BE' && reviewed.ending === 'host-be-threshold'
   const imptEndpoint = label === 'IMPT' && reviewed.ending === 'native-timed-window'
   const itEndpoint = label === 'i-t' && reviewed.ending === 'host-it-charge-or-time'
-  const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint
+  const currentEndpoint = sample && reviewed.ending === 'cp-potential'
+  const variableEndpoint = psaEndpoint || beEndpoint || imptEndpoint || itEndpoint || currentEndpoint
   if (we1 && label === 'i-t' && Number(reviewed.raw.duration) > 180) box.append(el('p', instrumentLabel('无源模拟池已连续实测 4,800 点（约 8 分钟）。24 小时计划仅完成软件验证。', 'The passive dummy completed 4,800 readings in about 8 minutes. The 24-hour plan has software verification only.')))
   if (we1 && label === 'i-t' && Number(reviewed.raw.dt) >= 1) {
     box.append(el('p', instrumentLabel('首点可能需要约两个采样间隔。曲线使用仪器采样时间，记录另存实际接收时间。', 'Allow about two intervals for the first reading. The curve uses instrument time. Arrival times are stored separately.')))
@@ -1193,7 +1210,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
-  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + program.interval + ' s')))
+  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s')))
   if (we1 && ['PSA', 'HMV'].includes(label) && program.we1?.profile) {
     box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
   }
@@ -1259,7 +1276,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   const endpoint = variableEndpoint ? el('input', '') : null
   if (endpoint) {
     endpoint.type = 'checkbox'
-    box.append(line(itEndpoint ? instrumentLabel('接受累计电量/最长时长先达截止，实收点数可变。', 'Accept the first charge/duration endpoint; actual sample count may vary.') : imptEndpoint ? instrumentLabel('接受按完整窗定时存点与保护界限；实际时长/点数可变。', 'Accept timed storage of complete windows and guard limits; actual duration/count may vary.') : beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
+    box.append(line(currentEndpoint ? instrumentLabel('接受 CP 按电位换向，实际点数随测量变化。', 'Accept CP potential switching with variable point counts.') : itEndpoint ? instrumentLabel('接受累计电量/最长时长先达截止，实收点数可变。', 'Accept the first charge/duration endpoint; actual sample count may vary.') : imptEndpoint ? instrumentLabel('接受按完整窗定时存点与保护界限；实际时长/点数可变。', 'Accept timed storage of complete windows and guard limits; actual duration/count may vary.') : beEndpoint ? instrumentLabel('接受实测截止与保护界限，预览时长不控制设备。', 'Accept measured cutoffs and guard bounds; preview duration does not control the device.') : instrumentLabel('接受可变终点：按设备标记结束，预览时长不控制设备。', 'Accept variable endpoint: a device marker ends acquisition, not the preview duration.'), endpoint))
   }
   let attempted = false
   const go = btn(sample ? instrumentLabel('开始样品测量', 'Start sample measurement') : instrumentLabel('开始采集', 'Start acquisition'), async () => {

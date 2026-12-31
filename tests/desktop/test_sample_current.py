@@ -1,0 +1,213 @@
+"""Exercise signed sample input through the actual desktop controllers, without a port."""
+
+import numpy as np
+import pytest
+
+from tests.desktop.sample_current_peer import experiment, transcript
+from tests.desktop.test_device_sequence import api as api
+from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
+from tests.desktop.test_sample_sequence import sample as sample
+from voltlab.experiments import sample_route
+from voltlab.workflow import sessions, worklist
+
+
+def launch(api, row, fault=None):
+    replay = transcript(row, fault)
+    api._capture.sample_binding = replay
+    check = ok(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+    assert replay.wire.at == 0
+    body = dict(token=check["token"], port="COM3", scope="sample", confirmed=True, paper={})
+    if check.get("ending") == "cp-potential":
+        body["acceptVariableEndpoint"] = True
+    return replay, check, body
+
+
+@pytest.mark.parametrize("tech", ["cp", "cpcr", "istep"])
+def test_editor_signed_current(api, tech, monkeypatch):
+    from voltlab.desktop.controllers import capture
+
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    row = experiment(tech)
+    binding, offer, body = launch(api, row)
+    assert float(offer["raw"]["el"]) == -0.1
+    assert float(offer["raw"]["eh"]) == 0.1
+    plan, program, _ = sample_route.resolve(row)
+    launch_result = ok(api, "instrumentPlanStart", dict(body, port="COM8"))
+    run = api._session
+    run.thread.join(7)
+    assert not run.thread.is_alive()
+    assert run.state == "complete", (run.error, run.trace.get("stop"), binding.wire.at)
+    info = ok(api, "end", dict(record=launch_result["record"]))
+    assert info["points"] == program["points"]
+    assert binding.wire.at == len(binding.wire.events)
+    items, settings, state = sessions.load(run.path)
+    assert state == "complete" and settings["conditionsFrom"] == row
+    name, (kind, _, y, _) = items[0]
+    assert kind == "V" and name.technique == plan.method
+    assert np.array_equal(name.source["方案折算电位 / V vs. RHE"], y + 0.3)
+    assert np.array_equal(name.source["设定电流密度 / (mA/cm²)"], name.source["设定电流 / mA"] * 4)
+    assert name.metadata["样品采集核查"]["series"]["request_hex"] == binding.wire.primary.hex()
+    if tech == "cp":
+        assert len(y) == 30 and name.source["设定电流 / mA"][0] == -0.05
+        assert name.source["设定电流 / mA"][-1] == 0.04
+        second, (other, _, i, _) = items[1]
+        assert other == "t" and len(i) == 6 and i[0] < 0 < i[-1]
+        assert np.array_equal(second.source["方案折算电流密度 / (mA/cm²)"], i * 4000)
+        assert second.source["接收序号"].tolist() == [21, 22, 33, 34, 35, 36]
+    else:
+        assert len(items) == 1 and len(y) == program["points"]
+
+
+def test_current_programs_in_sequence(api, sample):
+    wires, rows = sample
+    rows[:] = [experiment(k) for k in ("cp", "cpcr", "istep")]
+    g = ok(api, "deviceQueueReview", dict(title="constant current", samples=rows))
+    permit = confirmed(api, g)
+    for j in range(3):
+        started = next_(api, permit)
+        _, result = finished(api, permit, started)
+        assert result["state"] == ("complete" if j == 2 else "running"), (
+            result,
+            api._session.error if api._session else "",
+            worklist.load(g["key"])["steps"][j].get("error"),
+        )
+    assert len(wires) == 3
+    for s in worklist.load(g["key"])["steps"]:
+        assert s["state"] == "complete" and s["kind"] == "V"
+        items, _, state = sessions.load(worklist.record_path(s))
+        assert state == "complete" and sum(len(d[1]) for _, d in items) == s["count"]
+
+
+@pytest.mark.parametrize(
+    "sample", ["stop", "exit", "overvoltage", "wrong-tag", "terminal", "partial"], indirect=True
+)
+def test_invalid_or_stopped_cp_never_launches_next(api, sample, request):
+    from time import monotonic, sleep
+
+    fault = request.node.callspec.params["sample"]
+    wires, rows = sample
+    rows[:] = [experiment(), experiment("cpcr")]
+    g = ok(api, "deviceQueueReview", dict(title="stop", samples=rows))
+    p = confirmed(api, g)
+    started = next_(api, p)
+    run = api._session
+    if fault == "stop":
+        deadline = monotonic() + 4
+        while not wires and monotonic() < deadline:
+            sleep(0.01)
+        assert wires and wires[0].ready.wait(5)
+        run.request_stop()
+    _, result = finished(api, p, started)
+    assert len(wires) == 1 and result["state"] != "running"
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+    items, _, state = sessions.load(run.path)
+    assert state == ("stopped" if fault == "stop" else "incomplete"), run.error
+    series = items[0][0].metadata["样品采集核查"]["series"]
+    if fault == "partial":
+        assert len(series["partial_hex"]) == 4 and "超时" in run.error
+        assert "超时" in series["failure"]["message"] and "收尾" in run.trace["exit_error"]
+        assert "退出未确认" in run.error and run.trace["exit_sequence"] == "pending"
+    if fault in ("overvoltage", "wrong-tag"):
+        assert series["rejected"]["raw_hex"] == wires[0].words[4].hex()
+    if fault == "terminal":
+        assert series["terminal_hex"] == "63"
+    assert len(items[0][1][1]) == (30 if fault == "exit" else 4)
+
+
+@pytest.mark.parametrize("sample", [None, "hold-tag"], indirect=True)
+def test_variable_cp_requires_endpoint_and_actual_switches(api, sample):
+    wires, rows = sample
+    rows[:] = [experiment(switch="potential")]
+    g = ok(api, "deviceQueueReview", dict(title="switch", samples=rows))
+    payload = dict(
+        key=g["key"], port=g["port"], firstScope="sample", confirmed=True, recoveryConfirmed=False
+    )
+    assert not api.call("deviceQueueConfirm", payload)["ok"] and not wires
+    p = ok(api, "deviceQueueConfirm", dict(payload, acceptPotentialEndpoint=True))
+    started = next_(api, p)
+    run = api._session
+    _, result = finished(api, p, started)
+    assert result["state"] == "complete", (run.error, result)
+    items, _, state = sessions.load(run.path)
+    assert state == "complete" and [len(d[1]) for _, d in items] == [10, 6]
+    ep = items[0][0].metadata["样品采集核查"]["series"]["endpoint"]
+    assert ep["segments"] == [5, 5]
+    assert ep["holdTransitions"] == ([1, 2] if wires[0].fault == "hold-tag" else [])
+    quality = sessions.describe(run.path)
+    assert quality["integrity"]["plan"] == "variable" and quality["points"] == 16
+    assert quality["expected"] is None
+
+
+def test_single_hold_is_one_reading_not_a_missing_or_doubled_curve(api, sample):
+    _, rows = sample
+    rows[:] = [experiment(lowT=".05", highT="0")]
+    g = ok(api, "deviceQueueReview", dict(title="one", samples=rows))
+    p = confirmed(api, g)
+    started = next_(api, p)
+    run = api._session
+    _, result = finished(api, p, started)
+    assert result["state"] == "complete", (run.error, result)
+    step = worklist.load(g["key"])["steps"][0]
+    assert step["points"] == 31
+    raw, _, _ = sessions.load(run.path, raw_sample_channels=True)
+    assert [len(d[1]) for _, d in raw] == [30, 1]
+    items, _, _ = sessions.load(run.path)
+    assert len(items) == 1 and len(items[0][1][1]) == 30
+    point = items[0][0].metadata["单独读数"]
+    assert point["接收序号"] == 21
+    assert point["电流 / A"] == raw[1][1][2][0]
+    assert point["原码字节 1–5 / LE"] == raw[1][0].source["原码字节 1–5 / LE"][0]
+
+
+def test_current_limits_are_not_fixture_defaults(api):
+    row = experiment(current="-6", anodic="4", el="-0.5", eh="1.2")
+    _, program, _ = sample_route.resolve(row)
+    assert program["levels"][0]["requestedMA"] == -1.5
+    assert program["levels"][1]["requestedMA"] == 1
+    # A rejected request must not consume a byte of this otherwise valid peer.
+    replay = transcript(experiment())
+    api._capture.sample_binding = replay
+    answer = api.call("instrumentPlanReview", dict(scope="sample", row=row))
+    assert not answer["ok"] and "电位" in answer["error"]
+    assert replay.wire.at == 0 and api._capture.plan_offer is None
+    row = experiment(current="-6", anodic="4")
+    answer = api.call("instrumentPlanReview", dict(scope="sample", row=row))
+    assert not answer["ok"] and "电流" in answer["error"]
+    assert replay.wire.at == 0 and api._capture.plan_offer is None
+    bad = experiment(current=".2", anodic="-.1")
+    answer = api.call("instrumentPlanReview", dict(scope="sample", row=bad))
+    assert not answer["ok"] and "阴极" in answer["error"]
+    assert replay.wire.at == 0
+
+
+def test_saved_raw_bytes_checked_before_advancing(api, sample):
+    from copy import deepcopy
+
+    from voltlab.workflow import sample_receipt
+
+    _, rows = sample
+    rows[:] = [experiment()]
+    g = ok(api, "deviceQueueReview", dict(title="validation", samples=rows))
+    p = confirmed(api, g)
+    started = next_(api, p)
+    _, result = finished(api, p, started)
+    assert result["state"] == "complete"
+    group = worklist.load(g["key"])
+    s = group["steps"][0]
+    file = worklist.record_path(s)
+    original, options, state = sessions.load(file)
+    summary = sessions.describe(file)
+    for channel, column in [
+        (0, "原码字节 1–5 / LE"),
+        (1, "设定电位 / V"),
+        (0, "接收序号"),
+        (0, "设定电流密度 / (mA/cm²)"),
+    ]:
+        items = deepcopy(original)
+        items[channel][0].source[column][0] += 1
+        with pytest.raises(ValueError):
+            sample_receipt.inspect(group, s, items, options, state, summary)
+    for name, _ in original:
+        name.metadata["样品采集核查"]["steps"][-1]["complete"] = False
+    with pytest.raises(ValueError, match="标定"):
+        sample_receipt.inspect(group, s, original, options, state, summary)

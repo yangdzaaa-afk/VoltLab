@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from tests.desktop.sample_current_peer import experiment, transcript
 from tests.desktop.test_sample_route import Replay, call, design
 from tests.desktop.test_sample_scan import peer, scan
 from voltlab.desktop.app import Api
@@ -27,7 +28,7 @@ def isolated(monkeypatch):
 
 @pytest.mark.parametrize("method", sorted(sample_route.METHODS_SUPPORTED))
 def test_review_has_no_fixture_prerequisite(isolated, method):
-    row = design() if method == "it" else scan(method)
+    row = design() if method == "it" else scan(method) if method in ("cv", "lsv") else experiment(method)
     original = deepcopy(row)
     preview = planning.preview_wave(None, None, dict(row, paper={}))["nativeProgram"]
     assert preview["samplePlan"]["matches"] and not preview["sampleAllowed"]
@@ -39,7 +40,7 @@ def test_review_has_no_fixture_prerequisite(isolated, method):
     request = {"row": row, "scope": "sample"}
     assert not isolated.call("instrumentPlanReview", request)["ok"]
     assert isolated._capture.plan_offer is None
-    binding = (Replay if method == "it" else peer)(row, None)
+    binding = {"it": Replay, "cv": peer, "lsv": peer}.get(method, transcript)(row, None)
     isolated._capture.sample_binding = binding
     assert call(isolated, "instrumentSampleStatus", {"method": method})["configured"]
     offer = call(isolated, "instrumentPlanReview", request)

@@ -35,7 +35,7 @@ def versioned(db):
     return db.execute("pragma user_version").fetchone()[0] >= 2
 
 
-def load(path, revision=None, cut=False, *, single_input=False):
+def load(path, revision=None, cut=False, *, single_input=False, raw_sample_channels=False):
     with record_reader(path) as db:
         source, state, settings, meta = db.execute(
             "select source,state,settings,meta from run"
@@ -65,8 +65,17 @@ def load(path, revision=None, cut=False, *, single_input=False):
             raise ValueError("记录清单不完整")
         context = settings.get("capture")
         independent = current and we1_data.independent(context, rows, source)
+        current_hold = (
+            current
+            and isinstance(context, dict)
+            and context.get("phased") is True
+            and context.get("method") == "CP"
+            and (source, context.get("origin"))
+            in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
+        )
         split = (
-            source == "capture"
+            not current_hold
+            and source == "capture"
             and current
             and isinstance(context, dict)
             and context.get("phased") is True
@@ -89,7 +98,7 @@ def load(path, revision=None, cut=False, *, single_input=False):
                 and settings["batch"].get("transport") == "memory-usb"
             ),
             split=split,
-            independent=independent,
+            independent=independent or current_hold,
         )
         if isinstance(context, dict) and context.get("origin") == "we1-program":
             from voltlab.workflow.passive_record import verify
@@ -105,6 +114,14 @@ def load(path, revision=None, cut=False, *, single_input=False):
             meta = result[0][0].metadata
             if "实验方案" in meta or "design" in (meta.get("WE1 原始记录") or {}):
                 we1_data.check_complete(result, stopped=True)
+        if current_hold:
+            from voltlab.workflow.current_sample import validate_order
+
+            if not all(phases.sample_hold(n) for n, _ in result):
+                raise ValueError("恒流保持通道的采集类型不一致")
+            validate_order(result, context, complete=state == "complete" and counts is None)
+            if not raw_sample_channels:
+                result = phases.available(result, settings)
         if split:
             from voltlab.workflow.phase_report import verify_background
 
