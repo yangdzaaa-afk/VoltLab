@@ -183,3 +183,21 @@ def test_classify_extra_words_without_accepting_a_scan(monkeypatch, tmp_path, wh
         assert run.defer_preview("running")
     finally:
         api._shutdown()
+
+
+def test_fixed_scan_keeps_extended_precision_until_zero_correction():
+    # 22.02 received word; host 21.02 at 0x7168F3. The offset difference
+    # propagates by one binary32 step into both current and charge.
+    row = scan("lsv")
+    row.update(basis="raw", ref={})
+    row["fields"].update(ei="-0.02", ef="0.02", v="10", si="1", sens="0.0001")
+    p, _, audit = sample_route.resolve(row)
+    coeff = dict(zero=0.007670312654227018, gain=0.9934057593345642)
+    raw = bytes.fromhex("9056a461")
+    point = sample_route.channel(p, audit, coeff).sample(raw, 19, 0.0)
+    assert point.value == -9.195795769301185e-07
+    assert point.charge == -9.195796479843921e-08
+    old = sample_route.channel(p, audit, coeff, arithmetic=None)
+    assert old.sample(raw, 19, 0.0).value == -9.195795200866996e-07
+    with pytest.raises(ValueError, match="版本"):
+        sample_route.channel(p, audit, coeff, arithmetic="unknown")

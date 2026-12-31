@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from voltlab.acquisition import trailer
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.experiments import sample_route
 from voltlab.workflow import sessions
 
@@ -85,7 +85,20 @@ def compare(exe, path):
     )
     assert not h.halted and h.phase == 6 and h.cursor == len(h.rx)
     assert h.get(OBJ + 0x1340) == len(x)
-    assert np.array_equal(x, h.series(X, len(x))) and np.array_equal(y, h.series(Y, len(y)))
+    assert np.array_equal(x, h.series(X, len(x)))
+    host_y = np.asarray(h.series(Y, len(y)))
+    arithmetic = series.get("arithmetic")
+    assert arithmetic in (None, sample_route.ADC_ARITHMETIC)
+    corrected = ExtendedChannel(**spec)
+    previous = Channel(**spec)
+    stored_diff = len(np.flatnonzero(y != host_y))
+    # An old file can retain the earlier rounding. Require both exact results,
+    # never treat an unexplained tolerance as a match.
+    for i, actual in enumerate(y):
+        word = raw[i * corrected.size : (i + 1) * corrected.size]
+        value = corrected.sample(word, i, 0).value
+        assert value == host_y[i]
+        assert actual == (value if arithmetic else previous.sample(word, i, 0).value)
     assert h.records[h.boundary - 1][0][2:] == native.request == bytes.fromhex(series["request_hex"])
     assert h.reads == [len(raw), 0, 0, 0, mid + 1, len(tail) + len(head) + len(rest) - mid - 1]
     assert h.records[h.boundary][1] == tail + head + rest
@@ -93,6 +106,7 @@ def compare(exe, path):
     assert sha256(path.read_bytes()).digest() == before
     return dict(
         storedState=status,
+        historicRoundingDifferences=stored_diff,
         method=program["method"],
         points=len(x),
         adcBytes=len(raw),

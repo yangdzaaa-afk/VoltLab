@@ -10,7 +10,7 @@ from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
-from voltlab.acquisition.decoders.adc import Channel, single
+from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
 from voltlab.experiments.bench_impedance import number
@@ -161,12 +161,18 @@ def resolve(row):
     )
 
 
-def channel(native, audit, coeff):
+ADC_ARITHMETIC = "21.02-x87-offset-v1"
+
+
+def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
+    if arithmetic not in (None, ADC_ARITHMETIC):
+        raise ValueError("未识别的样品 ADC 换算版本")
+    channel_type = Channel if arithmetic is None else ExtendedChannel
     t = native.timing
     f = audit["operationalPlan"]["fields"]
     tech = audit["operationalPlan"]["tech"]
     scan = tech in ("cv", "lsv")
-    return Channel(
+    return channel_type(
         tech.upper() if scan else "i-t",
         t.mode,
         t.count,
@@ -347,6 +353,7 @@ def execute(
         spec = channel(native, audit, coeff)
         series = trace["series"] = dict(
             spec=asdict(spec),
+            arithmetic=ADC_ARITHMETIC,
             external=True,
             received=0,
             state="initializing",

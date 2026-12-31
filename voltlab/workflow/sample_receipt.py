@@ -70,7 +70,7 @@ def inspect(group, step, items, settings, state, summary):
     coeff = [c for c in trace["calibration"]["rows"] if c["channel"] == 1 and c["span"] == 10.0]
     if len(coeff) != 1:
         raise ValueError("缺少本次量程的标定")
-    spec = sample_route.channel(native, audit, coeff[0])
+    spec = sample_route.channel(native, audit, coeff[0], arithmetic=series.get("arithmetic"))
     if (
         series.get("request_hex") != native.request.hex()
         or trace.get("applied_request_sha256") != sha256(native.request).hexdigest()

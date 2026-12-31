@@ -158,6 +158,17 @@ def offset_voltage(count, divisor, span, zero):
     return ldexp(value, -scale)
 
 
+class ExtendedChannel(Channel):
+    """21.02 ADC path. Historic Channel recordings retain binary64 offset arithmetic."""
+
+    __slots__ = ()
+
+    def offset(self, count):
+        return offset_voltage(
+            count, single(self.divider) if self.divided else 1, self.full_scale, single(self.adc_zero)
+        )
+
+
 def word(raw):
     """The original accumulates little-endian bytes with a float store per byte."""
     if not 1 <= len(raw) <= 6:
