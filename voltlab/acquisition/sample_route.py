@@ -42,6 +42,7 @@ class LocalProfile:
     min_potential: float
     max_potential: float
     startup_tolerance: float
+    usb_serial: str
 
     def __post_init__(self):
         if (
@@ -49,6 +50,9 @@ class LocalProfile:
             or not self.port.startswith("COM")
             or not self.port[3:].isascii()
             or not self.port[3:].isdigit()
+            or type(self.usb_serial) is not str
+            or not self.usb_serial.strip()
+            or self.usb_serial != self.usb_serial.strip()
             or type(self.connection) is not str
             or not self.connection.strip()
             or type(self.evidence) is not str
@@ -88,6 +92,8 @@ class LocalBinding(Binding):
             connection=p.connection,
             evidence=p.evidence,
             startupToleranceV=p.startup_tolerance,
+            devicePort=p.port,
+            usbSerial=p.usb_serial,
         )
 
     def open(self, port, *, row, envelope, trace):
@@ -96,7 +102,7 @@ class LocalBinding(Binding):
         trace["sample_profile"] = asdict(self.profile)
         # Same Windows CP210x selection, idle check, device lease, firmware
         # gate and close tracking as the existing bench transport.
-        return _local_link(port, trace=trace)
+        return _local_link(port, trace=trace, expected_usb_serial=self.profile.usb_serial)
 
 
 def available(binding):

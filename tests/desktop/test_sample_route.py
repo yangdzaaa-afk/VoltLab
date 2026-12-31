@@ -223,14 +223,15 @@ def test_production_binding_requires_a_reviewed_profile_and_uses_shared_lease(mo
     row = design()
     _, program, _ = sample_route.resolve(row)
     profile = binding_route.LocalProfile(
-        "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05
+        "COM8", "validated by fixture test only", "unit-test-evidence", 0.001, -0.5, 0.8, 0.05, "SYNTHETIC-USB-ID"
     )
     binding = binding_route.LocalBinding(profile)
     envelope = sample_route.checked(binding, row, program)
     calls = []
 
     @contextmanager
-    def transport(port, *, trace):
+    def transport(port, *, trace, expected_usb_serial):
+        assert expected_usb_serial == "SYNTHETIC-USB-ID"
         calls.append(port)
         yield object()
 
@@ -267,13 +268,13 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
             return super().read(size)
 
     wire = PausedWire(native, program["points"], fault if fault == "exit" else None)
-    binding = sample_route.LocalBinding(
-        sample_route.LocalProfile("COM8", "memory link only", "test evidence", 0.001, -0.5, 0.8, 0.05)
+    binding = binding_route.LocalBinding(
+        binding_route.LocalProfile("COM8", "memory link only", "test evidence", 0.001, -0.5, 0.8, 0.05, "TEST-STREAM")
     )
 
     @contextmanager
-    def transport(port, *, trace):
-        assert port == "COM8"
+    def transport(port, *, trace, expected_usb_serial):
+        assert (port, expected_usb_serial) == ("COM8", "TEST-STREAM")
         exchange(wire)
         trace["firmware"] = _firmware(wire)
         try:
@@ -281,7 +282,7 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
         finally:
             trace["closed"] = True
 
-    monkeypatch.setattr(sample_route, "_local_link", transport)
+    monkeypatch.setattr(binding_route, "_local_link", transport)
     monkeypatch.setattr(sessions, "home", lambda: tmp_path)
     monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
     monkeypatch.setattr(capture.device_gate, "blocked", lambda _: False)

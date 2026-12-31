@@ -49,8 +49,10 @@ def resolve(row):
     audit = compile_operating_plan(row)
     raw = audit["operationalPlan"]
     f = raw["fields"]
-    if number(f["qt"]) or f["aux"] != "off" or f["scales"] != "1" or str(f["charge"] or "").strip():
-        raise ValueError("当前完整传输仅支持无静置、单主通道、单显示量程、定时截止；不省略未映射参数")
+    if number(f["qt"]):
+        raise ValueError("i-t 非零静置尚未核对原厂外接接通、保持电位、电流保护和中止时序；不会自动转为零")
+    if f["aux"] != "off" or f["scales"] != "1" or str(f["charge"] or "").strip():
+        raise ValueError("当前完整传输仅支持单主通道、单显示量程、定时截止；不省略未映射参数")
     native = adc(raw)
     t = native.timing
     if t.count != audit["nominalPoints"] or not 2 <= t.count <= 256_000:
@@ -105,6 +107,8 @@ def checked(binding, row, program):
                 "connection",
                 "evidence",
                 "startupToleranceV",
+                "devicePort",
+                "usbSerial",
             }
             if binding.origin == "sample-usb"
             else {"maxCurrentA", "minPotentialV", "maxPotentialV", "connection", "startupToleranceV"}
@@ -112,7 +116,9 @@ def checked(binding, row, program):
         or type(limit["connection"]) is not str
         or not limit["connection"]
         or binding.origin == "sample-usb"
-        and (type(limit["evidence"]) is not str or not limit["evidence"].strip())
+        and (type(limit["evidence"]) is not str or not limit["evidence"].strip()
+             or type(limit["devicePort"]) is not str or not limit["devicePort"]
+             or type(limit["usbSerial"]) is not str or not limit["usbSerial"].strip())
         or any(
             type(limit[k]) not in (int, float) or not isfinite(limit[k])
             for k in ("maxCurrentA", "minPotentialV", "maxPotentialV", "startupToleranceV")
