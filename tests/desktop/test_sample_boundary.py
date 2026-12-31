@@ -37,6 +37,11 @@ def test_review_has_no_fixture_prerequisite(isolated, method, auto):
 
         row = sample_be_peer.experiment()
         generator = sample_be_peer.transcript
+    elif method == "hmv":
+        from tests.desktop import sample_hmv_peer
+
+        row = sample_hmv_peer.experiment()
+        generator = sample_hmv_peer.transcript
     elif method in ("acv", "shacv", "ftacv"):
         from tests.desktop import sample_sine_peer
 

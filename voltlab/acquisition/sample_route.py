@@ -43,10 +43,12 @@ class LocalProfile:
     max_potential: float
     startup_tolerance: float
     usb_serial: str
+    rde_disconnected: bool = False
 
     def __post_init__(self):
         if (
-            type(self.port) is not str
+            type(self.rde_disconnected) is not bool
+            or type(self.port) is not str
             or not self.port.startswith("COM")
             or not self.port[3:].isascii()
             or not self.port[3:].isdigit()
@@ -85,6 +87,8 @@ class LocalBinding(Binding):
 
     def review(self, row, program):
         p = self.profile
+        if row and row.get("tech") == "hmv" and not p.rde_disconnected:
+            raise ValueError("请在本机工作站设置中核对 HMV 背面两个 RDE 口均空置")
         return dict(
             maxCurrentA=p.max_current,
             minPotentialV=p.min_potential,

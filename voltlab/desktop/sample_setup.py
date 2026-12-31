@@ -27,7 +27,7 @@ def devices(*, blocked=False):
     return sorted(valid)
 
 
-def profile(identity, connection, low, high, current_ma, tolerance_mv):
+def profile(identity, connection, low, high, current_ma, tolerance_mv, *, rde_disconnected=False):
     """Bounds relative to the physical reference, independent of display basis or load."""
     try:
         lo, hi, current, tolerance = map(float, (low, high, current_ma, tolerance_mv))
@@ -52,6 +52,7 @@ def profile(identity, connection, low, high, current_ma, tolerance_mv):
         min_potential=lo,
         max_potential=hi,
         startup_tolerance=tolerance / 1000,
+        rde_disconnected=rde_disconnected,
     )
 
 
@@ -188,7 +189,7 @@ def dialog(owner, devices, previous):
     window.FormBorderStyle = ui.FormBorderStyle.FixedDialog
     window.StartPosition = ui.FormStartPosition.CenterParent
     window.ShowInTaskbar = window.MaximizeBox = window.MinimizeBox = False
-    window.ClientSize = Size(520, 516)
+    window.ClientSize = Size(520, 553)
     window.BackColor = Color.White
     window.ForeColor = Color.FromArgb(28, 46, 61)
     window.AutoScaleMode = ui.AutoScaleMode.Dpi
@@ -237,12 +238,13 @@ def dialog(owner, devices, previous):
         52,
     )
     ack = control(ui.CheckBox, "ack", "我已核对实际接线、仪器空闲及本次允许的范围", 26, 391, 470)
-    msg = control(ui.Label, "status", "", 25, 425, 480)
+    rde = control(ui.CheckBox, "rde", "仅 HMV 零转速需要勾选 · 已核对背面两个 RDE 口均空置", 26, 424, 482)
+    msg = control(ui.Label, "status", "", 25, 458, 480)
     msg.ForeColor = Color.Firebrick
-    cancel = control(ui.Button, "cancel", "取消", 258, 462, 94, 34)
+    cancel = control(ui.Button, "cancel", "取消", 258, 495, 94, 34)
     cancel.DialogResult = ui.DialogResult.Cancel
     window.CancelButton = cancel
-    save = control(ui.Button, "save", "使用这些设置", 362, 462, 130, 34)
+    save = control(ui.Button, "save", "使用这些设置", 362, 495, 130, 34)
     save.BackColor = Color.FromArgb(18, 93, 112)
     save.ForeColor = Color.White
     save.FlatStyle = ui.FlatStyle.Flat
@@ -253,7 +255,11 @@ def dialog(owner, devices, previous):
             msg.Text = "请选择设备、填写接线或负载并勾选核对项。"
             return
         try:
-            selected = profile(devices[usb.SelectedIndex], *(fields[key].Text for key, _, _ in rows))
+            selected = profile(
+                devices[usb.SelectedIndex],
+                *(fields[key].Text for key, _, _ in rows),
+                rde_disconnected=bool(rde.Checked),
+            )
         except ValueError as exc:
             msg.Text = str(exc)
             return

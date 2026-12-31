@@ -1012,6 +1012,14 @@ function showSamplePulse(box, program, raw) {
   if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))
 }
 
+function showHydrodynamic(box, program, raw) {
+  const t = instrumentLabel
+  box.append(el('p', t('背面两个 RDE 口均空置，零转速，无电机反馈。', 'Both rear RDE ports are empty. Zero speed, no motor feedback.')))
+  box.append(el('p', raw.ei + ' → ' + raw.ef + ' V · ' + raw.si + ' mV · ' + raw.modfreq + ' Hz · ' + program.cycles +
+    t(' 周期/步', ' cycles/step') + ' · ' + raw.sens + ' A/V'))
+  box.append(el('p', t('显示两半周期电流差的一半。两段电流分别检查并保存。', 'Shows half the difference of the two half-cycle currents. Both currents are checked and recorded.')))
+}
+
 function showSweepAndHold(box, program, raw) {
   const t = instrumentLabel, fmt = v => Number(v.toPrecision(8))
   box.append(el('p', t('扫描与阶跃（实际参比） ', 'Sweep and hold vs. reference ') +
@@ -1192,6 +1200,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
     if (program.control === 'linear-scan') showSampleLinear(box, program, reviewed.raw)
     if (program.control === 'pulse-scan') showSamplePulse(box, program, reviewed.raw)
+    if (program.control === 'hydrodynamic') showHydrodynamic(box, program, reviewed.raw)
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))

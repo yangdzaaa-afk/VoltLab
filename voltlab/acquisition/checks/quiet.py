@@ -39,7 +39,7 @@ def prepare(program, seconds):
     initial = setup[17:19] if timed else setup[9:11]
     slot = int.from_bytes(program.request[:2], "little")
     sine = slot in (21, 24)
-    at = 21 if slot == 21 else 19 if step or sine else 17
+    at = 21 if slot == 21 else 19 if step or sine else 18 if slot == 51 else 17
     if (
         len(setup)
         not in (
@@ -49,6 +49,8 @@ def prepare(program, seconds):
             if sine
             else (21,)
             if step
+            else (20,)
+            if slot == 51
             else (19, 20)
         )
         or slot == 21

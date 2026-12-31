@@ -1,6 +1,6 @@
 """Raw electrode coordinates and protection for pulse and AC voltammetry."""
 
-from voltlab.acquisition.checks import chrono_pulse, ft_scan, integrated, pulse_scan
+from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, integrated, pulse_scan
 from voltlab.acquisition.decoders import pulse_clock
 from voltlab.acquisition.decoders.adc import single, word
 
@@ -10,8 +10,8 @@ SCANS = frozenset(("dpv", "npv", "dnpv", "swv"))
 TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS) | {"ipad"}
 SINE = frozenset(("acv", "shacv"))
 WAVES = SINE | {"ftacv"}
-METHODS = SCANS | TIMED | WAVES
-CONTROLS = ("pulse-scan", "pulse-time")
+METHODS = SCANS | TIMED | WAVES | {"hmv"}
+CONTROLS = ("pulse-scan", "pulse-time", "hydrodynamic")
 
 
 def settings(row):
@@ -154,6 +154,8 @@ def describe_fourier(native):
 
 
 def compile_adc(row, code, *, ratio):
+    if row["tech"] == "hmv":
+        return hmv_scan.encode(row["fields"], code, ratio)
     if row["tech"] == "ftacv":
         f = row["fields"]
         return ft_scan.encode(
@@ -183,6 +185,8 @@ def compile_adc(row, code, *, ratio):
 
 
 def describe(native, row):
+    if row["tech"] == "hmv":
+        return hmv_scan.describe(native)
     if row["tech"] == "ftacv":
         return describe_fourier(native)
     if row["tech"] == "ipad":
@@ -218,6 +222,8 @@ def channel(native, row, coeff):
     t = native.timing
     method = row["tech"].upper()
     f = row["fields"]
+    if method == "HMV":
+        return native.channel(coeff)
     if method == "FTACV":
         return native.grid.channel(coeff)
     if row["tech"] in SINE or method == "IPAD":
@@ -266,6 +272,12 @@ def currents(spec, point):
     # DPV cancels the ADC zero in the native difference. Checking only that
     # difference would miss two equal, excessive currents at the electrodes.
     volts = point.volts
+    if spec.method == "HMV":
+        # A small difference alone cannot rule out a DC overload.
+        volts = tuple(
+            single(spec.offset(c, single(spec.divider), single(spec.adc_zero)) / single(spec.adc_gain))
+            for c in point.counts[:2]
+        )
     if spec.method in ("DPV", "IPAD") or spec.method.lower() in SINE:
         # The four quantities used by the native lock-in arithmetic
         # contain a factor of 1/4. Bound the actual phase means instead.
@@ -311,7 +323,7 @@ def collect(link, spec, received, cancel, limit):
             series["rejected"] = dict(raw_hex=raw.hex(), elapsed_s=elapsed, index=index + 1)
             raise
         received(raw, elapsed)
-        series["conversions"] += len(spec.widths)
+        series["conversions"] += 2 if spec.method == "HMV" else len(spec.widths)
 
     def inspect_partial(fragment, prior, elapsed):
         end = 0

@@ -152,6 +152,14 @@ class SampleStream(Stream):
                 电流保护="逐个采样分量检查，保存原码和分量电流",
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
+            if self.pulses.hmv:
+                self.info.update(
+                    转速表="零转速，RDE 接口空置，无电机转速反馈",
+                    坐标来源="逐步递增或递减的设定电位，相对实际参比",
+                    电流方向="第一半周期与第二半周期之差的一半，另存两段校正电流",
+                )
+                self.info["调制频率 / Hz"] = self.program["modulationHz"]
+                self.info["每步周期数"] = self.program["cycles"]
             if self.pulses.fourier is not None:
                 from voltlab.data.fourier import Sampling
 

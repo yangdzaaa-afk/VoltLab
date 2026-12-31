@@ -144,14 +144,26 @@ class Link:
             from .requests import RDE_ZERO_WORDS as IDLE
 
             series = self.trace.get("series", {})
+            sample = series.get("load") == "sample"
+            if sample:
+                limits = self.trace.get("envelope", {})
+                reading = self.trace.get("connection_check", {}).get("potential_V")
+                if (
+                    series.get("external") is not True
+                    or self.trace.get("sample_profile", {}).get("rde_disconnected") is not True
+                    or type(reading) not in (float, int)
+                    or not limits.get("minPotentialV", 1) <= reading <= limits.get("maxPotentialV", -1)
+                ):
+                    raise ValueError("HMV 的 RDE 接线或实测启动电位未通过样品核对")
             if series.get("external") is True and (
                 series.get("internal") is not False
                 or series.get("rde_disconnected") is not True
                 or not isinstance(series.get("startup_check"), dict)
                 or series.get("startup_check") != self.trace.get("connection_check")
-                or abs(series["startup_check"].get("potential_V", 1)) > 0.05
+                or not sample
+                and abs(series["startup_check"].get("potential_V", 1)) > 0.05
             ):
-                raise ValueError("外接 HMV 需要确认 RDE 空置和 WE1 启动电位")
+                raise ValueError("外接 HMV 需要确认 RDE 空置和启动电位")
             if (
                 packet != UPLOAD
                 or type(table) is not bytes
@@ -187,6 +199,7 @@ class Link:
                         "FTACV",
                         "IPAD",
                         "SSF",
+                        "HMV",
                         "CA",
                         "CC",
                         "STEP",
@@ -343,7 +356,7 @@ class Link:
                 step["bytes"] = len(data)
                 if current_monitor or (
                     series.get("load") == "sample"
-                    and series.get("spec", {}).get("method") in ("ACV", "SHACV", "FTACV")
+                    and series.get("spec", {}).get("method") in ("ACV", "SHACV", "FTACV", "HMV")
                 ):
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:

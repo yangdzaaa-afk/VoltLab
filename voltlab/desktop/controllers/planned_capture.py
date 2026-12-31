@@ -445,7 +445,7 @@ def _start(api, p):
             )
             or p.get("acceptNativeFrequencyGrid", False) is not (row["tech"] == "eis")
             or p.get("acceptAlertOnly", False) is not (row["tech"] == "ocp")
-            or p.get("acceptRdeDisconnected", False) is not False
+            or p.get("acceptRdeDisconnected", False) is not (row["tech"] == "hmv")
         ):
             raise ValueError("重新核对独立样品端子、端口和保护条件")
         if capture.device_gate.blocked(p["port"]):

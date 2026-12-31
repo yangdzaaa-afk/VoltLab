@@ -216,7 +216,20 @@ def inspect(group, step, items, settings, state, summary):
                 from voltlab.workflow.sine_receipt import verify
 
                 verify(trace, native, envelope, size, stopped, fourier=True)
-            elif spec.method == "IPAD":
+            elif spec.method in ("HMV", "IPAD"):
+                if spec.method == "HMV":
+                    lo, hi = native.bounds()
+                    if (
+                        not native.zero
+                        or not binding.profile.rde_disconnected
+                        or series.get("rde_disconnected") is not True
+                        or trace.get("rotation")
+                        != dict(bytes=400, reply="57", sha256=sha256(native.wave.table).hexdigest())
+                        or series.get("startup_check") != trace["connection_check"]
+                        or lo < envelope["minPotentialV"]
+                        or hi > envelope["maxPotentialV"]
+                    ):
+                        raise ValueError("HMV 转速表、接线或电位范围与记录不符")
                 from voltlab.workflow.sine_receipt import verify_packets
 
                 verify_packets(trace, native, spec.method)

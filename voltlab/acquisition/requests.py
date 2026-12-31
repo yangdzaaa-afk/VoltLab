@@ -7,7 +7,7 @@ Input must be delimited by the recorder, not by searching measurement bytes.
 import struct
 from dataclasses import dataclass
 
-# Only the detached HMV check uses this table. Every entry is midscale.
+# Verified zero rotation only, with empty RDE connectors. Every entry is midscale.
 RDE_ZERO_HEADER = struct.pack("<HH", 50, 0)
 RDE_ZERO_WORDS = struct.pack("<H", 32768) * 200
 

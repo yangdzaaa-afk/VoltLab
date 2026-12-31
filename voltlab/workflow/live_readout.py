@@ -7,7 +7,7 @@ import numpy as np
 TIME_CURRENT = {"i-t", "CA", "STEP", "BE"}
 SINE = {"ACV", "SHACV"}
 PULSE_SWEEP = {"DPV", "SWV", "NPV", "DNPV"} | SINE
-SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL", "FTACV"} | PULSE_SWEEP
+SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL", "FTACV", "HMV"} | PULSE_SWEEP
 RECEIVER_CHARGE = TIME_CURRENT | {"CV", "LSV"}
 VOLTAGE = {"OCPT", "CP", "CPCR", "ISTEP", "PSA"}
 
@@ -180,6 +180,8 @@ class LiveReadout:
                 result["current"].update(
                     source="锁相电流幅值，未按面积归一", sign="幅值无正负方向", magnitude=True
                 )
+            if method == "HMV":
+                result["current"].update(source="调制两半周期电流差的一半，未按面积归一", difference=True)
             if method == "IPAD":
                 result["current"].update(source="积分窗平均电流，未按面积归一", windowMean=True)
             if method == "DDPA":

@@ -46,6 +46,8 @@ def verify_packets(trace, native, method, *, wave=None):
     setup = sample_route.external_setup(native, method)
     for i, (pkt, _) in enumerate(setup):
         packets.append((pkt, 1, None, None))
+        if method == "HMV" and pkt[0] == 50:
+            packets[-1] = (pkt, 1, b"W", 400)
         if wave is not None and pkt == sine.QUERY:
             previous = trace["wave"]["previous"]
             replies = trace["wave"]["replies"]

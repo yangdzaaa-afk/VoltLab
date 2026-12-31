@@ -508,6 +508,11 @@ def advance(api, p):
                 ),
                 **({"acceptNativeFrequencyGrid": True} if f["row"]["tech"] == "eis" else {}),
                 **({"acceptAlertOnly": True} if f["row"]["tech"] == "ocp" else {}),
+                **(
+                    {"acceptRdeDisconnected": True}
+                    if f["row"]["tech"] == "hmv" and f["program"].get("requiresEmptyRDE") is True
+                    else {}
+                ),
             ),
         )
         if b.run is not api._session or out["record"] != s["file"]:

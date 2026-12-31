@@ -21,6 +21,7 @@ def main(
     timed=False,
     ipad=False,
     ssf=False,
+    hmv=False,
     bulk=False,
     linear=None,
     sine=None,
@@ -81,6 +82,11 @@ def main(
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if hmv:
+        from tests.desktop import sample_hmv_peer
+
+        step_row = sample_hmv_peer.experiment(ei="0.385", ef="0.225", si="2", sens="1e-3")
+        steps = True
     if ssf:
         step_row = step_peer.experiment("ssf", qt=".12")
         steps = True
@@ -131,6 +137,8 @@ def main(
                 if linear
                 else sample_be_peer.transcript(step_row).wire
                 if bulk
+                else sample_hmv_peer.transcript(step_row).wire
+                if hmv
                 else step_peer.transcript(step_row).wire
                 if steps
                 else open_peer.transcript(open_row).wire
@@ -226,6 +234,9 @@ def main(
                             f["tolerance"].Text = "50"
                             f["save"].PerformClick()
                             assert f["status"].Text
+                            assert not f["rde"].Checked
+                            if hmv:
+                                f["rde"].Checked = True
                             f["ack"].Checked = True
                             f["save"].PerformClick()
                             native_result.append(True)
@@ -283,6 +294,8 @@ def main(
                     if linear
                     else "BE"
                     if bulk
+                    else "HMV"
+                    if hmv
                     else "SSF"
                     if ssf
                     else "IPAD"
@@ -307,6 +320,8 @@ def main(
                     if linear
                     else "$('field_beGuard')"
                     if bulk
+                    else "$('field_rpm')"
+                    if hmv
                     else "$('field_sequence')"
                     if ssf
                     else "$('field_forward')"
@@ -399,6 +414,9 @@ def main(
                         else ("返程沿用首段末档", "折返停留", "每段 60 点")
                     ):
                         assert ev(visible(text)), text
+                elif hmv:
+                    for text in ("零转速", "无电机反馈", "两半周期电流差", "2.5 Hz"):
+                        assert ev(visible(text)), text
                 elif ssf:
                     for text in (
                         "扫描与阶跃（实际参比）",
@@ -457,6 +475,8 @@ def main(
                     if sine and sine != "ftacv"
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
                     if linear or sine == "ftacv" or ssf
+                    else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('V vs. RHE')"
+                    if hmv
                     else "playing && $('live').textContent.includes('I窗均') && $('live').textContent.includes('Q窗内累计')"
                     if ipad
                     else "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
@@ -506,6 +526,13 @@ def main(
                     assert name.source["扫描段号"][-1] == (3 if linear == "scv" else 2)
                     if linear == "tafel":
                         assert name.metadata["折返停留监测次数"] > 0 and calls[-1].returned
+                    print(code, "reopened", len(y), flush=True)
+                    continue
+                if hmv:
+                    assert state == "complete" and kind == "E" and len(y) == 80
+                    assert opts["conditionsFrom"]["basis"] == "rhe"
+                    assert not any(name.source["状态字节"])
+                    assert name.metadata["样品采集核查"]["rotation"]["reply"] == "57"
                     print(code, "reopened", len(y), flush=True)
                     continue
                 if ssf:
@@ -868,6 +895,9 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
+    )
+    mode.add_argument(
+        "--hmv", action="store_true", help="Check zero rotation and separate current protection"
     )
     mode.add_argument("--ssf", action="store_true", help="Check variable-width sweep and hold segments")
     mode.add_argument("--ipad", action="store_true", help="Check the six-phase integration window")

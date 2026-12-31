@@ -28,6 +28,7 @@ class PulseData:
         self.timed = p["control"] == "pulse-time"
         self.fourier = native.grid if p["method"] == "FTACV" else None
         self.integrated = p["method"] == "IPAD"
+        self.hmv = native.wave if p["method"] == "HMV" else None
         self.cycle_charge = 0.0
         if self.integrated:
             self.windows = np.empty((p["points"], 2))
@@ -41,7 +42,7 @@ class PulseData:
             or c.size != p.get("frameBytes", p["words"] * (5 if self.timed else 4))
         ):
             raise ValueError("脉冲通道及分量与请求不一致")
-        self.parts = np.empty((p["points"], p["words"]))
+        self.parts = np.empty((p["points"], 2 if self.hmv else p["words"]))
         self.axis = None
 
     def append(self, spec, index, raw, elapsed, code=None):
@@ -51,7 +52,9 @@ class PulseData:
         c = self.compound
         if self.axis is None:
             p = self.program
-            if self.fourier is not None:
+            if self.hmv:
+                self.axis = map(self.hmv.coordinate, range(1, spec.length + 1))
+            elif self.fourier is not None:
                 self.axis = map(self.fourier.potential, range(spec.length))
             elif self.integrated:
                 self.axis = (single((j + 1) * spec.interval) for j in range(spec.length))
@@ -69,6 +72,8 @@ class PulseData:
         point = spec.sample(raw, index, self.cycle_charge)
         amps, volts = sample_pulse.currents(spec, point)
         components = volts if self.sine else point.volts
+        if self.hmv:
+            components = (*point.volts, *point.auxiliary)
         if self.integrated:
             self.cycle_charge = point.charge
             components = (*point.volts, *point.auxiliary)

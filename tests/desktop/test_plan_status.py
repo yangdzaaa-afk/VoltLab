@@ -43,11 +43,18 @@ def test_window_view_flags_are_not_instrument_options(monkeypatch, detail, case)
     assert received == [detail] and report["coordinateAudit"]["inputPlan"] == row
     diagnostics = preview(row)
     assert any(route["matches"] for route in diagnostics["routes"])
-    if row["tech"] in ("scv", "tafel", "ipad", "ftacv", "ssf"):
+    if row["tech"] in ("scv", "tafel", "ipad", "ftacv", "ssf", "hmv"):
         current = report["nativeProgram"]
         assert current["samplePlan"] == dict(matches=True, points=diagnostics["points"])
         assert current["routes"] == [] and not current["sampleAllowed"] and not current["dispatchable"]
-        if row["tech"] == "ftacv":
+        if row["tech"] == "hmv":
+            from voltlab.experiments import sample_route
+
+            assert current["encoding"] == "calibration"
+            native, p, _ = sample_route.resolve(row)
+            assert describe(row, coeff=dict(ratio=1.0))["bodySha256"] == p["requestSha256"]
+            assert native.zero
+        elif row["tech"] == "ftacv":
             from voltlab.experiments import sample_route
 
             assert current["encoding"] == diagnostics["encoding"] == "calibration"

@@ -9,7 +9,7 @@ from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
-from voltlab.acquisition.checks import chrono_pulse, ft_scan, quiet, sine
+from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
@@ -52,7 +52,7 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
-    if method == "SSF" or method.lower() in sample_pulse.WAVES:
+    if method in ("SSF", "HMV") or method.lower() in sample_pulse.WAVES:
         return native.initial
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
@@ -183,6 +183,8 @@ def resolve(row):
     )
     native = adc(raw)
     t = native.timing
+    if method == "HMV" and not native.zero:
+        raise ValueError("HMV 已编码转速表。非零转速尚需核对旋转控制器及反馈，未输出")
     mixed = method == "SSF"
     if mixed and native.deferred:
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
@@ -209,6 +211,7 @@ def resolve(row):
             hardwareVerified=False,
             requiresDeviceRatio=(
                 raw["tech"] in sample_pulse.WAVES
+                or method == "HMV"
                 or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
                 or method.lower() in sample_pulse.TIMED
@@ -497,6 +500,8 @@ def external_setup(native, method):
     at = (
         21
         if method == "FTACV"
+        else 18
+        if method == "HMV"
         else 19
         if sine or method in ("STEP", "DNPV", "SSF") or method.lower() in sample_pulse.TIMED
         else 17
@@ -506,6 +511,8 @@ def external_setup(native, method):
         or int.from_bytes(setup[at][0][:2], "little") != 6
         or sine
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
+        or at == 18
+        and setup[17] != (hmv_scan.RDE_ZERO_HEADER, 0)
         or at == 21
         and setup[19:21] != setup[9:11]
         or at == 19
@@ -532,6 +539,15 @@ def _execute_adc(
         wave = sine.bound_wave(native, trace["calibration"], envelope)
     elif isinstance(native, ft_scan.Scan):
         wave = ft_scan.bound_wave(native, trace["calibration"], envelope)
+    if isinstance(native, hmv_scan.Scan):
+        lo, hi = native.bounds()
+        if (
+            not native.zero
+            or trace.get("sample_profile", {}).get("rde_disconnected") is not True
+            or lo < envelope["minPotentialV"]
+            or hi > envelope["maxPotentialV"]
+        ):
+            raise ValueError("HMV 未确认 RDE 空置、零转速表或标定后的电位范围")
     target = setpoint(native, program["method"], ratio)
     trace["digital_setpoint_V"] = target
     trace["applied_request_sha256"] = sha256(native.request).hexdigest()
@@ -573,6 +589,18 @@ def _execute_adc(
             elif wave is not None and pkt == sine.PROFILE:
                 if link.profile() != 0:
                     raise IOError("交流扫描时仪器配置变化，未启动采集")
+            elif isinstance(native, hmv_scan.Scan) and pkt == hmv_scan.RDE_ZERO_HEADER:
+                series.update(
+                    internal=False, rde_disconnected=True, startup_check=trace["connection_check"]
+                )
+                ack = link.request(pkt, table=native.wave.table, size=1, timeout=1.0, wait_ms=ms)
+                trace["rotation"] = dict(
+                    bytes=len(native.wave.table),
+                    sha256=sha256(native.wave.table).hexdigest(),
+                    reply=ack.hex(),
+                )
+                if ack != b"W":
+                    raise IOError("HMV 零转速表未确认，未开始扫描")
             elif pkt == CHECK:
                 raw = link.request(pkt, size=4, timeout=0.55)
                 series["startup_raw_hex"] = raw.hex()

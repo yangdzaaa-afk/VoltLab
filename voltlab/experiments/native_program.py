@@ -8,7 +8,6 @@ from voltlab.acquisition.checks import (
     current_ramp,
     dac,
     frequency,
-    hydrodynamic,
     native_adc,
     noise,
     quiet,
@@ -205,7 +204,7 @@ def compile_requests(audit, *, coeff=None):
         if (
             tech in ("cv", "lsv", "it", "ssf")
             or tech in sample_steps.METHODS
-            or tech in sample_pulse.METHODS
+            or tech in sample_pulse.METHODS - {"hmv"}
             or tech in sample_linear.METHODS
         ):
             p = adc(
@@ -416,18 +415,7 @@ def compile_requests(audit, *, coeff=None):
             else:
                 # Rebuild both the 200-word table and the fine potential
                 # increment. A slot-51 hash alone cannot identify an RPM edit.
-                coded = hydrodynamic.hmv(
-                    float(f["ei"]),
-                    float(f["ef"]),
-                    float(f["si"]) / 1000,
-                    wave.rpm,
-                    wave.modulation,
-                    float(f["modfreq"]),
-                    wave.cycles,
-                    decade=wave.decade,
-                    positive=wave.positive,
-                    ratio=coeff["ratio"],
-                )
+                coded = adc(raw, ratio=coeff["ratio"]).wave
                 if coded.count != wave.count or coded.speeds != wave.speeds:
                     raise ValueError("HMV 标定后转速或采样点数与设计不一致")
                 out.update(
