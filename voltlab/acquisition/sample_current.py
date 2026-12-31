@@ -253,6 +253,29 @@ def checked_stop(stop, method, completed):
     )
 
 
+def interrupted_word(receipt, decoder, series, *, stopped):
+    """Account for one interrupted CP sample without publishing a partial point."""
+    if series.get("partial_hex") != receipt.interrupted.hex() or series.get("partial_bytes", 0) != len(
+        receipt.interrupted
+    ):
+        raise ValueError("停止回执与未交付的采样片段不一致")
+    if not receipt.excess and not receipt.interrupted:
+        return None
+    lost = receipt.interrupted + receipt.tail[: receipt.excess]
+    if (
+        decoder.plan.method != "CP"
+        or not stopped
+        or "rejected" in series
+        or "failure" in series
+        or not receipt.interrupted
+        or not receipt.excess
+        or len(lost) != decoder.voltage.size
+    ):
+        raise IOError("恒流收尾存在未核对的字节")
+    decoder.accept(lost)
+    return lost.hex()
+
+
 def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel, baseline):
     trace = link.trace
     voltage, hold, native, packet = parameters(plan, rows, ratio, envelope)
@@ -308,20 +331,8 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
             if launched:
                 if not checked_stop(trace["stop"], plan.method, done):
                     raise IOError("恒流程序停止或退出回执异常")
-                if receipt.excess or receipt.interrupted:
-                    # One status-prefixed reading may straddle a user stop.
-                    # Keep both halves outside the curve. Other tails fail closed.
-                    lost = receipt.interrupted + receipt.tail[: receipt.excess]
-                    if (
-                        plan.method != "CP"
-                        or done
-                        or not cancel()
-                        or "rejected" in series
-                        or not receipt.interrupted
-                        or len(lost) != voltage.size
-                    ):
-                        raise IOError("恒流收尾存在未核对的字节")
-                    decoder.accept(lost)
-                    series["undelivered_hex"] = lost.hex()
+                lost = interrupted_word(receipt, decoder, series, stopped=not done and cancel())
+                if lost is not None:
+                    series["undelivered_hex"] = lost
             trace["exit_sequence"] = "sent"
     series["state"] = "complete" if done else "cancelled"

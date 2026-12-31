@@ -211,3 +211,36 @@ def test_saved_raw_bytes_checked_before_advancing(api, sample):
         name.metadata["样品采集核查"]["steps"][-1]["complete"] = False
     with pytest.raises(ValueError, match="标定"):
         sample_receipt.inspect(group, s, original, options, state, summary)
+
+
+@pytest.mark.parametrize("sample", ["split-stop"], indirect=True)
+def test_user_stop_between_cp_tag_and_adc_rechecked_on_disk(api, sample):
+    from time import monotonic, sleep
+
+    from voltlab.workflow import sample_receipt, sequence_receipt
+
+    wires, rows = sample
+    rows[:] = [experiment(), experiment("istep")]
+    g = ok(api, "deviceQueueReview", dict(title="stop", samples=rows))
+    p = confirmed(api, g)
+    started = next_(api, p)
+    run = api._session
+    deadline = monotonic() + 5
+    while not wires and monotonic() < deadline:
+        sleep(0.01)
+    assert wires and wires[0].ready.wait(5)
+    run.request_stop()
+    _, result = finished(api, p, started)
+    assert result["state"] == "stopped", (run.error, result)
+    group = worklist.load(g["key"])
+    assert len(wires) == 1 and group["steps"][1]["state"] == "pending"
+    s = group["steps"][0]
+    file = worklist.record_path(s)
+    items, opts, state = sequence_receipt.inspect(group, s, file)
+    assert state == "stopped" and [len(d[1]) for _, d in items] == [4, 0]
+    series = items[0][0].metadata["样品采集核查"]["series"]
+    assert series["partial_hex"] == "00" and len(series["undelivered_hex"]) == 10
+    for name, _ in items:
+        name.metadata["样品采集核查"]["series"]["undelivered_hex"] = "00" * 5
+    with pytest.raises(ValueError, match="未交付"):
+        sample_receipt.inspect(group, s, items, opts, state, sessions.describe(file))

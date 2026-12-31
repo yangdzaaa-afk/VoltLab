@@ -67,7 +67,21 @@ def transcript(row, fault=None):
         wire.words[4:] = [wire.words[4][:2]]
     if fault == "hold-limit":
         wire.words[plan.counts[0]] = sample(1.5, 3)
-    if plan.method == "CPCR" or fault in (
+    if fault == "split-stop":
+        prefix, remaining = wire.words[4][:1], wire.words[4][1:]
+        wire.words[4:] = [prefix]
+        read = wire.read
+
+        def split_read(size):
+            if wire.index == 5 and not wire.data and getattr(wire, "streaming", False):
+                wire.ready.set()
+                wire.release.wait(0.04)
+                return b""
+            return read(size)
+
+        wire.read = split_read
+        wire.events.extend([(b"\x1b", remaining), (b"\x1b", ocpt_run.MARKER)])
+    elif plan.method == "CPCR" or fault in (
         "stop",
         "wrong-tag",
         "overvoltage",

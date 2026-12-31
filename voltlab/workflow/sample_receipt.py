@@ -32,12 +32,14 @@ def inspect(group, step, items, settings, state, summary):
         or step["count"] != nominal["points"]
     ):
         raise ValueError("样品记录的接线、参数或方法与已核对方案不一致")
-    if state != "complete":
-        return
-    if nominal.get("control") == "current":
+    if nominal.get("control") == "current" and state in ("complete", "stopped"):
         from voltlab.workflow import current_receipt
 
-        return current_receipt.verify(plan, nominal, audit, items, settings, envelope, summary)
+        return current_receipt.verify(
+            plan, nominal, audit, items, settings, envelope, summary, stopped=state == "stopped"
+        )
+    if state != "complete":
+        return
     name, (_, x, y, _) = items[0]
     size, meta = len(x), name.metadata
     trace = meta["样品采集核查"]

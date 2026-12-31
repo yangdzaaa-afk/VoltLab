@@ -6,6 +6,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 from voltlab.acquisition import sample_current as driver
+from voltlab.acquisition import trailer
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
 from voltlab.workflow.current_sample import columns, raw_label, values, width
@@ -16,7 +17,7 @@ def _spec(spec):
     return json.loads(json.dumps(asdict(spec))) if spec else None
 
 
-def verify(plan, program, audit, items, settings, envelope, summary):
+def verify(plan, program, audit, items, settings, envelope, summary, *, stopped):
     row = audit["inputPlan"]
     trace = items[0][0].metadata["样品采集核查"]
     series = trace["series"]
@@ -31,11 +32,10 @@ def verify(plan, program, audit, items, settings, envelope, summary):
         or trace["firmware"]["revision"] != "2022-10-11"
         or sample_route.checked(binding, row, program) != envelope
         or series.get("external") is not True
-        or series.get("state") != "complete"
-        or series.get("partial_hex") != ""
-        or any(k in series for k in ("rejected", "failure", "undelivered_hex"))
-        or not driver.checked_stop(trace["stop"], plan.method, True)
-        or series.get("terminal_hex") != ("63" if plan.method == "CP" else None)
+        or series.get("state") != ("cancelled" if stopped else "complete")
+        or any(k in series for k in ("rejected", "failure"))
+        or not driver.checked_stop(trace["stop"], plan.method, not stopped)
+        or series.get("terminal_hex") != ("63" if plan.method == "CP" and not stopped else None)
         or bool(settings["capture"].get("phased")) != bool(program["holdPoints"])
         or len(items) != 1 + int(bool(program["holdPoints"]))
         or summary["closed"] is not True
@@ -85,7 +85,8 @@ def verify(plan, program, audit, items, settings, envelope, summary):
             or kind != ("t" if j else "V")
             or meta.get("原码来源") != "sample-usb"
             or meta.get("有效点数") != len(x)
-            or len(x) < (1 if j else 2)
+            or not stopped
+            and len(x) < (1 if j else 2)
             or meta.get("总保护点数") != program["points"]
             or meta.get("通道") != ("保持电流" if j else "恒流电位")
             or meta.get("实验方案") != row
@@ -96,7 +97,10 @@ def verify(plan, program, audit, items, settings, envelope, summary):
             raise ValueError("恒流通道、参比或输入条件不符")
     state = driver.CurrentState(plan, voltage, hold, envelope)
     _verify_words(items, program, audit, size, state)
-    if state.finish() != series.get("endpoint"):
+    lost = driver.interrupted_word(trailer.inspect(trace["stop"]), state, series, stopped=stopped)
+    if lost != series.get("undelivered_hex"):
+        raise ValueError("恒流中止片段与未交付原码不符")
+    if (None if stopped else state.finish()) != series.get("endpoint"):
         raise ValueError("恒流换向、保持或分段点数与记录不符")
 
 
