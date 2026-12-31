@@ -5,7 +5,8 @@ from math import isfinite
 import numpy as np
 
 TIME_CURRENT = {"i-t", "CA", "STEP", "BE"}
-PULSE_SWEEP = {"DPV", "SWV", "NPV", "DNPV"}
+SINE = {"ACV", "SHACV"}
+PULSE_SWEEP = {"DPV", "SWV", "NPV", "DNPV"} | SINE
 SWEEP_CURRENT = {"CV", "LSV", "SCV", "TAFEL"} | PULSE_SWEEP
 RECEIVER_CHARGE = TIME_CURRENT | {"CV", "LSV"}
 VOLTAGE = {"OCPT", "CP", "CPCR", "ISTEP", "PSA"}
@@ -78,6 +79,9 @@ def _candidate(items, capture):
     if method == "DDPA":
         last = [r for r in rows if _meta(r[0]).get("通道") == "通道 4"]
         return last[0] if len(last) == 1 else None
+    if method in SINE:
+        magnitude = [r for r in rows if _meta(r[0]).get("通道") == "幅值"]
+        return magnitude[0] if len(magnitude) == 1 else None
     if method in ("SWV", "DPA"):
         diff = [r for r in rows if _meta(r[0]).get("通道") == "差值"]
         return diff[0] if len(diff) == 1 else None
@@ -172,6 +176,10 @@ class LiveReadout:
                 sign=meta.get("电流方向", "按记录方向"),
                 overload=bool(_last(src.get("溢出标志"), len(x))),
             )
+            if method in SINE:
+                result["current"].update(
+                    source="锁相电流幅值，未按面积归一", sign="幅值无正负方向", magnitude=True
+                )
             if method == "DDPA":
                 result["current"].update(source="第四次采样电流，未按面积归一", sampleNumber=4)
             if method in ("DPV", "DNPV", "SWV", "DPA"):

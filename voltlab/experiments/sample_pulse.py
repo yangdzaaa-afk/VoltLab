@@ -8,7 +8,8 @@ from .bench_impedance import integer, number
 
 SCANS = frozenset(("dpv", "npv", "dnpv", "swv"))
 TIMED = frozenset(k.lower() for k in chrono_pulse.SLOTS)
-METHODS = SCANS | TIMED
+SINE = frozenset(("acv", "shacv"))
+METHODS = SCANS | TIMED | SINE
 CONTROLS = ("pulse-scan", "pulse-time")
 
 
@@ -100,12 +101,16 @@ def describe_timed(native, row):
 
 
 def compile_adc(row, code, *, ratio):
+    if row["tech"] in SINE:
+        return sine_plan(row["fields"], row["tech"], code, ratio)
     if row["tech"] in TIMED:
         return chrono_pulse.encode(phases(row), code, ratio)
     return pulse_scan.resolve(settings(row), code=code, monitored=number(row["fields"]["qt"]) > 0)
 
 
 def describe(native, row):
+    if row["tech"] in SINE:
+        return describe_sine(native)
     if row["tech"] in TIMED:
         return describe_timed(native, row)
     cfg = settings(row)
@@ -135,6 +140,23 @@ def channel(native, row, coeff):
     t = native.timing
     method = row["tech"].upper()
     f = row["fields"]
+    if row["tech"] in SINE:
+        from voltlab.acquisition.decoders.pulse_adc import Pulse
+
+        return Pulse(
+            method,
+            t.mode,
+            t.count,
+            10.0,
+            coeff["zero"],
+            coeff["gain"],
+            single(10 * single(0.98)),
+            t.interval,
+            "anodic",
+            single(float(f["sens"])),
+            divider=t.low,
+            cycles=native.groups,
+        )
     return pulse_scan.ScanInput(
         method=method,
         mode=t.mode,
@@ -152,14 +174,25 @@ def channel(native, row, coeff):
     )
 
 
+def divisor_for(spec, i):
+    if spec.method.lower() in SINE:
+        return spec.divider * (spec.cycles >> 2) if i < 4 else 1
+    return spec.divisors[i] if spec.divisors else spec.divider
+
+
 def currents(spec, point):
     # DPV cancels the ADC zero in the native difference. Checking only that
     # difference would miss two equal, excessive currents at the electrodes.
     volts = point.volts
-    if spec.method == "DPV":
+    if spec.method == "DPV" or spec.method.lower() in SINE:
+        # The four quantities used by the native lock-in arithmetic
+        # contain a factor of 1/4. Bound the actual phase means instead.
         volts = tuple(
-            single(spec.offset(c, single(spec.divider), single(spec.adc_zero)) / single(spec.adc_gain))
-            for c in point.counts
+            single(
+                spec.offset(c, single(divisor_for(spec, i)), single(spec.adc_zero))
+                / single(spec.adc_gain)
+            )
+            for i, c in enumerate(point.counts)
         )
     return tuple(single(v * point.sensitivity) for v in volts), volts
 
@@ -195,14 +228,19 @@ def collect(link, spec, received, cancel, limit):
         series["conversions"] += len(spec.widths)
 
     def inspect_partial(fragment, prior, elapsed):
-        # All native accumulators in a given method have equal byte width.
-        width = spec.widths[0]
-        for i in range(prior // width, len(fragment) // width):
-            divisor = spec.divisors[i] if spec.divisors else spec.divider
-            part = fragment[i * width : (i + 1) * width]
-            v = single(
-                spec.offset(word(part), single(divisor), single(spec.adc_zero)) / single(spec.adc_gain)
+        end = 0
+        for i, width in enumerate(spec.widths):
+            end += width
+            if not prior < end <= len(fragment):
+                continue
+            divisor = divisor_for(spec, i)
+            part = fragment[end - width : end]
+            count = (
+                single(int.from_bytes(part, "little"))
+                if spec.method.lower() in SINE and 1 <= i <= 3
+                else word(part)
             )
+            v = single(spec.offset(count, single(divisor), single(spec.adc_zero)) / single(spec.adc_gain))
             amps = single(v * spec.sensitivity)
             if (
                 int.from_bytes(part, "little") > 65535 * divisor
@@ -219,4 +257,46 @@ def collect(link, spec, received, cancel, limit):
 
     return ocpt_run._collect(
         link, spec, accept, cancel, retain_rejected=True, inspect_partial=inspect_partial
+    )
+
+
+def sine_plan(f, method, code, ratio):
+    from voltlab.acquisition.checks import sine
+
+    if f["auto"] != "off" or f["bias"] != "off":
+        raise ValueError("交流自动档及直流偏置所需的额外读数与逐点应答尚未核对")
+    params = sine.Parameters(
+        method.upper(),
+        float(number(f["ei"])),
+        float(number(f["ef"])),
+        float(number(f["si"]) / 1000),
+        float(number(f["amp"]) / 1000),
+        float(number(f["freq"])),
+        float(number(f["period"])),
+        code,
+    )
+    return sine.encode(params, ratio)
+
+
+def describe_sine(native):
+    p = native.parameters
+    lo, hi = native.extrema(0)
+    return dict(
+        control="pulse-scan",
+        lowV=lo,
+        highV=hi,
+        startV=p.start,
+        endV=p.stop,
+        pulseMV=p.amplitude * 1000,
+        incrementMV=p.step * 1000,
+        channels=3,
+        words=6,
+        hostEnd=True,
+        frameBytes=24,
+        frequencyHz=p.frequency,
+        clockHz=native.effective,
+        averagedCycles=native.timing.low,
+        cycles=native.cycles,
+        outputBand=native.band,
+        waveformId=native.identifier,
     )

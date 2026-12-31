@@ -21,6 +21,7 @@ def main(
     timed=False,
     bulk=False,
     linear=None,
+    sine=None,
 ):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
@@ -77,6 +78,13 @@ def main(
     if timed:
         step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
         steps = True
+    if sine:
+        from tests.desktop import sample_sine_peer
+
+        step_row = sample_sine_peer.experiment(
+            sine, qt=".25", si="1.5", amp="13.1", freq="45", period=".129"
+        )
+        steps = True
     if linear:
         from tests.desktop import sample_linear_peer
 
@@ -96,7 +104,9 @@ def main(
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
         if ocp or steps:
             wire = (
-                sample_linear_peer.transcript(step_row).wire
+                sample_sine_peer.transcript(step_row).wire
+                if sine
+                else sample_linear_peer.transcript(step_row).wire
                 if linear
                 else sample_be_peer.transcript(step_row).wire
                 if bulk
@@ -246,7 +256,9 @@ def main(
             if steps:
                 click("#methodMore")
                 code = (
-                    linear.upper()
+                    sine.upper()
+                    if sine
+                    else linear.upper()
                     if linear
                     else "BE"
                     if bulk
@@ -273,7 +285,7 @@ def main(
                     else "$('field_clean2')"
                     if timed
                     else "$('field_freq')"
-                    if pulse
+                    if pulse or sine
                     else "$('field_fast')"
                     if steps
                     else "$('field_el')"
@@ -342,6 +354,9 @@ def main(
                     ):
                         assert ev(visible(label)), label
                     assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
+                elif sine:
+                    for part in ("45 Hz", "13.1 mV", "时钟折算", "幅值、同相、正交"):
+                        assert ev(visible(part)), part
                 elif linear:
                     for text in (
                         ("阶梯周期", "采样窗", "每段 24 点")
@@ -391,7 +406,9 @@ def main(
                     continue
                 button(button_name)
                 until(
-                    "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
+                    "playing && $('live').textContent.includes('I幅值') && $('live').textContent.includes('V vs. RHE') && $('live').textContent.includes('E设定')"
+                    if sine
+                    else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
                     if linear
                     else "playing && $('live').textContent.includes('I4 ') && $('live').textContent.includes('4 路')"
                     if timed
@@ -410,6 +427,15 @@ def main(
                 assert session.state == "complete", session.error
                 items, opts, state = sessions.load(session.path)
                 name, (kind, x, y, _) = items[0]
+                if sine:
+                    assert (
+                        state == "complete" and kind == "E" and opts["conditionsFrom"]["basis"] == "rhe"
+                    )
+                    assert [n.metadata["通道"] for n, d in items] == ["幅值", "同相", "正交"]
+                    assert [len(d[1]) for n, d in items] == [36] * 3
+                    assert name.metadata["样品采集核查"]["series"]["acknowledged"] == 36
+                    print(code, "reopened", len(y), len(items), flush=True)
+                    continue
                 if linear:
                     assert (
                         state == "complete" and kind == "E" and opts["conditionsFrom"]["basis"] == "rhe"
@@ -765,6 +791,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--timed", action="store_true", help="Exercise timed DDPA and all four current channels"
     )
+    mode.add_argument("--sine", choices=("acv", "shacv"), help="Exercise calibrated AC current channels")
     mode.add_argument("--linear", choices=("scv", "tafel"), help="Exercise SCV or Tafel acquisition")
     mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")

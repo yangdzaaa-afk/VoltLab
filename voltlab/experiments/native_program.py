@@ -209,7 +209,9 @@ def compile_requests(audit, *, coeff=None):
             p = adc(
                 raw,
                 ratio=coeff["ratio"]
-                if (tech == "it" or tech in sample_pulse.TIMED) and coeff and "ratio" in coeff
+                if (tech == "it" or tech in sample_pulse.TIMED or tech in sample_pulse.SINE)
+                and coeff
+                and "ratio" in coeff
                 else 1.0,
             )
             if (
@@ -223,6 +225,19 @@ def compile_requests(audit, *, coeff=None):
             if p.timing.count != audit["nominalPoints"]:
                 raise ValueError("原厂时钟与计划点数不一致")
             packets = [p.request]
+            if tech in sample_pulse.SINE:
+                from voltlab.acquisition.checks.sine import waveform
+
+                out.update(
+                    sample_pulse.describe_sine(p), points=p.timing.count, intervalS=p.timing.interval
+                )
+                if not coeff or "ratio" not in coeff:
+                    out.update(encoding="calibration", required="本机 DAC 参考系数及交流分档校准")
+                    return out
+                if "waveFactor" in coeff:
+                    out["waveformSha256"] = waveform(p, coeff["waveFactor"]).digest
+                else:
+                    out["notes"].append("已计算直流主请求，正弦表需读取对应交流档校准")
             if tech in sample_linear.METHODS:
                 out.update(sample_linear.describe(p))
                 if p.turnaround:
@@ -419,9 +434,7 @@ def compile_requests(audit, *, coeff=None):
             ):
                 raise ValueError("此路径仅核对 1e-4 A/V 定量程、无辅助通道")
             cfg = configuration(tech, f)
-            if tech in ("acv", "shacv") and "start_mv" in cfg:
-                plan = dummy.alternating.compile_plan(cfg)
-            elif tech == "ssf" and "start_mv" in cfg:
+            if tech == "ssf" and "start_mv" in cfg:
                 plan = dummy.sweep_step.compile_plan(cfg)
             elif tech == "ipad" and "phase_mv" in cfg:
                 plan = dummy.integrated.compile_plan(cfg)
@@ -430,21 +443,7 @@ def compile_requests(audit, *, coeff=None):
             if plan.count != audit["nominalPoints"]:
                 raise ValueError("主请求与计划点数不一致")
             out.update(points=plan.count, intervalS=plan.interval)
-            if tech in ("acv", "shacv"):
-                ac = dummy.alternating
-                out.update(
-                    waveformId=ac.identifier(plan),
-                    averagedCycles=plan.timing.low,
-                    waveformSha256=sha256(
-                        b"".join(pkt + table for pkt, table in ac.tables(plan))
-                    ).hexdigest(),
-                )
-                if coeff is None or "ratio" not in coeff:
-                    out.update(encoding="calibration", required="交流 DAC 参考系数")
-                else:
-                    out.update(primary(method, [ac.calibrated(plan, coeff["ratio"]).request]))
-            else:
-                out.update(primary(method, [plan.request]))
+            out.update(primary(method, [plan.request]))
     except (ValueError, ArithmeticError) as exc:
         out["reason"] = str(exc)
     return out

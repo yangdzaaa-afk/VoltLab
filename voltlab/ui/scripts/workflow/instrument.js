@@ -978,6 +978,15 @@ function showSamplePulse(box, program, raw) {
   const t = instrumentLabel
   const labels = [raw.sens + ' A/V', t('步长 ', 'Step ') + raw.si + ' mV']
   if (program.method !== 'NPV') labels.push(t('幅度 ', 'Amplitude ') + raw.amp + ' mV')
+  if (['ACV', 'SHACV'].includes(program.method)) {
+    labels.push(raw.freq + ' Hz', t('周期 ', 'Period ') + raw.period + ' s')
+    box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
+    box.append(el('p', t('时钟折算 ', 'Clock frequency ') + Number(program.clockHz.toPrecision(7)) + ' Hz · ' +
+      t('每点平均周期数 ', 'Averaged cycles per point ') + program.averagedCycles))
+    box.append(el('p', t('幅值、同相、正交三条曲线共用一组原码。按四组相位和两个辅助读数分别检查电流。',
+      'Magnitude, in-phase and quadrature share one raw frame. Limits apply to four phase groups and two auxiliary readings.')))
+    return
+  }
   if (program.method === 'SWV') labels.push(raw.freq + ' Hz')
   else {
     const widths = program.method === 'DNPV' ? raw.width1 + ' + ' + raw.width2 : raw.width

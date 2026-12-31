@@ -9,7 +9,7 @@ from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
-from voltlab.acquisition.checks import chrono_pulse, quiet
+from voltlab.acquisition.checks import chrono_pulse, quiet, sine
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
@@ -51,6 +51,8 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
+    if method.lower() in sample_pulse.SINE:
+        return native.initial
     if method in chrono_pulse.SLOTS:
         return chrono_pulse.startup(native, ratio)
     if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.SCANS:
@@ -201,7 +203,8 @@ def resolve(row):
             setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
             requiresDeviceRatio=(
-                method == "i-t"
+                raw["tech"] in sample_pulse.SINE
+                or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
                 or method in chrono_pulse.SLOTS
                 and number(f["ei"]) != 0
@@ -479,11 +482,15 @@ def host_end(program):
 
 def external_setup(native, method):
     setup = native.setup
-    at = 19 if method in ("STEP", "DNPV") or method in chrono_pulse.SLOTS else 17
+    sine = method.lower() in sample_pulse.SINE
+    at = 19 if sine or method in ("STEP", "DNPV") or method in chrono_pulse.SLOTS else 17
     if (
         int.from_bytes(setup[16][0][:2], "little") != 34
         or int.from_bytes(setup[at][0][:2], "little") != 6
+        or sine
+        and [p[0] for p, _ in setup[17:19]] != [74, 67]
         or at == 19
+        and not sine
         and method not in chrono_pulse.SLOTS
         and setup[17:19] != setup[9:11]
         or method in chrono_pulse.SLOTS
@@ -501,6 +508,9 @@ def _execute_adc(
     # The sample plan hashes are for the nominal ratio, not authority to
     # reuse a DAC word from another device. Bind only after calibration.
     native = adc(audit["operationalPlan"], ratio=ratio)
+    wave = (
+        sine.bound_wave(native, trace["calibration"], envelope) if isinstance(native, sine.Scan) else None
+    )
     target = setpoint(native, program["method"], ratio)
     trace["digital_setpoint_V"] = target
     trace["applied_request_sha256"] = sha256(native.request).hexdigest()
@@ -534,7 +544,15 @@ def _execute_adc(
         for pkt, ms in (*baseline, *setup):
             if cancel():
                 break
-            if pkt == CHECK:
+            if wave is not None and pkt == sine.QUERY:
+                from voltlab.acquisition.sample_sine import install
+
+                if not install(link, native, wave, cancel):
+                    break
+            elif wave is not None and pkt == sine.PROFILE:
+                if link.profile() != 0:
+                    raise IOError("交流扫描时仪器配置变化，未启动采集")
+            elif pkt == CHECK:
                 raw = link.request(pkt, size=4, timeout=0.55)
                 series["startup_raw_hex"] = raw.hex()
                 check = reading(raw, coeff)

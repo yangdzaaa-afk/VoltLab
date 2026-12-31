@@ -182,6 +182,8 @@ class Link:
                         "LSV",
                         "SCV",
                         "TAFEL",
+                        "ACV",
+                        "SHACV",
                         "CA",
                         "CC",
                         "STEP",
@@ -336,7 +338,10 @@ class Link:
                     if notify:
                         notify(False)
                 step["bytes"] = len(data)
-                if current_monitor:
+                if current_monitor or (
+                    series.get("load") == "sample"
+                    and series.get("spec", {}).get("method") in ("ACV", "SHACV")
+                ):
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:
                     if impedance and slot in (53, 99, 100):

@@ -78,7 +78,7 @@ class SampleStream(Stream):
             self.width, self.words = self.spectrum.compound.size, 0
         elif self.program.get("control") in sample_route.sample_pulse.CONTROLS:
             self.pulses = pulse_sample.PulseData(self.native, self.program, self.audit)
-            self.width, self.words = (5 if self.pulses.timed else 4), self.program["words"]
+            self.width, self.words = self.pulses.compound.size, 1
         elif self.method == "OCPT":
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
@@ -147,6 +147,17 @@ class SampleStream(Stream):
                 电流保护="逐个采样分量检查，保存原码和分量电流",
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
+            if self.pulses.sine:
+                self.info.update(
+                    {
+                        "请求频率 / Hz": self.program["frequencyHz"],
+                        "时钟折算频率 / Hz": self.program["clockHz"],
+                        "交流振幅 / mV": self.program["pulseMV"],
+                        "每点平均周期数": self.program["averagedCycles"],
+                        "锁相通道": "幅值、同相、正交，共用每点 24 字节原码",
+                        "电流保护": "按四组相位平均值和两个辅助读数核对。主机保护不能覆盖采样间隙",
+                    }
+                )
             if self.pulses.timed:
                 self.info["坐标来源"] = (
                     "第三脉冲阶梯设定，相对实际参比"

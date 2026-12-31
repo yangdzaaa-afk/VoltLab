@@ -173,6 +173,11 @@ def inspect(group, step, items, settings, state, summary):
         if pulse:
             from voltlab.workflow import pulse_sample
 
+            if spec.method.lower() in sample_route.sample_pulse.SINE:
+                from voltlab.workflow import sine_receipt
+
+                sine_receipt.verify(trace, native, envelope, size, stopped)
+
             return pulse_sample.verify(native, spec, items, audit, program, stopped)
         _verify_steps(spec, items[0], audit, program, stopped)
     else:

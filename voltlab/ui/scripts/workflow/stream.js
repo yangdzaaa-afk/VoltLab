@@ -19,6 +19,8 @@ const streamEvidence = new Map([
   ['氧化为正', 'Oxidation positive'],
   ['还原为正', 'Reduction positive'],
   ['采集负号 · FTACV', 'Acquired negative sign · FTACV'],
+  ['锁相电流幅值，未按面积归一', 'Lock-in magnitude before area normalization'],
+  ['幅值无正负方向', 'Unsigned magnitude'],
   ['原始扫描设定电位，未换算 RHE', 'Raw scan setpoint potential; no RHE conversion'],
   ['原始电位，未换算 RHE', 'Raw potential; no RHE conversion'],
   ['沉积监测电量按原厂主机算法复算（均值×上一次时刻），不是固件独立累计值', 'Deposition-monitor charge reconstructed using vendor host algorithm (mean × previous time); not independent firmware accumulation'],
@@ -104,7 +106,7 @@ function liveMeasurementText(readout) {
               ? [1e9, 'nA']
               : [1e12, 'pA']
     const current = fmt(value * scale) + ' ' + unit
-    const currentLabel = readout.current.sampleNumber ? 'I' + readout.current.sampleNumber + ' ' : readout.current.difference ? streamLabel('ΔI差值 ', 'ΔI difference ') : streamLabel('I原始 ', "I raw ")
+    const currentLabel = readout.current.magnitude ? streamLabel('I幅值 ', 'I magnitude ') : readout.current.sampleNumber ? 'I' + readout.current.sampleNumber + ' ' : readout.current.difference ? streamLabel('ΔI差值 ', 'ΔI difference ') : streamLabel('I原始 ', "I raw ")
     values.push(currentLabel + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }

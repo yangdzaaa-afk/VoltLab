@@ -25,9 +25,14 @@ class PulseData:
         )
         self.channels = c.n
         self.timed = p["control"] == "pulse-time"
+        self.sine = p["method"].lower() in sample_pulse.SINE
         if self.timed and p["incrementMV"]:
             c.kind = "E"
-        if self.channels != p["channels"] or c.size != p["words"] * (5 if self.timed else 4):
+        if (
+            self.channels != p["channels"]
+            or len(c.parts) != p["words"]
+            or c.size != p.get("frameBytes", p["words"] * (5 if self.timed else 4))
+        ):
             raise ValueError("脉冲通道及分量与请求不一致")
         self.parts = np.empty((p["points"], p["words"]))
         self.axis = None
@@ -48,11 +53,16 @@ class PulseData:
                     dict(start=p["startV"], stop=p["endV"], increment=p["incrementMV"] / 1000, legs=1),
                 )
         point = spec.sample(raw, index, 0)
-        self.parts[index] = sample_pulse.currents(spec, point)[0]
+        amps, volts = sample_pulse.currents(spec, point)
+        self.parts[index] = amps
         c.append(
             index,
             next(self.axis),
-            SimpleNamespace(values=point.values, components=point.volts, overflow=point.overflow),
+            SimpleNamespace(
+                values=point.values,
+                components=volts if self.sine else point.volts,
+                overflow=point.overflow,
+            ),
             raw,
             elapsed,
         )
@@ -98,7 +108,10 @@ class PulseData:
 def verify(native, spec, items, audit, program, stopped):
     name, (_, x, _, _) = items[0]
     count = len(x)
-    if (count < spec.length) != stopped:
+    # AC acquisition can be stopped after the final frame but before
+    # its acknowledgement. The receipt verifies the exact ACK count.
+    stopped_before_ack = stopped and count == spec.length and spec.method.lower() in sample_pulse.SINE
+    if (count < spec.length) != stopped and not stopped_before_ack:
         raise ValueError("脉冲接收点数与结束原因不符")
     if any(
         n.metadata.get("样品采集核查") != name.metadata["样品采集核查"]

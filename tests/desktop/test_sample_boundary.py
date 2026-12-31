@@ -34,6 +34,11 @@ def test_review_has_no_fixture_prerequisite(isolated, method):
 
         row = sample_be_peer.experiment()
         generator = sample_be_peer.transcript
+    elif method in ("acv", "shacv"):
+        from tests.desktop import sample_sine_peer
+
+        row = sample_sine_peer.experiment(method)
+        generator = sample_sine_peer.transcript
     elif method in ("scv", "tafel"):
         from tests.desktop import sample_linear_peer
 
