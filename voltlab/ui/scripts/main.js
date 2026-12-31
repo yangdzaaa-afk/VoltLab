@@ -10,6 +10,7 @@ async function init() {
   bind('ports', ports)
   bind('benchStart', instrumentDialog)
   bind('runPlanBench', plannedInstrumentDialog)
+  bind('runPlanSample', plannedSampleDialog)
   bind('trySignal', () => signalInput.open(code(tech)))
   bind('more', tools)
   bind('wave', () => switchView('wave'))
@@ -88,3 +89,4 @@ async function init() {
   setInterval(() => guard(tick), 1800)
 }
 window.addEventListener('pywebviewready', () => guard(init))
+

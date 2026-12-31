@@ -9,7 +9,7 @@ from copy import deepcopy
 from decimal import Decimal
 from uuid import uuid4
 
-from voltlab.acquisition import dummy, noise_input, ocpt_run, passive_program, we1_check
+from voltlab.acquisition import dummy, noise_input, ocpt_run, passive_program, sample_route, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments import remaining_capture, we1_plan
@@ -239,7 +239,7 @@ def _details(row, checked):
     return {}
 
 
-def acquisition_targets(_api, _cmd, p):
+def _fixture_targets(_api, _cmd, p):
     if not isinstance(p, dict) or set(p) != {"method"} or not isinstance(p["method"], str):
         raise ValueError("请核对采集方法")
     method = p["method"]
@@ -262,6 +262,14 @@ def acquisition_targets(_api, _cmd, p):
     # independently checked WE1 driver when present, not a duplicate legacy
     # resolver. CV/LSV/i-t can use either fixture, chosen explicitly.
     return [targets.EXTERNAL] if method in ("cp", "be", "impt") else [existing, targets.EXTERNAL]
+
+
+def acquisition_targets(api, cmd, p):
+    choices = _fixture_targets(api, cmd, p)
+    if (p["method"] in sample_route.METHODS_SUPPORTED
+            and sample_route.available(getattr(getattr(api, "_capture", None), "sample_binding", None))):
+        return [*choices, sample_route.SCOPE]
+    return choices
 
 
 def passive(row):
@@ -295,6 +303,16 @@ def review(api, _cmd, p, *, queue_owner=None):
     if selected not in choices:
         raise ValueError("请选择当前方法已有驱动的台架接线，不自动切换")
     token = uuid4().hex
+    if selected == sample_route.SCOPE:
+        if queue_owner is not None:
+            raise ValueError("样品采集须单项确认，暂不进入设备自动序列")
+        _, checked, coordinates = sample_route.resolve(row)
+        envelope = sample_route.checked(api._capture.sample_binding, row, checked)
+        checked = dict(checked, sampleEnvelope=envelope)
+        raw = coordinates["operationalPlan"]["fields"]
+        api._capture.plan_offer = token, row, checked, raw, selected, None
+        return deepcopy(dict(token=token, row=row, raw=raw, program=checked, scope=selected,
+                             coordinateAudit=coordinates))
     if selected == targets.EXTERNAL:
         if row["tech"] in passive_program.METHODS:
             checked, raw = passive(row)
@@ -359,6 +377,26 @@ def _start(api, p):
     # external/detached confirmation from a missing or mismatched scope.
     if p.get("scope", "internal-resistor-only") != expected:
         raise ValueError("方案、采集程序或接线确认已变化，请重新核对")
+    if expected == sample_route.SCOPE:
+        from voltlab.reporting.appearance import preferences
+        from voltlab.workflow.sample_live import SampleStream
+
+        _, program, coordinates = sample_route.resolve(row)
+        binding = api._capture.sample_binding
+        envelope = sample_route.checked(binding, row, program)
+        if (dict(program, sampleEnvelope=envelope) != checked
+                or coordinates["operationalPlan"]["fields"] != raw
+                or p["port"] not in capture.candidates()
+                or api._capture.sequence_slot is not None
+                or any(p.get(k, False) is not False for k in ("acceptNativeFrequencyGrid", "acceptAlertOnly",
+                    "acceptRdeDisconnected", "acceptVariableEndpoint"))):
+            raise ValueError("重新核对独立样品端子、端口和保护条件")
+        if capture.device_gate.blocked(p["port"]):
+            raise IOError(capture.device_gate.BLOCKED)
+        settings = dict(mode="raw", paper=preferences(p["paper"]),
+                        plannedDeviceCheck=dict(row=row, raw=raw, program=checked, scope=expected,
+                                                coordinateAudit=coordinates))
+        return capture._start_record(api, SampleStream(row, binding, p["port"], envelope, settings=settings))
     if expected != targets.EXTERNAL and resolve(row) != (checked, raw):
         raise ValueError("方案与采集程序已变化，请重新核对")
     if (

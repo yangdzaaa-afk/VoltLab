@@ -147,7 +147,11 @@
             试读曲线
           </button>
         </div>
-        <button type="button" id="runPlanBench" title="按当前方案核对内置电阻采集，非样品测试" data-ui-title="Acquire from internal resistor using the current checked plan; not sample testing" data-ui-text="Acquire checked plan">按方案台架采集</button>
+        <section id="sampleEntry" aria-labelledby="sampleHeading">
+          <strong id="sampleHeading" data-ui-text="Sample measurement">样品测量</strong>
+          <button type="button" id="runPlanSample" class="primary" hidden disabled data-ui-text="Review and acquire sample…">核对并测量样品…</button>
+          <small id="samplePlanStatus" role="status" aria-live="polite" data-ui-text="Checking measurement readiness…">正在核对样品测量条件…</small>
+        </section>
         <div class="line planName">
           <label for="name" data-ui-text="Experiment name">实验名称</label><input id="name" value="CV-1" />
         </div>
@@ -834,7 +838,11 @@
       </div>
       <div id="hint"></div>
       <div id="next">
-        <button id="benchStart" type="button" class="primary" hidden data-ui-text="USB open-input acquisition…">USB 空载采集…</button>
+        <section id="fixtureEntry" aria-labelledby="fixtureHeading">
+          <strong id="fixtureHeading" data-ui-text="Instrument self-check (not sample measurement)">仪器自检（非样品测量）</strong>
+          <button type="button" id="runPlanBench" title="使用当前方案进行内阻、断夹或测试夹具检查；不接真实样品" data-ui-title="Check the current plan with a resistor, disconnected clips or test fixture; no real sample" data-ui-text="Plan-based self-check…">按方案台架自检…</button>
+          <button id="benchStart" type="button" hidden data-ui-text="Fixed instrument self-check…">固定仪器自检…</button>
+        </section>
         <button id="bring" title="导入 BIN、TXT、CSV、DTA、TMP 等文件" data-ui-title="Import BIN, TXT, CSV, DTA, TMP and other files" data-ui-text="Import data…">导入数据…</button>
         <button id="demo" title="试用三组 CV 示例" data-ui-title="Try three sample CV datasets" data-ui-text="CV examples">查看 CV 示例</button>
       </div>
@@ -1198,3 +1206,4 @@
   <script src="scripts/plots/stages.js"></script>
   <script src="scripts/plots/inspection.js"></script>
 </html>
+

@@ -402,6 +402,35 @@ function planAcquisitionInfo(program) {
   return box
 }
 
+function samplePreparation(nominal) {
+  const info = el('dl', '')
+  info.className = 'planRecording'
+  const add = (zh, en, value) => info.append(el('dt', planLabel(zh, en)), el('dd', value))
+  const number = value => String(Number(value.toPrecision(12)))
+  const unit = (value, suffix) => number(value) + ' ' + suffix
+  if (nominal.cutoff) {
+    add('实际恒电位（原始参比）', 'Hold potential (raw reference)', unit(nominal.setpointV, 'V'))
+    const cutoff = nominal.cutoff
+    add('采集截止目标', 'Acquisition cutoff target', unit(cutoff.timeS, 's') +
+      (cutoff.chargeC == null
+        ? ''
+        : planLabel(' 或 |Q| ≥ ', ' or |Q| ≥ ') + unit(cutoff.chargeC, 'C') + planLabel('（先达到）', ' (whichever comes first)')))
+  } else {
+    add('实际起点 → 最终终点（原始参比）', 'Start → final endpoint (raw reference)', unit(nominal.startV, 'V') + ' → ' + unit(nominal.endV, 'V'))
+    if (nominal.segments != null)
+      add('设定扫描下限 / 上限（原始参比）', 'Configured lower / upper sweep limits (raw reference)', unit(nominal.lowV, 'V') + ' / ' + unit(nominal.highV, 'V'))
+    add('起始扫描方向', 'Initial scan direction', nominal.direction === 'increasing'
+      ? planLabel('正向（电位升高）', 'Increasing potential')
+      : planLabel('反向（电位降低）', 'Decreasing potential'))
+    add('扫速 · 步长', 'Scan rate · increment', unit(nominal.scanRateVPerS * 1000, 'mV/s') + ' · ' + unit(nominal.stepV * 1000, 'mV'))
+  }
+  add('名义采样间隔', 'Nominal sample interval', unit(nominal.intervalS, 's'))
+  add('名义采集时间上限（不含静置）', 'Nominal acquisition limit (excluding quiet time)', unit(nominal.acquisitionDurationS, 's'))
+  add('静置 · 总时长上限', 'Quiet time · total time limit', unit(nominal.quietS, 's') + ' · ' + unit(nominal.durationS, 's'))
+  add('名义点数上限（每通道）', 'Nominal point limit (per channel)', nominal.sampleCount.toLocaleString())
+  return info
+}
+
 function planReport(d) {
   const box = $('notes')
   const extra = el('div', '')
@@ -417,7 +446,12 @@ function planReport(d) {
   if (d.coordinateAudit) {
     const audit = d.coordinateAudit
     const summary = el('details', '')
+    summary.open = Boolean(d.samplePreparation)
     summary.append(el('summary', planLabel('实际设定与默认显示标度（仅预览）', 'Physical setpoints and default display scales (preview only)')))
+    if (d.samplePreparation) {
+      summary.append(samplePreparation(d.samplePreparation))
+      summary.append(el('p', planLabel('真实样品：上述数值仅为名义计划；实际采样时序、量程与终止动作尚待独立现场核验，不能用于真实样品启动。', 'Real samples: nominal plan only. Actual timing, range and stop behavior require separate on-site validation. Sample runs cannot be started.')))
+    }
     summary.append(el('p', audit.referenceOffsetV == null
       ? planLabel('参比条件未完整：原始电位，不推断 RHE。', 'Reference incomplete: original volts, no inferred RHE.')
       : planLabel('E_RHE = E_raw + ', 'E_RHE = E_raw + ') + audit.referenceOffsetV.toPrecision(8) + ' V'))
@@ -431,7 +465,11 @@ function planReport(d) {
       if (String(value).trim() === '') continue
       resolved.append(el('dt', planCatalogLabel(defs[key]?.[0] || key)), el('dd', String(value)))
     }
-    summary.append(resolved)
+    if (d.samplePreparation) {
+      const all = el('details', '')
+      all.append(el('summary', planLabel('完整原始参比参数', 'All raw-reference settings')), resolved)
+      summary.append(all)
+    } else summary.append(resolved)
     extra.append(summary)
   }
   if (d.recording.length) {
@@ -537,11 +575,11 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     }
     if (['charge', 'endE', 'beGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
     if (key === 'beGuard') {
-      node.title = planLabel('WE1 保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The WE1 guard stops with an incomplete record if neither threshold is met.')
+      node.title = planLabel('保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
-      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。在 WE1 模拟池上核对过，真实样品待验证。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Verified on a WE1 dummy. Real-cell cutoff has not been validated.')
+      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。实测截止能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Actual cutoff capability depends on the sample driver review.')
     }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       node.title = planLabel('可直接编辑，或打开表格', 'Edit directly or open the table')
@@ -569,8 +607,8 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   }
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
-    ? planLabel('时长和累计电量截止可同时设置。受限 WE1 台架支持按原始实收电量自动请求截止；实际样品及外接自动截止仍待实机验收。', 'Duration and accumulated charge cutoff can both be set. The bounded WE1 fixture can request stop from measured raw charge; real samples and hardware cutoff are not yet validated.')
-    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，WE1 采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and WE1 guard are separate.')
+    ? planLabel('时长和累计电量截止可同时设置。运行时须核对实际驱动是否支持电量截止。', 'Duration and accumulated charge cutoff can both be set. The acquisition driver must support the selected charge limit.')
+    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and acquisition guard are separate.')
   const current = $('currentBasis')
   if (current) {
     const label = current.parentElement.querySelector('label')
@@ -580,6 +618,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   syncConfirmedPlanConditions()
   if (typeof refreshReferenceLabels === 'function') refreshReferenceLabels()
   if (includeSequence && typeof refreshSequenceLabels === 'function') refreshSequenceLabels()
+  if (typeof refreshSampleEntry === "function") void refreshSampleEntry()
   // The bench check labels are known controls, never firmware-provided output.
   const bench = $('benchStart')
   if (bench) {
@@ -593,3 +632,4 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     bench.title = benchLimits[code(tech)]?.title || planLabel('查看可用的独立检查与接线要求。不会发送左侧实验参数。', 'View available independent checks and wiring requirements. Experiment parameters on the left will not be sent.')
   }
 }
+
