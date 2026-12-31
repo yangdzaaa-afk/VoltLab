@@ -44,7 +44,11 @@ def exercise(api, case, home, release):
         "确认页",
     )
     note = ev("$('body').textContent")
-    if case == "cp-potential":
+    if case == "pre-charge":
+        assert "无预电解" not in note and all(
+            text in note for text in ("预电解", "6 点", "60 µA", "12 µC", "正式段最多 40 点")
+        ), note
+    elif case == "cp-potential":
         assert all(
             text in note
             for text in ("保持段电流 35 点", "电位优先", "±50 mV", "每段最多 40/30", "最多 145 点")
@@ -72,7 +76,15 @@ def exercise(api, case, home, release):
     items, settings, state = sessions.load(saved)
     assert state == "complete", state
     counts = [len(data[1]) for _, data in items]
-    assert counts == ([32, 35] if case == "cp-potential" else [70, 25] if tech == "cp" else [25]), counts
+    assert counts == (
+        [8, 6]
+        if case == "pre-charge"
+        else [32, 35]
+        if case == "cp-potential"
+        else [70, 25]
+        if tech == "cp"
+        else [25]
+    ), counts
     assert settings["capture"]["channel"] == (1 if tech == "cp" else 0)
     click("#archive")
     until("$('recordPane')?.querySelector('.eventLink')", "归档")
@@ -81,11 +93,27 @@ def exercise(api, case, home, release):
     ev("[...$('eventPane').querySelectorAll('button')].find(b=>b.textContent==='回到此时').click();true")
     until(plot + " && !$('box').open && $('live').textContent.includes('已恢复至标记点')", "重开标记")
     mark = sessions.timeline(saved)[0]["points"]
-    prefix = [11, 7] if case == "cp-potential" else [40, 7] if tech == "cp" else [10]
+    prefix = (
+        [4, 6]
+        if case == "pre-charge"
+        else [11, 7]
+        if case == "cp-potential"
+        else [40, 7]
+        if tech == "cp"
+        else [10]
+    )
     assert mark == sum(prefix)
-    if case == "cp-potential":
+    if case in ("cp-potential", "pre-charge"):
         cut, _, kind = sessions.load(saved, sessions.timeline(saved)[0]["seq"], cut=True)
         assert kind == "bookmark" and "已到限段实收点数" not in cut[0][0].metadata
+        if case == "pre-charge":
+            from voltlab.workflow import we1_data
+
+            we1_data.check_complete(items)
+            frozen = settings["plannedDeviceCheck"]["row"]
+            assert frozen["fields"] == fields and frozen["basis"] == "raw"
+            assert "截止证据" not in cut[0][0].metadata
+            assert items[0][0].metadata["截止证据"]["index"] == 8
     assert ev("files.slice(-" + str(len(prefix)) + ").map(f=>f[2])") == prefix
     click("#live .recordShortcut")
     until("$('eventPane')?.textContent.includes('查看整份记录')", "历史快捷入口")
@@ -106,7 +134,7 @@ def main():
     import webview
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("hold", "be-timed-charge", "cp-potential"))
+    parser.add_argument("case", choices=("hold", "be-timed-charge", "cp-potential", "pre-charge"))
     case = parser.parse_args().case
 
     def forbidden(*args, **kwargs):
@@ -131,6 +159,9 @@ def main():
         if case == "cp-potential":
             wire, _ = test_cp_switching.simulate(mp, d)
             remaining = (67 - 18) * 5 + 1
+        elif case == "pre-charge":
+            wire = test_be_endpoint.two_stage(mp, d, main_ua=[8] * 8)
+            remaining = 4 * 6
         elif case == "hold":
             wire, _, _ = test_we1_plan.substitute(mp, d)
             remaining = 48 * 5 + 1

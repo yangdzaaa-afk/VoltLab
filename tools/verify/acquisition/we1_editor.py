@@ -305,6 +305,17 @@ CASES["hold-reverse"] = ("cp", dict(CASES["hold"][1], initial="a", highT="1", se
 CASES["density"] = ("cp", dict(CASES["phases"][1], current="-.15", anodic=".1", el="-.2", eh=".8"))
 
 
+CASES["dual-width"] = (
+    "dnpv",
+    dict(CASES["pulse-dnpv"][1], ei="-.010", ef=".010", width1=".04", width2=".06"),
+)
+CASES["pre-charge"] = ("be", dict(CASES["be-auto"][1], pre=".003", preTime=".5"))
+CASES["potential"] = (
+    "cp",
+    dict(CASES["hold"][1], switch="potential", el="-.025", eh=".021", segments="3", anodic=".038"),
+)
+
+
 def design(case):
     tech, overrides = CASES[case]
     fields = {k: FIELDS[k][1] for k in METHODS[tech][1]}
@@ -350,6 +361,45 @@ def check_record(path, case, stop, mark):
         or plan["scope"] != scope_for(case)
     ):
         raise ValueError("WE1 记录与实验方案或终态不符")
+    if case == "dual-width":
+        from voltlab.workflow import passive_record
+
+        passive_record.verify(items, settings, state)
+        if len(items[0][1][1]) != 20 or items[0][0].metadata["第二脉宽 / ms"] != 60:
+            raise ValueError("双脉冲实收或第二脉宽与计划不符")
+    if case == "pre-charge":
+        from voltlab.workflow import we1_data
+
+        we1_data.check_complete(items)
+        [(main, (_, x, _, _)), (pre, (_, t, _, _))] = items
+        charge = np.abs(main.source["接收累积电量 / C"])
+        if not (
+            len(t) == 6
+            and len(x) > 1
+            and np.all(charge[:-1] < np.float32(12e-6))
+            and charge[-1] >= np.float32(12e-6)
+            and main.metadata["截止证据"]["reasons"] == ["charge"]
+            and np.all(np.isfinite(main.source["净电量 / C"]))
+        ):
+            raise ValueError("预电解或正式电解截止证据不符")
+        cut, _, kind = sessions.load(path, mark, cut=True)
+        if kind != "bookmark" or len(cut) != 2 or max(len(d[1]) for _, d in cut) < 2:
+            raise ValueError("分段标记无有效读数")
+        for (_, full), (_, prefix) in zip(items, cut, strict=True):
+            if any(
+                not np.array_equal(a[: len(b)], b) for a, b in zip(full[1:3], prefix[1:3], strict=True)
+            ):
+                raise ValueError("预电解或主段标记前缀异常")
+        return dict(
+            file=path.name,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            state=state,
+            points=len(x),
+            monitor=len(t),
+            marked=sum(len(d[1]) for _, d in cut),
+            channels=2,
+            planned=plan["program"]["points"],
+        )
     if case == "be-auto":
         from voltlab.workflow import we1_data
 
@@ -382,7 +432,7 @@ def check_record(path, case, stop, mark):
             )
         ):
             raise ValueError("HMV 方向、两路原码、状态或零转速退出顺序有误")
-    if case in ("hold", "hold-reverse"):
+    if case in ("hold", "hold-reverse", "potential"):
         from voltlab.acquisition.we1_record import verify, verify_stopped
         from voltlab.workflow import we1_data
 
@@ -391,7 +441,11 @@ def check_record(path, case, stop, mark):
         trace = v.metadata["WE1 原始记录"]
         record = verify_stopped(trace) if stop else verify(trace)
         complete = (
-            len(x) == record.plan.voltage_count
+            (
+                len(x) == sum(trace["series"]["cp_segment_points"])
+                if case == "potential"
+                else len(x) == record.plan.voltage_count
+            )
             and len(t) == record.plan.current_count
             and trace["series"].get("terminal_hex") == "63"
         )
@@ -622,7 +676,7 @@ def observe(api, case, port, stop, folder, started, *, log="trace.json"):
     ):
         raise ValueError("实收帧、退出、记录或端口释放未确认")
     checked = check_record(run.path, case, stop, mark)
-    if case in ("strip", "hold", "hold-reverse"):
+    if case in ("strip", "hold", "hold-reverse", "pre-charge", "potential"):
         if (
             terminal["capture"]["counts"] != [checked["points"], checked["monitor"]]
             or terminal["state"] != checked["state"]
@@ -829,7 +883,11 @@ def main(argv=None):
         parser.error("须指定有效端口与未使用的绝对路径")
     if args.case == "it-hour" and not args.stop:
         parser.error("长计划前缀核查须指定提前停止")
-    if args.case in ("it-queue", "be-guard-queue", "be-ratio", "strip") and args.stop:
+    if (
+        args.case
+        in ("it-queue", "be-guard-queue", "be-ratio", "strip", "pre-charge", "potential", "dual-width")
+        and args.stop
+    ):
         parser.error("本项核查需要观察自动截止，不能指定提前停止")
     args.output.mkdir()
     with (

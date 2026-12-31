@@ -45,6 +45,7 @@ def visible_name(name, count, *, bookmark=False):
                 "停止后收齐点数",
                 "重新握手（步骤、指令、首发及两次回显耗时 ms）",
                 "积分通信（步骤、首字节 ms、分段数、全程 ms）",
+                "截止证据",
                 "WE1 原始记录",
                 "原始 JSON SHA-256",
             ):

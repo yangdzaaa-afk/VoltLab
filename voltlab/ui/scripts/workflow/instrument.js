@@ -1055,15 +1055,24 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     box.append(el('p', reviewed.row.name + ' · BE · ' + instrumentLabel('实测电流比严格低于设定值或累计电量绝对值达到设定值，以先发生者截止。', 'Stop at the first measured current-ratio crossing (strictly below) or cumulative absolute charge reaching its limit.')))
     if (reviewed.preElectrolysis) {
       box.append(el('p', instrumentLabel('预电解', 'Pre-electrolysis') + ' ' + reviewed.raw.pre + ' V × ' + reviewed.raw.preTime + ' s · ' + reviewed.preElectrolysis.points + instrumentLabel(' 点 · ', ' points · ') +
-        instrumentLabel('按 100 ms 采样至首次超过设定时长。退出握手确认后才进入正式电解。原始电量和扣背景电量分别保留，截止按原始读数。双阶段尚未实测。', 'Samples every 100 ms until elapsed time exceeds the setting. The main stage requires a verified exit handshake. Raw and background-corrected charges are stored separately. Raw readings govern cutoff. Two-stage hardware validation pending.')))
+        instrumentLabel('按 100 ms 采样至首次超过设定时长。退出握手确认后才进入正式电解。原始电量和扣背景电量分别保留，截止按原始读数。双阶段已实测切换，正式段多点验收待完成。', 'Samples every 100 ms until elapsed time exceeds the setting. The main stage requires a verified exit handshake. Raw and background-corrected charges are stored separately. Raw readings govern cutoff. Stage handoff verified on hardware. Multiple main-stage readings still await device validation.')))
     }
     const n = reviewed.endpointGuardPoints, seconds = reviewed.program.interval * n
+    const chargeUC = Math.abs(Number(reviewed.raw.charge)) * 1e6
+    const firstUA = chargeUC / program.interval
+    if (firstUA > 0 && firstUA <= 100) {
+      const q = Number(chargeUC.toPrecision(6)), i = Number(firstUA.toPrecision(6))
+      box.append(el('p', instrumentLabel(
+        `正式段首点电流绝对值达到约 ${i} µA 时，按 ${program.interval} s 采样即达到 ${q} µC。届时保留原始读数，单点无法形成完整曲线。`,
+        `At a ${program.interval} s interval, a first main-stage current magnitude of about ${i} µA reaches ${q} µC in one reading. The reading is saved but cannot form a complete curve.`
+      )))
+    }
     box.append(el('p', reviewed.automaticRange
       ? instrumentLabel('自动量程从 1 mA/V 启动，每点按实收量程换算。电流超过 ±100 µA 或读数饱和时停止。', 'Auto range starts at 1 mA/V. Each reading uses its own range. Stops above ±100 µA or at ADC saturation.')
       : instrumentLabel('固定灵敏度 100 µA/V。', 'Fixed sensitivity 100 µA/V.')))
     box.append(el('p', instrumentLabel(
-      `无预电解。最多 ${n} 点（${Number(seconds.toFixed(6))} s）。未达截止时保留不完整记录。预览时长不控制采集。`,
-      `No pre-electrolysis. Up to ${n} points (${Number(seconds.toFixed(6))} s). The record stays incomplete if no threshold is reached. Preview duration does not control acquisition.`
+      `${reviewed.preElectrolysis ? "正式段" : "无预电解。"}最多 ${n} 点（${Number(seconds.toFixed(6))} s）。未达截止时保留不完整记录。预览时长不控制采集。`,
+      `${reviewed.preElectrolysis ? "Main stage. " : "No pre-electrolysis. "}Up to ${n} points (${Number(seconds.toFixed(6))} s). The record stays incomplete if no threshold is reached. Preview duration does not control acquisition.`
     )))
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))

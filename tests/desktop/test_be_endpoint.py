@@ -249,7 +249,7 @@ def test_be_auto_rejects_saturation_and_bad_headers():
             be_endpoint.settings(dict(ratio_milli_pct=100,charge_pc=0,auto=bad))
 
 
-def two_stage(monkeypatch, d, *, fault=""):
+def two_stage(monkeypatch, d, *, fault="", main_ua=(10, 8, 4)):
     from voltlab.acquisition.checks import electrolysis
     from voltlab.experiments import we1_plan
 
@@ -273,7 +273,7 @@ def two_stage(monkeypatch, d, *, fault=""):
         predata = predata[: 3 * pre_spec.size]
         wire.launch = pre.request
         wire.fault = "stop"
-    main = b"".join(word(spec, s * 1e-6) for s in (10, 8, 4))
+    main = b"".join(word(spec, s * 1e-6) for s in main_ua)
     setup = [(hdr + p, b"") for p, _ in pre.setup[-3:]]
     setup.append((hdr + pre.request, predata))
     if fault not in ("cancel", "overcurrent"):
@@ -367,3 +367,35 @@ def test_pre_stop_keeps_live_pre_only(api, monkeypatch, tmp_path):
     assert state == "stopped" and sum(len(t[1]) for _, t in items) == 3
     assert items[-1][0].metadata["电解阶段"] == "预电解"
     assert "截止证据" not in items[-1][0].metadata
+
+
+@pytest.mark.parametrize("current", [68.61, -68.61])
+def test_pre_charge_single_reading_is_not_promoted_to_complete(api, monkeypatch, tmp_path, current):
+    from tools.verify.acquisition.we1_editor import design, review
+
+    d = design("pre-charge")
+    wire = two_stage(monkeypatch, d, main_ua=[current])
+    offer = review(api, "pre-charge")
+    assert offer["preElectrolysis"]["points"] == 6
+    reply = call(
+        api,
+        "instrumentPlanStart",
+        dict(
+            token=offer["token"],
+            port="COM3",
+            confirmed=True,
+            paper={},
+            scope=offer["scope"],
+            acceptVariableEndpoint=True,
+        ),
+    )
+    api._session.thread.join(6)
+    assert not wire.steps and wire.stops == 4
+    assert "正式段首点" in api._session.error and "12 µC" in api._session.error
+    items, _, state = sessions.load(tmp_path / reply["record"])
+    assert state == "incomplete" and [len(d[1]) for _, d in items] == [1, 6]
+    name = items[0][0]
+    hit = name.metadata["截止证据"]
+    assert hit["index"] == 1 and hit["charge_C"] == pytest.approx(current * 0.2e-6, rel=1e-4)
+    assert name.metadata["WE1 原始记录"]["closed"] is True
+    assert "截止证据" not in items[1][0].metadata

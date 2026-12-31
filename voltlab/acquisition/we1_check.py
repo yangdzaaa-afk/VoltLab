@@ -595,6 +595,13 @@ def execute(
             raise IOError(f"{method} 截止后未确认完整停止标记；保留不完整记录")
         if report["received"] < 2:
             report["state"] = "review"
+            if endpoint is not None and endpoint.result and "charge" in endpoint.result["reasons"]:
+                current = report["readings"][0]["value"]
+                raise IOError(
+                    f"BE 正式段首点电流 {current * 1e6:.6g} µA，"
+                    f"累计电量绝对值 {abs(endpoint.result['charge_C']) * 1e6:.6g} µC "
+                    f"已达截止值 {endpoint.charge * 1e6:.6g} µC。已保留原码，单点不能作为完整曲线"
+                )
             raise IOError(f"{method} 首点已经达到截止，保留单点记录但不能作为完整曲线")
     if method == "CP" and not switching and report["received"] != spec.length:
         report["state"] = "review"
