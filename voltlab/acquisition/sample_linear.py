@@ -2,7 +2,7 @@
 
 from .checks import linear_adc, quiet
 from .decoders.adc import range_value
-from .trailer import tafel_boundary
+from .trailer import tafel_segment
 
 
 def reverse(link, native, spec, limit, cancel, progress):
@@ -14,7 +14,9 @@ def reverse(link, native, spec, limit, cancel, progress):
     code = first[0] if first else None
     requests = linear_adc.at_vertex(native, code)
     vertex = series["tafel_turn"] = dict(at=series["received"], stop=stop, commands=[], first_range=code)
-    if not tafel_boundary(stop, check_echo=False):
+    if first:
+        vertex["last_conversion_hex"] = first.hex()
+    if not tafel_segment(trace, native, live=True, check_echo=False):
         raise IOError("Tafel 首段退出未确认，不启动返程")
     for i, (packet, ms) in enumerate(requests[:2]):
         if cancel():

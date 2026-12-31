@@ -33,8 +33,8 @@ def transcript(row, fault=None):
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
-    def esc(extra=b""):
-        wire.events.extend([(b"\x1b", b""), (b"\x1b", extra + ocpt_run.MARKER)])
+    def esc(extra=b"", *, repeated=b""):
+        wire.events.extend([(b"\x1b", repeated), (b"\x1b", extra + ocpt_run.MARKER)])
 
     for i, (pkt, _) in enumerate(native.setup):
         if i == 17:
@@ -55,16 +55,27 @@ def transcript(row, fault=None):
             else (raw * spec.divider).to_bytes(width, "little")
         )
     if row["tech"] == "tafel" or fault in ("stop", "overcurrent"):
-        esc(b"extra" if fault == "turn-extra" else b"")
-    if native.turnaround and fault not in ("stop", "overcurrent", "turn-extra"):
+        tag = wire.words[per - 1][:1]
+        repeated = tag if fault in ("echo-range", "range-hold-stop", "turn-fixed") else b""
+        if fault == "turn-wrong":
+            repeated = b"\x06"
+        esc({"turn-extra": b"extra", "turn-late": tag}.get(fault, b""), repeated=repeated)
+    if native.turnaround and fault not in (
+        "stop",
+        "overcurrent",
+        "turn-extra",
+        "turn-late",
+        "turn-wrong",
+        "turn-fixed",
+    ):
         for pkt, _ in native.turnaround[:2]:
             tx(pkt)
         reverse = native.turnaround[-1][0]
         if spec.mode == 14:
             reverse = reverse[:18] + bytes([wire.words[per - 1][0], 0]) + reverse[20:]
-        if fault not in ("hold-current", "hold-stop"):
+        if fault not in ("hold-current", "hold-stop", "range-hold-stop"):
             tx(reverse)
-            esc()
+            esc(repeated=wire.words[-1][:1] if fault == "echo-range" else b"")
         old_write = wire.write
 
         def write(pkt):

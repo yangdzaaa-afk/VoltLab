@@ -118,8 +118,22 @@ def inspect(group, step, items, settings, state, summary):
         and not _cancelled_prefix(trace["stop"], receipt, spec, size, stopped)
     ):
         raise ValueError("未交付的采样片段与停止时的分量或结束回执不一致")
-    if receipt.excess or "post_stop_range" in series:
-        if spec.mode != 14 or spec.method not in ("CV", "LSV"):
+    turn = series.get("tafel_turn")
+    # A stop at the vertex has only the first receipt. linear_receipt
+    # binds it to that leg's last full ADC word, not the planned endpoint.
+    at_vertex = (
+        linear
+        and stopped
+        and spec.method == "TAFEL"
+        and turn is not None
+        and size == spec.length // 2
+        and len(turn["commands"]) < 3
+        and trace["stop"] == turn["stop"]
+    )
+    if at_vertex and "post_stop_range" in series:
+        raise ValueError("返程未启动，不能含有返程末档")
+    if not at_vertex and (receipt.excess or "post_stop_range" in series):
+        if spec.mode != 14 or spec.method not in ("CV", "LSV", "TAFEL"):
             raise ValueError("样品记录含未核实的停止余码")
         end = 3 * spec.reads
         word = name.source[f"原码字节 {end - 2}–{end} / LE"][-1]

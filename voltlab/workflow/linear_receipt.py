@@ -15,9 +15,19 @@ def _turn(trace, native, spec, source, limit, stopped):
         if native.turnaround and (not stopped or n > per) or "vertex" in trace:
             raise ValueError("缺少首段结束或返程证据")
         return []
-    if not native.turnaround or turn["at"] != per or n < per or not trailer.tafel_boundary(turn["stop"]):
+    if not native.turnaround or turn["at"] != per or n < per or not trailer.tafel_segment(trace, native):
         raise ValueError("Tafel 首段退出证据与转折点不符")
     code = int(source["量程码"][per - 1]) if spec.mode == 14 else None
+    if "last_conversion_hex" in turn:
+        if spec.mode != 14:
+            raise ValueError("定档转折不应含有自动范围证据")
+        raw = source["原码字节 1–3 / LE"][per - 1]
+        if (
+            not 0 <= raw < 1 << 24
+            or raw != int(raw)
+            or turn["last_conversion_hex"] != int(raw).to_bytes(3, "little").hex()
+        ):
+            raise ValueError("Tafel 首段末次转换与原码不符")
     requests = linear_adc.at_vertex(native, code)
     commands = turn["commands"]
     if (

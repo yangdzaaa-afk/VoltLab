@@ -234,9 +234,10 @@ class Link:
                 # Regenerate the voltage pair from the selected physical path.
                 # No implicit conversion between a diagnostic and a sample.
                 from .checks import linear_adc, linear_steps
-                from .trailer import tafel_boundary
+                from .trailer import tafel_boundary, tafel_segment
 
-                if type(tafel_turn) is linear_adc.Parameters:
+                sample_turn = type(tafel_turn) is linear_adc.Parameters
+                if sample_turn:
                     plan = linear_adc.encode(tafel_turn)
                     valid = (
                         series.get("load") == "sample"
@@ -253,6 +254,12 @@ class Link:
                     count = plan.count
                 else:
                     raise IOError("Tafel 转折参数类型不符")
+
+                def check_turn(echo):
+                    if sample_turn:
+                        return tafel_segment(self.trace, plan, live=True, check_echo=echo)
+                    return tafel_boundary(self.trace.get("stop", {}), check_echo=echo)
+
                 if (
                     not valid
                     or not plan.turnaround
@@ -263,11 +270,11 @@ class Link:
                     or series.get("request_hex") != plan.request.hex()
                     or series.get("received") != count // 2
                     or series.get("state") != "turning"
-                    or not tafel_boundary(self.trace.get("stop", {}), check_echo=False)
+                    or not check_turn(False)
                 ):
                     raise IOError("Tafel 转折条件与首段接收状态不符")
                 self._resume()
-                if not tafel_boundary(self.trace["stop"]):
+                if not check_turn(True):
                     raise IOError("Tafel 段间退出回显异常，未重新设定电位")
             elif self.stop_reply:
                 if packet != bytes((1, 0, 0, 0)) and not (

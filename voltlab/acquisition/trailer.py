@@ -103,7 +103,7 @@ def tafel_boundary(stop, *, check_echo=True):
     )
 
 
-def repeated_scan_range(stop, last_conversion):
+def repeated_scan_range(stop, last_conversion, *, check_echo=True):
     """22.02 mode 14. One repeated terminal range byte between ESCs, never a value."""
     r = inspect(stop)
     depth = stop.get("after_esc")
@@ -124,7 +124,7 @@ def repeated_scan_range(stop, last_conversion):
         and all(type(n) is int for n in depth)
         and type(stop.get("quiet_ms")) in (int, float)
         and 400 <= stop["quiet_ms"] <= 3500
-        and stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"])
+        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
     )
 
 
@@ -144,3 +144,53 @@ def check_be_handoff(stop, *, cancelled_fragment=b""):
         or replies[0] not in ("e0" * n + "55" for n in range(33))
     ):
         raise ValueError("BE 预电解停止标记、排空或握手未确认，禁止进入正式电解")
+
+
+def tafel_segment(trace, plan, *, live=False, check_echo=True):
+    """Validate the first completed slot-13 scan before re-biasing and on reload.
+
+    Treat a lone range byte as a candidate only between the two ESCs. It
+    cannot authorize another command until the new handshake also succeeds.
+    """
+    series = trace["series"]
+    turn = series["tafel_turn"]
+    stop = turn["stop"]
+    if live and stop != trace["stop"]:
+        return False
+    if tafel_boundary(stop, check_echo=check_echo):
+        return True
+    spec = series["spec"]
+    per = plan.timing.count // 2
+    if not turn.get("last_conversion_hex"):
+        return False
+    raw = _bytes(turn["last_conversion_hex"], 3)
+    return (
+        trace.get("firmware", {}).get("version") == "22.02"
+        and trace["firmware"].get("revision") == "2022-10-11"
+        and series.get("load") == "sample"
+        and series.get("external") is True
+        and spec["method"] == "TAFEL"
+        and plan.parameters.automatic
+        and plan.turnaround
+        and plan.request[:2] == bytes((13, 0))
+        and series.get("request_hex") == plan.request.hex()
+        and spec["mode"] == plan.timing.mode == 14
+        and spec["reads"] == plan.reads == 1
+        and spec["length"] == plan.timing.count == per * 2
+        and turn["at"] == per
+        and type(turn["first_range"]) is int
+        and turn["first_range"] == raw[0]
+        and (
+            not live
+            or (
+                series["received"] == series["conversions"] == per
+                and not series.get("window_prefix_hex")
+                and not series.get("partial_hex")
+                and not series.get("partial_bytes")
+                and "rejected" not in series
+                and series.get("last_conversion_hex") == raw.hex()
+                and not turn["commands"]
+            )
+        )
+        and repeated_scan_range(stop, raw, check_echo=check_echo)
+    )

@@ -337,7 +337,8 @@ def scan_range_repeat(trace, native, last):
         trace["firmware"].get("version") == "22.02"
         and trace["firmware"].get("revision") == "2022-10-11"
         and series.get("external") is True
-        and spec["method"] in ("CV", "LSV")
+        and spec["method"] in ("CV", "LSV", "TAFEL")
+        and native.request[:2] == bytes((13, 0))
         and spec["mode"] == native.timing.mode == 14
         and spec["reads"] == native.reads
         and spec["length"] == series["received"] == native.timing.count
@@ -626,9 +627,9 @@ def _execute_adc(
                     )
                 raise IOError("样品停止收尾有未核实余码，保留联锁")
             if "tafel_turn" in series:
-                if not trailer.tafel_boundary(series["tafel_turn"]["stop"]):
+                if not trailer.tafel_segment(trace, native):
                     raise IOError("首段停止或转折回显未确认")
-                if done and not trailer.tafel_boundary(trace["stop"]):
+                if done and "post_stop_range" not in series and not trailer.tafel_boundary(trace["stop"]):
                     raise IOError("返程退出未确认")
             trace["exit_sequence"] = "sent"
     series["state"] = "complete" if done else "cancelled"

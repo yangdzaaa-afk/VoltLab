@@ -65,7 +65,13 @@ def test_sequence(api, sample, method, fields):
 
 @pytest.mark.parametrize(
     "sample,method,got",
-    [("stop", "scv", 4), ("stop", "tafel", 4), ("hold-stop", "tafel", 60), ("return-stop", "tafel", 64)],
+    [
+        ("stop", "scv", 4),
+        ("stop", "tafel", 4),
+        ("hold-stop", "tafel", 60),
+        ("range-hold-stop", "tafel", 60),
+        ("return-stop", "tafel", 64),
+    ],
     indirect=["sample"],
 )
 def test_stop(api, sample, method, got):
@@ -177,3 +183,59 @@ def test_corrupt_transition_stops_queue(api, sample, monkeypatch, damage):
     _, receipt = finished(api, p, next_(api, p))
     assert receipt["error"] and receipt["done"] == 0 and len(sample[0]) == 1
     assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["echo-range"], indirect=True)
+@pytest.mark.parametrize("legs", ["1", "2"])
+def test_fully_observed_slot13_tag(api, sample, legs):
+    from voltlab.workflow import sequence_receipt
+
+    g, p = prepare(api, sample, experiment("tafel", segments=legs, hold="0"))
+    _, out = finished(api, p, next_(api, p))
+    assert not out["error"] and out["done"] == 1, out
+    group = worklist.load(g["key"])
+    s = group["steps"][0]
+    items, _, state = sequence_receipt.inspect(group, s, worklist.record_path(s))
+    nm, (_, x, _, _) = items[0]
+    t = nm.metadata["样品采集核查"]
+    series = t["series"]
+    assert state == "complete" and series["received"] == len(x) == 60 * int(legs)
+    assert series["post_stop_range"] == nm.source["量程码"][-1]
+    assert t["stop"]["before_esc"] == 0 and t["stop"]["after_esc"] == [1, 12]
+    if legs == "2":
+        first = series["tafel_turn"]
+        assert first["last_conversion_hex"] == sample[0][0].words[59].hex()
+        assert first["stop"]["after_esc"] == [1, 12]
+        assert int(first["commands"][-1][36:38], 16) == first["first_range"] == 5
+        assert series["post_stop_range"] != first["first_range"]
+        from voltlab.acquisition.trailer import tafel_segment
+        from voltlab.workflow import linear_receipt
+
+        native, _, audit = sample_route.resolve(experiment("tafel", segments=legs, hold="0"))
+        assert tafel_segment(t, native)
+        for record, key, bad in (
+            (first["stop"], "before_esc", None),
+            (first["stop"], "after_esc", [0, 12]),
+            (first["stop"], "replies", ["55", "aa", "55"]),
+            (first["stop"], "quiet_ms", 199),
+            (first, "first_range", 4),
+            (t["firmware"], "version", "0.1"),
+        ):
+            good = record[key]
+            record[key] = bad
+            assert not tafel_segment(t, native)
+            record[key] = good
+        first["last_conversion_hex"] = "050000"
+        spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+        with pytest.raises(ValueError, match="末次转换"):
+            linear_receipt.verify(t, native, spec, nm.source, 0.001, False)
+
+
+@pytest.mark.parametrize("sample", ["turn-wrong", "turn-late", "turn-fixed"], indirect=True)
+def test_tag_requires_auto_mode_correct_value_and_timing(api, sample, request):
+    fixed = request.node.callspec.params["sample"] == "turn-fixed"
+    g, p = prepare(api, sample, experiment("tafel", auto="off" if fixed else "on"))
+    _, out = finished(api, p, next_(api, p))
+    assert out["error"] and out["done"] == 0 and not sample[0][0].returned
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
