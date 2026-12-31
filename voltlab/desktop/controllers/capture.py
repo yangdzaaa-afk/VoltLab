@@ -19,8 +19,9 @@ from voltlab.workflow.incoming import can_find_peaks, offline_profile, profile
 from voltlab.workflow.instrument import InstrumentStream
 from voltlab.workflow.streaming import Stream
 from voltlab.workflow.we1_live import We1Stream
+from voltlab.workflow.sample_live import SampleStream
 
-DEVICE_STREAMS = (InstrumentStream, We1Stream)
+DEVICE_STREAMS = (InstrumentStream, We1Stream, SampleStream)
 DEVICE_COMMANDS = {
     "deviceQueueAdvance",
     "instrumentStart",
@@ -95,6 +96,7 @@ class Workspace:
     def __init__(self):
         self.sequence_slot = None  # trusted host callback, never provided by a JS payload
         self.station = None
+        self.sample_binding = None  # host-only; never populated by a browser payload
         self.plan_offer = None
         self.we1_review = None
         self.token = None
