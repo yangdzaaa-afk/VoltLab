@@ -2,6 +2,8 @@
 
 import json
 from copy import deepcopy
+from threading import Event, Lock, Thread
+from time import monotonic
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,7 +24,12 @@ class SampleStream(Stream):
         self.label = (
             "样品 USB 传输回放（非实机）" if binding.origin == "sample-transport-replay" else "样品 USB"
         )
+        self.sample_name = row["name"]
         self.spec = None
+        # The acquisition thread writes successive immutable rows; the writer
+        # takes a short count snapshot and never holds this lock during I/O.
+        self._point_lock = Lock()
+        self._updated, self._calibrated, self._armed, self._abort = (Event() for _ in range(4))
         self.count = 0
         self.charge = 0.0
         self.native_time = 0.0
@@ -43,6 +50,7 @@ class SampleStream(Stream):
             "电流方向": "氧化为正",
             "灵敏度 / (A/V)": float(self.audit["operationalPlan"]["fields"]["sens"]),
             "每点字节数": self.width,
+            "计划点数": self.native.timing.count,
             "电流检查限值 / A": envelope["maxCurrentA"],
         }
         if binding.origin == "sample-transport-replay":
@@ -57,15 +65,22 @@ class SampleStream(Stream):
             path=None,
         )
         profile, _ = offline_profile(source, settings, has_potential=False)
-        super().__init__(source, dict(settings, **profile, conditionsFrom=deepcopy(row)), folder=folder)
+        super().__init__(
+            source,
+            dict(settings, **profile, conditionsFrom=deepcopy(row), sample=self.sample_name),
+            folder=folder,
+        )
         self.waiting = "正在核对固件与标定"
         self.thread.daemon = False
 
-    def _items(self, status):
-        name = TraceName("i-t · " + self.label)
+    def _items(self, status, *, count=None):
+        if count is None:
+            with self._point_lock:
+                count = self.count
+        name = TraceName(self.sample_name + " · i-t · " + self.label)
         name.technique = "i-t"
-        name.metadata = dict(self.info, 接收状态=status, 有效点数=self.count)
-        a = self.matrix[: self.count].T.view()
+        name.metadata = dict(self.info, 接收状态=status, 有效点数=count)
+        a = self.matrix[:count].T.view()
         a.flags.writeable = False
         name.source = {
             f"原码字节 1–{self.width} / LE": a[2],
@@ -92,14 +107,16 @@ class SampleStream(Stream):
                 "固件": self.trace["firmware"]["version"],
             }
         )
-        self.recorder = Recorder(
-            self.path,
-            describe_items(self._items("准备采集"), planned=self.total),
-            self.initial,
-            "capture" if self.binding.origin.endswith("replay") else "instrument",
-            temporary_id=self.temporary_id,
-        )
-        self.waiting = "正在采集"
+        self._calibrated.set()
+        self._updated.set()
+        # As in WE1, establish the initial durable record before enabling the
+        # output. While waiting, cancellation is still observed by the driver.
+        while not self._armed.wait(0.025):
+            if self._cancel():
+                return
+
+    def _cancel(self):
+        return self.stop.is_set() or self._abort.is_set()
 
     def _point(self, raw, elapsed):
         i = self.count
@@ -117,12 +134,14 @@ class SampleStream(Stream):
             i + 1,
             point.value * 1000 / self.area if self.area else 0.0,
         )
-        self.count += 1
-        if self.count >= 2 and (self.count == 2 or self.count % 64 == 0):
-            self._save()
+        with self._point_lock:
+            self.count += 1
+        self._updated.set()
 
     def _save(self, state=None, *, description=None):
-        items = self._items(description or ("正在采集" if state is None else state))
+        with self._point_lock:
+            count = self.count
+        items = self._items(description or ("正在采集" if state is None else state), count=count)
         meta = describe_items(items, planned=self.total)
         if self.recorder is None:
             self.recorder = Recorder(
@@ -132,24 +151,57 @@ class SampleStream(Stream):
                 "capture" if self.binding.origin.endswith("replay") else "instrument",
                 temporary_id=self.temporary_id,
             )
-        self._commit(self.recorder, [self.count], state, items=items, meta=meta, publish_state=False)
+        self._commit(self.recorder, [count], state, items=items, meta=meta, publish_state=False)
 
     def _work(self):
         self.recorder = None
         done = False
+        received_done = Event()
+        driver_error = None
+
+        def acquire():
+            nonlocal driver_error
+            try:
+                sample_route.execute(
+                    self.binding,
+                    self.port,
+                    self.native,
+                    self.program,
+                    self.audit,
+                    self.envelope,
+                    trace=self.trace,
+                    ready=self._ready,
+                    received=self._point,
+                    cancel=self._cancel,
+                )
+            except Exception as exc:
+                driver_error = exc
+            finally:
+                received_done.set()
+                self._updated.set()
+
+        worker = Thread(target=acquire, name="VoltLab sample USB")
+        last = 0.0
         try:
-            sample_route.execute(
-                self.binding,
-                self.port,
-                self.native,
-                self.program,
-                self.audit,
-                self.envelope,
-                trace=self.trace,
-                ready=self._ready,
-                received=self._point,
-                cancel=self.stop.is_set,
-            )
+            worker.start()
+            while not received_done.is_set():
+                self._updated.wait(0.05)
+                self._updated.clear()
+                if self.recorder is None and self._calibrated.is_set() and not self._cancel():
+                    self._save(description="准备采集")
+                    self.waiting = "正在采集"
+                    self._armed.set()
+                if self.recorder is None or monotonic() - last < 0.075:
+                    continue
+                with self._point_lock:
+                    count = self.count
+                with self.lock:
+                    changed = count != self.counts[0] or bool(self.pending)
+                if changed:
+                    self._save()
+                    last = monotonic()
+            if driver_error is not None:
+                raise driver_error
             done = (
                 self.trace.get("series", {}).get("state") == "complete"
                 and self.trace.get("closed") is True
@@ -159,11 +211,18 @@ class SampleStream(Stream):
             if not done and not self.stop.is_set():
                 raise IOError("样品未确认完整退出")
         except Exception as exc:
+            self._abort.set()
             self.error = str(exc) or type(exc).__name__
         finally:
+            if worker.ident is not None:
+                worker.join()
             self.waiting = ""
             self.info["样品采集核查"] = deepcopy(self.trace)
             self.info["采集退出"] = self.trace.get("exit_sequence", "未启动")
+            if type(self.trace.get("closed")) is bool:
+                self.info["端口关闭"] = self.trace["closed"]
+            if self.trace.get("exit_sequence") is not None:
+                self.info["退出序列"] = "已发送" if self.trace["exit_sequence"] == "sent" else "未确认"
             if self.trace.get("exit_sequence") == "pending" or self.trace.get("closed") is False:
                 self.error = (self.error + "。退出未确认，请保持接线并核实工作站状态").strip("。 ")
                 done = False
@@ -218,7 +277,7 @@ class SampleStream(Stream):
 
     def change(self, settings, note="", *, channel=None, persist=True):
         initial = json.loads(self.initial)
-        for key in ("conditionsFrom", "plannedDeviceCheck"):
+        for key in ("conditionsFrom", "plannedDeviceCheck", "sample"):
             if key in initial:
                 settings = dict(settings, **{key: initial[key]})
         return super().change(settings, note, channel=channel, persist=persist)
