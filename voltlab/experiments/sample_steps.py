@@ -1,0 +1,100 @@
+"""External CA/CC/STEP. Convert a raw operating plan once, independent of its load."""
+
+from struct import unpack_from
+
+from voltlab.acquisition.checks import chrono, multistep
+
+from .bench_impedance import integer, number
+
+METHODS = frozenset(("ca", "cc", "step"))
+
+
+def settings(row):
+    f = row["fields"]
+    m = row["tech"].upper()
+    start = float(number(f["ei"]) * 1000)
+    if m == "STEP":
+        if f["electrode"] != "on":
+            raise ValueError("STEP 尚未核对断开电极的阶段设置")
+        rows = str(f["steps"]).strip().replace("，", ",").replace("：", ":").replace("\n", ",").split(",")
+        pairs = [tuple(number(v) for v in entry.split(":")) for entry in rows]
+        if any(len(pair) != 2 for pair in pairs):
+            raise ValueError("STEP 每段均需填写电位和时间")
+        return dict(
+            method=m,
+            start_mv=start,
+            levels=[float(v * 1000) for v, _ in pairs],
+            durations_ms=[integer(t * 1000, "持续 ms") for _, t in pairs],
+            sample_ms=integer(number(f["dt"]) * 1000, "采样 ms"),
+            cycles=integer(f["cycles"], "循环次数"),
+        )
+    if m == "CA":
+        if f["aux"] != "off" or f["pn"] not in ("p", "n") or number(f["el"]) >= number(f["eh"]):
+            raise ValueError("CA 需要有效的上下限、方向和单主通道")
+        low, high = (float(number(f[k]) * 1000) for k in ("el", "eh"))
+        first, second = (high, low) if f["pn"] == "p" else (low, high)
+    elif m == "CC":
+        first, second = float(number(f["ef"]) * 1000), start
+    else:
+        raise ValueError("仅支持 CA、CC 和 STEP 阶跃")
+    return dict(
+        method=m,
+        start_mv=start,
+        first_mv=first,
+        second_mv=second,
+        hold_ms=integer(number(f["pulse"]) * 1000, "每段毫秒"),
+        sample_ms=integer(number(f["fast"]) * 1000, "采样毫秒"),
+        segments=integer(f["count"], "阶跃次数"),
+    )
+
+
+def compile_adc(row, code):
+    cfg = settings(row)
+    encoder = multistep if cfg["method"] == "STEP" else chrono
+    return encoder.compile_plan(cfg, code=code)
+
+
+def start(native):
+    return (int.from_bytes(native.setup[9][0][4:6], "little") - 32768) / 10000
+
+
+def describe(native, row):
+    """Decode the actual 16-bit words, including the quantized RHE origin."""
+    cfg = settings(row)
+    if cfg["method"] == "STEP":
+        words = unpack_from("<152H", native.request, 4)
+        targets = cfg["levels"]
+        levels = words[84 : 84 + len(targets)]
+        sizes = words[72 : 72 + len(targets)]
+        cycles = words[139]
+        segments = len(targets)
+        initial = words[115]
+    else:
+        words = unpack_from("<37H", native.request, 4)
+        targets = [cfg["first_mv"], cfg["second_mv"]]
+        levels = words[5:7]
+        sizes = (words[17],) * 2
+        cycles = 1
+        segments = words[24]
+        initial = words[0]
+    if (initial - 32768) / 10000 != start(native) or sum(
+        sizes[i % len(sizes)] for i in range(segments)
+    ) * cycles != native.timing.count:
+        raise ValueError("阶跃起点或时序与主请求不一致")
+    return dict(
+        control="potential-steps",
+        requestedStartV=cfg["start_mv"] / 1000,
+        requestedLevelsV=[v / 1000 for v in targets],
+        levelsV=[(v - 32768) / 10000 for v in levels],
+        samplesPerLevel=list(sizes),
+        cycles=cycles,
+        segments=segments,
+    )
+
+
+def positions(program):
+    levels, sizes = program["levelsV"], program["samplesPerLevel"]
+    for cycle in range(1, program["cycles"] + 1):
+        for i in range(program["segments"]):
+            slot = i % len(levels)
+            yield from ((cycle, i + 1, levels[slot]),) * sizes[slot]

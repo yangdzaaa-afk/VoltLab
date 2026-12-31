@@ -29,10 +29,22 @@ def prepare(program, seconds):
     if not seconds:
         return program
     setup = program.setup
-    if [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, 17, 18)] != [3, 4, 34, 6, 6]:
+    # STEP repeats the initial DAC pair. Automatic sweeps have a third
+    # filter *after* the hold and must keep its position.
+    step = int.from_bytes(program.request[:2], "little") == 82
+    at = 19 if step else 17
+    if (
+        len(setup) not in ((21,) if step else (19, 20))
+        or [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, at, at + 1)]
+        != [3, 4, 34, 6, 6]
+        or step
+        and setup[17:19] != setup[9:11]
+    ):
         raise ValueError("当前静置前后的电位或滤波设置不匹配")
-    monitor_filter = (setup[17][0][:-2] + (5).to_bytes(2, "little"), 100)
-    return replace(program, setup=(*setup[:18], *setup[9:11], (AUX_ZERO, 2), monitor_filter, *setup[18:]))
+    monitor_filter = (setup[at][0][:-2] + (5).to_bytes(2, "little"), 100)
+    return replace(
+        program, setup=(*setup[: at + 1], *setup[9:11], (AUX_ZERO, 2), monitor_filter, *setup[at + 1 :])
+    )
 
 
 def hold_voltage(program, ratio):

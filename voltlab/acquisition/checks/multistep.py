@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
+from . import native_adc
 from .common import RANGE, Internal, _finish, _setup
 from .native_adc import _range
 
@@ -74,7 +75,7 @@ def legacy(p):
     )
 
 
-def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable):
+def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, code=None):
     if type(sample_ms) is not int or not 1 <= sample_ms <= 1000:
         raise ValueError("STEP 已核对 1 至 1000 ms 整数采样间隔")
     if type(cycles) is not int or not 1 <= cycles <= 10000:
@@ -86,8 +87,12 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable):
         or not 1 <= len(levels) <= MAX_STEPS
     ):
         raise ValueError("STEP 需 1 至 12 段，每段同时填写电位和时长")
-    dac = _range(start_mv, RANGE)[0]
-    codes = [_range(m, RANGE)[0] for m in levels]
+    if code is None:
+        dac = _range(start_mv, RANGE)[0]
+        codes = [_range(m, RANGE)[0] for m in levels]
+    else:
+        dac = native_adc.level(start_mv, code)
+        codes = [native_adc.level(m, code) for m in levels]
     if any(type(t) is not int or not sample_ms <= t <= 10000000 or t % sample_ms for t in durations_ms):
         raise ValueError("各段时长须为采样间隔的正整数倍，单位 ms")
     dt = single(sample_ms / 1000)
@@ -125,6 +130,15 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable):
         if sample_ms < 300
         else (6, 6, 6)
     )
+    if code is not None:
+        words[122:124] = [min(code, 9), int(code == 12)]
+        # Native 82 uses the sign of the unquantized initial voltage, even
+        # when its DAC word is identical to the one for zero volts.
+        words[140] = int(single(start_mv / 1000) < 0)
+        adjust = 8 + sum(sample_ms >= edge for edge in (3, 30, 300))
+        base = native_adc.step_input(filt, dac, adjust, second, code)
+        setup = (*base[:17], *base[9:11], *base[17:])
+        return native_adc.Program(timing, setup, _packet(82, *words), _finish())
     base = _setup(filt, dac, bandwidth, second_filter=second)
     setup = (*base[:17], *base[9:11], *base[17:])
     return Program(
@@ -147,7 +161,7 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable):
 FIELDS = {"method", "levels", "durations_ms", "cycles", "sample_ms"}
 
 
-def compile_plan(settings):
+def compile_plan(settings, *, code=None):
     if set(settings) != FIELDS | {"start_mv"} or settings["method"] != "STEP":
         raise ValueError("STEP 计划不完整或有多余选项")
     return _compile(
@@ -157,6 +171,7 @@ def compile_plan(settings):
         settings["cycles"],
         settings["start_mv"],
         True,
+        code=code,
     )
 
 

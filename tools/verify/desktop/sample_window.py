@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def main(*, current=False, impedance=False, ocp=False):
+def main(*, current=False, impedance=False, ocp=False, steps=False):
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -27,6 +27,7 @@ def main(*, current=False, impedance=False, ocp=False):
 
     from tests.desktop import sample_impedance_peer as spectrum
     from tests.desktop import sample_ocp_peer as open_peer
+    from tests.desktop import sample_steps_peer as step_peer
     from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for
     from tests.desktop.test_sample_route import Wire
@@ -59,6 +60,7 @@ def main(*, current=False, impedance=False, ocp=False):
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
+    step_row = step_peer.experiment("cc", qt="0.5", fast="0.025", pulse="1.25", count="4")
     open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
     calls = []
@@ -66,8 +68,8 @@ def main(*, current=False, impedance=False, ocp=False):
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
         assert (port, expected_usb_serial) == ("COM8", "SYNTHETIC-ONLY")
-        if ocp:
-            wire = open_peer.transcript(open_row).wire
+        if ocp or steps:
+            wire = step_peer.transcript(step_row).wire if steps else open_peer.transcript(open_row).wire
             read = wire.read
 
             def pace(size):
@@ -206,10 +208,20 @@ def main(*, current=False, impedance=False, ocp=False):
                     + ").closest('details')?.setAttribute('open','');true"
                 )
                 fill(selector, expected[k])
-        elif ocp:
-            click('#methods [data-method-key="ocp"]')
-            until("$('field_el') && !$('sampleConnection').hidden", "开路电位输入")
-            for k, v in open_row["fields"].items():
+        elif ocp or steps:
+            if steps:
+                click("#methodMore")
+                fill("#methodQuery", "CC")
+                ev(
+                    "[...document.querySelectorAll('#methodLibrary button:not([hidden])')].find(b=>b.querySelector('b').innerText.trim()==='CC').click();true"
+                )
+            else:
+                click('#methods [data-method-key="ocp"]')
+            until(
+                ("$('field_fast')" if steps else "$('field_el')") + " && !$('sampleConnection').hidden",
+                "测量参数",
+            )
+            for k, v in (step_row if steps else open_row)["fields"].items():
                 selector = "#field_" + k
                 ev(
                     "document.querySelector("
@@ -248,6 +260,44 @@ def main(*, current=False, impedance=False, ocp=False):
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if steps:
+            for turn in range(2):
+                button_name = "开始样品测量"
+                if turn:
+                    click("#wave")
+                    until(
+                        "view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口"
+                    )
+                    click("#sampleQueue")
+                    button_name = "开始样品序列"
+                    until(visible(button_name), "阶跃样品序列")
+                assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
+                assert not ev(visible("undefined"))
+                click("#body input[type=checkbox]")
+                button(button_name)
+                until(
+                    "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q记录') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')",
+                    "实时阶跃",
+                )
+                print("CC live", ev("$('live').innerText.slice(0,150)"), flush=True)
+                until(
+                    "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled",
+                    "实时电量图",
+                )
+                assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                session = api._session
+                assert session.state == "complete", session.error
+                items, opts, state = sessions.load(session.path)
+                name, (kind, x, y, _) = items[0]
+                assert (
+                    state == "complete"
+                    and kind == "C"
+                    and len(x) == 200
+                    and len(name.source["电流 / A"]) == 200
+                )
+                assert opts["conditionsFrom"]["basis"] == "rhe"
+                print("CC reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
+            return
         if ocp:
             assert not calls and ev(visible("开路观测")) and ev(visible("-0.001"))
             assert not ev(visible("undefined")) and not ev(visible("启动电位允许偏差"))
@@ -565,4 +615,7 @@ if __name__ == "__main__":
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
+    mode.add_argument(
+        "--steps", action="store_true", help="Exercise the charge and potential step window"
+    )
     main(**vars(parser.parse_args()))

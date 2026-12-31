@@ -18,6 +18,7 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
+from . import sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
 from .methods import CODES, METHODS
@@ -38,7 +39,11 @@ def _code(fields):
 
 
 def adc(row, *, ratio=1.0):
-    base = _primary_adc(row, ratio=ratio)
+    base = (
+        sample_steps.compile_adc(row, _code(row["fields"]))
+        if row["tech"] in sample_steps.METHODS
+        else _primary_adc(row, ratio=ratio)
+    )
     return quiet.prepare(base, float(number(row["fields"].get("qt", 0))))
 
 
@@ -192,7 +197,7 @@ def compile_requests(audit, *, coeff=None):
             raise ValueError("宏、旧版附加字段或人工等待需要另行核对")
         if "qt" in f and number(f["qt"]) != 0:
             out["notes"].append("qt 静置另行计时，不包含在主请求中")
-        if tech in ("cv", "lsv", "it"):
+        if tech in ("cv", "lsv", "it") or tech in sample_steps.METHODS:
             p = adc(raw, ratio=coeff["ratio"] if tech == "it" and coeff and "ratio" in coeff else 1.0)
             if (
                 tech == "it"
@@ -407,10 +412,6 @@ def compile_requests(audit, *, coeff=None):
                 plan = dummy.sweep_step.compile_plan(cfg)
             elif tech == "ipad" and "phase_mv" in cfg:
                 plan = dummy.integrated.compile_plan(cfg)
-            elif tech == "step" and "start_mv" in cfg:
-                plan = dummy.multistep.compile_plan(cfg)
-            elif tech in ("ca", "cc") and "start_mv" in cfg:
-                plan = dummy.chrono.compile_plan(cfg)
             elif tech in ("dpa", "ddpa", "tpa") and "times_ms" in cfg:
                 plan = dummy.amperometric.sequence(cfg)
             else:

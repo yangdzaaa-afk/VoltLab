@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from voltlab.acquisition import trailer
 from voltlab.acquisition.checks import quiet
-from voltlab.acquisition.decoders.adc import sweep
+from voltlab.acquisition.decoders.adc import single, sweep
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
 from voltlab.experiments.native_program import adc
@@ -49,7 +49,9 @@ def inspect(group, step, items, settings, state, summary):
         return current_receipt.verify(
             plan, nominal, audit, items, settings, envelope, summary, stopped=state == "stopped"
         )
-    if state != "complete":
+    steps = nominal.get("control") == "potential-steps"
+    stopped = steps and state == "stopped"
+    if state != "complete" and not stopped:
         return
     name, (_, x, y, _) = items[0]
     size, meta = len(x), name.metadata
@@ -73,14 +75,16 @@ def inspect(group, step, items, settings, state, summary):
         or trace.get("exit_sequence") != "sent"
         or trace["connection_check"].get("passed") is not True
         or series.get("external") is not True
-        or series.get("state") != "complete"
+        or series.get("state") != ("cancelled" if stopped else "complete")
         or series.get("received") != size
         or series.get("conversions") != size * nominal["conversions"]
         or series.get("partial_hex")
         or series.get("window_prefix_hex")
         or "rejected" in series
         or receipt.interrupted
-        or receipt.marker != len(trailer.MARKER)
+        or receipt.marker != (0 if steps and not stopped else len(trailer.MARKER))
+        or steps
+        and trace["stop"]["sent"] != (2 if stopped else 0)
         or receipt.missing
     ):
         raise ValueError("样品记录的点数、启动或退出证据不完整")
@@ -124,7 +128,21 @@ def inspect(group, step, items, settings, state, summary):
         ):
             raise ValueError("静置电位未通过记录回读核对")
     quiet.verify(trace.get("quiet"), nominal.get("quietSeconds", 0), spec, envelope["maxCurrentA"])
-    _verify_points(spec, raw, name.source, x, y, program, series)
+    if steps:
+        expected = [native.request, *(pkt for pkt, _ in native.finish)]
+        actual = trace["steps"][-len(expected) :]
+        if (
+            len(actual) != len(expected)
+            or any(
+                not entry.get("complete") or entry.get("request_hex") != pkt.hex()
+                for entry, pkt in zip(actual, expected, strict=True)
+            )
+            or trace.get("digital_setpoint_V") != nominal["previewSetpointV"]
+        ):
+            raise ValueError("阶跃请求或退出报文未逐条确认")
+        _verify_steps(spec, items[0], audit, program, stopped)
+    else:
+        _verify_points(spec, raw, name.source, x, y, program, series)
 
 
 def _verify_points(spec, raw, source, x, y, program, series):
@@ -176,3 +194,44 @@ def _verify_points(spec, raw, source, x, y, program, series):
             raise ValueError("样品 i–t 未达到核对的电量或时长截止")
     elif not full:
         raise ValueError("样品扫描未收齐")
+
+
+def _verify_steps(spec, item, audit, program, stopped):
+    from voltlab.acquisition.ocpt_run import validate_counts
+    from voltlab.experiments.sample_steps import positions
+
+    name, (kind, x, y, _) = item
+    charge = 0.0
+    source = name.source
+    data = source[f"原码字节 1–{spec.size} / LE"]
+    shift = audit["referenceOffsetV"]
+    area = float(audit["inputPlan"].get("area") or 0)
+    cc = spec.method == "CC"
+    if kind != ("C" if cc else "t") or not stopped and len(y) != spec.length:
+        raise ValueError("阶跃曲线量纲或点数与方案不符")
+    schedule = positions(program)
+    for i, value in enumerate(y):
+        cycle, step, target = next(schedule)
+        if not 0 <= data[i] < 1 << (8 * spec.size) or data[i] != int(data[i]):
+            raise ValueError("阶跃原码不是有效整数")
+        raw = int(data[i]).to_bytes(spec.size, "little")
+        validate_counts(raw, spec)
+        point = spec.sample(raw, i, charge)
+        charge = point.charge
+        if (
+            x[i] != single((i + 1) * spec.interval)
+            or value != (charge if cc else point.value)
+            or cc
+            and source["电流 / A"][i] != point.value
+            or area
+            and source["方案折算电流密度 / (mA/cm²)"][i] != point.value * 1000 / area
+            or source["接收累积电量 / C"][i] != charge
+            or source["循环序号"][i] != cycle
+            or source["阶跃序号"][i] != step
+            or source["设定电位 / V"][i] != target
+            or shift is not None
+            and source["方案折算电位 / V vs. RHE"][i] != target + shift
+            or point.overflow
+            or abs(point.value) >= program["sampleEnvelope"]["maxCurrentA"]
+        ):
+            raise ValueError("阶跃原码复算与时序、电流、电量或电位不符")

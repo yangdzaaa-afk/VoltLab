@@ -13,9 +13,10 @@ from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
+from voltlab.acquisition.decoders.step_adc import Steps
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
-from voltlab.experiments import sample_current, sample_impedance, sample_ocp
+from voltlab.experiments import sample_current, sample_impedance, sample_ocp, sample_steps
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import METHODS
 from voltlab.experiments.native_program import adc
@@ -23,7 +24,10 @@ from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
 METHODS_SUPPORTED = (
-    frozenset(("it", "cv", "lsv", "ocp")) | sample_current.METHODS | sample_impedance.METHODS
+    frozenset(("it", "cv", "lsv", "ocp"))
+    | sample_current.METHODS
+    | sample_impedance.METHODS
+    | sample_steps.METHODS
 )
 
 
@@ -36,6 +40,8 @@ def scan_bounds(f):
 
 
 def setpoint(native, method, ratio):
+    if method in ("CA", "CC", "STEP"):
+        return sample_steps.start(native)
     if method == "i-t":
         return timed_setpoint(native, ratio)
     return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
@@ -140,7 +146,7 @@ def resolve(row):
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
-    if f["aux"] != "off" or f.get("scales", "1") != "1":
+    if f.get("aux", "off") != "off" or f.get("scales", "1") != "1":
         raise ValueError("样品传输当前支持单主通道、单显示量程")
     charge = (
         single(float(f["charge"])) if method == "i-t" and str(f.get("charge") or "").strip() else None
@@ -155,6 +161,7 @@ def resolve(row):
         native,
         dict(
             method=method,
+            **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
             conversions=native.reads,
             chargeLimitC=charge,
             automatic=t.mode == 14,
@@ -182,6 +189,19 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
     t = native.timing
     f = audit["operationalPlan"]["fields"]
     tech = audit["operationalPlan"]["tech"]
+    if tech in sample_steps.METHODS:
+        return Steps(
+            tech.upper(),
+            t.mode,
+            t.count,
+            10.0,
+            coeff["zero"],
+            coeff["gain"],
+            single(10 * single(0.98)),
+            t.interval,
+            single(float(f["sens"])),
+            t.low + 65536 * t.high,
+        )
     scan = tech in ("cv", "lsv")
     return channel_type(
         tech.upper() if scan else "i-t",
@@ -252,6 +272,10 @@ def checked(binding, row, program):
         return sample_impedance.checked(program, limit)
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     potentials = [float(raw["ei"])]
+    if row["tech"] in sample_steps.METHODS:
+        potentials.extend(
+            (program["previewSetpointV"], *program["levelsV"], *program["requestedLevelsV"])
+        )
     if row["tech"] in ("cv", "lsv"):
         start, low, high, _ = scan_bounds(raw)
         delta = program["previewSetpointV"] - start
@@ -385,6 +409,21 @@ def execute(
         raise IOError("样品连接关闭未确认")
 
 
+def external_setup(native, method):
+    setup = native.setup
+    at = 19 if method == "STEP" else 17
+    if (
+        int.from_bytes(setup[16][0][:2], "little") != 34
+        or int.from_bytes(setup[at][0][:2], "little") != 6
+        or method == "STEP"
+        and setup[17:19] != setup[9:11]
+    ):
+        raise ValueError("外接选择位置不一致")
+    # A 1 ms host yield before and after the external switch.
+    previous, wait = setup[at - 1]
+    return (*setup[: at - 1], (previous, wait + 1), (ocpt_run._packet(2), 18), *setup[at:])
+
+
 def _execute_adc(
     link, trace, program, audit, envelope, rows, ratio, ready, received, cancel, baseline, progress
 ):
@@ -407,6 +446,7 @@ def _execute_adc(
     series = trace["series"] = dict(
         spec=asdict(spec),
         arithmetic=ADC_ARITHMETIC,
+        load="sample",
         external=True,
         received=0,
         state="initializing",
@@ -414,12 +454,7 @@ def _execute_adc(
         partial_hex="",
     )
     ready(spec)
-    setup = native.setup
-    if int.from_bytes(setup[16][0][:2], "little") != 34:
-        raise ValueError("外接选择位置不一致")
-    # Existing 21.02 external ADC insertion, not a sample terminal approval.
-    # The native routine adds a 1 ms host yield after slots 34 and 2.
-    setup = (*setup[:16], (setup[16][0], setup[16][1] + 1), (ocpt_run._packet(2), 18), *setup[17:])
+    setup = external_setup(native, program["method"])
     launched = done = monitor_filter_pending = False
     trace["exit_sequence"] = "pending"
     series["state"] = "interrupted"
@@ -444,7 +479,17 @@ def _execute_adc(
                 ):
                     raise IOError("样品启动电位核对失败")
             else:
-                link.request(pkt, wait_ms=ms)
+                if ms > 100 and int.from_bytes(pkt[:2], "little") == 46:
+                    # Remain responsive during high-gain settling. The external
+                    # switch is downstream of this delay and is never advanced.
+                    link.request(pkt)
+                    until = perf_counter() + ms / 1000
+                    while (remaining := until - perf_counter()) > 0 and not cancel():
+                        sleep(min(remaining, 0.025))
+                    if cancel():
+                        break
+                else:
+                    link.request(pkt, wait_ms=ms)
                 if monitor_filter_pending:
                     if not quiet.monitor(
                         link, spec, program["quietSeconds"], envelope["maxCurrentA"], cancel, progress
@@ -465,9 +510,12 @@ def _execute_adc(
     finally:
         if link.aligned:
             if launched:
-                ocpt_run._stop(link)
+                # Slots 16 and 82 terminate in firmware at their exact count.
+                # Only a premature stop uses ESC and the associated reply.
+                abort = not done or program.get("control") != "potential-steps"
+                ocpt_run._stop(link, abort=abort)
                 receipt = trailer.inspect(trace["stop"])
-                if receipt.marker != len(ocpt_run.MARKER):
+                if receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
                     raise IOError("样品停止标记未确认")
             # A valid marker permits the native idle exchange even if
             # residual bytes require a failed/incomplete record.

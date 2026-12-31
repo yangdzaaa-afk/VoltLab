@@ -1,0 +1,144 @@
+"""User-entered step programs, continuous USB receipts and separate Q/I semantics."""
+
+from time import monotonic, sleep
+
+import numpy as np
+import pytest
+
+from tests.desktop.sample_steps_peer import experiment
+from tests.desktop.test_device_sequence import api as api
+from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
+from tests.desktop.test_sample_sequence import sample as sample
+from voltlab.experiments import sample_route
+from voltlab.workflow import sessions, worklist
+
+
+def prepare(api, sample, row):
+    calls, rows = sample
+    rows[:] = [row, rows[0]]
+    group = ok(api, "deviceQueueReview", dict(title="Potential step", samples=rows))
+    assert group["steps"][0]["plan"]["program"]["control"] == "potential-steps"
+    assert not calls
+    return group, confirmed(api, group)
+
+
+@pytest.mark.parametrize("method", ["ca", "cc", "step"])
+def test_full_steps(api, sample, method):
+    row = experiment(method, qt="0.06")
+    calls, _ = sample
+    group, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "running" and out["done"] == 1 and not out["error"], out
+    assert len(calls) == 1 and calls[0].monitored and calls[0].at == len(calls[0].events)
+    step = worklist.load(group["key"])["steps"][0]
+    items, o, state = sessions.load(worklist.record_path(step))
+    name, (kind, x, y, _) = items[0]
+    assert state == "complete" and kind == step["kind"] == ("C" if method == "cc" else "t")
+    assert o["conditionsFrom"] == row
+    assert len(y) == (140 if method == "step" else 75)
+    assert name.metadata["样品采集核查"]["stop"]["sent"] == 0
+    source = name.source
+    assert np.array_equal(source["方案折算电位 / V vs. RHE"], source["设定电位 / V"] + 0.3)
+    assert np.array_equal(
+        source["原码字节 1–4 / LE"], [int.from_bytes(r, "little") for r in calls[0].words]
+    )
+    current = source["电流 / A"] if method == "cc" else y
+    assert np.array_equal(source["方案折算电流密度 / (mA/cm²)"], current * 4000)
+    if method == "cc":
+        assert np.array_equal(source["接收累积电量 / C"], y)
+        assert y[0] == pytest.approx(current[0] * x[0])
+    if method == "step":
+        assert source["循环序号"].tolist() == [1] * 70 + [2] * 70
+        assert source["阶跃序号"].tolist() == ([1] * 20 + [2] * 40 + [3] * 10) * 2
+        assert source["设定电位 / V"].tolist() == ([0.02] * 20 + [-0.06] * 40 + [0] * 10) * 2
+    if method == "ca":
+        assert source["设定电位 / V"].tolist() == [-0.05] * 25 + [0.0377] * 25 + [-0.05] * 25
+
+
+@pytest.mark.parametrize(
+    "sample,method,quiet",
+    [("stop", "cc", False), ("stop", "step", False), (None, "ca", True)],
+    indirect=["sample"],
+)
+def test_stop_no_next(api, sample, method, quiet):
+    calls, _ = sample
+    group, p = prepare(api, sample, experiment(method, qt="3" if quiet else "0"))
+    first = next_(api, p)
+    limit = monotonic() + 5
+    while not calls and monotonic() < limit:
+        sleep(0.01)
+    assert calls and calls[0].ready.wait(5)
+    api._session.request_stop()
+    _, out = finished(api, p, first, stop=True)
+    assert out["state"] == "stopped" and not out["error"] and len(calls) == 1, out
+    step = worklist.load(group["key"])["steps"][0]
+    if quiet:
+        assert not step["file"] and not calls[0].started
+    else:
+        items, _, state = sessions.load(worklist.record_path(step))
+        assert state == "stopped" and len(items[0][1][1]) == 4
+        assert items[0][0].metadata["样品采集核查"]["stop"]["sent"] == 2
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["overcurrent", "exit"], indirect=True)
+def test_guard(api, sample):
+    group, p = prepare(api, sample, experiment("cc"))
+    _, out = finished(api, p, next_(api, p))
+    assert out["error"] and len(sample[0]) == 1
+    assert worklist.load(group["key"])["steps"][1]["state"] == "pending"
+
+
+def test_every_potential_checked(api, sample):
+    for row in (
+        experiment("step", steps="0.4:1,1.2:1"),
+        experiment("ca", el="-0.25"),
+        experiment("cc", ef="1.2"),
+    ):
+        assert not api.call("deviceQueueReview", dict(title="limit", samples=[row]))["ok"]
+    assert not sample[0]
+    with pytest.raises(ValueError):
+        sample_route.resolve(experiment("step", dt=".01501"))
+
+
+@pytest.mark.parametrize("code", range(1, 13))
+def test_native_step_relay_and_sign(code):
+    from voltlab.experiments.native_program import describe
+
+    row = experiment("step", ei=".299999", sens="1e-" + str(code), dt="0.5", steps="0.1:1,0.23:1")
+    n, p, _ = sample_route.resolve(row)
+    assert n.request[248:252] == bytes([min(code, 9), 0, int(code == 12), 0])
+    assert n.request[284:286] == bytes([1, 0])
+    assert p["previewSetpointV"] == 0 and p["requestedStartV"] < 0
+    assert n.setup[14][1] == (100 if code >= 5 else 0)
+    assert describe(row)["setupSha256"] == p["setupSha256"]
+
+
+def test_slow_filter_and_stored_clock():
+    row = experiment("cc", sens="1e-8", fast="10", pulse="100", count="4")
+    n, p, _ = sample_route.resolve(row)
+    assert n.setup[14][1] == 10000 and n.setup[14][0][0] == 46
+    assert p["points"] == 40 and p["mode"] == 5
+
+
+@pytest.mark.parametrize("damage", ["step", "current", "exit"])
+def test_verification_prevents_next_step(api, sample, monkeypatch, damage):
+    from voltlab.workflow import sample_receipt
+
+    check = sample_receipt.inspect
+
+    def corrupt(group, step, items, settings, state, summary):
+        nm = items[0][0]
+        if damage == "exit":
+            nm.metadata["样品采集核查"]["steps"][-1]["request_hex"] = "01000000"
+        else:
+            field = "阶跃序号" if damage == "step" else "电流 / A"
+            nm.source[field] = nm.source[field].copy()
+            nm.source[field][-1] += 1
+        return check(group, step, items, settings, state, summary)
+
+    monkeypatch.setattr(sample_receipt, "inspect", corrupt)
+    _, p = prepare(api, sample, experiment("cc"))
+    _, out = finished(api, p, next_(api, p))
+    assert "阶跃" in out["error"] and len(sample[0]) == 1
+    assert not api.call("deviceQueueAdvance", p)["ok"]

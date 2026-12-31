@@ -913,6 +913,18 @@ function showCalibration(box, result) {
 
 // The sample command is separately advertised by the backend. The editor
 // never selects a test fixture as a substitute for a real sample.
+function showSampleSteps(box, program, raw) {
+  const t = instrumentLabel, dt = Number(program.interval.toPrecision(7))
+  const levels = program.levelsV.slice(0, program.segments).map((v,i) =>
+    v + ' V × ' + Number((program.samplesPerLevel[i] * dt).toPrecision(8)) + ' s')
+  const sequence = program.method === 'STEP'
+    ? program.cycles + t(' 次循环', ' cycles')
+    : program.segments + t(' 段', ' steps') + (program.segments > 2 ? t('，交替阶跃', ' alternating') : '')
+  box.append(el('p', t('阶跃设定（相对参比） ', 'Step settings vs. reference ') + levels.join(' → ') + ' · ' + sequence))
+  box.append(el('p', raw.sens + ' A/V · ' + dt + ' s × ' + program.points + t(' 点', ' points')))
+  if (program.method === 'CC') box.append(el('p', t('纵轴为累计电量。每点电流单独保存并用于越限停止。', 'Charge is plotted. Current is stored and checked at each sample.')))
+}
+
 function showOpenCircuit(box, program) {
   const t = instrumentLabel
   box.append(el('p', t('开路观测，不施加激励。提醒范围 ', 'Open circuit, no excitation. Alert range ') +
@@ -1063,6 +1075,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     else if (program.control !== 'open-circuit' && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     if (impedance) showSampleImpedance(box, program)
+    if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds) {
       box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +
@@ -1138,7 +1151,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   if (label === 'FTACV' && program.externalProgram && pulse.segments === 2) {
     box.append(el('p', instrumentLabel('外接往返保留原始顺序。确认换向重复点后，可在傅里叶分析里选择对齐。收尾异常时保留不完整记录。', 'External round trips retain raw order. Fourier analysis offers alignment for verified turn repeats. An unverified ending leaves the record incomplete.')))
   }
-  if (['CA', 'CC'].includes(label)) {
+  if (!sample && ['CA', 'CC'].includes(label)) {
     const first = pulse.first_mv ?? (pulse.up ? pulse.width : -pulse.width)
     const second = pulse.second_mv ?? (label === 'CC' ? 0 : -first)
     const train = pulse.segments > 1 ? `${first} ⇄ ${second}` : first
@@ -1148,7 +1161,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       `Start ${pulse.start_mv ?? 0} mV, step ${train} mV. ${pulse.segments} segments, ${pulse.hold_ms} ms and ${per} points each.`
     )))
   }
-  if (label === 'STEP') {
+  if (!sample && label === 'STEP') {
     const levels = pulse.levels.map((v, i) => `${v} mV × ${pulse.durations_ms[i]} ms`)
     box.append(el('p', instrumentLabel(`起始 ${pulse.start_mv ?? 0} mV · ${pulse.cycles} 次循环`, `Start ${pulse.start_mv ?? 0} mV · ${pulse.cycles} cycles`)))
     box.append(el('p', levels.join(' → ')))

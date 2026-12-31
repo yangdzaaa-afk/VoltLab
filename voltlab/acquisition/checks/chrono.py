@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock, _round_interval
 from ..ocpt_run import _packet
+from . import native_adc
 from .common import RANGE, Internal, _finish, _setup
 from .native_adc import _range
 
@@ -39,12 +40,20 @@ def clock(ms, count):
     return Timing(dt, count, mode, *_clock(dt), low, high)
 
 
-def compile_plan(cfg):
+def compile_plan(cfg, *, code=None):
+    """Existing diagnostics keep their exact integer-mV identity. A selected
+    decade builds the physical ADC request without selecting either relay path.
+    """
+    potentials = {"start_mv", "first_mv", "second_mv"} if code is not None else set()
     if (
         type(cfg) is not dict
         or set(cfg) != {"method", "start_mv", "first_mv", "second_mv", "hold_ms", "sample_ms", "segments"}
         or cfg["method"] not in ("CA", "CC")
-        or any(type(v) is not int for k, v in cfg.items() if k != "method")
+        or any(
+            type(v) not in ((int, float) if k in potentials else (int,))
+            for k, v in cfg.items()
+            if k != "method"
+        )
     ):
         raise ValueError("CA/CC 需要完整的整数 mV、ms 和段数参数")
     m = cfg["method"]
@@ -54,7 +63,12 @@ def compile_plan(cfg):
         raise ValueError("请核对起始电位和第一段方向")
     if m == "CC" and (second != start or abs(first - start) <= 10):
         raise ValueError("已核对的 CC 要求阶跃大于 10 mV，回程回到起始电位")
-    dac, a, b = (_range(v, RANGE)[0] for v in (start, first, second))
+    if code is None:
+        dac, a, b = (_range(v, RANGE)[0] for v in (start, first, second))
+    else:
+        dac, a, b = (native_adc.level(v, code) for v in (start, first, second))
+        if dac == a or (m == "CC" and abs(dac - a) <= 100):
+            raise ValueError("阶跃幅度在 DAC 编码后过小")
     ms, hold, n = cfg["sample_ms"], cfg["hold_ms"], cfg["segments"]
     if not 1 <= ms <= 10000 or not 1 <= hold <= 1000000 or not 1 <= n <= 320 or hold % ms:
         raise ValueError("CA/CC 采样需 1–10000 ms，每段不超过 1000 s 且整除采样间隔，共 1–320 段")
@@ -91,6 +105,12 @@ def compile_plan(cfg):
         if ms < 1000
         else (7, 6, 7 if ms < 9998 else 8)
     )
+    if code is not None:
+        args[7:9] = [min(code, 9), int(code == 12)]
+        adjust = 9 + sum(ms >= edge for edge in (10, 100, 1000, 9998))
+        return native_adc.Program(
+            t, native_adc.step_input(k, dac, adjust, second_filter, code), _packet(16, *args), _finish()
+        )
     return Program(
         m,
         start,

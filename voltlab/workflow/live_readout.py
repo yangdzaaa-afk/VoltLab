@@ -169,6 +169,15 @@ class LiveReadout:
                 result["potential"] = dict(
                     value=value, source="原始扫描设定电位，未换算 RHE", setpoint=True
                 )
+        elif method in ("CA", "CC", "STEP") and kind in ("t", "C"):
+            value = _last(src.get("设定电位 / V"), len(x))
+            if value is not None:
+                result["potential"] = dict(
+                    value=value,
+                    source="阶跃数字设定电位，相对实际参比",
+                    setpoint=True,
+                    rhe=_last(src.get("方案折算电位 / V vs. RHE"), len(x)),
+                )
         elif kind == "t" and method == "CP" and capture.get("independent"):
             value = _last(src.get("保持设定电位 / V vs. Ref."), len(x))
             if value is not None:

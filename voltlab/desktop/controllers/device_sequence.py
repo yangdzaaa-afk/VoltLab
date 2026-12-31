@@ -7,6 +7,7 @@ from weakref import ref
 from voltlab.acquisition.sample_route import LocalBinding
 from voltlab.desktop.controllers import capture, planned_capture, trial_batch
 from voltlab.experiments import sample_route
+from voltlab.experiments.methods import CODES
 from voltlab.experiments.station import wait_before
 from voltlab.workflow import sequence_plan, sequence_receipt, worklist
 
@@ -186,8 +187,11 @@ def compile_step(api, row, scope, *, group=None):
         or not isinstance(row.get("tech"), str) or row["tech"] not in METHODS[scope]
     ):
         if scope == SAMPLE:
-            raise ValueError("样品序列当前支持 i–t、CV 和 LSV")
-        raise ValueError("连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS/IMPT 或内阻 CV/LSV/i–t/EIS；不替代执行")
+            names = "、".join(CODES.get(key, key.upper()) for key in sorted(METHODS[SAMPLE]))
+            raise ValueError(f"该方法尚未接入样品序列。已接入的方法有 {names}")
+        raise ValueError(
+            "连续台架仅支持核对后的外接 WE1 CV/LSV/i–t/CP/BE/EIS/IMPT 或内阻 CV/LSV/i–t/EIS；不替代执行"
+        )
     if scope == SAMPLE and type(api._capture.sample_binding) is not LocalBinding:
         raise ValueError("样品序列需要本机 USB 接线和保护设置")
     wait_before(row)
@@ -288,7 +292,9 @@ def review(api, p):
                 source=port + " · " + scope,
                 type=method,
                 kind="t"
-                if method in ("i-t", "BE")
+                if method in ("i-t", "BE", "CA", "STEP")
+                else "C"
+                if method == "CC"
                 else "V"
                 if method in ("CP", "CPCR", "ISTEP", "OCPT")
                 else "Z"

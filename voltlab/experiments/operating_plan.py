@@ -14,7 +14,9 @@ from .station import rebase, validate
 
 # Hardware setpoints are never densities. The electrode geometry belongs to
 # the submitted plan and the analysis, not to the low-level command.
-PHYSICAL_UNITS = frozenset(("cv", "lsv", "it", "be", "cp", "cpcr", "istep", "eis", "impe", "impt"))
+PHYSICAL_UNITS = frozenset(
+    ("cv", "lsv", "it", "ca", "cc", "step", "be", "cp", "cpcr", "istep", "eis", "impe", "impt")
+)
 
 
 def compile_operating_plan(row):

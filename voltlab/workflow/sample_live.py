@@ -38,11 +38,14 @@ class SampleStream(Stream):
         self.native_time = 0.0
         self.method = self.program["method"]
         self.scan = self.method in ("CV", "LSV")
+        self.steps = self.program.get("control") == "potential-steps"
         fields = self.audit["operationalPlan"]["fields"]
         self.spectrum = None
         self._preview_until = 0.0
         if self.program.get("control") == "impedance":
             self.spectrum = impedance_sample.Spectrum(self.native, self.program, self.audit)
+            self.interval = self.program["interval"]
+        elif self.steps:
             self.interval = self.program["interval"]
         else:
             self.interval = float(fields["si"]) / float(fields["v"]) if self.scan else float(fields["dt"])
@@ -63,7 +66,8 @@ class SampleStream(Stream):
         else:
             self.width = 3 if self.native.timing.mode == 14 else self.native.timing.mode
             self.words = self.native.reads
-            self.matrix = np.empty((self.native.timing.count, 9 if not self.scan else 12 + self.words))
+            columns = 14 if self.steps else 12 + self.words if self.scan else 9
+            self.matrix = np.empty((self.native.timing.count, columns))
         self.names = [
             f"原码字节 {i * self.width + 1}–{(i + 1) * self.width} / LE" for i in range(self.words)
         ]
@@ -105,6 +109,12 @@ class SampleStream(Stream):
         else:
             self.info["名义设定电位 / V"] = float(fields["ei"])
             self.info["灵敏度 / (A/V)"] = float(fields["sens"])
+        if self.steps:
+            self.info.update(
+                坐标来源="原厂阶跃采样时钟，电位列为 DAC 数字设定值，非端子实测",
+                阶跃段数=self.program["segments"],
+                循环次数=self.program["cycles"],
+            )
         if "quietSeconds" in self.program:
             self.info["静置时间 / s"] = self.program["quietSeconds"]
             self.info["静置说明"] = "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
@@ -200,11 +210,20 @@ class SampleStream(Stream):
                 name.source["方案折算电位 / V vs. RHE"] = a[12]
             for index, label in enumerate(self.names[1:]):
                 name.source[label] = a[13 + index]
-        items = [(name, ("E" if self.scan else "t", a[0], a[1], None))]
+        if self.steps:
+            name.source.update({"循环序号": a[9], "阶跃序号": a[10], "设定电位 / V": a[11]})
+            if self.audit["referenceOffsetV"] is not None:
+                name.source["方案折算电位 / V vs. RHE"] = a[12]
+            if self.method == "CC":
+                name.source["电流 / A"] = a[13]
+        kind = "C" if self.method == "CC" else "E" if self.scan else "t"
+        items = [(name, (kind, a[0], a[1], None))]
         return attach_measurement(items, getattr(self, "measurement", None))
 
     def _ready(self, spec):
         self.spec = spec
+        if self.steps:
+            self.positions = sample_route.sample_steps.positions(self.program)
         if self.scan:
             args = sample_route.scan_bounds(self.audit["operationalPlan"]["fields"])
             self.axis = sweep(spec, *args)
@@ -284,11 +303,22 @@ class SampleStream(Stream):
         i = self.count
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
-        self.native_time = single(self.native_time + self.spec.interval)
-        x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1000) / 1000
+        if self.steps:
+            x = self.native_time = single((i + 1) * self.spec.interval)
+            cycle, segment, potential = next(self.positions)
+            self.matrix[i, 9:14] = (
+                cycle,
+                segment,
+                potential,
+                potential + (self.audit["referenceOffsetV"] or 0),
+                point.value,
+            )
+        else:
+            self.native_time = single(self.native_time + self.spec.interval)
+            x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1000) / 1000
         self.matrix[i, :9] = (
             x,
-            point.value,
+            point.charge if self.method == "CC" else point.value,
             int.from_bytes(raw[: self.width], "little"),
             elapsed,
             point.volts,

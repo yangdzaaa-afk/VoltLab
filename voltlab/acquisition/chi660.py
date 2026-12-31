@@ -175,7 +175,8 @@ class Link:
                 self.trace["series"].get("spec", {}).get("method") == "PSA"
                 or (
                     "quiet" in self.trace
-                    and self.trace["series"].get("spec", {}).get("method") in ("i-t", "CV", "LSV")
+                    and self.trace["series"].get("spec", {}).get("method")
+                    in ("i-t", "CV", "LSV", "CA", "CC", "STEP")
                 )
             )
         )
@@ -185,14 +186,18 @@ class Link:
             "IMPE",
             "IMPT",
         )
-        if series.get("load") == "sample" and (impedance or series.get("input_only")):
+        if series.get("load") == "sample" and (
+            impedance or series.get("input_only") or series.get("external")
+        ):
             step["request_hex"] = packet.hex()
         # Preserve the failing exchange after a passive sweep. A full
         # sample count alone cannot establish that the exit packet was sent.
-        after_passive = (
-            "stop" in self.trace
-            and series.get("internal") is False
+        after_passive = "stop" in self.trace and (
+            series.get("internal") is False
             and series.get("external_route", {}).get("slot") == 2
+            or series.get("load") == "sample"
+            and series.get("external") is True
+            and not impedance
         )
         finite_reply = current_monitor or (slot == 53 and size == 50)
         try:
