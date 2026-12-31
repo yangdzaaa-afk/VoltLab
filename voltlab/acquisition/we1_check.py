@@ -28,6 +28,7 @@ from .checks import current_ramp as cr
 from .checks.common import CHECK
 from .chi660 import isolated
 from .link660 import probe
+from .requests import RDE_ZERO_EXTERNAL_ACK
 
 METHODS = ("i-t", "CPCR", "ISTEP", "CP", "BE", "PSA", "HMV")
 SCANS = ("CV", "LSV")
@@ -150,7 +151,7 @@ def configuration(config):
 def check_zero_table(info):
     # The 22.02 unit returned 0x80 twice with this exact 400-byte table,
     # before switching to the external load. It is not motor feedback.
-    if info != dict(bytes=400, level=32768, reply=0x80):
+    if info != dict(bytes=400, level=32768, reply=RDE_ZERO_EXTERNAL_ACK):
         raise ValueError("HMV 零转速表回执和 WE1 台架记录不符")
 
 

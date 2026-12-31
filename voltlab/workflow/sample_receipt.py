@@ -7,6 +7,7 @@ from hashlib import sha256
 from voltlab.acquisition import trailer
 from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
 from voltlab.experiments.native_program import adc
@@ -224,7 +225,11 @@ def inspect(group, step, items, settings, state, summary):
                         or not binding.profile.rde_disconnected
                         or series.get("rde_disconnected") is not True
                         or trace.get("rotation")
-                        != dict(bytes=400, reply="57", sha256=sha256(native.wave.table).hexdigest())
+                        != dict(
+                            bytes=400,
+                            reply=bytes([RDE_ZERO_EXTERNAL_ACK]).hex(),
+                            sha256=sha256(native.wave.table).hexdigest(),
+                        )
                         or series.get("startup_check") != trace["connection_check"]
                         or lo < envelope["minPotentialV"]
                         or hi > envelope["maxPotentialV"]

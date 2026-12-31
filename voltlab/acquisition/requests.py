@@ -10,6 +10,9 @@ from dataclasses import dataclass
 # Verified zero rotation only, with empty RDE connectors. Every entry is midscale.
 RDE_ZERO_HEADER = struct.pack("<HH", 50, 0)
 RDE_ZERO_WORDS = struct.pack("<H", 32768) * 200
+# Firmware 22.02, external HMV slot 50 and this exact idle table only.
+# Different command tables can reply with W. Neither reply measures speed.
+RDE_ZERO_EXTERNAL_ACK = 0x80
 
 
 # 0x7CA290: number of little-endian payload words, indexed by command slot.

@@ -41,7 +41,7 @@ def transcript(row, fault=None):
             tx(ocpt_run._packet(2))
         tx(pkt, start if pkt == CHECK else b"")
         if pkt == RDE_ZERO_HEADER:
-            wire.events.append((RDE_ZERO_WORDS, b"X" if fault == "ack" else b"W"))
+            wire.events.append((RDE_ZERO_WORDS, b"W" if fault == "ack" else bytes([0x80])))
             if fault == "ack":
                 break
     if fault != "ack":

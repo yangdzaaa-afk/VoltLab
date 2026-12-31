@@ -532,7 +532,7 @@ def main(
                     assert state == "complete" and kind == "E" and len(y) == 80
                     assert opts["conditionsFrom"]["basis"] == "rhe"
                     assert not any(name.source["状态字节"])
-                    assert name.metadata["样品采集核查"]["rotation"]["reply"] == "57"
+                    assert name.metadata["样品采集核查"]["rotation"]["reply"] == "80"
                     print(code, "reopened", len(y), flush=True)
                     continue
                 if ssf:

@@ -73,7 +73,7 @@ def test_dual_windows(api, sample, fields):
     assert not np.any(name.source["状态字节"])
     assert sample_bytes._words(name, len(y), 11).tobytes() == b"".join(wire.words)
     t = name.metadata["样品采集核查"]
-    assert t["rotation"]["reply"] == "57" and t["series"]["conversions"] == 2 * len(x)
+    assert t["rotation"]["reply"] == "80" and t["series"]["conversions"] == 2 * len(x)
     assert t["closed"] and t["exit_sequence"] == "sent" and t["stop"]["sent"] == 0
     assert [s["slot"] for s in t["steps"] if s["slot"] in (50, 51, 2, 84)] == [50, 2, 51, 84]
     assert LiveReadout(None).values(items, dict(method="HMV"))["current"]["difference"]
@@ -88,7 +88,7 @@ def test_no_advance_after_fault(api, sample):
     assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
     (wire,) = sample[0]
     t = api._session.trace
-    if "rotation" in t and t["rotation"]["reply"] == "58":
+    if "rotation" in t and t["rotation"]["reply"] == "57":
         assert not wire.started and wire.at == len(wire.events) and t["exit_sequence"] == "sent"
     elif wire.events[-4][0] == b"reset rejected":
         assert t["exit_sequence"] != "sent"

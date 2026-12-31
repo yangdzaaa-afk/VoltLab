@@ -1,6 +1,7 @@
 """Reconstruct output and current sampling evidence before advancing the queue."""
 
 from voltlab.acquisition.checks import ft_scan, quiet, sine
+from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.experiments import sample_route
 
 
@@ -47,7 +48,7 @@ def verify_packets(trace, native, method, *, wave=None):
     for i, (pkt, _) in enumerate(setup):
         packets.append((pkt, 1, None, None))
         if method == "HMV" and pkt[0] == 50:
-            packets[-1] = (pkt, 1, b"W", 400)
+            packets[-1] = (pkt, 1, bytes([RDE_ZERO_EXTERNAL_ACK]), 400)
         if wave is not None and pkt == sine.QUERY:
             previous = trace["wave"]["previous"]
             replies = trace["wave"]["replies"]

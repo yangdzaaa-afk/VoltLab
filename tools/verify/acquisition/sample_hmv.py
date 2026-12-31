@@ -21,7 +21,7 @@ class External(WithQuiet, HydrodynamicHost):
     abort = False
     internal = 0
     connection = True
-    response = 87
+    response = 0x80
     partial = False
 
 

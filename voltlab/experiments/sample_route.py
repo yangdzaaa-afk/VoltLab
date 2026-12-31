@@ -15,6 +15,7 @@ from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.decoders.step_adc import Steps
+from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
 from voltlab.experiments import (
@@ -599,7 +600,7 @@ def _execute_adc(
                     sha256=sha256(native.wave.table).hexdigest(),
                     reply=ack.hex(),
                 )
-                if ack != b"W":
+                if ack != bytes([RDE_ZERO_EXTERNAL_ACK]):
                     raise IOError("HMV 零转速表未确认，未开始扫描")
             elif pkt == CHECK:
                 raw = link.request(pkt, size=4, timeout=0.55)
