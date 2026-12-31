@@ -9,10 +9,10 @@ from copy import deepcopy
 from decimal import Decimal
 from uuid import uuid4
 
-from voltlab.acquisition import dummy, noise_input, ocpt_run, passive_program, sample_route, we1_check
+from voltlab.acquisition import dummy, noise_input, ocpt_run, passive_program, we1_check
 from voltlab.desktop.controllers import capture
 from voltlab.desktop.controllers import planned_capture_targets as targets
-from voltlab.experiments import remaining_capture, we1_plan
+from voltlab.experiments import remaining_capture, sample_route, we1_plan
 from voltlab.experiments.bench_impedance import fixed_common, integer, number
 from voltlab.experiments.bench_program import PULSE_SCAN, PULSE_TIMED, configuration
 from voltlab.experiments.methods import METHODS

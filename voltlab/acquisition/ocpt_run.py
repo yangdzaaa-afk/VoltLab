@@ -4,14 +4,13 @@ No user-defined frames. Only the fixed zero-bias, no-conditioning, no-hold
 branch. Real samples are delivered separately from communication diagnostics.
 """
 
-import struct
 from dataclasses import asdict
 from time import perf_counter, sleep
 
 from .chi660 import isolated
 from .decoders.adc import Channel, single
 from .ocpt import timing
-from .requests import WORDS
+from .requests import packet as _packet
 from .trailer import MARKER, MAX_BYTES
 
 # Verified standard filter settings by sampling interval, high-speed link.
@@ -27,12 +26,6 @@ def plan(interval, points):
     if t.count != points or t.mode not in (4, 5) or t.factor is None:
         raise ValueError("计时模式或计划点数不一致")
     return t
-
-
-def _packet(slot, *args):
-    if WORDS[slot] != len(args):
-        raise ValueError("指令长度不一致")
-    return struct.pack("<" + "H" * (2 + len(args)), slot, len(args), *args)
 
 
 def setup(interval):

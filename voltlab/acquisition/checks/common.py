@@ -6,7 +6,7 @@ from ..decoders.adc import Channel, single
 from ..decoders.charge_adc import Charge
 from ..decoders.pulse_adc import Pulse
 from ..ocpt import Timing
-from ..ocpt_run import _packet
+from ..requests import packet as _packet
 
 # This check is intentionally a fixed range. In the host the ADC conversion
 # uses a floating sensitivity, while the relay and request use an integer.

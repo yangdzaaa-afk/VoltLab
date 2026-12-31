@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from ..decoders.adc import single
 from ..decoders.scan_axis import intervals, staircase
 from ..ocpt import Timing, _clock
-from ..ocpt_run import _packet
+from ..requests import packet as _packet
 from .common import RANGE, Internal, _finish, _setup
 from .pulse_scan import delta
 

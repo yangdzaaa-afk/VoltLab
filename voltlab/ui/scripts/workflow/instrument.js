@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 24126)
+Total output lines: 1267
+
 'use strict'
 
 // Keep the original strings and scientific/state values unchanged.
@@ -649,158 +652,7 @@ async function instrumentDialog(initial = code(tech)) {
   duration.oninput = dt.onchange = noiseDT.onchange = noiseSeconds.onchange = reset
   isolated.onchange = validate
   choose.onchange = layout
-  const link = el('div', '')
-  link.className = 'benchLink'
-  link.append(target, port)
-  pane.replaceChildren(head, field(instrumentLabel('连接', "Connection"), link), issueRow, settings, summary, description, report, confirm, feedback, footer)
-  link.previousElementSibling.htmlFor = target.id
-  layout()
-  setBenchPorts(info, target, port)
-  issueRow.textContent = benchPortIssue(info, target, port)
-  validate()
-}
-
-async function showWe1Bench(pane, choose, field, method) {
-  const methodRow = field(instrumentLabel('检查方法', "Check method"), choose)
-  pane.replaceChildren(methodRow, el('p', instrumentLabel('正在检查 USB 连接…', "Checking USB connection…")))
-  choose.onchange = () => guard(() => instrumentDialog(choose.value))
-  const info = await api('instrumentInfo')
-  if (!pane.isConnected || !$('box').open) return
-  const locate = (node, id) => { node.id = 'benchWE1' + id; return node }
-  const target = locate(select([['local', instrumentLabel('本机 USB', "Local USB")], ...(info.remote ? [['remote', instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification")]] : [])]), 'Target')
-  const port = locate(select([]), 'Port')
-  const direction = locate(select([['up', instrumentLabel('正向', "Forward")], ['down', instrumentLabel('反向', "Reverse")]]), 'Direction')
-  const segments = locate(select([1, 2, 3, 4].map(n => [String(n), n + instrumentLabel(' 段', " segments")])), 'Segments')
-  segments.value = '2'
-  const check = (id, message) => {
-    const row = el('label', '')
-    row.className = 'benchVerify'
-    const box = locate(el('input', ''), id)
-    box.type = 'checkbox'
-    row.append(box, el('span', message))
-    return [row, box]
-  }
-  const [wiring, connected] = check('Connected', instrumentLabel('已核对端口。仪器空闲，只接 WE1 模拟电解池，黑色感测夹悬空。', "Port checked. Instrument idle. Connect only the WE1 dummy cell; leave the black sense clip floating."))
-  const [rde, disconnected] = check('RDE', instrumentLabel('背面两个 RDE 接口均空置。', "Both rear RDE connectors are unused."))
-  const issue = locate(el('p', ''), 'Issue')
-  issue.setAttribute('role', 'status')
-  const blocked = () => benchPortBlocked(info, target, port)
-  const head = el('div', '')
-  head.className = 'benchHead'
-  const detect = btn(instrumentLabel('重新检测', "Detect again"), redetect)
-  head.append(el('strong', 'CHI660E'), el('span', instrumentLabel('固件 22.02 · WE1 模拟电解池', "Firmware 22.02 · WE1 dummy cell")), detect)
-  let busy = false
-  const start = locate(btn(instrumentLabel('开始 WE1 检查', "Start WE1 check"), async () => {
-    if (busy || !valid() || !pane.isConnected || !$('box').open) return
-    busy = true
-    valid()
-    const last = { files, view, ...payload() }
-    try {
-      const reply = await api('instrumentWe1Start', {
-        target: target.value, port: port.value, method, reverse: direction.value === 'down',
-        we1Connected: connected.checked, rdeDisconnected: method === 'HMV' && disconnected.checked,
-        ...(method === 'CP' ? { cpSegments: +segments.value } : {}), options: { paper: paper() },
-      })
-      await signalInput.present(reply, last, true)
-    } finally {
-      busy = false
-      reset()
-    }
-  }), 'Begin')
-  const recover = locate(btn(instrumentLabel('恢复工作站空闲', "Restore workstation idle state"), async () => {
-    if (busy || !blocked() || !connected.checked) return
-    if (!window.confirm(instrumentLabel('请确认你已给工作站断电再开机，且仍然只接 WE1 模拟电解池。继续后只发空闲指令。', "Confirm the workstation was powered off and on again and remains connected only to the WE1 dummy cell. Continuing sends only the idle command."))) return
-    busy = true
-    valid()
-    try {
-      const result = await api('instrumentWe1Recover', { port: port.value, powerCycled: true, we1Connected: true })
-      if (result.ok) {
-        info.blockedPorts = (info.blockedPorts || []).filter(p => p !== port.value)
-        issue.textContent = instrumentLabel('已发送空闲序列并关闭串口。请重新核对接线再开始。', "Idle sequence sent and serial port closed. Check the wiring again before starting.")
-      } else {
-        issue.textContent = instrumentLabel('仍未确认空闲。', "Idle state remains unconfirmed. ") + instrumentNotice(result.error)
-      }
-    } finally {
-      busy = false
-      reset()
-    }
-  }), 'Recover')
-  start.className = 'primary'
-  function valid() {
-    const ready = !!port.value && !blocked() && connected.checked && (method !== 'HMV' || disconnected.checked)
-    start.disabled = busy || !ready
-    recover.hidden = !blocked()
-    recover.disabled = busy || !connected.checked
-    start.textContent = busy ? instrumentLabel('正在启动…', "Starting…") : instrumentLabel('开始 WE1 检查', "Start WE1 check")
-    for (const node of [detect, choose, target, direction, segments, connected, disconnected]) node.disabled = busy
-    target.disabled = busy || target.options.length < 2
-    port.disabled = busy || port.options.length < 2
-    return ready
-  }
-  function reset() {
-    connected.checked = disconnected.checked = false
-    valid()
-  }
-  async function redetect() {
-    if (busy) return
-    busy = true
-    const previous = port.value
-    port.replaceChildren(new Option(instrumentLabel('检测中…', "Detecting…"), ''))
-    issue.textContent = instrumentLabel('正在检测所选的连接…', "Detecting the selected connection…")
-    reset()
-    try {
-      const fresh = await api('instrumentInfo', { target: target.value })
-      if (!pane.isConnected || !$('box').open) return
-      Object.assign(info, fresh)
-      if (info.remote && target.options.length === 1) target.add(new Option(instrumentLabel('实验电脑 USB · 远程验收', "Lab PC USB · Remote verification"), 'remote'))
-      setBenchPorts(info, target, port, previous)
-      portIssue()
-    } catch (e) {
-      port.replaceChildren(new Option(instrumentLabel('未连接', "Not connected"), ''))
-      issue.textContent = instrumentNotice(e.message) || instrumentLabel('检测失败，请重新检测。', "Detection failed; detect again.")
-    } finally {
-      busy = false
-      reset()
-    }
-  }
-  function portIssue() {
-    issue.textContent = benchPortIssue(info, target, port)
-  }
-  target.onchange = () => guard(redetect)
-  port.onchange = () => { portIssue(); reset() }
-  direction.onchange = segments.onchange = reset
-  connected.onchange = disconnected.onchange = valid
-  const footer = el('div', '')
-  footer.className = 'benchActions'
-  footer.append(recover, start)
-  const rows = [methodRow, field(instrumentLabel('连接位置', "Connection location"), target), field(instrumentLabel('USB 端口', "USB port"), port), issue, field(instrumentLabel('方向', "Direction"), direction)]
-  if (method === 'CP') rows.push(field(instrumentLabel('恒流段数', "Constant-current segments"), segments))
-  pane.replaceChildren(
-    head, ...rows, el('p', instrumentLabel(...we1Bench[method])),
-    el('p', instrumentLabel('仅用于 WE1 无源网络（100 Ω 串联 1 kΩ ∥ 100 µF），不接真实样品。读数保留仪器原始电位，保存原码和退出记录。', "For the passive WE1 network only (100 Ω in series with 1 kΩ ∥ 100 µF); no real sample. Readings retain the raw instrument potential, raw codes and exit record.")),
-    wiring, ...(method === 'HMV' ? [rde] : []), footer,
-  )
-  setBenchPorts(info, target, port)
-  portIssue()
-  reset()
-}
-
-function showOffsets(box, result) {
-  const { readings, passed } = result.offsets
-  const bad = readings.filter((row) => !row.passed).length
-  const title = el('strong', passed ? instrumentLabel('7 项零偏均在限内', "All 7 zero offsets within limits") : bad + instrumentLabel(' 项超限，请现场检查', " above limits; check on site"))
-  if (bad) title.className = 'outOfRange'
-  const table = el('table', '')
-  const header = table.createTHead().insertRow()
-  const columns = [instrumentLabel('通道与灵敏度', "Channel and sensitivity"), instrumentLabel('偏差 / mV', "Deviation / mV"), instrumentLabel('判定', "Assessment")]
-  const powers = '⁰¹²³⁴⁵⁶'
-  for (const name of columns) header.append(el('th', name))
-  const data = [columns.join('\t')]
-  const body = table.createTBody()
-  for (const row of readings) {
-    const line = body.insertRow()
-    const value = row.offset_V * 1000
-    const fields = [row.range == null ? instrumentLabel('电位', "Potential") : instrumentLabel('电流 · 10⁻', "Current · 10⁻") + powers[row.range] + ' A/V',
+  const link = el…2126 tokens truncated… ? instrumentLabel('电位', "Potential") : instrumentLabel('电流 · 10⁻', "Current · 10⁻") + powers[row.range] + ' A/V',
       (value > 0 ? '+' : '') + value.toFixed(4), row.passed ? instrumentLabel('正常', "Within limits") : instrumentLabel('超限', "Out of limits")]
     if (!row.passed) line.className = 'outOfRange'
     for (const s of fields) line.insertCell().textContent = s
@@ -943,7 +795,7 @@ async function plannedSampleDialog() {
   assertPlanReady()
   const draft = row()
   const scopes = await api('instrumentPlanTargets', { method: draft.tech })
-  if (tech !== draft.tech) return
+  if (row().tech !== draft.tech) return
   assertPlanReady()
   if (!Array.isArray(scopes) || !scopes.includes('sample')) {
     void refreshSampleEntry()
@@ -958,7 +810,7 @@ async function plannedInstrumentDialog() {
   assertPlanReady()
   const draft = row()
   const offered = await api('instrumentPlanTargets', { method: draft.tech })
-  if (tech !== draft.tech) return
+  if (row().tech !== draft.tech) return
   assertPlanReady()
   const scopes = offered.filter(scope => ['internal-resistor-only', 'detached-input-only', 'external-we1-only', 'we1-dummy-only'].includes(scope))
   if (scopes.length > 1) {

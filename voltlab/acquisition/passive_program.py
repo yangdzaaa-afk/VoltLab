@@ -11,6 +11,7 @@ from time import perf_counter, sleep
 from . import dummy, ocpt_run, trailer
 from .chi660 import isolated
 from .ocpt_run import _packet
+from .trailer import tafel_boundary
 
 SLOTS = dict(
     CA=16,
@@ -202,21 +203,6 @@ def return_exit(plan, version, count, stop):
         and receipt.marker == len(trailer.MARKER)
         and stop.get("replies") == ["55", "aa"]
         and 400 <= stop.get("quiet_ms", 0) <= 3500
-    )
-
-
-def tafel_boundary(stop, *, check_echo=True):
-    if not isinstance(stop, dict) or type(stop.get("quiet_ms")) not in (float, int):
-        return False
-    receipt = trailer.inspect(stop)
-    return (
-        stop.get("format") == 1
-        and stop.get("sent") == 2
-        and receipt.marker == len(trailer.MARKER)
-        and not receipt.interrupted
-        and not receipt.excess
-        and 400 <= stop.get("quiet_ms", 0) <= 3500
-        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
     )
 
 

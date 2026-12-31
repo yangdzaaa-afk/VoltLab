@@ -121,3 +121,10 @@ def open_circuit_fields(request: Request, *, method: str) -> OpenCircuitFields:
     if mode not in (0, 1, 2, 4, 5):
         raise ValueError("OCPT 采样模式未确认")
     return OpenCircuitFields(count, mode, max(2, mode))
+
+
+def packet(slot, *args):
+    if WORDS[slot] != len(args):
+        raise ValueError("指令长度不一致")
+    return struct.pack("<" + "H" * (2 + len(args)), slot, len(args), *args)
+

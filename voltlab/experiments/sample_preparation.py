@@ -4,6 +4,7 @@ Never returns a command, readiness decision or device token.
 """
 
 from .methods import METHODS, OPTIONS
+from .station import validate
 
 SUPPORTED = {"cv": "CV", "lsv": "LSV", "it": "i-t"}
 
@@ -59,4 +60,6 @@ def prepare_sample_summary(audit, report):
         for key in METHODS[row["tech"]][1]
         if str(row["fields"].get(key, "")).strip()
     }
-    return nominal_sample(method, fields, report, audit["nominalPoints"])
+    # Timing is a validated plan property, not a renderer side effect.
+    info = report if "duration" in report else validate([row])[0]
+    return nominal_sample(method, fields, info, audit["nominalPoints"])
