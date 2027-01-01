@@ -138,10 +138,11 @@ def test_range_change_retries_pilot_and_preserves_time(api, sample):
             assert len(series["timed_windows"]) == 4 and not series["timed_windows"][2]["stored"]
 
 
-@pytest.mark.parametrize("damage", ["omitted", "clock", "request", "channel"])
+@pytest.mark.parametrize("damage", ["omitted", "clock", "request", "channel", "monitor", "bias", "reads"])
 def test_no_successor_if_receipt_is_inconsistent(api, sample, monkeypatch, damage):
     calls, rows = sample
-    rows[:] = [peer.experiment("impt"), peer.experiment()]
+    hold = "0.08" if damage in ("monitor", "bias", "reads") else "0"
+    rows[:] = [peer.experiment("impt", qt=hold), peer.experiment()]
     _, p = prepare(api, rows)
     started = next_(api, p)
     api._session.thread.join(15)
@@ -158,6 +159,12 @@ def test_no_successor_if_receipt_is_inconsistent(api, sample, monkeypatch, damag
             events[-1]["decision_ms"] -= 1000
         elif damage == "request":
             trace["steps"][-1]["request_hex"] = "0100"
+        elif damage == "monitor":
+            trace["quiet"]["readings_ms_adc_le"] = ""
+        elif damage == "bias":
+            trace["quiet_setpoint_V"] += 0.001
+        elif damage == "reads":
+            next(s for s in trace["steps"] if s["slot"] == 7)["repeat"] = 0
         else:
             items[-1][1][2][-1] += 1
         return items, settings, state
@@ -654,3 +661,64 @@ def test_sweep_grid_rejects_unencoded_receiver_paths():
     ):
         with pytest.raises(ValueError):
             sample_route.resolve(peer.experiment(**params))
+
+
+@pytest.mark.parametrize("tech,n", [("eis", 6), ("impt", 2), ("impe", 5)])
+def test_impedance_quiet_current_kept_separate(api, sample, tech, n):
+    row = peer.experiment(tech, qt="0.09", sens="1e-5")
+    run = queued_sweep(api, sample, row)
+    wire = sample[0][0]
+    items, _, state = sessions.load(run.path)
+    assert state == "complete" and run.count == n
+    meta = items[0][0].metadata
+    trace = meta["样品采集核查"]
+    phase = trace["quiet"]
+    assert phase["state"] == "complete" and phase["count"] == wire.monitored > 0
+    assert len(bytes.fromhex(phase["readings_ms_adc_le"])) == wire.monitored * 8
+    assert trace["quiet_setpoint_V"] == trace["dc_values_V"][0]
+    assert meta["静置时间 / s"] == 0.09 and meta["静置灵敏度 / (A/V)"] == 0.001
+    adc = trace["calibration"]["rows"][0]
+    # The host stores the accumulated ADC count as float32 before division.
+    count = float(np.float32(32780 * 9999))
+    expected = ((count / 9999 - 32768) * 10 / 32768 - adc["zero"]) * 0.001 / adc["gain"]
+    assert phase["peak_abs_A"] == pytest.approx(expected)
+    assert len(items[0][0].frames) == n and wire.at == len(wire.events)
+
+
+def test_cancel_in_impedance_quiet_does_not_start_first_window(api, sample):
+    from time import monotonic, sleep
+
+    calls, rows = sample
+    rows[:] = [peer.experiment("impe", qt="3"), peer.experiment()]
+    g, p = prepare(api, rows)
+    first = next_(api, p)
+    end = monotonic() + 6
+    while not calls and monotonic() < end:
+        sleep(0.01)
+    assert calls and calls[0].ready.wait(6)
+    api._session.request_stop()
+    view, result = finished(api, p, first, stop=True)
+    assert api._session.trace["series"]["quiet_release_ms"] == 100
+    assert view["capture"]["quietStopped"] is True, (result, api._session.error)
+    assert result["state"] == "stopped" and not result["error"]
+    assert len(calls) == 1 and calls[0].at == len(calls[0].events)
+    steps = worklist.load(g["key"])["steps"]
+    assert not steps[0]["points"] and steps[1]["state"] == "pending"
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["current", "partial"], indirect=True)
+def test_impedance_quiet_fault_blocks_first_window_and_successor(api, sample):
+    calls, rows = sample
+    rows[:] = [peer.experiment(qt="0.08"), peer.experiment()]
+    _, p = prepare(api, rows)
+    _, result = finished(api, p, next_(api, p), timeout=10)
+    session = api._session
+    assert result["state"] == "stopped" and result["error"]
+    assert len(calls) == 1 and calls[0].monitored == 1 and session.count == 0
+    assert session.trace["closed"] is True and session.trace["quiet"]["state"] == "error"
+    if calls[0].quiet_fault == "current":
+        assert "限值" in session.error and session.trace["exit_sequence"] == "sent"
+    else:
+        assert session.trace["quiet"]["partial_hex"] == "01"
+    assert not api.call("deviceQueueAdvance", p)["ok"]

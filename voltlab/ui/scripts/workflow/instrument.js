@@ -1079,6 +1079,11 @@ function showSampleImpedance(box, program) {
   box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
   box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
     fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.quietSeconds) {
+    box.append(el('p', t('起始电位静置 ', 'Hold initial bias for ') + program.quietSeconds +
+      t(' s，按 1 mA/V 单独监测电流。阻抗采样和计时从静置结束后开始。',
+        ' s at 1 mA/V. Keep the current readings separate and start the impedance clock after the hold.')))
+  }
   if (program.longestIntegrationS) {
     const seconds = Math.ceil(program.longestIntegrationS * 100) / 100
     box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + seconds +
@@ -1283,7 +1288,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
-    if (program.quietSeconds && program.control !== 'stripping') {
+    if (program.quietSeconds && !impedance && program.control !== 'stripping') {
       box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +
         instrumentLabel(' s，期间单独监测电流。正式采样和电量累计从静置结束后开始。', ' s with separate current monitoring. Data and charge start after the hold.')))
     }

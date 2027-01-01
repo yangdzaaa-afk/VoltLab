@@ -306,6 +306,12 @@ def compile_requests(audit, *, coeff=None):
             if f["auto"] not in ("on", "off"):
                 raise ValueError("请明确阻抗量程设置")
             cfg = impedance(tech, f, external=True, sample=True)
+            if number(f["qt"]):
+                out.update(
+                    quietSeconds=float(number(f["qt"])),
+                    quietSensitivityAV=0.001,
+                    quietMonitor=quiet.CURRENT.hex(),
+                )
             dc = [float(f["ei"])]
             if tech == "impe":
                 dc = legacy_biases(dc[0], float(f["ef"]), cfg["step_mv"] / 1000).tolist()

@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 from voltlab.acquisition import sample_impedance as driver
-from voltlab.acquisition.checks import frequency, imp_range, lockin, spectral
+from voltlab.acquisition.checks import frequency, imp_range, lockin, quiet, spectral
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
@@ -222,6 +222,24 @@ def verify(plan, program, audit, items, envelope, summary, state):
             raise ValueError("阻抗通道或输入方案不一致")
     rows, ratio = trace["calibration"]["rows"], trace["ratio"]
     spec, setup, applied = driver.parameters(plan, program, rows, ratio, envelope)
+    seconds = program.get("quietSeconds", 0)
+    quiet.verify(
+        trace.get("quiet"),
+        seconds,
+        driver.Hold(plan.method, spec.adc_zero, spec.adc_gain),
+        spec.current_limit,
+    )
+    reads = [s for s in trace["steps"] if s.get("slot") == 7]
+    if seconds:
+        if (
+            trace.get("quiet_setpoint_V") != applied[0]
+            or len(reads) != 1
+            or reads[0].get("request_hex") != quiet.CURRENT.hex()
+            or reads[0].get("repeat", 1) != trace["quiet"]["count"]
+        ):
+            raise ValueError("阻抗静置电位或电流监测次数不符")
+    elif reads or "quiet_setpoint_V" in trace:
+        raise ValueError("阻抗记录含有计划外的静置请求")
     check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
     expected = asdict(spec)
     legacy = plan.method == "IMP" and "excitationBands" not in program

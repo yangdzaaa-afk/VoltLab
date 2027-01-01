@@ -260,6 +260,8 @@ class SampleStream(Stream):
             )
         if "quietSeconds" in self.program:
             self.info["静置时间 / s"] = self.program["quietSeconds"]
+            if "quietSensitivityAV" in self.program:
+                self.info["静置灵敏度 / (A/V)"] = self.program["quietSensitivityAV"]
             self.info["静置说明"] = (
                 "溶出前静置，无电流采样。"
                 if self.stripping
@@ -320,7 +322,9 @@ class SampleStream(Stream):
         self.waiting = "正在核对固件与标定"
         self.thread.daemon = False
 
-    def _window_progress(self, reading):
+    def _window_progress(self, reading, current=None):
+        if type(reading) is not bool:
+            return self._hold_progress(reading, current)
         self._preview_until = monotonic() + 0.30 if reading else 0.0
 
     def defer_preview(self, state):

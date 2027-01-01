@@ -9,7 +9,7 @@ from time import perf_counter, sleep
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
-from . import dac, fft_clock, imp_range, impt_clock, lockin
+from . import dac, fft_clock, imp_range, impt_clock, lockin, quiet
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -594,8 +594,26 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     )
 
 
+def quiet_exit(plan):
+    """After zeroing the bias, release the relay (and clear 43 for fixed frequency)."""
+    return (2 if plan.method == "IMP" else 3, 100)
+
+
 def run_windows(
-    link, plan, ratio, rows, ready, received, cancel, *, setup, spec, preflight, check, wave=None
+    link,
+    plan,
+    ratio,
+    rows,
+    ready,
+    received,
+    cancel,
+    *,
+    setup,
+    spec,
+    preflight,
+    check,
+    wave=None,
+    hold=None,
 ):
     """Shared finite-window transport with the reviewed codec and routing."""
     external = spec.external
@@ -649,6 +667,7 @@ def run_windows(
             raise
 
     last = 0
+    pause_after, pause_ms = None, 0
     link.trace["exit_sequence"] = "pending"
     try:
         if external:
@@ -667,7 +686,16 @@ def run_windows(
             if cancel():
                 series["state"] = "cancelled"
                 return
-            if packet == lockin.WAVE_QUERY:
+            if packet == quiet.CURRENT:
+                if not sample or hold is None:
+                    raise ValueError("阻抗静置监测未设置")
+                series["state"] = "quiet"
+                pause_after, pause_ms = quiet_exit(plan)
+                if not hold():
+                    series["state"] = "cancelled"
+                    return
+                pause_after = None
+            elif packet == lockin.WAVE_QUERY:
                 lockin.prepare(link, wave)
             elif packet == check:
                 if sample:
@@ -854,8 +882,11 @@ def run_windows(
     finally:
         if link.aligned:
             try:
-                for packet, delay in plan.finish(last):
+                for index, (packet, delay) in enumerate(plan.finish(last), 1):
                     link.request(packet, wait_ms=delay)
+                    if index == pause_after:
+                        sleep(pause_ms / 1000)
+                        series["quiet_release_ms"] = pause_ms
                 link.trace["exit_sequence"] = "sent"
             except BaseException:
                 series["state"] = "interrupted"

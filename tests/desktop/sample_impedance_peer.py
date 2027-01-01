@@ -8,6 +8,7 @@ from tests.acquisition.test_spectral import point
 from tests.desktop.test_sample_route import Replay, design
 from voltlab.acquisition.checks import imp_range, impt_clock, lockin, spectral
 from voltlab.acquisition.checks.common import CHECK
+from voltlab.acquisition.ocpt_run import _packet
 from voltlab.experiments import sample_route
 from voltlab.experiments.methods import FIELDS, METHODS
 
@@ -55,7 +56,9 @@ def transcript(row, fault=None, *, clock=None):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
     n = 0
-    for j, (pkt, _) in enumerate(p.setup(1.0)):
+    setup = p.setup(1.0)
+    wire.quiet_fault = fault
+    for j, (pkt, _) in enumerate(setup):
         if j == at:
             tx(bytes.fromhex("02000000"))
         if pkt == CHECK:
@@ -84,6 +87,11 @@ def transcript(row, fault=None, *, clock=None):
                 break
         else:
             tx(pkt)
+        if j == at and float(row["fields"]["qt"]):
+            tx(setup[9][0])
+            tx(setup[10][0])
+            tx(_packet(5, 32768, 0))
+            tx(pkt[:-2] + bytes((5, 0)))
     if fault not in ("startup", "calibration", "wave_id"):
         spec = p.from_adc(ROWS, external=True) if sweep else None
         if auto:
@@ -171,6 +179,22 @@ def transcript(row, fault=None, *, clock=None):
     wire.finish_at = len(wire.events)
     for pkt, _ in p.finish(n):
         tx(pkt)
+    if float(row["fields"]["qt"]):
+        write = wire.write
+        tail = p.finish(0)
+
+        def quiet_write(pkt):
+            if wire.in_quiet and pkt == tail[0][0]:
+                # Impedance exits with slot 11 before opening the cell.
+                # Bypass the unstarted windows and insist on finish(0).
+                del wire.events[wire.at :]
+                wire.in_quiet = False
+                wire.events.append((tail[0][0], b""))
+                for packet, _ in tail[1:]:
+                    tx(packet)
+            return write(pkt)
+
+        wire.write = quiet_write
     if fault in ("stop", "range_stop"):
         read = wire.read
 

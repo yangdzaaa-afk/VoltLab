@@ -13,10 +13,13 @@ from tests.acquisition.test_frequency import waveform
 from tests.desktop.sample_impedance_peer import experiment
 from tools.verify.acquisition.daily_native import forbid_serial
 from tools.verify.acquisition.frequency import NativeMidHost, SweepHost
+from tools.verify.acquisition.sample_quiet import WithQuiet
 from tools.verify.acquisition.spectral import OBJ, InternalHost, RangeHost
 from voltlab.acquisition import sample_impedance as driver
 from voltlab.acquisition.checks import frequency as fr
+from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks import spectral as sp
+from voltlab.acquisition.decoders.adc import single
 from voltlab.experiments import sample_route
 from voltlab.experiments.native_program import compile_requests
 
@@ -92,6 +95,94 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
     words = [tx[2:].hex() for tx, _ in h.records if tx[2] in (117, 120)]
     assert words[2:] == [x for pair in preview["rangeRequests"] for x in pair]
     return n, len(h.records)
+
+
+class Monitored:
+    def check_transactions(self, expected, route, tables=None):
+        setup = driver.monitored_setup(sp.relay_setup(self.source, 1.0))
+        assert setup[route][0] == bytes.fromhex("02000000")
+        steps = []
+        pause = None
+        for index, pair in enumerate(setup):
+            if index == route:
+                continue  # SpectralHost inserts the relay and checks both waits.
+            if pair[0] == quiet.CURRENT:
+                steps.extend([pair] * len(self.codes))
+                if self.abort:
+                    offset, ms = sp.quiet_exit(self.source)
+                    pause = (len(steps) + 1 + offset, ms)
+                    steps.extend(self.source.finish(0))
+                    break
+            else:
+                steps.append(pair)
+        if not self.abort:
+            steps.extend(expected[len(self.plan.setup(1.0)) :])
+        super().check_transactions(steps, route, tables, pause=pause)
+
+
+class HeldSweep(WithQuiet, Monitored, SweepHost):
+    pass
+
+
+class HeldFixed(WithQuiet, Monitored, RangeHost):
+    pass
+
+
+def monitored(exe):
+    """Check the original filters, monitor current, holds and early exits."""
+    forbid_serial()
+    adc = dict(zero=single(0.0013), gain=single(1.03))
+    results = []
+    for tech, settings in (
+        ("eis", {}),
+        ("eis", dict(high="100", low="1")),
+        ("impe", dict(sens="1e-6")),
+        ("impt", dict(sens="1e-5")),
+    ):
+        source, program, audit = sample_route.resolve(experiment(tech, qt="0.08", **settings))
+        assert compile_requests(audit)["quietMonitor"] == quiet.CURRENT.hex()
+        check = round((32768 - source.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+        kwargs = dict(check=check, current=adc, voltage=adc, internal=False)
+        if tech == "eis":
+            plan = ManualTrial(**asdict(source))
+            kwargs.update(narrow_i=adc, narrow_v=adc)
+        elif tech == "impt":
+            plan = Trial(
+                "IMPT",
+                source.frequency,
+                5,
+                0,
+                True,
+                start_mv=source.start_mv,
+                amplitude_mv=source.amplitude_mv,
+                range_code=source.range_code,
+            )
+        else:
+            plan = Trial(**asdict(source))
+        for abort in (False, True):
+            h = HeldSweep(exe) if tech == "eis" else HeldFixed(exe)
+            h.source = source
+            h.seconds = program["quietSeconds"]
+            h.abort = abort
+            if abort:
+                h.simulate = h.cached = True
+                h.frames_in = []
+                h.original = []
+                h.voltage = adc
+                h.spec = plan.channel(adc, adc, adc, adc) if tech == "eis" else plan.channel(adc, adc)
+                h.em.mem_write(0xD915E8, struct.pack("<f", 1.0))
+                h.replay(plan, check=check, internal=False, partial=False, **adc)
+                assert not h.halted and h.cursor == len(h.rx)
+                assert not h.original and not h.frames_in and not h.get(OBJ + 0x1340)
+                h.check_transactions([], (24 if plan.low < 100 else 21) if tech == "eis" else 19)
+            else:
+                assert h.verify(plan, **kwargs) == plan.count
+            assert h.get(OBJ + 0x19A8) == int(abort)
+            hold = driver.Hold(source.method, adc["zero"], adc["gain"])
+            assert len(h.codes) == (1 if abort else 4)
+            assert [quiet.current(code, hold) for code in h.codes] == h.current
+            results.append((source.method, abort, len(h.codes), len(h.original), len(h.records)))
+    return results
 
 
 def manual_ranges(exe):
@@ -280,10 +371,13 @@ if __name__ == "__main__":
     mode.add_argument(
         "--grid", action="store_true", help="Check sample IMP grids and receiver boundaries"
     )
+    mode.add_argument("--quiet", action="store_true", help="Check impedance holds and stops")
     mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
-    if args.grid:
+    if args.quiet:
+        replay = monitored
+    elif args.grid:
         replay = sweep_grids
     print(fixed_scales(args.exe) if args.fixed else replay(args.exe))

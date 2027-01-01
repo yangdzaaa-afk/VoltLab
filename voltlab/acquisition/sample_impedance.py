@@ -3,8 +3,9 @@
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 
-from .checks import dac, frequency, lockin, spectral
+from .checks import dac, frequency, lockin, quiet, spectral
 from .checks.common import CHECK
+from .decoders.adc import single
 from .spot import reading
 
 
@@ -31,6 +32,35 @@ class PotentialInput(spectral.Input):
 @dataclass(frozen=True)
 class TimedInput(spectral.TimedInput):
     limits: Limits = field(kw_only=True)
+
+
+@dataclass(frozen=True)
+class Hold:
+    """Channel 1 on the startup range, before any frequency-specific gain."""
+
+    method: str
+    adc_zero: float
+    adc_gain: float
+    mode = 0
+    sensitivity = single(0.001)
+    overflow_at = 9.8
+
+
+def monitored_setup(setup):
+    # Insert one logical monitor step between the two initial filter
+    # requests. The transport repeats slot 7 until the host time elapses.
+    at = next(i for i, (p, _) in enumerate(setup) if p[0] == 2) + 1
+    if [p[0] for p, _ in setup[9:11]] != [3, 4] or setup[at][0][0] != 6 or setup[at] != setup[at + 1]:
+        raise ValueError("静置前后的阻抗启动电位或滤波器不一致")
+    monitor = (setup[at][0][:-2] + bytes((5, 0)), 100)
+    return (
+        *setup[: at + 1],
+        *setup[9:11],
+        (quiet.AUX_ZERO, 2),
+        monitor,
+        (quiet.CURRENT, 1),
+        *setup[at + 1 :],
+    )
 
 
 def parameters(plan, program, rows, ratio, envelope):
@@ -67,7 +97,10 @@ def parameters(plan, program, rows, ratio, envelope):
             voltage_gain=plan.ac.gain,
             limits=limits,
         )
-    return spec, spectral.relay_setup(plan, ratio), applied
+    setup = spectral.relay_setup(plan, ratio)
+    if program.get("quietSeconds"):
+        setup = monitored_setup(setup)
+    return spec, setup, applied
 
 
 def startup(raw, coeff, target, envelope):
@@ -98,6 +131,18 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
     if plan.method == "IMP" and plan.low < 100:
         wave = lockin.bound_wave(plan.amplitude_mv, link.trace["calibration"], spec.limits.headroom)
     link.trace["dc_values_V"] = applied
+
+    def hold():
+        link.trace["quiet_setpoint_V"] = applied[0]
+        return quiet.monitor(
+            link,
+            Hold(plan.method, spec.adc_zero, spec.adc_gain),
+            program["quietSeconds"],
+            spec.current_limit,
+            cancel,
+            progress,
+        )
+
     link.window_status = progress
     spectral.run_windows(
         link,
@@ -112,4 +157,5 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
         preflight=preflight,
         check=CHECK,
         wave=wave,
+        hold=hold if program.get("quietSeconds") else None,
     )

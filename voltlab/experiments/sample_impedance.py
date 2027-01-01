@@ -52,8 +52,9 @@ def synchronization(plan):
 def resolve(audit):
     row = audit["operationalPlan"]
     tech, fields = row["tech"], row["fields"]
-    if number(fields["qt"]) != 0:
-        raise ValueError("阻抗起始电位静置的原厂时序尚未核对，当前仅接受明确的 0 s")
+    seconds = number(fields["qt"])
+    if not 0 <= seconds <= 100_000:
+        raise ValueError("阻抗起始电位静置超出原厂范围")
     if fields["auto"] not in ("on", "off"):
         raise ValueError("请明确自动量程设置")
     cfg = impedance(tech, fields, external=True, sample=True)
@@ -62,7 +63,7 @@ def resolve(audit):
     amp = float(fields["amp"])
     automatic = fields["auto"] == "on"
     timed = method == "IMPT"
-    details = {}
+    details = dict(quietSeconds=float(seconds), quietSensitivityAV=0.001) if seconds else {}
     dc = [start]
     if method == "IMP":
         plan = sweep(fields, cfg)

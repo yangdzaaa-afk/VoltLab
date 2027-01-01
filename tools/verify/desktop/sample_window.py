@@ -70,7 +70,7 @@ def main(
         sweep = spectrum.experiment(auto="on", amp="7.5")
     sweep_count = 16 if synchronized else 6
     if sweep_grid:
-        sweep = spectrum.experiment(high="620", low="0.25", ppd="7")
+        sweep = spectrum.experiment(high="620", low="0.25", ppd="7", qt="0.16")
         sweep_count = 26
     mp = MonkeyPatch()
 
@@ -718,6 +718,7 @@ def main(
             assert ev(visible("各频段的电压增益"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
             if sweep_grid:
+                assert ev(visible("起始电位静置 0.16 s")) and ev(visible("1 mA/V 单独监测电流"))
                 assert ev(visible("最长单窗积分约 5.18 秒")) and ev(visible("0.1930698"))
                 assert ev("document.querySelector('#body details:last-of-type table').rows.length") == 27
                 assert not ev("document.querySelector('#body details:last-of-type').open")
@@ -739,6 +740,9 @@ def main(
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
             assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
             if sweep_grid:
+                phase = items[0][0].metadata["样品采集核查"]["quiet"]
+                assert phase["state"] == "complete" and phase["count"] > 0
+                assert phase["elapsed_s"] >= 0.16
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
                 assert len(items[0][0].frames[-1]) == 50
             if sweep_auto:
@@ -772,6 +776,9 @@ def main(
             assert len(calls) == 2 and all(w.at == len(w.events) for w in calls)
             assert api._session.state == "complete" and api._session.path != session.path
             assert sessions.load(api._session.path)[2] == "complete"
+            if sweep_grid:
+                trace = sessions.load(api._session.path)[0][0][0].metadata["样品采集核查"]
+                assert trace["quiet"]["state"] == "complete" and api._session.count == sweep_count
             print("EIS sequence accepted", api._session.count, flush=True)
             return
         if current:

@@ -11,6 +11,7 @@ from unicorn.x86_const import UC_X86_REG_EBP
 from tools.verify.acquisition.dummy import DEFAULT_CHECK, ECHO, OBJ, InternalHost, X, Y
 from tools.verify.acquisition.fft_adc import vector
 from voltlab.acquisition import dummy
+from voltlab.acquisition.checks import quiet
 from voltlab.acquisition.checks import spectral as sp
 from voltlab.acquisition.decoders.adc import single
 
@@ -18,7 +19,7 @@ SITES = (0x75F242, 0x75F6E7)
 
 
 class SpectralHost(InternalHost):
-    def check_transactions(self, expected, route, tables=None):
+    def check_transactions(self, expected, route, tables=None, *, pause=None):
         """Compare the native wire, including the WE1 route and both 1 ms waits."""
         tables = tables or {}
         if route is not None:
@@ -27,10 +28,14 @@ class SpectralHost(InternalHost):
         assert [tx for tx, _ in self.records] == [ECHO + packet for packet, _ in expected]
         assert self.tx == b"".join(ECHO + cmd + tables.get(cmd, b"") for cmd, _ in expected)
         waits = []
-        for i, (_, ms) in enumerate(expected, 1):
-            if ms:
+        for i, (packet, ms) in enumerate(expected, 1):
+            if packet == quiet.CURRENT:
+                waits.append((i - 1, ms))
+            elif ms:
                 parts = {115: (100, 5, 10), 140: (100, 30, 10)} if expected[i - 1][0][0] == 117 else {}
                 waits.extend((i, t) for t in parts.get(ms, (ms,)))
+            if pause and i == pause[0]:
+                waits.append(pause)
             if route is not None and i in (route, route + 1):
                 waits.append((i, 1))
         assert waits == self.waits, (waits, self.waits)
