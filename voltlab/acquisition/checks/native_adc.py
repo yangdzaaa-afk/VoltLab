@@ -144,6 +144,31 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False,
 TIMED_MS = range(11, 50_001)
 
 
+# CHI 21.02 compacts the PC history in pairs at this row count. The
+# device still receives the full 32-bit count and sends each conversion.
+IT_HISTORY_ROWS = 256_000
+
+
+def timed_storage(tick, seconds):
+    """Describe host rounding at the original settings boundary, not a new clock.
+
+    VoltLab uses the integer number of complete cycles explicitly requested
+    by the user. Binary32 duration divided by binary32 spacing can truncate
+    one cycle earlier on the original host. Never change the interval or add
+    a fictitious last row after an incomplete transfer.
+    """
+    host_count = int(single(float(seconds)) / tick.interval + single(0.01))
+    if host_count == tick.count and tick.count < IT_HISTORY_ROWS:
+        return {}
+    return dict(
+        timedStorage=dict(
+            hostRequestPoints=host_count,
+            hostHistoryRows=IT_HISTORY_ROWS,
+            sampleBytes=tick.mode,
+        )
+    )
+
+
 def timed(mv, ms, count, code):
     dac, relay = _range(mv, code)
     if type(ms) is not int or type(count) is not int or not 2 <= count <= 0xFFFFFFFF:

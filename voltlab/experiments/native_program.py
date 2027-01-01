@@ -219,6 +219,8 @@ def compile_requests(audit, *, coeff=None):
                 and "ratio" in coeff
                 else 1.0,
             )
+            if tech == "it":
+                out.update(native_adc.timed_storage(p.timing, f["duration"]))
             if (
                 tech == "it"
                 and p.request[6:10] != bytes.fromhex("00800000")

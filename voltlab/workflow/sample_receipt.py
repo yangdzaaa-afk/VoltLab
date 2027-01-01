@@ -26,6 +26,14 @@ def inspect(group, step, items, settings, state, summary):
     if nominal["method"] == "IMP" and "longestIntegrationS" not in frozen["program"]:
         # Older records have no estimated single-window duration.
         nominal.pop("longestIntegrationS", None)
+    if (
+        nominal["method"] == "i-t"
+        and nominal["points"] <= 256_000
+        and "timedStorage" not in frozen["program"]
+    ):
+        # Older i-t plans already sent the requested count, but did not
+        # display a comparison with the original host's rounded count.
+        nominal.pop("timedStorage", None)
     program = dict(nominal, sampleEnvelope=envelope)
     raw = audit["operationalPlan"]["fields"]
     check = dict(row=row, scope="sample", raw=raw, coordinateAudit=audit, program=program)
@@ -80,7 +88,8 @@ def inspect(group, step, items, settings, state, summary):
     mixed = nominal.get("control") == sample_route.sample_ssf.CONTROL
     pulse = nominal.get("control") in sample_route.sample_pulse.CONTROLS
     linear = nominal.get("control") == sample_route.sample_linear.CONTROL
-    stopped = (mixed or steps or pulse or linear) and state == "stopped"
+    timed = nominal["method"] == "i-t"
+    stopped = (mixed or steps or pulse or linear or timed) and state == "stopped"
     host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
         return
@@ -127,7 +136,7 @@ def inspect(group, step, items, settings, state, summary):
         or "failure" in series
         or not extended
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
-        or (mixed or steps or pulse or linear)
+        or (mixed or steps or pulse or linear or timed)
         and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
@@ -210,6 +219,20 @@ def inspect(group, step, items, settings, state, summary):
             sample_route.sample_ssf.check_frame(frame, fragment, 0, envelope["maxCurrentA"])
         verify_packets(trace, native, spec.method)
         return ssf_sample.verify(native, spec, items, audit, program, series, stopped)
+    if timed:
+        target = sample_route.setpoint(native, nominal["method"], trace["ratio"])
+        expected = [native.request, *(pkt for pkt, _ in native.finish)]
+        actual = trace["steps"][-len(expected) :]
+        if (
+            trace.get("digital_setpoint_V") != target
+            or not envelope["minPotentialV"] <= target <= envelope["maxPotentialV"]
+            or len(actual) != len(expected)
+            or any(
+                not entry.get("complete") or entry.get("request_hex") != pkt.hex()
+                for entry, pkt in zip(actual, expected, strict=True)
+            )
+        ):
+            raise ValueError("样品 i–t 实际电位、主请求或退出指令与方案不符")
     if steps or pulse:
         expected = [native.request, *(pkt for pkt, _ in native.finish)]
         target = sample_route.setpoint(native, nominal["method"], trace["ratio"])
@@ -275,7 +298,8 @@ def inspect(group, step, items, settings, state, summary):
                 and not np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"], y * 1000 / area)
             ):
                 raise ValueError("换算后的电位或电流密度与方案不符")
-        _verify_points(spec, raw, name.source, x, y, program, series, stopped=stopped)
+        area = float(row["area"]) if str(row.get("area", "")).strip() else None
+        _verify_points(spec, raw, name.source, x, y, program, series, stopped=stopped, area=area)
 
 
 def _cancelled_prefix(stop, receipt, spec, count, stopped):
@@ -295,7 +319,7 @@ def _cancelled_prefix(stop, receipt, spec, count, stopped):
     )
 
 
-def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False):
+def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, area=None):
     unit = sample_route.conversion_channel(spec)
     width = spec.size // spec.reads
     words = [source[f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"] for i in range(spec.reads)]
@@ -306,6 +330,12 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False):
             spec, raw, sample_route.scan_bounds(raw)
         )
     threshold, q = program["chargeLimitC"], 0.0
+    if timed:
+        dt_ms = round(float(raw["dt"]) * 1000)
+        native_time = 0.0
+        density = source.get("方案折算电流密度 / (mA/cm²)")
+        if (area is None) != (density is None):
+            raise ValueError("样品 i–t 电流密度列与电极面积不匹配")
     for i, value in enumerate(y):
         parts = []
         for col in words:
@@ -325,7 +355,19 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False):
             raise ValueError("样品原码与自动量程码不符")
         point = spec.sample(b"".join(parts), i, q)
         q = point.charge
-        expected = (i + 1) * round(float(raw["dt"]) * 1000) / 1000 if timed else next(axis)
+        if timed:
+            expected = (i + 1) * dt_ms / 1000
+            native_time = single(native_time + spec.interval)
+            if (
+                source["接收序号"][i] != i + 1
+                or source["原厂累加时间 / s"][i] != native_time
+                or source["ADC 校正电压 / V"][i] != point.volts
+                or density is not None
+                and density[i] != point.value * 1000 / area
+            ):
+                raise ValueError("样品 i–t 的序号、原厂时间、电压或电流密度与原码不符")
+        else:
+            expected = next(axis)
         if (
             x[i] != expected
             or point.overflow
@@ -351,6 +393,10 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False):
         reasons = (["charge"] if threshold is not None and abs(q) >= threshold else []) + (
             ["time"] if full else []
         )
+        if stopped:
+            if reasons or "endpoint" in series:
+                raise ValueError("样品 i–t 的人工中止记录与自动截止证据冲突")
+            return
         if not reasons or series.get("endpoint") != dict(
             index=len(y), charge_C=q, reasons=reasons, limit_C=threshold
         ):

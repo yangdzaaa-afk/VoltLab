@@ -177,6 +177,29 @@ def test_abort_never_advances(api, sample, request):
     assert result["state"] == "stopped" and result["done"] == 0
     assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
     assert all(s["state"] == "pending" for s in worklist.load(g["key"])["steps"][1:])
+    if request.node.callspec.params["sample"] == "stop":
+        from voltlab.workflow import sample_receipt
+
+        group = worklist.load(g["key"])
+        first = group["steps"][0]
+        assert first["state"] == "stopped" and not result["error"], result
+        path = worklist.record_path(first)
+        items, settings, state = sessions.load(path)
+        summary = sessions.describe(path)
+        name = items[0][0]
+        assert state == "stopped" and len(items[0][1][1]) == 4
+        series = name.metadata["样品采集核查"]["series"]
+        assert "endpoint" not in series
+        for key in ("接收序号", "原厂累加时间 / s", "ADC 校正电压 / V", "方案折算电流密度 / (mA/cm²)"):
+            original = name.source[key]
+            name.source[key] = original.copy()
+            name.source[key][-1] += 1
+            with pytest.raises(ValueError):
+                sample_receipt.inspect(group, first, items, settings, state, summary)
+            name.source[key] = original
+        series["endpoint"] = {"reasons": ["time"]}
+        with pytest.raises(ValueError, match="截止"):
+            sample_receipt.inspect(group, first, items, settings, state, summary)
 
 
 def test_sample_charge_separate_consent_and_receipt(api, sample):

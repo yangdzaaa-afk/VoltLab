@@ -33,12 +33,13 @@ SMALL = (4000, 60000)
 
 def retained(spec, raw, capacity):
     """Rebuild host buffer compaction while integrating *every* actual conversion."""
-    if capacity < 2 or capacity % 2 or len(raw) % 5 or spec.size != 5:
-        raise ValueError("Need an even capacity and whole mode-5 words")
+    if capacity < 2 or capacity % 2 or spec.size not in (4, 5) or len(raw) % spec.size:
+        raise ValueError("Need an even capacity and whole stream words")
     charge, total, group = 0.0, 0.0, 1
     out = []
-    for n in range(1, len(raw) // 5 + 1):
-        point = spec.sample(raw[5 * (n - 1) : 5 * n], n, charge)
+    width = spec.size
+    for n in range(1, len(raw) // width + 1):
+        point = spec.sample(raw[width * (n - 1) : width * n], n, charge)
         charge = point.charge
         total = single(total + point.value)
         if n % group == 0:

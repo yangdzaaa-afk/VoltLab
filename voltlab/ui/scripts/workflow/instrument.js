@@ -941,6 +941,22 @@ function showSampleBE(box, p) {
     t(' 个记录窗。到时仍未达截止则保留未完成记录并停止序列。预览时长只用于绘图。', ' windows. Expiry stops the sequence and preserves an incomplete record. Preview duration affects the plot only.'))
 }
 
+function showTimedStorage(box, program) {
+  const storage = program.timedStorage
+  if (!storage) return
+  const t = instrumentLabel
+  const count = program.points.toLocaleString()
+  if (storage.hostRequestPoints !== program.points) {
+    box.append(el('p', t('原厂按单精度计算为 ', 'Original single-precision count ') +
+      storage.hostRequestPoints.toLocaleString() + t(' 点。按设定的完整周期发送 ', '. Requesting all ') +
+      count + t(' 点，采样间隔保持不变。', ' cycles at the entered interval.')))
+  }
+  if (program.points >= storage.hostHistoryRows) {
+    box.append(el('p', t('最长记录 ', 'Up to ') + count +
+      t(' 点。屏幕按比例抽取，原始数据逐点保存。', ' points. The plot is sampled for display. All received readings are stored.')))
+  }
+}
+
 function showScaleReview(box, program) {
   if (!program.currentScales) return
   const t = instrumentLabel
@@ -1356,6 +1372,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     else if (program.control === 'stripping') showStripping(box, program, reviewed.raw)
     else if (!['open-circuit', 'noise'].includes(program.control) && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
+    showTimedStorage(box, program)
     showScaleReview(box, program)
     if (impedance) showSampleImpedance(box, program)
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)

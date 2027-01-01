@@ -55,3 +55,45 @@ def test_actual_length_and_endpoint(monkeypatch, tmp_path, sign, end):
         assert list(name.source["接收累积电量 / C"]) == qs[:n]
     finally:
         api._shutdown()
+
+
+@pytest.mark.parametrize(
+    ("dt", "duration", "n", "host_count", "width"),
+    [
+        ("0.016", "4096", 256000, 255999, 4),
+        ("0.1", "86400", 864000, 863999, 4),
+        ("0.25", "65536", 262144, 262144, 5),
+        ("0.125", "65536", 524288, 524288, 4),
+        ("1", "500000", 500000, 500000, 5),
+        ("0.1", "500000", 5000000, 4999999, 4),
+    ],
+)
+def test_long_duration_request_uses_all_integer_cycles(dt, duration, n, host_count, width):
+    from copy import deepcopy
+    from struct import unpack_from
+
+    from voltlab.experiments import native_program
+
+    row = design()
+    row["fields"].update(dt=dt, duration=duration)
+    before = deepcopy(row)
+    native, program, audit = sample_route.resolve(row)
+    dry = native_program.compile_requests(audit)
+    assert row == before and program["previewSetpointV"] == 0.25
+    assert program["points"] == dry["points"] == native.timing.count == n
+    assert (
+        program["timedStorage"]
+        == dry["timedStorage"]
+        == dict(hostRequestPoints=host_count, hostHistoryRows=256000, sampleBytes=width)
+    )
+    assert unpack_from("<I", native.request, 34) == (n,)
+    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+    assert spec.length == n and spec.size == width
+
+
+def test_long_series_still_rejects_partial_period_or_excessive_conversion_budget():
+    for spacing, duration in (("0.1", "86399.95"), ("0.05", "500000")):
+        row = design()
+        row["fields"].update(dt=spacing, duration=duration)
+        with pytest.raises(ValueError, match="duration / dt|单流容量"):
+            sample_route.resolve(row)

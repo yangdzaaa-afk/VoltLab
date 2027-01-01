@@ -26,6 +26,7 @@ def main(
     fixed_fft=None,
     fixed_phase=None,
     long_impt=False,
+    long_it=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -66,7 +67,7 @@ def main(
     from voltlab.desktop.controllers import capture, files, planning
     from voltlab.desktop.windows import Windows
     from voltlab.experiments import sample_route
-    from voltlab.workflow import sessions
+    from voltlab.workflow import sessions, worklist
 
     fixed_fft = fixed_fft or fixed_phase or ("impt" if long_impt else None)
     impedance = (
@@ -201,6 +202,8 @@ def main(
 
     next_window = Event()
     calls = []
+    if long_it:
+        quiet_seconds["it"] = "0"
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
@@ -257,6 +260,34 @@ def main(
                     return clock[0]
 
                 mp.setattr(spectral, "perf_counter", virtual_time)
+        elif long_it:
+            row = row_for("it", "0")
+            row["fields"].update(duration="86400", dt="0.1")
+            native, program, _ = sample_route.resolve(row)
+            assert program["points"] == 864_000
+            wire = Wire(native, 1, None)
+            div = native.timing.low + native.timing.high * 65536
+            words = tuple((div * (32754 + j) + j).to_bytes(4, "little") for j in range(31))
+
+            class Conversions:
+                def __len__(self):
+                    return program["points"]
+
+                def __getitem__(self, i):
+                    if not 0 <= i < len(self):
+                        raise IndexError(i)
+                    return words[i % len(words)]
+
+            wire.words = Conversions()
+            if not calls:
+                read = wire.read
+
+                def pace_first(size):
+                    if getattr(wire, "streaming", False):
+                        time.sleep(0.002)
+                    return read(size)
+
+                wire.read = pace_first
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -493,7 +524,9 @@ def main(
                 )
                 fill(selector, values[k] if k != "sens" or synchronized else "0.0001")
         else:
-            for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
+            for k, v in dict(
+                ei="0.55", duration="86400" if long_it else "1.2", dt="0.1", qt=quiet_seconds["it"]
+            ).items():
                 fill("#field_" + k, v)
 
             fill("#field_sens", "0.001")
@@ -511,6 +544,55 @@ def main(
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if long_it:
+            from voltlab.workflow import sample_bytes
+
+            for turn in range(2):
+                if turn:
+                    click("#wave")
+                    until(
+                        "view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口"
+                    )
+                    click("#sampleQueue")
+                    until(visible("开始样品序列"), "长时记录核对")
+                assert ev(visible("原厂按单精度计算为")) and ev(visible("原始数据逐点保存"))
+                assert ev("$('body').innerText.replaceAll(',', '').includes('863999')")
+                click("#body input[type=checkbox]:not(:checked)")
+                button("开始样品序列" if turn else "开始样品测量")
+                until("playing && !$('finish').disabled", "长时测量启动")
+                if not turn:
+                    until("playing && $('plot').naturalWidth > 0 && !$('snapshot').disabled", "实收曲线")
+                    click("#finish")
+                _, wait_record, _ = controls(api._window, timeout=180)
+                wait_record(
+                    "!playing && !livePending && !deviceQueue.active && !$('box').open",
+                    "长时记录保存和序列核验",
+                )
+                session = api._session
+                assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events), session.error
+                assert session.trace["closed"] and session.trace["exit_sequence"] == "sent"
+                assert session.state == ("complete" if turn else "stopped"), session.error
+                items, options, state = sessions.load(session.path)
+                [(name, (_, x, y, _))] = items
+                assert state == session.state and options["conditionsFrom"]["fields"]["dt"] == "0.1"
+                assert session.count == len(x) == len(y)
+                assert len(x) == 864000 if turn else 2 <= len(x) < 864000
+                assert x[-1] == len(x) / 10
+                assert name.source["接收序号"][-1] == len(x)
+                assert session.trace["digital_setpoint_V"] == 0.25
+                assert abs(name.source["接收累积电量 / C"][-1] - session.charge) == 0
+                if turn:
+                    assert session.trace["series"]["endpoint"]["reasons"] == ["time"]
+                sample_bytes.verify(items)
+                column = name.source["原码字节 1–4 / LE"]
+                assert all(
+                    int(v) == int.from_bytes(calls[-1].words[i], "little") for i, v in enumerate(column)
+                )
+                assert not ev("$('png').disabled")
+                print("Long i-t VLT", state, len(x), x[-1], flush=True)
+            group = worklist.load(api._batch.group["key"])
+            assert group["steps"][0]["state"] == "complete", group["steps"][0].get("error")
+            return
         if steps:
             for turn in range(2):
                 button_name = "开始样品测量"
@@ -1161,8 +1243,6 @@ def main(
         )
         assert len(set(sessions.home().glob("*.vlt"))) == 3
 
-        from voltlab.workflow import worklist
-
         click("#wave")
         until("view==='wave' && queue.length===3", "查看样品序列")
         ev(
@@ -1219,8 +1299,8 @@ def main(
             res.append(True)
         except Exception:
             traceback.print_exc(limit=5)
-            if long_impt and (failed_run := api._session):
-                print("IMPT", failed_run.state, failed_run.count, failed_run.error, flush=True)
+            if (long_impt or long_it) and (failed_run := api._session):
+                print(failed_run.method, failed_run.state, failed_run.count, failed_run.error, flush=True)
             try:
                 print(
                     ev(
@@ -1273,6 +1353,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )
+    mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")
     mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")
     mode.add_argument("--sweep-fast", action="store_true", help="Check the MHz IMP receiver handoff")
     mode.add_argument("--sweep-low", action="store_true", help="Exercise four low-frequency cycle inputs")

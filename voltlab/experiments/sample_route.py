@@ -11,7 +11,7 @@ from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
 from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine
 from voltlab.acquisition.checks.common import CHECK
-from voltlab.acquisition.checks.native_adc import timed_setpoint
+from voltlab.acquisition.checks.native_adc import timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.decoders.step_adc import Steps
@@ -199,12 +199,15 @@ def resolve(row):
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
     if (native.conversions if mixed else t.count * native.reads) > 5_000_000:
         raise ValueError("原始 ADC 转换数超过单流容量")
-    if t.count != audit["nominalPoints"] or not 2 <= t.count <= 256_000:
-        raise ValueError("采样点数不一致或超过原厂未合并记录范围")
+    if t.count != audit["nominalPoints"] or t.count < 2:
+        raise ValueError("采样点数与完整计划不一致或不足两点")
+    if method != "i-t" and t.count > 256_000:
+        raise ValueError("采样点数超过原厂未合并记录范围")
     return (
         native,
         dict(
             method=method,
+            **(timed_storage(t, f["duration"]) if method == "i-t" else {}),
             **(
                 dict(currentScales=scales, nominalFullScaleA=float(number(f["sens"]) * 10))
                 if scales > 1
