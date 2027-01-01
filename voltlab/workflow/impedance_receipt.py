@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 from voltlab.acquisition import sample_impedance as driver
-from voltlab.acquisition.checks import frequency, imp_range, lockin, quiet, spectral
+from voltlab.acquisition.checks import fixed_phase, frequency, imp_range, lockin, quiet, spectral
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.acquisition.trailer import check_phase_stop
@@ -15,13 +15,15 @@ from voltlab.workflow.incoming import measurement
 
 
 def _wave(plan, spec, trace, legacy):
-    if plan.method != "IMP" or plan.low >= 100:
+    if not spectral.needs_wave(plan):
         return ()
     info = trace.get("wave")
     if legacy:
         frequency.validate_wave(info)
         return () if info["previous"] == lockin.WAVE_ID else lockin.tables()
-    wave = lockin.bound_wave(plan.amplitude_mv, trace["calibration"], spec.limits.headroom)
+    wave = lockin.bound_wave(
+        plan.amplitude_mv, trace["calibration"], spec.limits.headroom, fixed=plan.method != "IMP"
+    )
     if not isinstance(info, dict):
         raise ValueError("缺少低频输出波形核查")
     previous, replies = info.get("previous"), info.get("replies")
@@ -30,7 +32,7 @@ def _wave(plan, spec, trace, legacy):
         type(previous) is not int
         or not 0 <= previous <= 65535
         or not isinstance(replies, list)
-        or len(replies) != 2
+        or len(replies) != len(wave.tables)
         or any(type(x) is not int or not 0 <= x < 256 for x in replies)
         or not same(
             info,
@@ -39,11 +41,11 @@ def _wave(plan, spec, trace, legacy):
     ):
         raise ValueError("低频输出波形与本机标定不一致")
     # Even a stopped sweep with accepted points must have completed the
-    # paired upload and checked its ID before enabling the external relay.
+    # required upload and checked its ID before enabling the external relay.
     tx = [s for s in trace["steps"] if s["slot"] in (67, 23, 2)]
     expected = [lockin.WAVE_QUERY, *(header for header, _ in wave.tables), lockin.WAVE_QUERY, _packet(2)]
     if [s["request_hex"] for s in tx] != [x.hex() for x in expected] or [
-        s.get("table_bytes") for s in tx[1:3]
+        s.get("table_bytes") for s in tx[1:-2]
     ] != [len(data) for _, data in wave.tables]:
         raise ValueError("低频输出波形写入或回读顺序不符")
     return wave.tables
@@ -58,6 +60,10 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
             for header, _ in tables:
                 yield header
             yield lockin.WAVE_QUERY
+    if plan.method != "IMP" and plan.phase:
+        yield from _phase_commands(plan, ratio, trace["series"]["phase_changes"], codes)
+        yield from (packet for packet, _ in plan.finish(count))
+        return
     repeats = ()
     if plan.method == "IMP" and plan.automatic:
         evidence = trace["series"]["autorange"]
@@ -169,6 +175,70 @@ def _fixed_codecs(plan, spec, series, count, state, frames):
     return codecs
 
 
+def _phase_codecs(plan, spec, series, count, state, frames):
+    """Recompute every range decision from the actual, ordered phase replies."""
+    changes = series.get("phase_changes")
+    if type(changes) is not list or "fixed_changes" in series or "fixed_downshift" in series:
+        raise ValueError("相位窗重测记录无效")
+    selection = fixed_phase.Selection(plan, spec)
+    saved = iter(frames)
+    codecs = []
+    pending = series.get("phase_abort")
+    for at in range(1, count + 1 + int(state == "stopped" and count < plan.count)):
+        selection.begin(at)
+        while len(selection.changes) < len(changes):
+            item = changes[len(selection.changes)]
+            if type(item) is not dict or type(item.get("window")) is not int:
+                raise ValueError("相位窗重测位置无效")
+            if item["window"] != at:
+                break
+            raw = item.get("raw_hex")
+            if (
+                type(raw) is not str
+                or len(raw) != 2 * lockin.LENGTH
+                or not selection.changed(bytes.fromhex(raw))
+                or not same(item, selection.changes[-1])
+            ):
+                raise ValueError("相位积分重测与实际量程不符")
+        if at > count:
+            if pending is not None:
+                if selection.spec.code != pending["code"]:
+                    raise ValueError("等待中止时的相位量程不符")
+                codecs.append(selection.spec)
+            break
+        event = series["timed_windows"][at - 1] if plan.method == "IMPT" else None
+        raw = bytes.fromhex(event["raw_hex"]) if event and not event["stored"] else next(saved, b"")
+        if selection.changed(raw):
+            raise ValueError("相位窗尚需重测，不能作为最终结果")
+        codecs.append(selection.spec)
+    if (
+        not count
+        or len(selection.changes) != len(changes)
+        or series.get("range_code") != codecs[count - 1].code
+        or series.get("phase_prior") != codecs[count - 1].prior
+    ):
+        raise ValueError("相位接收时钟或末窗灵敏度与原码不符")
+    return codecs
+
+
+def _phase_commands(plan, ratio, changes, codecs):
+    changes = iter(changes)
+    retry = next(changes, None)
+    for j, (spec, x) in enumerate(zip(codecs, plan.positions())):
+        yield from (packet for packet, _ in fixed_phase.prefix(plan, j, x, ratio))
+        while retry is not None and retry["window"] == j + 1:
+            code = retry["initial"] if plan.automatic else plan.range_code
+            yield from (
+                packet for packet, _ in fixed_phase.integrate(plan, x, ratio, spec.receiver, code)
+            )
+            retry = next(changes, None)
+        yield from (
+            packet for packet, _ in fixed_phase.integrate(plan, x, ratio, spec.receiver, spec.code)
+        )
+    if retry is not None:
+        raise ValueError("相位重测次数超出结尾")
+
+
 def _rebuild(plan, program, audit, spec, items, series, state):
     name = items[0][0]
     frames = name.frames
@@ -176,9 +246,13 @@ def _rebuild(plan, program, audit, spec, items, series, state):
     codes = []
     if plan.method != "IMP":
         n = len(series["timed_windows"]) if out.timed else len(frames)
-        codecs = _fixed_codecs(plan, spec, series, n, state, frames)
-        if plan.automatic:
-            codes = [codec.code for codec in codecs]
+        if plan.phase:
+            codes = _phase_codecs(plan, spec, series, n, state, frames)
+            codecs = codes[:n]
+        else:
+            codecs = _fixed_codecs(plan, spec, series, n, state, frames)
+            if plan.automatic:
+                codes = [codec.code for codec in codecs]
     if out.timed:
         md = dict(name.metadata, 定时窗核查=series["timed_windows"], 定时结束=series.get("timed_end"))
         arrivals, logical = timed_audit(md, plan, spec, frames, state, False, codecs=codecs)
@@ -223,6 +297,9 @@ def _rebuild(plan, program, audit, spec, items, series, state):
                 raise ValueError("结束频率和工频同步记录不符")
             if codes[-1] != series.get("range_code"):
                 raise ValueError("末窗自动量程码与原始窗不符")
+        elif plan.method != "IMP" and plan.phase:
+            for i, raw in enumerate(frames):
+                out.compound.append(i, next(out.axis), codes[i].sample(raw, i + 1), raw, elapsed[i])
         elif codes:
             for i, raw in enumerate(frames):
                 out.append(spec, dict(range_code=codes[i]), raw, elapsed[i])
@@ -243,7 +320,7 @@ def _phase_boundary(trace, plan, state, count):
         return None
     info = series.get("phase_abort")
     if (
-        plan.method != "IMP"
+        (plan.method != "IMP" and not plan.phase)
         or state != "stopped"
         or count >= plan.count
         or not isinstance(info, dict)
@@ -251,7 +328,8 @@ def _phase_boundary(trace, plan, state, count):
         or info.get("index") != count + 1
         or info.get("probe") is not False
         or info.get("release_ms") != 100
-        or not plan.tones[count].integrated
+        or plan.method == "IMP"
+        and not plan.tones[count].integrated
         or (not plan.automatic and info["code"] != plan.range_code)
     ):
         raise ValueError("阻抗中止的频点、量程或退出等待不符")
@@ -297,7 +375,7 @@ def verify(plan, program, audit, items, envelope, summary, state):
         or any(k in series for k in ("failed_transaction", "rejected", "timed_unaccepted"))
         or series.get("received") != count
         or count != summary["points"]
-        or not (1 if plan.method == "IMP" and state == "stopped" else 2) <= count <= plan.count
+        or not (1 if state == "stopped" else 2) <= count <= plan.count
         or complete
         and not program["variable"]
         and not program.get("adaptiveGrid")
@@ -381,12 +459,13 @@ def verify(plan, program, audit, items, envelope, summary, state):
         if t < 0 or t <= previous:
             raise ValueError("阻抗接收时间不连续")
         previous = t
-    phase_code = _phase_boundary(trace, plan, state, count)
+    phase_count = len(series["timed_windows"]) if plan.method == "IMPT" else count
+    phase_code = _phase_boundary(trace, plan, state, phase_count)
     codes, n = _rebuild(plan, program, audit, spec, items, series, state)
     if phase_code is not None:
         # The last request is real, but it produced no measurement.
         n += 1
-        if plan.automatic:
+        if plan.method == "IMP" and plan.automatic:
             codes.append(phase_code)
     steps = trace["steps"]
     if [s.get("slot") for s in steps[:4]] != [112, 112, 112, 63] or any(

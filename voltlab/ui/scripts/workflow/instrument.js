@@ -1115,7 +1115,9 @@ function showSampleImpedance(box, program) {
       ? (seconds / 3600).toLocaleString(undefined, { maximumFractionDigits: 2 }) + t(' 小时', ' h')
       : seconds + t(' 秒', ' s')
     box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + span +
-      t('。另计波形表传输（约 11 秒）、滤波器稳定', '. Allow for waveform transfer (about 11 s), filter settling') +
+      (program.mode === 'phase48'
+        ? t('。另计短波形表传输、滤波器稳定', '. Allow for the short waveform transfer, filter settling')
+        : t('。另计波形表传输（约 11 秒）、滤波器稳定', '. Allow for waveform transfer (about 11 s), filter settling')) +
       (program.automatic ? t('和自动量程试读。', ' and auto-range probes.') : '.')))
   }
   if (program.lineFrequencyHz) {
@@ -1168,7 +1170,14 @@ function showSampleImpedance(box, program) {
   if (program.method !== 'IMP') {
     box.append(el('p', t('设定频率 ', 'Requested frequency ') + program.frequencyHz[0] + t(' Hz · 合成频率 ', ' Hz · Synthesized frequency ') +
       fmt(program.synthesizedHz[0]) + ' Hz' + (program.method === 'IMPE' ? t(' · 电位步长 ', ' · Potential step ') + program.stepMV + ' mV' : '')))
-    if (program.samplesPerChannel) {
+    if (program.mode === 'phase48') {
+      box.append(el('p', t('首窗相位积分 ', 'First phase integration ') + fmt(program.analysisHz) +
+        ' Hz · ' + program.integrationCycles + t(' 个周期', ' cycles')))
+      box.append(el('p', t('弱信号可能重测。后续窗口若按 ', 'Weak signals can require a repeat. With ') + program.lineHz +
+        t(' Hz 工频同步，频率为 ', ' Hz mains synchronization, subsequent windows use ') +
+        fmt(program.synchronizedHz) + ' Hz · ' + program.synchronizedCycles +
+        t(' 个周期。每个存点保留实际频率与周期数。', ' cycles. Each stored point retains its actual frequency and cycles.')))
+    } else if (program.samplesPerChannel) {
       box.append(el('p', t('每路 ', 'Per channel ') + program.samplesPerChannel +
         t(' 个采样值 · 输入量程 ±', ' samples · input range ±') + program.adcSpanV +
         t(' V · 分析频率 ', ' V · analysis frequency ') + fmt(program.analysisHz) + ' Hz'))
@@ -1176,7 +1185,9 @@ function showSampleImpedance(box, program) {
   }
   box.append(el('p', program.automatic
     ? program.method !== 'IMP'
-      ? t('自动量程 · 从 100 µA/V 开始，在同一偏置重新试读，保留每次换档记录。', 'Auto range starts at 100 µA/V. Repeat the pilot at the same bias and retain each range change.')
+      ? program.mode === 'phase48'
+        ? t('自动量程 · 在同一偏置检查完整积分窗，保留每次重测原码。', 'Auto range checks complete integrations at the same bias and retains every repeat.')
+        : t('自动量程 · 从 100 µA/V 开始，在同一偏置重新试读，保留每次换档记录。', 'Auto range starts at 100 µA/V. Repeat the pilot at the same bias and retain each range change.')
       : program.adaptiveGrid
         ? t('自动量程 · 试读只用于选档，单独保存原码。后续按上一点阻抗换档，电流越限立即中止。', 'Automatic range uses the previous impedance. Store initial readings separately and stop at the current limit.')
         : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')

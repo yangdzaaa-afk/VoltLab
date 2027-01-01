@@ -41,8 +41,8 @@ GROUPS = {
             "交流阻抗",
             "ei high low ppd amp impedance qt auto sens lineHz bias avgHigh avgLow n1 n2 n3 n4 n5",
         ),
-        ("impt", "阻抗随时间", "ei freq amp duration zdt zcycles qt auto sens bias"),
-        ("impe", "阻抗随电位", "ei ef freq amp si zcycles qt auto sens bias"),
+        ("impt", "阻抗随时间", "ei freq amp duration zdt zcycles qt auto sens lineHz bias"),
+        ("impe", "阻抗随电位", "ei ef freq amp si zcycles qt auto sens lineHz bias"),
         ("ocp", "开路电位", "duration dt el eh"),
         ("ecn", "电化学噪声", "duration dt signal gain qt sens"),
     ],
@@ -175,7 +175,7 @@ METHODS = {k: (name, keys.split()) for group in GROUPS.values() for k, name, key
 def acquisition_fields(tech, fields):
     """New form controls can be absent on designs from older versions."""
     required = set(METHODS[tech][1])
-    optional = {"eis": "lineHz", "psa": "psaGuard"}.get(tech)
+    optional = {"eis": "lineHz", "impt": "lineHz", "impe": "lineHz", "psa": "psaGuard"}.get(tech)
     if optional and isinstance(fields, dict) and optional not in fields:
         required.remove(optional)
     return required

@@ -57,7 +57,7 @@ class Profile:
         if k == "be" and "auto" not in self.d:
             # Historical BE plans have no range field and used fixed code 4.
             self.d = dict(self.d, auto="off")
-        if k == "eis" and "lineHz" not in self.d:
+        if k in ("eis", "impe", "impt") and "lineHz" not in self.d:
             self.d = dict(self.d, lineHz="50")
         self.opts = METHODS[k][1]
         for key in self.opts:

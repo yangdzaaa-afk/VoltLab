@@ -189,16 +189,20 @@ def read_channels(
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )
-        # A stopped sample sweep can contain a single complete complex
+        # A stopped sample impedance run can contain a single complete complex
         # reading. This permits the history/receipt paths only, never a curve.
         one = one or (
             single_input
             and recording
             and not complete
             and counts is None
-            and len(rows) == 1
-            and name.technique == "IMP"
-            and k == "Z"
+            and (
+                len(rows) == 1
+                and name.technique == "IMP"
+                and k == "Z"
+                or (name.technique, k) in (("IMPE", "ZE"), ("IMPT", "ZT"))
+                and len(rows) == len(group_labels(name.technique, k))
+            )
             and meta.get("格式") == "VoltLab 样品 USB"
             and meta.get("原码来源") == "sample-usb"
             and waveforms.width(meta) is not None

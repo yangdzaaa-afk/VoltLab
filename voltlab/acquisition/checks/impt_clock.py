@@ -28,19 +28,28 @@ def max_windows(interleaved):
     return STREAM_MS // wire_ms(interleaved) + 1
 
 
-def budget(spacing_ms, duration_ms, *, interleaved=False):
+def budget(spacing_ms, duration_ms, *, interleaved=False, phase_ms=None):
     """One final storage interval plus room for setup and in-flight windows."""
     if (type(spacing_ms) is not int or type(duration_ms) is not int
             or not 1000 <= spacing_ms <= 20_000_000 or not spacing_ms <= duration_ms <= 500_000_000):
         raise ValueError("IMPT 原厂计时参数无效")
     horizon = duration_ms + spacing_ms
-    windows = max(MAX_ATTEMPTS, (horizon + 6000) // wire_ms(interleaved) + 1)
+    minimum = wire_ms(interleaved)
+    if phase_ms is not None:
+        # The ADC integrates before sending its 50 bytes. The first late
+        # arrival moves the clock origin. Include a complete window at
+        # each boundary, independently of the requested storage spacing.
+        if interleaved or len(phase_ms) != 2 or any(type(t) is not int or t <= 0 for t in phase_ms):
+            raise ValueError("相位积分窗时钟无效")
+        minimum = min(phase_ms)
+        horizon += 2 * max(phase_ms)
+    windows = max(MAX_ATTEMPTS, (horizon + 6000) // minimum + 1)
     elapsed = max(MAX_ELAPSED_MS, ((horizon + 999) // 1000 + 10) * 1000)
     return windows, elapsed
 
 
-def bounds(spacing_ms, duration_ms, *, interleaved=False):
-    windows, elapsed = budget(spacing_ms, duration_ms, interleaved=interleaved)
+def bounds(spacing_ms, duration_ms, *, interleaved=False, phase_ms=None):
+    windows, elapsed = budget(spacing_ms, duration_ms, interleaved=interleaved, phase_ms=phase_ms)
     if spacing_ms == duration_ms:
         raise ValueError("IMPT 必须允许至少两个存点，请让时长大于存点间隔")
     if elapsed > STREAM_MS:
@@ -58,10 +67,12 @@ class Decision:
 
 
 class Clock:
-    def __init__(self, spacing_ms, duration_ms, *, interleaved=False):
+    def __init__(self, spacing_ms, duration_ms, *, interleaved=False, phase_ms=None):
         # A dry replay can examine the full parameter domain. Only the
         # physical driver additionally applies bounds() before USB access.
-        self.windows, self.elapsed_ms = budget(spacing_ms, duration_ms, interleaved=interleaved)
+        self.windows, self.elapsed_ms = budget(
+            spacing_ms, duration_ms, interleaved=interleaved, phase_ms=phase_ms
+        )
         self.spacing = single(spacing_ms / 1000)
         self.duration = single(duration_ms / 1000)
         self.offset = 0

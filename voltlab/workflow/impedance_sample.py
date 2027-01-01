@@ -44,7 +44,12 @@ class Spectrum:
             info["同步前计划频率 / Hz"] = p["nominalFrequencyHz"]
         if self.method != "IMP":
             info["设定频率 / Hz"] = p["frequencyHz"][0]
-            info["合成器频率 / Hz"] = p["synthesizedHz"][0]
+            if p.get("mode") == "phase48":
+                info["首窗合成器频率 / Hz"] = p["synthesizedHz"][0]
+                info["定频积分工频 / Hz"] = p["lineHz"]
+                info["低频周期设置"] = p["phaseCycleSetting"]
+            else:
+                info["合成器频率 / Hz"] = p["synthesizedHz"][0]
         if p.get("adaptiveGrid"):
             info.update(
                 {
@@ -66,7 +71,9 @@ class Spectrum:
 
     def append(self, spec, series, raw, elapsed):
         i = len(self.compound.frames)
-        if self.program.get("adaptiveGrid"):
+        if self.program.get("mode") == "phase48" and self.method != "IMP":
+            spec = replace(spec, code=series["range_code"], prior=series["phase_prior"])
+        elif self.program.get("adaptiveGrid"):
             spec = spec.at_gain(series["range_code"], self.prior_code or spec.prior_code)
         elif self.program["automatic"]:
             spec = replace(spec, code=series["range_code"])

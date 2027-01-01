@@ -86,7 +86,7 @@ def receiver(method, frequency):
     if method not in ("IMPE", "IMPT"):
         raise ValueError("请选择定频阻抗方法")
     limit = 100_000 if method == "IMPE" else 1_000_000
-    if type(frequency) not in (float, int) or not 100.01 < frequency <= limit:
+    if type(frequency) not in (float, int) or not 100 < frequency <= limit:
         raise ValueError(f"{method} 的 FFT 接收频率应高于 100.01 Hz 且不超过 {limit} Hz")
     hz = single(frequency)
     if hz <= 100.01:

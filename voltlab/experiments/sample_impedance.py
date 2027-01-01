@@ -135,11 +135,16 @@ def resolve(audit):
         )
     else:
         hz, code = cfg["frequency"], cfg.get("range_code", 4)
-        rx = fixed_fft.receiver(method, hz)
-        kwargs = dict(amplitude_mv=amp, start_mv=start * 1000, range_code=code, automatic=automatic)
+        phase = cfg.get("phase")
+        rx = phase.clock(code) if phase else fixed_fft.receiver(method, hz)
+        kwargs = dict(
+            amplitude_mv=amp, start_mv=start * 1000, range_code=code, automatic=automatic, phase=phase
+        )
         if timed:
             spacing, duration = cfg["spacing_ms"], cfg["duration_ms"]
-            windows, elapsed = impt_clock.bounds(spacing, duration, interleaved=rx.interleaved)
+            windows, elapsed = impt_clock.bounds(
+                spacing, duration, interleaved=rx.interleaved, phase_ms=phase.window_ms if phase else None
+            )
             plan = spectral.Timed(method, hz, windows, 0, True, spacing, duration, **kwargs)
             details.update(
                 ending="native-timed-window",
@@ -153,7 +158,7 @@ def resolve(audit):
             stop, step = float(fields["ef"]), cfg["step_mv"]
             dc = legacy_biases(start, stop, step / 1000).tolist()
             if len(dc) > 10000:
-                raise ValueError("超出本机单次 FFT 原始窗容量，未改动步长")
+                raise ValueError("超出本机单次阻抗原始窗容量，未改动步长")
             plan = spectral.Check(method, hz, len(dc), step, cfg["up"], target_mv=stop * 1000, **kwargs)
             if list(plan.positions()) != dc:
                 raise ValueError("原厂偏置序列不一致")
@@ -163,9 +168,12 @@ def resolve(audit):
             synthesizedHz=[rx.synthesized],
             initialRangeCode=code,
             voltageGain=plan.ac.gain,
-            excitationWord=plan.ac.word,
             windowBytes=rx.size,
         )
+        if phase:
+            details.update(phase.options(code), phaseBand=plan.ac.band, tableId=plan.ac.identifier)
+        else:
+            details["excitationWord"] = plan.ac.word
         if rx.interleaved or hz >= 10000:
             details.update(
                 adcSpanV=rx.span, samplesPerChannel=rx.n, adcTicks=rx.ticks, analysisHz=rx.frequency

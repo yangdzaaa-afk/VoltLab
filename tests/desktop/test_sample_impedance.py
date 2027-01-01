@@ -1358,3 +1358,127 @@ def test_fixed_fft_narrow_calibration_and_protection_before_switch():
     with pytest.raises(IOError, match="电流限值"):
         selection.changed(1, peer.fixed_pilot(p.receiver, 0.5))
     assert not selection.changes and selection.code == 4
+
+
+@pytest.mark.parametrize(
+    "tech,hz,periods,expected",
+    [
+        ("impe", "50", "1", 50),
+        ("impe", "7.3", "3", 10),
+        ("impe", "0.0001", "1", 1),
+        ("impt", "5", "2", 5),
+    ],
+)
+def test_fixed_phase_complete_with_native_periods(api, monkeypatch, tech, hz, periods, expected):
+    row = peer.experiment(tech, freq=hz, zcycles=periods)
+    run, wire, status = launch(api, monkeypatch, row)
+    assert run.state == "complete", (run.error, wire.at, run.count)
+    items, options, state = sessions.load(run.path)
+    assert wire.at == len(wire.events) and state == "complete" and options["conditionsFrom"] == row
+    name = items[0][0]
+    n = 2 if tech == "impt" else 5
+    assert status["points"] == n and len(name.frames) == n
+    assert {len(raw) for raw in name.frames} == {50}
+    assert all(name.source["累加周期数"] == expected)
+    assert np.allclose(items[0][1][2], 1000, atol=0.5)
+    trace = name.metadata["样品采集核查"]
+    assert [s["slot"] for s in trace["steps"]].count(53) == (4 if tech == "impt" else n)
+    assert trace["wave"]["selected"] == trace["wave"]["verified"]
+    assert not trace["series"]["phase_changes"]
+    assert [s["table_bytes"] for s in trace["steps"] if s["slot"] == 23] == [8392]
+    assert items[0][0].metadata["低频周期设置"] == int(periods)
+
+
+@pytest.mark.parametrize("tech", ["impe", "impt"])
+@pytest.mark.parametrize("auto", ["off", "on"])
+@pytest.mark.parametrize("sample", ["phase_rise"], indirect=True)
+def test_fixed_phase_retry_moves_the_next_clock_only(api, sample, tech, auto):
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(tech, freq="23.3", auto=auto)
+    calls, rows = sample
+    rows[:] = [row]
+    _, p = prepare(api, rows)
+    result = next_(api, p)
+    _, end = finished(api, p, result, timeout=15)
+    run, wire = api._session, calls[0]
+    assert end["state"] == "complete", (run.error, end, wire.at, run.count)
+    items, _, state = sessions.load(run.path)
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    series = trace["series"]
+    assert len(series["phase_changes"]) == 4 and series["phase_prior"] == 8
+    assert series["range_code"] == (8 if auto == "on" else 4)
+    periods = name.source["累加周期数"]
+    assert periods[0] == 23 and np.all(periods[1:] == 41)
+    assert all(len(x["raw_hex"]) == 100 for x in series["phase_changes"])
+    assert wire.at == len(wire.events)
+    series["phase_changes"][1]["selected"] = 7
+    with pytest.raises(ValueError, match="相位积分重测"):
+        impedance_receipt.verify(
+            run.native,
+            run.program,
+            run.audit,
+            items,
+            trace["envelope"],
+            sessions.describe(run.path),
+            state,
+        )
+
+
+@pytest.mark.parametrize("sample", ["phase_wait", "phase_delayed"], indirect=True)
+@pytest.mark.parametrize("tech", ["impe", "impt"])
+def test_fixed_phase_exit_after_marker_does_not_launch_next_item(api, sample, tech):
+    row = peer.experiment(tech, freq="7.3", zcycles="3", auto="on")
+    _, out = _interrupt_window(api, sample, row)
+    assert out["state"] == "stopped" and not out["error"], out
+    items, _, state = sessions.load(api._session.path, single_input=True)
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    assert state == "stopped" and trace["exit_sequence"] == "sent"
+    assert trace["series"]["phase_abort"]["index"] == 4
+    assert len(name.frames) == (1 if tech == "impt" else 3)
+    assert [x["slot"] for x in trace["steps"]][-17:-15] == [11, 1]
+    assert trace["series"]["phase_abort"]["release_ms"] == 100
+    if tech == "impt":
+        from voltlab.desktop.controllers import history
+
+        reading = history._read(api, api._session.path, {})
+        assert reading["closed"] and not reading.get("we1")
+        assert [s for s, _ in reading["single"][:4]] == ["采样时间 / s", "|Z| / Ω", "Re / Ω", "Im / Ω"]
+
+
+@pytest.mark.parametrize("fault", ["raw", "short", "phase_spike", "wave_id"])
+def test_fixed_phase_guard_keeps_only_complete_verified_points(api, monkeypatch, fault):
+    row = peer.experiment("impe", freq="3.65", zcycles="4", sens="1e-3")
+    run, wire, _ = launch(api, monkeypatch, row, fault)
+    assert run.state == "error" and run.count == (0 if fault == "wave_id" else 2), (run.error, wire.at)
+
+
+@pytest.mark.parametrize("hz,slot", [("100.009", 53), ("100.01", 100), ("1000.1", 99)])
+def test_fixed_phase_uses_native_binary32_boundary(hz, slot):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment("impe", freq=hz)
+    row["fields"].pop("lineHz")
+    p, program, audit = sample_route.resolve(row)
+    request = compile_requests(audit)
+    assert request["primarySlots"] == [slot]
+    assert request["windowBytes"] == program["windowBytes"] == p.receiver.size
+    if slot == 53:
+        assert program["lineHz"] == 50 and program["mode"] == p.mode
+        assert request["integrationCycles"] == 100
+
+
+def test_fixed_phase_divider_words_and_guard_limits():
+    import struct
+
+    from voltlab.acquisition.checks import fixed_phase
+
+    rx = fixed_phase.tone(0.001, 1, 4)
+    assert rx.divider == 122070
+    assert struct.unpack_from("<HH", rx.request(), 10) == (56534, 1)
+    assert rx.synthesized == pytest.approx(0.001, rel=0.00002)
+    with pytest.raises(ValueError, match="48 位"):
+        fixed_phase.tone(0.0001, 100, 8)

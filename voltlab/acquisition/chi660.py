@@ -286,14 +286,19 @@ class Link:
             and series.get("state") == "depositing"
             and series.get("spec", {}).get("method") == "PSA"
         )
+        phase_input = impedance and (
+            series["spec"]["method"] == "IMP"
+            or isinstance(series["spec"].get("phase"), dict)
+            and series["spec"]["phase"].get("hz") == series["spec"].get("frequency")
+            and series["spec"]["phase"].get("hz") is not None
+        )
         if abort_pending is not None and not (
             slot == 53
             and size == 50
             and not stream
             and not wait_ms
             and series.get("load") == "sample"
-            and impedance
-            and series["spec"]["method"] == "IMP"
+            and phase_input
         ):
             raise ValueError("只允许在普通阻抗相位窗等待首字节时中止")
         finite_reply = current_monitor or (slot == 53 and size == 50)
@@ -352,9 +357,8 @@ class Link:
                 from .trailer import check_phase_stop
 
                 if (
-                    not impedance
+                    not phase_input
                     or series.get("load") != "sample"
-                    or series["spec"]["method"] != "IMP"
                     or self.steps[-2]["slot"] != 53
                     or self.steps[-2]["bytes"] != 0
                     or packet != bytes((11, 0, 1, 0, 0, 128))

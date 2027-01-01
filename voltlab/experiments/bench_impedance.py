@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
-from voltlab.acquisition.checks import fft_clock, fixed_fft
+from voltlab.acquisition.checks import fft_clock, fixed_fft, fixed_phase
 
 from .methods import acquisition_fields
 from .operating_plan import compile_operating_plan
@@ -71,10 +71,17 @@ def impedance(method, raw, *, external=False, sample=False):
         if sample and external and method == "eis":
             raise ValueError("请核对扫频上下限和每十倍频程点数")
         raise ValueError("自动选档支持外接定频 FFT 和 100 至 1000 Hz 内的单频段交织扫频")
+    phase = None
     if fixed:
         hz = numeric_mv(number(raw["freq"])) if sample and external else integer(raw["freq"], "频率")
         if sample and external:
-            fixed_fft.receiver(method.upper(), hz)
+            if fixed_phase.integrated(hz):
+                phase = fixed_phase.Settings(
+                    hz, integer(raw["zcycles"], "低频周期数"), integer(raw.get("lineHz", "50"), "工频")
+                )
+                phase.clock(4)
+            else:
+                fixed_fft.receiver(method.upper(), hz)
         elif external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
     minimum = Decimal("0.1") if sample and method == "impt" else 1
@@ -103,6 +110,8 @@ def impedance(method, raw, *, external=False, sample=False):
             raise ValueError("定频自动量程从 1e-4 A/V 开始，不能同时指定其他起始档")
         if code != 4:
             options["range_code"] = code
+    if phase:
+        options["phase"] = phase
     if automatic:
         options["automatic"] = True
     start = numeric_mv(number(raw["ei"]) * 1000)
@@ -138,7 +147,7 @@ def impedance(method, raw, *, external=False, sample=False):
             density=ppd, **options,
         )
     if method == "impt":
-        if not external or number(raw["zcycles"]) != 1:
+        if not external or phase is None and number(raw["zcycles"]) != 1:
             raise ValueError("IMPT 定时仅核对了外接单周期固定 FFT 路径")
         spacing, duration = number(raw["zdt"]) * 1000, number(raw["duration"]) * 1000
         if spacing != spacing.to_integral_value() or duration != duration.to_integral_value():
@@ -151,7 +160,7 @@ def impedance(method, raw, *, external=False, sample=False):
         step = integer(step, "电位间隔")
     elif a != -b or abs(start) != 10 or step not in dummy.spectral.STEPS:
         options.update(start_mv=start, end_mv=numeric_mv(b * 1000))
-    if number(raw["zcycles"]) != 1:
+    if phase is None and number(raw["zcycles"]) != 1:
         raise ValueError("IMPE 仅核对了单周期路径")
     return dict(
         method="IMPE",

@@ -450,7 +450,7 @@ class SampleStream(Stream):
     def empty_sweep_stopped(self):
         series = self.trace.get("series", {})
         return (
-            self.method == "IMP"
+            self.method in ("IMP", "IMPE", "IMPT")
             and self.state == "stopped"
             and self.stop.is_set()
             and not self.error
@@ -678,6 +678,9 @@ class SampleStream(Stream):
             if driver_error is not None:
                 raise driver_error
             series = self.trace.get("series", {})
+            if self.method in ("IMPE", "IMPT") and "phase_abort" in series:
+                window = series["phase_abort"]["index"]
+                self.info["停止阶段"] = f"第 {window} 个相位积分窗中止，已存 {self.count} 点。"
             if self.method == "IMP" and "phase_abort" in series:
                 phase = "自动量程试读" if series["phase_abort"]["probe"] else "积分"
                 self.info["停止阶段"] = f"第 {self.count + 1} 个频点在{phase}时中止，仅保留完整频点。"

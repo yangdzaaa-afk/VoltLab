@@ -24,6 +24,7 @@ def main(
     sweep_low=False,
     sweep_fast=False,
     fixed_fft=None,
+    fixed_phase=None,
     ocp=False,
     steps=False,
     pulse=False,
@@ -66,6 +67,7 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
+    fixed_fft = fixed_fft or fixed_phase
     impedance = (
         impedance
         or synchronized
@@ -110,6 +112,8 @@ def main(
             fixed_fft, freq="12345" if fixed_fft == "impe" else "487.75", auto="on"
         )
         sweep_count = 5 if fixed_fft == "impe" else 2
+        if fixed_phase:
+            sweep["fields"].update(freq="7.3", zcycles="3", lineHz="60")
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -223,7 +227,7 @@ def main(
         elif impedance:
             fault = "band_retry" if sweep_auto else "phase_sync" if sweep_tracking else None
             if fixed_fft == "impe":
-                fault = "fixed_track"
+                fault = "phase_rise" if fixed_phase else "fixed_track"
             clock = None
             if fixed_fft == "impt":
                 from voltlab.acquisition.checks import spectral
@@ -451,6 +455,8 @@ def main(
             settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
             if fixed_fft:
                 settings = ("ei", "freq", "amp", "qt", "auto", "sens")
+                if fixed_phase:
+                    settings += ("zcycles", "lineHz")
                 settings += ("ef", "si") if fixed_fft == "impe" else ("zdt", "duration")
             if sweep_average or sweep_stop or sweep_low:
                 settings += ("avgHigh", "avgLow", "n1")
@@ -793,7 +799,10 @@ def main(
                 assert ev(visible("2.083333 Hz")) and ev(visible("2 / 3"))
             bias = "直流偏置 0.07 → 0.11 V" if fixed_fft == "impe" else "直流偏置 0.07 V"
             assert not calls and ev(visible(amplitude_label)) and ev(visible(bias))
-            if fixed_fft:
+            if fixed_phase:
+                assert ev(visible("首窗相位积分 7.3 Hz · 10 个周期"))
+                assert ev(visible("60 Hz 工频同步")) and ev(visible("每次重测原码"))
+            elif fixed_fft:
                 samples = "2048" if fixed_fft == "impe" else "1024"
                 assert ev(visible(f"每路 {samples} 个采样值")) and ev(visible("保留每次换档记录"))
             else:
@@ -857,7 +866,12 @@ def main(
             if fixed_fft:
                 assert len(items) == 3
                 series = items[0][0].metadata["样品采集核查"]["series"]
-                if fixed_fft == "impe":
+                if fixed_phase:
+                    assert all(len(raw) == 50 for raw in items[0][0].frames)
+                    assert len(series["phase_changes"]) == (4 if fixed_phase == "impe" else 0)
+                    assert items[0][0].source["累加周期数"][0] == 10
+                    assert items[0][0].metadata["定频积分工频 / Hz"] == 60
+                elif fixed_fft == "impe":
                     assert len(series["fixed_changes"]) == 4
                 else:
                     assert len(series["timed_windows"]) == 4
@@ -1192,6 +1206,9 @@ if __name__ == "__main__":
         help="Exercise averaging and integration cycles across EIS receivers",
     )
     mode.add_argument("--sweep-stop", action="store_true", help="Stop while the phase reply is pending")
+    mode.add_argument(
+        "--fixed-phase", choices=("impe", "impt"), help="Verify single-frequency phase integrations"
+    )
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )

@@ -10,7 +10,7 @@ from time import perf_counter, sleep
 from ..decoders.adc import single
 from ..ocpt_run import _packet, _stop
 from ..trailer import check_phase_stop
-from . import dac, fft_clock, fixed_fft, imp_range, impt_clock, lockin, quiet
+from . import dac, fft_clock, fixed_fft, fixed_phase, imp_range, impt_clock, lockin, quiet
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -119,13 +119,17 @@ class Check:
     interval = 1.0
     range_code: int = field(default=4, kw_only=True)
     automatic: bool = field(default=False, kw_only=True)
+    phase: fixed_phase.Settings | None = field(default=None, kw_only=True)
 
     @property
     def sensitivity(self):
         return imp_range.manual_sensitivity(self.range_code)
 
     pulse = False
-    mode = "fft24"
+
+    @property
+    def mode(self):
+        return "phase48" if self.phase else "fft24"
 
     @property
     def mv(self):
@@ -139,10 +143,16 @@ class Check:
 
     @property
     def receiver(self):
+        if self.phase:
+            if self.phase.hz != self.frequency:
+                raise ValueError("相位积分频率与计划不一致")
+            return self.phase.clock(self.range_code)
         return fixed_fft.receiver(self.method, self.frequency)
 
     @property
     def ac(self):
+        if self.phase:
+            return lockin.excitation(self.amplitude_mv)
         return excitation(self.amplitude_mv, timed=self.method == "IMPT", fixed=self.receiver)
 
     def from_adc(self, rows, *, external=False):
@@ -174,6 +184,8 @@ class Check:
         base[2] = (_packet(0, 3), 18)
         first = self.mv / 1000
         base[10] = (_packet(4, dac.bias(first, ratio)[0]), 2)
+        if self.phase:
+            return fixed_phase.setup(self, base, ratio)
         offset = (_packet(5, level(first, ratio), 1), 2)
         return (
             *base[:17],
@@ -190,6 +202,10 @@ class Check:
         )
 
     def steps(self, index, x, ratio, *, selection=None):
+        if self.phase:
+            yield from fixed_phase.prefix(self, index, x, ratio)
+            yield from fixed_phase.integrate(self, x, ratio, self.receiver, self.range_code)
+            return
         if index and self.method == "IMPE":
             yield _packet(4, dac.bias(x, ratio)[0]), 2
         code = self.range_code if selection is None else selection.code
@@ -240,10 +256,14 @@ class Timed(Check):
     spacing_ms: int = 1000
     duration_ms: int = 5000
 
+    @property
+    def clock_options(self):
+        if self.phase:
+            return dict(phase_ms=self.phase.window_ms)
+        return dict(interleaved=self.receiver.interleaved)
+
     def __post_init__(self):
-        windows, _ = impt_clock.bounds(
-            self.spacing_ms, self.duration_ms, interleaved=self.receiver.interleaved
-        )
+        windows, _ = impt_clock.bounds(self.spacing_ms, self.duration_ms, **self.clock_options)
         if (
             type(self.count) is not int
             or type(self.step_mv) is not int
@@ -254,9 +274,7 @@ class Timed(Check):
 
     @property
     def elapsed_ms(self):
-        return impt_clock.bounds(
-            self.spacing_ms, self.duration_ms, interleaved=self.receiver.interleaved
-        )[1]
+        return impt_clock.bounds(self.spacing_ms, self.duration_ms, **self.clock_options)[1]
 
     def channel(self, current, voltage, *, external=False):
         if external is not True:
@@ -613,7 +631,7 @@ def relay_setup(plan, ratio):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
     setup = plan.setup(ratio)
     if isinstance(plan, Check):
-        index, before = 19, (3, 4)
+        index, before = (21, (74, 67, 3, 4)) if plan.phase else (19, (3, 4))
     elif plan.low < 100:
         index, before = 24, (34, 11, 74, 67, 3, 4, 120, 117)
     else:
@@ -630,7 +648,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if type(external) is not bool:
         raise ValueError("阻抗接线类型无效")
     if isinstance(plan, Check) and (
-        type(plan.amplitude_mv) not in (int, float)
+        plan.phase is not None
+        or type(plan.amplitude_mv) not in (int, float)
         or not fft_clock.supported(plan.frequency)
         or type(plan.range_code) is not int
         or not 3 <= plan.range_code <= 6
@@ -688,6 +707,10 @@ def _settle_phase(milliseconds, cancel):
         sleep(min(0.025, remaining))
 
 
+def needs_wave(plan):
+    return plan.low < 100 if plan.method == "IMP" else plan.phase is not None
+
+
 def run_windows(
     link,
     plan,
@@ -707,22 +730,24 @@ def run_windows(
     """Shared finite-window transport with the reviewed codec and routing."""
     external = spec.external
     sample = spec.limits is not None
-    if sample and plan.method == "IMP" and plan.low < 100 and wave is None:
+    if sample and needs_wave(plan) and wave is None:
         raise ValueError("缺少已核对的交流输出波形")
     automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
-    selection = FixedRange(spec) if sample and plan.method in METHODS and plan.automatic else None
+    phased = sample and plan.method in METHODS and plan.phase is not None
+    tracker = fixed_phase.Selection(plan, spec) if phased else None
+    selection = (
+        FixedRange(spec) if sample and plan.method in METHODS and plan.automatic and not phased else None
+    )
     link.trace["dac"] = plan.verification(ratio)
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
     )
     if sample and plan.method == "IMP":
         series["spec"]["averaging"] = plan.averaging.recorded(plan.low)
+    if tracker:
+        series["phase_changes"] = tracker.changes
     timed = isinstance(plan, Timed)
-    timer = (
-        impt_clock.Clock(plan.spacing_ms, plan.duration_ms, interleaved=plan.receiver.interleaved)
-        if timed
-        else None
-    )
+    timer = impt_clock.Clock(plan.spacing_ms, plan.duration_ms, **plan.clock_options) if timed else None
     if external:
         series.update(
             external=True,
@@ -740,7 +765,7 @@ def run_windows(
     def configure(packet, delay):
         # Finish the command itself before allowing an interrupt. The long
         # low-pass settle and extra synthesizer dwell have no inbound frame.
-        if sample and plan.method == "IMP" and delay > 300 and packet[0] in (117, 123):
+        if sample and (plan.method == "IMP" or phased) and delay > 300 and packet[0] in (117, 123):
             minimum = 100 if packet[0] == 117 else 5
             link.request(packet, wait_ms=minimum)
             _settle_phase(delay - minimum, cancel)
@@ -788,6 +813,38 @@ def run_windows(
                         )
                     series["rejected"] = rejected
             raise
+
+    def deliver(raw, elapsed, index):
+        if timed:
+            # A rejected-for-storage but complete native window
+            # is still real evidence, and is not silently lost.
+            from hashlib import sha256
+
+            raw_ms = int((perf_counter() - start) * 1000)
+            if not impt_clock.arrival_valid(
+                elapsed,
+                raw_ms,
+                series["timed_windows"][-1]["received_s"] if series["timed_windows"] else -1,
+                limit=timer.elapsed_ms,
+            ):
+                series["timed_unaccepted"] = dict(
+                    raw_hex=raw.hex(), received_s=elapsed, decision_ms=raw_ms
+                )
+                raise IOError("IMPT 完整窗的真实计时异常或已触发保护")
+            verdict = timer.feed(raw_ms)
+            event = dict(
+                asdict(verdict), received_s=elapsed, decision_ms=raw_ms, sha256=sha256(raw).hexdigest()
+            )
+            if not verdict.stored:
+                event["raw_hex"] = raw.hex()
+            series["timed_windows"].append(event)
+            series.pop("timed_pending_pilot", None)
+            if verdict.stored:
+                received(raw, elapsed)
+                series["received"] = timer.stored
+        else:
+            received(raw, elapsed)
+            series["received"] = index
 
     last = 0
     pause_after, pause_ms = None, 0
@@ -885,7 +942,11 @@ def run_windows(
             if timed and perf_counter() - start >= timer.elapsed_ms / 1000:
                 raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
-            if automatic:
+            if tracker:
+                tracker.begin(i + 1)
+                active = tracker.spec
+                commands = tracker.commands(x, ratio)
+            elif automatic:
                 feedback.select(prior, i + 1)
                 active = feedback.active()
                 commands = feedback.commands(plan, i, x, ratio)
@@ -910,7 +971,14 @@ def run_windows(
                         return
                     elapsed = perf_counter() - start
                     try:
-                        if external:
+                        if tracker:
+                            if tracker.changed(raw):
+                                active = tracker.spec
+                                continue
+                            active.sample(raw, i + 1)
+                            series["phase_prior"] = active.prior
+                            series["range_code"] = active.code
+                        elif external:
                             prior, _ = active.sample(raw, i + 1)
                             if automatic:
                                 series["range_code"] = active.code
@@ -920,8 +988,7 @@ def run_windows(
                         # Diagnostic evidence only. Never count or plot a rejected response.
                         series["rejected"] = {"index": i + 1, "slot": 53, "raw": raw.hex()}
                         raise
-                    received(raw, elapsed)
-                    series["received"] = i + 1
+                    deliver(raw, elapsed, i + 1)
                 elif packet[:2] not in (b"\x63\x00", b"\x64\x00"):
                     # CP210x can outlast the native 5 ms on 120(4). External
                     # WE1 also saw an echo mismatch before 117 after a repeated
@@ -983,30 +1050,7 @@ def run_windows(
                         if external:
                             series["rejected"] = {"index": i+1, "slot": int.from_bytes(packet[:2], "little"), "raw": raw.hex()}
                         raise
-                    if timed:
-                        # A rejected-for-storage but complete native window
-                        # is still real evidence, and is not silently lost.
-                        from hashlib import sha256
-                        raw_ms = int((perf_counter() - start) * 1000)
-                        if not impt_clock.arrival_valid(elapsed, raw_ms,
-                                series["timed_windows"][-1]["received_s"] if series["timed_windows"] else -1,
-                                limit=timer.elapsed_ms):
-                            series["timed_unaccepted"] = dict(raw_hex=raw.hex(), received_s=elapsed,
-                                                              decision_ms=raw_ms)
-                            raise IOError("IMPT 完整窗的真实计时异常或已触发保护")
-                        verdict = timer.feed(raw_ms)
-                        event = dict(asdict(verdict), received_s=elapsed, decision_ms=raw_ms,
-                                     sha256=sha256(raw).hexdigest())
-                        if not verdict.stored:
-                            event["raw_hex"] = raw.hex()
-                        series["timed_windows"].append(event)
-                        series.pop("timed_pending_pilot", None)
-                        if verdict.stored:
-                            received(raw, elapsed)
-                            series["received"] = timer.stored
-                    else:
-                        received(raw, elapsed)
-                        series["received"] = i + 1
+                    deliver(raw, elapsed, i + 1)
             if automatic and feedback.tone.integrated and feedback.tone.frequency < single(plan.low):
                 break
             if timed and timer.ended:

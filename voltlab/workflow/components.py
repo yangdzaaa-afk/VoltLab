@@ -97,6 +97,14 @@ class SpectralComponents(Components):
         self.n = len(self.labels)
         self.timed = isinstance(plan, spectral.Timed)
         self.names = [arrival, *SPECTRAL_FIELDS, "试读上限 / V", "试读下限 / V", "试读均值 / V"]
+        if plan.phase:
+            self.names[-5:] = [
+                "电流通道特征电压 / V",
+                "电压通道特征电压 / V",
+                "累加周期数",
+                "合成器频率 / Hz",
+                "每相位时钟计数",
+            ]
         if self.timed:
             self.names.append("原厂逻辑时间 / s")
         self.values = np.empty((plan.count, 1 + self.n + len(self.names)), dtype=float)

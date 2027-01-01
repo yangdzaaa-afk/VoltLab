@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 
-from .checks import dac, frequency, lockin, quiet, spectral
+from .checks import dac, fixed_phase, frequency, imp_range, lockin, quiet, spectral
 from .checks.common import CHECK
 from .decoders.adc import single
 from .spot import reading
@@ -37,6 +37,68 @@ class PotentialInput(spectral.Input):
 @dataclass(frozen=True)
 class TimedInput(spectral.TimedInput):
     limits: Limits = field(kw_only=True)
+
+
+@dataclass(frozen=True)
+class PhaseInput(spectral.WindowInput):
+    method: str
+    length: int
+    frequency: float
+    adc_zero: float
+    adc_gain: float
+    second_zero: float
+    second_gain: float
+    prior: int
+    code: int
+    voltage_gain: float
+    phase: fixed_phase.Settings
+    limits: Limits
+    mode = "phase48"
+    has_pilot = False
+    size = lockin.LENGTH
+    external = True
+
+    def __post_init__(self):
+        self.check_calibration()
+        if self.phase.hz != self.frequency or self.method not in ("IMPE", "IMPT"):
+            raise ValueError("相位积分与定频阻抗计划不匹配")
+        imp_range.manual_sensitivity(self.code)
+
+    @property
+    def receiver(self):
+        return self.phase.clock(self.prior)
+
+    @property
+    def sensitivity(self):
+        return imp_range.manual_sensitivity(self.code)
+
+    def tone(self, index):
+        return self.receiver
+
+    def validate(self, raw, index=1):
+        return lockin.validate(
+            raw,
+            self.receiver,
+            self.calibration(index),
+            external=True,
+            limits=self.limits,
+            code=self.code,
+            voltage_gain=self.voltage_gain,
+        )
+
+    def sample(self, raw, index):
+        rx = self.receiver
+        pkt, _ = lockin.sample(
+            raw,
+            index,
+            rx,
+            self.calibration(index),
+            external=True,
+            limits=self.limits,
+            code=self.code,
+            voltage_gain=self.voltage_gain,
+        )
+        return pkt, (rx.cycles, rx.synthesized, rx.ticks)
 
 
 @dataclass(frozen=True)
@@ -91,6 +153,22 @@ def parameters(plan, program, rows, ratio, envelope):
     if type(plan) is frequency.Sweep:
         receiver = TrackingSweepInput if plan.adaptive else SweepInput
         spec = receiver(**asdict(plan.from_adc(rows, external=True)), limits=limits)
+    elif plan.phase:
+        first, second = rows[0], rows[2]
+        spec = PhaseInput(
+            plan.method,
+            plan.count,
+            plan.frequency,
+            first["zero"],
+            first["gain"],
+            second["zero"],
+            second["gain"],
+            plan.range_code,
+            plan.range_code,
+            plan.ac.gain,
+            plan.phase,
+            limits,
+        )
     else:
         kind = TimedInput if type(plan) is spectral.Timed else PotentialInput
         index = int(plan.receiver.narrow)
@@ -139,8 +217,10 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
             raise IOError("阻抗启动读数超出接线保护或设定容差，未发出测量请求")
 
     wave = None
-    if plan.method == "IMP" and plan.low < 100:
-        wave = lockin.bound_wave(plan.amplitude_mv, link.trace["calibration"], spec.limits.headroom)
+    if spectral.needs_wave(plan):
+        wave = lockin.bound_wave(
+            plan.amplitude_mv, link.trace["calibration"], spec.limits.headroom, fixed=plan.method != "IMP"
+        )
     link.trace["dc_values_V"] = applied
 
     def hold():

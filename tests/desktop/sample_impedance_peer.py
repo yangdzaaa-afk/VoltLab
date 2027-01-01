@@ -6,7 +6,7 @@ from dataclasses import replace
 from tests.acquisition.test_frequency import waveform
 from tests.acquisition.test_spectral import point
 from tests.desktop.test_sample_route import Replay, design
-from voltlab.acquisition.checks import imp_range, impt_clock, lockin, spectral
+from voltlab.acquisition.checks import fixed_phase, imp_range, impt_clock, lockin, spectral
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.experiments import sample_route
@@ -88,7 +88,8 @@ def transcript(row, fault=None, *, clock=None):
     sweep = p.method == "IMP"
     auto = sweep and p.automatic
     timed = p.method == "IMPT"
-    at = (24 if p.low < 100 else 21) if sweep else 19
+    phase = not sweep and p.phase is not None
+    at = (24 if p.low < 100 else 21) if sweep else 21 if phase else 19
 
     def tx(pkt, reply=b""):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
@@ -113,7 +114,7 @@ def transcript(row, fault=None, *, clock=None):
                 break
             band = lockin.excitation(p.amplitude_mv).band
             target = lockin.waveform(
-                p.amplitude_mv, record["dac"][band - 2]["factor"] if band != 1 else None
+                p.amplitude_mv, record["dac"][band - 2]["factor"] if band != 1 else None, fixed=phase
             )
             key = target.drive.identifier
             tx(pkt, key.to_bytes(2, "little"))
@@ -161,21 +162,38 @@ def transcript(row, fault=None, *, clock=None):
             tx(p.tones[0].request(p.amplitude_mv), scout)
             prior = initial.sample(scout, 1)[0]
         if timed:
-            timer = impt_clock.Clock(p.spacing_ms, p.duration_ms, interleaved=p.receiver.interleaved)
+            timer = impt_clock.Clock(p.spacing_ms, p.duration_ms, **p.clock_options)
             if clock is not None:
                 previous_read = wire.read
 
                 def timed_read(size):
                     data = previous_read(size)
-                    if len(data) == p.receiver.size - spectral.PILOT_SIZE:
+                    if len(data) == p.receiver.size - (0 if phase else spectral.PILOT_SIZE):
                         clock[0] += 1.25
                     return data
 
                 wire.read = timed_read
+        level = p.range_code
+        extra = 0
         for i, x in enumerate(p.positions()):
             if fault == "phase_trip":
                 break
-            if auto and p.tones[i].integrated:
+            if phase:
+                tone = p.phase.clock(level)
+                for pkt, _ in fixed_phase.prefix(p, i, x, 1.0):
+                    tx(pkt)
+                if not i and fault == "phase_rise":
+                    while level < 8:
+                        code = level if p.automatic else p.range_code
+                        retry = _phase_sample(tone, code, 1000)
+                        for pkt, _ in fixed_phase.integrate(p, x, 1.0, tone, code):
+                            tx(pkt, retry if pkt[0] == 53 else b"")
+                        level += 1
+                        extra += 1
+                code = level if p.automatic else p.range_code
+                block = _phase_sample(tone, code, 1000)[:-2] + bytes((136, 120))
+                cmds = fixed_phase.integrate(p, x, 1.0, tone, code)
+            elif auto and p.tones[i].integrated:
                 tone = p.clock(i, last_code)
                 code = 8 if resistance > 1000 else 5
                 block = _phase_sample(tone, code, resistance)
@@ -250,7 +268,11 @@ def transcript(row, fault=None, *, clock=None):
                 if pkt[0] in (53, 99, 100):
                     flag = 28 if pkt[0] == 99 else 20
                     data = (
-                        block if sweep else block[:8] if pkt[flag : flag + 2] == bytes(2) else block[8:]
+                        block
+                        if sweep or phase
+                        else block[:8]
+                        if pkt[flag : flag + 2] == bytes(2)
+                        else block[8:]
                     )
                     if n == 3 and fault == "phase_spike" and pkt[0] == 53:
                         data = data[:-2] + bytes([153, 127])
@@ -290,7 +312,7 @@ def transcript(row, fault=None, *, clock=None):
             if n == 3 and fault in ("raw", "short", "stop", "phase_spike"):
                 break
             if timed:
-                timer.feed(n * 1250)
+                timer.feed((n + extra) * 1250)
                 if timer.ended:
                     break
     wire.finish_at = len(wire.events)

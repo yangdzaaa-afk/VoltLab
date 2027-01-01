@@ -370,6 +370,24 @@ def compile_requests(audit, *, coeff=None):
                     synthesizedHz=[t.synthesized for t in tones],
                     windowBytes=[t.size for t in tones],
                 )
+            elif phase := cfg.get("phase"):
+                code = cfg.get("range_code", 4)
+                rx = phase.clock(code)
+                ac = spectral.lockin.excitation(cfg.get("amplitude_mv", 5))
+                out.update(
+                    primary(method, [rx.request()]),
+                    **phase.options(code),
+                    automatic=cfg.get("automatic", False),
+                    initialRangeCode=code,
+                    frequencyHz=[cfg["frequency"]],
+                    synthesizedFrequencyHz=rx.synthesized,
+                    voltageGain=ac.gain,
+                    voltageRequest=ac.mux.hex(),
+                    phaseBand=ac.band,
+                    tableId=ac.identifier,
+                    windowBytes=rx.size,
+                )
+                out["notes"].append("相位积分首窗，后续采样时钟取决于实收窗口的极值")
             else:
                 rx = spectral.fixed_fft.receiver(method, cfg["frequency"])
                 out.update(rx.details())

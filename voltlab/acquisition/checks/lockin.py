@@ -46,7 +46,7 @@ SLOW_FILTERS = ((_packet(116, 5), 5), (_packet(118, 5), 100))
 def synchronized(frequency, hz=50):
     # 21.02, 7A2220. Match a full number of mains periods. The
     # device timer is then programmed from this adjusted frequency.
-    if type(hz) is not int or hz not in (50, 60) or not 0 < frequency <= 100:
+    if type(hz) is not int or hz not in (50, 60) or not 0 < frequency <= 100.01:
         raise ValueError("请核对积分频率和 50 / 60 Hz 工频")
     period = single(1 / hz)
     if frequency > 5:
@@ -260,8 +260,8 @@ class PhaseDrive:
 
 
 def excitation(mv):
-    if type(mv) not in (float, int) or not 0.01 <= mv <= 700:
-        raise ValueError("IMP 交流有效值应在 0.01 至 700 mV 之间")
+    if type(mv) not in (float, int) or not 0.01 <= mv <= 1500:
+        raise ValueError("相位积分交流有效值应在 0.01 至 1500 mV 之间")
     rms = single(mv / 1000)
     # The original uses different single-precision divisors for the
     # generator and the receiving amplifier. They differ near a crossover.
@@ -293,7 +293,7 @@ class Wave:
 
 
 @lru_cache(maxsize=4)
-def waveform(mv, calibration=None):
+def waveform(mv, calibration=None, *, fixed=False):
     drive = excitation(mv)
     if drive.band != 1 and (type(calibration) not in (int, float) or not 0.9 <= calibration <= 1.1):
         raise ValueError("阻抗交流输出缺少有效校准")
@@ -302,7 +302,11 @@ def waveform(mv, calibration=None):
     result = []
     peak = 0.0
     digest = sha256()
-    for n, count, offset in ((SHORT, SHORT + 100, 0), (LONG, LONG, SHORT)):
+    # IMPE/IMPT never address the sweep-only long oscillator bank.
+    banks = [(SHORT, SHORT + 100, 0)]
+    if not fixed:
+        banks.append((LONG, LONG, SHORT))
+    for n, count, offset in banks:
         values = [
             int(single(single(math.sin(single(j / n * 2 * pi))) * drive.peak) / unit + 32768.001)
             for j in range(count)
@@ -324,7 +328,7 @@ def tables():
     return waveform(5, 1.0).tables
 
 
-def bound_wave(mv, record, headroom):
+def bound_wave(mv, record, headroom, *, fixed=False):
     from ..calibration import checked_record
 
     band = excitation(mv).band
@@ -335,7 +339,7 @@ def bound_wave(mv, record, headroom):
         if not selected["valid"] or selected["band"] != band:
             raise ValueError("本机阻抗交流输出校准无效")
         factor = selected["factor"]
-    wave = waveform(mv, factor)
+    wave = waveform(mv, factor, fixed=fixed)
     if not wave.peak < headroom:
         raise ValueError("校准后阻抗正弦表峰值超出实际电位保护窗口")
     return wave
@@ -351,7 +355,7 @@ def prepare(link, wave=None):
     # RMS settings and DAC calibrations can have the same ID (including 0).
     if wave is not None:
         info.update(wave.verification())
-    # Both writes use the same ID. Complete the pair before accepting a
+    # All banks use the same ID. Complete the upload before accepting a
     # cancellation, then verify the reported ID before selecting the relay.
     for header, data in tables() if wave is None else wave.tables:
         reply = link.request(header, table=data, size=1, timeout=2.0 + len(data) / 11520)
