@@ -217,6 +217,23 @@ def sweep_grids(exe):
     return len(results), sum(n for n, _ in results), sum(k for _, k in results)
 
 
+def slow_sweeps(exe):
+    """Low-frequency slot, settle, acquisition, receiver and complex output comparisons."""
+    from .imp_tracking import case
+
+    forbid_serial()
+    for code, hz, high in ((4, 50, 1), (7, 50, 0.1), (11, 60, 0.01), (12, 50, 0.0001)):
+        compared = manual_one(exe, code, 1e-5, high, hz, 5, n1="2", n2="3", n3="4", n4="5", n5="2")
+        print("Manual phase", high, code, hz, compared)
+    print("Short sub-mHz band", manual_one(exe, 4, 0.0008, 0.001, 50, 30, n4="25"))
+    for top, hz, loads, peaks in (
+        (1, 50, [1e3], ()),
+        (0.001, 60, [1e6], [(130, 126)] * 2 + [(133, 123)]),
+        (0.0001, 50, [1e6], [(133, 123)]),
+    ):
+        print("Auto phase", top, hz, case(exe, 1e-5, top, 4, loads, peaks, hz, n4="4", n5="3"))
+
+
 def average_sweeps(exe):
     from .imp_tracking import case
 
@@ -404,11 +421,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Check all IMP averaging controls and feedback with synthetic signals",
     )
+    mode.add_argument("--slow", action="store_true", help="Compare IMP below 0.1 Hz")
     mode.add_argument("--quiet", action="store_true", help="Check impedance holds and stops")
     mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    if args.slow:
+        slow_sweeps(args.exe)
+        raise SystemExit(0)
     if args.averaging:
         average_sweeps(args.exe)
         raise SystemExit(0)

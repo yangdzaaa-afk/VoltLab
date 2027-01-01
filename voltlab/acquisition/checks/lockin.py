@@ -100,8 +100,37 @@ class Integration:
         return CLOCK / (self.n * self.ticks)
 
     @property
+    def adc_ticks(self):
+        # The last two receivers slow the ADC gate to fit the 16-bit
+        # divider. Use the receiver index, not the retuned frequency.
+        return 4000 if self.decade == 7 else 400 if self.decade == 6 else 200
+
+    @property
     def divider(self):
-        return max(1, int(self.period / single(2e-6)))
+        return max(1, int(self.period / single(self.adc_ticks / CLOCK)))
+
+    @property
+    def filters(self):
+        if self.n == SHORT:
+            return FILTERS
+        if self.decade <= 3:
+            return SLOW_FILTERS
+        band = 6 if self.decade == 4 else 7
+        return ((_packet(116, band), 5), (_packet(118, band), 100))
+
+    @property
+    def drive_wait_ms(self):
+        return 5 + (1000 if self.decade == 7 else 100 if self.decade >= 4 else 0)
+
+    def check_capacity(self):
+        # One little-endian 48-bit sum per quadrant. A high cycle setting
+        # can fit the request yet wrap a real, in-range full-scale reading.
+        maximum = ((1 << 48) - 1) // (65535 * self.divider * (self.n // 4))
+        if self.cycles > maximum:
+            raise ValueError(
+                f"{self.frequency:.7g} Hz 的 {self.cycles} 周期可能溢出 48 位累加器，"
+                f"本频点最多 {maximum} 周期。请调整该频段的周期数或下限。"
+            )
 
     @property
     def cycles(self):
@@ -119,6 +148,7 @@ class Integration:
         return excitation(amplitude_mv)
 
     def request(self):
+        self.check_capacity()
         reload, prescale, factor = _clock(self.period)
         return _packet(
             53,
@@ -132,7 +162,7 @@ class Integration:
             factor or 0,
             0,
             0,
-            65336,
+            65536 - self.adc_ticks,
             SHORT if self.n == LONG else 0,
         )
 
@@ -141,13 +171,13 @@ class Integration:
             yield previous.stop_drive(amplitude_mv), 0
             yield _packet(9, 1, 1), 5
             yield from FILTERS
-        elif previous and previous.n != self.n:
-            yield from SLOW_FILTERS
+        elif previous and (previous.n != self.n or self.decade >= 4 and previous.decade != self.decade):
+            yield from self.filters
         yield from imp_range.manual(self, code)
         if self.n == SHORT:
             yield from FILTERS
         yield _packet(5, dc_word, 1), 2
-        yield self.excitation(amplitude_mv).mux, 5
+        yield self.excitation(amplitude_mv).mux, self.drive_wait_ms
         yield self.request(), 0
 
 
@@ -171,21 +201,43 @@ def tracked(tone, index, previous_code, line_hz):
 
 
 def tones(
-    low, high, density, *, preceding=False, code=4, line_hz=50, adaptive=False, average=1, sub_hz=1
+    low,
+    high,
+    density,
+    *,
+    preceding=False,
+    code=4,
+    line_hz=50,
+    adaptive=False,
+    average=1,
+    sub_hz=1,
+    lower_cycles=(1, 1, 1, 1),
 ):
     # 799C9E/79AFCB/79C2AA. The native phase integrator compares its
     # stored frequency with the floor only after publishing each point.
-    bands = ((10, 10.01, 99.9, SHORT), (1, 1.01, 9.99, SHORT), (0.1, 0.101, 0.999, LONG))
+    bands = (
+        (10, 10.01, 99.9, SHORT),
+        (1, 1.01, 9.99, SHORT),
+        (0.1, 0.101, 0.999, LONG),
+        (0.01, 0.0101, 0.0999, LONG),
+        (0.001, 0.00101, 0.00999, LONG),
+        (0.0001, 0.000101, 0.000999, LONG),
+        (0.00001, 0.0000101, 0.0000999, LONG),
+    )
+    cycles = (average, average, sub_hz, *lower_cycles)
     for band, (scale, start, floor, n) in enumerate(bands, 1):
         if high <= start or low >= floor:
             continue
         for f in fft_clock.decade(scale, high, density):
             # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
             # The first window on a phase-only sweep uses the initial gain.
-            t = Integration(f, n, decade=band, multiplier=average if band < 3 else sub_hz)
+            t = Integration(f, n, decade=band, multiplier=cycles[band - 1])
             alternate = on_mains(t, line_hz) if preceding and (adaptive or code > 7) else t
-            if not adaptive:
+            if adaptive:
+                t.check_capacity()
+            else:
                 t = alternate
+            alternate.check_capacity()
             yield t
             # For auto, reserve enough slots for both possible clocks.
             # The operator's floor applies to the actual accepted point.

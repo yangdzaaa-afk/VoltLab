@@ -672,10 +672,10 @@ def test_sweep_grid_rejects_unencoded_receiver_paths():
     from voltlab.experiments import sample_route
 
     for params in (
-        dict(low=".05"),
+        dict(low=".000009"),
         dict(high="100001"),
         dict(high="100001", auto="on"),
-        dict(low=".05", auto="on"),
+        dict(low=".00001", high=".0001", ppd="99", auto="on"),
     ):
         with pytest.raises(ValueError):
             sample_route.resolve(peer.experiment(**params))
@@ -948,7 +948,10 @@ def test_max_averaging_is_limited_by_the_correct_receiver():
         dict(avgLow="1.5"),
         dict(n1="26"),
         dict(n1="0"),
-        dict(n2="2"),
+        dict(n2="26"),
+        dict(n3="1.5"),
+        dict(n4="26"),
+        dict(n5="5"),
     ],
 )
 def test_unrepresentable_averages_are_rejected(changes):
@@ -1084,3 +1087,81 @@ def test_imp_integrating_stop_never_guesses_an_unseen_echo(api, sample):
     trace = api._session.trace
     assert trace["closed"] and trace["exit_sequence"] != "sent"
     assert trace["steps"][-1]["slot"] == 11 and not trace["steps"][-1].get("body_started")
+
+
+@pytest.mark.parametrize("automatic", ["off", "on"])
+def test_sub_hz_bands_reopen_each_integrated_window(api, sample, automatic, monkeypatch):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(
+        high="1", low="0.00001", ppd="2", n1="2", n2="3", n3="4", n4="5", n5="2", auto=automatic
+    )
+    plan, program, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert program["averaging"] == preview["averaging"]
+    assert program["points"] == 11 and 199900 < program["longestIntegrationS"] <= 200100
+    assert [t.cycles for t in plan.tones] == [2, 2, 2, 3, 3, 4, 4, 5, 5, 2, 2]
+    assert [t.divider for t in plan.tones] == [
+        8,
+        25,
+        81,
+        257,
+        813,
+        2573,
+        8138,
+        12867,
+        40690,
+        12867,
+        40690,
+    ]
+    assert [int.from_bytes(t.request()[-4:-2], "little") for t in plan.tones] == [65336] * 7 + [
+        65136
+    ] * 2 + [61536] * 2
+    with pytest.raises(ValueError):
+        plan.check_fixture(True)
+
+    # Keep the synthetic serial transcript independent of wall time.
+    from voltlab.acquisition import chi660
+
+    monkeypatch.setattr(chi660, "sleep", lambda _: None)
+    monkeypatch.setattr(spectral, "_settle_phase", lambda ms, cancel: None)
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    name = items[0][0]
+    assert state == "complete" and len(name.frames) == 11
+    assert name.source["累加周期数"].tolist() == [t.cycles for t in plan.tones]
+    assert all(len(frame) == 50 for frame in name.frames)
+
+
+def test_phase_only_guard_uses_actual_counter_width():
+    from voltlab.experiments import sample_route
+
+    with pytest.raises(ValueError, match="48"):
+        sample_route.resolve(peer.experiment(high=".001", low=".0001", ppd="3", n4="16"))
+    # Same cycle input fits a shorter integration and must not be truncated.
+    p, _, _ = sample_route.resolve(peer.experiment(high=".001", low=".0005", ppd="10", n4="16"))
+    assert all(t.cycles == 16 for t in p.tones)
+    within, _, _ = sample_route.resolve(peer.experiment(high=".001", low=".0008", ppd="30", n4="25"))
+    assert all(t.cycles == 25 for t in within.tones)
+
+
+def test_low_frequency_filter_stabilizes_without_blocking_stop(monkeypatch):
+    from voltlab.experiments import sample_route
+
+    p, _, _ = sample_route.resolve(peer.experiment(high=".0001", low=".00001", ppd="3", sens="1e-9"))
+    sequence = list(p.steps(0, p.tones[0].frequency, 1.0))
+    assert [(pkt[0], delay) for pkt, delay in sequence][-4:] == [
+        (117, 30110),
+        (5, 2),
+        (123, 1005),
+        (53, 0),
+    ]
+    clock = [0.0]
+    monkeypatch.setattr(spectral, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(spectral, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    spectral._settle_phase(30010, lambda: clock[0] >= 0.2)
+    assert 0.2 <= clock[0] < 0.23
+    clock[0] = 0.0
+    spectral._settle_phase(30010, lambda: False)
+    assert clock[0] == pytest.approx(30.01)

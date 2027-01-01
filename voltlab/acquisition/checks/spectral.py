@@ -600,6 +600,16 @@ def quiet_exit(plan):
     return (2 if plan.method == "IMP" else 3, 100)
 
 
+def _settle_phase(milliseconds, cancel):
+    """Let an operator end long analogue settling before launching a window."""
+    until = perf_counter() + milliseconds / 1000
+    while not cancel():
+        remaining = until - perf_counter()
+        if remaining <= 0:
+            break
+        sleep(min(0.025, remaining))
+
+
 def run_windows(
     link,
     plan,
@@ -627,6 +637,8 @@ def run_windows(
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
     )
+    if sample and plan.method == "IMP":
+        series["spec"]["averaging"] = plan.averaging.recorded(plan.low)
     timed = isinstance(plan, Timed)
     timer = impt_clock.Clock(plan.spacing_ms, plan.duration_ms) if timed else None
     if external:
@@ -642,6 +654,16 @@ def run_windows(
     if cancel():
         series["state"] = "cancelled"
         return
+
+    def configure(packet, delay):
+        # Finish the command itself before allowing an interrupt. The long
+        # low-pass settle and extra synthesizer dwell have no inbound frame.
+        if sample and plan.method == "IMP" and delay > 300 and packet[0] in (117, 123):
+            minimum = 100 if packet[0] == 117 else 5
+            link.request(packet, wait_ms=minimum)
+            _settle_phase(delay - minimum, cancel)
+        else:
+            link.request(packet, wait_ms=delay)
 
     def abort_pending():
         if not cancel() or link.port.in_waiting:
@@ -759,7 +781,7 @@ def run_windows(
                         last = 1
                         evidence["pilots"].append(probe.hex())
                     else:
-                        link.request(packet, wait_ms=delay + (10 if packet[:2] == b"\x78\x00" else 0))
+                        configure(packet, delay + (10 if packet[:2] == b"\x78\x00" else 0))
                 if not feedback.probe(probe, len(evidence["pilots"])):
                     break
             if cancel():
@@ -829,7 +851,7 @@ def run_windows(
                         and (external or i == 0 or plan.tones[i - 1].high)
                     ):
                         delay += 10
-                    link.request(packet, wait_ms=delay)
+                    configure(packet, delay)
                 elif spec.has_pilot and pilot is None:
                     pilot = read_window(packet, PILOT_SIZE, 0.8, i + 1)
                     series["last_pilot"] = pilot.hex()

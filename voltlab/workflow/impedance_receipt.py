@@ -316,6 +316,8 @@ def verify(plan, program, audit, items, envelope, summary, state):
         and plan.averaging == frequency.Averaging()
     ):
         expected.pop("averaging")
+    elif plan.method == "IMP":
+        expected["averaging"] = plan.averaging.recorded(plan.low)
     legacy = plan.method == "IMP" and "excitationBands" not in program
     if legacy:
         if plan.amplitude_mv != 5 and not (plan.amplitude_mv == 2 and plan.low >= 100):

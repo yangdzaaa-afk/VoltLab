@@ -1095,14 +1095,22 @@ function showSampleImpedance(box, program) {
     const cycles = []
     if (avg.phaseFactor) cycles.push('1–100 Hz × ' + avg.phaseFactor)
     if (avg.phaseCycles) cycles.push('0.1–1 Hz × ' + avg.phaseCycles)
+    const lowBands = ['10–100 mHz', '1–10 mHz', '0.1–1 mHz', '10–100 µHz']
+    avg.lowerCycles?.forEach((n, i) => {
+      if (n) cycles.push(lowBands[i] + ' × ' + n)
+    })
     if (cycles.length) box.append(el('p', t('每个频点的周期倍数　', 'Cycles multiplier per point  ') + cycles.join(' · ')))
     if (avg.interleavedCount > 5) box.append(el('p', t('交织 FFT 每窗约 ', 'Interleaved FFT takes about ') +
       Math.ceil(avg.maxInterleavedSeconds * 100) / 100 + t(' 秒，另需传输数据。', ' s per window plus transfer time.')))
   }
   if (program.longestIntegrationS) {
     const seconds = Math.ceil(program.longestIntegrationS * 100) / 100
-    box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + seconds +
-      t(' 秒。', ' s.')))
+    const span = seconds >= 3600
+      ? (seconds / 3600).toLocaleString(undefined, { maximumFractionDigits: 2 }) + t(' 小时', ' h')
+      : seconds + t(' 秒', ' s')
+    box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + span +
+      t('。另计波形表传输（约 11 秒）、滤波器稳定', '. Allow for waveform transfer (about 11 s), filter settling') +
+      (program.automatic ? t('和自动量程试读。', ' and auto-range probes.') : '.')))
   }
   if (program.lineFrequencyHz) {
     const details = el('details')

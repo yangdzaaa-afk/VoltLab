@@ -21,6 +21,7 @@ def main(
     sweep_tracking=False,
     sweep_average=False,
     sweep_stop=False,
+    sweep_low=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -71,6 +72,7 @@ def main(
         or sweep_tracking
         or sweep_average
         or sweep_stop
+        or sweep_low
     )
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
@@ -85,6 +87,11 @@ def main(
         sweep_count = 26
     if sweep_average:
         sweep = spectrum.experiment(high="20000", low="0.1", ppd="2", avgHigh="0.5", avgLow="3", n1="4")
+        sweep_count = 11
+    if sweep_low:
+        sweep = spectrum.experiment(
+            high="1", low="0.00001", ppd="2", n1="2", n2="3", n3="4", n4="5", n5="2"
+        )
         sweep_count = 11
     if sweep_stop:
         sweep = spectrum.experiment(high="50", low=".2", ppd="3", auto="on", avgLow="3")
@@ -412,8 +419,10 @@ def main(
             until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
             values = sweep["fields"]
             settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
-            if sweep_average or sweep_stop:
+            if sweep_average or sweep_stop or sweep_low:
                 settings += ("avgHigh", "avgLow", "n1")
+            if sweep_low:
+                settings += ("n2", "n3", "n4", "n5")
             for k in settings:
                 selector = "#field_" + k
                 ev(
@@ -735,6 +744,9 @@ def main(
             return
         if impedance:
             amplitude_label = "交流有效值 7.5 mV" if synchronized or sweep_auto else "交流有效值 5 mV"
+            if sweep_low:
+                assert ev(visible("最长单窗积分约 55")) and ev(visible("小时"))
+                assert ev(visible("10–100 µHz × 2")) and ev(visible("0.1–1 mHz × 5"))
             if sweep_average:
                 assert ev(visible("最长单窗积分约 40")) and ev(visible("有效累加次数"))
             if sweep_auto:
@@ -800,6 +812,9 @@ def main(
             if sweep_average:
                 assert items[0][0].source["累积除数"][:5].tolist() == [32, 32, 32, 15, 15]
                 assert items[0][0].source["累加周期数"][-6:].tolist() == [96, 30, 9, 3, 4, 4]
+            if sweep_low:
+                assert items[0][0].source["累加周期数"].tolist() == [2, 2, 2, 3, 3, 4, 4, 5, 5, 2, 2]
+                assert all(len(frame) == 50 for frame in items[0][0].frames)
             if sweep_tracking:
                 assert items[0][1][3][-1] == 2.0833334922790527
                 assert items[0][0].metadata["计划点数"] is None
@@ -1107,6 +1122,7 @@ if __name__ == "__main__":
         help="Exercise averaging and integration cycles across EIS receivers",
     )
     mode.add_argument("--sweep-stop", action="store_true", help="Stop while the phase reply is pending")
+    mode.add_argument("--sweep-low", action="store_true", help="Exercise four low-frequency cycle inputs")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
         "--sweep-auto", action="store_true", help="Check cross-band EIS feedback and same-tone repeats"

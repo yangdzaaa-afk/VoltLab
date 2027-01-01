@@ -112,11 +112,17 @@ def transcript(row, fault=None, *, clock=None):
         last_code = 3
         if auto and p.tones[0].integrated:
             first = p.tones[0]
-            scout = _phase_sample(first, 3, resistance)
-            if fault == "phase_trip":
-                scout = scout[:-2] + bytes((150, 100))
-            for pkt, _ in imp_range.probe_steps(p, 3, 1.0):
-                tx(pkt, scout if pkt[0] == 53 else b"")
+            # The long receiver uses a wider threshold than the short one.
+            # Two weak probes precede a third with a useful span.
+            probes = (3, 4, 5) if first.n == lockin.LONG and fault != "phase_trip" else (3,)
+            for gain in probes:
+                scout = _phase_sample(first, gain, resistance)
+                if fault == "phase_trip":
+                    scout = scout[:-2] + bytes((150, 100))
+                elif gain == 5:
+                    scout = scout[:-2] + bytes((133, 123))
+                for pkt, _ in imp_range.probe_steps(p, gain, 1.0):
+                    tx(pkt, scout if pkt[0] == 53 else b"")
         elif auto:
             probes = [(3, 65), (4, 3277), (3, 65)] if fault == "pilot_fall" else [(3, 655)]
             if p.tones[0].high:

@@ -37,14 +37,14 @@ def sweep(fields, cfg):
         averaging=frequency.Averaging(
             float(number(fields["avgHigh"])),
             integer(fields["avgLow"], "低频平均数"),
-            integer(fields["n1"], "低频周期数"),
+            *(integer(fields[f"n{j}"], f"低频第 {j} 档周期数") for j in range(1, 6)),
         ),
     )
 
 
 def averaging(plan):
     a = plan.averaging
-    if a == frequency.Averaging():
+    if a == frequency.Averaging() and plan.low >= 0.1:
         return {}
     tones = plan.tones
     split = any(not t.integrated and not t.interleaved for t in tones)
@@ -54,6 +54,16 @@ def averaging(plan):
             high=a.high,
             low=a.low,
             subHz=a.sub_hz,
+            **(
+                {
+                    "lowerCycles": [
+                        n if any(t.integrated and t.decade == band for t in tones) else None
+                        for band, n in enumerate(a[3:], 4)
+                    ]
+                }
+                if plan.low < 0.1
+                else {}
+            ),
             splitCount=a.split if split else None,
             interleavedCount=a.interleaved if mid else None,
             phaseFactor=a.low if any(t.integrated and t.decade < 3 for t in tones) else None,

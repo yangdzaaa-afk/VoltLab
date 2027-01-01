@@ -32,7 +32,11 @@ class SpectralHost(InternalHost):
             if packet == quiet.CURRENT:
                 waits.append((i - 1, ms))
             elif ms:
-                parts = {115: (100, 5, 10), 140: (100, 30, 10)} if expected[i - 1][0][0] == 117 else {}
+                parts = {}
+                if packet[0] == 117:
+                    parts = {110 + t: (100, t, 10) for t in (5, 30, 300, 3000, 30000)}
+                elif packet[0] == 123:
+                    parts = {105: (5, 100), 1005: (5, 1000)}
                 waits.extend((i, t) for t in parts.get(ms, (ms,)))
             if pause and i == pause[0]:
                 waits.append(pause)

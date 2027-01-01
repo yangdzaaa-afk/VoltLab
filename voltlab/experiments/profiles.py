@@ -758,7 +758,7 @@ class Profile:
             self.num("avgHigh", 0.1, 4)
             self.num("avgLow", 1, 256, True)
             cycles = [
-                self.num(f"n{j}", 1, maximum, True) for j, maximum in enumerate((25, 25, 25, 16, 4), 1)
+                self.num(f"n{j}", 1, maximum, True) for j, maximum in enumerate((25, 25, 25, 25, 4), 1)
             ]
             seconds = 0.0
             for freq in self.y:

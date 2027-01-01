@@ -52,11 +52,15 @@ class Averaging(NamedTuple):
     high: float = 1.0
     low: int = 1
     sub_hz: int = 1
+    ten_mhz: int = 1
+    one_mhz: int = 1
+    hundred_uhz: int = 1
+    ten_uhz: int = 1
 
     @classmethod
     def from_fields(cls, values):
         # The JSON transport represents the immutable tuple as an array.
-        if not isinstance(values, (list, tuple)) or len(values) != len(cls._fields):
+        if not isinstance(values, (list, tuple)) or len(values) not in (3, len(cls._fields)):
             raise ValueError("阻抗平均设置字段不完整")
         result = cls(*values)
         result.validate()
@@ -67,8 +71,13 @@ class Averaging(NamedTuple):
             raise ValueError("高频平均因子应为 0.1 至 4")
         if type(self.low) is not int or not 1 <= self.low <= 256:
             raise ValueError("低频平均数应为 1 至 256 的整数")
-        if type(self.sub_hz) is not int or not 1 <= self.sub_hz <= 25:
-            raise ValueError("0.1 至 1 Hz 积分周期数应为 1 至 25 的整数")
+        for band, (n, limit) in enumerate(zip(self[2:], (25, 25, 25, 25, 4), strict=True), 1):
+            if type(n) is not int or not 1 <= n <= limit:
+                raise ValueError(f"低频第 {band} 档积分周期数应为 1 至 {limit} 的整数")
+
+    def recorded(self, low):
+        # Preserve the original three-value VLT shape for an unchanged plan.
+        return self[:3] if low >= 0.1 and self[3:] == (1, 1, 1, 1) else self
 
     @property
     def split(self):
@@ -197,7 +206,8 @@ def supports_grid(low, high, density):
     return (
         type(low) in (int, float)
         and type(high) in (int, float)
-        and 0.1 <= low < high <= 100_000
+        and 0.00001 <= low < high <= 100_000
+        and high >= 0.0001
         and type(density) is int
         and 1 <= density <= 100
     )
@@ -212,7 +222,10 @@ def tones(low, high, density):
 def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, averaging=Averaging()):
     averaging.validate()
     if not supports_grid(low, high, density):
-        raise ValueError("当前 IMP 傅里叶和积分时钟支持 0.1 至 100000 Hz，每十倍频程 1 至 100 点")
+        raise ValueError("IMP 低频下限 10 µHz，高频起点 0.1 mHz 至 100 kHz，每十倍频程 1 至 100 点")
+    if low < 0.0001 and density == 99:
+        # 708217 dispatches 1398 == 99 to a different sweep routine.
+        raise ValueError("最低频段每十倍 99 点使用另一原厂扫描模式，当前不支持")
     low, high = single(low), single(high)
     result = []
     # 7952B0, 796C1D. Each 2048-bin receiver first searches its own
@@ -255,6 +268,7 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
                 adaptive=adaptive,
                 average=averaging.low,
                 sub_hz=averaging.sub_hz,
+                lower_cycles=averaging[3:],
             )
         )
     if len(result) < 3:
@@ -393,7 +407,7 @@ class Sweep:
             )
         if first.integrated:
             bw = 3 if self.high > 100 else 4 if self.high > 10 else 5 if self.high > 1 else 6
-            filters = lockin.SLOW_FILTERS if first.n == lockin.LONG else lockin.FILTERS
+            filters = first.filters
             init = (
                 (_packet(9, 1, 1), 5),
                 (_packet(98, 0, 0, 1, 0, 0, 0, 0), 0),

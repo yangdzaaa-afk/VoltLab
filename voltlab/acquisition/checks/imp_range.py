@@ -11,7 +11,7 @@ from .common import SENSITIVITY
 
 FIRST = 3
 FFT_MAX = 7
-MAX_CODE = 10
+MAX_CODE = 12
 PILOT_BYTES = 8
 
 
@@ -44,12 +44,15 @@ def manual(tone, code):
     row = next(words for low, words in _MANUAL if grid >= low)
     word = row[code - 1]
     if tone.integrated:
-        base = 7 if hz > 10 else 8 if hz > 1 else 9 if hz > 0.1 else 10
+        # 7C6900 compares binary32 frequencies to binary64 thresholds.
+        # In particular the nominal 10 µHz endpoint can round either way.
+        base = next((b for b in range(7, 14) if hz > 10.0 ** (8 - b)), 0)
     else:
         base = 4 if tone.high else 5 if hz >= 1000 else 6 if hz >= 100 else 7
     band = max(0, min(6, base - (word & 15)))
-    # The final sub-0.1 Hz filter wait expands from 5 to 30 ms.
-    settle = 140 if tone.integrated and hz < 0.1 else 115
+    # The low-pass range can saturate before the frequency decade.
+    corner = band + (word & 15)
+    settle = 110 + (30 * 10 ** (corner - 10) if tone.integrated and corner >= 10 else 5)
     return (_packet(120, word), 5), (_packet(117, band), settle)
 
 
@@ -62,7 +65,7 @@ def sensitivity(code):
 def ceiling(tone):
     # 7920E3..7920F4. Use the receiver, not a rounded boundary frequency.
     if tone.integrated:
-        return FFT_MAX + tone.decade
+        return min(MAX_CODE, FFT_MAX + tone.decade)
     return 5 if tone.high else 7 if tone.interleaved else 6
 
 
@@ -86,7 +89,7 @@ def probe_steps(plan, code, ratio):
     tone = plan.tones[0]
     yield from select(tone, code)
     yield _packet(5, dac.bias(plan.mv / 1000, ratio)[0], 1), 2
-    yield tone.excitation(plan.amplitude_mv).mux, 5
+    yield tone.excitation(plan.amplitude_mv).mux, tone.drive_wait_ms if tone.integrated else 5
     if tone.integrated:
         yield tone.request(), 0
     else:
@@ -174,7 +177,7 @@ class Feedback:
         upper, lower = ((k - 128) * 10 / 128 for k in raw[-2:])
         peak = max(upper, -lower)
         span = upper - lower
-        slow = self.tone.decade == 3
+        slow = self.tone.decade >= 3
         bound = single(2.4) if self.code == 1 else 4.75
         over = peak > bound
         if over or (not slow and span > single(1.6)):
