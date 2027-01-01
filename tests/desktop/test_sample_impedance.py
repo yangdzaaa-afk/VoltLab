@@ -656,7 +656,7 @@ def test_sweep_grid_rejects_unencoded_receiver_paths():
     for params in (
         dict(low=".05"),
         dict(high="100001"),
-        dict(high="5000", auto="on"),
+        dict(high="100001", auto="on"),
         dict(low=".25", auto="on"),
     ):
         with pytest.raises(ValueError):
@@ -722,3 +722,47 @@ def test_impedance_quiet_fault_blocks_first_window_and_successor(api, sample):
     else:
         assert session.trace["quiet"]["partial_hex"] == "01"
     assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["band_retry"], indirect=True)
+def test_auto_fft_handoff_retries_once_and_reopens(api, sample):
+    from voltlab.acquisition.checks import imp_range
+
+    row = peer.experiment(auto="on", high="100000", ppd="2", amp="7.5")
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    name, (_, _, _, frequency) = items[0]
+    assert state == "complete" and len(set(frequency)) == 7
+    assert [len(raw) for raw in name.frames] == [12288] * 5 + [6144] * 2
+    trace = name.metadata["样品采集核查"]
+    saved = trace["series"]["autorange"]
+    assert len(bytes.fromhex(saved["scout"])) == 12288
+    [retry] = saved["repeats"]
+    assert retry["index"] == 6 and retry["code"] == 5 and len(bytes.fromhex(retry["raw_hex"])) == 6144
+    assert np.array_equal(name.source["电流灵敏度 / (A V⁻¹)"], [imp_range.sensitivity(4)] * 7)
+    assert [s["slot"] for s in trace["steps"] if s["slot"] in (99, 100)] == [99] * 7 + [100] * 3
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_auto_stop_at_end_of_high_fft_band(api, sample):
+    name = _stop_window(api, sample, peer.experiment(auto="on", high="100000", ppd="2"))
+    assert list(map(len, name.frames)) == [12288] * 3
+    assert all(s["slot"] != 100 for s in name.metadata["样品采集核查"]["steps"])
+
+
+def test_auto_high_frequency_pilot_uses_narrow_adc_and_current_limit():
+    import struct
+
+    from voltlab.acquisition import sample_impedance
+    from voltlab.acquisition.checks import imp_range
+    from voltlab.experiments import sample_route
+
+    plan, program, _ = sample_route.resolve(peer.experiment(auto="on", high="100000", ppd="2"))
+    limits = dict(minPotentialV=-0.3, maxPotentialV=0.3, maxCurrentA=0.0003)
+    narrow = [dict(r) for r in peer.ROWS]
+    narrow[1].update(zero=-0.01, gain=0.98)
+    spec, _, _ = sample_impedance.parameters(plan, program, narrow, 1.0, limits)
+    raw = struct.pack("<HHI", 32768 + 1500, 32768 - 1500, 32768 * 2048)
+    assert not imp_range.Feedback(spec, 0.0003).probe(raw, 1)
+    with pytest.raises(IOError, match="越限"):
+        imp_range.Feedback(spec, 0.00023).probe(raw, 1)

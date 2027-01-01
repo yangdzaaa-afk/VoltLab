@@ -101,8 +101,6 @@ class Tone:
 
     def request(self, amplitude_mv=5, *, pilot=False):
         ac = self.excitation(amplitude_mv)
-        if pilot and not self.interleaved:
-            raise ValueError("该采样方式未核对激励幅值或试读")
         hi, lo = divmod(self.word, 16384)
         if self.interleaved:
             return _packet(
@@ -139,8 +137,8 @@ class Tone:
             0,
             1,
             2,
-            1,
-            spectral.DIVISOR,
+            0 if pilot else 1,
+            2 if pilot else spectral.DIVISOR,
             self.ticks,
             65536 - self.ticks * 2,
             0,
@@ -333,7 +331,7 @@ class Sweep:
             *init,
         )
 
-    def steps(self, index, x, ratio, *, code=None):
+    def steps(self, index, x, ratio, *, code=None, retry=False):
         if self.automatic != (code is not None):
             raise ValueError("自动量程需要上一窗的实际阻抗")
         tone = self.tones[index]
@@ -347,9 +345,9 @@ class Sweep:
                 amplitude_mv=self.amplitude_mv,
             )
             return
-        if index and self.tones[index - 1].high != tone.high:
+        if index and not retry and self.tones[index - 1].high != tone.high:
             yield from LOW
-        if index and tone.interleaved and not self.tones[index - 1].interleaved:
+        if index and not retry and tone.interleaved and not self.tones[index - 1].interleaved:
             yield from MID_FILTERS
         if self.automatic:
             yield from imp_range.select(tone, code)

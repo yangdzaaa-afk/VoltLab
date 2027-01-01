@@ -96,10 +96,12 @@ def transcript(row, fault=None, *, clock=None):
         spec = p.from_adc(ROWS, external=True) if sweep else None
         if auto:
             probes = [(3, 65), (4, 3277), (3, 65)] if fault == "pilot_fall" else [(3, 655)]
+            if p.tones[0].high:
+                probes = [(3, 1500)]  # 2.5 V ADC span, well above the initial gain-up threshold
             for code, delta in probes:
                 for pkt, _ in imp_range.probe_steps(p, code, 1.0):
                     pilot = struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * p.tones[0].n)
-                    tx(pkt, pilot if pkt[0] == 100 else b"")
+                    tx(pkt, pilot if pkt[0] in (99, 100) else b"")
             initial = replace(spec, code=code)
             scout = waveform(initial, 1)
             tx(p.tones[0].request(p.amplitude_mv), scout)
@@ -119,10 +121,14 @@ def transcript(row, fault=None, *, clock=None):
         for i, x in enumerate(p.positions()):
             if sweep:
                 code = imp_range.next_code(prior) if auto else None
+                if auto and not p.tones[i].interleaved:
+                    # The synthetic resistor gives about 1 kΩ on both split FFT receivers.
+                    code = 4
                 if auto and fault == "pilot_fall":
                     code = 3
-                if auto and fault in ("range_retry", "range_stop") and i >= 2:
-                    if i == 2:
+                repeat_at = 5 if fault == "band_retry" else 2
+                if auto and fault in ("range_retry", "range_stop", "band_retry") and i >= repeat_at:
+                    if i == repeat_at:
                         assert code == 5
                         retry = _high_gain(waveform(replace(spec, code=5), i + 1), p.tones[i].divider)
                         for pkt, _ in p.steps(i, x, 1.0, code=5):
@@ -141,7 +147,7 @@ def transcript(row, fault=None, *, clock=None):
                 block = waveform(seed, i + 1)
                 if auto:
                     prior = actual.sample(block, i + 1)[0]
-                cmds = p.steps(i, x, 1.0, code=code)
+                cmds = p.steps(i, x, 1.0, code=code, retry=fault == "band_retry" and i == repeat_at)
             else:
                 adjusted = replace(p, range_code=3) if fault == "shift" and i >= 2 else p
                 # A constant ADC pattern on the most sensitive inputs avoids

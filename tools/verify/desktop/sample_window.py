@@ -67,8 +67,8 @@ def main(
         else spectrum.experiment()
     )
     if sweep_auto:
-        sweep = spectrum.experiment(auto="on", amp="7.5")
-    sweep_count = 16 if synchronized else 6
+        sweep = spectrum.experiment(auto="on", amp="7.5", high="100000", ppd="2")
+    sweep_count = 16 if synchronized else 7 if sweep_auto else 6
     if sweep_grid:
         sweep = spectrum.experiment(high="620", low="0.25", ppd="7", qt="0.16")
         sweep_count = 26
@@ -183,7 +183,7 @@ def main(
 
             wire.read = pace
         elif impedance:
-            wire = spectrum.transcript(sweep, "range_retry" if sweep_auto else None).wire
+            wire = spectrum.transcript(sweep, "band_retry" if sweep_auto else None).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -749,11 +749,12 @@ def main(
                 md = items[0][0].metadata
                 [extra] = md["样品采集核查"]["series"]["autorange"]["repeats"]
                 assert (
-                    extra["index"] == 3
+                    extra["index"] == 6
                     and extra["code"] == 5
                     and len(bytes.fromhex(extra["raw_hex"])) == 6144
                 )
                 assert len(set(items[0][1][3])) == sweep_count
+                assert list(map(len, items[0][0].frames)) == [12288] * 5 + [6144] * 2
             if synchronized:
                 md = items[0][0].metadata
                 assert md["低频积分工频 / Hz"] == 60 and md["交流有效值 / mV"] == 7.5
@@ -1036,7 +1037,7 @@ if __name__ == "__main__":
     )
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
-        "--sweep-auto", action="store_true", help="Check mid-band EIS feedback and same-tone repeats"
+        "--sweep-auto", action="store_true", help="Check cross-band EIS feedback and same-tone repeats"
     )
     mode.add_argument("--synchronized", action="store_true", help="Check 60 Hz high-gain sample EIS")
     mode.add_argument(

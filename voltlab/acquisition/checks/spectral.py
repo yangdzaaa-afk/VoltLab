@@ -729,7 +729,7 @@ def run_windows(
                     if cancel():
                         series["state"] = "cancelled"
                         return
-                    if packet[:2] == b"\x64\x00":
+                    if packet[0] in (99, 100):
                         probe = read_window(packet, imp_range.PILOT_BYTES, 0.8, 1)
                         last = 1
                         evidence["pilots"].append(probe.hex())
@@ -752,7 +752,7 @@ def run_windows(
                 raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
             if automatic:
-                feedback.select(prior)
+                feedback.select(prior, i + 1)
                 active = replace(spec, code=feedback.code)
                 commands = feedback.commands(plan, i, x, ratio)
             elif selection is not None:

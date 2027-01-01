@@ -1,4 +1,4 @@
-"""Run only the 21.02 mid-band automatic sweep in memory. No serial or vendor UI."""
+"""Run the 21.02 automatic FFT sweep in memory. No serial or vendor UI."""
 
 import argparse
 import struct
@@ -31,13 +31,14 @@ class MidHost(SweepHost):
 
     def observe(self, em, addr, *args):
         InternalHost.observe(self, em, addr, *args)
-        if addr != 0x7CC592 or self.frames[-1][0] != 100:
+        if addr != 0x7CC592 or self.frames[-1][0] not in (99, 100):
             return
         n = self.get(OBJ + 0x1B88)
         div = self.get(OBJ + 0x1B9C)
         sens = self.f(0x1E5C)
-        assert n == 1024 and self.cursor == len(self.rx)
-        assert len(self.blocks) <= self.plan.count + imp_range.MAX_CODE - 1 and len(self.pilots) <= 7
+        interleaved = self.frames[-1][0] == 100
+        assert n == (1024 if interleaved else 2048) and self.cursor == len(self.rx)
+        assert len(self.blocks) <= self.plan.count + self.retry_limit and len(self.pilots) <= 7
         if self.inputs is not None:
             raw = next(self.inputs)
         elif callable(self.signal):
@@ -59,14 +60,15 @@ class MidHost(SweepHost):
                 delta = round(32768 / 10 * current / sens)
                 raw = struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * n)
         if self.get(OBJ + 0x1B94):
-            assert div == 5 and len(raw) == n * 6
+            assert div == (5 if interleaved else 63) and len(raw) == n * 6
             self.blocks.append((sens, raw))
         else:
-            assert div == 1 and len(raw) == 8
+            assert div == (1 if interleaved else 2) and len(raw) == 8
             self.pilots.append(raw)
         self.rx += raw
 
     def compare(self, plan, spec, ratio, *, signal=None, inputs=None, check=None):
+        self.retry_limit = sum(k - 1 for k in {imp_range.ceiling(t) for t in plan.tones})
         self.inputs = iter(inputs) if inputs is not None else None
         self.signal = signal
         self.original, self.pilots, self.blocks = [], [], []
@@ -77,7 +79,9 @@ class MidHost(SweepHost):
         # Same interleaved loop as fixed mode. Supply the original user floor,
         # then use the native epilogue at the host cutoff instead of running on.
         self.frames_in = range(plan.count)
-        self.replay(plan, check=check, internal=False, partial=plan.low > 100, **spec.coefficients()[0])
+        self.replay(
+            plan, check=check, internal=False, partial=100 < plan.low < 1000, **spec.coefficients()[0]
+        )
         assert self.cursor == len(self.rx)
         assert self.get(OBJ + 0x1340) == len(self.original) == plan.count
         assert self.inputs is None or next(self.inputs, None) is None
@@ -88,19 +92,21 @@ class MidHost(SweepHost):
             assert f.probe(raw, j) == (j < len(self.pilots))
         expected.append((plan.tones[0].request(plan.amplitude_mv), 0))
         codes = []
+        retry = False
         for j, (sens, raw) in enumerate(self.blocks):
             i = len(codes)
             active = replace(spec, code=f.code)
             assert active.sensitivity == sens
             point, _ = active.sample(raw, i + 1)
             if j:
-                expected.extend(plan.steps(i, point.auxiliary[0], ratio, code=f.code))
-                if f.repeat(point):
+                expected.extend(plan.steps(i, point.auxiliary[0], ratio, code=f.code, retry=retry))
+                retry = f.repeat(point)
+                if retry:
                     continue
                 assert self.original[i] == (point.auxiliary[0], *point.values)
                 codes.append(f.code)
             if len(codes) < plan.count:
-                f.select(point)
+                f.select(point, len(codes) + 1)
         assert len(codes) == plan.count
         expected.extend(plan.finish(plan.count))
         self.check_transactions(expected, 21)
@@ -111,18 +117,21 @@ def _stimulus(pilots, peaks, resistances):
     """Synthetic ADC, keyed by physical windows, including the scout and any repeats."""
 
     def block(host, n, div, sens, gain):
-        if div == 1:
+        span = host.f(0x18A0)
+        if div in (1, 2):
             center, peak = pilots[len(host.pilots)]
-            mid = 32768 + center * 32768 / 10
-            high, low = round(mid + peak * 32768 / 10), round(mid - peak * 32768 / 10)
+            mid = 32768 + center * 32768 / span
+            high, low = round(mid + peak * 32768 / span), round(mid - peak * 32768 / span)
             return struct.pack("<HHI", high, low, round(mid * n))
         j = len(host.blocks)
         load = resistances[min(j, len(resistances) - 1)]
         phase = 2 * np.pi * host.get(OBJ + 0x136C) * np.arange(n) / n
         peak = peaks.get(j, min(0.2, 0.38 / (sens * load * gain)))
         voltage = 0.25 if j in peaks else peak * sens * load * gain
-        adc_i = vector((32768 - peak * np.sin(phase) * 32768 / 10) * div)
-        adc_v = vector((32768 + voltage * np.sin(phase) * 32768 / 10) * div)
+        adc_i = vector((32768 - peak * np.sin(phase) * 32768 / span) * div)
+        adc_v = vector((32768 + voltage * np.sin(phase) * 32768 / span) * div)
+        if n == 2048:
+            return adc_i + adc_v
         return np.frombuffer(adc_i + adc_v, np.uint8).reshape(2, n, 3).transpose(1, 0, 2).tobytes()
 
     return block
@@ -154,6 +163,33 @@ def verify_sample(exe):
         assert codes == want and count == len(pilots)
         assert len(host.blocks) == len(want) + 1 + len(peaks)
         print("IMP auto", amp, count, codes, "repeated", len(peaks), "requests", len(host.records))
+
+
+def verify_bands(exe):
+    from tests.desktop.sample_impedance_peer import ROWS, experiment
+    from voltlab.acquisition import sample_impedance
+    from voltlab.experiments import sample_route
+
+    forbid_serial()
+    envelope = dict(minPotentialV=-1.2, maxPotentialV=1.2, maxCurrentA=0.03)
+    # Trigger one repeat on the first bin of each receiver. After a
+    # handoff only the magnitude carries over, never the lower gain cap.
+    for high, amp, load, pilots, peaks, want in (
+        (100000, 7.5, 1000, [0.2], {1: 2.15, 5: 8.1, 8: 8.2}, [3, 3, 3, 3, 3, 4, 4]),
+        (100000, 150, 100000, [0.01, 0.02, 0.2], {}, [5, 5, 5, 5, 5, 6, 6]),
+        (10000, 5, 100000, [0.01] * 4, {}, [6, 6, 6, 7, 7]),
+        (50000, 5, 1000, [1.1, 0.09], {}, [2, 2, 4, 4, 5, 5]),
+    ):
+        row = experiment(ei=".30", amp=str(amp), auto="on", high=str(high), ppd="2")
+        plan, program, _ = sample_route.resolve(row)
+        spec, _, _ = sample_impedance.parameters(plan, program, ROWS, 1.0, envelope)
+        host = MidHost(exe)
+        count, codes = host.compare(
+            plan, spec, 1.0, signal=_stimulus([(0, v) for v in pilots], peaks, [load])
+        )
+        assert codes == want and count == len(pilots)
+        assert len(host.blocks) == len(want) + 1 + len(peaks)
+        print("IMP FFT", high, count, codes, "repeated", len(peaks), "requests", len(host.records))
 
 
 def verify_record(exe, path):
@@ -208,10 +244,13 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--record", type=Path)
     mode.add_argument("--sample", action="store_true")
+    mode.add_argument("--bands", action="store_true", help="Check calibrated FFT receiver handoffs")
     args = parser.parse_args()
     forbid_serial()
     if args.sample:
         verify_sample(args.exe)
+    elif args.bands:
+        verify_bands(args.exe)
     elif args.record:
         print(verify_record(args.exe, args.record))
     else:

@@ -70,10 +70,12 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
     for j, x in enumerate(plan.positions()):
         if j == count:
             break
+        repeated = False
         for retry in repeats:
             if retry["index"] == j + 1:
-                for packet, _ in plan.steps(j, x, ratio, code=retry["code"]):
+                for packet, _ in plan.steps(j, x, ratio, code=retry["code"], retry=repeated):
                     yield packet
+                repeated = True
         if plan.method != "IMP" and codes:
             selected = replace(plan, range_code=codes[j])
             if codes[j] != (codes[j - 1] if j else plan.range_code):
@@ -86,7 +88,11 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
             else:
                 steps = selected.steps(j, x, ratio)
         else:
-            steps = plan.steps(j, x, ratio, code=codes[j]) if codes else plan.steps(j, x, ratio)
+            steps = (
+                plan.steps(j, x, ratio, code=codes[j], retry=repeated)
+                if codes
+                else plan.steps(j, x, ratio)
+            )
         for packet, _ in steps:
             yield packet
     for packet, _ in plan.finish(count):

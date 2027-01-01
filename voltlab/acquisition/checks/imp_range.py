@@ -1,4 +1,4 @@
-"""CHI 21.02 interleaved IMP: probe, independent scout spectrum and per-tone feedback."""
+"""CHI 21.02 FFT IMP: probe, independent scout spectrum and per-tone feedback."""
 
 import math
 import struct
@@ -55,20 +55,22 @@ def manual(tone, code):
 
 def sensitivity(code):
     if type(code) is not int or not 1 <= code <= MAX_CODE:
-        raise ValueError("交织阻抗灵敏度未核对")
+        raise ValueError("阻抗自动灵敏度未核对")
     return SENSITIVITY if code == 4 else single(10.0**-code)
 
 
+def ceiling(tone):
+    # 7920E3..7920F4. Use the receiver, not a rounded boundary frequency.
+    if tone.integrated:
+        raise ValueError("相位积分自动选档尚未核对")
+    return 5 if tone.high else 7 if tone.interleaved else 6
+
+
 def select(tone, code):
-    """Logical sensitivity is distinct from slot 120 and the bandwidth in 117."""
     sensitivity(code)
-    if not tone.interleaved:
-        raise ValueError("阻抗自动档尚未核对此采样方式")
-    if tone.frequency >= 1000:
-        return upper_band(code)
-    word = code if code < 7 else 70
-    band = 6 - min(code, 6) + int(tone.frequency < 100)
-    return (_packet(120, word), 5), (_packet(117, band), 115)
+    if code > ceiling(tone):
+        raise ValueError("超出该频段自动量程上限")
+    return manual(tone, code)
 
 
 def upper_band(code):
@@ -94,27 +96,28 @@ def _pilot(spec, code, raw, attempt, limit, *, sample, falling):
         raise ValueError("自动量程试读长度或次数不符")
     scale = sensitivity(code)
     high, low, total = struct.unpack("<HHI", raw)
-    n = spec.tone(1).n
+    first = spec.tone(1)
+    n = first.n
+    span_v, zero, gain, _, _ = spec.calibration(1)
     if high < low or total > 65535 * n:
         raise ValueError("阻抗自动量程试读原码异常")
     upper, lower, mean = (
-        single(single((x - 32768) * 10 / 32768 - spec.adc_zero) / spec.adc_gain)
-        for x in (high, low, single(total) / n)
+        single(single((x - 32768) * span_v / 32768 - zero) / gain) for x in (high, low, single(total) / n)
     )
     span = upper - lower
     if max(abs(upper), abs(lower), abs(mean), span) * scale >= limit:
         raise IOError("阻抗自动量程试读电流或峰峰值越限")
     peak = max(upper, -lower)
-    if peak >= 9.8:
+    if peak >= span_v * 0.98:
         raise IOError("自动量程试读 ADC 饱和")
-    over = peak > (single(2.4) if code == 1 else 4.75)
+    over = peak > (single(2.49) if first.high else single(2.4) if code == 1 else 4.75)
     if over or span > single(1.6):
         if not sample or code <= 1 or attempt == 7:
             raise IOError("阻抗试读需要超出当前范围的量程，已停止")
         # 798CD1 and 798D3E are different branches. A span-driven
         # downshift prevents increasing the gain again on this sweep.
-        return code - 1, falling or not over
-    if not falling and span <= single(0.1) and code < MAX_CODE and attempt < 7:
+        return code - 1, falling or not first.interleaved or not over
+    if not falling and span <= single(0.1) and code < ceiling(first) and attempt < 7:
         return code + 1, falling
     return None, falling
 
@@ -124,12 +127,12 @@ def advance(spec, code, raw, attempt, limit):
     return _pilot(spec, code, raw, attempt, limit, sample=False, falling=False)[0]
 
 
-def _lookup(magnitude, mv, cap):
+def _lookup(magnitude, mv, cap, offset=2.2):
     if not math.isfinite(magnitude) or magnitude <= 0:
         raise ValueError("阻抗模值不能用于选档")
     # 7992F9..799355, including the binary32 RMS value vs. a binary64
     # threshold. Exactly 150 mV already selects the lower gain.
-    value = single(math.log(magnitude)) / single(2.30259) + single(2.2)
+    value = single(math.log(magnitude)) / single(2.30259) + single(offset)
     code = min(cap, int(value) - int(single(mv / 1000) > 0.15))
     sensitivity(code)
     return code
@@ -151,7 +154,8 @@ class Feedback:
         self.sample = spec.limits is not None and not legacy
         self.code = FIRST
         self.falling = False
-        self.cap = MAX_CODE
+        self.tone = spec.tone(1)
+        self.cap = ceiling(self.tone)
 
     def probe(self, raw, attempt):
         change, self.falling = _pilot(
@@ -162,33 +166,42 @@ class Feedback:
         self.code = change
         return True
 
-    def select(self, previous):
+    def lookup(self):
+        offset = 2.2 if self.tone.interleaved else 1.6
+        return _lookup(self.magnitude, self.spec.amplitude_mv, self.cap, offset)
+
+    def select(self, previous, index=1):
         self.magnitude = previous.auxiliary[14]
+        tone = self.spec.tone(index)
+        # The original reuses the previous magnitude across FFT receivers,
+        # but resets any no-rebound cap from the preceding decade.
+        if ceiling(self.tone) != ceiling(tone):
+            self.falling = False
+            self.cap = ceiling(tone)
+        self.tone = tone
         if self.falling:
             self.cap = min(self.cap, self.code)
-        self.code = (
-            _lookup(self.magnitude, self.spec.amplitude_mv, self.cap)
-            if self.sample
-            else next_code(previous)
-        )
+        self.code = self.lookup() if self.sample else next_code(previous)
 
     def commands(self, plan, i, x, ratio):
+        retry = False
         while True:
             code = self.code
-            yield from plan.steps(i, x, ratio, code=code)
+            yield from plan.steps(i, x, ratio, code=code, retry=retry)
             if self.code == code:
                 return
+            retry = True
 
     def repeat(self, point):
         # 799738..79979A. Only called after the full ADC window, peak
         # current, voltage and fundamental bins have all been validated.
-        if not self.sample or point.auxiliary[15] <= (2 if self.code == 1 else 8):
+        if not self.sample or point.auxiliary[15] <= (2 if self.tone.high or self.code == 1 else 8):
             return False
         if self.code <= 1:
             raise IOError("当前频点需要超出 0.1 A/V 的档位，已停止")
         self.magnitude = single(self.magnitude / 10)
         self.cap = min(self.cap, self.code - 1)
-        self.code = _lookup(self.magnitude, self.spec.amplitude_mv, self.cap)
+        self.code = self.lookup()
         return True
 
 
@@ -226,11 +239,13 @@ def restore(spec, saved, frames, limit, *, stopped=False):
     if type(scout) is not str or len(scout) != 2 * spec.frame_size(1):
         raise ValueError("自动量程预读窗长度不符")
     repeats = saved.get("repeats", [])
+    # A range can fall at most once per gain step in each receiver.
+    bands = {ceiling(spec.tone(i)) for i in range(1, spec.length + 1)}
     if (
         type(repeats) is not list
         or "repeats" in saved
         and (not repeats or not selector.sample)
-        or len(repeats) > MAX_CODE - 1
+        or len(repeats) > sum(cap - 1 for cap in bands)
     ):
         raise ValueError("自动量程重读次数不符")
     for r in repeats:
@@ -253,7 +268,7 @@ def restore(spec, saved, frames, limit, *, stopped=False):
 
     def replay_repeats(i):
         nonlocal retry
-        selector.select(point)
+        selector.select(point, i)
         while retry and retry["index"] == i:
             if retry["code"] != selector.code:
                 raise ValueError("自动量程重读档位不符")
