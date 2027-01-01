@@ -47,9 +47,11 @@ def supports_sweep(low, high, density, *, automatic=False):
     return mid_band(low, high, density) or (not automatic and split_band(low, high, density))
 
 
-def nominal_grid(scale, high, density):
+def nominal_grid(scale, high, density, *, include_top=True):
     # 795432 / 796D8D / 798749 search by absolute Hz error, lower index on ties.
-    nominal = [single(scale * single(10 ** (j / density))) for j in range(density + 1)]
+    nominal = [
+        single(single(scale) * single(10 ** (j / density))) for j in range(density + int(include_top))
+    ]
     first = min(range(len(nominal)), key=lambda j: abs(single(nominal[j] - high)))
     return reversed(nominal[: first + 1])
 
@@ -58,7 +60,17 @@ def split_grid(low, high, density):
     if not split_band(low, high, density):
         raise ValueError("该参数不属于单一分路 FFT 频段")
     scale = 1000 if high < 10_000 else 10_000
-    for hz in nominal_grid(scale, high, density):
+    yield from split_targets(scale, low, high, density)
+
+
+def decade(scale, high, density):
+    # The native search excludes the common top boundary when the
+    # requested start is at least one percent above it.
+    return nominal_grid(scale, high, density, include_top=high < 10.1 * scale)
+
+
+def split_targets(scale, low, high, density):
+    for hz in decade(scale, high, density):
         # Second nearest-neighbour search over bins 0..2047, not 2048.
         ideal = hz * N / (10 * scale)
         k = min(N - 1, int(ideal) + int(ideal - int(ideal) > 0.5))

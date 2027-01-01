@@ -12,8 +12,9 @@ from functools import lru_cache
 from hashlib import sha256
 
 from ..decoders.adc import single
+from ..ocpt import _clock
 from ..ocpt_run import _packet
-from . import imp_range
+from . import fft_clock, imp_range
 from .alternating import WAVE_QUERY
 from .common import SENSITIVITY
 
@@ -75,6 +76,7 @@ class Integration:
     n: int
     nominal: float | None = field(default=None, kw_only=True)
     native_cycles: int | None = field(default=None, kw_only=True)
+    decade: int = field(default=0, kw_only=True, compare=False)
     integrated = True
     interleaved = False
     high = False
@@ -83,8 +85,14 @@ class Integration:
     size = LENGTH
 
     @property
+    def period(self):
+        # Both products are stored in binary32 before the shared 74E640 timer.
+        return single(1 / single(self.n * self.frequency))
+
+    @property
     def ticks(self):
-        return int(CLOCK / (self.n * self.frequency))
+        reload, prescale, factor = _clock(self.period)
+        return (65536 - reload) * (12 if prescale in (1, 3) else 1) * (factor or 1)
 
     @property
     def synthesized(self):
@@ -92,7 +100,7 @@ class Integration:
 
     @property
     def divider(self):
-        return max(1, self.ticks // 200)
+        return max(1, int(self.period / single(2e-6)))
 
     @property
     def cycles(self):
@@ -105,6 +113,7 @@ class Integration:
         return self.cycles / self.synthesized + 3.0
 
     def request(self):
+        reload, prescale, factor = _clock(self.period)
         return _packet(
             53,
             self.n,
@@ -112,9 +121,9 @@ class Integration:
             self.cycles,
             self.divider,
             0,
-            65536 - self.ticks,
-            0,
-            0,
+            reload,
+            prescale,
+            factor or 0,
             0,
             0,
             65336,
@@ -136,15 +145,25 @@ class Integration:
         yield self.request(), 0
 
 
-def tones(low, high, density):
-    if high <= 100:
-        yield Integration(float(high), LONG if high == 1 else SHORT)
-    for scale in (10, 1, 0.1):
-        if scale < low or scale >= high:
+def tones(low, high, density, *, preceding=False, code=4, line_hz=50):
+    # 799C9E/79AFCB/79C2AA. The native phase integrator compares its
+    # stored frequency with the floor only after publishing each point.
+    bands = ((10, 10.01, 99.9, SHORT), (1, 1.01, 9.99, SHORT), (0.1, 0.101, 0.999, LONG))
+    for band, (scale, start, floor, n) in enumerate(bands, 1):
+        if high <= start or low >= floor:
             continue
-        for j in reversed(range(density)):
-            f = single(single(10 ** (j / density)) * single(scale))
-            yield Integration(f, LONG if scale < 1 else SHORT)
+        for f in fft_clock.decade(scale, high, density):
+            # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
+            # The first window on a phase-only sweep uses the initial gain.
+            if preceding and code > 7:
+                adjusted, cycles = synchronized(f, line_hz)
+                t = Integration(adjusted, n, native_cycles=cycles, nominal=f, decade=band)
+            else:
+                t = Integration(f, n, decade=band)
+            yield t
+            if t.frequency < low:
+                return
+            preceding = True
 
 
 @dataclass(frozen=True)

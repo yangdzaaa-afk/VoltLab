@@ -34,8 +34,7 @@ BANDS = (
     (100, 80000, 10),
     *lockin.BANDS,
 )
-# Independently replayed external 21.02 low-frequency sweeps (cache hit/miss).
-# Internal-resistor BANDS remain unchanged; do not extrapolate density or endpoints.
+# Legacy external diagnostic profiles. Sample acquisition uses the native grid.
 EXTERNAL_LOW_BANDS = ((0.1, 100, 5), (1, 1000, 5), (1, 80000, 5))
 FILTERS = ((_packet(116, 6), 5), (_packet(118, 0), 100))
 LOW = ((_packet(9, 1, 1), 5), *FILTERS)
@@ -88,7 +87,8 @@ class Tone:
 
     def stop_drive(self, amplitude_mv):
         ac = self.excitation(amplitude_mv)
-        return _packet(98, 0, 0, self.prescale, self.word, 0, 0, ac.coarse)
+        hi, lo = divmod(self.word, 16384)
+        return _packet(98, 0, 0, self.prescale, lo, hi, 0, ac.coarse)
 
     def setting(self, code=4, amplitude_mv=5):
         return (
@@ -153,79 +153,59 @@ def mid_tone(bin_):
     return Tone(freq, word, 10000, False, True)
 
 
-@lru_cache(maxsize=len(BANDS), typed=True)
+def supports_grid(low, high, density):
+    """Physical sweep grid. Fixture approval belongs to resolve(), not the codec."""
+    return (
+        type(low) in (int, float)
+        and type(high) in (int, float)
+        and 0.1 <= low < high <= 100_000
+        and type(density) is int
+        and 1 <= density <= 100
+    )
+
+
+@lru_cache(maxsize=128, typed=True)
 def tones(low, high, density):
-    if fft_clock.mid_band(low, high, density):
-        result = []
-        for hz in fft_clock.nominal_grid(100, high, density):
-            ideal = hz * MID_N / 5000
+    return program_tones(low, high, density, 4)
+
+
+@lru_cache(maxsize=128, typed=True)
+def program_tones(low, high, density, code, line_hz=50):
+    if not supports_grid(low, high, density):
+        raise ValueError("当前 IMP 傅里叶和积分时钟支持 0.1 至 100000 Hz，每十倍频程 1 至 100 点")
+    low, high = single(low), single(high)
+    result = []
+    # 7952B0, 796C1D. Each 2048-bin receiver first searches its own
+    # logarithmic grid. The 28-bit synthesizer then quantizes a second time.
+    for scale in (10_000, 1000):
+        if high > scale + 0.0001 and low < 10 * scale - 0.0001:
+            for target in fft_clock.split_targets(scale, low, high, density):
+                word, f, ticks = fft_clock.tune(target)
+                result.append(Tone(f, word, ticks, scale == 10_000))
+    if high > 100.0001 and low < 999.9999:
+        for nominal in fft_clock.decade(100, high, density):
+            ideal = nominal * MID_N / 5000
             tone = mid_tone(int(ideal) + int(ideal - int(ideal) > 0.5))
-            # 21.02 (799C5C) counts down to bin 20 even inside the decade.
-            # Keep the legacy 100 Hz endpoint, but stop before crossing an
-            # interior floor, including any rounding down by the synthesizer.
+            # 799C5C continues to bin 20. Keep the 100 Hz endpoint,
+            # but do not cross an interior user floor in this receiver.
             if low > 100 and tone.synthesized < low:
                 break
             result.append(tone)
-        if len(result) < 3:
-            raise ValueError("下限以上不足三个交织频点，请增大频率范围或每十倍频点数")
-        return tuple(result)
-    if fft_clock.split_band(low, high, density):
-        result = []
-        for target in fft_clock.split_grid(low, high, density):
-            word, f, ticks = fft_clock.tune(target)
-            result.append(Tone(f, word, ticks, high > 10_000))
-        if len(result) < 3:
-            raise ValueError("所选区间不足三个原厂频点，请增大频率范围或每十倍频点数")
-        return tuple(result)
-    if (low, high, density) not in BANDS:
-        raise ValueError("请核对已验证的阻抗频段和密度")
-    result = []
-    for scale in (10_000, 1000) if high > 1000 else ():
-        for j in reversed(range(density)):
-            # 21.02 selects the nearest frequency on its initial 2048-bin
-            # grid; the 28-bit synthesizer then quantizes this a second time.
-            nominal = single(scale * single(10 ** (j / density)))
-            candidate = int(nominal * spectral.N / (10 * scale) + 0.5)
-            if candidate == 1003:
-                candidate += 1
-            f0 = single(candidate * (10 * scale) / spectral.N)
-            if not 0.99 * low <= f0 <= 1.01 * high:
-                continue
-            word, f, ticks = fft_clock.tune(f0)
-            result.append(Tone(f, word, ticks, scale == 10_000))
-    if low <= 100 and high > 100:
-        # In the interleaved branch the host plots the target FFT grid. Do
-        # not silently substitute the DDS frequency of the preceding branch.
-        for bin_ in MID_BINS[density]:
-            tone = mid_tone(bin_)
-            if (result and bin_ == 205) or tone.frequency > high * 1.01:
-                continue
-            result.append(tone)
     if low < 100:
-        result.extend(lockin.tones(low, high, density))
-    return tuple(result)
-
-
-@lru_cache(maxsize=128)
-def program_tones(low, high, density, code, line_hz=50):
-    nominal = tones(low, high, density)
-    if code <= 7 or low >= 100:
-        return nominal
-    # 21.02 synchronizes integrated windows on its high-gain branches only.
-    # Never retune FFT windows or mutate the cached nominal grid.
-    result = []
-    for tone in nominal:
-        if tone.integrated:
-            frequency, cycles = lockin.synchronized(tone.frequency, line_hz)
-            tone = replace(tone, frequency=frequency, native_cycles=cycles, nominal=tone.frequency)
-        result.append(tone)
+        result.extend(
+            lockin.tones(low, high, density, preceding=bool(result), code=code, line_hz=line_hz)
+        )
+    if len(result) < 3:
+        if 100 <= low < high <= 1000:
+            raise ValueError("下限以上不足三个交织频点，请增大频率范围或每十倍频点数")
+        raise ValueError("所选区间不足三个原厂频点，请增大频率范围或每十倍频点数")
     return tuple(result)
 
 
 @dataclass(frozen=True)
 class Sweep:
     low: float
-    high: int
+    high: float
     density: int
     method = "IMP"
     interval = 1.0
@@ -283,6 +263,14 @@ class Sweep:
             amplitude_mv=self.amplitude_mv,
         )
 
+    def check_fixture(self, external):
+        # Legacy diagnostics have a separate reviewed USB path. A
+        # decodable sample grid does not authorize running it there.
+        cfg = dict(method=self.method, low=self.low, high=self.high, density=self.density)
+        resolve(cfg, external=external)
+        if external and self.low < 100 and (self.low, self.high, self.density) not in EXTERNAL_LOW_BANDS:
+            raise ValueError("该低频组合不属于外接台架自检")
+
     def excitation_bands(self):
         """Group consecutive native windows by their physical receiver."""
         bands = []
@@ -319,7 +307,7 @@ class Sweep:
                 (lockin.WAVE_QUERY, 0),
             )
         if first.integrated:
-            bw = {1: 6, 10: 5, 100: 4}[self.high]
+            bw = 3 if self.high > 100 else 4 if self.high > 10 else 5 if self.high > 1 else 6
             filters = lockin.SLOW_FILTERS if first.n == lockin.LONG else lockin.FILTERS
             init = (
                 (_packet(9, 1, 1), 5),
@@ -327,12 +315,17 @@ class Sweep:
                 (_packet(9, 1, 1), 5),
                 *filters,
             )
+        # The initial front end is selected from the requested upper
+        # frequency, before 100 kHz is mapped to the last 2048-bin target.
+        top = single(self.high) == 100_000
+        if top:
+            bw = 2
         fc = (_packet(6, 1, bw, 1), 100)
         return (
             *base[:17],
             *extra,
             *base[9:11],
-            (_packet(120, 3), 5),
+            (_packet(120, 34 if top else 3), 5),
             (_packet(117, bw), 115),
             fc,
             fc,
@@ -345,7 +338,7 @@ class Sweep:
             raise ValueError("自动量程需要上一窗的实际阻抗")
         tone = self.tones[index]
         if tone.integrated:
-            if self.high > 10 and index and self.tones[index - 1].frequency == 10:
+            if index and tone.decade == 2 and getattr(self.tones[index - 1], "decade", None) == 1:
                 yield from lockin.FILTERS
             yield from tone.steps(
                 self.tones[index - 1] if index else None,
@@ -373,6 +366,16 @@ class Sweep:
         stop = ()
         if tail and tail.interleaved:
             stop = ((tail.stop_drive(self.amplitude_mv), 0), (_packet(9, 1, 1), 5))
+        elif tail and not tail.integrated and last in (None, self.count):
+            # A split sweep that consumes bin 205 leaves the receiver
+            # differently from one cut short inside the same decade.
+            scale = 10_000 if tail.high else 1000
+            if tail.word == fft_clock.tune(single(205 * 10 * scale / spectral.N))[0]:
+                if tail.high and single(self.low) < 9999.9999:
+                    stop = LOW
+                else:
+                    off = (_packet(9, 1, 1), 5)
+                    stop = (*((off,) if tail.high else ()), (tail.stop_drive(self.amplitude_mv), 0), off)
         return (
             *stop,
             (spectral.ZERO, 2),
@@ -425,7 +428,7 @@ class Input(spectral.WindowInput):
     method: str
     length: int
     low: float
-    high: int
+    high: float
     density: int
     adc_zero: float
     adc_gain: float
@@ -505,15 +508,15 @@ class Input(spectral.WindowInput):
         return raw, tone.n, tone.divider
 
     def __post_init__(self):
-        p = resolve(
-            dict(method=self.method, low=self.low, high=self.high, density=self.density),
-            external=self.external,
-        )
-        if type(self.external) is not bool or (
-            self.external and p.low < 100 and (p.low, p.high, p.density) not in EXTERNAL_LOW_BANDS
-        ):
-            raise ValueError("未核对该外接阻抗采样路径")
-        if type(self.length) is not int or self.length != p.count:
+        if type(self.external) is not bool or self.method != "IMP":
+            raise ValueError("阻抗采样路径与方法不符")
+        if self.external:
+            count = len(program_tones(self.low, self.high, self.density, self.code, self.line_hz))
+        else:
+            count = resolve(
+                dict(method=self.method, low=self.low, high=self.high, density=self.density)
+            ).count
+        if type(self.length) is not int or self.length != count:
             raise ValueError("扫频点数不符")
         imp_range.manual_sensitivity(self.code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):

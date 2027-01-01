@@ -17,6 +17,7 @@ def main(
     impedance=False,
     synchronized=False,
     sweep_auto=False,
+    sweep_grid=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -59,7 +60,7 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    impedance = impedance or synchronized or sweep_auto
+    impedance = impedance or synchronized or sweep_auto or sweep_grid
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
@@ -68,6 +69,9 @@ def main(
     if sweep_auto:
         sweep = spectrum.experiment(auto="on", amp="7.5")
     sweep_count = 16 if synchronized else 6
+    if sweep_grid:
+        sweep = spectrum.experiment(high="620", low="0.25", ppd="7")
+        sweep_count = 26
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -713,6 +717,12 @@ def main(
             assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
             assert ev(visible("各频段的电压增益"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
+            if sweep_grid:
+                assert ev(visible("最长单窗积分约 5.18 秒")) and ev(visible("0.1930698"))
+                assert ev("document.querySelector('#body details:last-of-type table').rows.length") == 27
+                assert not ev("document.querySelector('#body details:last-of-type').open")
+                click("#body details:last-of-type summary")
+                assert ev(visible("717.7734"))
             if synchronized:
                 assert ev(visible("60 Hz 工频同步")) and ev(visible("本机校准的正弦波"))
                 click("#body details summary")
@@ -728,6 +738,9 @@ def main(
             items, opts, state = sessions.load(session.path)
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
             assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
+            if sweep_grid:
+                assert items[0][1][3].tolist() == session.program["frequencyHz"]
+                assert len(items[0][0].frames[-1]) == 50
             if sweep_auto:
                 md = items[0][0].metadata
                 [extra] = md["样品采集核查"]["series"]["autorange"]["repeats"]
@@ -1011,6 +1024,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
+    mode.add_argument(
+        "--sweep-grid", action="store_true", help="Check a fractional floor and a custom EIS grid"
+    )
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
         "--sweep-auto", action="store_true", help="Check mid-band EIS feedback and same-tone repeats"

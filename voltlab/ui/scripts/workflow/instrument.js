@@ -1079,6 +1079,11 @@ function showSampleImpedance(box, program) {
   box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
   box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
     fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.longestIntegrationS) {
+    const seconds = Math.ceil(program.longestIntegrationS * 100) / 100
+    box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + seconds +
+      t(' 秒。点停止后会收完当前窗再退出。', ' s. Stop waits for the active window to finish.')))
+  }
   if (program.lineFrequencyHz) {
     const details = el('details')
     const hz = program.lineFrequencyHz + ' Hz'
@@ -1468,7 +1473,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     const last = reviewed.frequencyHz[reviewed.frequencyHz.length - 1]
     const high = Number(reviewed.raw?.high)
     const low = Number(reviewed.raw?.low)
-    if ((we1 || sample) && low > 100 && high <= 1000) box.append(el('p', instrumentLabel(
+    if ((we1 || sample) && low > 100 && low < 1000) box.append(el('p', instrumentLabel(
       '下一个合成器频率低于设定下限时，VoltLab 将结束扫频。原厂 21.02 会继续扫到本频段末端。',
       'VoltLab ends the sweep before the synthesized frequency falls below your limit. CHI 21.02 continues to the end of this band.'
     )))
@@ -1477,9 +1482,25 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
       box.append(el('p', instrumentLabel('设定 ', 'Requested ') + high + ' → ' + low + ' Hz · ' + instrumentLabel('原厂频点 ', 'Native grid ') + actual))
       if (first > high || last < low) box.append(el('strong', instrumentLabel('取整后有频点超出设定区间。请核对首末频点。', 'The native grid extends beyond the requested range. Check the first and last frequencies.')))
     }
-    box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints + instrumentLabel(' 点；已核对原厂频率格实际 ', ' points; checked native grid ') + program.points + instrumentLabel(' 点。原厂图上频点 Hz：', ' points. Native plotted grid, Hz: ')))
-    box.append(el('p', reviewed.frequencyHz.map(f => Number(f.toPrecision(7))).join(', ')))
-    box.append(el('p', instrumentLabel('合成器实际频率 Hz：', 'Synthesized frequencies, Hz: ') + reviewed.synthesizedHz.map(f => Number(f.toPrecision(7))).join(', ')))
+    box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints +
+      instrumentLabel(' 点 · 实际扫频 ', ' points · Actual sweep ') + program.points + instrumentLabel(' 点', ' points')))
+    const grid = el('details')
+    grid.open = reviewed.frequencyHz.length <= 20
+    grid.append(el('summary', instrumentLabel('对照原厂图上频点与合成器实际频率', 'Compare plotted and synthesized frequencies')))
+    const table = el('table')
+    const header = el('tr')
+    for (const label of ['#', instrumentLabel('图上频点 / Hz', 'Plotted / Hz'), instrumentLabel('合成器 / Hz', 'Synthesized / Hz')]) {
+      header.append(el('th', label))
+    }
+    table.append(header)
+    reviewed.frequencyHz.forEach((f, i) => {
+      const row = el('tr')
+      row.append(el('td', String(i + 1)), el('td', String(Number(f.toPrecision(7)))),
+        el('td', String(Number(reviewed.synthesizedHz[i].toPrecision(7)))))
+      table.append(row)
+    })
+    grid.append(table)
+    box.append(grid)
     box.append(el('p', instrumentLabel('阻抗窗接收耗时由工作站决定，不是固定采样间隔。原始记录另存合成器频率。', 'Impedance-window acquisition time is device-dependent, not a fixed sample interval. Synthesizer frequencies are separately retained.')))
   }
   if (varying && !sample) box.append(el('p', instrumentLabel('分段 ', 'Segments ') + reviewed.segmentCount + ' · ' + reviewed.durationSeconds + ' s · ' + instrumentLabel('各段采样间隔 ', 'Segment intervals ') + reviewed.intervalsMs.join(', ') + ' ms'))

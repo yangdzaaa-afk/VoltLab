@@ -79,7 +79,20 @@ const deviceQueue = (() => {
       if(cutoff)d.append(el('p',t('BE 仅在实测电流比或累计电量达到截止且原始记录核对通过后推进。保护时长用尽、手动停止或通信异常会停止整个序列。','BE advances only after a verified measured current-ratio or cumulative-charge endpoint. Guard expiry, an operator stop or communication failure stops the sequence.')))
       if(timed)d.append(el('p',t('IMPT 存点间隔 ', 'IMPT storage interval ')+s.plan.spacingSeconds+' s'+t(' · 逻辑时长 ', ' · logical duration ')+s.plan.durationSeconds+' s'+t('。点数随完整实收窗而变；仅原厂定时截止及三路原始窗复算通过后推进。触发保护、人工停止或失联均停止整个序列。','; stored point count depends on complete received windows. Advance only after native timed completion and verified original windows for all three channels. The reviewed guard, operator stop or lost communication stops the sequence.')))
       if(charge)d.append(el('p',t('i–t 有符号累计电量（取累计值绝对值判断截止，而非逐点绝对值相加）或最长时长达到后，须原码复算及正常退出才推进；停止或通信异常不会推进。最长 ','i-t advances only after original-data verification and normal exit at the absolute signed cumulative charge threshold or maximum duration; operator stop or lost communication never advances. Maximum ')+s.plan.maximumSamples+t(' 点。',' samples.')))
-      if(s.plan.frequencyHz){d.append(el('p',t('实际原厂频率格 / Hz（已核对点数，而非理想预览）：','Checked native frequency grid / Hz (not the ideal preview):')+s.plan.frequencyHz.join(', ')));if(s.plan.frequencyHz.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))}
+      if(s.plan.frequencyHz){
+        const frequencies=s.plan.frequencyHz
+        const label=t('实际原厂频率格 / Hz','Native frequency grid / Hz')
+        if(frequencies.length<=20){
+          d.append(el('p',label+'　'+frequencies.join(', ')))
+        }else{
+          const group=el('details')
+          group.append(el('summary',label+' · '+frequencies.length+t(' 点',' points')+' · '+
+            Number(frequencies[0].toPrecision(7))+' → '+Number(frequencies.at(-1).toPrecision(7))))
+          group.append(el('p',frequencies.map(f=>Number(f.toPrecision(7))).join(', ')))
+          d.append(group)
+        }
+        if(!sample&&frequencies.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))
+      }
       if(s.wait)d.append(el('p',s.wait));return d
     })
     const [approve,a]=check(noiseOnly?t('已核对 ECN 专用接线、各项通道和限值，有等待标记时由我确认继续。','I checked ECN wiring, channels and limits for each step. Pause at manual waits.'):sample?t('已核对样品接线、实际参比电位、量程、保护和各项参数。同一接线按顺序测量，有等待标记时由我确认继续。','I verified sample wiring, reference potentials, ranges, limits and all steps. Proceed on the same connection and pause at manual waits.'):t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))

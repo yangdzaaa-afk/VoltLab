@@ -56,10 +56,15 @@ def impedance(method, raw, *, external=False, sample=False):
     amplitude = number(raw["amp"])
     automatic = raw.get("auto", "off") == "on"
     fixed = method in ("impe", "impt")
-    custom = external and method == "eis" and number(raw["low"]) >= 100 and fft_clock.supports_sweep(
-        integer(raw["low"], "低频"), integer(raw["high"], "高频"), integer(raw["ppd"], "每十倍频点数"),
-        automatic=automatic,
-    )
+    custom = False
+    if external and method == "eis":
+        low, high, ppd = number(raw["low"]), number(raw["high"]), integer(raw["ppd"], "每十倍频点数")
+        if sample:
+            custom = 100 <= low < high <= 1000
+        elif low >= 100:
+            custom = fft_clock.supports_sweep(
+                integer(low, "低频"), integer(high, "高频"), ppd, automatic=automatic
+            )
     if automatic and not (custom or fixed and external):
         raise ValueError("自动选档支持外接定频 FFT 和 100 至 1000 Hz 内的单频段交织扫频")
     if fixed:
@@ -106,11 +111,18 @@ def impedance(method, raw, *, external=False, sample=False):
         ):
             raise ValueError("IMP 仅核对了傅里叶高频路径及单次平均、单周期设置")
         high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
-        if not custom and (low, high, ppd) not in dummy.frequency.BANDS and (
-            float(low),
-            float(high),
-            ppd,
-        ) not in dummy.frequency.BANDS:
+        if sample and external:
+            return dict(method="IMP", low=numeric_mv(low), high=numeric_mv(high), density=ppd, **options)
+        if (
+            not custom
+            and (low, high, ppd) not in dummy.frequency.BANDS
+            and (
+                float(low),
+                float(high),
+                ppd,
+            )
+            not in dummy.frequency.BANDS
+        ):
             raise ValueError("请核对已验证的阻抗频段和密度")
         return dict(
             method="IMP",

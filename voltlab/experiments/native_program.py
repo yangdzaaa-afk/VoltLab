@@ -328,7 +328,7 @@ def compile_requests(audit, *, coeff=None):
                             for t in tones
                         ],
                     )
-                if 100 < cfg["low"] < cfg["high"] <= 1000:
+                if 100 < cfg["low"] < 1000:
                     out["hostFrequencyCutoffHz"] = cfg["low"]
                     out["notes"].append(
                         "交织采样在合成器频率低于下限前收尾。原厂 21.02 会继续扫到该频段末端。"

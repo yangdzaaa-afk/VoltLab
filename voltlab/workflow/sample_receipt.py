@@ -23,6 +23,9 @@ def inspect(group, step, items, settings, state, summary):
     if nominal["method"] == "IMP" and "excitationBands" not in frozen["program"]:
         # Pre-calibrated-table VLTs are checked against their original schema.
         nominal.pop("excitationBands")
+    if nominal["method"] == "IMP" and "longestIntegrationS" not in frozen["program"]:
+        # Older records have no estimated single-window duration.
+        nominal.pop("longestIntegrationS", None)
     program = dict(nominal, sampleEnvelope=envelope)
     raw = audit["operationalPlan"]["fields"]
     check = dict(row=row, scope="sample", raw=raw, coordinateAudit=audit, program=program)

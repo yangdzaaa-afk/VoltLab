@@ -74,8 +74,15 @@ class SweepHost(SpectralHost):
             (0x1380, p.density),
             (0x1384, p.density),
             (0x1388, p.density),
+            # Additional low decades, if used. 1398 is also the 708217
+            # reverse-sweep sentinel. Never set unused bands from the editor.
+            *(
+                (key, p.density)
+                for low, key in ((0.1, 0x138C), (0.01, 0x1390), (0.001, 0x1394), (0.0001, 0x1398))
+                if p.low < low
+            ),
             # Manual IMP selectors are one-based and independent by decade.
-            *((key, p.range_code + 1) for key in range(0x13D0, 0x13E8, 4)),
+            *((key, p.range_code + 1) for key in range(0x13D0, 0x13F8, 4)),
             (0x1994, 0x3140000),
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),

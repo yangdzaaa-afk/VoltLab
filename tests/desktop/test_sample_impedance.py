@@ -596,3 +596,61 @@ def test_current_trip_rejects_pilot_or_full_range_change():
     over = peer._high_gain(waveform(active, 1), p.tones[0].divider)
     with pytest.raises(IOError, match="中止"):
         active.sample(over, 1)
+
+
+@pytest.mark.parametrize(
+    ("high", "low", "ppd", "points", "first", "last", "ticks"),
+    [
+        ("100000", "0.1", 12, 73, 99951.03125, 0.10000000149011612, 16276),
+        ("620", "0.25", 7, 26, 717.7734375, 0.19306977093219757, 8430),
+        ("5.8", "0.15", 11, 19, 5.33669900894165, 0.12328467518091202, 13202),
+        ("50", "0.1", 38, 104, 51.34832763671875, 0.10000000149011612, 16276),
+    ],
+)
+def test_sample_grid_uses_native_clocks_independently_of_fixture(
+    high, low, ppd, points, first, last, ticks
+):
+    from voltlab.acquisition import external_impedance
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(low=low, high=high, ppd=str(ppd))
+    p, program, audit = sample_route.resolve(row)
+    with pytest.raises(ValueError):
+        external_impedance.resolve(dict(method="IMP", low=p.low, high=p.high, density=ppd))
+    with pytest.raises(ValueError):
+        p.check_fixture(True)
+    preview = compile_requests(audit)
+    assert preview["frequencyHz"] == program["frequencyHz"] == list(p.positions())
+    assert len(p.tones) == program["points"] == preview["points"] == points
+    assert p.tones[0].frequency == first and p.tones[-1].frequency == last
+    assert p.tones[-1].ticks == ticks
+    assert program["longestIntegrationS"] == p.tones[-1].cycles / p.tones[-1].synthesized
+    assert audit["inputPlan"] == row
+
+
+def test_custom_grid_synchronized_cutoff_and_reopen(api, sample):
+    row = peer.experiment(high="8", low="0.25", ppd="10", lineHz="60", sens="1e-8")
+    run = queued_sweep(api, sample, row)
+    items, settings, state = sessions.load(run.path)
+    name, (_, _, _, f) = items[0]
+    assert state == "complete" and settings["conditionsFrom"] == row
+    assert len(f) == len(name.frames) == 16
+    assert f[0] == 7.943282127380371 and f[-1] == 0.2499999850988388
+    assert f[0] == run.program["nominalFrequencyHz"][0]
+    assert f[-1] != run.program["nominalFrequencyHz"][-1]
+    assert len(run.program["nominalFrequencyHz"]) == len(f)
+    assert f.tolist() == run.program["frequencyHz"]
+
+
+def test_sweep_grid_rejects_unencoded_receiver_paths():
+    from voltlab.experiments import sample_route
+
+    for params in (
+        dict(low=".05"),
+        dict(high="100001"),
+        dict(high="5000", auto="on"),
+        dict(low=".25", auto="on"),
+    ):
+        with pytest.raises(ValueError):
+            sample_route.resolve(peer.experiment(**params))

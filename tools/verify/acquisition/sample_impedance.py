@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from tests.acquisition.test_frequency import waveform
 from tests.desktop.sample_impedance_peer import experiment
 from tools.verify.acquisition.daily_native import forbid_serial
-from tools.verify.acquisition.frequency import SweepHost
+from tools.verify.acquisition.frequency import NativeMidHost, SweepHost
 from tools.verify.acquisition.spectral import OBJ, InternalHost, RangeHost
 from voltlab.acquisition import sample_impedance as driver
 from voltlab.acquisition.checks import frequency as fr
@@ -68,9 +68,16 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
     seed = p.channel(adc, adc, adc, adc)
     ref = replace(p, range_code=4).channel(adc, adc, adc, adc)
     frames = [waveform(seed if t.integrated else ref, i + 1) for i, t in enumerate(p.tones)]
-    h = SweepHost(exe)
+    h = NativeMidHost(exe) if 100 < p.low < 1000 else SweepHost(exe)
+    if isinstance(h, NativeMidHost):
+        # Reuse the native epilogue at the requested interior cutoff.
+        h.requested_low = p.low
+        full = replace(p, low=100)
+        assert full.tones[: p.count] == p.tones and full.finish(p.count) == p.finish()
+    else:
+        full = p
     n = h.verify(
-        p,
+        full,
         frames=frames,
         internal=False,
         cached=cache,
@@ -95,6 +102,26 @@ def manual_ranges(exe):
     cases += [(8, 1, 1000, 60), (9, 1200, 8000, 50), (5, 100, 1000, 50)]
     counts = [manual_one(exe, *case, cache=(case != (8, 0.1, 100, 50))) for case in cases]
     return dict(sweeps=len(cases), points=sum(n for n, _ in counts), requests=sum(n for _, n in counts))
+
+
+def sweep_grids(exe):
+    """Verify native clocks, raw ADC conversions, route and exit across decades."""
+    if not __debug__:
+        raise SystemExit("核对工具需要启用断言")
+    forbid_serial()
+    cases = (
+        (4, 0.1, 100000, 50, 12),  # both split FFT bands, interleaved, and phase
+        (4, 0.25, 620, 50, 7),  # lower endpoint falls between phase windows
+        (4, 0.15, 5.8, 50, 11),  # binary32 timer boundary
+        (4, 0.1, 50, 50, 38),  # more than 101 frequency points
+        (8, 0.25, 8, 60, 10),  # line retuning changes the endpoint
+        (4, 200, 1740, 50, 6),  # cross into the interleaved user cutoff
+        (4, 8000, 100000, 50, 3),  # switch receiver but omit its first point
+        (4, 10000, 90000, 50, 3),  # exhaust the high-frequency receiver
+        (4, 1000, 10000, 50, 3),
+    )
+    results = [manual_one(exe, *args) for args in cases]
+    return len(results), sum(n for n, _ in results), sum(k for _, k in results)
 
 
 def amplitude_sweeps(exe):
@@ -250,8 +277,13 @@ if __name__ == "__main__":
     mode.add_argument(
         "--amplitude", action="store_true", help="Check IMP drive and receiver across bands"
     )
+    mode.add_argument(
+        "--grid", action="store_true", help="Check sample IMP grids and receiver boundaries"
+    )
     mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    if args.grid:
+        replay = sweep_grids
     print(fixed_scales(args.exe) if args.fixed else replay(args.exe))

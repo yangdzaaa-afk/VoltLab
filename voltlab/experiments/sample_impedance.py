@@ -42,7 +42,9 @@ def synchronization(plan):
         return {}
     return dict(
         lineFrequencyHz=plan.line_hz,
-        nominalFrequencyHz=[t.frequency for t in frequency.tones(plan.low, plan.high, plan.density)],
+        nominalFrequencyHz=[
+            (t.nominal or t.frequency) if t.integrated else t.frequency for t in plan.tones
+        ],
         integrationCycles=[t.cycles if t.integrated else None for t in plan.tones],
     )
 
@@ -63,14 +65,12 @@ def resolve(audit):
     details = {}
     dc = [start]
     if method == "IMP":
-        low, high, ppd = cfg["low"], cfg["high"], cfg["density"]
-        if low < 100 and (low, high, ppd) not in frequency.EXTERNAL_LOW_BANDS:
-            raise ValueError("该低频组合的外接相位时钟和收尾尚未核对")
         plan = sweep(fields, cfg)
         details.update(synchronization(plan), excitationBands=plan.excitation_bands())
         tones = plan.tones
-        if not 3 <= len(tones) <= 101:
-            raise ValueError("当前已核对的原厂扫频时钟应包含 3 至 101 个实际频点")
+        phase = [t for t in tones if t.integrated]
+        if phase:
+            details["longestIntegrationS"] = max(t.cycles / t.synthesized for t in phase)
         details.update(
             frequencyHz=[tone.frequency for tone in tones],
             synthesizedHz=[tone.synthesized for tone in tones],
