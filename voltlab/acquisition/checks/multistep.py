@@ -6,6 +6,7 @@ the sampling interval, so no implicit skipping or rounding is necessary.
 """
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock
@@ -76,8 +77,14 @@ def legacy(p):
 
 
 def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, code=None):
-    if type(sample_ms) is not int or not 1 <= sample_ms <= 1000:
-        raise ValueError("STEP 已核对 1 至 1000 ms 整数采样间隔")
+    units = (int,) if code is None else (int, Fraction)
+    if (
+        type(sample_ms) not in units
+        or sample_ms * 1000 % 1
+        or not (334 if code is not None else 1000) <= sample_ms * 1000 <= 1_000_000
+    ):
+        raise ValueError("STEP 实时采样间隔为 334 µs 至 1 s")
+    us = int(sample_ms * 1000)
     if type(cycles) is not int or not 1 <= cycles <= 10000:
         raise ValueError("STEP 需要 1 至 10000 次循环")
     if (
@@ -93,8 +100,11 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
     else:
         dac = native_adc.level(start_mv, code)
         codes = [native_adc.level(m, code) for m in levels]
-    if any(type(t) is not int or not sample_ms <= t <= 10000000 or t % sample_ms for t in durations_ms):
-        raise ValueError("各段时长须为采样间隔的正整数倍，单位 ms")
+    if any(
+        type(t) not in units or not max(1, sample_ms) <= t <= 10000000 or t % sample_ms
+        for t in durations_ms
+    ):
+        raise ValueError("各段时长至少 1 ms 且须为采样间隔的正整数倍")
     dt = single(sample_ms / 1000)
     counts = tuple(t // sample_ms for t in durations_ms)
     # 0x74d40b..0x74d442 truncates the ratio after binary32 conversion.
@@ -108,8 +118,9 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
         raise ValueError("STEP 计划需 2 至 256000 点")
     reload, prescale, factor = _clock(dt)
     # Unlike CA, STEP retains a single 16-bit divisor at long periods.
-    divider = min(65535, int(single((dt - 4 * single(0.0001)) / single(2e-6))))
-    timing = Timing(dt, points, 4, reload, prescale, factor, divider, 0)
+    width = 3 if us <= 810 else 4
+    divider = min(65535, int(single((dt - width * single(0.0001)) / single(2e-6))))
+    timing = Timing(dt, points, width, reload, prescale, factor, divider, 0)
     words = [0] * 152
     # Keep the 72 unused leading words in this version of the request.
     words[72 : 72 + len(counts)] = counts
@@ -119,15 +130,15 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
     words[114:117] = [37, dac, 32768]
     words[122] = RANGE
     words[124:127] = [reload, prescale, factor or 0]
-    words[130:137] = [points & 65535, points >> 16, 1, 1, 4, 0, divider]
+    words[130:137] = [points & 65535, points >> 16, 1, 1, width, 0, divider]
     words[139] = words[143] = cycles
     filt, bandwidth, second = (
         (3, 4, 3)
         if sample_ms < 3
         else (3, 5, 4)
-        if sample_ms < 30
+        if us < 29994
         else (5, 6, 5)
-        if sample_ms < 300
+        if us < 299932
         else (6, 6, 6)
     )
     if code is not None:
@@ -135,7 +146,7 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
         # Native 82 uses the sign of the unquantized initial voltage, even
         # when its DAC word is identical to the one for zero volts.
         words[140] = int(single(start_mv / 1000) < 0)
-        adjust = 8 + sum(sample_ms >= edge for edge in (3, 30, 300))
+        adjust = 8 + sum(us >= edge for edge in (3000, 29994, 299932))
         base = native_adc.step_input(filt, dac, adjust, second, code)
         setup = (*base[:17], *base[9:11], *base[17:])
         return native_adc.Program(timing, setup, _packet(82, *words), _finish())

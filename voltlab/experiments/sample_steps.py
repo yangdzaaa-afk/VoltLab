@@ -1,5 +1,6 @@
 """External CA/CC/STEP. Convert a raw operating plan once, independent of its load."""
 
+from fractions import Fraction
 from struct import unpack_from
 
 from voltlab.acquisition.checks import chrono, multistep
@@ -7,6 +8,12 @@ from voltlab.acquisition.checks import chrono, multistep
 from .bench_impedance import integer, number
 
 METHODS = frozenset(("ca", "cc", "step"))
+
+
+def _milliseconds(value):
+    """Keep sub-millisecond schedules exact without changing legacy integer inputs."""
+    us = integer(number(value) * 1_000_000, "阶跃时间 / µs")
+    return us // 1000 if us % 1000 == 0 else Fraction(us, 1000)
 
 
 def settings(row):
@@ -24,8 +31,8 @@ def settings(row):
             method=m,
             start_mv=start,
             levels=[float(v * 1000) for v, _ in pairs],
-            durations_ms=[integer(t * 1000, "持续 ms") for _, t in pairs],
-            sample_ms=integer(number(f["dt"]) * 1000, "采样 ms"),
+            durations_ms=[_milliseconds(t) for _, t in pairs],
+            sample_ms=_milliseconds(f["dt"]),
             cycles=integer(f["cycles"], "循环次数"),
         )
     if m == "CA":
@@ -42,8 +49,8 @@ def settings(row):
         start_mv=start,
         first_mv=first,
         second_mv=second,
-        hold_ms=integer(number(f["pulse"]) * 1000, "每段毫秒"),
-        sample_ms=integer(number(f["fast"]) * 1000, "采样毫秒"),
+        hold_ms=_milliseconds(f["pulse"]),
+        sample_ms=_milliseconds(f["fast"]),
         segments=integer(f["count"], "阶跃次数"),
     )
 

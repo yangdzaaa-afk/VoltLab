@@ -28,6 +28,7 @@ def main(
     long_impt=False,
     long_it=False,
     fast_it=False,
+    fast_steps=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -140,7 +141,14 @@ def main(
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
-    step_row = step_peer.experiment("cc", qt="0.5", fast="0.025", pulse="1.25", count="4")
+    steps = steps or fast_steps
+    step_row = step_peer.experiment(
+        "cc",
+        qt="0.5",
+        fast="0.00081" if fast_steps else "0.025",
+        pulse="0.0405" if fast_steps else "1.25",
+        count="4",
+    )
     if pulse:
         step_row = step_peer.experiment("swv", ei=".2", ef=".4", si="2", qt="0.5")
         steps = True
@@ -879,6 +887,12 @@ def main(
                     and len(name.source["电流 / A"]) == 200
                 )
                 assert opts["conditionsFrom"]["basis"] == "rhe"
+                if fast_steps:
+                    assert opts["conditionsFrom"]["fields"]["fast"] == "0.00081"
+                    assert name.metadata["每点字节数"] == 3
+                    assert len(name.source["原码字节 1–3 / LE"]) == 200
+                    assert abs(x[-1] - 0.162) < 1e-7
+                    assert list(y) == list(name.source["接收累积电量 / C"])
                 print("CC reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
             return
         if ocp:
@@ -1364,6 +1378,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )
+    mode.add_argument("--fast-steps", action="store_true", help="Check 3-byte charge steps")
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")
     mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")

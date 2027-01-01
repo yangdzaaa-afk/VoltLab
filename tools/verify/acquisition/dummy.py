@@ -307,7 +307,9 @@ class InternalHost(Host):
                     bytes([i % 12 + 1]) + (32780 + i % 10).to_bytes(2, "little") for i in range(n * parts)
                 )
         else:
-            assert (size in (4, 5) or size == 3 and self.plan.method == "SCV") and divider > 0
+            assert (
+                size in (4, 5) or size == 3 and self.plan.method in ("SCV", "CA", "CC", "STEP")
+            ) and divider > 0
         if self.raw is None:
             self.raw = b"".join(
                 (divider * (32760 + (i % 30)) + i).to_bytes(size, "little") for i in range(n * parts)

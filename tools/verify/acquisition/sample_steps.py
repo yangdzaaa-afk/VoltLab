@@ -139,6 +139,69 @@ def design(tech, code, ms, quiet_seconds=0.0, start=0.007954):
     return dict(name="Native " + tech, tech=tech, basis="raw", area="", fields=f)
 
 
+def verify_fast(exe):
+    """Sub-millisecond grids and the first period selecting each width or filter."""
+    forbid_serial()
+    host = Host(exe)
+    total = runs = 0
+    for tech in ("ca", "cc", "step"):
+        grid = [
+            *range(340, 1000, 10),
+            *range(1000, 10001, 100),
+            10001,
+            29993,
+            29994,
+            99977,
+            99978,
+            131471,
+            131472,
+            131473,
+            299931,
+            299932,
+            999770,
+            999771,
+        ]
+        if tech == "step":
+            grid.extend(
+                (
+                    334,
+                    335,
+                    339,
+                    341,
+                    351,
+                    355,
+                    434,
+                    502,
+                    604,
+                    799,
+                    809,
+                    811,
+                    822,
+                    994,
+                    1006,
+                    2112,
+                    2999,
+                    3000,
+                    3001,
+                    16239,
+                    198823,
+                    191001,
+                    1000000,
+                )
+            )
+        else:
+            grid.extend((9997700, 9997701, 10000000))
+        for j, us in enumerate(grid):
+            row = design(tech, j % 12 + 1, Decimal(us) / 1000)
+            total += compare(host, row)
+            runs += 1
+        row = design(tech, 5, Decimal("0.81"), 0.05)
+        for aborted in (False, True):
+            total += compare(host, row, aborted)
+            runs += 1
+    return runs, total
+
+
 def verify(exe):
     forbid_serial()
     host = Host(exe)
@@ -165,4 +228,9 @@ def verify(exe):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print("21.02 potential steps, runs and matching points:", verify(parser.parse_args().exe))
+    parser.add_argument("--fast", action="store_true")
+    args = parser.parse_args()
+    print(
+        "21.02 potential steps, runs and matching points:",
+        (verify_fast if args.fast else verify)(args.exe),
+    )

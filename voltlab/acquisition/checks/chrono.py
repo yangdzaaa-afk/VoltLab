@@ -1,6 +1,7 @@
 """21.02 fixed-range CA/CC slot 16. No relay or load selection here."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock, _round_interval
@@ -30,7 +31,13 @@ class Program(Internal):
 def clock(ms, count):
     # The host rounds the fast clock before computing the ADC divisor.
     # 0x7227b1..0x72289a uses the stored float, truncates, then splits it.
-    dt = _round_interval(single(ms / 1000))
+    us = int(ms * 1000)
+    dt = single((us // 10) * single(1e-5)) if us < 1000 else _round_interval(single(ms / 1000))
+    # 0x722709 and 0x722740 test strictly below and above 255.
+    # At equality the constructor's initialized divisor remains one.
+    short = single((dt - 3 * single(1e-4)) / single(2e-6))
+    if short <= 255:
+        return Timing(dt, count, 3, *_clock(dt), int(short) if short < 255 else 1, 0)
     mode = 4
     divisor = single((dt - mode * single(1e-4)) / single(2e-6))
     if divisor > 65536:
@@ -44,13 +51,15 @@ def compile_plan(cfg, *, code=None):
     """Existing diagnostics keep their exact integer-mV identity. A selected
     decade builds the physical ADC request without selecting either relay path.
     """
+    times = {"sample_ms", "hold_ms"} if code is not None else set()
     potentials = {"start_mv", "first_mv", "second_mv"} if code is not None else set()
     if (
         type(cfg) is not dict
         or set(cfg) != {"method", "start_mv", "first_mv", "second_mv", "hold_ms", "sample_ms", "segments"}
         or cfg["method"] not in ("CA", "CC")
         or any(
-            type(v) not in ((int, float) if k in potentials else (int,))
+            type(v)
+            not in ((int, float) if k in potentials else (int, Fraction) if k in times else (int,))
             for k, v in cfg.items()
             if k != "method"
         )
@@ -70,8 +79,18 @@ def compile_plan(cfg, *, code=None):
         if dac == a or (m == "CC" and abs(dac - a) <= 100):
             raise ValueError("阶跃幅度在 DAC 编码后过小")
     ms, hold, n = cfg["sample_ms"], cfg["hold_ms"], cfg["segments"]
-    if not 1 <= ms <= 10000 or not 1 <= hold <= 1000000 or not 1 <= n <= 320 or hold % ms:
-        raise ValueError("CA/CC 采样需 1–10000 ms，每段不超过 1000 s 且整除采样间隔，共 1–320 段")
+    us = int(ms * 1000)
+    if (
+        us != ms * 1000
+        or not (340 if code is not None else 1000) <= us <= 10_000_000
+        or not ms <= hold <= 1_000_000
+        or not 1 <= n <= 320
+        or hold % ms
+    ):
+        raise ValueError("CA/CC 实时采样从 340 µs 至 10 s，每段不超过 1000 s 且整除采样间隔，共 1–320 段")
+    step = 10 if us < 1000 else 100 if us <= 10_000 else 1
+    if us % step:
+        raise ValueError(f"CA/CC 在该时段的采样步长为 {step} µs，不自动调整")
     per = hold // ms
     count = per * n
     # 0x7221c7..0x722242 adjusts the first two cases to 100, longer
@@ -96,18 +115,13 @@ def compile_plan(cfg, *, code=None):
     args[15:20] = [count & 65535, count >> 16, per, 1, t.mode]
     args[21:23] = [t.low, t.high]
     args[24:26] = [n, int(up)]
-    k, band, second_filter = (
-        (3, 5, 4)
-        if ms < 10
-        else (5, 6, 5)
-        if ms < 100
-        else (6, 6, 6)
-        if ms < 1000
-        else (7, 6, 7 if ms < 9998 else 8)
-    )
+    edges = (1000, 9998, 99978, 999771, 9997701)
+    adjust = 8 + sum(us >= edge for edge in edges)
+    k = (3, 3, 5, 6, 7, 7)[adjust - 8]
+    second_filter = adjust - 5
+    band = min(6, adjust - RANGE)
     if code is not None:
         args[7:9] = [min(code, 9), int(code == 12)]
-        adjust = 9 + sum(ms >= edge for edge in (10, 100, 1000, 9998))
         return native_adc.Program(
             t, native_adc.step_input(k, dac, adjust, second_filter, code), _packet(16, *args), _finish()
         )

@@ -22,9 +22,24 @@ def prepare(api, sample, row):
     return group, confirmed(api, group)
 
 
-@pytest.mark.parametrize("method", ["ca", "cc", "step"])
-def test_full_steps(api, sample, method):
-    row = experiment(method, qt="0.06")
+def clock_row(method, us, qt):
+    if not us:
+        return experiment(method, qt=qt)
+    if method == "step":
+        levels = ",".join(
+            f"{v}:{n * us / 1_000_000}" for v, n in (("0.32", 20), ("0.24", 40), ("0.30", 10))
+        )
+        return experiment(method, qt=qt, dt=str(us / 1_000_000), steps=levels)
+    return experiment(method, qt=qt, fast=str(us / 1_000_000), pulse=str(25 * us / 1_000_000))
+
+
+@pytest.mark.parametrize(
+    ("method", "us"),
+    [(m, 0) for m in ("ca", "cc", "step")]
+    + [("ca", 340), ("cc", 810), ("step", 334), ("step", 811), ("ca", 820), ("cc", 131473)],
+)
+def test_full_steps(api, sample, method, us):
+    row = clock_row(method, us, "0.06")
     calls, _ = sample
     group, p = prepare(api, sample, row)
     _, out = finished(api, p, next_(api, p))
@@ -39,9 +54,13 @@ def test_full_steps(api, sample, method):
     assert name.metadata["样品采集核查"]["stop"]["sent"] == 0
     source = name.source
     assert np.array_equal(source["方案折算电位 / V vs. RHE"], source["设定电位 / V"] + 0.3)
+    width = 3 if 0 < us <= 810 else 5 if us > 131472 else 4
+    assert name.metadata["每点字节数"] == width
     assert np.array_equal(
-        source["原码字节 1–4 / LE"], [int.from_bytes(r, "little") for r in calls[0].words]
+        source[f"原码字节 1–{width} / LE"], [int.from_bytes(r, "little") for r in calls[0].words]
     )
+    if us:
+        assert x[-1] == pytest.approx(len(y) * us / 1_000_000)
     current = source["电流 / A"] if method == "cc" else y
     assert np.array_equal(source["方案折算电流密度 / (mA/cm²)"], current * 4000)
     if method == "cc":
@@ -56,13 +75,20 @@ def test_full_steps(api, sample, method):
 
 
 @pytest.mark.parametrize(
-    "sample,method,quiet",
-    [("stop", "cc", False), ("stop", "step", False), (None, "ca", True)],
+    "sample,method,quiet,us",
+    [
+        ("stop", "cc", False, 0),
+        ("stop", "step", False, 0),
+        (None, "ca", True, 0),
+        ("stop", "cc", False, 500),
+        ("stop", "step", False, 455),
+        (None, "ca", True, 700),
+    ],
     indirect=["sample"],
 )
-def test_stop_no_next(api, sample, method, quiet):
+def test_stop_no_next(api, sample, method, quiet, us):
     calls, _ = sample
-    group, p = prepare(api, sample, experiment(method, qt="3" if quiet else "0"))
+    group, p = prepare(api, sample, clock_row(method, us, "3" if quiet else "0"))
     first = next_(api, p)
     limit = monotonic() + 5
     while not calls and monotonic() < limit:
@@ -82,8 +108,9 @@ def test_stop_no_next(api, sample, method, quiet):
 
 
 @pytest.mark.parametrize("sample", ["overcurrent", "exit"], indirect=True)
-def test_guard(api, sample):
-    group, p = prepare(api, sample, experiment("cc"))
+@pytest.mark.parametrize("us", [0, 810])
+def test_guard(api, sample, us):
+    group, p = prepare(api, sample, clock_row("cc", us, "0"))
     _, out = finished(api, p, next_(api, p))
     assert out["error"] and len(sample[0]) == 1
     assert worklist.load(group["key"])["steps"][1]["state"] == "pending"
@@ -142,3 +169,40 @@ def test_verification_prevents_next_step(api, sample, monkeypatch, damage):
     _, out = finished(api, p, next_(api, p))
     assert "阶跃" in out["error"] and len(sample[0]) == 1
     assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize(
+    ("method", "us", "divider"),
+    [
+        ("ca", 340, 20),
+        ("ca", 500, 99),
+        ("cc", 810, 1),
+        ("step", 810, 255),
+        ("step", 500, 100),
+        ("ca", 820, 209),
+        ("step", 820, 210),
+        ("cc", 131472, 65536),
+        ("step", 131472, 65535),
+    ],
+)
+def test_native_integration_width_and_divisor(method, us, divider):
+    row = clock_row(method, us, "0")
+    native, program, audit = sample_route.resolve(row)
+    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+    assert spec.divider == divider
+    assert spec.size == program["mode"] == (3 if us <= 810 else 4)
+    point = spec.sample((32768 * divider).to_bytes(spec.size, "little"), 0, 0.0)
+    assert point.value == 0.0 and point.charge == 0.0
+
+
+@pytest.mark.parametrize(
+    ("method", "us"), [("step", 333), ("ca", 330), ("ca", 351), ("cc", 999), ("cc", 1150)]
+)
+def test_no_implicit_step_clock_change(method, us):
+    with pytest.raises(ValueError, match="µs"):
+        sample_route.resolve(clock_row(method, us, "0"))
+
+
+def test_ignored_short_step_is_rejected_before_output():
+    with pytest.raises(ValueError, match="至少 1 ms"):
+        sample_route.resolve(experiment("step", dt="0.0004", steps="0.25:0.0008,0.35:0.004"))

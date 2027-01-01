@@ -24,7 +24,8 @@ class Steps:
         common(self)
         if (
             self.method not in ("CA", "CC", "STEP")
-            or self.mode not in (4, 5)
+            or type(self.mode) is not int
+            or self.mode not in (3, 4, 5)
             or self.positive != "anodic"
         ):
             raise ValueError("未核对的阶跃测量模式")
