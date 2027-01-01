@@ -81,7 +81,11 @@ def parameters(plan, program, rows, ratio, envelope):
         min(min(positions), min(applied)) - envelope["minPotentialV"],
         envelope["maxPotentialV"] - max(max(positions), max(applied)),
     )
-    if available <= program["peakV"]:
+    if type(plan) is frequency.Sweep and plan.drive_guard().get("driveGuardV") != program.get(
+        "driveGuardV"
+    ):
+        raise ValueError("高频激励保护值与实际扫频设置不一致")
+    if available <= max(program["peakV"], program.get("driveGuardV", 0)):
         raise ValueError("实际直流电位字加交流峰值超出保护窗口")
     limits = Limits(envelope["maxCurrentA"], available)
     if type(plan) is frequency.Sweep:

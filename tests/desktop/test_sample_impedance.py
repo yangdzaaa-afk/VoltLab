@@ -673,8 +673,9 @@ def test_sweep_grid_rejects_unencoded_receiver_paths():
 
     for params in (
         dict(low=".000009"),
-        dict(high="100001"),
-        dict(high="100001", auto="on"),
+        dict(high="1000001"),
+        dict(high="2000000", auto="on"),
+        dict(high="900000", low="100001"),
         dict(low=".00001", high=".0001", ppd="99", auto="on"),
     ):
         with pytest.raises(ValueError):
@@ -1165,3 +1166,76 @@ def test_low_frequency_filter_stabilizes_without_blocking_stop(monkeypatch):
     clock[0] = 0.0
     spectral._settle_phase(30010, lambda: False)
     assert clock[0] == pytest.approx(30.01)
+
+
+@pytest.mark.parametrize("automatic", ["off", "on"])
+def test_mhz_imp_keeps_native_transfer_range_and_restores_the_lower_receiver(api, sample, automatic):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(high="1000000", low="10000", auto=automatic, ppd="3")
+    plan, program, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert program["requestedStartHz"] == preview["requestedStartHz"] == 1_000_000
+    assert program["driveGuardV"] == preview["driveGuardV"] == pytest.approx(0.01357645)
+    assert program["peakV"] == pytest.approx(0.005 * np.sqrt(2))
+    assert (
+        program["frequencyHz"]
+        == preview["frequencyHz"]
+        == [
+            999023.375,
+            463867.1875,
+            215820.21875,
+            99609.234375,
+            46435.37109375,
+            21533.109375,
+            10009.6689453125,
+        ]
+    )
+    assert [t.ticks for t in plan.tones] == [75, 50, 75, 75, 102, 161, 100]
+    assert [b.get("dacBand") for b in program["excitationBands"]] == [4, 5, 5, 5, None]
+    assert [t.excitation(5).word for t in plan.tones] == [28] * 7
+    if automatic == "off":
+        assert preview["rangeRequests"][0] == ["780001002300", "750001000000"]
+        assert preview["rangeRequests"][3] == ["780001004300", "750001000100"]
+
+    run = queued_sweep(api, sample, row)
+    items, opts, state = sessions.load(run.path)
+    name, (_, _, _, hz) = items[0]
+    assert state == "complete" and opts["conditionsFrom"] == row
+    assert hz.tolist() == program["frequencyHz"]
+    assert list(map(len, name.frames)) == [12288] * 7
+    trace = name.metadata["样品采集核查"]
+    assert trace["exit_sequence"] == "sent" and trace["closed"]
+    selected = [
+        (step["slot"], int(step["request_hex"][8:10], 16))
+        for step in trace["steps"]
+        if step["slot"] in (43, 74)
+    ]
+    assert selected[-7:] == [(43, 1), (74, 4), (74, 5), (74, 5), (74, 5), (74, 5), (43, 0)]
+
+
+def test_mhz_guard_is_checked_before_and_after_device_calibration():
+    from voltlab.acquisition import sample_impedance
+    from voltlab.experiments import sample_impedance as route
+    from voltlab.experiments import sample_route
+
+    plan, program, _ = sample_route.resolve(peer.experiment(high="1000000", low="100000"))
+    bounds = dict(minPotentialV=-0.2, maxPotentialV=0.08, maxCurrentA=0.0002)
+    with pytest.raises(ValueError, match="交流峰值"):
+        route.checked(program, bounds)
+    with pytest.raises(ValueError, match="交流峰值"):
+        sample_impedance.parameters(plan, program, peer.ROWS, 1.0, bounds)
+    with pytest.raises(ValueError, match="保护值"):
+        sample_impedance.parameters(plan, dict(program, driveGuardV=0), peer.ROWS, 1.0, bounds)
+    assert [p[0] for p, _ in plan.finish(0)][:3] == [11, 1, 43]
+    assert [p[0] for p, _ in plan.finish()][:6] == [74, 43, 9, 98, 9, 11]
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_stop_mhz_before_lower_receiver_restores_carrier(api, sample):
+    row = peer.experiment(auto="on", high="1000000", low="10000", ppd="5")
+    name = _stop_window(api, sample, row)
+    assert list(map(len, name.frames)) == [12288] * 3
+    trace = name.metadata["样品采集核查"]
+    assert [s["slot"] for s in trace["steps"]][-18:-14] == [74, 43, 11, 1]

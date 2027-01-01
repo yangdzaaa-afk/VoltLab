@@ -81,6 +81,7 @@ class Integration:
     integrated = True
     interleaved = False
     high = False
+    fast = False
     word = 0
     prescale = 1
     size = LENGTH

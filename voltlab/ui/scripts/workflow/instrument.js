@@ -1079,6 +1079,12 @@ function showSampleImpedance(box, program) {
   box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
   box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
     fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.driveGuardV) {
+    box.append(el('p', t('起始频率设定 ', 'Requested start ') + fmt(program.requestedStartHz) +
+      t(' Hz，首个合成频率 ', ' Hz. First synthesized frequency ') + fmt(program.synthesizedHz[0]) +
+      t(' Hz。高频补偿后按 ±', ' Hz. Allow ±') + fmt(program.driveGuardV * 1000) +
+      t(' mV 校验电位保护范围。', ' mV for the high-frequency output range when checking potential limits.')))
+  }
   if (program.quietSeconds) {
     box.append(el('p', t('起始电位静置 ', 'Hold initial bias for ') + program.quietSeconds +
       t(' s，按 1 mA/V 单独监测电流。阻抗采样和计时从静置结束后开始。',
@@ -1154,7 +1160,8 @@ function showSampleImpedance(box, program) {
     for (const b of bands) {
       const span = fmt(b.firstHz) + (b.firstHz === b.lastHz ? '' : ' → ' + fmt(b.lastHz))
       const method = b.slot === 53 ? t('相位积分', 'Phase integration') : 'FFT'
-      info.append(el('p', span + ' Hz · ' + method + ' · ×' + b.voltageGain))
+      const guard = b.compensatedPeakV ? t(' · 补偿峰值 ', ' · Compensated peak ') + fmt(b.compensatedPeakV * 1000) + ' mV' : ''
+      info.append(el('p', span + ' Hz · ' + method + ' · ×' + b.voltageGain + guard))
     }
     box.append(info)
   }

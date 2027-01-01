@@ -234,6 +234,43 @@ def slow_sweeps(exe):
         print("Auto phase", top, hz, case(exe, 1e-5, top, 4, loads, peaks, hz, n4="4", n5="3"))
 
 
+def fast_sweeps(exe):
+    """Exercise both sides of 100 kHz and a range retry, using original ADC paths."""
+    from tests.desktop.sample_impedance_peer import ROWS
+
+    from .imp_range import MidHost, _stimulus
+    from .imp_tracking import case
+
+    forbid_serial()
+    for code, high, low, density, amp in (
+        (3, 100001, 10000, 4, 1),  # adjacent bins in different receivers
+        (4, 1000000, 100000, 3, 5),
+        (6, 900000, 10000, 4, 20),
+        (12, 1000000, 100000, 5, 150),
+    ):
+        print(
+            "Manual IMP",
+            high,
+            low,
+            manual_one(exe, code, low, high, 60, density, amplitude=amp, avgHigh="0.55"),
+        )
+    envelope = dict(minPotentialV=-1.2, maxPotentialV=1.2, maxCurrentA=0.03)
+    for load, probes, peaks, want in (
+        (1000, [0.2], {1: 2.15}, [3, 3, 3, 4, 4, 4, 4]),
+        (100000, [0.01, 0.02], {}, [4, 4, 4, 5, 5, 6, 6]),
+    ):
+        p, program, _ = sample_route.resolve(
+            experiment(amp="7.5", auto="on", high="1000000", low="1000", ppd="2")
+        )
+        spec, _, _ = driver.parameters(p, program, ROWS, 1.0, envelope)
+        host = MidHost(exe)
+        n, codes = host.compare(p, spec, 1.0, signal=_stimulus([(0, v) for v in probes], peaks, [load]))
+        assert len(host.blocks) == len(want) + 1 + len(peaks)
+        assert codes == want and n == len(probes)
+        print("Auto IMP", load, n, codes, len(host.records))
+    print("To phase receiver", case(exe, 1, 1000000, 2, [1000]))
+
+
 def average_sweeps(exe):
     from .imp_tracking import case
 
@@ -421,12 +458,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Check all IMP averaging controls and feedback with synthetic signals",
     )
+    mode.add_argument("--fast", action="store_true", help="Compare the MHz IMP receiver")
     mode.add_argument("--slow", action="store_true", help="Compare IMP below 0.1 Hz")
     mode.add_argument("--quiet", action="store_true", help="Check impedance holds and stops")
     mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    if args.fast:
+        fast_sweeps(args.exe)
+        raise SystemExit(0)
     if args.slow:
         slow_sweeps(args.exe)
         raise SystemExit(0)

@@ -9,7 +9,7 @@ MODULUS = 1 << 28
 N = 2048
 
 
-def timer(f):
+def timer(f, minimum=100):
     """7323C0. Minimize relative bin mismatch, with the earlier timer on ties."""
 
     def mismatch(t):
@@ -17,7 +17,9 @@ def timer(f):
         n = int(cycles)
         return min(abs(single(cycles / k) - 1.0) for k in (n, n + 1))
 
-    return min(range(100, 255), key=mismatch)
+    # The 100 kHz..1 MHz receiver calls 7323C0 with a 50-tick floor.
+    # Its search ends before two full cycles per sample, even near 1 MHz.
+    return min(range(minimum, min(255, int(2 * CLOCK / f))), key=mismatch)
 
 
 def supported(hz):
@@ -71,23 +73,24 @@ def decade(scale, high, density):
 
 def split_targets(scale, low, high, density):
     for hz in decade(scale, high, density):
-        # Second nearest-neighbour search over bins 0..2047, not 2048.
-        ideal = hz * N / (10 * scale)
-        k = min(N - 1, int(ideal) + int(ideal - int(ideal) > 0.5))
-        if k == (1003 if scale == 1000 else 2001):
+        # 79373F scans 1024 generator bins even though it receives 2048 samples.
+        bins = 1024 if scale == 100_000 else N
+        ideal = hz * bins / (10 * scale)
+        k = min(bins - 1, int(ideal) + int(ideal - int(ideal) > 0.5))
+        if k == {1000: 1003, 10_000: 2001, 100_000: 537}[scale]:
             k += 1
-        freq = single(k * 10 * scale / N)
+        freq = single(k * 10 * scale / bins)
         if freq < 0.99 * low:
             break
         yield freq
 
 
-def tune(hz):
+def tune(hz, *, fast=False):
     # Native ordering matters. The timer uses the float32 DDS output, not
     # the user input (e.g. 2361 Hz), and 21.02 adds 0.001 before truncation.
     word = int(hz * MODULUS / CLOCK + 0.001)
     f = single(word * CLOCK / MODULUS)
-    return word, f, timer(f)
+    return word, f, timer(f, 50 if fast else 100)
 
 
 @lru_cache(maxsize=128, typed=True)

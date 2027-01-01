@@ -60,6 +60,8 @@ def impedance(method, raw, *, external=False, sample=False):
     if external and method == "eis":
         low, high, ppd = number(raw["low"]), number(raw["high"]), integer(raw["ppd"], "每十倍频点数")
         if sample:
+            if high > 1_000_000 or low > 100_000:
+                raise ValueError("IMP 傅里叶扫频起点最高 1 MHz，终点最高 100 kHz。未按较低频率代测。")
             custom = dummy.frequency.supports_grid(float(low), float(high), ppd)
         elif low >= 100:
             custom = fft_clock.supports_sweep(

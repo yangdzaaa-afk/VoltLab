@@ -19,6 +19,7 @@ PILOT_BYTES = 8
 # Rows are indexed by the pre-synchronization frequency decade, columns by the exponent
 # in A/V. At exactly 100, 10 or 1 Hz the analogue selector and the filter
 # use different sides of the boundary. Keep automatic pilot limits separate.
+_FAST = (1, 2, 34, 35, 51, 115, 116, 117, 118, 119, 120, 121)
 _MANUAL = (
     (10_000, (1, 2, 3, 67, 99, 100, 116, 117, 118, 119, 120, 121)),
     (1000, (1, 2, 3, 4, 68, 69, 101, 117, 118, 119, 120, 121)),
@@ -42,13 +43,15 @@ def manual(tone, code):
     # from the grid, but the low-pass filter follows the retuned clock.
     grid = tone.nominal if tone.integrated and tone.nominal is not None else hz
     row = next(words for low, words in _MANUAL if grid >= low)
+    if grid > 99_999:
+        row = _FAST
     word = row[code - 1]
     if tone.integrated:
         # 7C6900 compares binary32 frequencies to binary64 thresholds.
         # In particular the nominal 10 µHz endpoint can round either way.
         base = next((b for b in range(7, 14) if hz > 10.0 ** (8 - b)), 0)
     else:
-        base = 4 if tone.high else 5 if hz >= 1000 else 6 if hz >= 100 else 7
+        base = 3 if hz > 100_000 else 4 if tone.high else 5 if hz >= 1000 else 6 if hz >= 100 else 7
     band = max(0, min(6, base - (word & 15)))
     # The low-pass range can saturate before the frequency decade.
     corner = band + (word & 15)
@@ -66,6 +69,8 @@ def ceiling(tone):
     # 7920E3..7920F4. Use the receiver, not a rounded boundary frequency.
     if tone.integrated:
         return min(MAX_CODE, FFT_MAX + tone.decade)
+    if tone.fast:
+        return 4
     return 5 if tone.high else 7 if tone.interleaved else 6
 
 

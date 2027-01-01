@@ -114,7 +114,12 @@ def resolve(audit):
     dc = [start]
     if method == "IMP":
         plan = sweep(fields, cfg)
-        details.update(synchronization(plan), **averaging(plan), excitationBands=plan.excitation_bands())
+        details.update(
+            synchronization(plan),
+            **averaging(plan),
+            **plan.drive_guard(),
+            excitationBands=plan.excitation_bands(),
+        )
         tones = plan.tones
         phase = [t for t in tones if t.integrated]
         if phase:
@@ -189,6 +194,6 @@ def checked(program, envelope):
     margin = min(
         program["lowV"] - envelope["minPotentialV"], envelope["maxPotentialV"] - program["highV"]
     )
-    if margin <= program["peakV"]:
+    if margin <= max(program["peakV"], program.get("driveGuardV", 0)):
         raise ValueError("阻抗直流偏置叠加交流峰值超出实际参比电位保护范围")
     return envelope

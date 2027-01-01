@@ -97,6 +97,7 @@ class Tone:
     ticks: int
     high: bool
     interleaved: bool = False
+    fast: bool = field(default=False, kw_only=True)
     accumulations: int | None = field(default=None, kw_only=True)
     integrated = False
 
@@ -134,6 +135,20 @@ class Tone:
         if self.frequency < 100:
             return replace(ac, gain=lockin.excitation(amplitude_mv).gain)
         return ac
+
+    def compensated_peak(self, amplitude_mv):
+        # 793805 adjusts the transfer range, not the AC word of slot 99.
+        factors = (1, 1.04, 1.11, 1.19, 1.25, 1.39, 1.52, 1.61, 1.79, 1.92)
+        stage = sum(self.frequency > j * 100_000 for j in range(1, len(factors)))
+        return single(lockin.excitation(amplitude_mv).peak * single(factors[stage]))
+
+    def carrier_band(self, amplitude_mv):
+        from .fourier import carrier
+
+        peak = self.compensated_peak(amplitude_mv)
+        # This range is set after the preceding frequency. Do not guess a
+        # previous state in the unassigned gap of the native selector.
+        return 1 if peak > 0.58 else carrier(peak, 1.0)[0]
 
     def stop_drive(self, amplitude_mv):
         ac = self.excitation(amplitude_mv)
@@ -183,7 +198,7 @@ class Tone:
             ac.word,
             ac.coarse,
             spectral.N,
-            65486 if self.high else 65516,
+            65336 if self.fast else 65486 if self.high else 65516,
             0,
             1,
             2,
@@ -206,7 +221,8 @@ def supports_grid(low, high, density):
     return (
         type(low) in (int, float)
         and type(high) in (int, float)
-        and 0.00001 <= low < high <= 100_000
+        and 0.00001 <= low < high <= 1_000_000
+        and low <= 100_000
         and high >= 0.0001
         and type(density) is int
         and 1 <= density <= 100
@@ -222,7 +238,9 @@ def tones(low, high, density):
 def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, averaging=Averaging()):
     averaging.validate()
     if not supports_grid(low, high, density):
-        raise ValueError("IMP 低频下限 10 µHz，高频起点 0.1 mHz 至 100 kHz，每十倍频程 1 至 100 点")
+        raise ValueError(
+            "IMP 傅里叶扫频低频限 10 µHz 至 100 kHz，高频限 0.1 mHz 至 1 MHz，每十倍频程 1 至 100 点"
+        )
     if low < 0.0001 and density == 99:
         # 708217 dispatches 1398 == 99 to a different sweep routine.
         raise ValueError("最低频段每十倍 99 点使用另一原厂扫描模式，当前不支持")
@@ -230,16 +248,17 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
     result = []
     # 7952B0, 796C1D. Each 2048-bin receiver first searches its own
     # logarithmic grid. The 28-bit synthesizer then quantizes a second time.
-    for scale in (10_000, 1000):
+    for scale in (100_000, 10_000, 1000):
         if high > scale + 0.0001 and low < 10 * scale - 0.0001:
             for target in fft_clock.split_targets(scale, low, high, density):
-                word, f, ticks = fft_clock.tune(target)
+                word, f, ticks = fft_clock.tune(target, fast=scale == 100_000)
                 result.append(
                     Tone(
                         f,
                         word,
                         ticks,
-                        scale == 10_000,
+                        scale >= 10_000,
+                        fast=scale == 100_000,
                         accumulations=averaging.split if averaging.split != spectral.DIVISOR else None,
                     )
                 )
@@ -370,6 +389,15 @@ class Sweep:
         if external and self.low < 100 and (self.low, self.high, self.density) not in EXTERNAL_LOW_BANDS:
             raise ValueError("该低频组合不属于外接台架自检")
 
+    def drive_guard(self):
+        """Keep the transfer range separate from the requested sine amplitude."""
+        if not self.tones[0].fast:
+            return {}
+        return dict(
+            requestedStartHz=self.high,
+            driveGuardV=max(t.compensated_peak(self.amplitude_mv) for t in self.tones if t.fast),
+        )
+
     def excitation_bands(self):
         """Group consecutive native windows by their physical receiver."""
         bands = []
@@ -382,7 +410,14 @@ class Sweep:
             else:
                 ac = tone.excitation(self.amplitude_mv)
                 entry.update(voltageGain=ac.gain, excitationWord=ac.word, coarse=ac.coarse)
-            if bands and all(bands[-1].get(k) == v for k, v in entry.items()):
+                if tone.fast:
+                    entry.update(
+                        dacBand=tone.carrier_band(self.amplitude_mv),
+                        compensatedPeakV=tone.compensated_peak(self.amplitude_mv),
+                    )
+            if bands and bands[-1] == dict(
+                entry, firstHz=bands[-1]["firstHz"], lastHz=bands[-1]["lastHz"]
+            ):
                 bands[-1]["lastHz"] = tone.frequency
             else:
                 bands.append(dict(entry, firstHz=tone.frequency, lastHz=tone.frequency))
@@ -416,9 +451,11 @@ class Sweep:
             )
         # The initial front end is selected from the requested upper
         # frequency, before 100 kHz is mapped to the last 2048-bin target.
-        top = single(self.high) == 100_000
+        top = single(self.high) >= 100_000
         if top:
-            bw = 2
+            bw = 1 if first.fast else 2
+        if first.fast:
+            init = ((_packet(43, 1), 0), *HIGH, (_packet(74, first.carrier_band(self.amplitude_mv)), 3))
         fc = (_packet(6, 1, bw, 1), 100)
         return (
             *base[:17],
@@ -451,6 +488,12 @@ class Sweep:
                 amplitude_mv=self.amplitude_mv,
             )
             return
+        if index and not retry and self.tones[index - 1].fast:
+            if tone.fast:
+                yield _packet(74, tone.carrier_band(self.amplitude_mv)), 3
+            else:
+                yield from self.reset_carrier()
+                yield from HIGH
         if index and not retry and self.tones[index - 1].high != tone.high:
             yield from LOW
         if index and not retry and tone.interleaved and not self.tones[index - 1].interleaved:
@@ -459,16 +502,30 @@ class Sweep:
             yield from imp_range.select(tone, code)
         else:
             yield from imp_range.manual(tone, self.range_code)
-        yield from MID_FILTERS if tone.interleaved else FILTERS
+        if tone.fast:
+            yield _packet(6, 6, 0, 0), 100
+        else:
+            yield from MID_FILTERS if tone.interleaved else FILTERS
         yield _packet(5, dac.bias(self.mv / 1000, ratio)[0], 1), 2
         yield tone.excitation(self.amplitude_mv).mux, 5
         yield tone.request(self.amplitude_mv), 0
+
+    def reset_carrier(self):
+        return (_packet(74, lockin.excitation(self.amplitude_mv).band), 3), (_packet(43, 0), 0)
 
     def finish(self, last=None):
         end = _finish()
         tail = self.tones[-1 if last is None else last - 1] if last != 0 else None
         stop = ()
-        if tail and tail.interleaved:
+        # With no accepted FFT window, the operator may still be in the
+        # bias hold. Release before clearing 43 and never set a drive band.
+        clear = ((_packet(43, 0), 0),) if last == 0 and self.tones[0].fast else ()
+        if tail and tail.fast:
+            stop = self.reset_carrier()
+            if last in (None, self.count):
+                off = (_packet(9, 1, 1), 5)
+                stop = (*stop, off, (tail.stop_drive(self.amplitude_mv), 0), off)
+        elif tail and tail.interleaved:
             stop = ((tail.stop_drive(self.amplitude_mv), 0), (_packet(9, 1, 1), 5))
         elif tail and not tail.integrated and last in (None, self.count):
             # A split sweep that consumes bin 205 leaves the receiver
@@ -484,6 +541,7 @@ class Sweep:
             *stop,
             (spectral.ZERO, 2),
             (_packet(1), 17),
+            *clear,
             *end[:-1],
             (_packet(98, 0, 0, 1, 5368, 0, 0, 0), 0),
             end[-1],

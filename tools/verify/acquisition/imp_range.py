@@ -25,7 +25,7 @@ class MidHost(SweepHost):
 
     def settings_boundary(self):
         super().settings_boundary()
-        for offset in range(0x13D0, 0x13E8, 4):
+        for offset in range(0x13CC, 0x13E8, 4):
             self.put(OBJ + offset, 0)
         self.floats({0x1628: self.plan.amplitude_mv / 1000})
 
