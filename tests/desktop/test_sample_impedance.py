@@ -456,3 +456,56 @@ def test_coarse_phase_spike_stops_before_next_sample(api, sample):
     items, _, state = sessions.load(run.path, raw_sample_channels=True)
     assert state == "incomplete" and len(items[0][0].frames) == 2
     assert worklist.load(group["key"])["steps"][1]["state"] == "pending" and len(calls) == 1
+
+
+@pytest.mark.parametrize("method,amp,code,n", [("impt", "0.1", 12, 2), ("impe", "1", 2, 5)])
+def test_fixed_scale_editor_to_reopen(api, sample, method, amp, code, n):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(method, amp=amp, sens=f"1e-{code}")
+    _, p, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["initialRangeCode"] == code and preview["initialSensitivityAV"] == 10.0**-code
+    assert preview["excitationWord"] == p["excitationWord"] == (5 if method == "impt" else 57)
+    run = queued_sweep(api, sample, row)
+    items, opts, state = sessions.load(run.path)
+    assert state == "complete" and len(items) == 3 and opts["conditionsFrom"] == row
+    for name, (_, x, y, _) in items:
+        assert len(x) == n and np.isfinite(y).all()
+        assert np.all(name.source["电流灵敏度 / (A V⁻¹)"] == float(np.float32(10.0**-code)))
+        assert name.metadata["交流有效值 / mV"] == float(amp)
+    series = items[0][0].metadata["样品采集核查"]["series"]
+    assert series["spec"]["code"] == code
+    if method == "impt":
+        assert len(series["timed_windows"]) == 4
+        assert sum(r["stored"] for r in series["timed_windows"]) == 2
+
+
+def test_fixed_scale_selectors_and_distinct_ac_boundaries():
+    from dataclasses import replace
+
+    from voltlab.acquisition import external_impedance
+    from voltlab.acquisition.ocpt_run import _packet
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    words = (1, 2, 3, 4, 68, 69, 101, 117, 118, 119, 120, 121)
+    bands = (4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0)
+    for tech in ("impt", "impe"):
+        for code, (word, band) in enumerate(zip(words, bands, strict=True), 1):
+            p, meta, audit = sample_route.resolve(peer.experiment(tech, sens=f"1e-{code}"))
+            preview = compile_requests(audit)
+            assert p.range_code == code and meta["sensitivityAV"] == 10.0**-code
+            assert preview["rangeRequests"] == [_packet(120, word).hex(), _packet(117, band).hex()]
+            assert preview["filterRequest"] == _packet(6, 6, max(0, 4 - code), 0).hex()
+        for invalid in (
+            dict(sens="1e-13"),
+            dict(sens="2e-9"),
+            dict(auto="on", sens="1e-8"),
+            dict(amp="0.09" if tech == "impt" else "0.9"),
+        ):
+            with pytest.raises(ValueError):
+                sample_route.resolve(peer.experiment(tech, **invalid))
+        with pytest.raises(ValueError, match="诊断"):
+            external_impedance.check_fixed_load(replace(p, range_code=2))

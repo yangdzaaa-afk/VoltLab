@@ -72,8 +72,11 @@ def select(tone, code):
 
 
 def upper_band(code):
-    sensitivity(code)
-    word, band = ((3, 2), (4, 1), (68, 1), (69, 0), (101, 0))[code - FIRST]
+    # The fixed-frequency receiver and the 1 kHz decade share slot 120.
+    # A pilot may only reach here through its own feedback limits.
+    manual_sensitivity(code)
+    word = _MANUAL[1][1][code - 1]
+    band = max(0, 5 - (word & 15))
     return (_packet(120, word), 5), (_packet(117, band), 115)
 
 

@@ -348,7 +348,7 @@ def compile_requests(audit, *, coeff=None):
                 )
             else:
                 out.update(spectral.fft_clock.details(cfg["frequency"]))
-                ac = spectral.excitation(cfg.get("amplitude_mv", 5))
+                ac = spectral.excitation(cfg.get("amplitude_mv", 5), timed=tech == "impt")
                 out.update(
                     excitationWord=ac.word,
                     excitationScale=ac.coarse,
@@ -364,10 +364,12 @@ def compile_requests(audit, *, coeff=None):
                     filterRequest=spectral.range_filter(code).hex(),
                 )
                 if out["automatic"]:
-                    out["notes"].append("原厂自动档逐窗试读。弱信号不一定升档，模拟池越限保护优先。")
+                    out["notes"].append("原厂自动档逐窗试读。弱信号不一定升档，先核对实际电流限值。")
                 out["frequencyHz"] = [cfg["frequency"]]
                 packets = [
-                    spectral._window_command(cfg["frequency"], rec, cfg.get("amplitude_mv", 5))
+                    spectral._window_command(
+                        cfg["frequency"], rec, cfg.get("amplitude_mv", 5), timed=tech == "impt"
+                    )
                     for rec in (False, True)
                 ]
                 out.update(primary(method, packets))

@@ -34,7 +34,8 @@ class Trial(sp.Check):
             external=True,
             code=self.range_code,
             voltage_gain=self.ac.gain,
-            limits=driver.Limits(0.001, 1.0),
+            # A synthetic 20 mV ADC signal represents 2 mA at 0.1 A/V.
+            limits=driver.Limits(0.003 if self.range_code == 1 else 0.001, 1.0),
         )
 
 
@@ -153,6 +154,27 @@ def check(exe, row):
     return nt, len(host.records)
 
 
+def fixed_scales(exe):
+    """Replay the original manual-selector and filter words on both fixed FFT paths."""
+    forbid_serial()
+    counts = []
+    for method in ("impe", "impt"):
+        for code in range(1, 13):
+            row = experiment(
+                method,
+                sens=f"1e-{code}",
+                amp="0.1" if method == "impt" else "1.125",
+                freq="2361" if code % 2 else "8192",
+            )
+            plan, program, audit = sample_route.resolve(row)
+            native = compile_requests(audit)
+            assert plan.range_code == code == native["initialRangeCode"] == program["initialRangeCode"]
+            assert native["rangeRequests"] == [tx.hex() for tx, _ in sp.imp_range.upper_band(code)]
+            assert native["filterRequest"] == sp.range_filter(code).hex()
+            counts.append(check(exe, row))
+    return dict(runs=len(counts), windows=sum(n for n, _ in counts), requests=sum(n for _, n in counts))
+
+
 class Shift(RangeHost):
     """Have the third window change range after two accepted windows."""
 
@@ -228,7 +250,8 @@ if __name__ == "__main__":
     mode.add_argument(
         "--amplitude", action="store_true", help="Check IMP drive and receiver across bands"
     )
+    mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
-    print(replay(args.exe))
+    print(fixed_scales(args.exe) if args.fixed else replay(args.exe))

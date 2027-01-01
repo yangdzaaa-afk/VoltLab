@@ -66,7 +66,8 @@ def impedance(method, raw, *, external=False, sample=False):
         hz = integer(raw["freq"], "频率")
         if external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
-    variable_ac = (amplitude == 2 and custom) or (external and fixed and 1 <= amplitude <= 1500)
+    minimum = Decimal("0.1") if sample and method == "impt" else 1
+    variable_ac = (amplitude == 2 and custom) or (external and fixed and minimum <= amplitude <= 1500)
     if sample and external and method == "eis" and not automatic:
         if raw["bias"] != "off":
             raise ValueError("IMP 交流扫频的直流电流偏置尚未核对")
@@ -75,15 +76,18 @@ def impedance(method, raw, *, external=False, sample=False):
         variable_ac = True
     if raw["bias"] != "off" or (amplitude != 5 and not variable_ac):
         if external and method in ("impe", "impt"):
-            raise ValueError("外接定频阻抗要求关闭直流电流偏置，交流幅值限 1 至 1500 mV")
+            raise ValueError(f"外接定频阻抗要求关闭直流电流偏置，交流幅值限 {minimum} 至 1500 mV")
         if custom:
             raise ValueError("此频段要求关闭直流电流偏置，交流幅值可选 2 或 5 mV")
         raise ValueError("阻抗要求关闭直流电流偏置、5 mV 正弦激励")
     options = dict(amplitude_mv=numeric_mv(amplitude)) if amplitude != 5 else {}
     if fixed and external:
-        code = {Decimal(10) ** -k: k for k in range(3, 7)}.get(number(raw["sens"]))
+        allowed = range(1, 13) if sample else range(3, 7)
+        code = {Decimal(10) ** -k: k for k in allowed}.get(number(raw["sens"]))
         if code is None:
-            raise ValueError("定频 FFT 灵敏度支持 1e-3、1e-4、1e-5、1e-6 A/V")
+            raise ValueError(
+                f"定频 FFT 灵敏度须选 1e-{allowed.start} 至 1e-{allowed.stop - 1} A/V 的整十倍档位"
+            )
         if automatic and code != 4:
             raise ValueError("定频自动量程从 1e-4 A/V 开始，不能同时指定其他起始档")
         if code != 4:

@@ -30,9 +30,9 @@ FILTER = _packet(6, 6, 0, 0)
 
 
 def range_filter(code):
-    if type(code) is not int or not 3 <= code <= 6:
+    if type(code) is not int or not 1 <= code <= 12:
         raise ValueError("定频阻抗灵敏度档位无效")
-    return _packet(6, 6, 1, 0) if code == 3 else FILTER
+    return _packet(6, 6, 4 - code, 0) if code < 4 else FILTER
 
 
 def pilot_code(code, upper, lower):
@@ -65,13 +65,13 @@ class Excitation:
         return _packet(123, int(self.gain >= 1000), int(self.gain >= 100), int(self.gain >= 10))
 
 
-def excitation(mv, *, sweep=False, high=False):
+def excitation(mv, *, sweep=False, high=False, timed=False):
     """21.02 FFT drive words and voltage input gain for each receiver path."""
     if sweep:
         if type(mv) not in (int, float) or not 0.01 <= mv <= 700:
             raise ValueError("IMP 交流有效值应在 0.01 至 700 mV 之间")
-    elif type(mv) not in (int, float) or not 1 <= mv <= 1500:
-        raise ValueError("IMPE / IMPT 交流幅值应在 1 至 1500 mV 之间")
+    elif type(mv) not in (int, float) or not (0.1 if timed else 1) <= mv <= 1500:
+        raise ValueError("IMPT 交流幅值限 0.1 至 1500 mV" if timed else "IMPE 交流幅值限 1 至 1500 mV")
     rms = single(mv / 1000)
     coarse = int(high or rms >= 0.1)
     drive = rms if coarse else single(10 * rms)
@@ -85,8 +85,8 @@ def excitation(mv, *, sweep=False, high=False):
     return Excitation(word, coarse, gain, high)
 
 
-def _window_command(frequency, record, amplitude_mv=5):
-    ac = excitation(amplitude_mv)
+def _window_command(frequency, record, amplitude_mv=5, *, timed=False):
+    ac = excitation(amplitude_mv, timed=timed)
     word, _, ticks = fft_clock.fixed(frequency)
     hi, lo = divmod(word, 1 << 14)
     return _packet(
@@ -127,7 +127,7 @@ class Check:
 
     @property
     def sensitivity(self):
-        return imp_range.sensitivity(self.range_code)
+        return imp_range.manual_sensitivity(self.range_code)
 
     pulse = False
     mode = "fft24"
@@ -144,7 +144,7 @@ class Check:
 
     @property
     def ac(self):
-        return excitation(self.amplitude_mv)
+        return excitation(self.amplitude_mv, timed=self.method == "IMPT")
 
     def from_adc(self, rows, *, external=False):
         return self.channel(rows[0], rows[2], external=external)
@@ -206,13 +206,13 @@ class Check:
         yield _packet(5, level(x, ratio), 1), 2
         yield self.ac.mux, 5
         yield range_filter(code), 100
-        yield _window_command(self.frequency, False, self.amplitude_mv), 0
+        yield _window_command(self.frequency, False, self.amplitude_mv, timed=self.method == "IMPT"), 0
 
     def capture_steps(self, x, ratio, code):
         yield range_filter(code), 100
         yield _packet(5, level(x, ratio), 1), 2
         yield self.ac.mux, 5
-        yield _window_command(self.frequency, True, self.amplitude_mv), 0
+        yield _window_command(self.frequency, True, self.amplitude_mv, timed=self.method == "IMPT"), 0
 
     def finish(self, last=None):
         exit_steps = _finish()
@@ -373,7 +373,7 @@ class Input(WindowInput):
 
     @property
     def sensitivity(self):
-        return imp_range.sensitivity(self.code)
+        return imp_range.manual_sensitivity(self.code)
 
     size = SAMPLE_SIZE
     has_pilot = True
@@ -553,8 +553,13 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     if isinstance(plan, Check) and (
         type(plan.amplitude_mv) not in (int, float)
         or not fft_clock.supported(plan.frequency)
-        or type(plan.automatic) is not bool or plan.automatic and plan.range_code != 4
-        or not external and (plan.frequency not in CLOCKS or plan.range_code != 4 or plan.automatic)
+        or type(plan.range_code) is not int
+        or not 3 <= plan.range_code <= 6
+        or type(plan.automatic) is not bool
+        or plan.automatic
+        and plan.range_code != 4
+        or not external
+        and (plan.frequency not in CLOCKS or plan.range_code != 4 or plan.automatic)
         or not (plan.amplitude_mv == 5 or external and 1 <= plan.amplitude_mv <= 5)
     ):
         raise ValueError("定频阻抗时钟或幅值未核对，WE1 模拟池限 1 至 5 mV")

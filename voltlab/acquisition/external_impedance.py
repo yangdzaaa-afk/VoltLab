@@ -18,6 +18,8 @@ def _dc(value):
 def check_fixed_load(plan):
     if type(plan.automatic) is not bool or plan.automatic and plan.range_code != 4:
         raise ValueError("自动量程起始档与原厂不一致")
+    if type(plan.range_code) is not int or not 3 <= plan.range_code <= 6:
+        raise ValueError("该档位未核对此定频诊断负载")
     spectral.range_filter(plan.range_code)
     # The original WE1 fixture approaches 100 ohm in the split FFT band.
     # Convert requested RMS to peak-to-peak before applying the 4 V rule.

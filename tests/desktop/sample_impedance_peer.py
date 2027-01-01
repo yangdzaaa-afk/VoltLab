@@ -112,7 +112,10 @@ def transcript(row, fault=None, *, clock=None):
                 cmds = p.steps(i, x, 1.0, code=code)
             else:
                 adjusted = replace(p, range_code=3) if fault == "shift" and i >= 2 else p
-                block = point(adjusted, angle=0.005 * i, external=True)
+                # A constant ADC pattern on the most sensitive inputs avoids
+                # synthesizing an out-of-scale current from a fixed resistor.
+                source = replace(adjusted, range_code=4) if adjusted.range_code >= 7 else adjusted
+                block = point(source, angle=0.005 * i, external=True)
                 if fault == "shift" and i == 2:
                     # CHI 21.02 repeats the pilot only. This window is not counted twice.
                     for pkt, _ in p.steps(i, x, 1.0):
