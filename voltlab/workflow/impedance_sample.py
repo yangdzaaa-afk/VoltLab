@@ -38,6 +38,9 @@ class Spectrum:
                 }[self.method],
             }
         )
+        if "lineFrequencyHz" in p:
+            info["低频积分工频 / Hz"] = p["lineFrequencyHz"]
+            info["同步前计划频率 / Hz"] = p["nominalFrequencyHz"]
         if self.method != "IMP":
             info["设定频率 / Hz"] = p["frequencyHz"][0]
             info["合成器频率 / Hz"] = p["synthesizedHz"][0]

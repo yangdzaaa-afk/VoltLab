@@ -1,4 +1,4 @@
-"""Low-frequency impedance on the internal 1 kΩ load.
+"""Low-frequency phase integration for calibrated impedance measurements.
 
 The 660E returns four phase sums per input, followed by two coarse current
 bounds. The raw reply is 50 bytes regardless of integration length. Never
@@ -7,11 +7,12 @@ synthesize an FFT waveform from these summaries.
 
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
+from . import imp_range
 from .alternating import WAVE_QUERY
 from .common import SENSITIVITY
 
@@ -40,10 +41,39 @@ FILTERS = ((_packet(116, 3), 5), (_packet(118, 3), 100))
 SLOW_FILTERS = ((_packet(116, 5), 5), (_packet(118, 5), 100))
 
 
+def synchronized(frequency, hz=50):
+    # 21.02, 7A2220. Match a full number of mains periods. The
+    # device timer is then programmed from this adjusted frequency.
+    if type(hz) is not int or hz not in (50, 60) or not 0 < frequency <= 100:
+        raise ValueError("请核对积分频率和 50 / 60 Hz 工频")
+    period = single(1 / hz)
+    if frequency > 5:
+        best = 100.0
+        for periods in range(hz, 2 * hz):
+            duration = single(periods * period)
+            turns = single(duration * frequency)
+            lower = int(turns)
+            for cycles in (lower, lower + 1):
+                error = abs(turns - cycles)
+                if error < best:
+                    best = error
+                    n = cycles
+                    span = duration
+        return single(n / span), n
+    turns = single(1 / (period * frequency))
+    blocks = int(turns / 4) * 4
+    if turns - blocks > 2:
+        blocks += 4
+    adjusted = single(1 / (blocks * period))
+    return adjusted, int(adjusted) + 1
+
+
 @dataclass(frozen=True)
 class Integration:
     frequency: float
     n: int
+    nominal: float | None = field(default=None, kw_only=True)
+    native_cycles: int | None = field(default=None, kw_only=True)
     integrated = True
     interleaved = False
     high = False
@@ -65,6 +95,8 @@ class Integration:
 
     @property
     def cycles(self):
+        if self.native_cycles is not None:
+            return self.native_cycles
         return max(1, int(self.frequency + 0.5))
 
     @property
@@ -88,15 +120,14 @@ class Integration:
             SHORT if self.n == LONG else 0,
         )
 
-    def steps(self, previous, dc_word=32768):
+    def steps(self, previous, dc_word=32768, *, code=4):
         if previous and previous.interleaved:
             yield _packet(98, 0, 0, previous.prescale, previous.word, 0, 0, 0), 0
             yield _packet(9, 1, 1), 5
             yield from FILTERS
         elif previous and previous.n != self.n:
             yield from SLOW_FILTERS
-        yield _packet(120, 4), 5
-        yield _packet(117, 3 if self.frequency > 10 else 4 if self.frequency > 1 else 5), 115
+        yield from imp_range.manual(self, code)
         if self.n == SHORT:
             yield from FILTERS
         yield _packet(5, dc_word, 1), 2
@@ -178,7 +209,10 @@ def components(values):
     return single(a + b - c - d), single(a - b - c + d)
 
 
-def validate(raw, tone, calibration, *, external=False, limits=None):
+def validate(raw, tone, calibration, *, external=False, limits=None, code=4):
+    scale = imp_range.manual_sensitivity(code)
+    if code != 4 and (not external or limits is None):
+        raise ValueError("非默认相位量程需要独立样品保护条件")
     q = counts(raw, tone)
     _, z1, g1, z2, g2 = calibration
     i = reading(q[:4], tone, g1)
@@ -196,13 +230,13 @@ def validate(raw, tone, calibration, *, external=False, limits=None):
     if limits is not None:
         # The lock-in receiver supplies phase sums, not instantaneous I/V.
         # The two extremum bytes guard the current input independently.
-        i_ac = math.hypot(*components(i)) * SENSITIVITY / tone.cycles
+        i_ac = math.hypot(*components(i)) * scale / tone.cycles
         v_ac = math.hypot(*components(v)) / (100 * tone.cycles)
         if (
             raw[48] < raw[49]
             or max(abs(x - 128) for x in raw[48:]) > 12
             or max(peak_i, peak_v) >= 9.8
-            or max(peak_i * SENSITIVITY, i_ac) >= limits.current
+            or max(peak_i * scale, i_ac) >= limits.current
             or max(peak_v / 100, v_ac) >= limits.headroom
         ):
             raise IOError("相位累加窗超出电流、电位或 ADC 有效范围")
@@ -223,12 +257,15 @@ def validate(raw, tone, calibration, *, external=False, limits=None):
     return q, i, v, peak_i, peak_v
 
 
-def sample(raw, index, tone, calibration, *, external=False, limits=None):
+def sample(raw, index, tone, calibration, *, external=False, limits=None, code=4):
     from ..decoders.fft_adc import impedance
     from ..decoders.pulse_adc import Packet
 
-    q, i, v, peak_i, peak_v = validate(raw, tone, calibration, external=external, limits=limits)
-    current = tuple(single(-x * SENSITIVITY) for x in components(i))
+    q, i, v, peak_i, peak_v = validate(
+        raw, tone, calibration, external=external, limits=limits, code=code
+    )
+    scale = imp_range.manual_sensitivity(code)
+    current = tuple(single(-x * scale) for x in components(i))
     voltage = tuple(single(x / 100) for x in components(v))
     re, im, factor, phase, mag = impedance((0, *current), (0, *voltage), False, tone.frequency, False)
     # FFT indices are one-based in these plans. 0 marks non-FFT measurements.
@@ -236,7 +273,7 @@ def sample(raw, index, tone, calibration, *, external=False, limits=None):
         tone.frequency,
         CLOCK / tone.ticks,
         tone.divider,
-        SENSITIVITY,
+        scale,
         100.0,
         0,
         0,
@@ -249,4 +286,4 @@ def sample(raw, index, tone, calibration, *, external=False, limits=None):
         peak_i,
         peak_v,
     )
-    return Packet(index, q, (*i, *v), (re, im), SENSITIVITY, None, None, None, aux), ()
+    return Packet(index, q, (*i, *v), (re, im), scale, None, None, None, aux), ()

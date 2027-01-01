@@ -7,7 +7,6 @@ from voltlab.acquisition import dummy
 from voltlab.acquisition.checks import (
     current_ramp,
     dac,
-    frequency,
     native_adc,
     quiet,
     spectral,
@@ -15,10 +14,10 @@ from voltlab.acquisition.checks import (
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
 
-from . import sample_be, sample_linear, sample_pulse, sample_ssf, sample_steps
+from . import sample_be, sample_impedance, sample_linear, sample_pulse, sample_ssf, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
-from .methods import CODES, METHODS
+from .methods import CODES, METHODS, acquisition_fields
 from .operating_plan import compile_operating_plan
 from .station import resolve_drive, resolve_modulation, resolve_phases
 
@@ -191,11 +190,9 @@ def compile_requests(audit, *, coeff=None):
             or row.get("version", 2) != 2
         ):
             raise ValueError("方案包含未映射的附加设置或版本")
-        required = set(METHODS[tech][1])
+        required = acquisition_fields(tech, row["fields"])
         if tech == "be":
             required -= {"beGuard", "auto"} - row["fields"].keys()
-        if tech == "psa":
-            required -= {"psaGuard"} - row["fields"].keys()
         if set(row["fields"]) != required or set(f) != required:
             raise ValueError("参数不完整，不能推定缺失设置")
         if row.get("macro") is not None or row.get("legacyFields") is not None or row.get("waitBefore"):
@@ -306,8 +303,8 @@ def compile_requests(audit, *, coeff=None):
             else:
                 out.update(primary(method, [p.request(coeff) if callable(p.request) else p.request]))
         elif tech in ("eis", "impe", "impt"):
-            if f["auto"] not in ("on", "off") or tech == "eis" and number(f["sens"]) != Decimal(".0001"):
-                raise ValueError("阻抗量程设置未核对，当前固定灵敏度字段须为 1e-4 A/V")
+            if f["auto"] not in ("on", "off"):
+                raise ValueError("请明确阻抗量程设置")
             cfg = impedance(tech, f, external=True)
             dc = [float(f["ei"])]
             if tech == "impe":
@@ -317,7 +314,18 @@ def compile_requests(audit, *, coeff=None):
             if coeff is not None and "ratio" in coeff:
                 out["dcWords"] = [dac.bias(x, coeff["ratio"])[0] for x in dc]
             if tech == "eis":
-                tones = frequency.tones(cfg["low"], cfg["high"], cfg["density"])
+                sweep = sample_impedance.sweep(f, cfg)
+                code, tones = sweep.range_code, sweep.tones
+                out.update(sample_impedance.synchronization(sweep))
+                if not cfg.get("automatic"):
+                    out.update(
+                        fixedRangeCode=code,
+                        fixedSensitivityAV=float(f["sens"]),
+                        rangeRequests=[
+                            [packet.hex() for packet, _ in spectral.imp_range.manual(t, code)]
+                            for t in tones
+                        ],
+                    )
                 if 100 < cfg["low"] < cfg["high"] <= 1000:
                     out["hostFrequencyCutoffHz"] = cfg["low"]
                     out["notes"].append(

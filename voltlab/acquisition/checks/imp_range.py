@@ -5,7 +5,7 @@ import struct
 from dataclasses import replace
 from hashlib import sha256
 
-from ..decoders.adc import single
+from ..decoders.adc import range_base, single
 from ..ocpt_run import _packet
 from . import dac
 from .common import SENSITIVITY
@@ -13,6 +13,44 @@ from .common import SENSITIVITY
 FIRST = 3
 MAX_CODE = 7
 PILOT_BYTES = 8
+
+
+# The 21.02 manual selector uses a coarse gain and amplifier bits.
+# Rows are indexed by the pre-synchronization frequency decade, columns by the exponent
+# in A/V. At exactly 100, 10 or 1 Hz the analogue selector and the filter
+# use different sides of the boundary. Keep automatic pilot limits separate.
+_MANUAL = (
+    (10_000, (1, 2, 3, 67, 99, 100, 116, 117, 118, 119, 120, 121)),
+    (1000, (1, 2, 3, 4, 68, 69, 101, 117, 118, 119, 120, 121)),
+    (100, (1, 2, 3, 4, 5, 6, 70, 102, 118, 119, 120, 121)),
+    (10, (1, 2, 3, 4, 5, 6, 70, 102, 103, 104, 105, 121)),
+    (1, (1, 2, 3, 4, 5, 6, 7, 71, 103, 104, 105, 121)),
+    (0, (1, 2, 3, 4, 5, 6, 7, 8, 9, 73, 105, 121)),
+)
+
+
+def manual_sensitivity(code):
+    if type(code) is not int or not 1 <= code <= 12:
+        raise ValueError("IMP 固定档应为 1e-1 至 1e-12 A/V 的整十倍档位")
+    return range_base(code)
+
+
+def manual(tone, code):
+    manual_sensitivity(code)
+    hz = tone.frequency
+    # At 60 Hz, 1 Hz becomes 0.99999994 Hz. The gain was already set
+    # from the grid, but the low-pass filter follows the retuned clock.
+    grid = tone.nominal if tone.integrated and tone.nominal is not None else hz
+    row = next(words for low, words in _MANUAL if grid >= low)
+    word = row[code - 1]
+    if tone.integrated:
+        base = 7 if hz > 10 else 8 if hz > 1 else 9 if hz > 0.1 else 10
+    else:
+        base = 4 if tone.high else 5 if hz >= 1000 else 6 if hz >= 100 else 7
+    band = max(0, min(6, base - (word & 15)))
+    # The final sub-0.1 Hz filter wait expands from 5 to 30 ms.
+    settle = 140 if tone.integrated and hz < 0.1 else 115
+    return (_packet(120, word), 5), (_packet(117, band), settle)
 
 
 def sensitivity(code):

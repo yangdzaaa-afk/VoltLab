@@ -83,7 +83,13 @@ def transcript(row, fault=None, *, clock=None):
             if sweep:
                 code = imp_range.next_code(prior) if auto else None
                 actual = replace(spec, code=code) if auto else spec
-                block = waveform(actual, i + 1)
+                # Preserve the requested cycle count on integrated windows.
+                # For high-gain FFT use the same in-scale ADC signal at every
+                # sensitivity instead of overflowing a fictitious 1 kΩ load.
+                seed = actual
+                if not auto and actual.code != 4 and not actual.tone(i + 1).integrated:
+                    seed = replace(actual, code=4)
+                block = waveform(seed, i + 1)
                 if auto:
                     prior = actual.sample(block, i + 1)[0]
                 cmds = p.steps(i, x, 1.0, code=code)

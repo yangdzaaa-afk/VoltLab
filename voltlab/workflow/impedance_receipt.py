@@ -174,13 +174,24 @@ def verify(plan, program, audit, items, envelope, summary, state):
             or meta.get("有效点数") != len(x)
             or len(x) != count
             or meta.get("交流有效值 / mV") != program["amplitudeMV"]
+            or meta.get("低频积分工频 / Hz") != program.get("lineFrequencyHz")
+            or meta.get("同步前计划频率 / Hz") != program.get("nominalFrequencyHz")
         ):
             raise ValueError("阻抗通道或输入方案不一致")
     rows, ratio = trace["calibration"]["rows"], trace["ratio"]
     spec, setup, applied = driver.parameters(plan, program, rows, ratio, envelope)
     check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
+    expected = asdict(spec)
     if (
-        not same(asdict(spec), series["spec"])
+        plan.method == "IMP"
+        and plan.range_code == 4
+        and "lineHz" not in row["fields"]
+        and "line_hz" not in series["spec"]
+    ):
+        # Historical fixed and pilot records have no synchronized windows.
+        expected.pop("line_hz")
+    if (
+        not same(expected, series["spec"])
         or not same(plan.verification(ratio), trace["dac"])
         or applied != trace["dc_values_V"]
         or not check["passed"]

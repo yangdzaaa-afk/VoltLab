@@ -11,6 +11,42 @@ from .bench_impedance import impedance, number
 METHODS = frozenset(("eis", "impe", "impt"))
 
 
+def sweep_code(fields):
+    scale = number(fields["sens"])
+    for code in range(1, 13):
+        if scale == Decimal(10) ** (-code):
+            if fields["auto"] == "on" and code != 4:
+                raise ValueError("自动扫频不采用手动灵敏度，请关闭自动选档或恢复默认量程字段")
+            return code
+    raise ValueError("扫频手动灵敏度须选 1e-1 至 1e-12 A/V 的整十倍档位")
+
+
+def sweep(fields, cfg):
+    hz = fields.get("lineHz", "50")
+    if hz not in ("50", "60"):
+        raise ValueError("低频积分工频请选择 50 或 60 Hz")
+    return frequency.Sweep(
+        cfg["low"],
+        cfg["high"],
+        cfg["density"],
+        mv=float(fields["ei"]) * 1000,
+        amplitude_mv=cfg.get("amplitude_mv", 5),
+        automatic=fields["auto"] == "on",
+        range_code=sweep_code(fields),
+        line_hz=int(hz),
+    )
+
+
+def synchronization(plan):
+    if plan.range_code <= 7 or plan.low >= 100:
+        return {}
+    return dict(
+        lineFrequencyHz=plan.line_hz,
+        nominalFrequencyHz=[t.frequency for t in frequency.tones(plan.low, plan.high, plan.density)],
+        integrationCycles=[t.cycles if t.integrated else None for t in plan.tones],
+    )
+
+
 def resolve(audit):
     row = audit["operationalPlan"]
     tech, fields = row["tech"], row["fields"]
@@ -18,8 +54,6 @@ def resolve(audit):
         raise ValueError("阻抗起始电位静置的原厂时序尚未核对，当前仅接受明确的 0 s")
     if fields["auto"] not in ("on", "off"):
         raise ValueError("请明确自动量程设置")
-    if tech == "eis" and number(fields["sens"]) != Decimal("0.0001"):
-        raise ValueError("扫频的固定档请求目前已核对 1e-4 A/V，自动档须保持原厂起始字段")
     cfg = impedance(tech, fields, external=True)
     method = cfg["method"]
     start = float(fields["ei"])
@@ -32,9 +66,8 @@ def resolve(audit):
         low, high, ppd = cfg["low"], cfg["high"], cfg["density"]
         if low < 100 and (low, high, ppd) not in frequency.EXTERNAL_LOW_BANDS:
             raise ValueError("该低频组合的外接相位时钟和收尾尚未核对")
-        plan = frequency.Sweep(
-            low, high, ppd, mv=start * 1000, amplitude_mv=cfg.get("amplitude_mv", 5), automatic=automatic
-        )
+        plan = sweep(fields, cfg)
+        details.update(synchronization(plan))
         tones = plan.tones
         if not 3 <= len(tones) <= 101:
             raise ValueError("当前已核对的原厂扫频时钟应包含 3 至 101 个实际频点")

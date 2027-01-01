@@ -15,6 +15,7 @@ def main(
     *,
     current=False,
     impedance=False,
+    synchronized=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -57,6 +58,13 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
+    impedance = impedance or synchronized
+    sweep = (
+        spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60")
+        if synchronized
+        else spectrum.experiment()
+    )
+    sweep_count = 16 if synchronized else 6
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -168,7 +176,7 @@ def main(
 
             wire.read = pace
         elif impedance:
-            wire = spectrum.transcript(spectrum.experiment()).wire
+            wire = spectrum.transcript(sweep).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -375,15 +383,15 @@ def main(
         elif impedance:
             click('#methods [data-method-key="eis"]')
             until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
-            values = spectrum.experiment()["fields"]
-            for k in ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens"):
+            values = sweep["fields"]
+            for k in ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz"):
                 selector = "#field_" + k
                 ev(
                     "document.querySelector("
                     + json.dumps(selector)
                     + ").closest('details')?.setAttribute('open','');true"
                 )
-                fill(selector, values[k] if k != "sens" else "0.0001")
+                fill(selector, values[k] if k != "sens" or synchronized else "0.0001")
         else:
             for k, v in dict(ei="0.55", duration="1.2", dt="0.1", qt=quiet_seconds["it"]).items():
                 fill("#field_" + k, v)
@@ -698,17 +706,24 @@ def main(
         if impedance:
             assert not calls and ev(visible("交流有效值 5 mV")) and ev(visible("0.07 V"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
+            if synchronized:
+                assert ev(visible("60 Hz 工频同步"))
+                click("#body details summary")
+                assert ev(visible("3.75 Hz")) and ev(visible("3.981072 Hz"))
             click("#body input[type=checkbox]")
             button("开始样品测量")
             until(
-                "!playing && !livePending && !$('png').disabled && $('plot').complete && $('plot').naturalWidth>0 && $('live').innerText.includes('6')",
+                f"!playing && !livePending && !$('png').disabled && $('plot').complete && $('plot').naturalWidth>0 && $('live').innerText.includes('{sweep_count}')",
                 "阻抗扫频完毕",
             )
             session = api._session
             assert session.state == "complete", session.error
             items, opts, state = sessions.load(session.path)
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
-            assert items[0][1][0] == "Z" and len(items[0][0].frames) == 6
+            assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
+            if synchronized:
+                assert items[0][0].metadata["低频积分工频 / Hz"] == 60
+                assert items[0][0].source["累加周期数"][7] == 4
             print("EIS VLT reopened", session.count, ev("$('status').innerText.slice(-145)"), flush=True)
             click("#wave")
             until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
@@ -719,7 +734,7 @@ def main(
             click("#body input[type=checkbox]")
             button("开始样品序列")
             until(
-                "!deviceQueue.active && !playing && !livePending && !$('box').open && $('live').innerText.includes('6')",
+                f"!deviceQueue.active && !playing && !livePending && !$('box').open && $('live').innerText.includes('{sweep_count}')",
                 "扫频序列退出",
             )
             assert len(calls) == 2 and all(w.at == len(w.events) for w in calls)
@@ -978,6 +993,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
+    mode.add_argument("--synchronized", action="store_true", help="Check 60 Hz high-gain sample EIS")
     mode.add_argument(
         "--pulse", action="store_true", help="Exercise the SWV and difference-channel window"
     )

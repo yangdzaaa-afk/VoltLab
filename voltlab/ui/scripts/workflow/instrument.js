@@ -1079,6 +1079,29 @@ function showSampleImpedance(box, program) {
   box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
   box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
     fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.lineFrequencyHz) {
+    const details = el('details')
+    const hz = program.lineFrequencyHz + ' Hz'
+    details.append(el('summary', t('低频积分按 ', 'Low-frequency integration synchronized to ') + hz +
+      t(' 工频同步 · 查看频点与周期数', ' · View frequencies and cycles')))
+    const table = el('table')
+    const header = el('tr')
+    for (const label of [t('原频点', 'Grid'), t('同步后', 'Adjusted'), t('合成器', 'Synthesized'), t('周期数', 'Cycles')]) {
+      header.append(el('th', label))
+    }
+    table.append(header)
+    program.integrationCycles.forEach((cycles, i) => {
+      if (cycles == null) return
+      const row = el('tr')
+      for (const values of [program.nominalFrequencyHz, program.frequencyHz, program.synthesizedHz]) {
+        row.append(el('td', fmt(values[i]) + ' Hz'))
+      }
+      row.append(el('td', String(cycles)))
+      table.append(row)
+    })
+    details.append(table)
+    box.append(details)
+  }
   if (program.method !== 'IMP') {
     box.append(el('p', t('设定频率 ', 'Requested frequency ') + program.frequencyHz[0] + t(' Hz · 合成频率 ', ' Hz · Synthesized frequency ') +
       fmt(program.synthesizedHz[0]) + ' Hz' + (program.method === 'IMPE' ? t(' · 电位步长 ', ' · Potential step ') + program.stepMV + ' mV' : '')))

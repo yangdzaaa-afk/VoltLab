@@ -29,7 +29,8 @@ class SpectralHost(InternalHost):
         waits = []
         for i, (_, ms) in enumerate(expected, 1):
             if ms:
-                waits.extend((i, t) for t in ((100, 5, 10) if ms == 115 else (ms,)))
+                parts = {115: (100, 5, 10), 140: (100, 30, 10)} if expected[i - 1][0][0] == 117 else {}
+                waits.extend((i, t) for t in parts.get(ms, (ms,)))
             if route is not None and i in (route, route + 1):
                 waits.append((i, 1))
         assert waits == self.waits, (waits, self.waits)

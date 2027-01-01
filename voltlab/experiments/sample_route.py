@@ -31,7 +31,7 @@ from voltlab.experiments import (
     sample_steps,
 )
 from voltlab.experiments.bench_impedance import number
-from voltlab.experiments.methods import METHODS
+from voltlab.experiments.methods import acquisition_fields
 from voltlab.experiments.native_program import adc
 from voltlab.experiments.operating_plan import compile_operating_plan
 
@@ -164,9 +164,7 @@ def resolve(row):
         or row.get("waitBefore")
     ):
         raise ValueError("不执行宏、旧版参数或人工等待")
-    required = set(METHODS[row["tech"]][1])
-    if row["tech"] == "psa" and isinstance(row.get("fields"), dict) and "psaGuard" not in row["fields"]:
-        required.remove("psaGuard")
+    required = acquisition_fields(row["tech"], row.get("fields"))
     if not isinstance(row.get("fields"), dict) or set(row["fields"]) != required:
         raise ValueError("样品方案字段必须完整")
     audit = compile_operating_plan(row)

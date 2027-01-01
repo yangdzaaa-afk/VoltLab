@@ -9,13 +9,16 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from tests.acquisition.test_frequency import waveform
 from tests.desktop.sample_impedance_peer import experiment
 from tools.verify.acquisition.daily_native import forbid_serial
 from tools.verify.acquisition.frequency import SweepHost
 from tools.verify.acquisition.spectral import OBJ, InternalHost, RangeHost
 from voltlab.acquisition import sample_impedance as driver
+from voltlab.acquisition.checks import frequency as fr
 from voltlab.acquisition.checks import spectral as sp
 from voltlab.experiments import sample_route
+from voltlab.experiments.native_program import compile_requests
 
 
 class Trial(sp.Check):
@@ -33,6 +36,57 @@ class Trial(sp.Check):
             voltage_gain=self.ac.gain,
             limits=driver.Limits(0.001, 1.0),
         )
+
+
+class ManualTrial(fr.Sweep):
+    def channel(self, *coeffs, external=False):
+        spec = super().channel(*coeffs, external=True)
+        return driver.SweepInput(**asdict(spec), limits=driver.Limits(0.03, 1.0))
+
+
+def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True):
+    row = experiment(
+        lineHz=str(hz), ppd=str(ppd), ei=".32", low=str(low), high=str(high), sens=f"1e-{code}"
+    )
+    plan, program, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["fixedRangeCode"] == plan.range_code == code
+    assert program["sensitivityAV"] == preview["fixedSensitivityAV"] == 10.0**-code
+    assert preview["frequencyHz"] == program["frequencyHz"]
+    assert preview.get("integrationCycles") == program.get("integrationCycles")
+    p = ManualTrial(**asdict(plan))
+    adc = dict(zero=0.0, gain=1.0)
+    # Use identical, in-scale ADC patterns. Changing current sensitivity
+    # must change the measured impedance rather than the stimulus words.
+    seed = p.channel(adc, adc, adc, adc)
+    ref = replace(p, range_code=4).channel(adc, adc, adc, adc)
+    frames = [waveform(seed if t.integrated else ref, i + 1) for i, t in enumerate(p.tones)]
+    h = SweepHost(exe)
+    n = h.verify(
+        p,
+        frames=frames,
+        internal=False,
+        cached=cache,
+        check=round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little"),
+        current=adc,
+        voltage=adc,
+        narrow_i=adc,
+        narrow_v=adc,
+    )
+    assert n == p.count
+    words = [tx[2:].hex() for tx, _ in h.records if tx[2] in (117, 120)]
+    assert words[2:] == [x for pair in preview["rangeRequests"] for x in pair]
+    return n, len(h.records)
+
+
+def manual_ranges(exe):
+    """Exercise six native gain selectors, both mains clocks and both waveform cache paths."""
+    forbid_serial()
+    cases = [(c, 1, 80000, 50) for c in range(1, 13)]
+    cases += [(c, 0.1, 100, hz) for c in (1, 7, 8, 9, 10, 11, 12) for hz in (50, 60)]
+    cases += [(8, 1, 1000, 60), (9, 1200, 8000, 50), (5, 100, 1000, 50)]
+    counts = [manual_one(exe, *case, cache=(case != (8, 0.1, 100, 50))) for case in cases]
+    return dict(sweeps=len(cases), points=sum(n for n, _ in counts), requests=sum(n for _, n in counts))
 
 
 def check(exe, row):
@@ -137,4 +191,6 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print(verify(parser.parse_args().exe))
+    parser.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
+    args = parser.parse_args()
+    print(manual_ranges(args.exe) if args.manual else verify(args.exe))

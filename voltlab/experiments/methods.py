@@ -39,7 +39,7 @@ GROUPS = {
         (
             "eis",
             "交流阻抗",
-            "ei high low ppd amp impedance qt auto sens bias avgHigh avgLow n1 n2 n3 n4 n5",
+            "ei high low ppd amp impedance qt auto sens lineHz bias avgHigh avgLow n1 n2 n3 n4 n5",
         ),
         ("impt", "阻抗随时间", "ei freq amp duration zdt zcycles qt auto sens bias"),
         ("impe", "阻抗随电位", "ei ef freq amp si zcycles qt auto sens bias"),
@@ -157,6 +157,7 @@ for key, label, choices in [
     ("electrode", "工作电极 1", [("on", "接通"), ("off", "断开")]),
     ("scales", "电流显示量程数", [(v, v) for v in "123"]),
     ("bias", "直流偏置", [("off", "关闭"), ("range", "按量程"), ("on", "开启")]),
+    ("lineHz", "低频积分工频", [("50", "50 Hz"), ("60", "60 Hz")]),
     ("impedance", "高频测量方式", [("ft", "傅里叶"), ("single", "单频"), ("galv", "恒流")]),
     ("signal", "噪声通道", [("both", "电位和电流"), ("e", "电位"), ("i", "电流")]),
     ("gain", "电位增益", [(str(v), f"×{v}") for v in (1, 10, 100, 1000)]),
@@ -169,6 +170,17 @@ for key, label, choices in [
 
 VOLTAGES = "ei el eh ef endE pre clean clean2 e1 e2 e3 e4 peak ret stay ox red".split()
 METHODS = {k: (name, keys.split()) for group in GROUPS.values() for k, name, keys in group}
+
+
+def acquisition_fields(tech, fields):
+    """New form controls can be absent on designs from older versions."""
+    required = set(METHODS[tech][1])
+    optional = {"eis": "lineHz", "psa": "psaGuard"}.get(tech)
+    if optional and isinstance(fields, dict) and optional not in fields:
+        required.remove(optional)
+    return required
+
+
 CODES = {"it": "i-t", "eis": "IMP", "ocp": "OCPT"}
 PAGES = dict(
     zip(

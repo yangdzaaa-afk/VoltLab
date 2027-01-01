@@ -66,6 +66,7 @@ class SweepHost(SpectralHost):
         for k, value in (
             (0xFF0, 0),
             (0xFF4, 0),
+            (0x135C, p.line_hz),
             (0x1368, 1),
             (0x1374, p.density),
             (0x1378, p.density),
@@ -73,12 +74,8 @@ class SweepHost(SpectralHost):
             (0x1380, p.density),
             (0x1384, p.density),
             (0x1388, p.density),
-            (0x13D0, 5),
-            (0x13D4, 5),
-            (0x13D8, 5),
-            (0x13DC, 5),
-            (0x13E0, 5),
-            (0x13E4, 5),
+            # Manual IMP selectors are one-based and independent by decade.
+            *((key, p.range_code + 1) for key in range(0x13D0, 0x13E8, 4)),
             (0x1994, 0x3140000),
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),

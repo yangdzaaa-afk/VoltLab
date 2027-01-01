@@ -1,17 +1,17 @@
-"""Fixed-range impedance from 0.1 Hz to 80 kHz on a 660E with its external leads detached.
+"""Frequency-domain impedance requests and calibrated windows on a 660E.
 
 The range selector in this IMP branch is one-based. The synthesizer, timer,
 voltage amplifier and filter change at a decade boundary. Do not substitute
 the IMPE clock or the fixed-frequency pilot for this fixed-range branch.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
 from . import dac, fft_clock, imp_range, lockin, spectral
-from .common import SENSITIVITY, _finish, _setup
+from .common import _finish, _setup
 from .fft_clock import CLOCK, MODULUS
 from .fft_clock import timer as timer
 
@@ -83,7 +83,7 @@ class Tone:
             self.frequency,
             single(self.ticks / CLOCK),
             self.divider,
-            imp_range.sensitivity(code),
+            imp_range.manual_sensitivity(code),
             10.0 if self.high else 100.0,
         )
 
@@ -197,6 +197,22 @@ def tones(low, high, density):
     return tuple(result)
 
 
+@lru_cache(maxsize=128)
+def program_tones(low, high, density, code, line_hz=50):
+    nominal = tones(low, high, density)
+    if code <= 7 or low >= 100:
+        return nominal
+    # 21.02 synchronizes integrated windows on its high-gain branches only.
+    # Never retune FFT windows or mutate the cached nominal grid.
+    result = []
+    for tone in nominal:
+        if tone.integrated:
+            frequency, cycles = lockin.synchronized(tone.frequency, line_hz)
+            tone = replace(tone, frequency=frequency, native_cycles=cycles, nominal=tone.frequency)
+        result.append(tone)
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class Sweep:
     low: float
@@ -207,14 +223,26 @@ class Sweep:
     mv: float = 0
     amplitude_mv: int = 5
     automatic: bool = False
-    sensitivity = SENSITIVITY
-    range_code = 4
+    range_code: int = field(default=4, kw_only=True)
+    line_hz: int = field(default=50, kw_only=True)
+
+    def __post_init__(self):
+        imp_range.manual_sensitivity(self.range_code)
+        if type(self.line_hz) is not int or self.line_hz not in (50, 60):
+            raise ValueError("工频仅支持 50 或 60 Hz")
+        if self.automatic and self.range_code != 4:
+            raise ValueError("扫频自动选档与手动灵敏度不能同时指定")
+
+    @property
+    def sensitivity(self):
+        return imp_range.manual_sensitivity(self.range_code)
+
     pulse = False
     mode = "fft24"
 
     @property
     def tones(self):
-        return tones(self.low, self.high, self.density)
+        return program_tones(self.low, self.high, self.density, self.range_code, self.line_hz)
 
     @property
     def count(self):
@@ -241,6 +269,8 @@ class Sweep:
             narrow_v["zero"],
             narrow_v["gain"],
             external=external,
+            code=self.range_code,
+            line_hz=self.line_hz,
         )
 
     def positions(self):
@@ -286,7 +316,9 @@ class Sweep:
             if self.high > 10 and index and self.tones[index - 1].frequency == 10:
                 yield from lockin.FILTERS
             yield from tone.steps(
-                self.tones[index - 1] if index else None, dac.bias(self.mv / 1000, ratio)[0]
+                self.tones[index - 1] if index else None,
+                dac.bias(self.mv / 1000, ratio)[0],
+                code=self.range_code,
             )
             return
         if index and self.tones[index - 1].high != tone.high:
@@ -296,9 +328,7 @@ class Sweep:
         if self.automatic:
             yield from imp_range.select(tone, code)
         else:
-            yield _packet(120, 67 if tone.high else 4), 5
-            bw = 1 if tone.frequency >= 1000 else 2 if tone.frequency >= 100 else 3
-            yield _packet(117, bw), 115
+            yield from imp_range.manual(tone, self.range_code)
         yield from MID_FILTERS if tone.interleaved else FILTERS
         yield _packet(5, dac.bias(self.mv / 1000, ratio)[0], 1), 2
         yield _packet(123, 0, 1, int(not tone.high)), 5
@@ -374,14 +404,15 @@ class Input(spectral.WindowInput):
     narrow_v_gain: float
     external: bool = False
     code: int = 4
+    line_hz: int = field(default=50, kw_only=True)
     has_pilot = False
 
     @property
     def sensitivity(self):
-        return imp_range.sensitivity(self.code)
+        return imp_range.manual_sensitivity(self.code)
 
     def tone(self, index):
-        return tones(self.low, self.high, self.density)[index - 1]
+        return program_tones(self.low, self.high, self.density, self.code, self.line_hz)[index - 1]
 
     @property
     def size(self):
@@ -403,7 +434,12 @@ class Input(spectral.WindowInput):
         tone = self.tone(index)
         if tone.integrated:
             lockin.validate(
-                raw, tone, self.calibration(index), external=self.external, limits=self.limits
+                raw,
+                tone,
+                self.calibration(index),
+                external=self.external,
+                limits=self.limits,
+                code=self.code,
             )
             return ()
         return super().validate(raw, index)
@@ -413,7 +449,13 @@ class Input(spectral.WindowInput):
         tone = self.tone(index)
         if tone.integrated:
             return lockin.sample(
-                raw, index, tone, self.calibration(index), external=self.external, limits=self.limits
+                raw,
+                index,
+                tone,
+                self.calibration(index),
+                external=self.external,
+                limits=self.limits,
+                code=self.code,
             )
         return super().sample(raw, index)
 
@@ -437,10 +479,10 @@ class Input(spectral.WindowInput):
             raise ValueError("未核对该外接阻抗采样路径")
         if type(self.length) is not int or self.length != p.count:
             raise ValueError("扫频点数不符")
-        imp_range.sensitivity(self.code)
-        if self.code != 4 and (
-            not self.external or not fft_clock.mid_band(self.low, self.high, self.density)
-        ):
+        imp_range.manual_sensitivity(self.code)
+        if type(self.line_hz) is not int or self.line_hz not in (50, 60):
+            raise ValueError("工频仅支持 50 或 60 Hz")
+        if self.code != 4 and not self.external:
             raise ValueError("未核对逐窗灵敏度的阻抗路径")
         self.check_calibration()
 
@@ -452,7 +494,7 @@ class Input(spectral.WindowInput):
         )
 
     def calibration(self, index):
-        if tones(self.low, self.high, self.density)[index - 1].high:
+        if self.tone(index).high:
             return (2.5, self.narrow_i_zero, self.narrow_i_gain, self.narrow_v_zero, self.narrow_v_gain)
         return super().calibration(index)
 

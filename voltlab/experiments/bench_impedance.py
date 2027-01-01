@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from voltlab.acquisition import dummy, external_impedance
 from voltlab.acquisition.checks import fft_clock
 
-from .methods import METHODS
+from .methods import acquisition_fields
 from .operating_plan import compile_operating_plan
 from .station import validate
 
@@ -148,7 +148,7 @@ def resolve_external(row):
         raise ValueError("外接 WE1 阻抗要求单条原始参比计划，无样品面积或等待")
     method = row["tech"]
     fields = row.get("fields")
-    if type(fields) is not dict or fields.keys() != set(METHODS[method][1]):
+    if type(fields) is not dict or fields.keys() != acquisition_fields(method, fields):
         raise ValueError("外接阻抗实验参数不完整或含额外参数")
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]

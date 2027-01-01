@@ -226,3 +226,84 @@ def test_bookmarked_timed_record_keeps_no_predicted_count(api, monkeypatch):
     for name, _ in items:
         assert len(name.frames) == 2 and name.metadata["计划点数"] is None
         assert name.metadata["已记录点数"] == 2 and name.metadata["保护窗数"] > run.count
+
+
+def queued_sweep(api, sample, row):
+    calls, rows = sample
+    rows[:] = [row]
+    _, payload = prepare(api, rows)
+    started = next_(api, payload)
+    _, result = finished(api, payload, started, timeout=15)
+    assert result["state"] == "complete", (api._session.error, result)
+    assert len(calls) == 1
+    return api._session
+
+
+@pytest.mark.parametrize("hz,cycles,adjusted", [(50, 5, 4.1666669845581055), (60, 4, 3.749999761581421)])
+def test_high_gain_reopens_with_native_clock(api, sample, hz, cycles, adjusted):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(high="100", low="0.1", sens="1e-8", lineHz=str(hz))
+    plan, p, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["lineFrequencyHz"] == p["lineFrequencyHz"] == hz
+    assert preview["frequencyHz"] == p["frequencyHz"]
+    assert p["nominalFrequencyHz"][7] == pytest.approx(3.98107)
+    assert p["frequencyHz"][7] == adjusted
+    assert p["integrationCycles"][7] == cycles
+    assert preview["rangeRequests"][10] == [
+        "780001004700",
+        "750001000100" if hz == 50 else "750001000200",
+    ]
+    run = queued_sweep(api, sample, row)
+    assert run.count == 16
+    items, opts, state = sessions.load(run.path)
+    assert opts["conditionsFrom"] == row
+    name, (_, _, _, freq) = items[0]
+    assert np.array_equal(freq, p["frequencyHz"])
+    assert np.array_equal(name.source["累加周期数"], p["integrationCycles"])
+    assert np.all(name.source["电流灵敏度 / (A V⁻¹)"] == float(np.float32(1e-8)))
+    assert name.frames == tuple(run.spectrum.compound.frames)
+    md = name.metadata
+    assert md["低频积分工频 / Hz"] == hz
+    envelope = md["样品采集核查"]["envelope"]
+    summary = sessions.describe(run.path)
+    impedance_receipt.verify(plan, p, audit, items, envelope, summary, state)
+    md["样品采集核查"]["series"]["spec"]["line_hz"] = 110 - hz
+    with pytest.raises(ValueError, match="阻抗标定"):
+        impedance_receipt.verify(plan, p, audit, items, envelope, summary, state)
+
+
+def test_impedance_old_design_and_clockless_record(api, sample):
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment()
+    del row["fields"]["lineHz"]
+    plan, p, audit = sample_route.resolve(row)
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    trace = items[0][0].metadata["样品采集核查"]
+    assert trace["series"]["spec"].pop("line_hz") == 50
+    impedance_receipt.verify(plan, p, audit, items, trace["envelope"], sessions.describe(run.path), state)
+
+
+def test_impedance_manual_ranges_and_limits():
+    from voltlab.acquisition import sample_impedance
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    for code in range(1, 13):
+        p, program, audit = sample_route.resolve(peer.experiment(sens=f"1e-{code}"))
+        assert compile_requests(audit)["fixedRangeCode"] == code
+        assert p.range_code == code and program["sensitivityAV"] == 10.0**-code
+    for bad in (dict(sens="2e-6"), dict(sens="1e-13"), dict(sens="1e-6", auto="on"), dict(lineHz="51")):
+        with pytest.raises(ValueError):
+            sample_route.resolve(peer.experiment(**bad))
+    p, program, _ = sample_route.resolve(peer.experiment(sens="1e-1", low="0.1", high="100"))
+    limits = dict(minPotentialV=-0.3, maxPotentialV=0.35, maxCurrentA=0.0002)
+    spec, _, _ = sample_impedance.parameters(p, program, peer.ROWS, 1.0, limits)
+    with pytest.raises(IOError, match="电流"):
+        spec.sample(peer.waveform(spec, 1), 1)

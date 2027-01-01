@@ -547,6 +547,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         or not (plan.amplitude_mv == 5 or external and 1 <= plan.amplitude_mv <= 5)
     ):
         raise ValueError("定频阻抗时钟或幅值未核对，WE1 模拟池限 1 至 5 mV")
+    if plan.method == "IMP" and plan.range_code != 4:
+        raise ValueError("扫频台架程序的量程固定。请从样品测量审核手动档。")
     if type(plan) is Timed and not external:
         raise ValueError("IMPT 定时入口仅允许原 WE1 外接台架")
     if not external and (getattr(plan, "start_mv", None) is not None or getattr(plan, "target_mv", None) is not None or (plan.method=="IMP" and plan.mv)):
