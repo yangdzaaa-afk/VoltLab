@@ -222,6 +222,8 @@ def test_fixed_scan_keeps_extended_precision_until_zero_correction():
         ("cv", ".375", 6, 20, ".23", "trip"),
         ("cv", "7.5", 5, 2, ".23", None),
         ("cv", "512.5", 2, 2, ".23", None),
+        ("lsv", "50", 6, 5, "", None),
+        ("lsv", "135.75", 6, 5, "", "trip"),
         ("lsv", ".125", 6, 640, "", None),
         ("lsv", "2.125", 14, 2, "", None),
         ("lsv", "3000", 2, 2, "", "stop"),
@@ -233,6 +235,8 @@ def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mod
     monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
     row = scan(tech, mode == 14)
     row["fields"]["v"] = rate
+    if reads == 5:
+        row["fields"].update(si=".5", ef=".2")
     if reads == 640:
         row["fields"].update(si="64", ef="-.006")
     if end:
@@ -284,7 +288,7 @@ def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mod
         elif not fault:
             assert run.trace["series"]["conversions"] == len(x) * reads
             assert name.source["方案折算电位 / V vs. RHE"][-1] == pytest.approx(
-                0.229 if end else 0.026 if reads == 640 else 0.051, abs=1e-7
+                0.229 if end else {640: 0.026, 5: 0.2005}.get(reads, 0.051), abs=1e-7
             )
         width = len(w.words[0])
         for i in range(reads):
@@ -294,3 +298,24 @@ def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mod
             ]
     finally:
         api._shutdown()
+
+
+@pytest.mark.parametrize(
+    "fields, reason",
+    [
+        (dict(si=".05"), "0.1 mV"),
+        (dict(si=".25"), "0.1 mV"),
+        (dict(si=".5", v="200"), "逐级采样窗"),
+        (dict(si=".5", v="900"), "逐级采样窗"),
+        (dict(si=".5", auto="on", v="5"), "固定灵敏度"),
+        (dict(si=".5", ei="-3", ef="3.6"), "0.2 mV"),
+        (dict(si=".1", ef=".20255"), "0.1 mV"),
+        (dict(si=".4", ef=".2022"), "匹配"),
+    ],
+)
+def test_fine_lsv_cannot_silently_change_dac_interval(fields, reason):
+    row = scan("lsv")
+    row["fields"].update(fields)
+    with pytest.raises(ValueError, match=reason):
+        sample_route.resolve(row)
+    assert fields.items() <= row["fields"].items()

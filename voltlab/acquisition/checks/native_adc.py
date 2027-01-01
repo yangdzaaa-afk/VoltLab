@@ -5,6 +5,7 @@ Do not silently thin a sweep or round away its last sample.
 """
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from math import isfinite
 from struct import pack, unpack_from
 
@@ -48,7 +49,7 @@ def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None):
     span = hi - lo
     count = (first + span * (legs - 1)) // step
     if count < 2 or first % step or span % step:
-        raise ValueError("首段和整段需匹配整数采样步长，至少两点")
+        raise ValueError("首段和整段需匹配完整采样步长，至少两点")
     # 0x713D79–0x713E3A stores the first leg and total in binary32.
     # 0x715C75–0x715CFA divides by the effective grouped ADC increment
     # and truncates after adding 0.001, not half a point.
@@ -64,7 +65,7 @@ def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None):
         step / 1000
     ):
         raise ValueError("扫描超过原厂未合并缓冲区，未改动输入。请明确调整步长或段数")
-    delta = single(single(0.001) * step)
+    delta = single(step / 1000) if step < 1 else single(single(0.001) * step)
     native = int(lead / delta + width / delta * (legs - 1) + single(0.001))
     if end is not None:
         # 21.02 0x715D06. Only the count changes. Do not shrink the
@@ -118,7 +119,7 @@ def _scan_input(speed, code, dac, automatic):
     return setup
 
 
-def _scan_data(speed, automatic, quantum_steps):
+def _scan_data(speed, automatic, quantum_steps, *, fine=False):
     """Slot 13 words 19/21/22, numerical divisor and conversions per mV."""
     # The last two words encode a filter on the direct and auto paths,
     # not an ADC divisor. The gain tag still belongs to every auto word.
@@ -131,7 +132,7 @@ def _scan_data(speed, automatic, quantum_steps):
     # 0x715852 and 0x715A52. Preserve each binary32 store before
     # truncation. Mode 6 accumulates one value per DAC step, not per mV.
     tick = single(2e-6)
-    if speed < 0.0009999:
+    if fine or speed < 0.0009999:
         dt = single(single(0.0001) / speed)
         divisor = min(16711425, int(single((dt - 5 * single(0.0001)) / tick)))
         return 6, divisor & 65535, divisor >> 16, divisor, quantum_steps
@@ -163,17 +164,27 @@ def sweep(
     end=None,
     ratio=1.0,
 ):
+    # Distances are exact mV, independent of the shared RHE offset.
+    # A fine LSV stores each DAC change, then averages whole ADC words.
+    fine = method == "LSV" and type(step) in (Fraction, float) and 0 < step < 1
+    if fine:
+        lo, hi, step = (
+            Fraction(str(x)) if type(x) is float and isfinite(x) else x for x in (lo, hi, step)
+        )
+    grid = (int, Fraction) if fine else (int,)
     if (
         method not in ("CV", "LSV")
         or type(up) is not bool
-        or any(type(x) is not int for x in (start, lo, hi, legs, step))
+        or type(start) is not int
+        or type(legs) is not int
+        or any(type(x) not in grid for x in (lo, hi, step))
         or not -10000 <= lo <= start <= hi <= 10000
         or not 1 <= legs <= 65535
         or type(rate) not in (float, int)
         or not 0.001 <= rate <= 3000
-        or not 1 <= step <= min(hi - lo, 65535)
+        or not (Fraction(1, 10) if fine else 1) <= step <= min(hi - lo, 65535)
     ):
-        raise ValueError("当前实时扫描支持整数毫伏步长、0.001–3000 mV/s 扫速及有效电位和段数")
+        raise ValueError("请核对扫描电位、段数和步长，实时扫速范围为 0.001–3000 mV/s")
     # CHI660E Auto Sens is documented below 0.01 V/s. The 10 mV/s
     # boundary was measured on this bench for both methods. Generating
     # a mode-14 body at a faster rate does not establish the actual clock.
@@ -185,6 +196,11 @@ def sweep(
         raise ValueError("扫描起点与实际参比换算不符")
     levels = step_levels.encode(origin, (origin + (lo - start), origin + (hi - start)), ratio)
     quantum_steps = 5 if levels.coarse else 10
+    if fine:
+        if (step * quantum_steps).denominator != 1:
+            raise ValueError(f"LSV 当前电位跨度使用 {1 / quantum_steps:g} mV 档，采样步长应为其整数倍")
+        if automatic:
+            raise ValueError("LSV 小于 1 mV 的采样窗需要固定灵敏度，自动量程按整毫伏读数")
     if automatic:
         code = relay = 3
     first = hi - start if up else start - lo
@@ -194,14 +210,16 @@ def sweep(
     count = scan_count(start, lo, hi, legs, up, step, origin_v=origin_v, end=end)
     speed = single(rate / 1000)
     clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
-    mode, low, high, divisor, multiplier = _scan_data(speed, automatic, quantum_steps)
+    mode, low, high, divisor, multiplier = _scan_data(speed, automatic, quantum_steps, fine=fine)
+    if fine and (mode != 6 or not divisor):
+        raise ValueError("LSV 小步长在此扫速无法组成有效的逐级采样窗，请降低扫速或使用整毫伏步长")
     words = [0] * 37
     words[:3] = [levels.first, levels.high, levels.low]
     words[7] = relay
     words[8] = int(code == 12)
     words[9:12] = [clock, prescale, factor or 0]
     words[15:17] = [count & 0xFFFF, count >> 16]
-    words[17:23] = [first * multiplier, span * multiplier, mode, quantum_steps, low, high]
+    words[17:23] = [int(first * multiplier), int(span * multiplier), mode, quantum_steps, low, high]
     words[24:26] = [legs, int(up)]
     setup = levels.settings(_scan_input(speed, code, levels.first, automatic))
     timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
@@ -219,7 +237,7 @@ def sweep(
         tuple(setup),
         ocpt_run._packet(13, *words),
         _finish(),
-        step * multiplier,
+        int(step * multiplier),
         legacy if legacy != exact else None,
     )
 

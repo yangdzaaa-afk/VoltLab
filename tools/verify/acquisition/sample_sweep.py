@@ -40,7 +40,9 @@ class Receiver(ScanHost):
         width = {2: 2, 4: 4, 5: 5, 6: 5, 14: 2}[mode]
         div = int(self.f(0x1E3C)) if mode in (4, 5, 6) else 1
         per_mv = round(0.001 / self.f(0x1890)) if mode == 6 else 1
-        conversions = self.get(OBJ + 0x1B88) * self.plan.step_mv * per_mv
+        reads = self.plan.step_mv * per_mv
+        assert abs(reads - round(reads)) < 1e-8
+        conversions = self.get(OBJ + 0x1B88) * round(reads)
         assert 0 < conversions <= 200000 and 0 < div < 1 << 24
         self.raw = b"".join(
             (bytes([3 + i % 4]) if mode == 14 else b"")
@@ -73,7 +75,7 @@ def compare(h, row, ratio=1.0):
         rate=h.rate,
         width=10,
         up=h.up,
-        step_mv=int(fields["si"]),
+        step_mv=float(fields["si"]),
         timing=SimpleNamespace(mode=14 if auto else 4),
     )
     target = sample_route.setpoint(native, program["method"], ratio)
@@ -192,12 +194,45 @@ def verify_wide(exe):
     return runs, points, size
 
 
+def verify_fine(exe):
+    """Vary direction, storage interval, input range and analog clock independently."""
+    from tests.desktop.test_sample_scan import scan
+
+    forbid_serial()
+    h = Receiver(exe)
+    runs = points = size = 0
+    for tick in range(1, 10):
+        for j, rate in enumerate((0.001, 0.63, 1.05, 36.5, 73.33, 151.75, 199)):
+            row = scan("lsv", False)
+            steps = 12 + 120 // tick
+            distance = Decimal((-1) ** (j + tick) * steps * tick) / 10000
+            row["fields"].update(
+                ei=".25",
+                ef=str(Decimal(".25") + distance),
+                si=str(Decimal(tick) / 10),
+                v=str(rate),
+                sens=f"1e-{1 + (j * 2 + tick) % 12}",
+            )
+            n, b = compare(h, row)
+            assert n == steps and b == 5 * n * tick
+            runs += 1
+            points += n
+            size += b
+    row = scan("lsv", False)
+    row["fields"].update(ei="-3", ef="3.6", v="32.5", si=".8", sens="1e-4")
+    n, b = compare(h, row)
+    assert n == 8250 and b == 5 * n * 4
+    return runs + 1, points + n, size + b
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--wide", action="store_true")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--wide", action="store_true")
+    cases.add_argument("--fine", action="store_true")
     args = parser.parse_args()
     print(
         "Native 21.02 CV/LSV matched runs, points and raw bytes",
-        (verify_wide if args.wide else verify)(args.exe),
+        (verify_fine if args.fine else verify_wide if args.wide else verify)(args.exe),
     )

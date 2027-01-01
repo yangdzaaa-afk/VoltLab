@@ -298,7 +298,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT):
     if arithmetic == SCAN_ARITHMETIC:
         # Store the grouped binary32 increment before taking half a window.
         # The first coordinate of a 10 mV group is 5 mV from the origin.
-        step = single(single(0.001) * int(number(f["si"])))
+        step = single(step) if step < 0.001 else single(single(0.001) * int(number(f["si"])))
     return channel_type(
         tech.upper() if scan or tech in sample_linear.METHODS else "i-t",
         t.mode,

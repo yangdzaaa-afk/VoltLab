@@ -1,6 +1,7 @@
 """Dry CHI660E physical encoding. No fixture selection, serial access or run authority."""
 
 from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 
 from voltlab.acquisition import dummy
@@ -78,12 +79,21 @@ def _primary_adc(row, *, ratio):
             ratio=ratio,
         )
     # RHE translation shifts every absolute level by the same fractional mV.
-    # Preserve it in the DAC and axis, and encode distances in whole mV.
+    # Check distances independently of that offset. Fractional LSV
+    # windows are integer groups of the underlying DAC increment.
     start = number(f["ei"])
     a = int(round(start * 1000))
+    fine = tech == "lsv" and number(f["si"]) < 1
+
+    def distance(mv, key):
+        if not fine:
+            return integer(mv, key)
+        if mv * 10 != (mv * 10).to_integral_value():
+            raise ValueError("LSV 小步长和扫描跨度须匹配 0.1 mV 的电位增量，不自动取整")
+        return Fraction(mv)
 
     def relative(key):
-        return a + integer((number(f[key]) - start) * 1000, key)
+        return a + distance((number(f[key]) - start) * 1000, key)
 
     if tech == "cv":
         lo, hi, legs = relative("el"), relative("eh"), _whole(f, "cl")
@@ -100,7 +110,7 @@ def _primary_adc(row, *, ratio):
         legs,
         up,
         float(number(f["v"])),
-        _whole(f, "si"),
+        distance(number(f["si"]), "si"),
         code,
         automatic=f["auto"] == "on",
         origin_v=float(start),

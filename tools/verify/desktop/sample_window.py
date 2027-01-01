@@ -30,6 +30,7 @@ def main(
     fast_it=False,
     fast_steps=False,
     scan_clocks=False,
+    fine_lsv=False,
     adc_stop=False,
     wide_scans=False,
     wide_steps=False,
@@ -74,6 +75,8 @@ def main(
             row["fields"]["qt"] = seconds
             return row
         row = quiet_row(tech, seconds)
+        if fine_lsv and tech == "lsv":
+            row["fields"].update(v="50", si=".3", ef=".2047", auto="off")
         if scan_clocks and tech == "cv":
             row["fields"].update(v=".625", endE=".23")
         if scan_clocks and tech == "lsv":
@@ -1343,7 +1346,7 @@ def main(
                 time.sleep(0.1)
             print(method, s.state, s.error, s.count, flush=True)
             cv_points = 50 if wide_scans else 130 if scan_clocks else 160
-            lsv_points = 80 if wide_scans else 100
+            lsv_points = 80 if wide_scans else 151 if fine_lsv else 100
             assert (
                 s is not last
                 and s.state == "complete"
@@ -1370,6 +1373,10 @@ def main(
                     )
                     < 5e-7
                 )
+            elif method == "lsv" and fine_lsv:
+                assert s.trace["series"]["conversions"] == 453
+                assert len(name.source["原码字节 11–15 / LE"]) == 151
+                assert abs(name.source["方案折算电位 / V vs. RHE"][-1] - 0.205) < 1e-7
             elif method == "lsv":
                 assert len(set(name.source["量程码"])) == 3
             elif scan_clocks:
@@ -1479,6 +1486,11 @@ if __name__ == "__main__":
         "--adc-stop",
         action="store_true",
         help="Stop before two complete readings, then inspect the saved first reading",
+    )
+    mode.add_argument(
+        "--fine-lsv",
+        action="store_true",
+        help="Read fixed-range sub-millivolt LSV windows in the sample queue",
     )
     mode.add_argument(
         "--scan-clocks",
