@@ -54,7 +54,7 @@ def resolve(audit):
         raise ValueError("阻抗起始电位静置的原厂时序尚未核对，当前仅接受明确的 0 s")
     if fields["auto"] not in ("on", "off"):
         raise ValueError("请明确自动量程设置")
-    cfg = impedance(tech, fields, external=True)
+    cfg = impedance(tech, fields, external=True, sample=True)
     method = cfg["method"]
     start = float(fields["ei"])
     amp = float(fields["amp"])
@@ -67,7 +67,7 @@ def resolve(audit):
         if low < 100 and (low, high, ppd) not in frequency.EXTERNAL_LOW_BANDS:
             raise ValueError("该低频组合的外接相位时钟和收尾尚未核对")
         plan = sweep(fields, cfg)
-        details.update(synchronization(plan))
+        details.update(synchronization(plan), excitationBands=plan.excitation_bands())
         tones = plan.tones
         if not 3 <= len(tones) <= 101:
             raise ValueError("当前已核对的原厂扫频时钟应包含 3 至 101 个实际频点")

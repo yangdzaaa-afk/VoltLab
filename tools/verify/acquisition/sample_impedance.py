@@ -44,9 +44,15 @@ class ManualTrial(fr.Sweep):
         return driver.SweepInput(**asdict(spec), limits=driver.Limits(0.03, 1.0))
 
 
-def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True):
+def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
     row = experiment(
-        lineHz=str(hz), ppd=str(ppd), ei=".32", low=str(low), high=str(high), sens=f"1e-{code}"
+        amp=str(amplitude),
+        lineHz=str(hz),
+        ppd=str(ppd),
+        ei=".32",
+        low=str(low),
+        high=str(high),
+        sens=f"1e-{code}",
     )
     plan, program, audit = sample_route.resolve(row)
     preview = compile_requests(audit)
@@ -67,6 +73,7 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True):
         frames=frames,
         internal=False,
         cached=cache,
+        dac_factors=(0.987, 1.012, 0.996, 1.017),
         check=round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little"),
         current=adc,
         voltage=adc,
@@ -87,6 +94,32 @@ def manual_ranges(exe):
     cases += [(8, 1, 1000, 60), (9, 1200, 8000, 50), (5, 100, 1000, 50)]
     counts = [manual_one(exe, *case, cache=(case != (8, 0.1, 100, 50))) for case in cases]
     return dict(sweeps=len(cases), points=sum(n for n, _ in counts), requests=sum(n for _, n in counts))
+
+
+def amplitude_sweeps(exe):
+    """Compare RMS, gain, non-unit DAC tables and every frame through the native epilogue."""
+    forbid_serial()
+    cases = [
+        (100, 1000, 0.018),
+        (100, 1000, 0.1),
+        (100, 80000, 0.3),
+        (100, 80000, 7.5),
+        (100, 80000, 25),
+        (100, 80000, 99.999),
+        (100, 80000, 100),
+        (100, 1000, 700),
+        (0.1, 100, 0.01),
+        (1, 80000, 1.05),
+        (0.1, 100, 5),
+        (0.1, 100, 25),
+        (1, 1000, 31.2),
+        (1, 80000, 38.5),
+        (1, 1000, 135),
+        (0.1, 100, 700),
+    ]
+    counts = [manual_one(exe, 4, lo, hi, cache=False, amplitude=mv) for lo, hi, mv in cases]
+    counts.append(manual_one(exe, 8, 0.1, 100, hz=60, cache=False, amplitude=7.5))
+    return dict(sweeps=len(counts), points=sum(n for n, _ in counts), requests=sum(n for _, n in counts))
 
 
 def check(exe, row):
@@ -191,6 +224,11 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--amplitude", action="store_true", help="Check IMP drive and receiver across bands"
+    )
+    mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
-    print(manual_ranges(args.exe) if args.manual else verify(args.exe))
+    replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    print(replay(args.exe))

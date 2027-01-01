@@ -78,21 +78,30 @@ class Tone:
     def synthesized(self):
         return self.word * CLOCK / (MODULUS * self.prescale)
 
-    def setting(self, code=4):
+    def excitation(self, amplitude_mv):
+        ac = spectral.excitation(amplitude_mv, sweep=True, high=self.high)
+        # The last interleaved bin can fall below 100 Hz. Its gain follows
+        # the low-frequency selector even though its data are still FFT.
+        if self.frequency < 100:
+            return replace(ac, gain=lockin.excitation(amplitude_mv).gain)
+        return ac
+
+    def stop_drive(self, amplitude_mv):
+        ac = self.excitation(amplitude_mv)
+        return _packet(98, 0, 0, self.prescale, self.word, 0, 0, ac.coarse)
+
+    def setting(self, code=4, amplitude_mv=5):
         return (
             self.frequency,
             single(self.ticks / CLOCK),
             self.divider,
             imp_range.manual_sensitivity(code),
-            10.0 if self.high else 100.0,
+            self.excitation(amplitude_mv).gain,
         )
 
     def request(self, amplitude_mv=5, *, pilot=False):
-        if (
-            type(amplitude_mv) is not int
-            or amplitude_mv not in (2, 5)
-            or (not self.interleaved and pilot)
-        ):
+        ac = self.excitation(amplitude_mv)
+        if pilot and (not self.interleaved or amplitude_mv not in (2, 5)):
             raise ValueError("该采样方式未核对激励幅值或试读")
         hi, lo = divmod(self.word, 16384)
         if self.interleaved:
@@ -103,8 +112,8 @@ class Tone:
                 self.prescale,
                 lo,
                 hi,
-                115 if amplitude_mv == 2 else 289,
-                0,
+                ac.word,
+                ac.coarse,
                 self.n,
                 0 if pilot else 1,
                 1 if pilot else self.divider,
@@ -123,8 +132,8 @@ class Tone:
             1,
             lo,
             hi,
-            (11 if self.high else 115) if amplitude_mv == 2 else (28 if self.high else 289),
-            int(self.high),
+            ac.word,
+            ac.coarse,
             spectral.N,
             65486 if self.high else 65516,
             0,
@@ -221,7 +230,7 @@ class Sweep:
     method = "IMP"
     interval = 1.0
     mv: float = 0
-    amplitude_mv: int = 5
+    amplitude_mv: float = 5
     automatic: bool = False
     range_code: int = field(default=4, kw_only=True)
     line_hz: int = field(default=50, kw_only=True)
@@ -230,6 +239,8 @@ class Sweep:
         imp_range.manual_sensitivity(self.range_code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):
             raise ValueError("工频仅支持 50 或 60 Hz")
+        if self.automatic and self.amplitude_mv not in (2, 5):
+            raise ValueError("自动选档的试读仅核对了 2 或 5 mV")
         if self.automatic and self.range_code != 4:
             raise ValueError("扫频自动选档与手动灵敏度不能同时指定")
 
@@ -271,7 +282,26 @@ class Sweep:
             external=external,
             code=self.range_code,
             line_hz=self.line_hz,
+            amplitude_mv=self.amplitude_mv,
         )
+
+    def excitation_bands(self):
+        """Group consecutive native windows by their physical receiver."""
+        bands = []
+        for tone in self.tones:
+            slot = 53 if tone.integrated else 100 if tone.interleaved else 99
+            entry = dict(slot=slot, high=tone.high)
+            if tone.integrated:
+                drive = lockin.excitation(self.amplitude_mv)
+                entry.update(voltageGain=drive.gain, waveId=drive.identifier, dacBand=drive.band)
+            else:
+                ac = tone.excitation(self.amplitude_mv)
+                entry.update(voltageGain=ac.gain, excitationWord=ac.word, coarse=ac.coarse)
+            if bands and all(bands[-1].get(k) == v for k, v in entry.items()):
+                bands[-1]["lastHz"] = tone.frequency
+            else:
+                bands.append(dict(entry, firstHz=tone.frequency, lastHz=tone.frequency))
+        return bands
 
     def positions(self):
         return (t.frequency for t in self.tones)
@@ -285,7 +315,11 @@ class Sweep:
         extra = ()
         init = HIGH if first.high else MID if first.interleaved else LOW
         if self.low < 100:
-            extra = ((spectral.ZERO, 2), (_packet(74, 5), 3), (lockin.WAVE_QUERY, 0))
+            extra = (
+                (spectral.ZERO, 2),
+                (_packet(74, lockin.excitation(self.amplitude_mv).band), 3),
+                (lockin.WAVE_QUERY, 0),
+            )
         if first.integrated:
             bw = {1: 6, 10: 5, 100: 4}[self.high]
             filters = lockin.SLOW_FILTERS if first.n == lockin.LONG else lockin.FILTERS
@@ -319,6 +353,7 @@ class Sweep:
                 self.tones[index - 1] if index else None,
                 dac.bias(self.mv / 1000, ratio)[0],
                 code=self.range_code,
+                amplitude_mv=self.amplitude_mv,
             )
             return
         if index and self.tones[index - 1].high != tone.high:
@@ -331,7 +366,7 @@ class Sweep:
             yield from imp_range.manual(tone, self.range_code)
         yield from MID_FILTERS if tone.interleaved else FILTERS
         yield _packet(5, dac.bias(self.mv / 1000, ratio)[0], 1), 2
-        yield _packet(123, 0, 1, int(not tone.high)), 5
+        yield tone.excitation(self.amplitude_mv).mux, 5
         yield tone.request(self.amplitude_mv), 0
 
     def finish(self, last=None):
@@ -339,7 +374,7 @@ class Sweep:
         tail = self.tones[-1 if last is None else last - 1] if last != 0 else None
         stop = ()
         if tail and tail.interleaved:
-            stop = ((_packet(98, 0, 0, tail.prescale, tail.word, 0, 0, 0), 0), (_packet(9, 1, 1), 5))
+            stop = ((tail.stop_drive(self.amplitude_mv), 0), (_packet(9, 1, 1), 5))
         return (
             *stop,
             (spectral.ZERO, 2),
@@ -362,7 +397,7 @@ class Sweep:
             data["integrations"] = [
                 [t.n, t.cycles, t.divider] if t.integrated else None for t in self.tones
             ]
-            data["wave_id"] = lockin.WAVE_ID
+            data["wave_id"] = lockin.excitation(self.amplitude_mv).identifier
         return data
 
 
@@ -405,6 +440,7 @@ class Input(spectral.WindowInput):
     external: bool = False
     code: int = 4
     line_hz: int = field(default=50, kw_only=True)
+    amplitude_mv: float = field(default=5, kw_only=True)
     has_pilot = False
 
     @property
@@ -440,6 +476,7 @@ class Input(spectral.WindowInput):
                 external=self.external,
                 limits=self.limits,
                 code=self.code,
+                voltage_gain=lockin.excitation(self.amplitude_mv).gain,
             )
             return ()
         return super().validate(raw, index)
@@ -456,6 +493,7 @@ class Input(spectral.WindowInput):
                 external=self.external,
                 limits=self.limits,
                 code=self.code,
+                voltage_gain=lockin.excitation(self.amplitude_mv).gain,
             )
         return super().sample(raw, index)
 
@@ -516,7 +554,7 @@ class Input(spectral.WindowInput):
             span,
             z2,
             g2,
-            (tone.setting(self.code),),
+            (tone.setting(self.code, self.amplitude_mv),),
         )
 
 

@@ -60,7 +60,7 @@ def main(
 
     impedance = impedance or synchronized
     sweep = (
-        spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60")
+        spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
         else spectrum.experiment()
     )
@@ -704,10 +704,12 @@ def main(
                 print("OCPT reopened", session.count, ev("$('live').innerText.slice(-190)"), flush=True)
             return
         if impedance:
-            assert not calls and ev(visible("交流有效值 5 mV")) and ev(visible("0.07 V"))
+            amplitude_label = "交流有效值 7.5 mV" if synchronized else "交流有效值 5 mV"
+            assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
+            assert ev(visible("各频段的电压增益"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
             if synchronized:
-                assert ev(visible("60 Hz 工频同步"))
+                assert ev(visible("60 Hz 工频同步")) and ev(visible("本机校准的正弦波"))
                 click("#body details summary")
                 assert ev(visible("3.75 Hz")) and ev(visible("3.981072 Hz"))
             click("#body input[type=checkbox]")
@@ -722,14 +724,17 @@ def main(
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
             assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
             if synchronized:
-                assert items[0][0].metadata["低频积分工频 / Hz"] == 60
+                md = items[0][0].metadata
+                assert md["低频积分工频 / Hz"] == 60 and md["交流有效值 / mV"] == 7.5
+                wave = md["样品采集核查"]["wave"]
+                assert wave["band"] == 4 and len(wave["replies"]) == 2 and len(wave["sha256"]) == 64
                 assert items[0][0].source["累加周期数"][7] == 4
             print("EIS VLT reopened", session.count, ev("$('status').innerText.slice(-145)"), flush=True)
             click("#wave")
             until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
             click("#sampleQueue")
             until(visible("开始样品序列"), "核对扫频序列")
-            assert ev(visible("交流有效值 5 mV")) and ev(visible("实际原厂频率格"))
+            assert ev(visible(amplitude_label)) and ev(visible("实际原厂频率格"))
             assert not ev(visible("undefined")) and not ev(visible("WE1"))
             click("#body input[type=checkbox]")
             button("开始样品序列")

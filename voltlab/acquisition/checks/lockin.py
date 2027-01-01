@@ -9,6 +9,7 @@ import math
 import struct
 from dataclasses import dataclass, field
 from functools import lru_cache
+from hashlib import sha256
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
@@ -120,9 +121,9 @@ class Integration:
             SHORT if self.n == LONG else 0,
         )
 
-    def steps(self, previous, dc_word=32768, *, code=4):
+    def steps(self, previous, dc_word=32768, *, code=4, amplitude_mv=5):
         if previous and previous.interleaved:
-            yield _packet(98, 0, 0, previous.prescale, previous.word, 0, 0, 0), 0
+            yield previous.stop_drive(amplitude_mv), 0
             yield _packet(9, 1, 1), 5
             yield from FILTERS
         elif previous and previous.n != self.n:
@@ -131,7 +132,7 @@ class Integration:
         if self.n == SHORT:
             yield from FILTERS
         yield _packet(5, dc_word, 1), 2
-        yield _packet(123, 0, 1, 1), 5
+        yield excitation(amplitude_mv).mux, 5
         yield self.request(), 0
 
 
@@ -146,37 +147,118 @@ def tones(low, high, density):
             yield Integration(f, LONG if scale < 1 else SHORT)
 
 
-@lru_cache(maxsize=1)
-def tables():
-    # The peak voltage equals the requested 5 mV RMS divided by sqrt(1/2).
-    amplitude = single(single(0.005) / single(0.70710678))
-    unit = single(0.01 / 32768)
+@dataclass(frozen=True)
+class PhaseDrive:
+    peak: float
+    band: int
+    identifier: int
+    gain: float
+
+    @property
+    def mux(self):
+        return _packet(123, int(self.gain >= 1000), int(self.gain >= 100), int(self.gain >= 10))
+
+
+def excitation(mv):
+    if type(mv) not in (float, int) or not 0.01 <= mv <= 700:
+        raise ValueError("IMP 交流有效值应在 0.01 至 700 mV 之间")
+    rms = single(mv / 1000)
+    # The original uses different single-precision divisors for the
+    # generator and the receiving amplifier. They differ near a crossover.
+    peak = single(rms / single(0.70710678))
+    level = single(rms / single(0.707))
+    gain = 1000.0 if level < 0.0015 else 100.0 if level < 0.015 else 10.0 if level < 0.15 else 1.0
+    band, _ = _carrier(peak, 1.0)
+    return PhaseDrive(peak, band, int(peak * 30000 + single(0.1)), gain)
+
+
+def _carrier(peak, factor):
+    from .fourier import carrier
+
+    if peak > 0.58:
+        return 1, single(0.0001)
+    return carrier(peak, factor, native_gap=True)
+
+
+@dataclass(frozen=True)
+class Wave:
+    drive: PhaseDrive
+    factor: float | None
+    peak: float
+    digest: str
+    tables: tuple = field(repr=False)
+
+    def verification(self):
+        return dict(band=self.drive.band, factor=self.factor, peak_V=self.peak, sha256=self.digest)
+
+
+@lru_cache(maxsize=4)
+def waveform(mv, calibration=None):
+    drive = excitation(mv)
+    if drive.band != 1 and (type(calibration) not in (int, float) or not 0.9 <= calibration <= 1.1):
+        raise ValueError("阻抗交流输出缺少有效校准")
+    _, unit = _carrier(drive.peak, calibration if drive.band != 1 else 1.0)
     pi = single(math.pi)
     result = []
+    peak = 0.0
+    digest = sha256()
     for n, count, offset in ((SHORT, SHORT + 100, 0), (LONG, LONG, SHORT)):
         values = [
-            int(single(single(math.sin(single(j / n * 2 * pi))) * amplitude) / unit + 32768.001)
+            int(single(single(math.sin(single(j / n * 2 * pi))) * drive.peak) / unit + 32768.001)
             for j in range(count)
         ]
-        if (min(values), max(values)) != (9597, 55938):
+        lo, hi = min(values), max(values)
+        if not 0 <= lo < 32768 < hi <= 65535:
             raise ValueError("阻抗正弦表幅度异常")
-        result.append((_packet(23, count, offset, WAVE_ID), struct.pack(f"<{count}H", *values)))
-    return tuple(result)
+        peak = max(peak, max(32768 - lo, hi - 32768) * unit)
+        header = _packet(23, count, offset, drive.identifier)
+        data = struct.pack(f"<{count}H", *values)
+        digest.update(header)
+        digest.update(data)
+        result.append((header, data))
+    return Wave(drive, calibration, peak, digest.hexdigest(), tuple(result))
 
 
-def prepare(link):
+def tables():
+    """Historical 5 mV diagnostic image, never a sample calibration fallback."""
+    return waveform(5, 1.0).tables
+
+
+def bound_wave(mv, record, headroom):
+    from ..calibration import checked_record
+
+    band = excitation(mv).band
+    dac = checked_record(record)["dac"]
+    factor = None
+    if band != 1:
+        selected = dac[band - 2]
+        if not selected["valid"] or selected["band"] != band:
+            raise ValueError("本机阻抗交流输出校准无效")
+        factor = selected["factor"]
+    wave = waveform(mv, factor)
+    if not wave.peak < headroom:
+        raise ValueError("校准后阻抗正弦表峰值超出实际电位保护窗口")
+    return wave
+
+
+def prepare(link, wave=None):
     current = int.from_bytes(link.request(WAVE_QUERY, size=2), "little")
-    info = link.trace["wave"] = dict(previous=current, selected=WAVE_ID, replies=[])
-    if current == WAVE_ID:
+    selected = WAVE_ID if wave is None else wave.drive.identifier
+    info = link.trace["wave"] = dict(previous=current, selected=selected, replies=[])
+    if wave is None and current == selected:
         return
+    # Slot 67 returns a rounded amplitude, not the table contents. Different
+    # RMS settings and DAC calibrations can have the same ID (including 0).
+    if wave is not None:
+        info.update(wave.verification())
     # Both writes use the same ID. Complete the pair before accepting a
-    # cancellation, then verify the reported ID before requesting any data.
-    for header, data in tables():
+    # cancellation, then verify the reported ID before selecting the relay.
+    for header, data in tables() if wave is None else wave.tables:
         reply = link.request(header, table=data, size=1, timeout=2.0 + len(data) / 11520)
         info["replies"].append(reply[0])
     after = int.from_bytes(link.request(WAVE_QUERY, size=2), "little")
     info["verified"] = after
-    if after != WAVE_ID:
+    if after != selected:
         raise IOError("阻抗正弦表编号不符，已取消采集")
 
 
@@ -209,7 +291,7 @@ def components(values):
     return single(a + b - c - d), single(a - b - c + d)
 
 
-def validate(raw, tone, calibration, *, external=False, limits=None, code=4):
+def validate(raw, tone, calibration, *, external=False, limits=None, code=4, voltage_gain=100.0):
     scale = imp_range.manual_sensitivity(code)
     if code != 4 and (not external or limits is None):
         raise ValueError("非默认相位量程需要独立样品保护条件")
@@ -231,13 +313,13 @@ def validate(raw, tone, calibration, *, external=False, limits=None, code=4):
         # The lock-in receiver supplies phase sums, not instantaneous I/V.
         # The two extremum bytes guard the current input independently.
         i_ac = math.hypot(*components(i)) * scale / tone.cycles
-        v_ac = math.hypot(*components(v)) / (100 * tone.cycles)
+        v_ac = math.hypot(*components(v)) / (voltage_gain * tone.cycles)
         if (
             raw[48] < raw[49]
             or max(abs(x - 128) for x in raw[48:]) > 12
             or max(peak_i, peak_v) >= 9.8
             or max(peak_i * scale, i_ac) >= limits.current
-            or max(peak_v / 100, v_ac) >= limits.headroom
+            or max(peak_v / voltage_gain, v_ac) >= limits.headroom
         ):
             raise IOError("相位累加窗超出电流、电位或 ADC 有效范围")
         return q, i, v, peak_i, peak_v
@@ -257,16 +339,16 @@ def validate(raw, tone, calibration, *, external=False, limits=None, code=4):
     return q, i, v, peak_i, peak_v
 
 
-def sample(raw, index, tone, calibration, *, external=False, limits=None, code=4):
+def sample(raw, index, tone, calibration, *, external=False, limits=None, code=4, voltage_gain=100.0):
     from ..decoders.fft_adc import impedance
     from ..decoders.pulse_adc import Packet
 
     q, i, v, peak_i, peak_v = validate(
-        raw, tone, calibration, external=external, limits=limits, code=code
+        raw, tone, calibration, external=external, limits=limits, code=code, voltage_gain=voltage_gain
     )
     scale = imp_range.manual_sensitivity(code)
     current = tuple(single(-x * scale) for x in components(i))
-    voltage = tuple(single(x / 100) for x in components(v))
+    voltage = tuple(single(x / voltage_gain) for x in components(v))
     re, im, factor, phase, mag = impedance((0, *current), (0, *voltage), False, tone.frequency, False)
     # FFT indices are one-based in these plans. 0 marks non-FFT measurements.
     aux = (
@@ -274,7 +356,7 @@ def sample(raw, index, tone, calibration, *, external=False, limits=None, code=4
         CLOCK / tone.ticks,
         tone.divider,
         scale,
-        100.0,
+        voltage_gain,
         0,
         0,
         0,

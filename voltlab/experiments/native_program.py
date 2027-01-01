@@ -305,7 +305,7 @@ def compile_requests(audit, *, coeff=None):
         elif tech in ("eis", "impe", "impt"):
             if f["auto"] not in ("on", "off"):
                 raise ValueError("请明确阻抗量程设置")
-            cfg = impedance(tech, f, external=True)
+            cfg = impedance(tech, f, external=True, sample=True)
             dc = [float(f["ei"])]
             if tech == "impe":
                 dc = legacy_biases(dc[0], float(f["ef"]), cfg["step_mv"] / 1000).tolist()
@@ -316,7 +316,9 @@ def compile_requests(audit, *, coeff=None):
             if tech == "eis":
                 sweep = sample_impedance.sweep(f, cfg)
                 code, tones = sweep.range_code, sweep.tones
-                out.update(sample_impedance.synchronization(sweep))
+                out.update(
+                    sample_impedance.synchronization(sweep), excitationBands=sweep.excitation_bands()
+                )
                 if not cfg.get("automatic"):
                     out.update(
                         fixedRangeCode=code,
@@ -331,7 +333,7 @@ def compile_requests(audit, *, coeff=None):
                     out["notes"].append(
                         "交织采样在合成器频率低于下限前收尾。原厂 21.02 会继续扫到该频段末端。"
                     )
-                packets = [t.request(2) if cfg.get("amplitude_mv") == 2 else t.request() for t in tones]
+                packets = [t.request() if t.integrated else t.request(sweep.amplitude_mv) for t in tones]
                 if cfg.get("automatic"):
                     out.update(automatic=True, pilotBytes=8, scoutBytes=tones[0].size)
                     out["notes"].append(

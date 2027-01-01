@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 
-from .checks import dac, frequency, spectral
+from .checks import dac, frequency, lockin, spectral
 from .checks.common import CHECK
 from .spot import reading
 
@@ -94,6 +94,9 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
         if not check["passed"]:
             raise IOError("阻抗启动读数超出接线保护或设定容差，未发出测量请求")
 
+    wave = None
+    if plan.method == "IMP" and plan.low < 100:
+        wave = lockin.bound_wave(plan.amplitude_mv, link.trace["calibration"], spec.limits.headroom)
     link.trace["dc_values_V"] = applied
     link.window_status = progress
     spectral.run_windows(
@@ -108,4 +111,5 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
         spec=spec,
         preflight=preflight,
         check=CHECK,
+        wave=wave,
     )

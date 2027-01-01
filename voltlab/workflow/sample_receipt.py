@@ -20,6 +20,9 @@ def inspect(group, step, items, settings, state, summary):
     row = {k: v for k, v in step["plan"].items() if k != "waitBefore"}
     plan, nominal, audit = sample_route.resolve(row)
     envelope = frozen["program"]["sampleEnvelope"]
+    if nominal["method"] == "IMP" and "excitationBands" not in frozen["program"]:
+        # Pre-calibrated-table VLTs are checked against their original schema.
+        nominal.pop("excitationBands")
     program = dict(nominal, sampleEnvelope=envelope)
     raw = audit["operationalPlan"]["fields"]
     check = dict(row=row, scope="sample", raw=raw, coordinateAudit=audit, program=program)

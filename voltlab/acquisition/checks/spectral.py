@@ -56,22 +56,33 @@ class Excitation:
     word: int
     coarse: int
     gain: float
+    high: bool = False
 
     @property
     def mux(self):
-        return _packet(123, 0, int(self.gain == 100), int(self.gain >= 10))
+        if self.high:
+            return _packet(123, int(self.gain == 100), int(self.gain >= 10), 0)
+        return _packet(123, int(self.gain >= 1000), int(self.gain >= 100), int(self.gain >= 10))
 
 
-def excitation(mv):
-    """21.02 733540 and 7C6620, 1 kHz < f < 10 kHz, second voltage input."""
-    if type(mv) not in (int, float) or not 1 <= mv <= 1500:
+def excitation(mv, *, sweep=False, high=False):
+    """21.02 FFT drive words and voltage input gain for each receiver path."""
+    if sweep:
+        if type(mv) not in (int, float) or not 0.01 <= mv <= 700:
+            raise ValueError("IMP 交流有效值应在 0.01 至 700 mV 之间")
+    elif type(mv) not in (int, float) or not 1 <= mv <= 1500:
         raise ValueError("IMPE / IMPT 交流幅值应在 1 至 1500 mV 之间")
     rms = single(mv / 1000)
-    coarse = int(rms >= 0.1)
+    coarse = int(high or rms >= 0.1)
     drive = rms if coarse else single(10 * rms)
     word = int(single(drive * single(1.414)) * 4095)
     peak = single(rms / single(0.707))
-    return Excitation(word, coarse, 100.0 if peak < 0.015 else 10.0 if peak < 0.15 else 1.0)
+    if not word:
+        band = "高频 FFT" if high else "FFT"
+        raise ValueError(f"当前幅值在{band}频段的激励字为零，请提高有效值或调整频段")
+    first, second = (0.0015, 0.015) if high else (0.015, 0.15)
+    gain = 100.0 if peak < first else 10.0 if peak < second else 1.0
+    return Excitation(word, coarse, gain, high)
 
 
 def _window_command(frequency, record, amplitude_mv=5):
@@ -576,10 +587,14 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
     )
 
 
-def run_windows(link, plan, ratio, rows, ready, received, cancel, *, setup, spec, preflight, check):
+def run_windows(
+    link, plan, ratio, rows, ready, received, cancel, *, setup, spec, preflight, check, wave=None
+):
     """Shared finite-window transport with the reviewed codec and routing."""
     external = spec.external
     sample = spec.limits is not None
+    if sample and plan.method == "IMP" and plan.low < 100 and wave is None:
+        raise ValueError("缺少已核对的交流输出波形")
     automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
     selection = FixedRange(spec) if sample and plan.method in METHODS and plan.automatic else None
     link.trace["dac"] = plan.verification(ratio)
@@ -646,7 +661,7 @@ def run_windows(link, plan, ratio, rows, ready, received, cancel, *, setup, spec
                 series["state"] = "cancelled"
                 return
             if packet == lockin.WAVE_QUERY:
-                lockin.prepare(link)
+                lockin.prepare(link, wave)
             elif packet == check:
                 if sample:
                     preflight(link, rows[0], plan.mv)

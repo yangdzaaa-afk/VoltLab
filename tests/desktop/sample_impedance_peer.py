@@ -53,10 +53,27 @@ def transcript(row, fault=None, *, clock=None):
             if fault == "startup":
                 break
         elif pkt == lockin.WAVE_QUERY:
-            tx(pkt, lockin.WAVE_ID.to_bytes(2, "little"))
+            from tests.desktop.sample_sine_peer import calibration
+
+            record = calibration(wire, fault != "calibration")
+            if fault == "calibration":
+                break
+            band = lockin.excitation(p.amplitude_mv).band
+            target = lockin.waveform(
+                p.amplitude_mv, record["dac"][band - 2]["factor"] if band != 1 else None
+            )
+            key = target.drive.identifier
+            tx(pkt, key.to_bytes(2, "little"))
+            for header, body in target.tables:
+                tx(header)
+                wire.events.append((body, b"\x00"))
+            after = key + 1 if fault == "wave_id" else key
+            tx(pkt, after.to_bytes(2, "little"))
+            if fault == "wave_id":
+                break
         else:
             tx(pkt)
-    if fault != "startup":
+    if fault not in ("startup", "calibration", "wave_id"):
         spec = p.from_adc(ROWS, external=True) if sweep else None
         if auto:
             code = imp_range.FIRST

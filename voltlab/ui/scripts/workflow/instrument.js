@@ -1102,6 +1102,20 @@ function showSampleImpedance(box, program) {
     details.append(table)
     box.append(details)
   }
+  if (program.excitationBands?.length) {
+    const bands = program.excitationBands
+    if (bands.some(b => b.slot === 53)) {
+      box.append(el('p', t('低频测量前会重新写入本机校准的正弦波，约需 12 秒。', 'Allow about 12 s to load the calibrated sine tables before a low-frequency sweep.')))
+    }
+    const info = el('details')
+    info.append(el('summary', t('各频段的电压增益', 'Voltage gain by frequency band')))
+    for (const b of bands) {
+      const span = fmt(b.firstHz) + (b.firstHz === b.lastHz ? '' : ' → ' + fmt(b.lastHz))
+      const method = b.slot === 53 ? t('相位积分', 'Phase integration') : 'FFT'
+      info.append(el('p', span + ' Hz · ' + method + ' · ×' + b.voltageGain))
+    }
+    box.append(info)
+  }
   if (program.method !== 'IMP') {
     box.append(el('p', t('设定频率 ', 'Requested frequency ') + program.frequencyHz[0] + t(' Hz · 合成频率 ', ' Hz · Synthesized frequency ') +
       fmt(program.synthesizedHz[0]) + ' Hz' + (program.method === 'IMPE' ? t(' · 电位步长 ', ' · Potential step ') + program.stepMV + ' mV' : '')))

@@ -98,8 +98,9 @@ class SweepHost(SpectralHost):
             return
         slot = self.frames[-1][0]
         if slot == 67:
-            assert self.get(OBJ + 0x1AA8) == lockin.WAVE_ID
-            self.rx += struct.pack("<H", lockin.WAVE_ID if self.cached else 0)
+            identifier = lockin.excitation(self.plan.amplitude_mv).identifier
+            assert self.get(OBJ + 0x1AA8) == identifier
+            self.rx += struct.pack("<H", identifier if self.cached else 65535)
         elif slot == 23:
             self.rx += b"\x00"
         else:
@@ -174,8 +175,10 @@ class SweepHost(SpectralHost):
         check=DEFAULT_CHECK,
         internal=True,
         cached=True,
+        dac_factors=(1.0, 1.0, 1.0, 1.0),
     ):
         self.cached = cached
+        self.em.mem_write(0xD915F0, struct.pack("<4f", *dac_factors))
         self.em.mem_write(0xD915E8, struct.pack("<f", ratio))
         current = current or dict(zero=single(0.007), gain=single(0.993))
         voltage = voltage or dict(zero=single(0.008), gain=single(0.994))
@@ -209,7 +212,9 @@ class SweepHost(SpectralHost):
         tables = {}
         if plan.low < 100 and not cached:
             j = next(j for j, (cmd, _) in enumerate(expected) if cmd == lockin.WAVE_QUERY) + 1
-            tables = dict(lockin.tables())
+            band = lockin.excitation(plan.amplitude_mv).band
+            factor = single(dac_factors[band - 2]) if band != 1 else None
+            tables = dict(lockin.waveform(plan.amplitude_mv, factor).tables)
             expected[j:j] = [(header, 0) for header in tables]
         route = 21 if plan.low >= 100 else 24 + len(tables)
         self.check_transactions(expected, None if internal else route, tables)

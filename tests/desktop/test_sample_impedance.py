@@ -287,6 +287,8 @@ def test_impedance_old_design_and_clockless_record(api, sample):
     items, _, state = sessions.load(run.path)
     trace = items[0][0].metadata["样品采集核查"]
     assert trace["series"]["spec"].pop("line_hz") == 50
+    assert trace["series"]["spec"].pop("amplitude_mv") == 5
+    p.pop("excitationBands")
     impedance_receipt.verify(plan, p, audit, items, trace["envelope"], sessions.describe(run.path), state)
 
 
@@ -307,3 +309,98 @@ def test_impedance_manual_ranges_and_limits():
     spec, _, _ = sample_impedance.parameters(p, program, peer.ROWS, 1.0, limits)
     with pytest.raises(IOError, match="电流"):
         spec.sample(peer.waveform(spec, 1), 1)
+
+
+@pytest.mark.parametrize(
+    "amp,lo,hi,ppd,word,coarse,gain",
+    [
+        ("0.1", 100, 1000, 5, 5, 0, 100),
+        ("7.5", 1200, 8000, 5, 434, 0, 100),
+        ("25", 100, 1000, 5, 1447, 0, 10),
+        ("25", 12000, 80000, 10, 144, 1, 1),
+        ("700", 100, 1000, 5, 4053, 1, 1),
+    ],
+)
+def test_sweep_amplitude_from_editor(amp, lo, hi, ppd, word, coarse, gain):
+    import struct
+
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(amp=amp, low=str(lo), high=str(hi), ppd=str(ppd))
+    plan, program, audit = sample_route.resolve(row)
+    native = compile_requests(audit)
+    assert plan.amplitude_mv == program["amplitudeMV"] == float(amp)
+    assert native["excitationBands"] == program["excitationBands"]
+    assert program["excitationBands"][0]["voltageGain"] == gain
+    spec = plan.from_adc(peer.ROWS, external=True)
+    for i, x in enumerate(plan.positions()):
+        request = list(plan.steps(i, x, 1.0))[-1][0]
+        assert struct.unpack_from("<HH", request, 14) == (word, coarse)
+        # 97.65625 Hz uses the low-frequency receiver for the last FFT.
+        expected = 1000 if amp == "0.1" and x < 100 else gain
+        assert spec.window(i + 1).settings[0][4] == expected
+
+
+def test_sweep_amplitude_rejects_unrepresentable_drive():
+    from voltlab.experiments import sample_route
+
+    for options in (dict(amp="0.01"), dict(amp="0.1", low="12000", high="80000", ppd="10")):
+        with pytest.raises(ValueError, match="激励字"):
+            sample_route.resolve(peer.experiment(**options))
+
+
+def test_multiband_user_amplitude_reopens(api, sample):
+    run = queued_sweep(api, sample, peer.experiment(amp="7.5", high="80000", low="100"))
+    assert run.program["amplitudeMV"] == 7.5
+    assert [a["voltageGain"] for a in run.program["excitationBands"]] == [10, 100, 100]
+    items, _, state = sessions.load(run.path)
+    assert state == "complete" and len(items[0][0].frames) == run.program["points"]
+
+
+@pytest.mark.parametrize("sample", ["calibration", "wave_id"], indirect=True)
+def test_bad_sine_output_never_advances_or_connects(api, sample):
+    calls, rows = sample
+    rows[:] = [peer.experiment(amp="7.5", low="0.1", high="100"), peer.experiment()]
+    group, payload = prepare(api, rows)
+    result = next_(api, payload)
+    _, out = finished(api, payload, result, timeout=15)
+    assert out["state"] == "stopped" and out["done"] == 0
+    trace = api._session.trace
+    assert not {2, 53, 99, 100}.intersection(step["slot"] for step in trace["steps"])
+    assert worklist.load(group["key"])["steps"][1]["state"] == "pending"
+    assert not api.call("deviceQueueAdvance", payload)["ok"] and len(calls) == 1
+
+
+def test_calibrated_wave_identity_and_reopen(api, sample):
+    from voltlab.acquisition.checks import lockin
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(amp="5.01", low="0.1", high="100")
+    plan, program, audit = sample_route.resolve(row)
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    md = items[0][0].metadata
+    trace = md["样品采集核查"]
+    wave = trace["wave"]
+    assert wave["previous"] == wave["selected"] == wave["verified"] == 212
+    assert wave["factor"] != 1.0
+    assert wave["sha256"] not in (
+        lockin.waveform(5, wave["factor"]).digest,
+        lockin.waveform(5.01, 1.0).digest,
+    )
+    assert len(wave["replies"]) == 2
+    with pytest.raises(ValueError, match="峰值"):
+        lockin.bound_wave(5.01, trace["calibration"], wave["peak_V"])
+    summary = sessions.describe(run.path)
+    for k, v in (("sha256", "0" * 64), ("factor", 1.0), ("replies", []), ("selected", 213)):
+        old = wave[k]
+        wave[k] = v
+        with pytest.raises(ValueError, match="低频输出波形"):
+            impedance_receipt.verify(plan, program, audit, items, trace["envelope"], summary, state)
+        wave[k] = old
+    tx = next(s for s in trace["steps"] if s["slot"] == 23)
+    tx["table_bytes"] -= 2
+    with pytest.raises(ValueError, match="低频输出波形"):
+        impedance_receipt.verify(plan, program, audit, items, trace["envelope"], summary, state)

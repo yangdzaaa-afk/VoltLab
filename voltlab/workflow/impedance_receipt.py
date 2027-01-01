@@ -13,17 +13,50 @@ from voltlab.workflow.impedance_sample import ARRIVAL, Spectrum
 from voltlab.workflow.incoming import measurement
 
 
-def _commands(plan, setup, ratio, trace, spec, codes, count):
+def _wave(plan, spec, trace, legacy):
+    if plan.method != "IMP" or plan.low >= 100:
+        return ()
+    info = trace.get("wave")
+    if legacy:
+        frequency.validate_wave(info)
+        return () if info["previous"] == lockin.WAVE_ID else lockin.tables()
+    wave = lockin.bound_wave(plan.amplitude_mv, trace["calibration"], spec.limits.headroom)
+    if not isinstance(info, dict):
+        raise ValueError("缺少低频输出波形核查")
+    previous, replies = info.get("previous"), info.get("replies")
+    key = wave.drive.identifier
+    if (
+        type(previous) is not int
+        or not 0 <= previous <= 65535
+        or not isinstance(replies, list)
+        or len(replies) != 2
+        or any(type(x) is not int or not 0 <= x < 256 for x in replies)
+        or not same(
+            info,
+            dict(previous=previous, replies=replies, selected=key, verified=key, **wave.verification()),
+        )
+    ):
+        raise ValueError("低频输出波形与本机标定不一致")
+    # Even a stopped sweep with accepted points must have completed the
+    # paired upload and checked its ID before enabling the external relay.
+    tx = [s for s in trace["steps"] if s["slot"] in (67, 23, 2)]
+    expected = [lockin.WAVE_QUERY, *(header for header, _ in wave.tables), lockin.WAVE_QUERY, _packet(2)]
+    if [s["request_hex"] for s in tx] != [x.hex() for x in expected] or [
+        s.get("table_bytes") for s in tx[1:3]
+    ] != [len(data) for _, data in wave.tables]:
+        raise ValueError("低频输出波形写入或回读顺序不符")
+    return wave.tables
+
+
+def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
     for slot, values in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,))):
         yield _packet(slot, *values)
     for packet, _ in setup:
         yield packet
-        if packet == lockin.WAVE_QUERY:
-            frequency.validate_wave(trace.get("wave"))
-            if trace["wave"]["previous"] != lockin.WAVE_ID:
-                for header, _ in lockin.tables():
-                    yield header
-                yield lockin.WAVE_QUERY
+        if packet == lockin.WAVE_QUERY and tables:
+            for header, _ in tables:
+                yield header
+            yield lockin.WAVE_QUERY
     if plan.method == "IMP" and plan.automatic:
         code = imp_range.FIRST
         for j, raw in enumerate(trace["series"]["autorange"]["pilots"], 1):
@@ -182,6 +215,14 @@ def verify(plan, program, audit, items, envelope, summary, state):
     spec, setup, applied = driver.parameters(plan, program, rows, ratio, envelope)
     check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
     expected = asdict(spec)
+    legacy = plan.method == "IMP" and "excitationBands" not in program
+    if legacy:
+        if plan.amplitude_mv != 5 and not (plan.amplitude_mv == 2 and plan.low >= 100):
+            raise ValueError("旧记录不支持该扫频幅值")
+        expected.pop("amplitude_mv")
+    elif plan.method == "IMP" and not same(program["excitationBands"], plan.excitation_bands()):
+        raise ValueError("实际激励与扫频设置不符")
+    tables = _wave(plan, spec, trace, legacy)
     if (
         plan.method == "IMP"
         and plan.range_code == 4
@@ -211,7 +252,7 @@ def verify(plan, program, audit, items, envelope, summary, state):
         raise ValueError("阻抗请求未完整退出")
     if complete:
         for packet, step in zip(
-            _commands(plan, setup, ratio, trace, spec, codes, n), steps[4:], strict=True
+            _commands(plan, setup, ratio, trace, spec, codes, n, tables), steps[4:], strict=True
         ):
             if step.get("request_hex") != packet.hex() or step.get("slot") != packet[0]:
                 raise ValueError("阻抗请求与实际频点或偏置参数不符")
