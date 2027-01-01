@@ -1065,3 +1065,22 @@ def test_pending_phase_stop_does_not_discard_a_started_reply():
 
     assert _phase_reply(Charge(), step, 50, 1, pending) == b"x" * 50
     assert step["chunks"] == 2 and step["bytes"] == 50
+
+
+@pytest.mark.parametrize("sample", ["phase_delayed"], indirect=True)
+def test_imp_integrating_stop_requires_both_echoes_after_delayed_prefix(api, sample):
+    name = _stop_window(api, sample, peer.experiment(high="50", low=".2", ppd="3", auto="on", avgLow="3"))
+    trace = name.metadata["样品采集核查"]
+    assert trace["stop"]["replies"] == ["e0" * 5 + "55", "aa"]
+    assert trace["stop"]["excess_bytes"] == 0
+    assert trace["series"]["phase_abort"]["index"] == len(name.frames) + 1
+    assert [s["slot"] for s in trace["steps"][-16:-14]] == [11, 1]
+
+
+@pytest.mark.parametrize("sample", ["phase_echo_mismatch"], indirect=True)
+def test_imp_integrating_stop_never_guesses_an_unseen_echo(api, sample):
+    _, out = _interrupt_window(api, sample, peer.experiment(high="50", low=".2", ppd="3", auto="on"))
+    assert out["error"] and out["state"] == "stopped"
+    trace = api._session.trace
+    assert trace["closed"] and trace["exit_sequence"] != "sent"
+    assert trace["steps"][-1]["slot"] == 11 and not trace["steps"][-1].get("body_started")

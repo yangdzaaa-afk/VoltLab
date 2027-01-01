@@ -212,6 +212,8 @@ def transcript(row, fault=None, *, clock=None):
                 "phase_first": 1,
                 "phase_second": 2,
                 "phase_wait": 4,
+                "phase_delayed": 4,
+                "phase_echo_mismatch": 4,
                 "phase_missing": 4,
                 "phase_extra": 4,
             }.get(fault):
@@ -243,6 +245,11 @@ def transcript(row, fault=None, *, clock=None):
     wire.finish_at = len(wire.events)
     for pkt, _ in p.finish(n):
         tx(pkt)
+    if fault in ("phase_delayed", "phase_echo_mismatch"):
+        # The extra E0s accompany the new echo, not the earlier stop marker.
+        count = 5 if fault == "phase_delayed" else 4
+        assert wire.events[wire.finish_at] == (b"\x55", b"\x55")
+        wire.events[wire.finish_at] = (b"\x55", b"\xe0" * count + b"\x55")
     if float(row["fields"]["qt"]):
         write = wire.write
         tail = p.finish(0)

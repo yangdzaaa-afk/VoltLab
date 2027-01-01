@@ -10,6 +10,7 @@ from tests.desktop.sample_impedance_peer import ROWS, experiment
 from tools.verify.acquisition.daily_native import forbid_serial
 from tools.verify.acquisition.dummy import OBJ
 from tools.verify.acquisition.imp_range import MidHost, _stimulus
+from tools.verify.acquisition.transport import HANDSHAKE, NativeTransport
 from voltlab.acquisition import sample_impedance
 from voltlab.acquisition.checks import imp_range, lockin
 from voltlab.acquisition.decoders.adc import single
@@ -142,6 +143,14 @@ class PendingHost(PhaseHost):
 
 def verify_stop(exe):
     forbid_serial()
+    link = NativeTransport(exe)
+    for first in (b"\x55", b"\xe0" * 5 + b"\x55"):
+        for reply, accepted in ((first + b"\xaa", 1), (first, 0), (first[:-1] + b"\xaa", 0)):
+            link.reset(reply)
+            assert link.run(HANDSHAKE, obj=OBJ + 8) == accepted
+            assert link.cursor == len(reply)
+            if accepted:
+                assert link.tx == b"\x55\xaa"
     for high, after, setting in ((50, 0, "on"), (50, 3, "on"), (10000, 7, "on"), (50, 6, "off")):
         row = experiment(low=".1", high=str(high), ppd="3", auto=setting)
         plan, program, _ = sample_route.resolve(row)

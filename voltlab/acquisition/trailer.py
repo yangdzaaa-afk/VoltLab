@@ -98,6 +98,15 @@ def remaining(meta):
         return "收尾原码不完整，请查看停止通信记录。"
 
 
+def known_stop_echo(stop):
+    """A new 55 and AA, optionally preceded by five post-ESC fill bytes.
+
+    21.02 431D90 waits for the fresh tokens. Only the two observed shapes
+    are accepted here. Never strip bytes from a measurement or the marker.
+    """
+    return stop.get("replies") in (["55", "aa"], ["e0" * 5 + "55", "aa"])
+
+
 def tafel_boundary(stop, *, check_echo=True):
     if not isinstance(stop, dict) or type(stop.get("quiet_ms")) not in (float, int):
         return False
@@ -109,7 +118,7 @@ def tafel_boundary(stop, *, check_echo=True):
         and not receipt.interrupted
         and not receipt.excess
         and 400 <= stop.get("quiet_ms", 0) <= 3500
-        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
+        and (not check_echo or known_stop_echo(stop))
     )
 
 
@@ -134,7 +143,7 @@ def repeated_scan_range(stop, last_conversion, *, check_echo=True):
         and all(type(n) is int for n in depth)
         and type(stop.get("quiet_ms")) in (int, float)
         and 400 <= stop["quiet_ms"] <= 3500
-        and (not check_echo or stop.get("replies") in (["55", "aa"], ["e0e0e0e0e055", "aa"]))
+        and (not check_echo or known_stop_echo(stop))
     )
 
 
@@ -151,7 +160,7 @@ def check_phase_stop(stop, *, check_echo=True):
         or stop.get("sent") != 2
         or type(quiet) not in (int, float)
         or not 400 <= quiet <= 3500
-        or (check_echo and stop.get("replies") != ["55", "aa"])
+        or (check_echo and not known_stop_echo(stop))
     ):
         raise ValueError("阻抗积分中止后未确认独立停止标记或退出回显")
 
