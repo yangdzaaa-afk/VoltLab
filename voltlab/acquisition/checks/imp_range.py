@@ -1,8 +1,7 @@
-"""CHI 21.02 FFT IMP: probe, independent scout spectrum and per-tone feedback."""
+"""CHI 21.02 IMP: premeasurement, range feedback and independent raw reconstruction."""
 
 import math
 import struct
-from dataclasses import replace
 from hashlib import sha256
 
 from ..decoders.adc import range_base, single
@@ -11,7 +10,8 @@ from . import dac
 from .common import SENSITIVITY
 
 FIRST = 3
-MAX_CODE = 7
+FFT_MAX = 7
+MAX_CODE = 10
 PILOT_BYTES = 8
 
 
@@ -62,7 +62,7 @@ def sensitivity(code):
 def ceiling(tone):
     # 7920E3..7920F4. Use the receiver, not a rounded boundary frequency.
     if tone.integrated:
-        raise ValueError("相位积分自动选档尚未核对")
+        return FFT_MAX + tone.decade
     return 5 if tone.high else 7 if tone.interleaved else 6
 
 
@@ -87,7 +87,10 @@ def probe_steps(plan, code, ratio):
     yield from select(tone, code)
     yield _packet(5, dac.bias(plan.mv / 1000, ratio)[0], 1), 2
     yield tone.excitation(plan.amplitude_mv).mux, 5
-    yield tone.request(plan.amplitude_mv, pilot=True), 0
+    if tone.integrated:
+        yield tone.request(), 0
+    else:
+        yield tone.request(plan.amplitude_mv, pilot=True), 0
 
 
 def _pilot(spec, code, raw, attempt, limit, *, sample, falling):
@@ -139,7 +142,7 @@ def _lookup(magnitude, mv, cap, offset=2.2):
 
 
 def next_code(point):
-    code = _lookup(point.auxiliary[14], 5, MAX_CODE)
+    code = _lookup(point.auxiliary[14], 5, FFT_MAX)
     if code < FIRST:
         raise ValueError("诊断扫频超出已核对灵敏度")
     return code
@@ -155,9 +158,46 @@ class Feedback:
         self.code = FIRST
         self.falling = False
         self.tone = spec.tone(1)
+        self.clock_code = FIRST
         self.cap = ceiling(self.tone)
 
+    def active(self):
+        return self.spec.at_gain(self.code, self.clock_code)
+
+    def _phase_probe(self, raw, attempt):
+        # Slot 53 returns a whole window. Reuse the last pilot as the scout.
+        # Check the complete extrema buckets against the physical limit
+        # before using the native quantized edges for range selection.
+        if not self.sample or not 1 <= attempt <= 7:
+            raise ValueError("相位试读次数不符")
+        self.active().validate(raw, 1)
+        upper, lower = ((k - 128) * 10 / 128 for k in raw[-2:])
+        peak = max(upper, -lower)
+        span = upper - lower
+        slow = self.tone.decade == 3
+        bound = single(2.4) if self.code == 1 else 4.75
+        over = peak > bound
+        if over or (not slow and span > single(1.6)):
+            if self.code <= 1 or attempt == 7:
+                raise IOError("相位试读超过可用量程，已停止")
+            self.code -= 1
+            self.falling = self.falling or not over
+            return True
+        small = (0.25 if self.code == 1 else 0.5) if slow else single(0.1)
+        if (
+            self.falling
+            or attempt == 7
+            or self.code >= self.cap
+            or span > small
+            or (slow and peak > bound / 12)
+        ):
+            return False
+        self.code += 1
+        return True
+
     def probe(self, raw, attempt):
+        if self.tone.integrated:
+            return self._phase_probe(raw, attempt)
         change, self.falling = _pilot(
             self.spec, self.code, raw, attempt, self.limit, sample=self.sample, falling=self.falling
         )
@@ -167,12 +207,16 @@ class Feedback:
         return True
 
     def lookup(self):
-        offset = 2.2 if self.tone.interleaved else 1.6
+        if self.tone.integrated:
+            offset = 2.4 if self.tone.decade == 1 else 2.7
+        else:
+            offset = 2.2 if self.tone.interleaved else 1.6
         return _lookup(self.magnitude, self.spec.amplitude_mv, self.cap, offset)
 
     def select(self, previous, index=1):
         self.magnitude = previous.auxiliary[14]
-        tone = self.spec.tone(index)
+        self.clock_code = self.code if index > 1 else FIRST
+        tone = self.active().tone(index)
         # The original reuses the previous magnitude across FFT receivers,
         # but resets any no-rebound cap from the preceding decade.
         if ceiling(self.tone) != ceiling(tone):
@@ -187,7 +231,7 @@ class Feedback:
         retry = False
         while True:
             code = self.code
-            yield from plan.steps(i, x, ratio, code=code, retry=retry)
+            yield from plan.steps(i, x, ratio, code=code, retry=retry, prior=self.clock_code)
             if self.code == code:
                 return
             retry = True
@@ -195,6 +239,9 @@ class Feedback:
     def repeat(self, point):
         # 799738..79979A. Only called after the full ADC window, peak
         # current, voltage and fundamental bins have all been validated.
+        # A clipped phase window has already tripped the input guard.
+        if self.tone.integrated:
+            return False
         if not self.sample or point.auxiliary[15] <= (2 if self.tone.high or self.code == 1 else 8):
             return False
         if self.code <= 1:
@@ -218,8 +265,15 @@ def digest(evidence):
 def restore(spec, saved, frames, limit, *, stopped=False):
     """Rebuild pilots, the scout, every repeated range and the accepted spectra."""
     expected = {"pilots", "scout", "sha256"}
+    adaptive = hasattr(spec, "prior_code")
+    if adaptive and (not isinstance(saved, dict) or saved.get("revision") != 3):
+        raise ValueError("缺少自动相位积分的量程和时钟记录")
     if isinstance(saved, dict) and "revision" in saved:
-        if type(saved["revision"]) is not int or saved["revision"] != 2 or spec.limits is None:
+        if (
+            type(saved["revision"]) is not int
+            or saved["revision"] != (3 if adaptive else 2)
+            or spec.limits is None
+        ):
             raise ValueError("阻抗自动量程版本不符")
         expected.add("revision")
     elif spec.amplitude_mv not in (2, 5):
@@ -227,13 +281,15 @@ def restore(spec, saved, frames, limit, *, stopped=False):
     if not isinstance(saved, dict) or saved.keys() not in (expected, expected | {"repeats"}):
         raise ValueError("自动量程缺少原始预读记录")
     pilots = saved["pilots"]
-    if not isinstance(pilots, list) or not 1 <= len(pilots) <= 7:
+    phase = spec.tone(1).integrated
+    if not isinstance(pilots, list) or not 1 <= len(pilots) + int(phase) <= 7:
         raise ValueError("自动量程试读次数不符")
     selector = Feedback(spec, limit, legacy="revision" not in saved)
-    for attempt, item in enumerate(pilots, 1):
-        if type(item) is not str or len(item) != 2 * PILOT_BYTES:
+    readings = pilots + [saved["scout"]] if phase else pilots
+    for attempt, item in enumerate(readings, 1):
+        if type(item) is not str or len(item) != 2 * (spec.frame_size(1) if phase else PILOT_BYTES):
             raise ValueError("自动量程试读原码长度不符")
-        if selector.probe(bytes.fromhex(item), attempt) != (attempt < len(pilots)):
+        if selector.probe(bytes.fromhex(item), attempt) != (attempt < len(readings)):
             raise ValueError("阻抗自动量程试读终点不符")
     scout = saved["scout"]
     if type(scout) is not str or len(scout) != 2 * spec.frame_size(1):
@@ -262,7 +318,7 @@ def restore(spec, saved, frames, limit, *, stopped=False):
             raise ValueError("自动量程重读记录无效")
     if digest(saved) != saved["sha256"]:
         raise ValueError("自动量程预读原码摘要不符")
-    point, _ = replace(spec, code=selector.code).sample(bytes.fromhex(scout), 1)
+    point, _ = selector.active().sample(bytes.fromhex(scout), 1)
     pending = iter(repeats)
     retry = next(pending, None)
 
@@ -272,19 +328,25 @@ def restore(spec, saved, frames, limit, *, stopped=False):
         while retry and retry["index"] == i:
             if retry["code"] != selector.code:
                 raise ValueError("自动量程重读档位不符")
-            discarded, _ = replace(spec, code=selector.code).sample(bytes.fromhex(retry["raw_hex"]), i)
+            discarded, _ = selector.active().sample(bytes.fromhex(retry["raw_hex"]), i)
             if not selector.repeat(discarded):
                 raise ValueError("未到重读门限却丢弃阻抗窗")
             retry = next(pending, None)
 
     count = 0
+    ended = False
     for count, raw in enumerate(frames, 1):
+        if ended:
+            raise ValueError("相位扫频在实际截止点后仍有额外测量窗")
         replay_repeats(count)
-        point, _ = replace(spec, code=selector.code).sample(raw, count)
+        point, _ = selector.active().sample(raw, count)
+        ended = selector.tone.integrated and selector.tone.frequency < single(spec.low)
         if selector.repeat(point):
             raise ValueError("高增益待重读的窗不能进入阻抗曲线")
         yield point
-    if retry and stopped:
+    if adaptive and not stopped and not ended and count != spec.length:
+        raise ValueError("阻抗扫描尚未达到实际频率下限")
+    if retry and stopped and not ended and count < spec.length:
         replay_repeats(count + 1)
     if retry:
         raise ValueError("自动量程重读顺序错误")

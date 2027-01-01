@@ -2,7 +2,7 @@
 
 The range selector in this IMP branch is one-based. The synthesizer, timer,
 voltage amplifier and filter change at a decade boundary. Do not substitute
-the IMPE clock or the fixed-frequency pilot for this fixed-range branch.
+the IMPE clock or the fixed-frequency pilot for the sweep receiver.
 """
 
 from dataclasses import dataclass, field, replace
@@ -168,7 +168,7 @@ def tones(low, high, density):
 
 
 @lru_cache(maxsize=128, typed=True)
-def program_tones(low, high, density, code, line_hz=50):
+def program_tones(low, high, density, code, line_hz=50, *, adaptive=False):
     if not supports_grid(low, high, density):
         raise ValueError("当前 IMP 傅里叶和积分时钟支持 0.1 至 100000 Hz，每十倍频程 1 至 100 点")
     low, high = single(low), single(high)
@@ -191,7 +191,9 @@ def program_tones(low, high, density, code, line_hz=50):
             result.append(tone)
     if low < 100:
         result.extend(
-            lockin.tones(low, high, density, preceding=bool(result), code=code, line_hz=line_hz)
+            lockin.tones(
+                low, high, density, preceding=bool(result), code=code, line_hz=line_hz, adaptive=adaptive
+            )
         )
     if len(result) < 3:
         if 100 <= low < high <= 1000:
@@ -228,8 +230,18 @@ class Sweep:
     mode = "fft24"
 
     @property
+    def adaptive(self):
+        return self.automatic and self.low < 100
+
+    @property
     def tones(self):
-        return program_tones(self.low, self.high, self.density, self.range_code, self.line_hz)
+        return program_tones(
+            self.low, self.high, self.density, self.range_code, self.line_hz, adaptive=self.adaptive
+        )
+
+    def clock(self, index, prior):
+        tone = self.tones[index]
+        return lockin.tracked(tone, index, prior, self.line_hz) if self.adaptive else tone
 
     @property
     def count(self):
@@ -241,7 +253,8 @@ class Sweep:
         return self.channel(rows[0], rows[2], rows[1], rows[3], external=external)
 
     def channel(self, current, voltage, narrow_i, narrow_v, *, external=False):
-        return Input(
+        receiver = TrackingInput if self.adaptive else Input
+        return receiver(
             self.method,
             self.count,
             self.low,
@@ -331,17 +344,22 @@ class Sweep:
             *init,
         )
 
-    def steps(self, index, x, ratio, *, code=None, retry=False):
+    def steps(self, index, x, ratio, *, code=None, retry=False, prior=imp_range.FIRST):
         if self.automatic != (code is not None):
             raise ValueError("自动量程需要上一窗的实际阻抗")
-        tone = self.tones[index]
+        tone = self.clock(index, prior)
         if tone.integrated:
-            if index and tone.decade == 2 and getattr(self.tones[index - 1], "decade", None) == 1:
+            if (
+                index
+                and not retry
+                and tone.decade == 2
+                and getattr(self.tones[index - 1], "decade", None) == 1
+            ):
                 yield from lockin.FILTERS
             yield from tone.steps(
-                self.tones[index - 1] if index else None,
+                self.tones[index - 1] if index and not retry else None,
                 dac.bias(self.mv / 1000, ratio)[0],
-                code=self.range_code,
+                code=code if self.automatic else self.range_code,
                 amplitude_mv=self.amplitude_mv,
             )
             return
@@ -396,6 +414,8 @@ class Sweep:
             data["integrations"] = [
                 [t.n, t.cycles, t.divider] if t.integrated else None for t in self.tones
             ]
+            if self.adaptive:
+                data["clock_basis"] = "before-mains-synchronization"
             data["wave_id"] = lockin.excitation(self.amplitude_mv).identifier
         return data
 
@@ -446,8 +466,14 @@ class Input(spectral.WindowInput):
     def sensitivity(self):
         return imp_range.manual_sensitivity(self.code)
 
+    def grid(self):
+        return program_tones(self.low, self.high, self.density, self.code, self.line_hz)
+
     def tone(self, index):
-        return program_tones(self.low, self.high, self.density, self.code, self.line_hz)[index - 1]
+        return self.grid()[index - 1]
+
+    def at_gain(self, code, prior):
+        return replace(self, code=code)
 
     @property
     def size(self):
@@ -509,7 +535,7 @@ class Input(spectral.WindowInput):
         if type(self.external) is not bool or self.method != "IMP":
             raise ValueError("阻抗采样路径与方法不符")
         if self.external:
-            count = len(program_tones(self.low, self.high, self.density, self.code, self.line_hz))
+            count = len(self.grid())
         else:
             count = resolve(
                 dict(method=self.method, low=self.low, high=self.high, density=self.density)
@@ -555,6 +581,22 @@ class Input(spectral.WindowInput):
             g2,
             (tone.setting(self.code, self.amplitude_mv),),
         )
+
+
+@dataclass(frozen=True)
+class TrackingInput(Input):
+    """Gain of the last accepted point controls line-frequency synchronization."""
+
+    prior_code: int = field(default=imp_range.FIRST, kw_only=True)
+
+    def grid(self):
+        return program_tones(self.low, self.high, self.density, 4, self.line_hz, adaptive=True)
+
+    def tone(self, index):
+        return lockin.tracked(super().tone(index), index - 1, self.prior_code, self.line_hz)
+
+    def at_gain(self, code, prior):
+        return replace(self, code=code, prior_code=prior)
 
 
 def communication(steps):

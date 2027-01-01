@@ -148,11 +148,12 @@ class SweepComponents:
         self.values = np.empty((plan.count, 3 + len(self.names)), dtype=float)
         self.frames = []
 
-    def append(self, index, x, point, raw, elapsed):
+    def append(self, index, x, point, raw, elapsed, *, tone=None):
         packet, _ = point
         re, im = packet.values
         f, *rest = packet.auxiliary
-        tone = self.tones[index]
+        if tone is None:
+            tone = self.tones[index]
         if f != tone.frequency:
             raise ValueError("频率顺序不符")
         self.values[index] = (

@@ -112,6 +112,10 @@ class Integration:
     def timeout(self):
         return self.cycles / self.synthesized + 3.0
 
+    @staticmethod
+    def excitation(amplitude_mv):
+        return excitation(amplitude_mv)
+
     def request(self):
         reload, prescale, factor = _clock(self.period)
         return _packet(
@@ -141,11 +145,23 @@ class Integration:
         if self.n == SHORT:
             yield from FILTERS
         yield _packet(5, dc_word, 1), 2
-        yield excitation(amplitude_mv).mux, 5
+        yield self.excitation(amplitude_mv).mux, 5
         yield self.request(), 0
 
 
-def tones(low, high, density, *, preceding=False, code=4, line_hz=50):
+def on_mains(tone, line_hz):
+    """The clock is chosen before the gain for this point, using the previous selector."""
+    adjusted, cycles = synchronized(tone.frequency, line_hz)
+    return Integration(adjusted, tone.n, native_cycles=cycles, nominal=tone.frequency, decade=tone.decade)
+
+
+def tracked(tone, index, previous_code, line_hz):
+    if index and tone.integrated and previous_code > 7:
+        return on_mains(tone, line_hz)
+    return tone
+
+
+def tones(low, high, density, *, preceding=False, code=4, line_hz=50, adaptive=False):
     # 799C9E/79AFCB/79C2AA. The native phase integrator compares its
     # stored frequency with the floor only after publishing each point.
     bands = ((10, 10.01, 99.9, SHORT), (1, 1.01, 9.99, SHORT), (0.1, 0.101, 0.999, LONG))
@@ -155,13 +171,14 @@ def tones(low, high, density, *, preceding=False, code=4, line_hz=50):
         for f in fft_clock.decade(scale, high, density):
             # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
             # The first window on a phase-only sweep uses the initial gain.
-            if preceding and code > 7:
-                adjusted, cycles = synchronized(f, line_hz)
-                t = Integration(adjusted, n, native_cycles=cycles, nominal=f, decade=band)
-            else:
-                t = Integration(f, n, decade=band)
+            t = Integration(f, n, decade=band)
+            alternate = on_mains(t, line_hz) if preceding and (adaptive or code > 7) else t
+            if not adaptive:
+                t = alternate
             yield t
-            if t.frequency < low:
+            # For auto, reserve enough slots for both possible clocks.
+            # The operator's floor applies to the actual accepted point.
+            if max(t.frequency, alternate.frequency) < low:
                 return
             preceding = True
 

@@ -38,6 +38,17 @@ def sweep(fields, cfg):
 
 
 def synchronization(plan):
+    if plan.adaptive:
+        tuned = [plan.clock(i, 8) for i in range(plan.count)]
+        return dict(
+            adaptiveGrid=True,
+            lineFrequencyHz=plan.line_hz,
+            nominalFrequencyHz=[t.frequency for t in plan.tones],
+            integrationCycles=[t.cycles if t.integrated else None for t in plan.tones],
+            synchronizedHz=[t.frequency for t in tuned],
+            synchronizedSynthHz=[t.synthesized for t in tuned],
+            synchronizedCycles=[t.cycles if t.integrated else None for t in tuned],
+        )
     if plan.range_code <= 7 or plan.low >= 100:
         return {}
     return dict(
@@ -71,6 +82,8 @@ def resolve(audit):
         tones = plan.tones
         phase = [t for t in tones if t.integrated]
         if phase:
+            if plan.adaptive:
+                phase.extend(plan.clock(i, 8) for i, t in enumerate(tones) if t.integrated)
             details["longestIntegrationS"] = max(t.cycles / t.synthesized for t in phase)
         details.update(
             frequencyHz=[tone.frequency for tone in tones],

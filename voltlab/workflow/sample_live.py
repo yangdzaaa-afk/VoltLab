@@ -469,7 +469,7 @@ class SampleStream(Stream):
             phase = self.trace.get("series", {}).get("state")
             if phase in msg:
                 info["waiting"] = msg[phase]
-        if self.program.get("variable") or self.stripping:
+        if self.program.get("variable") or self.program.get("adaptiveGrid") or self.stripping:
             info.update(total=None, variable=True)
         if self.stripping:
             series = self.trace.get("series", {})
@@ -580,7 +580,9 @@ class SampleStream(Stream):
                 else (len(self.bulk.lengths) - 1,)
                 if self.bulk
                 else (0,)
-                if self.program["chargeLimitC"] is not None or self.program.get("variable")
+                if self.program["chargeLimitC"] is not None
+                or self.program.get("variable")
+                or self.program.get("adaptiveGrid")
                 else (),
                 temporary_id=self.temporary_id,
             )
@@ -744,6 +746,16 @@ class SampleStream(Stream):
                     and not series.get("main_started")
                 ):
                     self.info["停止阶段"] = "预电解已停止｜正式电解未启动"
+            if self.program.get("adaptiveGrid"):
+                last = series.get("last_frequency_Hz")
+                done = bool(
+                    series.get("state") == "complete"
+                    and self.trace.get("closed") is True
+                    and self.trace.get("exit_sequence") == "sent"
+                    and 2 <= self.count <= self.total
+                    and last is not None
+                    and (self.count == self.total or last < single(self.native.low))
+                )
             if self.method == "IMPT":
                 done = (
                     series.get("state") == "complete"

@@ -258,6 +258,17 @@ def read_channels(
                     and meta.get("计划点数") is None
                 )
             )
+            # Both interrupted scans and a bookmarked prefix of a completed
+            # adaptive sweep may be shorter than the reserved frequency grid.
+            if (
+                name.technique == "IMP"
+                and meta.get("原码来源") in ("sample-usb", "sample-transport-replay")
+                and meta.get("自动量程") is True
+                and meta.get("计划点数") is None
+                and type(meta.get("频点上限")) is int
+                and (meta["频点上限"] == n or counts is not None and meta["频点上限"] >= n)
+            ):
+                endpoint = True
             # Flexible sample records replace the channel length with the
             # final count on disk. Cutting to a timestamp must not turn that
             # count into an advance prediction.

@@ -222,23 +222,32 @@ def test_current_trip_precedes_pilot_change_and_respects_ac_peaks():
     assert active.code == 4 and active.change is None
 
 
-def test_bookmarked_timed_record_keeps_no_predicted_count(api, monkeypatch):
+@pytest.mark.parametrize("timed", [True, False])
+def test_bookmarked_timed_record_keeps_no_predicted_count(api, monkeypatch, timed):
     import sqlite3
     from contextlib import closing
 
-    row = peer.experiment("impt", duration="8")
-    run, _, _ = launch(api, monkeypatch, row)
+    row = (
+        peer.experiment("impt", duration="8")
+        if timed
+        else peer.experiment(high="50", low="2.1", ppd="3", auto="on")
+    )
+    run, _, _ = launch(api, monkeypatch, row, None if timed else "phase_sync")
     assert run.count >= 3 and run.state == "complete"
     with closing(sqlite3.connect(run.path)) as db, db:
         options = db.execute("select settings from run").fetchone()[0]
         db.execute(
-            "insert into revisions values(?,?,?,?,?)", sessions.revision_row(1, [2] * 3, options, "early")
+            "insert into revisions values(?,?,?,?,?)",
+            sessions.revision_row(1, [2] * (3 if timed else 1), options, "early"),
         )
     items, _, state = sessions.load(run.path, 1, cut=True)
     assert state == "bookmark"
     for name, _ in items:
         assert len(name.frames) == 2 and name.metadata["计划点数"] is None
-        assert name.metadata["已记录点数"] == 2 and name.metadata["保护窗数"] > run.count
+        assert (
+            name.metadata["已记录点数"] == 2
+            and name.metadata["保护窗数" if timed else "频点上限"] > run.count
+        )
 
 
 def queued_sweep(api, sample, row):
@@ -657,7 +666,7 @@ def test_sweep_grid_rejects_unencoded_receiver_paths():
         dict(low=".05"),
         dict(high="100001"),
         dict(high="100001", auto="on"),
-        dict(low=".25", auto="on"),
+        dict(low=".05", auto="on"),
     ):
         with pytest.raises(ValueError):
             sample_route.resolve(peer.experiment(**params))
@@ -766,3 +775,102 @@ def test_auto_high_frequency_pilot_uses_narrow_adc_and_current_limit():
     assert not imp_range.Feedback(spec, 0.0003).probe(raw, 1)
     with pytest.raises(IOError, match="越限"):
         imp_range.Feedback(spec, 0.00023).probe(raw, 1)
+
+
+@pytest.mark.parametrize(
+    "sample,n,last", [(None, 6, 1.0), ("phase_sync", 5, 2.0833334922790527)], indirect=["sample"]
+)
+def test_phase_feedback_stops_at_measured_frequency(api, sample, n, last):
+    row = peer.experiment(high="50", low="2.1", ppd="3", auto="on")
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    name, (_, _, _, freq) = items[0]
+    assert state == "complete" and len(freq) == n and freq[-1] == last
+    meta = name.metadata
+    assert meta["计划点数"] is None and meta["频点上限"] == 6
+    info = sessions.describe(run.path)
+    assert info["points"] == n and info["expected"] is None and info["integrity"]["plan"] == "variable"
+    series = meta["样品采集核查"]["series"]
+    assert series["last_frequency_Hz"] == last and series["received"] == n
+    assert not series["autorange"]["pilots"]
+    assert len(bytes.fromhex(series["autorange"]["scout"])) == 50
+    assert name.source["累加周期数"].tolist() == ([46, 28, 10, 5, 3] if n == 5 else [46, 22, 10, 5, 2, 1])
+
+
+def test_auto_fft_to_phase_keeps_all_three_raw_formats(api, sample):
+    run = queued_sweep(api, sample, peer.experiment(high="100000", low=".1", auto="on", ppd="2"))
+    name = sessions.load(run.path)[0][0][0]
+    assert list(map(len, name.frames)) == [12288] * 5 + [6144] * 2 + [50] * 6
+    assert name.source["接收指令"].tolist() == [99] * 5 + [100] * 2 + [53] * 6
+    assert np.array_equal(
+        name.source["电流灵敏度 / (A V⁻¹)"], [float(np.float32(1e-4))] * 5 + [float(np.float32(1e-5))] * 8
+    )
+
+
+@pytest.mark.parametrize("sample", ["phase_trip"], indirect=True)
+def test_phase_pilot_trip_does_not_measure_or_advance(api, sample):
+    calls, rows = sample
+    rows[:] = [peer.experiment(high="50", low="2.1", ppd="3", auto="on"), peer.experiment()]
+    _, p = prepare(api, rows)
+    _, result = finished(api, p, next_(api, p), timeout=12)
+    run = api._session
+    assert result["state"] == "stopped" and len(calls) == 1 and not run.count
+    assert "电流" in run.error and run.trace["exit_sequence"] == "sent"
+    assert len(run.trace["series"]["autorange"]["pilots"]) == 1
+    assert calls[0].at == len(calls[0].events)
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_phase_feedback_stop_does_not_require_final_frequency(api, sample):
+    name = _stop_window(api, sample, peer.experiment(high="50", low="2.1", ppd="3", auto="on"))
+    assert list(map(len, name.frames)) == [50] * 3
+    series = name.metadata["样品采集核查"]["series"]
+    assert series["received"] == 3 and series["state"] == "cancelled"
+    assert len(bytes.fromhex(series["autorange"]["scout"])) == 50
+    assert name.source["累加周期数"].tolist() == [46, 22, 10]
+    assert name.metadata["计划点数"] is None and "last_frequency_Hz" not in series
+    info = sessions.describe(api._session.path)
+    assert info["points"] == 3 and info["expected"] is None and info["integrity"]["plan"] == "variable"
+
+
+@pytest.mark.parametrize("sample", ["phase_sync"], indirect=True)
+def test_phase_feedback_reopen_rejects_truncation_overrun_and_wrong_clock(api, sample):
+    from voltlab.acquisition.checks import imp_range
+    from voltlab.workflow import impedance_receipt
+
+    run = queued_sweep(api, sample, peer.experiment(high="50", low="2.1", ppd="3", auto="on"))
+    items, _, state = sessions.load(run.path)
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    series = trace["series"]
+
+    def restore(frames):
+        return list(imp_range.restore(run.spec, series["autorange"], frames, run.spec.current_limit))
+
+    with pytest.raises(ValueError, match="尚未达到"):
+        restore(name.frames[:-1])
+    with pytest.raises(ValueError, match="额外测量窗"):
+        restore([*name.frames, name.frames[-1]])
+
+    def verify():
+        impedance_receipt.verify(
+            run.native,
+            run.program,
+            run.audit,
+            items,
+            trace["envelope"],
+            sessions.describe(run.path),
+            state,
+        )
+
+    verify()
+    end = series["last_frequency_Hz"]
+    series["last_frequency_Hz"] = 2.1
+    with pytest.raises(ValueError, match="结束频率"):
+        verify()
+    series["last_frequency_Hz"] = end
+    name.source["累加周期数"] = name.source["累加周期数"].copy()
+    name.source["累加周期数"][-1] = 2
+    with pytest.raises(ValueError, match="原始窗复算"):
+        verify()

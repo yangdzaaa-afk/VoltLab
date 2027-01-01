@@ -66,7 +66,11 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
             for packet, _ in imp_range.probe_steps(plan, feedback.code, ratio):
                 yield packet
             feedback.probe(bytes.fromhex(raw), j)
-        yield plan.tones[0].request(plan.amplitude_mv)
+        if plan.tones[0].integrated:
+            for packet, _ in imp_range.probe_steps(plan, feedback.code, ratio):
+                yield packet
+        else:
+            yield plan.tones[0].request(plan.amplitude_mv)
     for j, x in enumerate(plan.positions()):
         if j == count:
             break
@@ -89,7 +93,14 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
                 steps = selected.steps(j, x, ratio)
         else:
             steps = (
-                plan.steps(j, x, ratio, code=codes[j], retry=repeated)
+                plan.steps(
+                    j,
+                    x,
+                    ratio,
+                    code=codes[j],
+                    retry=repeated,
+                    prior=codes[j - 1] if j else imp_range.FIRST,
+                )
                 if codes
                 else plan.steps(j, x, ratio)
             )
@@ -161,8 +172,15 @@ def _rebuild(plan, program, audit, spec, items, series, state):
                 )
                 if match is None:
                     raise ValueError("原码复算未找到对应阻抗量程")
+                tone = plan.clock(j, codes[-1] if codes else imp_range.FIRST)
                 codes.append(match)
-                out.compound.append(j, next(out.axis), (pt, ()), raw, elapsed[j])
+                out.compound.append(j, next(out.axis), (pt, ()), raw, elapsed[j], tone=tone)
+            if (
+                plan.adaptive
+                and state == "complete"
+                and series.get("last_frequency_Hz") != tone.frequency
+            ):
+                raise ValueError("结束频率和工频同步记录不符")
             if codes[-1] != series.get("range_code"):
                 raise ValueError("末窗自动量程码与原始窗不符")
         elif codes:
@@ -205,6 +223,7 @@ def verify(plan, program, audit, items, envelope, summary, state):
         or not 2 <= count <= plan.count
         or complete
         and not program["variable"]
+        and not program.get("adaptiveGrid")
         and count != plan.count
         or summary["closed"] is not True
         or summary["exitSent"] is not True

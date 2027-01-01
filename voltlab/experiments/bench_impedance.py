@@ -60,14 +60,14 @@ def impedance(method, raw, *, external=False, sample=False):
     if external and method == "eis":
         low, high, ppd = number(raw["low"]), number(raw["high"]), integer(raw["ppd"], "每十倍频点数")
         if sample:
-            custom = 100 <= low < high <= 100_000
+            custom = dummy.frequency.supports_grid(float(low), float(high), ppd)
         elif low >= 100:
             custom = fft_clock.supports_sweep(
                 integer(low, "低频"), integer(high, "高频"), ppd, automatic=automatic
             )
     if automatic and not (custom or fixed and external):
         if sample and external and method == "eis":
-            raise ValueError("自动选档支持 100 至 100000 Hz 的 FFT 扫频，涉及相位积分时请选择固定灵敏度")
+            raise ValueError("请核对扫频上下限和每十倍频程点数")
         raise ValueError("自动选档支持外接定频 FFT 和 100 至 1000 Hz 内的单频段交织扫频")
     if fixed:
         hz = integer(raw["freq"], "频率")

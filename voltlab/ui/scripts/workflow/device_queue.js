@@ -48,6 +48,7 @@ const deviceQueue = (() => {
         :charge?t('电量或最长时长截止','Charge or maximum-duration endpoint')+': |Q| ≥ '+s.plan.chargeLimitC+' C / '+s.plan.maximumDurationS+' s'
         :s.plan.ending==='device-tagged-end'?t('按仪器结束标记截止','End on device marker')
         :s.plan.ending==='cp-potential'?t('电位换向，最多 ','Potential switching, up to ')+s.plan.program.points+t(' 点',' points')
+        :s.plan.program.adaptiveGrid?t('最多 ','Up to ')+s.plan.program.points+t(' 点',' points')
         :s.plan.program.points+t(' 点',' points')
       if(sample){
         const {row,raw,program}=s.plan
@@ -71,7 +72,7 @@ const deviceQueue = (() => {
         else if(program.control==='sweep-step') showSweepAndHold(d,program,raw)
         else if(program.control==='potential-steps') showSampleSteps(d,program,raw)
         else d.append(el('p',range+' · '+(row.tech==='it'?raw.dt+' s × '+program.points:raw.v+' mV/s · '+raw.si+' mV')))
-        if(program.quietSeconds && program.control!=='stripping') d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))
+        if(program.quietSeconds && program.control!=='stripping' && program.control!=='impedance') d.append(el('p', t('起始电位静置 ', 'Hold initial potential for ')+program.quietSeconds+t(' s · 电流监测不计入正式曲线和电量',' s · monitor current separately, outside data and charge')))
         const fields=el('details','')
         fields.append(el('summary',t('全部参数与请求','All parameters and request')),el('pre',JSON.stringify({input:row,raw,program},null,2)))
         d.append(fields)
@@ -81,7 +82,7 @@ const deviceQueue = (() => {
       if(charge)d.append(el('p',t('i–t 有符号累计电量（取累计值绝对值判断截止，而非逐点绝对值相加）或最长时长达到后，须原码复算及正常退出才推进；停止或通信异常不会推进。最长 ','i-t advances only after original-data verification and normal exit at the absolute signed cumulative charge threshold or maximum duration; operator stop or lost communication never advances. Maximum ')+s.plan.maximumSamples+t(' 点。',' samples.')))
       if(s.plan.frequencyHz){
         const frequencies=s.plan.frequencyHz
-        const label=t('实际原厂频率格 / Hz','Native frequency grid / Hz')
+        const label=s.plan.program.adaptiveGrid?t('同步前频率格 / Hz','Grid before synchronization / Hz'):t('实际原厂频率格 / Hz','Native frequency grid / Hz')
         if(frequencies.length<=20){
           d.append(el('p',label+'　'+frequencies.join(', ')))
         }else{

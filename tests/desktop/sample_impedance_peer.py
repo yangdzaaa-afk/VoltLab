@@ -41,6 +41,20 @@ def _high_gain(raw, divider):
     return bytes(result)
 
 
+def _phase_sample(tone, code, resistance):
+    # Ideal dual integrator; known independent voltage/current ratio.
+    amps = min(0.35, 0.005 / resistance * 10**code)
+
+    def quarters(volts):
+        total = tone.divider * tone.cycles * (tone.n // 4)
+        return b"".join(
+            round((32768 + x * 32768 / 10) * total).to_bytes(6, "little")
+            for x in (volts, volts, -volts, -volts)
+        )
+
+    return quarters(-amps) + quarters(amps * 10 ** (-code) * resistance * 100) + bytes([130, 126])
+
+
 def transcript(row, fault=None, *, clock=None):
     peer = Replay(design(), None)
     wire = peer.wire
@@ -94,7 +108,16 @@ def transcript(row, fault=None, *, clock=None):
             tx(pkt[:-2] + bytes((5, 0)))
     if fault not in ("startup", "calibration", "wave_id"):
         spec = p.from_adc(ROWS, external=True) if sweep else None
-        if auto:
+        resistance = 1e6 if fault == "phase_sync" else 1000
+        last_code = 3
+        if auto and p.tones[0].integrated:
+            first = p.tones[0]
+            scout = _phase_sample(first, 3, resistance)
+            if fault == "phase_trip":
+                scout = scout[:-2] + bytes((150, 100))
+            for pkt, _ in imp_range.probe_steps(p, 3, 1.0):
+                tx(pkt, scout if pkt[0] == 53 else b"")
+        elif auto:
             probes = [(3, 65), (4, 3277), (3, 65)] if fault == "pilot_fall" else [(3, 655)]
             if p.tones[0].high:
                 probes = [(3, 1500)]  # 2.5 V ADC span, well above the initial gain-up threshold
@@ -119,7 +142,15 @@ def transcript(row, fault=None, *, clock=None):
 
                 wire.read = timed_read
         for i, x in enumerate(p.positions()):
-            if sweep:
+            if fault == "phase_trip":
+                break
+            if auto and p.tones[i].integrated:
+                tone = p.clock(i, last_code)
+                code = 8 if resistance > 1000 else 5
+                block = _phase_sample(tone, code, resistance)
+                cmds = p.steps(i, x, 1.0, code=code, prior=last_code)
+                last_code = code
+            elif sweep:
                 code = imp_range.next_code(prior) if auto else None
                 if auto and not p.tones[i].interleaved:
                     # The synthetic resistor gives about 1 kΩ on both split FFT receivers.
@@ -147,6 +178,7 @@ def transcript(row, fault=None, *, clock=None):
                 block = waveform(seed, i + 1)
                 if auto:
                     prior = actual.sample(block, i + 1)[0]
+                    last_code = code
                 cmds = p.steps(i, x, 1.0, code=code, retry=fault == "band_retry" and i == repeat_at)
             else:
                 adjusted = replace(p, range_code=3) if fault == "shift" and i >= 2 else p
@@ -176,6 +208,8 @@ def transcript(row, fault=None, *, clock=None):
                     if n == 3 and fault == "short" and len(data) > 8:
                         data = data[:-1]
                 tx(pkt, data)
+            if auto and p.tones[i].integrated and tone.frequency < p.low:
+                break
             if n == 3 and fault in ("raw", "short", "stop", "phase_spike"):
                 break
             if timed:

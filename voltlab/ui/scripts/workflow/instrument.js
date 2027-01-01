@@ -1092,21 +1092,30 @@ function showSampleImpedance(box, program) {
   if (program.lineFrequencyHz) {
     const details = el('details')
     const hz = program.lineFrequencyHz + ' Hz'
-    details.append(el('summary', t('低频积分按 ', 'Low-frequency integration synchronized to ') + hz +
-      t(' 工频同步 · 查看频点与周期数', ' · View frequencies and cycles')))
+    if (program.adaptiveGrid) {
+      box.append(el('p',t('上一点的量程决定本点是否按 ', 'The preceding range determines whether the next point synchronizes to ') +
+        hz + t(' 工频同步。达到低频截止条件后结束，按实际频率和周期数保存。', ' mains. The actual frequency controls the cutoff. Each record includes the frequency and cycle count used.')))
+      details.append(el('summary',t('对照普通积分与工频同步的频点、周期数','Compare standard and mains-synchronized integration')))
+    } else {
+      details.append(el('summary', t('低频积分按 ', 'Low-frequency integration synchronized to ') + hz +
+        t(' 工频同步 · 查看频点与周期数', ' · View frequencies and cycles')))
+    }
     const table = el('table')
     const header = el('tr')
-    for (const label of [t('原频点', 'Grid'), t('同步后', 'Adjusted'), t('合成器', 'Synthesized'), t('周期数', 'Cycles')]) {
+    const headings = program.adaptiveGrid
+      ? [t('普通积分', 'Standard'), t('工频同步', 'Synchronized'), t('同步后合成器', 'Tuned output'), t('周期数（普通 / 同步）', 'Cycles (standard / synced)')]
+      : [t('原频点', 'Grid'), t('同步后', 'Adjusted'), t('合成器', 'Synthesized'), t('周期数', 'Cycles')]
+    for (const label of headings) {
       header.append(el('th', label))
     }
     table.append(header)
     program.integrationCycles.forEach((cycles, i) => {
       if (cycles == null) return
       const row = el('tr')
-      for (const values of [program.nominalFrequencyHz, program.frequencyHz, program.synthesizedHz]) {
+      for (const values of [program.nominalFrequencyHz, program.synchronizedHz || program.frequencyHz, program.synchronizedSynthHz || program.synthesizedHz]) {
         row.append(el('td', fmt(values[i]) + ' Hz'))
       }
-      row.append(el('td', String(cycles)))
+      row.append(el('td', program.adaptiveGrid ? cycles + ' / ' + program.synchronizedCycles[i] : String(cycles)))
       table.append(row)
     })
     details.append(table)
@@ -1133,7 +1142,9 @@ function showSampleImpedance(box, program) {
   box.append(el('p', program.automatic
     ? program.method !== 'IMP'
       ? t('自动量程 · 从 100 µA/V 开始，试读需要时切至 1 mA/V，并在同一偏置重新试读。', 'Auto range starts at 100 µA/V. When needed, the pilot is repeated at 1 mA/V at the same bias.')
-      : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')
+      : program.adaptiveGrid
+        ? t('自动量程 · 试读只用于选档，单独保存原码。后续按上一点阻抗换档，电流越限立即中止。', 'Automatic range uses the previous impedance. Store initial readings separately and stop at the current limit.')
+        : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')
     : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
   box.append(el('p', t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))
 }
@@ -1469,7 +1480,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     if (!sample) box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
-  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s')))
+  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint || program.adaptiveGrid ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s')))
   if (we1 && ['PSA', 'HMV'].includes(label) && program.we1?.profile) {
     box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
   }
@@ -1484,17 +1495,17 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     )))
     if (Number.isFinite(high) && Number.isFinite(low)) {
       const actual = Number(first.toPrecision(7)) + ' → ' + Number(last.toPrecision(7)) + ' Hz'
-      box.append(el('p', instrumentLabel('设定 ', 'Requested ') + high + ' → ' + low + ' Hz · ' + instrumentLabel('原厂频点 ', 'Native grid ') + actual))
+      box.append(el('p', instrumentLabel('设定 ', 'Requested ') + high + ' → ' + low + ' Hz · ' + (program.adaptiveGrid ? instrumentLabel('同步前频点 ', 'Before synchronization ') : instrumentLabel('原厂频点 ', 'Native grid ')) + actual))
       if (first > high || last < low) box.append(el('strong', instrumentLabel('取整后有频点超出设定区间。请核对首末频点。', 'The native grid extends beyond the requested range. Check the first and last frequencies.')))
     }
     box.append(el('p', instrumentLabel('理想预览 ', 'Ideal preview ') + reviewed.nominalPoints +
-      instrumentLabel(' 点 · 实际扫频 ', ' points · Actual sweep ') + program.points + instrumentLabel(' 点', ' points')))
+      (program.adaptiveGrid ? instrumentLabel(' 点 · 实际最多 ', ' points · Up to ') : instrumentLabel(' 点 · 实际扫频 ', ' points · Actual sweep ')) + program.points + instrumentLabel(' 点', ' points')))
     const grid = el('details')
     grid.open = reviewed.frequencyHz.length <= 20
-    grid.append(el('summary', instrumentLabel('对照原厂图上频点与合成器实际频率', 'Compare plotted and synthesized frequencies')))
+    grid.append(el('summary', program.adaptiveGrid ? instrumentLabel('同步前的频率格与合成器频率', 'Frequency grid before mains synchronization') : instrumentLabel('对照原厂图上频点与合成器实际频率', 'Compare plotted and synthesized frequencies')))
     const table = el('table')
     const header = el('tr')
-    for (const label of ['#', instrumentLabel('图上频点 / Hz', 'Plotted / Hz'), instrumentLabel('合成器 / Hz', 'Synthesized / Hz')]) {
+    for (const label of ['#', program.adaptiveGrid ? instrumentLabel('同步前 / Hz', 'Grid / Hz') : instrumentLabel('图上频点 / Hz', 'Plotted / Hz'), instrumentLabel('合成器 / Hz', 'Synthesized / Hz')]) {
       header.append(el('th', label))
     }
     table.append(header)
@@ -1549,7 +1560,8 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     : we1
     ? instrumentLabel(' 仪器空闲，已确认端口，只接原科思特 WE1 模拟电解池，无其他样品或负载。', ' Instrument idle, port confirmed; only the original Corrtest WE1 dummy cell connected, no other load or sample.')
     : instrumentLabel(' 仪器空闲，已确认端口，所有外部电极夹断开。', ' Instrument idle, correct port confirmed, all external electrode clips disconnected.')))
-  if (reviewed.frequencyHz) confirmation.append(document.createTextNode(instrumentLabel(' 已确认以上实际频率格，不以理想点数为准。', ' I accept the displayed actual frequency grid rather than the ideal point count.')))
+  if (program.adaptiveGrid) confirmation.append(document.createTextNode(instrumentLabel(' 已核对工频与频率格，接受按实际频率截止。', ' I accept the grid, mains settings and frequency-dependent endpoint.')))
+  else if (reviewed.frequencyHz) confirmation.append(document.createTextNode(instrumentLabel(' 已确认以上实际频率格，不以理想点数为准。', ' I accept the displayed actual frequency grid rather than the ideal point count.')))
   if (label === 'HMV') confirmation.append(document.createTextNode(instrumentLabel(' 已核对背面两个 RDE 接口均空置，无旋转电机；本程序仅零转速。', ' I confirm both rear RDE ports are empty, no motor attached; this is zero-speed only.')))
   if (label === 'OCPT') confirmation.append(document.createTextNode(instrumentLabel(' 已确认电位限值仅作提醒，不会执行停机。', ' I accept that the potential limits are alerts only and do not stop the instrument.')))
   const endpoint = variableEndpoint ? el('input', '') : null

@@ -15,6 +15,7 @@ class Spectrum:
         self.method = plan.method
         self.program, self.audit = program, audit
         self.timed = plan.method == "IMPT"
+        self.prior_code = None
         self.offset = audit["referenceOffsetV"]
         self.compound = (SweepComponents if plan.method == "IMP" else SpectralComponents)(plan, ARRIVAL)
         self.axis = None if self.timed else iter(plan.positions())
@@ -44,6 +45,14 @@ class Spectrum:
         if self.method != "IMP":
             info["设定频率 / Hz"] = p["frequencyHz"][0]
             info["合成器频率 / Hz"] = p["synthesizedHz"][0]
+        if p.get("adaptiveGrid"):
+            info.update(
+                {
+                    "计划点数": None,
+                    "频点上限": p["points"],
+                    "坐标来源": "上一点的实际量程决定工频同步，以实际频点和周期为准",
+                }
+            )
         if self.timed:
             info.update(
                 {
@@ -57,7 +66,9 @@ class Spectrum:
 
     def append(self, spec, series, raw, elapsed):
         i = len(self.compound.frames)
-        if self.program["automatic"]:
+        if self.program.get("adaptiveGrid"):
+            spec = spec.at_gain(series["range_code"], self.prior_code or spec.prior_code)
+        elif self.program["automatic"]:
             spec = replace(spec, code=series["range_code"])
         point = spec.sample(raw, i + 1)
         if self.timed:
@@ -65,6 +76,9 @@ class Spectrum:
             if not event["stored"] or elapsed != event["received_s"]:
                 raise ValueError("定时阻抗的交付时钟与原始窗不符")
             self.compound.append(i, elapsed, point, raw, elapsed, native_time=event["native_seconds"])
+        elif self.program.get("adaptiveGrid"):
+            self.compound.append(i, next(self.axis), point, raw, elapsed, tone=spec.tone(i + 1))
+            self.prior_code = spec.code
         else:
             self.compound.append(i, next(self.axis), point, raw, elapsed)
 

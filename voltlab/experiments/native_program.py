@@ -341,10 +341,25 @@ def compile_requests(audit, *, coeff=None):
                     )
                 packets = [t.request() if t.integrated else t.request(sweep.amplitude_mv) for t in tones]
                 if cfg.get("automatic"):
-                    out.update(automatic=True, pilotBytes=8, scoutBytes=tones[0].size)
-                    out["notes"].append(
-                        "主请求仅统计正式测量窗。先试读选档和预读一窗，随后按上一窗模值确定量程。"
+                    phase = tones[0].integrated
+                    out.update(
+                        automatic=True, pilotBytes=tones[0].size if phase else 8, scoutBytes=tones[0].size
                     )
+                    out["notes"].append(
+                        "相位试读的最后一窗用于选档，不再单独预读。"
+                        if phase
+                        else "主请求仅统计正式测量窗。先试读选档和预读一窗，随后按上一窗模值确定量程。"
+                    )
+                    if sweep.adaptive:
+                        out.update(
+                            synchronizedRequests=[
+                                sweep.clock(i, 8).request().hex() if t.integrated else None
+                                for i, t in enumerate(tones)
+                            ]
+                        )
+                        out["notes"].append(
+                            "列出未同步与工频同步候选。前一档决定实际积分时钟，点数为上限。"
+                        )
                 out.update(
                     primary(method, packets),
                     points=len(tones),

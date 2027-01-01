@@ -723,13 +723,17 @@ def run_windows(
             evidence = series["autorange"] = dict(pilots=[])
             feedback = imp_range.Feedback(spec, spec.current_limit)
             if sample:
-                evidence["revision"] = 2
+                evidence["revision"] = 3 if plan.adaptive else 2
             while True:
                 for packet, delay in imp_range.probe_steps(plan, feedback.code, ratio):
                     if cancel():
                         series["state"] = "cancelled"
                         return
-                    if packet[0] in (99, 100):
+                    if packet[0] == 53:
+                        probe = read_window(packet, lockin.LENGTH, plan.tones[0].timeout, 1)
+                        last = 1
+                        evidence["pilots"].append(probe.hex())
+                    elif packet[0] in (99, 100):
                         probe = read_window(packet, imp_range.PILOT_BYTES, 0.8, 1)
                         last = 1
                         evidence["pilots"].append(probe.hex())
@@ -740,10 +744,13 @@ def run_windows(
             if cancel():
                 series["state"] = "cancelled"
                 return
-            scout = read_window(plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), 2.6, 1)
+            if plan.tones[0].integrated:
+                scout = bytes.fromhex(evidence["pilots"].pop())
+            else:
+                scout = read_window(plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), 2.6, 1)
             evidence["scout"] = scout.hex()
             evidence["sha256"] = imp_range.digest(evidence)
-            prior, _ = replace(spec, code=feedback.code).sample(scout, 1)
+            prior, _ = feedback.active().sample(scout, 1)
         for i, x in enumerate(plan.positions()):
             if timed and cancel():
                 series["state"] = "cancelled"
@@ -753,7 +760,7 @@ def run_windows(
             pilot = None
             if automatic:
                 feedback.select(prior, i + 1)
-                active = replace(spec, code=feedback.code)
+                active = feedback.active()
                 commands = feedback.commands(plan, i, x, ratio)
             elif selection is not None:
                 active = selection.spec
@@ -766,7 +773,7 @@ def run_windows(
                     series["state"] = "cancelled"
                     return
                 if packet[:2] == b"\x35\x00":
-                    tone = plan.tones[i]
+                    tone = active.tone(i + 1)
                     if not tone.integrated or packet != tone.request():
                         raise ValueError("低频采集指令与计划不符")
                     raw = read_window(packet, lockin.LENGTH, tone.timeout, i + 1)
@@ -774,9 +781,11 @@ def run_windows(
                     elapsed = perf_counter() - start
                     try:
                         if external:
-                            spec.sample(raw, i + 1)
+                            prior, _ = active.sample(raw, i + 1)
+                            if automatic:
+                                series["range_code"] = active.code
                         else:
-                            spec.validate(raw, i + 1)
+                            active.validate(raw, i + 1)
                     except (ValueError, IOError):
                         # Diagnostic evidence only. Never count or plot a rejected response.
                         series["rejected"] = {"index": i + 1, "slot": 53, "raw": raw.hex()}
@@ -835,7 +844,7 @@ def run_windows(
                                     dict(index=i + 1, code=active.code, raw_hex=raw.hex())
                                 )
                                 evidence["sha256"] = imp_range.digest(evidence)
-                                active = replace(spec, code=feedback.code)
+                                active = feedback.active()
                                 continue
                             if automatic or selection is not None:
                                 series["range_code"] = active.code
@@ -867,8 +876,12 @@ def run_windows(
                     else:
                         received(raw, elapsed)
                         series["received"] = i + 1
+            if automatic and feedback.tone.integrated and feedback.tone.frequency < single(plan.low):
+                break
             if timed and timer.ended:
                 break
+        if automatic and plan.adaptive:
+            series["last_frequency_Hz"] = feedback.tone.frequency
         if timed:
             if not timer.ended:
                 raise IOError("IMPT 达到完整窗保护上限但定时截止未满足；保留已收数据")

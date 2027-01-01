@@ -178,8 +178,22 @@ def summarize(db, source, state, rows, options):
             for d in details
         )
     )
+    sample_sweep = (
+        context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") == "IMP"
+        and isinstance(sample, dict)
+        and sample.get("scope") == "sample"
+        and isinstance(sample.get("program"), dict)
+        and sample["program"].get("adaptiveGrid") is True
+        and len(details) == 1
+        and details[0].get("自动量程") is True
+        and details[0].get("计划点数") is None
+        and _count(details[0].get("频点上限"), 2) is not None
+        and details[0]["频点上限"] == sample["program"].get("points")
+    )
     variable = (
-        sample_cp
+        sample_sweep
+        or sample_cp
         or sample_timed
         or sample_charge
         or charge_endpoint

@@ -25,6 +25,11 @@ class SweepInput(frequency.Input):
 
 
 @dataclass(frozen=True)
+class TrackingSweepInput(frequency.TrackingInput):
+    limits: Limits = field(kw_only=True)
+
+
+@dataclass(frozen=True)
 class PotentialInput(spectral.Input):
     limits: Limits = field(kw_only=True)
 
@@ -80,7 +85,8 @@ def parameters(plan, program, rows, ratio, envelope):
         raise ValueError("实际直流电位字加交流峰值超出保护窗口")
     limits = Limits(envelope["maxCurrentA"], available)
     if type(plan) is frequency.Sweep:
-        spec = SweepInput(**asdict(plan.from_adc(rows, external=True)), limits=limits)
+        receiver = TrackingSweepInput if plan.adaptive else SweepInput
+        spec = receiver(**asdict(plan.from_adc(rows, external=True)), limits=limits)
     else:
         kind = TimedInput if type(plan) is spectral.Timed else PotentialInput
         first, second = rows[0], rows[2]

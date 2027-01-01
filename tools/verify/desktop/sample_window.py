@@ -18,6 +18,7 @@ def main(
     synchronized=False,
     sweep_auto=False,
     sweep_grid=False,
+    sweep_tracking=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -60,7 +61,7 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    impedance = impedance or synchronized or sweep_auto or sweep_grid
+    impedance = impedance or synchronized or sweep_auto or sweep_grid or sweep_tracking
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
@@ -72,6 +73,9 @@ def main(
     if sweep_grid:
         sweep = spectrum.experiment(high="620", low="0.25", ppd="7", qt="0.16")
         sweep_count = 26
+    if sweep_tracking:
+        sweep = spectrum.experiment(high="50", low="2.1", ppd="3", auto="on", qt="0.08")
+        sweep_count = 5
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -183,7 +187,8 @@ def main(
 
             wire.read = pace
         elif impedance:
-            wire = spectrum.transcript(sweep, "band_retry" if sweep_auto else None).wire
+            fault = "band_retry" if sweep_auto else "phase_sync" if sweep_tracking else None
+            wire = spectrum.transcript(sweep, fault).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -714,9 +719,14 @@ def main(
             amplitude_label = "交流有效值 7.5 mV" if synchronized or sweep_auto else "交流有效值 5 mV"
             if sweep_auto:
                 assert ev(visible("同一频点降档重读"))
+            if sweep_tracking:
+                assert ev(visible("实际最多 6 点")) and ev(visible("是否按 50 Hz 工频同步"))
+                click("#body details summary")
+                assert ev(visible("2.083333 Hz")) and ev(visible("2 / 3"))
             assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
             assert ev(visible("各频段的电压增益"))
-            assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
+            header = "同步前的频率格与合成器频率" if sweep_tracking else "合成器实际频率"
+            assert ev(visible(header)) and not ev(visible("undefined"))
             if sweep_grid:
                 assert ev(visible("起始电位静置 0.16 s")) and ev(visible("1 mA/V 单独监测电流"))
                 assert ev(visible("最长单窗积分约 5.18 秒")) and ev(visible("0.1930698"))
@@ -745,6 +755,10 @@ def main(
                 assert phase["elapsed_s"] >= 0.16
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
                 assert len(items[0][0].frames[-1]) == 50
+            if sweep_tracking:
+                assert items[0][1][3][-1] == 2.0833334922790527
+                assert items[0][0].metadata["计划点数"] is None
+                assert items[0][0].source["累加周期数"].tolist() == [46, 28, 10, 5, 3]
             if sweep_auto:
                 md = items[0][0].metadata
                 [extra] = md["样品采集核查"]["series"]["autorange"]["repeats"]
@@ -766,7 +780,9 @@ def main(
             until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
             click("#sampleQueue")
             until(visible("开始样品序列"), "核对扫频序列")
-            assert ev(visible(amplitude_label)) and ev(visible("实际原厂频率格"))
+            assert ev(visible(amplitude_label)) and ev(
+                visible("同步前频率格" if sweep_tracking else "实际原厂频率格")
+            )
             assert not ev(visible("undefined")) and not ev(visible("WE1"))
             click("#body input[type=checkbox]")
             button("开始样品序列")
@@ -1034,6 +1050,11 @@ if __name__ == "__main__":
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument(
         "--sweep-grid", action="store_true", help="Check a fractional floor and a custom EIS grid"
+    )
+    mode.add_argument(
+        "--sweep-tracking",
+        action="store_true",
+        help="Verify automatic line synchronization and variable sweep count",
     )
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
