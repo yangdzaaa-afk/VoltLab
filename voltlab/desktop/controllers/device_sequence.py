@@ -61,6 +61,15 @@ def stop_state(api, why):
         release(api)
 
 
+def _phase_stop_note(method, trace):
+    series = trace.get("series", {})
+    if method == "BE" and series.get("phase") == "pre" and not series.get("main_started"):
+        return f"预电解 {series['pre_received']} 点 · 正式电解未启动"
+    if method == "PSA" and not series.get("launched") and series.get("deposited"):
+        return f"沉积 {series['deposited']} 点 · 溶出未启动"
+    return ""
+
+
 def _settle_step(b, g, s):
     """Read the durable receipt after join. Never issue another command here."""
     if s["scope"] == SAMPLE and getattr(b.run, "quiet_stopped", False):
@@ -69,7 +78,8 @@ def _settle_step(b, g, s):
         s.update(state="stopped", file="", points=0, note="静置已停止，正式采集未启动")
         return False
     if s["scope"] == SAMPLE and getattr(b.run, "empty_adc_stopped", False):
-        s.update(state="stopped", file="", points=0, note="已停止，未收到完整采样点")
+        note = _phase_stop_note(s["type"], b.run.trace)
+        s.update(state="stopped", file="", points=0, note=note or "已停止，未收到完整采样点")
         return False
     if s["scope"] == SAMPLE and getattr(b.run, "empty_sweep_stopped", False):
         s.update(state="stopped", file="", points=0, note="扫频已停止，未收到完整频点")
@@ -92,7 +102,10 @@ def _settle_step(b, g, s):
         else:
             if state != b.run.state or b.run.error or (state == "complete" and getattr(b.run, "message", "")):
                 raise ValueError("采集终态与原始文件不一致")
-            s.update(state=state, points=points, note=getattr(b.run, "message", "") or "")
+            note = getattr(b.run, "message", "") or ""
+            if s["scope"] == SAMPLE and state == "stopped" and s["type"] in ("BE", "PSA"):
+                note = _phase_stop_note(s["type"], items[0][0].metadata["样品采集核查"]) or note
+            s.update(state=state, points=points, note=note)
             return state == "complete"
     except Exception as exc:
         s.update(state="error", error=b.run.error or str(exc))

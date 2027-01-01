@@ -324,6 +324,35 @@ def restore(api, cmd, p):
     return data
 
 
+def _isolated_values(items, context):
+    # A hold and its preceding potential have different units and timestamps.
+    # List only actual measurements, preserving the original reference.
+    cols = []
+    for name, (kind, x, y, _) in items:
+        meta = name.metadata or {}
+        if (
+            meta.get("原码来源") != context["origin"]
+            or meta.get("格式") != "VoltLab 样品 USB"
+            or name.technique != context["method"]
+            or kind not in ("V", "t")
+            or not meta.get("通道")
+        ):
+            raise ValueError("分时读数的通道或来源无效")
+        if len(x):
+            label = meta["通道"] + " · "
+            cols.append([label + "时间 / s", float(x[0])])
+            cols.append([label + ("原始电位 / V" if kind == "V" else "电流 / A"), float(y[0])])
+            cols.extend([label + k, float(v[0])] for k, v in name.source.items())
+    meta = items[0][0].metadata
+    return dict(
+        single=cols,
+        points=sum(len(d[1]) for _, d in items),
+        title=str(items[0][0]),
+        warning=" · ".join(filter(None, (meta.get("停止阶段"), meta.get("恢复提示")))),
+        closed=meta.get("端口关闭") is True and meta.get("退出序列") == "已发送",
+    )
+
+
 def _read(api, path, options):
     items, o, state = sessions.load(
         path, options.get("revision"), options.get("cut", False), single_input=True
@@ -358,6 +387,14 @@ def _read(api, path, options):
             o = raw_view(o)
         o["capture"] = dict(context, channel=present.index(chosen))
         items = [items[i] for i in present]
+    if (
+        isinstance(context, dict)
+        and context.get("origin") in ("sample-usb", "sample-transport-replay")
+        and context.get("method") in ("CP", "CPCR", "ISTEP", "BE", "PSA")
+        and state != "complete"
+        and max(len(d[1]) for _, d in items) == 1
+    ):
+        return _isolated_values(items, context)
     if any(len(item[1][1]) == 1 for item in items):
         if not all(len(item[1][1]) == 1 for item in items):
             raise ValueError("USB 各通道记录长度不一致")

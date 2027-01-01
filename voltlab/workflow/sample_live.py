@@ -485,7 +485,7 @@ class SampleStream(Stream):
     def empty_adc_stopped(self):
         series = self.trace.get("series", {})
         return (
-            self.method in ("i-t", "CV", "LSV")
+            (self.phases is not None or self.method in ("i-t", "CV", "LSV"))
             and not self.quiet_stopped
             and self.state == "stopped"
             and self.stop.is_set()
@@ -877,8 +877,11 @@ class SampleStream(Stream):
                     if final:
                         self.info[sample_bytes.FIELD] = self._digest.hexdigest()
                     self._save(final, description="异常中断" if self.error else None, terminal=True)
-                lone_adc = self.count == 1 and self.method in ("CV", "LSV", "i-t")
-                if max(self._counts()) >= 2 or lone_adc:
+                longest = max(self._counts())
+                lone_adc = longest == 1 and (
+                    self.phases is not None or self.method in ("CV", "LSV", "i-t")
+                )
+                if longest >= 2 or lone_adc:
                     items, settings, result = load(
                         self.path, single_input=lone_adc, raw_sample_channels=True
                     )

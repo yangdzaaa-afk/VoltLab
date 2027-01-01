@@ -52,10 +52,10 @@ FAMILIES = {
     "cp cpcr istep": ("current",),
     "eis impe impt": ("impedance", "window_log"),
     "ocp": ("ocp",),
-    "be": ("be",),
+    "be": ("be", "phase_stop"),
     "ssf": ("ssf",),
     "hmv": ("hmv",),
-    "psa": ("psa",),
+    "psa": ("psa", "phase_stop"),
     "ecn": ("ecn",),
 }
 # A method change must still exercise real controller boundaries, current

@@ -22,6 +22,20 @@ def experiment(tech="cp", **changes):
     return dict(design(), name=tech, tech=tech, fields=fields, currentBasis="density")
 
 
+def stop_before(wire, index):
+    """Hold the next conversion for a manual stop without emitting an ADC prefix."""
+    read = wire.read
+
+    def gate(size):
+        if getattr(wire, "streaming", False) and not wire.data and wire.index == index:
+            wire.ready.set()
+            wire.release.wait(0.01)
+            return b""
+        return read(size)
+
+    wire.read = gate
+
+
 def transcript(row, fault=None):
     replay = Replay(design(), None)
     plan, program, _ = sample_route.resolve(row)

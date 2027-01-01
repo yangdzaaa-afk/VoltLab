@@ -728,7 +728,8 @@ const signalInput = (() => {
     const fallback = info?.raw && info?.waiting ? streamLabel('保留原始曲线。', "Raw traces retained. ") + streamNotice(info.waiting) : ''
     const problem = info?.error || info?.capture?.issue || fallback
     const count = info?.points?.toLocaleString() || '0'
-    const single = device && !data && info?.points === 1 && !info?.error
+    const isolated = info?.points > 1 && info?.capture?.phased && info.capture.counts?.every(n => n < 2)
+    const single = device && !data && (info?.points === 1 || isolated) && !info?.error
     const we1Saved = we1 && info?.savedFile
     const terminal = terminalMeasurementText(info)
     const preStop = info?.state === 'stopped' && info?.capture?.preStopped === true
@@ -750,7 +751,9 @@ const signalInput = (() => {
     const summary = holdStop || sweepStop || adcStop || preStop || (data
       ? terminal.text
       : single
-        ? streamLabel('已保存单个读数', "Single reading saved")
+        ? isolated
+          ? streamLabel('已保存分时读数', 'Separate readings saved')
+          : streamLabel('已保存单个读数', "Single reading saved")
         : we1Saved
           ? streamLabel('已保存检查记录', "Check record saved")
           : streamLabel('未生成记录', "No record generated"))
@@ -795,12 +798,14 @@ const signalInput = (() => {
         ? label + streamLabel('已结束 · 可在历史记录中查看原码和到达时间', " ended · Raw codes and arrival time are available in history")
         : streamLabel('各通道已保存，可在历史记录中查看显式保存的标记', "All channels saved; explicitly saved markers are available in history")
     const empty = single
-      ? streamLabel('单点读数已保存到历史，未形成曲线', "Single reading saved to history; no trace formed")
+      ? isolated
+        ? streamLabel('各通道的读数已保存，未形成曲线', 'Individual readings saved without a curve')
+        : streamLabel('单点读数已保存到历史，未形成曲线', "Single reading saved to history; no trace formed")
       : we1Saved
         ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
         : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      streamNotice(problem) || holdStop || sweepStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || holdStop || sweepStop || adcStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

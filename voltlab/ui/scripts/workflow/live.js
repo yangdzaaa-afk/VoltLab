@@ -553,7 +553,7 @@ function showVlt(data, item) {
   if (data.single) {
     const pane = el('div', '')
     pane.className = 'benchSingle'
-    const explanation = data.we1
+    const explanation = data.we1 || data.points > 1
       ? `收到 ${data.points} 个读数，各通道不足两个点，保留原码供核查。`
       : '只收到一个采样点，保留读数，不绘制曲线。'
     pane.append(el('strong', data.title), el('p', explanation))
@@ -563,7 +563,7 @@ function showVlt(data, item) {
     let conversions = 0
     for (const [label, value] of data.single) {
       const row = line(label, el('output', String(value)))
-      if (label.startsWith('原码字节 ')) {
+      if (label.startsWith('原码字节 ') || label.includes(' · 原码字节 ')) {
         words.append(row)
         conversions++
       } else pane.append(row)

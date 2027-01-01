@@ -244,3 +244,90 @@ def test_user_stop_between_cp_tag_and_adc_rechecked_on_disk(api, sample):
         name.metadata["样品采集核查"]["series"]["undelivered_hex"] = "00" * 5
     with pytest.raises(ValueError, match="未交付"):
         sample_receipt.inspect(group, s, items, opts, state, sessions.describe(file))
+
+
+@pytest.mark.parametrize(
+    "tech,points,hold",
+    [
+        ("cp", 0, True),
+        ("cp", 1, True),
+        ("cp", 1, False),
+        ("cp", 2, True),
+        ("cpcr", 1, False),
+        ("istep", 1, False),
+    ],
+)
+def test_early_current_stop(api, sample, monkeypatch, tech, points, hold):
+    from threading import Event
+
+    from tests.desktop import sample_current_peer as peer
+    from voltlab.desktop.controllers import history
+    from voltlab.workflow import sequence_receipt
+
+    wires, rows = sample
+    args = (
+        dict(switch="potential", lowT=".1" if hold else "0", highT=".2" if hold else "0")
+        if tech == "cp"
+        else {}
+    )
+    row = experiment(tech, **args)
+    rows[:] = [row, experiment("istep")]
+    ready = Event()
+
+    def stop(row, fault):
+        replay = transcript(row, "stop")
+        wire = replay.wire
+        if points == 2:
+            del wire.words[:4]  # The first observation reaches the reversal threshold.
+        wire.ready = ready
+        peer.stop_before(wire, points)
+        return replay
+
+    monkeypatch.setattr(peer, "transcript", stop)
+    g = ok(api, "deviceQueueReview", dict(title="hold", samples=rows))
+    if tech == "cp":
+        p = ok(
+            api,
+            "deviceQueueConfirm",
+            dict(
+                key=g["key"],
+                port=g["port"],
+                firstScope="sample",
+                confirmed=True,
+                recoveryConfirmed=False,
+                acceptPotentialEndpoint=True,
+            ),
+        )
+    else:
+        p = confirmed(api, g)
+    started = next_(api, p)
+    run = api._session
+    assert ready.wait(4), run.error
+    run.request_stop()
+    view, result = finished(api, p, started, stop=True)
+    assert result["state"] == "stopped" and not result["error"], result
+    stored = worklist.load(g["key"])
+    first, later = stored["steps"]
+    assert first["points"] == points and first["state"] == "stopped" and later["state"] == "pending"
+    assert len(wires) == 1 and wires[0].at == len(wires[0].events) and run.trace["closed"]
+    assert not api.call("deviceQueueAdvance", p)["ok"]
+    if not points:
+        assert not first["file"] and view["capture"]["adcEmpty"]
+        assert run.path.with_suffix(".sample-usb.json").is_file()
+        return
+    path = worklist.record_path(first)
+    items, _, state = sequence_receipt.inspect(stored, first, path)
+    assert state == "stopped" and [len(d[1]) for _, d in items] == ([1, points - 1] if hold else [1])
+    assert not path.with_suffix(".sample-usb.json").exists()
+    restored = history._read(api, path, {})
+    values = dict(restored["single"])
+    assert restored["closed"] and restored["points"] == points
+    assert values["恒流电位 · 原始电位 / V"] == items[0][1][2][0]
+    assert values["恒流电位 · 方案折算电位 / V vs. RHE"] == pytest.approx(
+        values["恒流电位 · 原始电位 / V"] + 0.3
+    )
+    if points == 2:
+        assert values["保持电流 · 电流 / A"] == items[1][1][2][0]
+        assert values["保持电流 · 接收序号"] == 2
+    else:
+        assert "保持电流 · 电流 / A" not in values

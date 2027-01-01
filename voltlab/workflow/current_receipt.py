@@ -75,7 +75,11 @@ def verify(plan, program, audit, items, settings, envelope, summary, *, stopped)
     ):
         raise ValueError("恒流请求、量程或标定与已核对方案不符")
     size = sum(len(d[1]) for _, d in items)
-    if size != summary["points"] or size != series.get("received") or not 2 <= size <= program["points"]:
+    if (
+        size != summary["points"]
+        or size != series.get("received")
+        or not (1 if stopped else 2) <= size <= program["points"]
+    ):
         raise ValueError("恒流原码与文件点数不符")
     expected = measurement(SimpleNamespace(design=row))
     for j, (name, (kind, x, _, _)) in enumerate(items):

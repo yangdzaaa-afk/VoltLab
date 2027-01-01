@@ -14,6 +14,8 @@ from types import SimpleNamespace
 def main(
     *,
     current=False,
+    current_stop=False,
+    hold_stop=False,
     impedance=False,
     synchronized=False,
     sweep_auto=False,
@@ -48,6 +50,8 @@ def main(
     sine=None,
     sine_auto=False,
 ):
+    current_stop = current_stop or hold_stop
+    current = current or current_stop
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -351,7 +355,13 @@ def main(
 
                 wire.read = pace_first
         elif current:
-            wire = transcript(experiment(switch="potential")).wire
+            wire = transcript(experiment(switch="potential"), "stop" if current_stop else None).wire
+            if current_stop:
+                from tests.desktop.sample_current_peer import stop_before
+
+                if hold_stop:
+                    del wire.words[:4]
+                stop_before(wire, 2 if hold_stop else 1)
         else:
             technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
             expected_row = row_for(technique, quiet_seconds[technique])
@@ -1213,6 +1223,34 @@ def main(
             )
             click("#body input[type=checkbox]:not(:checked)")
             button("开始样品测量")
+            if current_stop:
+                until("playing && !$('finish').disabled", "等待恒流采集")
+                for _ in range(100):
+                    if calls and calls[0].ready.wait(0.05):
+                        break
+                    time.sleep(0.03)
+                assert calls and calls[0].ready.is_set()
+                click("#finish")
+                until("!playing && !livePending && !$('box').open", "恒流停止")
+                run = api._session
+                assert (
+                    run.state == "stopped"
+                    and run.count == (2 if hold_stop else 1)
+                    and run.trace["closed"]
+                    and not run.error
+                ), run.error
+                assert calls[0].at == len(calls[0].events) and run.trace["exit_sequence"] == "sent"
+                assert ("已保存分时读数" if hold_stop else "已保存单个读数") in ev(
+                    "$('live').innerText"
+                ), ev("$('live').innerText")
+                click("#archive")
+                until("$('box').open && $('recordPane')?.querySelector('.record')", "恒流单点历史")
+                click("#recordPane .record")
+                until(visible("恒流电位 · 原始电位 / V"), "单次电位读数")
+                assert ev(visible("退出指令已发送")) and ev(visible("端口已关闭"))
+                assert bool(ev(visible("保持电流 · 电流 / A"))) == hold_stop
+                print("Stopped CP reopened", run.count, flush=True)
+                return
             until(
                 "!playing && !livePending && !$('png').disabled && $('status').innerText.includes('Potential (V vs. RHE)') && $('live').innerText.includes('保持电流 6 点') && $('plot').complete && $('plot').naturalWidth>0",
                 "恒流实窗曲线",
@@ -1496,6 +1534,12 @@ if __name__ == "__main__":
         "--scan-clocks",
         action="store_true",
         help="Run slow CV with an explicit final potential and fractional auto LSV",
+    )
+    mode.add_argument(
+        "--hold-stop", action="store_true", help="Stop after the first voltage and the first hold reading"
+    )
+    mode.add_argument(
+        "--current-stop", action="store_true", help="Reopen a CP stop after its first voltage reading"
     )
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument(

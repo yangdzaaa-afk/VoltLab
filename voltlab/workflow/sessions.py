@@ -93,7 +93,7 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
                 if single_input
                 and current
                 and isinstance(context, dict)
-                and context.get("method") in ("CV", "LSV", "i-t")
+                and context.get("method") in ("CV", "LSV", "i-t", "CP", "CPCR", "ISTEP")
                 and (source, context.get("origin"))
                 in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
                 else None
@@ -137,21 +137,19 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             from voltlab.workflow import psa_sample
 
             psa_sample.validate(result, complete=state == "complete" and counts is None)
-            if not raw_sample_channels:
-                result = phases.available(result, settings)
         elif sample_phases and context["method"] == "BE":
             from voltlab.workflow import be_sample
 
             be_sample.validate(result, complete=state == "complete" and counts is None)
-            if not raw_sample_channels:
-                result = phases.available(result, settings)
         elif sample_phases:
             from voltlab.workflow.current_sample import validate_order
 
             if not all(phases.sample_hold(n) for n, _ in result):
                 raise ValueError("恒流保持通道的采集类型不一致")
             validate_order(result, context, complete=state == "complete" and counts is None)
-            if not raw_sample_channels:
+        if sample_phases:
+            inspect_only = single_input and state != "complete" and max(len(d[1]) for _, d in result) == 1
+            if not (raw_sample_channels or inspect_only):
                 result = phases.available(result, settings)
         if split:
             from voltlab.workflow.phase_report import verify_background
