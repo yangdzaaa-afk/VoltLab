@@ -30,6 +30,7 @@ def main(
     fast_it=False,
     fast_steps=False,
     scan_clocks=False,
+    adc_stop=False,
     wide_scans=False,
     wide_steps=False,
     ocp=False,
@@ -233,8 +234,11 @@ def main(
     calls = []
     clock_check = fast_it or long_it
     it_dt, it_duration, it_points = ("0.0025", "20", 8_000) if fast_it else ("0.1", "86400", 864_000)
-    if clock_check:
+    if clock_check or adc_stop:
         quiet_seconds["it"] = "0"
+    if adc_stop:
+        it_dt, it_duration = "2", "24"
+        short_read = Event()
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
@@ -295,6 +299,24 @@ def main(
                     return clock[0]
 
                 mp.setattr(spectral, "perf_counter", virtual_time)
+        elif adc_stop:
+            row = row_for("it", "0")
+            row["fields"].update(duration=it_duration, dt=it_dt)
+            native, program, _ = sample_route.resolve(row)
+            wire = Wire(native, program["points"], None)
+            read = wire.read
+            target = len(calls)
+
+            def split_read(size):
+                if getattr(wire, "streaming", False) and wire.index == target and not wire.data:
+                    if not short_read.is_set():
+                        short_read.set()
+                        return wire.words[target][:2]
+                    time.sleep(0.01)
+                    return b""
+                return read(size)
+
+            wire.read = split_read
         elif clock_check:
             row = row_for("it", "0")
             row["fields"].update(duration=it_duration, dt=it_dt)
@@ -564,7 +586,7 @@ def main(
         else:
             for k, v in dict(
                 ei="0.55",
-                duration=it_duration if clock_check else "1.2",
+                duration=it_duration if clock_check or adc_stop else "1.2",
                 dt=it_dt,
                 qt=quiet_seconds["it"],
             ).items():
@@ -585,6 +607,43 @@ def main(
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if adc_stop:
+            for points in (0, 1):
+                short_read.clear()
+                if points:
+                    until(
+                        "!$('runPlanSample').hidden && !$('runPlanSample').disabled", "重新审核单点中止"
+                    )
+                    click("#runPlanSample")
+                    until(visible("Windows synthetic USB"), "单点中止")
+                click("#body input[type=checkbox]")
+                button("开始样品测量")
+                assert short_read.wait(7)
+                click("#finish")
+                until("!playing && !livePending && !$('box').open", "中止及保存")
+                run = api._session
+                assert run.state == "stopped" and run.count == points and not run.error, run.error
+                assert run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+                assert calls[-1].at == len(calls[-1].events)
+                status = ev("$('live').innerText")
+                print("ADC stop", points, status, flush=True)
+                assert (
+                    "已保存单个读数" if points else "未收到完整采样点"
+                ) in status and "2 字节另存" in status
+                assert run.path.is_file() == bool(points)
+            click("#archive")
+            until("$('box').open && $('recordPane')?.querySelector('.record')", "单点历史")
+            click("#recordPane .record")
+            until(visible("只收到一个采样点"), "重开单点记录")
+            assert all(
+                ev(visible(label))
+                for label in ("退出指令已发送", "端口已关闭", "电流 / A", "末窗另存 2 字节")
+            )
+            assert not ev(visible("原码字节 1–5 / LE"))
+            click("#box .benchSingle details summary")
+            until(visible("原码字节 1–5 / LE"), "单点原码展开")
+            print("Stopped single reading reopened", flush=True)
+            return
         if clock_check:
             from voltlab.workflow import sample_bytes
 
@@ -1415,6 +1474,11 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--wide-scans", action="store_true", help="Check both sweep DAC ranges with non-unit calibration"
+    )
+    mode.add_argument(
+        "--adc-stop",
+        action="store_true",
+        help="Stop before two complete readings, then inspect the saved first reading",
     )
     mode.add_argument(
         "--scan-clocks",

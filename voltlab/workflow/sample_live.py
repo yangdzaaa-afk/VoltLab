@@ -482,6 +482,22 @@ class SampleStream(Stream):
         )
 
     @property
+    def empty_adc_stopped(self):
+        series = self.trace.get("series", {})
+        return (
+            self.method in ("i-t", "CV", "LSV")
+            and not self.quiet_stopped
+            and self.state == "stopped"
+            and self.stop.is_set()
+            and not self.error
+            and self.count == 0
+            and series.get("received") == 0
+            and series.get("state") == "cancelled"
+            and self.trace.get("exit_sequence") == "sent"
+            and self.trace.get("closed") is True
+        )
+
+    @property
     def quiet_stopped(self):
         return (
             self.state == "stopped"
@@ -532,6 +548,13 @@ class SampleStream(Stream):
             info["capture"]["quietStopped"] = True
         elif self.empty_sweep_stopped:
             info["capture"]["sweepEmpty"] = True
+        elif self.empty_adc_stopped:
+            info["capture"]["adcEmpty"] = True
+        if self.method in ("CV", "LSV", "i-t") and info["state"] == "stopped":
+            series = self.trace.get("series", {})
+            incomplete = len(series.get("window_prefix_hex", "")) // 2 + series.get("partial_bytes", 0)
+            if incomplete:
+                info["capture"]["unfinishedBytes"] = incomplete
         return items, info, all_items, options
 
     def _hold_progress(self, remaining, current):
@@ -854,8 +877,11 @@ class SampleStream(Stream):
                     if final:
                         self.info[sample_bytes.FIELD] = self._digest.hexdigest()
                     self._save(final, description="异常中断" if self.error else None, terminal=True)
-                if max(self._counts()) >= 2:
-                    items, settings, result = load(self.path, raw_sample_channels=True)
+                lone_adc = self.count == 1 and self.method in ("CV", "LSV", "i-t")
+                if max(self._counts()) >= 2 or lone_adc:
+                    items, settings, result = load(
+                        self.path, single_input=lone_adc, raw_sample_channels=True
+                    )
                     if (
                         result != ("complete" if done else "incomplete" if self.error else "stopped")
                         or not self._matches(items)

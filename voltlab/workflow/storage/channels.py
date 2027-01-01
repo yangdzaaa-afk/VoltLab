@@ -140,7 +140,7 @@ def read_channels(
     recording=False,
     single_input=False,
     frame_input=False,
-    scan_origin=None,
+    adc_origin=None,
     split=False,
     independent=False,
 ):
@@ -216,16 +216,17 @@ def read_channels(
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
         )
-        # Keep the first complete sweep window available to the record
-        # inspector when a trip or user stop interrupts the second.
+        # The inspector can show one complete reading after a trip
+        # or a manual stop. Never use it as a curve or a completed run.
         one = one or (
-            scan_origin is not None
+            adc_origin is not None
             and recording
             and not complete
             and counts is None
             and len(rows) == 1
-            and _sample_scan(name.technique, k, meta)
-            and meta.get("原码来源") == scan_origin
+            and ((k == "E" and name.technique in ("CV", "LSV")) or (k == "t" and name.technique == "i-t"))
+            and meta.get("格式") == "VoltLab 样品 USB"
+            and meta.get("原码来源") == adc_origin
         )
         # A stopped sample impedance run can contain a single complete complex
         # reading. This permits the history/receipt paths only, never a curve.

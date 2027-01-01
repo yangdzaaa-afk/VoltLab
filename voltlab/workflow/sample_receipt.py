@@ -89,7 +89,8 @@ def inspect(group, step, items, settings, state, summary):
     pulse = nominal.get("control") in sample_route.sample_pulse.CONTROLS
     linear = nominal.get("control") == sample_route.sample_linear.CONTROL
     timed = nominal["method"] == "i-t"
-    stopped = (mixed or steps or pulse or linear or timed) and state == "stopped"
+    scan = nominal["method"] in ("CV", "LSV")
+    stopped = (mixed or steps or pulse or linear or timed or scan) and state == "stopped"
     host_end = stopped or sample_route.host_end(nominal)
     if state != "complete" and not stopped:
         return
@@ -100,6 +101,11 @@ def inspect(group, step, items, settings, state, summary):
     binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
     receipt = trailer.inspect(trace["stop"])
     native = adc(audit["operationalPlan"], ratio=trace["ratio"])
+    unfinished, extra = (
+        _adc_remainder(series, receipt, native, nominal["method"], size, stopped)
+        if scan or timed
+        else (b"", 0)
+    )
     extended = False
     if nominal["method"] == "FTACV" and receipt.excess and not stopped:
         from voltlab.acquisition.checks import ft_scan
@@ -113,7 +119,7 @@ def inspect(group, step, items, settings, state, summary):
             raise ValueError("FTACV 余码或停止后独立回显不符")
     if (
         summary["points"] != size
-        or not 2 <= size <= step["count"]
+        or not (1 if stopped and (scan or timed) else 2) <= size <= step["count"]
         or summary["closed"] is not True
         or summary["exitSent"] is not True
         or summary["integrity"]["storage"] != "contiguous"
@@ -130,13 +136,18 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("state") != ("cancelled" if stopped else "complete")
         or series.get("received") != size
         or series.get("conversions")
-        != (sample_route.sample_ssf.conversions(native, size) if mixed else size * nominal["conversions"])
-        or series.get("window_prefix_hex")
+        != (
+            sample_route.sample_ssf.conversions(native, size)
+            if mixed
+            else size * nominal["conversions"] + extra
+        )
+        or not scan
+        and series.get("window_prefix_hex")
         or "rejected" in series
         or "failure" in series
         or not extended
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
-        or (mixed or steps or pulse or linear or timed)
+        or (mixed or steps or pulse or linear or timed or scan)
         and trace["stop"]["sent"] != (2 if host_end else 0)
         or receipt.missing
     ):
@@ -152,6 +163,16 @@ def inspect(group, step, items, settings, state, summary):
         or series.get("spec") != json.loads(json.dumps(asdict(spec)))
     ):
         raise ValueError("样品原始请求与标定不符")
+    if unfinished:
+        from voltlab.acquisition.ocpt_run import validate_counts
+
+        unit = sample_route.conversion_channel(spec)
+        for j in range(extra):
+            raw_word = unfinished[j * unit.size : (j + 1) * unit.size]
+            validate_counts(raw_word, unit)
+            point = unit.sample(raw_word, size * spec.reads + j, 0.0)
+            if point.overflow or abs(point.value) >= envelope["maxCurrentA"]:
+                raise ValueError("未完成采样窗中存在越限转换")
     fragment = receipt.interrupted
     if (
         type(series.get("partial_bytes", 0)) is not int
@@ -322,6 +343,22 @@ def inspect(group, step, items, settings, state, summary):
                 raise ValueError("换算后的电位或电流密度与方案不符")
         area = float(row["area"]) if str(row.get("area", "")).strip() else None
         _verify_points(spec, raw, name.source, x, y, program, series, stopped=stopped, area=area)
+
+
+def _adc_remainder(series, receipt, native, method, size, stopped):
+    from voltlab.acquisition.decoders.adc import WIDTH
+    from voltlab.workflow.sample_bytes import decode_pending
+
+    width = WIDTH[method][native.timing.mode]
+    full = decode_pending(series, receipt.interrupted, native.reads, width)
+    if full or receipt.interrupted:
+        if not stopped or size >= native.timing.count:
+            raise ValueError("未完成采样窗与已保存点数不符")
+        if series.get("arithmetic") == sample_route.SCAN_ARITHMETIC and not series.get(
+            "unfinished_sha256"
+        ):
+            raise ValueError("未完成采样窗的原码摘要缺失")
+    return full, len(full) // width
 
 
 def _cancelled_prefix(stop, receipt, spec, count, stopped):

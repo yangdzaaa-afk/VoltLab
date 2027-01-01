@@ -557,7 +557,25 @@ function showVlt(data, item) {
       ? `收到 ${data.points} 个读数，各通道不足两个点，保留原码供核查。`
       : '只收到一个采样点，保留读数，不绘制曲线。'
     pane.append(el('strong', data.title), el('p', explanation))
-    for (const [label, value] of data.single) pane.append(line(label, el('output', String(value))))
+    const words = el('details', '')
+    const toggle = el('summary', '')
+    words.append(toggle)
+    let conversions = 0
+    for (const [label, value] of data.single) {
+      const row = line(label, el('output', String(value)))
+      if (label.startsWith('原码字节 ')) {
+        words.append(row)
+        conversions++
+      } else pane.append(row)
+    }
+    if (conversions) {
+      toggle.textContent = stageFigureText('查看原始读数', 'Inspect raw values') + ' (' + conversions + ')'
+      pane.append(words)
+    }
+    if (data.unfinishedBytes) pane.append(el('p', stageFigureText(
+      '末窗另存 ' + data.unfinishedBytes + ' 字节，未计入上方读数。',
+      'The partial window contains ' + data.unfinishedBytes + ' additional bytes, excluded from this reading.',
+    )))
     const receipt = data.frameRehearsal
       ? (typeof planLabel === 'function' ? planLabel('合成 USB 帧，未打开真实端口。', 'Synthetic USB frame; no physical port was opened.') : '合成 USB 帧，未打开真实端口。')
       : data.we1

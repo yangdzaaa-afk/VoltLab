@@ -740,7 +740,14 @@ const signalInput = (() => {
     const sweepStop = info?.state === 'stopped' && info?.capture?.sweepEmpty === true
       ? streamLabel('扫频已停止，未收到完整频点', 'Sweep stopped before the first complete frequency point.')
       : ''
-    const summary = holdStop || sweepStop || preStop || (data
+    const adcStop = info?.state === 'stopped' && info?.capture?.adcEmpty === true
+      ? streamLabel('已停止，未收到完整采样点', 'Stopped before the first complete reading.')
+      : ''
+    const fragment = info?.capture?.unfinishedBytes
+    const partial = fragment
+      ? streamLabel(' · 末窗 ', ' · ') + fragment + streamLabel(' 字节另存，未计入曲线', ' bytes saved separately from the curve')
+      : ''
+    const summary = holdStop || sweepStop || adcStop || preStop || (data
       ? terminal.text
       : single
         ? streamLabel('已保存单个读数', "Single reading saved")
@@ -768,7 +775,7 @@ const signalInput = (() => {
         ? we1Saved
           ? streamLabel('采集需核对 · 已保留检查记录', "Acquisition requires review · Check record retained")
           : streamLabel('记录异常 · 请核对状态', "Record abnormal · Review status")
-        : summary + warning,
+        : summary + partial + warning,
     )
     if (we1Saved || ((data || single) && !info.error)) appendRecordCopy(info.record)
     const label = sample

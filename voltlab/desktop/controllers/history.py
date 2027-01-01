@@ -386,8 +386,20 @@ def _read(api, path, options):
                     raise ValueError("多通道读数不属于同一个采样点")
                 cols.append([label + unit, float(ys[0])])
         cols.extend([key, float(values[0])] for key, values in name.source.items())
+        extra = {}
+        if (
+            name.technique in ("i-t", "CV", "LSV")
+            and state == "stopped"
+            and meta.get("格式") == "VoltLab 样品 USB"
+        ):
+            from voltlab.workflow.sample_bytes import pending_window
+
+            unfinished = pending_window(meta.get("样品采集核查", {}))
+            if unfinished:
+                extra["unfinishedBytes"] = len(unfinished)
         return dict(
             single=cols,
+            **extra,
             **({"frameRehearsal": True} if meta.get("合成采集帧") is True else {}),
             **({"we1": True} if meta.get("外接阻抗") is True else {}),
             title=str(name),

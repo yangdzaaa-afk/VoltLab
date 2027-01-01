@@ -139,6 +139,11 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
         series["received"] = offset + count
         if buffer:
             series["window_prefix_hex"] = buffer.hex()
+        if spec.method in ("CV", "LSV", "i-t") and (buffer or series.get("partial_hex")):
+            # These bytes predate ESC. They never contribute a point or charge.
+            series["unfinished_sha256"] = sha256(
+                buffer + bytes.fromhex(series.get("partial_hex", ""))
+            ).hexdigest()
 
 
 def resolve(row):

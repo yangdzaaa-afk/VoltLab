@@ -42,11 +42,66 @@ def _words(name, count, width):
     return data
 
 
+def decode_pending(series, partial, reads, word):
+    """Return only whole conversions which preceded ESC, never bytes read during drain."""
+    encoded = series.get("window_prefix_hex", "")
+    if (
+        type(word) is not int
+        or word not in (2, 3, 4, 5)
+        or type(reads) is not int
+        or not 1 <= reads <= 640
+        or not isinstance(encoded, str)
+        or len(encoded) >= 2 * reads * word
+    ):
+        raise ValueError("未完成采样窗长度无效")
+    try:
+        full = bytes.fromhex(encoded)
+    except ValueError as exc:
+        raise ValueError("未完成采样窗的原码格式无效") from exc
+    digest = series.get("unfinished_sha256")
+    if (
+        full.hex() != encoded
+        or len(full) % word
+        or len(partial) >= word
+        or partial.hex() != series.get("partial_hex", "")
+        or series.get("partial_bytes", 0) != len(partial)
+        or type(series.get("received")) is not int
+        or type(series.get("conversions")) is not int
+        or series["conversions"] != series["received"] * reads + len(full) // word
+        or digest is not None
+        and (not (full or partial) or sha256(full + partial).hexdigest() != digest)
+    ):
+        raise ValueError("未完成采样窗的原码、计数或摘要不符")
+    return full
+
+
+def pending_window(trace):
+    from voltlab.acquisition import trailer
+    from voltlab.acquisition.decoders.adc import WIDTH
+
+    series = trace.get("series", {})
+    if "unfinished_sha256" not in series:
+        return b""
+    spec = series.get("spec")
+    if (
+        not isinstance(spec, dict)
+        or spec.get("method") not in ("CV", "LSV", "i-t")
+        or type(spec.get("mode")) is not int
+        or not isinstance(series["unfinished_sha256"], str)
+    ):
+        raise ValueError("未完成采样窗的参数异常")
+    word = WIDTH[spec["method"]].get(spec["mode"])
+    partial = trailer.inspect(trace["stop"]).interrupted
+    return decode_pending(series, partial, spec.get("reads", 1), word) + partial
+
+
 def verify(items):
     name = items[0][0]
     expected = (name.metadata or {}).get(FIELD)
     if expected is None:
         return
+    if getattr(name, "technique", None) in ("i-t", "CV", "LSV"):
+        pending_window(name.metadata.get("样品采集核查", {}))
     digest = sha256()
     if getattr(name,"technique",None) == "SSF":
         from .ssf_sample import frames

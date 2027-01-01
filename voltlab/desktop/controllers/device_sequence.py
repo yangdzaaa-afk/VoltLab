@@ -68,6 +68,9 @@ def _settle_step(b, g, s):
         # measurement database. Never count this step or open the next one.
         s.update(state="stopped", file="", points=0, note="静置已停止，正式采集未启动")
         return False
+    if s["scope"] == SAMPLE and getattr(b.run, "empty_adc_stopped", False):
+        s.update(state="stopped", file="", points=0, note="已停止，未收到完整采样点")
+        return False
     if s["scope"] == SAMPLE and getattr(b.run, "empty_sweep_stopped", False):
         s.update(state="stopped", file="", points=0, note="扫频已停止，未收到完整频点")
         return False

@@ -88,12 +88,12 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
             counts=counts,
             recording=True,
             single_input=single_input and current and source == "instrument",
-            scan_origin=(
+            adc_origin=(
                 context["origin"]
                 if single_input
                 and current
                 and isinstance(context, dict)
-                and context.get("method") in ("CV", "LSV")
+                and context.get("method") in ("CV", "LSV", "i-t")
                 and (source, context.get("origin"))
                 in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
                 else None
