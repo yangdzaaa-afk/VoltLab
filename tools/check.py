@@ -43,7 +43,7 @@ FAMILIES = {
     "it": ("route", "charge", "voltage"),
     "cv lsv": ("scan",),
     "scv tafel": ("linear",),
-    "ca cc step": ("steps",),
+    "ca cc step": ("steps", "step_levels"),
     "dpv npv dnpv swv": ("pulse",),
     "dpa ddpa tpa": ("chrono_pulse",),
     "acv shacv": ("sine",),

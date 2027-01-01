@@ -1,6 +1,7 @@
 """Replay potential steps through the 21.02 method entry without opening a device."""
 
 import argparse
+import struct
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from .sample_quiet import WithQuiet
 class Host(WithQuiet, PulseHost):
     def settings_boundary(self):
         super().settings_boundary()
+        self.em.mem_write(0xD915E8, struct.pack("<f", self.ratio))
         p = self.plan
         if p.method in ("CA", "CC"):
             self.floats(
@@ -47,8 +49,11 @@ def original(row, count):
     return SimpleNamespace(**cfg)
 
 
-def compare(host, row, abort=False, *, record=None):
+def compare(host, row, abort=False, *, record=None, ratio=1.0):
     native, program, audit = sample_route.resolve(row)
+    host.ratio = single(record[0].metadata["样品采集核查"]["ratio"] if record else ratio)
+    if host.ratio != 1.0:
+        native = sample_route.adc(audit["operationalPlan"], ratio=host.ratio)
     source = original(audit["operationalPlan"], program["points"])
     host.seconds, host.abort = program.get("quietSeconds", 0.0), abort
     check = round((32768 - source.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
@@ -137,6 +142,40 @@ def design(tech, code, ms, quiet_seconds=0.0, start=0.007954):
         else:
             f.update(ef="-0.05411" if code % 2 else "0.04826")
     return dict(name="Native " + tech, tech=tech, basis="raw", area="", fields=f)
+
+
+def verify_wide(exe):
+    """Independently feed the unconverted physical levels to the original code."""
+    forbid_serial()
+    host = Host(exe)
+    runs = total = 0
+    for tech in ("ca", "cc", "step"):
+        for j, (initial, a, b) in enumerate(
+            (
+                (0, 3.276, -3.276),
+                (0, -3.2767, 3.2767),
+                (0, 3.27671, -1.1234),
+                (-4.531, -6.117, -4.187),
+                (4.3876, 4.9998, 3.9911),
+                (0, 7.813, -4.273),
+                (-1.35, -8.5, 3.333),
+                (0, 8.10, -5.0),
+                (9.1, 9.98, 8.433),
+                (-8.35, -9.7, -7.112),
+            )
+        ):
+            row = design(tech, 2 + j, 10, 0.05, start=initial)
+            f = row["fields"]
+            if tech == "ca":
+                f.update(eh=str(max(a, b)), el=str(min(a, b)), pn="p" if a > initial else "n")
+            elif tech == "cc":
+                f.update(ef=str(a))
+            else:
+                f.update(steps=",".join(f"{v}:0.06" for v in (a, b, initial) * (4 if j % 3 == 0 else 1)))
+            for ratio, abort in ((1.0, False), (1.00321, False), (0.991, True)):
+                total += compare(host, row, abort, ratio=ratio)
+                runs += 1
+    return runs, total
 
 
 def verify_fast(exe):
@@ -228,9 +267,11 @@ def verify(exe):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--fast", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fast", action="store_true")
+    mode.add_argument("--wide", action="store_true")
     args = parser.parse_args()
     print(
         "21.02 potential steps, runs and matching points:",
-        (verify_fast if args.fast else verify)(args.exe),
+        (verify_fast if args.fast else verify_wide if args.wide else verify)(args.exe),
     )

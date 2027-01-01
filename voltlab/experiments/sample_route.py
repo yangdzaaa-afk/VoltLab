@@ -60,13 +60,15 @@ def setpoint(native, method, ratio):
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
     if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.SCANS:
-        return sample_steps.start(native)
+        return sample_steps.start(native, ratio)
     if method == "i-t":
         return timed_setpoint(native, ratio)
     return (int.from_bytes(native.request[4:6], "little") - 32768) / 10000
 
 
 def quiet_setpoint(native, method, ratio):
+    if method.lower() in sample_steps.METHODS:
+        return sample_steps.step_levels.connected(native, ratio)
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.connected(native)
     return quiet.hold_voltage(native, ratio) if method == "i-t" else setpoint(native, method, ratio)
@@ -198,6 +200,7 @@ def resolve(row):
         )
     if method == "HMV" and not native.zero:
         raise ValueError("HMV 已编码转速表。非零转速尚需核对旋转控制器及反馈，未输出")
+    step_data = sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}
     mixed = method == "SSF"
     if mixed and native.deferred:
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
@@ -218,7 +221,7 @@ def resolve(row):
                 else {}
             ),
             **(sample_linear.describe(native) if raw["tech"] in sample_linear.METHODS else {}),
-            **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
+            **step_data,
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
             **(sample_ssf.describe(native, raw) if mixed else {}),
             conversions=None if mixed else native.reads,
@@ -232,6 +235,7 @@ def resolve(row):
             hardwareVerified=False,
             requiresDeviceRatio=(
                 raw["tech"] in sample_pulse.WAVES
+                or step_data.get("stepBias", False)
                 or method == "HMV"
                 or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
@@ -356,6 +360,8 @@ def checked(binding, row, program):
         potentials.extend(
             (program["previewSetpointV"], *program["levelsV"], *program["requestedLevelsV"])
         )
+        if "stepResolutionMV" in program:
+            potentials.extend((program["connectedV"], program["initialProgramV"]))
     if row["tech"] in ("cv", "lsv"):
         start, low, high, _ = scan_bounds(raw)
         delta = program["previewSetpointV"] - start
@@ -530,13 +536,17 @@ def host_end(program):
 def external_setup(native, method):
     setup = native.setup
     sine = method.lower() in sample_pulse.WAVES
+    if method == "STEP":
+        sample_steps.step_levels.check_pair(native)
     at = (
-        21
+        sample_steps.step_levels.switch_index(setup)
+        if method == "STEP"
+        else 21
         if method == "FTACV"
         else 18
         if method == "HMV"
         else 19
-        if sine or method in ("STEP", "DNPV", "SSF") or method.lower() in sample_pulse.TIMED
+        if sine or method in ("DNPV", "SSF") or method.lower() in sample_pulse.TIMED
         else 17
     )
     if (
@@ -550,6 +560,7 @@ def external_setup(native, method):
         and setup[19:21] != setup[9:11]
         or at == 19
         and not sine
+        and method != "STEP"
         and method.lower() not in sample_pulse.TIMED
         and setup[17:19] != setup[9:11]
         or method.lower() in sample_pulse.TIMED
@@ -581,6 +592,10 @@ def _execute_adc(
             or hi > envelope["maxPotentialV"]
         ):
             raise ValueError("HMV 未确认 RDE 空置、零转速表或标定后的电位范围")
+    if program["method"].lower() in sample_steps.METHODS:
+        levels = sample_steps.applied(native, audit["operationalPlan"], ratio, envelope)
+        if levels:
+            trace["step_levels"] = levels
     target = setpoint(native, program["method"], ratio)
     trace["digital_setpoint_V"] = target
     trace["applied_request_sha256"] = sha256(native.request).hexdigest()

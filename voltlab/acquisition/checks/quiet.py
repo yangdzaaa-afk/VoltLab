@@ -30,16 +30,31 @@ def prepare(program, seconds):
     if not seconds:
         return program
     setup = program.setup
-    # STEP repeats the initial DAC pair. Automatic sweeps have a third
+    # STEP repeats the connected DAC pair. Automatic sweeps have a third
     # filter *after* the hold and must keep its position.
     timed = int.from_bytes(program.request[:2], "little") in (69, 70, 71, 85)
     step = timed or int.from_bytes(program.request[:2], "little") in (72, 81, 82)
     # Slots 69–71 and 85 use a calibrated startup check, then a distinct
     # connected DAC pair. Quiet monitoring reasserts the connected pair.
-    initial = setup[17:19] if timed else setup[9:11]
     slot = int.from_bytes(program.request[:2], "little")
+    if slot == 82:
+        from .step_levels import check_pair, switch_index
+
+        check_pair(program)
+        connected_at = switch_index(setup)
     sine = slot in (21, 24)
-    at = 21 if slot == 21 else 19 if step or sine else 18 if slot == 51 else 17
+    at = (
+        connected_at
+        if slot == 82
+        else 21
+        if slot == 21
+        else 19
+        if step or sine
+        else 18
+        if slot == 51
+        else 17
+    )
+    initial = setup[at - 2 : at] if timed or slot == 82 else setup[9:11]
     if (
         len(setup)
         not in (
@@ -47,7 +62,7 @@ def prepare(program, seconds):
             if slot == 21
             else (24 - int(program.timing.mode == 1),)
             if sine
-            else (21,)
+            else (at + 2,)
             if step
             else (20,)
             if slot == 51
@@ -60,10 +75,10 @@ def prepare(program, seconds):
         or [int.from_bytes(setup[i][0][:2], "little") for i in (9, 10, 16, at, at + 1)]
         != [3, 4, 34, 6, 6]
         or step
-        and [pkt[0] for pkt, _ in setup[17:19]] != [3, 4]
+        and [pkt[0] for pkt, _ in setup[at - 2 : at]] != [3, 4]
         or step
         and not timed
-        and setup[17:19] != initial
+        and setup[at - 2 : at] != initial
     ):
         raise ValueError("当前静置前后的电位或滤波设置不匹配")
     monitor_filter = (setup[at][0][:-2] + (5).to_bytes(2, "little"), 100)

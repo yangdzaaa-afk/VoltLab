@@ -1089,11 +1089,18 @@ function showSweepAndHold(box, program, raw) {
 function showSampleSteps(box, program, raw) {
   const t = instrumentLabel, dt = Number(program.interval.toPrecision(7))
   const levels = program.levelsV.slice(0, program.segments).map((v,i) =>
-    v + ' V × ' + Number((program.samplesPerLevel[i] * dt).toPrecision(8)) + ' s')
+    Number(v.toPrecision(7)) + ' V × ' + Number((program.samplesPerLevel[i] * dt).toPrecision(8)) + ' s')
   const sequence = program.method === 'STEP'
     ? program.cycles + t(' 次循环', ' cycles')
     : program.segments + t(' 段', ' steps') + (program.segments > 2 ? t('，交替阶跃', ' alternating') : '')
-  box.append(el('p', t('阶跃设定（相对参比） ', 'Step settings vs. reference ') + levels.join(' → ') + ' · ' + sequence))
+  const heading = program.stepBias
+    ? t('阶跃预览（相对参比） ', 'Nominal steps vs. reference ')
+    : t('阶跃设定（相对参比） ', 'Step settings vs. reference ')
+  box.append(el('p', heading + levels.join(' → ') + ' · ' + sequence))
+  if (program.stepResolutionMV) {
+    box.append(el('p', t('电位分辨率 ', 'Potential resolution ') + program.stepResolutionMV + ' mV' +
+      (program.stepBias ? t(' · 接通前按本机标定重算每段偏置并核对保护窗口。', ' · The device calibration and potential limits are checked before connection.') : '')))
+  }
   box.append(el('p', raw.sens + ' A/V · ' + dt + ' s × ' + program.points + t(' 点', ' points')))
   if (program.method === 'CC') box.append(el('p', t('纵轴为累计电量。每点电流单独保存并用于越限停止。', 'Charge is plotted. Current is stored and checked at each sample.')))
 }

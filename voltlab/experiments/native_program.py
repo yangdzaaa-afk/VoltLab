@@ -46,7 +46,7 @@ def adc(row, *, ratio=1.0):
     base = (
         sample_ssf.compile_adc(row, _code(row["fields"]))
         if row["tech"] == "ssf"
-        else sample_steps.compile_adc(row, _code(row["fields"]))
+        else sample_steps.compile_adc(row, _code(row["fields"]), ratio=ratio)
         if row["tech"] in sample_steps.METHODS
         else sample_pulse.compile_adc(row, _code(row["fields"]), ratio=ratio)
         if row["tech"] in sample_pulse.METHODS
@@ -214,7 +214,12 @@ def compile_requests(audit, *, coeff=None):
             p = adc(
                 raw,
                 ratio=coeff["ratio"]
-                if (tech == "it" or tech in sample_pulse.TIMED or tech in sample_pulse.WAVES)
+                if (
+                    tech == "it"
+                    or tech in sample_steps.METHODS
+                    or tech in sample_pulse.TIMED
+                    or tech in sample_pulse.WAVES
+                )
                 and coeff
                 and "ratio" in coeff
                 else 1.0,
@@ -232,6 +237,12 @@ def compile_requests(audit, *, coeff=None):
                 out.update(encoding="calibration-required", points=p.timing.count, mode=p.timing.mode)
                 out["notes"].append("宽量程电位需开机读取参考系数后编码")
                 return out
+            if tech in sample_steps.METHODS:
+                out.update(sample_steps.describe(p, raw, ratio=coeff.get("ratio", 1.0) if coeff else 1.0))
+                if out.get("stepBias") and not (coeff and "ratio" in coeff):
+                    out.update(encoding="calibration-required", points=p.timing.count, mode=p.timing.mode)
+                    out["notes"].append("阶跃偏置将在读取实际设备的标定系数后编码")
+                    return out
             if p.timing.count != audit["nominalPoints"]:
                 raise ValueError("原厂时钟与计划点数不一致")
             packets = [p.request]

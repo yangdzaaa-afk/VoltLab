@@ -418,7 +418,10 @@ class SampleStream(Stream):
     def _ready(self, spec):
         self.spec = spec
         if self.steps:
-            self.positions = sample_route.sample_steps.positions(self.program)
+            actual = self.trace.get("step_levels", {})
+            self.positions = sample_route.sample_steps.positions({**self.program, **actual})
+            if actual:
+                self.info["各段数字设定电位 / V"] = actual["levelsV"]
         if self.scan:
             fields = self.audit["operationalPlan"]["fields"]
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(

@@ -29,6 +29,7 @@ def main(
     long_it=False,
     fast_it=False,
     fast_steps=False,
+    wide_steps=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -141,7 +142,7 @@ def main(
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
-    steps = steps or fast_steps
+    steps = steps or fast_steps or wide_steps
     step_row = step_peer.experiment(
         "cc",
         qt="0.5",
@@ -149,6 +150,8 @@ def main(
         pulse="0.0405" if fast_steps else "1.25",
         count="4",
     )
+    if wide_steps:
+        step_row["fields"].update(ei="-2.81", ef="7.7")
     if pulse:
         step_row = step_peer.experiment("swv", ei=".2", ef=".4", si="2", qt="0.5")
         steps = True
@@ -233,6 +236,10 @@ def main(
                 if psa
                 else sample_hmv_peer.transcript(step_row).wire
                 if hmv
+                else step_peer.transcript(
+                    step_row, ratio_bytes=round(1.00321 * (1 << 31)).to_bytes(4, "little")
+                ).wire
+                if wide_steps
                 else step_peer.transcript(step_row).wire
                 if steps
                 else open_peer.transcript(open_row).wire
@@ -377,8 +384,8 @@ def main(
                             assert "SYNTHETIC-ONLY" in f["ports"].Text
                             f["connection"].Text = "Windows synthetic USB"
                             f["current"].Text = "1"
-                            f["low"].Text = "-0.5"
-                            f["high"].Text = "0.8"
+                            f["low"].Text = "-10" if wide_steps else "-0.5"
+                            f["high"].Text = "10" if wide_steps else "0.8"
                             f["tolerance"].Text = "50"
                             f["save"].PerformClick()
                             assert f["status"].Text
@@ -686,6 +693,9 @@ def main(
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
+                elif wide_steps:
+                    assert ev(visible("阶跃预览")) and ev(visible("电位分辨率 0.2 mV"))
+                    assert ev(visible("按本机标定")) and ev(visible("累计电量"))
                 else:
                     assert ev(visible("阶跃设定")) and ev(visible("0.078 V")) and ev(visible("累计电量"))
                 assert not ev(visible("undefined"))
@@ -893,6 +903,12 @@ def main(
                     assert len(name.source["原码字节 1–3 / LE"]) == 200
                     assert abs(x[-1] - 0.162) < 1e-7
                     assert list(y) == list(name.source["接收累积电量 / C"])
+                if wide_steps:
+                    evidence = name.metadata["样品采集核查"]
+                    levels = evidence["step_levels"]["levelsV"]
+                    assert evidence["ratio"] != 1.0 and len(levels) == 2
+                    assert abs(levels[0] - 7.4) < 0.00021 and abs(levels[1] + 3.11) < 0.00021
+                    assert set(name.source["设定电位 / V"]) == set(levels)
                 print("CC reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
             return
         if ocp:
@@ -1378,6 +1394,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )
+    mode.add_argument("--wide-steps", action="store_true", help="Check calibrated step voltages")
     mode.add_argument("--fast-steps", action="store_true", help="Check 3-byte charge steps")
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")

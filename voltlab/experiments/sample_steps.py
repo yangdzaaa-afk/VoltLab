@@ -3,7 +3,7 @@
 from fractions import Fraction
 from struct import unpack_from
 
-from voltlab.acquisition.checks import chrono, multistep
+from voltlab.acquisition.checks import chrono, multistep, step_levels
 
 from .bench_impedance import integer, number
 
@@ -55,17 +55,19 @@ def settings(row):
     )
 
 
-def compile_adc(row, code):
+def compile_adc(row, code, *, ratio=1.0):
     cfg = settings(row)
     encoder = multistep if cfg["method"] == "STEP" else chrono
-    return encoder.compile_plan(cfg, code=code)
+    return encoder.compile_plan(cfg, code=code, ratio=ratio)
 
 
-def start(native):
+def start(native, ratio=1.0):
+    if native.request[0] in (16, 82):
+        return step_levels.startup(native, ratio)
     return (int.from_bytes(native.setup[9][0][4:6], "little") - 32768) / 10000
 
 
-def describe(native, row):
+def describe(native, row, *, ratio=1.0):
     """Decode the actual 16-bit words, including the quantized RHE origin."""
     cfg = settings(row)
     if cfg["method"] == "STEP":
@@ -75,7 +77,6 @@ def describe(native, row):
         sizes = words[72 : 72 + len(targets)]
         cycles = words[139]
         segments = len(targets)
-        initial = words[115]
     else:
         words = unpack_from("<37H", native.request, 4)
         targets = [cfg["first_mv"], cfg["second_mv"]]
@@ -83,20 +84,33 @@ def describe(native, row):
         sizes = (words[17],) * 2
         cycles = 1
         segments = words[24]
-        initial = words[0]
-    if (initial - 32768) / 10000 != start(native) or sum(
-        sizes[i % len(sizes)] for i in range(segments)
-    ) * cycles != native.timing.count:
+    if sum(sizes[i % len(sizes)] for i in range(segments)) * cycles != native.timing.count:
         raise ValueError("阶跃起点或时序与主请求不一致")
     return dict(
         control="potential-steps",
         requestedStartV=cfg["start_mv"] / 1000,
         requestedLevelsV=[v / 1000 for v in targets],
-        levelsV=[(v - 32768) / 10000 for v in levels],
+        **step_levels.describe(native, levels, ratio),
         samplesPerLevel=list(sizes),
         cycles=cycles,
         segments=segments,
     )
+
+
+def applied(native, row, ratio, envelope):
+    """Use the very same words for electrical checks, display and independent readback."""
+    digital = describe(native, row, ratio=ratio)
+    if "stepResolutionMV" not in digital:
+        return None
+    values = (
+        start(native, ratio),
+        digital["connectedV"],
+        digital["initialProgramV"],
+        *digital["levelsV"],
+    )
+    if not all(envelope["minPotentialV"] <= v <= envelope["maxPotentialV"] for v in values):
+        raise ValueError("标定后的阶跃电位超出保护窗口，未启用输出")
+    return {k: digital[k] for k in ("stepResolutionMV", "connectedV", "initialProgramV", "levelsV")}
 
 
 def positions(program):

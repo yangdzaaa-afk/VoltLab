@@ -374,7 +374,7 @@ function planAcquisitionInfo(program) {
   add(planLabel('设计参数', 'Editor'), program.method + ' · ' + program.fieldCount + planLabel(' 项', ' fields'))
   const encoding = program.encoding === 'primary'
     ? planLabel('已生成 · 槽位 ', 'Encoded · slot ') + program.primarySlots.join(' / ')
-    : program.encoding === 'calibration'
+    : ['calibration', 'calibration-required'].includes(program.encoding)
       ? planLabel('待本机标定', 'Calibration needed')
       : planLabel('未映射', 'Unmapped')
   add(planLabel('原厂主请求', 'Primary request'), encoding)

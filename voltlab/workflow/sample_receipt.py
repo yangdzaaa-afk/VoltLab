@@ -281,7 +281,14 @@ def inspect(group, step, items, settings, state, summary):
                 verify_packets(trace, native, spec.method)
 
             return pulse_sample.verify(native, spec, items, audit, program, stopped)
-        _verify_steps(spec, items[0], audit, program, stopped)
+        levels = sample_route.sample_steps.applied(
+            native, audit["operationalPlan"], trace["ratio"], envelope
+        )
+        if trace.get("step_levels") != levels or (
+            levels and meta.get("各段数字设定电位 / V") != levels["levelsV"]
+        ):
+            raise ValueError("阶跃电位记录与实际设备标定不符")
+        _verify_steps(spec, items[0], audit, {**program, **(levels or {})}, stopped)
     else:
         if linear:
             import numpy as np

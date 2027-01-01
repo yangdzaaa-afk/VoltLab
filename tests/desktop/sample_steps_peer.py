@@ -54,11 +54,17 @@ def experiment(method, **changes):
     return dict(design(), name=method.upper() + " test", tech=method, fields=f)
 
 
-def transcript(row, fault=None):
+def transcript(row, fault=None, *, ratio_bytes=None):
     peer = Replay(design(), fault if fault == "stop" else None)
     wire = peer.wire
     del wire.events[33:]
     native, program, audit = sample_route.resolve(row)
+    if ratio_bytes is not None:
+        from voltlab.acquisition import chi660
+
+        ratio = chi660.ratio_value(ratio_bytes)
+        native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
+        wire.events[:] = [(p, ratio_bytes if p == chi660.RATIO_QUERY else r) for p, r in wire.events]
     spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0, channel=1, span=10.0))
     wire.primary = native.request
     startup = round((32768 - program["previewSetpointV"] * 32768 / 10) * 50000).to_bytes(4, "little")
@@ -67,6 +73,8 @@ def transcript(row, fault=None):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
     index = 19 if row["tech"] in ("step", "dnpv", "dpa", "ddpa", "tpa", "ipad", "ssf") else 17
+    if row["tech"] == "step" and program.get("stepResolutionMV") == 0.2:
+        index += 1
     for i, (pkt, _) in enumerate(native.setup):
         if i == index:
             tx(ocpt_run._packet(2))

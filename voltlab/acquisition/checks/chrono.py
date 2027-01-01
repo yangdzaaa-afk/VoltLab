@@ -6,7 +6,7 @@ from fractions import Fraction
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock, _round_interval
 from ..ocpt_run import _packet
-from . import native_adc
+from . import native_adc, step_levels
 from .common import RANGE, Internal, _finish, _setup
 from .native_adc import _range
 
@@ -47,7 +47,7 @@ def clock(ms, count):
     return Timing(dt, count, mode, *_clock(dt), low, high)
 
 
-def compile_plan(cfg, *, code=None):
+def compile_plan(cfg, *, code=None, ratio=1.0):
     """Existing diagnostics keep their exact integer-mV identity. A selected
     decade builds the physical ADC request without selecting either relay path.
     """
@@ -75,7 +75,8 @@ def compile_plan(cfg, *, code=None):
     if code is None:
         dac, a, b = (_range(v, RANGE)[0] for v in (start, first, second))
     else:
-        dac, a, b = (native_adc.level(v, code) for v in (start, first, second))
+        levels = step_levels.encode(start, (first, second), ratio)
+        dac, (a, b) = levels.first, levels.values
         if dac == a or (m == "CC" and abs(dac - a) <= 100):
             raise ValueError("阶跃幅度在 DAC 编码后过小")
     ms, hold, n = cfg["sample_ms"], cfg["hold_ms"], cfg["segments"]
@@ -121,10 +122,10 @@ def compile_plan(cfg, *, code=None):
     second_filter = adjust - 5
     band = min(6, adjust - RANGE)
     if code is not None:
+        args[1:3] = levels.high, levels.low
         args[7:9] = [min(code, 9), int(code == 12)]
-        return native_adc.Program(
-            t, native_adc.step_input(k, dac, adjust, second_filter, code), _packet(16, *args), _finish()
-        )
+        setup = levels.settings(native_adc.step_input(k, dac, adjust, second_filter, code))
+        return native_adc.Program(t, setup, _packet(16, *args), _finish())
     return Program(
         m,
         start,

@@ -11,7 +11,7 @@ from fractions import Fraction
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
-from . import native_adc
+from . import native_adc, step_levels
 from .common import RANGE, Internal, _finish, _setup
 from .native_adc import _range
 
@@ -76,7 +76,7 @@ def legacy(p):
     )
 
 
-def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, code=None):
+def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, code=None, ratio=1.0):
     units = (int,) if code is None else (int, Fraction)
     if (
         type(sample_ms) not in units
@@ -98,8 +98,8 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
         dac = _range(start_mv, RANGE)[0]
         codes = [_range(m, RANGE)[0] for m in levels]
     else:
-        dac = native_adc.level(start_mv, code)
-        codes = [native_adc.level(m, code) for m in levels]
+        physical = step_levels.encode(start_mv, levels, ratio, multi=True)
+        dac, codes = physical.first, physical.values[: len(levels)]
     if any(
         type(t) not in units or not max(1, sample_ms) <= t <= 10000000 or t % sample_ms
         for t in durations_ms
@@ -148,7 +148,9 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
         words[140] = int(single(start_mv / 1000) < 0)
         adjust = 8 + sum(us >= edge for edge in (3000, 29994, 299932))
         base = native_adc.step_input(filt, dac, adjust, second, code)
-        setup = (*base[:17], *base[9:11], *base[17:])
+        words[84:96] = physical.values
+        words[116:118] = physical.high, physical.low
+        setup = physical.settings(base)
         return native_adc.Program(timing, setup, _packet(82, *words), _finish())
     base = _setup(filt, dac, bandwidth, second_filter=second)
     setup = (*base[:17], *base[9:11], *base[17:])
@@ -172,7 +174,7 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
 FIELDS = {"method", "levels", "durations_ms", "cycles", "sample_ms"}
 
 
-def compile_plan(settings, *, code=None):
+def compile_plan(settings, *, code=None, ratio=1.0):
     if set(settings) != FIELDS | {"start_mv"} or settings["method"] != "STEP":
         raise ValueError("STEP 计划不完整或有多余选项")
     return _compile(
@@ -183,6 +185,7 @@ def compile_plan(settings, *, code=None):
         settings["start_mv"],
         True,
         code=code,
+        ratio=ratio,
     )
 
 
