@@ -85,12 +85,12 @@ def split_targets(scale, low, high, density):
         yield freq
 
 
-def tune(hz, *, fast=False):
+def tune(hz, *, fast=False, minimum=100):
     # Native ordering matters. The timer uses the float32 DDS output, not
     # the user input (e.g. 2361 Hz), and 21.02 adds 0.001 before truncation.
     word = int(hz * MODULUS / CLOCK + 0.001)
     f = single(word * CLOCK / MODULUS)
-    return word, f, timer(f, 50 if fast else 100)
+    return word, f, timer(f, 50 if fast else minimum)
 
 
 @lru_cache(maxsize=128, typed=True)

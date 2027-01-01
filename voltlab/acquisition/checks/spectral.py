@@ -10,7 +10,7 @@ from time import perf_counter, sleep
 from ..decoders.adc import single
 from ..ocpt_run import _packet, _stop
 from ..trailer import check_phase_stop
-from . import dac, fft_clock, imp_range, impt_clock, lockin, quiet
+from . import dac, fft_clock, fixed_fft, imp_range, impt_clock, lockin, quiet
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
 # 21.02 synthesizer words and time-base prescaler for this one signal path.
@@ -36,14 +36,23 @@ def range_filter(code):
     return _packet(6, 6, 4 - code, 0) if code < 4 else FILTER
 
 
-def pilot_code(code, upper, lower):
-    """21.02, 75EBDA..75ED6A. This path tests both extrema against +0.4 V."""
+def pilot_code(code, upper, lower, receiver=None):
+    """21.02 extrema and span checks precede the full ADC pair."""
     range_filter(code)
     if not -10 <= lower < upper <= 10:
         raise ValueError("定频阻抗试读信号缺失或输入饱和")
-    if upper > 6 or lower < -6 or upper - lower > 4:
+    if receiver is not None and receiver.narrow:
+        # 75C50C / 75D8E5 use signed opposite edges for weak signals.
+        if upper > 1.25 or lower < -1.25 or upper - lower > single(0.8):
+            return code - 1
+        if upper <= single(0.2) and lower >= -single(0.2):
+            return min(code + 1, 5 if receiver.fast else 6) if code <= 5 else code
+        return code
+    # 75EBDA / 75FF0A compare both weak-signal extrema to the positive
+    # edge. A non-flat waveform cannot pass the upward condition.
+    bound = 2 if code == 1 else 7 if receiver and receiver.interleaved else 6
+    if upper > bound or lower < -bound or upper - lower > (1.5 if code == 1 else 4):
         return code - 1
-    # No amplification for a non-flat bipolar signal on this native branch.
     return code
 
 
@@ -66,7 +75,7 @@ class Excitation:
         return _packet(123, int(self.gain >= 1000), int(self.gain >= 100), int(self.gain >= 10))
 
 
-def excitation(mv, *, sweep=False, high=False, timed=False):
+def excitation(mv, *, sweep=False, high=False, timed=False, fixed=None):
     """21.02 FFT drive words and voltage input gain for each receiver path."""
     if sweep:
         if type(mv) not in (int, float) or not 0.01 <= mv <= 700:
@@ -74,7 +83,11 @@ def excitation(mv, *, sweep=False, high=False, timed=False):
     elif type(mv) not in (int, float) or not (0.1 if timed else 1) <= mv <= 1500:
         raise ValueError("IMPT 交流幅值限 0.1 至 1500 mV" if timed else "IMPE 交流幅值限 1 至 1500 mV")
     rms = single(mv / 1000)
-    coarse = int(high or rms >= 0.1)
+    # In the fixed receiver the coarse source switches before the ADC
+    # pair and the uppermost input has no 100x stage.
+    if fixed is not None:
+        high = fixed.requested > 10000.1
+    coarse = int(high or rms >= 0.1 or fixed is not None and fixed.requested >= 10000)
     drive = rms if coarse else single(10 * rms)
     word = int(single(drive * single(1.414)) * 4095)
     peak = single(rms / single(0.707))
@@ -83,33 +96,14 @@ def excitation(mv, *, sweep=False, high=False, timed=False):
         raise ValueError(f"当前幅值在{band}频段的激励字为零，请提高有效值或调整频段")
     first, second = (0.0015, 0.015) if high else (0.015, 0.15)
     gain = 100.0 if peak < first else 10.0 if peak < second else 1.0
+    if fixed is not None and fixed.requested > 100000.1:
+        gain = min(gain, 10.0)
     return Excitation(word, coarse, gain, high)
 
 
 def _window_command(frequency, record, amplitude_mv=5, *, timed=False):
-    ac = excitation(amplitude_mv, timed=timed)
-    word, _, ticks = fft_clock.fixed(frequency)
-    hi, lo = divmod(word, 1 << 14)
-    return _packet(
-        99,
-        0,
-        0,
-        1,
-        lo,
-        hi,
-        ac.word,
-        ac.coarse,
-        N,
-        65516,
-        0,
-        1,
-        2,
-        int(record),
-        DIVISOR if record else 2,
-        ticks,
-        65536 - 2 * ticks,
-        0,
-    )
+    rx = fixed_fft.receiver("IMPT" if timed else "IMPE", frequency)
+    return rx.request(excitation(amplitude_mv, timed=timed, fixed=rx), record)
 
 
 @dataclass(frozen=True)
@@ -144,11 +138,16 @@ class Check:
         return self.mv + (self.count - 1) * (self.step_mv if self.up else -self.step_mv)
 
     @property
+    def receiver(self):
+        return fixed_fft.receiver(self.method, self.frequency)
+
+    @property
     def ac(self):
-        return excitation(self.amplitude_mv, timed=self.method == "IMPT")
+        return excitation(self.amplitude_mv, timed=self.method == "IMPT", fixed=self.receiver)
 
     def from_adc(self, rows, *, external=False):
-        return self.channel(rows[0], rows[2], external=external)
+        index = int(self.receiver.narrow)
+        return self.channel(rows[index], rows[index + 2], external=external)
 
     def channel(self, current, voltage, *, external=False):
         return Input(
@@ -180,11 +179,12 @@ class Check:
             *base[:17],
             *base[9:11],
             *base[17:],
-            *imp_range.upper_band(self.range_code),
+            *self.receiver.selector(self.range_code, setup=True),
             offset,
             (self.ac.mux, 5),
             (ZERO, 2),
-            (_packet(9, 1, 1), 5),
+            *(((_packet(43, 1), 0),) if self.receiver.fast else ()),
+            (_packet(9, 0, 0) if self.receiver.narrow else _packet(9, 1, 1), 5),
             offset,
             (self.ac.mux, 5),
         )
@@ -193,27 +193,32 @@ class Check:
         if index and self.method == "IMPE":
             yield _packet(4, dac.bias(x, ratio)[0]), 2
         code = self.range_code if selection is None else selection.code
-        yield from self.pilot_steps(x, ratio, code)
-        # The native routine retries only the pilot, leaving the DC step
-        # untouched. The new code also applies to subsequent windows.
-        if selection is not None and selection.code != code:
-            code = selection.code
+        # A pilot may move several ranges. Never repeat the DC step.
+        while True:
             yield from self.pilot_steps(x, ratio, code)
+            if selection is None or selection.code == code:
+                break
+            code = selection.code
         yield from self.capture_steps(x, ratio, code)
 
     def pilot_steps(self, x, ratio, code):
+        rx = self.receiver
         if self.automatic:
-            yield from imp_range.upper_band(code)
+            yield from rx.selector(code)
         yield _packet(5, level(x, ratio), 1), 2
         yield self.ac.mux, 5
-        yield range_filter(code), 100
-        yield _window_command(self.frequency, False, self.amplitude_mv, timed=self.method == "IMPT"), 0
+        if rx.interleaved:
+            yield _packet(38), 0
+        yield from rx.filters(code, record=False)
+        yield rx.request(self.ac, False), 0
 
     def capture_steps(self, x, ratio, code):
-        yield range_filter(code), 100
-        yield _packet(5, level(x, ratio), 1), 2
-        yield self.ac.mux, 5
-        yield _window_command(self.frequency, True, self.amplitude_mv, timed=self.method == "IMPT"), 0
+        rx = self.receiver
+        yield from rx.filters(code, record=True)
+        if not rx.narrow or rx.fast:
+            yield _packet(5, level(x, ratio), 1), 2
+            yield self.ac.mux, 5
+        yield rx.request(self.ac, True), 0
 
     def finish(self, last=None):
         exit_steps = _finish()
@@ -236,17 +241,22 @@ class Timed(Check):
     duration_ms: int = 5000
 
     def __post_init__(self):
-        windows, _ = impt_clock.bounds(self.spacing_ms, self.duration_ms)
+        windows, _ = impt_clock.bounds(
+            self.spacing_ms, self.duration_ms, interleaved=self.receiver.interleaved
+        )
         if (
-            not fft_clock.supported(self.frequency) or type(self.count) is not int
-            or type(self.step_mv) is not int or self.up is not True
+            type(self.count) is not int
+            or type(self.step_mv) is not int
+            or self.up is not True
             or (self.method, self.count, self.step_mv) != ("IMPT", windows, 0)
         ):
             raise ValueError("IMPT 定时窗或定频 FFT 设置无效")
 
     @property
     def elapsed_ms(self):
-        return impt_clock.bounds(self.spacing_ms, self.duration_ms)[1]
+        return impt_clock.bounds(
+            self.spacing_ms, self.duration_ms, interleaved=self.receiver.interleaved
+        )[1]
 
     def channel(self, current, voltage, *, external=False):
         if external is not True:
@@ -273,6 +283,12 @@ def resolve(settings):
         if type(n) is int and n in REPEATS:
             return Check(method, f, n, 0, True)
     raise ValueError("请核对内置电阻阻抗检查的步长、方向或点数")
+
+
+def split_pairs(data):
+    """Deinterleave three-byte current and voltage samples without editing the wire frame."""
+    pairs = memoryview(data)
+    return b"".join(pairs[i : i + 3] for base in (0, 3) for i in range(base, len(data), 6))
 
 
 class WindowInput:
@@ -376,16 +392,48 @@ class Input(WindowInput):
     def sensitivity(self):
         return imp_range.manual_sensitivity(self.code)
 
-    size = SAMPLE_SIZE
     has_pilot = True
+
+    @property
+    def receiver(self):
+        return fixed_fft.receiver(self.method, self.frequency)
+
+    @property
+    def size(self):
+        return self.receiver.size
+
+    @property
+    def divider(self):
+        return self.receiver.divider
+
+    @property
+    def full_scale(self):
+        return self.receiver.span
+
+    second_scale = full_scale
+
+    def calibration(self, index):
+        return (self.receiver.span, self.adc_zero, self.adc_gain, self.second_zero, self.second_gain)
+
+    def unpack(self, raw, index):
+        data = raw[PILOT_SIZE:]
+        if self.receiver.interleaved:
+            data = split_pairs(data)
+        return data, self.receiver.n, self.divider
 
     def __post_init__(self):
         range_filter(self.code)
         self.check_gain()
         if type(self.external) is not bool or not self.external and self.code != 4:
             raise ValueError("阻抗接线类型无效")
-        if (self.method not in METHODS or not fft_clock.supported(self.frequency)
-                or not self.external and self.frequency not in CLOCKS):
+        if self.limits is not None:
+            fixed_fft.receiver(self.method, self.frequency)
+        elif (
+            self.method not in METHODS
+            or not fft_clock.supported(self.frequency)
+            or not self.external
+            and self.frequency not in CLOCKS
+        ):
             raise ValueError("阻抗检查的接收设置异常")
         self.check_calibration()
         maximum = 10000 if self.limits is not None else 21
@@ -397,32 +445,35 @@ class Input(WindowInput):
         # FFT runs on the analysis computer, not in the minimal serial helper.
         from ..decoders.fft_adc import Window
 
-        dt = single(fft_clock.fixed(self.frequency)[2] / fft_clock.CLOCK)
+        rx = self.receiver
         return Window(
             self.method,
             self.mode,
             self.length,
-            N,
-            10.0,
+            rx.n,
+            rx.span,
             self.adc_zero,
             self.adc_gain,
-            10.0,
+            rx.span,
             self.second_zero,
             self.second_gain,
-            [(self.frequency, dt, DIVISOR, self.sensitivity, self.voltage_gain)],
+            [(rx.frequency, rx.period, rx.divider, self.sensitivity, self.voltage_gain)],
         )
 
     def pilot_values(self, data):
         if len(data) != PILOT_SIZE:
             raise ValueError("阻抗试读长度不符")
         upper, lower, total = struct.unpack("<HHI", data)
-        if upper < lower or total > N * 65535:
+        rx = self.receiver
+        if upper < lower or total > rx.n * 65535:
             raise ValueError("阻抗试读原码异常")
         values = tuple(
-            single(single((k - 32768) * 10 / 32768 - self.adc_zero) / self.adc_gain)
-            for k in (upper, lower, single(total) / N)
+            single(single((k - 32768) * rx.span / 32768 - self.adc_zero) / self.adc_gain)
+            for k in (upper, lower, single(total) / rx.n)
         )
         if self.limits is not None:
+            if max(map(abs, values)) >= rx.span * 0.98:
+                raise IOError("定频阻抗试读接近输入饱和")
             if max(map(abs, values)) * self.sensitivity >= self.current_limit:
                 raise IOError("定频阻抗试读触及样品电流限值")
         elif max(map(abs, values)) * self.sensitivity >= LIMIT:
@@ -435,7 +486,7 @@ class Input(WindowInput):
 
     def pilot(self, data):
         values = self.pilot_values(data)
-        if self.external and pilot_code(self.code, *values[:2]) != self.code:
+        if self.external and pilot_code(self.code, *values[:2], self.receiver) < self.code:
             raise IOError("阻抗试读要求降低增益，当前接线未放行该切换，已停止")
         return values
 
@@ -446,38 +497,62 @@ class TimedInput(Input):
         range_filter(self.code)
         self.check_gain()
         if (
-            type(self.length) is not int or type(self.frequency) is not int or self.external is not True
-            or self.method != "IMPT" or not fft_clock.supported(self.frequency)
-            or not impt_clock.MAX_ATTEMPTS <= self.length <= impt_clock.MAX_STREAM_WINDOWS
+            type(self.length) is not int
+            or self.external is not True
+            or self.method != "IMPT"
+            or self.limits is None
+            and not fft_clock.supported(self.frequency)
+            or not impt_clock.MAX_ATTEMPTS
+            <= self.length
+            <= impt_clock.max_windows(self.receiver.interleaved)
         ):
             raise ValueError("IMPT 定时窗设置异常")
         self.check_calibration()
 
 
 class FixedRange:
-    """Record the range-changing pilot separately from the accepted ADC pair."""
+    """Track each actual pilot and prevent upward rebound within a window."""
 
     def __init__(self, spec):
         if spec.code != 4 or spec.limits is None or not spec.external:
             raise ValueError("定频自动档需要从已核对的 100 µA/V 启动")
         self.spec = spec
-        self.change = None
+        self.changes = []
+        self.index = 0
 
     @property
     def code(self):
         return self.spec.code
 
+    @property
+    def change(self):
+        return self.changes[-1] if self.changes else None
+
     def changed(self, index, raw):
+        if index != self.index:
+            self.index = index
+            self.falling = False
+            self.adjustments = 0
         # The current limit is applied before a possible range change.
         values = self.spec.pilot_values(raw)
-        target = pilot_code(self.code, *values[:2])
-        if self.code == target:
+        target = pilot_code(self.code, *values[:2], self.spec.receiver)
+        if self.code == target or target > self.code and (self.falling or self.adjustments >= 6):
             return False
-        if (self.code, target) != (4, 3) or self.change is not None:
-            raise IOError("定频阻抗试读要求更宽的量程，已停止")
-        self.change = dict(window=index, pilot_hex=raw.hex(), initial=self.code, selected=target)
+        if target < 1:
+            raise IOError("定频阻抗试读要求超出 0.1 A/V 的量程，已停止")
+        self.falling |= target < self.code
+        self.adjustments += 1
+        self.changes.append(dict(window=index, pilot_hex=raw.hex(), initial=self.code, selected=target))
         self.spec = replace(self.spec, code=target)
         return True
+
+    def record(self, series):
+        # Preserve the original file shape for a single 4 -> 3 transition.
+        if len(self.changes) == 1 and self.code == 3:
+            series["fixed_downshift"] = self.change
+        else:
+            series.pop("fixed_downshift", None)
+            series["fixed_changes"] = self.changes
 
 
 def _initial_packet(link, plan, packet, delay):
@@ -529,9 +604,12 @@ def relay_setup(plan, ratio):
     """
     # The acquisition factory validates the concrete canonical class first.
     # Do not import the higher-level driver here (it owns this codec).
-    if (isinstance(plan, Check) and (plan.method not in ("IMPE", "IMPT") or not fft_clock.supported(plan.frequency)
-            or plan.method == "IMPT" and type(plan) is not Timed)
-            or not isinstance(plan, Check) and plan.method != "IMP"):
+    if (
+        isinstance(plan, Check)
+        and (plan.method not in ("IMPE", "IMPT") or plan.method == "IMPT" and type(plan) is not Timed)
+        or not isinstance(plan, Check)
+        and plan.method != "IMP"
+    ):
         raise ValueError("外接阻抗切换仅适用于已核对的有限路径")
     setup = plan.setup(ratio)
     if isinstance(plan, Check):
@@ -640,7 +718,11 @@ def run_windows(
     if sample and plan.method == "IMP":
         series["spec"]["averaging"] = plan.averaging.recorded(plan.low)
     timed = isinstance(plan, Timed)
-    timer = impt_clock.Clock(plan.spacing_ms, plan.duration_ms) if timed else None
+    timer = (
+        impt_clock.Clock(plan.spacing_ms, plan.duration_ms, interleaved=plan.receiver.interleaved)
+        if timed
+        else None
+    )
     if external:
         series.update(
             external=True,
@@ -860,7 +942,7 @@ def run_windows(
                     try:
                         if selection is not None:
                             if selection.changed(i + 1, pilot):
-                                series["fixed_downshift"] = selection.change
+                                selection.record(series)
                                 active = selection.spec
                                 pilot = None
                                 continue
@@ -868,7 +950,7 @@ def run_windows(
                             spec.pilot(pilot)
                     except (ValueError, IOError) as exc:
                         if external:
-                            series["rejected"] = {"index": i + 1, "slot": 99, "pilot": pilot.hex()}
+                            series["rejected"] = {"index": i + 1, "slot": packet[0], "pilot": pilot.hex()}
                             if not sample and isinstance(exc, IOError) and plan.amplitude_mv == 5:
                                 raise IOError(f"{exc}。请核对原 WE1 接线，可在方案中选择 2 mV") from exc
                         raise

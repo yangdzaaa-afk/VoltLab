@@ -81,13 +81,23 @@ def select(tone, code):
     return manual(tone, code)
 
 
+def fixed_word(hz, code):
+    # 7C6A10 chooses the amplifier, 7C7D50 chooses the filter independently.
+    manual_sensitivity(code)
+    row = _FAST if hz > 99999 else _MANUAL[0 if hz > 9999 else 1 if hz > 999 else 2][1]
+    return row[code - 1]
+
+
+def fixed_band(hz, code):
+    word = fixed_word(hz, code)
+    base = 3 if hz > 100000 else 4 if hz > 10000 else 5 if hz > 1000 else 6
+    return (_packet(120, word), 5), (_packet(117, max(0, base - (word & 15))), 115)
+
+
 def upper_band(code):
     # The fixed-frequency receiver and the 1 kHz decade share slot 120.
     # A pilot may only reach here through its own feedback limits.
-    manual_sensitivity(code)
-    word = _MANUAL[1][1][code - 1]
-    band = max(0, 5 - (word & 15))
-    return (_packet(120, word), 5), (_packet(117, band), 115)
+    return fixed_band(2000, code)
 
 
 def probe_steps(plan, code, ratio):

@@ -3,7 +3,7 @@
 from decimal import Decimal
 from math import sqrt
 
-from voltlab.acquisition.checks import fft_clock, frequency, impt_clock, spectral
+from voltlab.acquisition.checks import fixed_fft, frequency, impt_clock, spectral
 from voltlab.data.impedance_program import legacy_biases
 
 from .bench_impedance import impedance, integer, number
@@ -135,10 +135,11 @@ def resolve(audit):
         )
     else:
         hz, code = cfg["frequency"], cfg.get("range_code", 4)
+        rx = fixed_fft.receiver(method, hz)
         kwargs = dict(amplitude_mv=amp, start_mv=start * 1000, range_code=code, automatic=automatic)
         if timed:
             spacing, duration = cfg["spacing_ms"], cfg["duration_ms"]
-            windows, elapsed = impt_clock.bounds(spacing, duration)
+            windows, elapsed = impt_clock.bounds(spacing, duration, interleaved=rx.interleaved)
             plan = spectral.Timed(method, hz, windows, 0, True, spacing, duration, **kwargs)
             details.update(
                 ending="native-timed-window",
@@ -159,12 +160,16 @@ def resolve(audit):
             details.update(finalPotentialV=dc[-1], stepMV=step, nominalPoints=audit["nominalPoints"])
         details.update(
             frequencyHz=[hz],
-            synthesizedHz=[fft_clock.details(hz)["synthesizedFrequencyHz"]],
+            synthesizedHz=[rx.synthesized],
             initialRangeCode=code,
             voltageGain=plan.ac.gain,
             excitationWord=plan.ac.word,
-            windowBytes=spectral.SAMPLE_SIZE,
+            windowBytes=rx.size,
         )
+        if rx.interleaved or hz >= 10000:
+            details.update(
+                adcSpanV=rx.span, samplesPerChannel=rx.n, adcTicks=rx.ticks, analysisHz=rx.frequency
+            )
     return (
         plan,
         dict(

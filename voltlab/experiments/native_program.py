@@ -371,8 +371,9 @@ def compile_requests(audit, *, coeff=None):
                     windowBytes=[t.size for t in tones],
                 )
             else:
-                out.update(spectral.fft_clock.details(cfg["frequency"]))
-                ac = spectral.excitation(cfg.get("amplitude_mv", 5), timed=tech == "impt")
+                rx = spectral.fixed_fft.receiver(method, cfg["frequency"])
+                out.update(rx.details())
+                ac = spectral.excitation(cfg.get("amplitude_mv", 5), timed=tech == "impt", fixed=rx)
                 out.update(
                     excitationWord=ac.word,
                     excitationScale=ac.coarse,
@@ -384,9 +385,16 @@ def compile_requests(audit, *, coeff=None):
                     automatic=cfg.get("automatic", False),
                     initialRangeCode=code,
                     initialSensitivityAV=float(f["sens"]),
-                    rangeRequests=[packet.hex() for packet, _ in spectral.imp_range.upper_band(code)],
-                    filterRequest=spectral.range_filter(code).hex(),
+                    rangeRequests=[packet.hex() for packet, _ in rx.selector(code, setup=True)],
+                    pilotFilters=[p.hex() for p, _ in rx.filters(code, record=False)],
+                    recordingFilters=[p.hex() for p, _ in rx.filters(code, record=True)],
+                    adcSpanV=rx.span,
+                    samplesPerChannel=rx.n,
+                    windowBytes=rx.size,
+                    analysisHz=rx.frequency,
                 )
+                if out["pilotFilters"] == out["recordingFilters"]:
+                    out["filterRequest"] = out["pilotFilters"][0]
                 if out["automatic"]:
                     out["notes"].append("原厂自动档逐窗试读。弱信号不一定升档，先核对实际电流限值。")
                 out["frequencyHz"] = [cfg["frequency"]]

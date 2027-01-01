@@ -676,8 +676,7 @@ class Input(spectral.WindowInput):
         if tone.interleaved:
             # Each consecutive six bytes holds one sample of I and one of V.
             # Decode a deinterleaved view, retain the untouched wire bytes.
-            pairs = memoryview(raw)
-            raw = b"".join(pairs[i : i + 3] for base in (0, 3) for i in range(base, len(raw), 6))
+            raw = spectral.split_pairs(raw)
         return raw, tone.n, tone.divider
 
     def __post_init__(self):

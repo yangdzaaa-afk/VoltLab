@@ -1168,10 +1168,15 @@ function showSampleImpedance(box, program) {
   if (program.method !== 'IMP') {
     box.append(el('p', t('设定频率 ', 'Requested frequency ') + program.frequencyHz[0] + t(' Hz · 合成频率 ', ' Hz · Synthesized frequency ') +
       fmt(program.synthesizedHz[0]) + ' Hz' + (program.method === 'IMPE' ? t(' · 电位步长 ', ' · Potential step ') + program.stepMV + ' mV' : '')))
+    if (program.samplesPerChannel) {
+      box.append(el('p', t('每路 ', 'Per channel ') + program.samplesPerChannel +
+        t(' 个采样值 · 输入量程 ±', ' samples · input range ±') + program.adcSpanV +
+        t(' V · 分析频率 ', ' V · analysis frequency ') + fmt(program.analysisHz) + ' Hz'))
+    }
   }
   box.append(el('p', program.automatic
     ? program.method !== 'IMP'
-      ? t('自动量程 · 从 100 µA/V 开始，试读需要时切至 1 mA/V，并在同一偏置重新试读。', 'Auto range starts at 100 µA/V. When needed, the pilot is repeated at 1 mA/V at the same bias.')
+      ? t('自动量程 · 从 100 µA/V 开始，在同一偏置重新试读，保留每次换档记录。', 'Auto range starts at 100 µA/V. Repeat the pilot at the same bias and retain each range change.')
       : program.adaptiveGrid
         ? t('自动量程 · 试读只用于选档，单独保存原码。后续按上一点阻抗换档，电流越限立即中止。', 'Automatic range uses the previous impedance. Store initial readings separately and stop at the current limit.')
         : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')

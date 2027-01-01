@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
-from voltlab.acquisition.checks import fft_clock
+from voltlab.acquisition.checks import fft_clock, fixed_fft
 
 from .methods import acquisition_fields
 from .operating_plan import compile_operating_plan
@@ -72,8 +72,10 @@ def impedance(method, raw, *, external=False, sample=False):
             raise ValueError("请核对扫频上下限和每十倍频程点数")
         raise ValueError("自动选档支持外接定频 FFT 和 100 至 1000 Hz 内的单频段交织扫频")
     if fixed:
-        hz = integer(raw["freq"], "频率")
-        if external and not fft_clock.supported(hz):
+        hz = numeric_mv(number(raw["freq"])) if sample and external else integer(raw["freq"], "频率")
+        if sample and external:
+            fixed_fft.receiver(method.upper(), hz)
+        elif external and not fft_clock.supported(hz):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
     minimum = Decimal("0.1") if sample and method == "impt" else 1
     variable_ac = (amplitude == 2 and custom) or (external and fixed and minimum <= amplitude <= 1500)

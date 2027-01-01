@@ -32,7 +32,7 @@ def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
         or not 1 <= len(events) <= plan.count
     ):
         raise ValueError("IMPT 原厂定时计划或完整窗记录异常")
-    clock = impt_clock.Clock(plan.spacing_ms, plan.duration_ms)
+    clock = impt_clock.Clock(plan.spacing_ms, plan.duration_ms, interleaved=plan.receiver.interleaved)
     previous, selected = -1, []
     for i, event in enumerate(events, 1):
         if type(event) is not dict:

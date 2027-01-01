@@ -1239,3 +1239,122 @@ def test_stop_mhz_before_lower_receiver_restores_carrier(api, sample):
     assert list(map(len, name.frames)) == [12288] * 3
     trace = name.metadata["样品采集核查"]
     assert [s["slot"] for s in trace["steps"]][-18:-14] == [74, 43, 11, 1]
+
+
+@pytest.mark.parametrize(
+    "method,frequency,size,span,word,gain",
+    [
+        ("impe", "120", 6152, 10, 289, 100),
+        ("impt", "487.75", 6152, 10, 289, 100),
+        ("impe", "1000", 6152, 10, 289, 100),
+        ("impe", "10000", 12296, 10, 28, 100),
+        ("impe", "10001", 12296, 2.5, 28, 10),
+        ("impt", "100000", 12296, 2.5, 28, 10),
+        ("impt", "1000000", 12296, 2.5, 28, 10),
+    ],
+)
+def test_fixed_fft_receivers_reopen(api, sample, method, frequency, size, span, word, gain):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(method, freq=frequency)
+    plan, program, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["adcSpanV"] == program["adcSpanV"] == span
+    assert preview["windowBytes"] == program["windowBytes"] == size
+    assert preview["excitationWord"] == program["excitationWord"] == word
+    assert preview["voltageGain"] == program["voltageGain"] == gain
+    assert preview["analysisHz"] == program["analysisHz"] == plan.receiver.frequency
+    if frequency == "120":
+        assert program["analysisHz"] == 122.00325775146484
+        assert program["synthesizedHz"][0] == 122.00325727462769
+    run = queued_sweep(api, sample, row)
+    items, settings, state = sessions.load(run.path)
+    assert state == "complete" and settings["conditionsFrom"] == row
+    assert len(items) == 3
+    for name, (kind, x, y, _) in items:
+        assert kind == ("ZT" if method == "impt" else "ZE")
+        assert len(x) == len(y) == len(name.frames) == (2 if method == "impt" else 5)
+        assert all(len(raw) == size for raw in name.frames)
+    receipt = items[0][0].metadata["样品采集核查"]
+    assert receipt["closed"] and receipt["exit_sequence"] == "sent"
+    if method == "impt":
+        unselected = [w for w in receipt["series"]["timed_windows"] if not w["stored"]]
+        assert len(unselected) == 2
+        assert all(len(bytes.fromhex(w["raw_hex"])) == size for w in unselected)
+
+
+@pytest.mark.parametrize("sample", ["fixed_track"], indirect=True)
+@pytest.mark.parametrize("method", ["impe", "impt"])
+def test_fixed_fft_repeated_range_changes_keep_all_pilots(api, sample, method):
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(method, freq="12345", auto="on")
+    p, program, audit = sample_route.resolve(row)
+    run = queued_sweep(api, sample, row)
+    items, _, state = sessions.load(run.path)
+    trace = items[0][0].metadata["样品采集核查"]
+    shifts = trace["series"]["fixed_changes"]
+    assert [(c["window"], c["initial"], c["selected"]) for c in shifts] == [
+        (1, 4, 5),
+        (1, 5, 6),
+        (2, 6, 5),
+        (3, 5, 6),
+    ]
+    expected = [5, 6] if method == "impt" else [6, 5, 6, 6, 6]
+    for name, _ in items:
+        assert np.allclose(name.source["电流灵敏度 / (A V⁻¹)"], [10.0**-k for k in expected], atol=0)
+    if method == "impt":
+        assert not trace["series"]["timed_windows"][2]["stored"]
+    shifts[1]["pilot_hex"] = peer.fixed_pilot(p.receiver, 0.21).hex()
+    with pytest.raises(ValueError, match="换档试读"):
+        impedance_receipt.verify(
+            p, program, audit, items, trace["envelope"], sessions.describe(run.path), state
+        )
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_interleaved_impe_operator_stop_keeps_complete_pairs_and_blocks_restart(api, sample):
+    name = _stop_window(api, sample, peer.experiment("impe", freq="500", auto="on"))
+    assert list(map(len, name.frames)) == [6152] * 3
+    trace = name.metadata["样品采集核查"]
+    assert [s["slot"] for s in trace["steps"]].count(100) == 6
+    assert trace["closed"] and trace["exit_sequence"] == "sent"
+
+
+def test_timed_guard_respects_wire_sizes_not_the_stored_point_count():
+    from voltlab.acquisition.checks import impt_clock
+    from voltlab.experiments import sample_route
+
+    pair = []
+    for hz, size in (("487.75", 6152), ("10001", 12296)):
+        p, g, _ = sample_route.resolve(peer.experiment("impt", freq=hz, duration="120", zdt="5"))
+        clock = impt_clock.Clock(p.spacing_ms, p.duration_ms, interleaved=p.receiver.interleaved)
+        assert clock.windows == p.count == g["endpointGuardPoints"]
+        assert p.count == 131000 // (size * 10 * 1000 // 115200) + 1
+        pair.append(p.count)
+    assert pair[0] > pair[1]
+
+
+@pytest.mark.parametrize("freq", ["400000", "750000", "1000001"])
+def test_alias_and_out_of_domain_stop_before_usb(freq):
+    from voltlab.experiments import sample_route
+
+    with pytest.raises(ValueError):
+        sample_route.resolve(peer.experiment("impt", freq=freq))
+
+
+def test_fixed_fft_narrow_calibration_and_protection_before_switch():
+    from voltlab.acquisition import sample_impedance
+    from voltlab.experiments import sample_route
+
+    p, g, _ = sample_route.resolve(peer.experiment("impe", auto="on", freq="12345"))
+    limits = dict(minPotentialV=-0.3, maxPotentialV=0.35, maxCurrentA=0.00004)
+    rows = [dict(row, zero=z) for row, z in zip(peer.ROWS, (0.01, -0.003, -0.005, 0.006), strict=True)]
+    spec, _, _ = sample_impedance.parameters(p, g, rows, 1.0, limits)
+    assert spec.calibration(1) == (2.5, -0.003, 1.0, 0.006, 1.0)
+    selection = spectral.FixedRange(spec)
+    with pytest.raises(IOError, match="电流限值"):
+        selection.changed(1, peer.fixed_pilot(p.receiver, 0.5))
+    assert not selection.changes and selection.code == 4

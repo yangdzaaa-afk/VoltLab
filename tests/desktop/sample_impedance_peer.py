@@ -55,6 +55,30 @@ def _phase_sample(tone, code, resistance):
     return quarters(-amps) + quarters(amps * 10 ** (-code) * resistance * 100) + bytes([130, 126])
 
 
+def fixed_pilot(rx, level):
+    delta = round(level * 32768 / rx.span)
+    return struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * rx.n)
+
+
+def fixed_point(plan, i):
+    import numpy as np
+
+    from voltlab.acquisition.decoders.fft_adc import target
+
+    rx = plan.receiver
+    center = target(plan.method, rx.n, rx.frequency, rx.period)[0]
+    phase = 2 * np.pi * center * np.arange(rx.n) / rx.n
+    current = -0.12 * np.sin(phase - 0.005 * i)
+    voltage = 0.005 * plan.ac.gain * np.sin(phase)
+    signal = (
+        np.column_stack([current, voltage]).ravel()
+        if rx.interleaved
+        else np.concatenate((current, voltage))
+    )
+    counts = np.rint((32768 + signal * 32768 / rx.span) * rx.divider).astype("<u4")
+    return fixed_pilot(rx, 0.22) + counts.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+
+
 def transcript(row, fault=None, *, clock=None):
     peer = Replay(design(), None)
     wire = peer.wire
@@ -70,6 +94,7 @@ def transcript(row, fault=None, *, clock=None):
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
 
     n = 0
+    final_code = p.range_code
     setup = p.setup(1.0)
     wire.quiet_fault = fault
     for j, (pkt, _) in enumerate(setup):
@@ -136,13 +161,13 @@ def transcript(row, fault=None, *, clock=None):
             tx(p.tones[0].request(p.amplitude_mv), scout)
             prior = initial.sample(scout, 1)[0]
         if timed:
-            timer = impt_clock.Clock(p.spacing_ms, p.duration_ms)
+            timer = impt_clock.Clock(p.spacing_ms, p.duration_ms, interleaved=p.receiver.interleaved)
             if clock is not None:
                 previous_read = wire.read
 
                 def timed_read(size):
                     data = previous_read(size)
-                    if len(data) == spectral.WINDOW_SIZE:
+                    if len(data) == p.receiver.size - spectral.PILOT_SIZE:
                         clock[0] += 1.25
                     return data
 
@@ -186,6 +211,23 @@ def transcript(row, fault=None, *, clock=None):
                     prior = actual.sample(block, i + 1)[0]
                     last_code = code
                 cmds = p.steps(i, x, 1.0, code=code, retry=fault == "band_retry" and i == repeat_at)
+            elif not spectral.fft_clock.supported(p.frequency):
+                prior_code = final_code
+                if i and p.method == "IMPE":
+                    tx(next(p.steps(i, x, 1.0))[0])
+                # Synthetic gain tracks deliberately include two changes
+                # before the first point, then a fall without an immediate rebound.
+                shifts = {0: [0.01, 0.01], 1: [0.6], 2: [0.01]} if fault == "fixed_track" else {}
+                for level in shifts.get(i, ()):
+                    for pkt, _ in p.pilot_steps(x, 1.0, prior_code):
+                        tx(pkt, fixed_pilot(p.receiver, level) if pkt[0] in (99, 100) else b"")
+                    prior_code += 1 if level < 0.2 else -1
+                final_code = prior_code
+                selected = replace(p, range_code=final_code)
+                block = fixed_point(selected, i)
+                if i == 1 and fault == "fixed_track":
+                    block = fixed_pilot(p.receiver, 0.01) + block[8:]
+                cmds = selected.steps(0, x, 1.0)
             else:
                 adjusted = replace(p, range_code=3) if fault == "shift" and i >= 2 else p
                 # A constant ADC pattern on the most sensitive inputs avoids
@@ -206,7 +248,10 @@ def transcript(row, fault=None, *, clock=None):
             for pkt, _ in cmds:
                 data = b""
                 if pkt[0] in (53, 99, 100):
-                    data = block if sweep else block[:8] if pkt[28:30] == bytes(2) else block[8:]
+                    flag = 28 if pkt[0] == 99 else 20
+                    data = (
+                        block if sweep else block[:8] if pkt[flag : flag + 2] == bytes(2) else block[8:]
+                    )
                     if n == 3 and fault == "phase_spike" and pkt[0] == 53:
                         data = data[:-2] + bytes([153, 127])
                     if n == 3 and fault == "raw" and len(data) > 8:

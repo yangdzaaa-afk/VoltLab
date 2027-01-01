@@ -123,7 +123,10 @@ def target(method, n, freq, period):
     else:
         f = freq if freq < rate / 2 else abs(single(freq - rate))
         freq_bin = int(f * n * dt + 0.5)
-    if not 1 <= freq_bin < n - 1 or (method != "IMP" and freq >= rate):
+    # 75C205 folds the highest IMPT branch about the ADC rate. The
+    # original uses the same reverse-phase flag above and below this fold.
+    high_alias = method == "IMPT" and n == 2048 and 100000 < freq <= 1000000 and freq < 2 * rate
+    if not 1 <= freq_bin < n - 1 or (method != "IMP" and freq >= rate and not high_alias):
         raise ValueError("频率在本分支没有有效的相邻频点")
     return freq_bin, rate, freq >= folded / 2
 

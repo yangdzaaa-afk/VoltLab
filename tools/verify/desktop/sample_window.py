@@ -23,6 +23,7 @@ def main(
     sweep_stop=False,
     sweep_low=False,
     sweep_fast=False,
+    fixed_fft=None,
     ocp=False,
     steps=False,
     pulse=False,
@@ -75,6 +76,7 @@ def main(
         or sweep_stop
         or sweep_low
         or sweep_fast
+        or fixed_fft
     )
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
@@ -103,6 +105,11 @@ def main(
     if sweep_tracking:
         sweep = spectrum.experiment(high="50", low="2.1", ppd="3", auto="on", qt="0.08")
         sweep_count = 5
+    if fixed_fft:
+        sweep = spectrum.experiment(
+            fixed_fft, freq="12345" if fixed_fft == "impe" else "487.75", auto="on"
+        )
+        sweep_count = 5 if fixed_fft == "impe" else 2
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -215,7 +222,15 @@ def main(
             wire.read = pace
         elif impedance:
             fault = "band_retry" if sweep_auto else "phase_sync" if sweep_tracking else None
-            wire = spectrum.transcript(sweep, "phase_wait" if sweep_stop else fault).wire
+            if fixed_fft == "impe":
+                fault = "fixed_track"
+            clock = None
+            if fixed_fft == "impt":
+                from voltlab.acquisition.checks import spectral
+
+                clock = [0.0]
+                mp.setattr(spectral, "perf_counter", lambda: clock[0])
+            wire = spectrum.transcript(sweep, "phase_wait" if sweep_stop else fault, clock=clock).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -420,10 +435,23 @@ def main(
                 )
                 fill(selector, v)
         elif impedance:
-            click('#methods [data-method-key="eis"]')
-            until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
+            if fixed_fft:
+                click("#methodMore")
+                fill("#methodQuery", fixed_fft.upper())
+                ev(
+                    "[...document.querySelectorAll('#methodLibrary button:not([hidden])')].find(b=>b.querySelector('b').innerText.trim()==='"
+                    + fixed_fft.upper()
+                    + "').click();true"
+                )
+            else:
+                click('#methods [data-method-key="eis"]')
+            field = "freq" if fixed_fft else "ppd"
+            until(f"$('field_{field}') && !$('sampleConnection').hidden", "样品阻抗输入")
             values = sweep["fields"]
             settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
+            if fixed_fft:
+                settings = ("ei", "freq", "amp", "qt", "auto", "sens")
+                settings += ("ef", "si") if fixed_fft == "impe" else ("zdt", "duration")
             if sweep_average or sweep_stop or sweep_low:
                 settings += ("avgHigh", "avgLow", "n1")
             if sweep_low:
@@ -763,9 +791,16 @@ def main(
                 assert ev(visible("实际最多 6 点")) and ev(visible("是否按 50 Hz 工频同步"))
                 click("#body details summary")
                 assert ev(visible("2.083333 Hz")) and ev(visible("2 / 3"))
-            assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
-            assert ev(visible("各频段的电压增益"))
+            bias = "直流偏置 0.07 → 0.11 V" if fixed_fft == "impe" else "直流偏置 0.07 V"
+            assert not calls and ev(visible(amplitude_label)) and ev(visible(bias))
+            if fixed_fft:
+                samples = "2048" if fixed_fft == "impe" else "1024"
+                assert ev(visible(f"每路 {samples} 个采样值")) and ev(visible("保留每次换档记录"))
+            else:
+                assert ev(visible("各频段的电压增益"))
             header = "同步前的频率格与合成器频率" if sweep_tracking or sweep_stop else "合成器实际频率"
+            if fixed_fft:
+                header = "设定频率 " + sweep["fields"]["freq"]
             assert ev(visible(header)) and not ev(visible("undefined"))
             if sweep_grid:
                 assert ev(visible("起始电位静置 0.16 s")) and ev(visible("1 mA/V 单独监测电流"))
@@ -778,7 +813,14 @@ def main(
                 assert ev(visible("60 Hz 工频同步")) and ev(visible("本机校准的正弦波"))
                 click("#body details summary")
                 assert ev(visible("3.75 Hz")) and ev(visible("3.981072 Hz"))
-            click("#body input[type=checkbox]")
+            if fixed_fft:
+                assert ev("document.querySelectorAll('#body input[type=checkbox]').length") == (
+                    2 if fixed_fft == "impt" else 1
+                )
+                if fixed_fft == "impt":
+                    assert ev(visible("按完整窗定时存点"))
+                    click("#body input[type=checkbox]:not(:checked)")
+            click("#body input[type=checkbox]:not(:checked)")
             if sweep_stop:
                 assert ev(visible("低频积分等待首字节时可中止"))
             button("开始样品测量")
@@ -810,7 +852,16 @@ def main(
             assert session.state == "complete", session.error
             items, opts, state = sessions.load(session.path)
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
-            assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
+            kind = {"impe": "ZE", "impt": "ZT"}.get(fixed_fft, "Z")
+            assert items[0][1][0] == kind and len(items[0][0].frames) == sweep_count
+            if fixed_fft:
+                assert len(items) == 3
+                series = items[0][0].metadata["样品采集核查"]["series"]
+                if fixed_fft == "impe":
+                    assert len(series["fixed_changes"]) == 4
+                else:
+                    assert len(series["timed_windows"]) == 4
+                    assert all(len(raw) == 6152 for raw in items[0][0].frames)
             if sweep_grid:
                 phase = items[0][0].metadata["样品采集核查"]["quiet"]
                 assert phase["state"] == "complete" and phase["count"] > 0
@@ -853,10 +904,17 @@ def main(
             click("#sampleQueue")
             until(visible("开始样品序列"), "核对扫频序列")
             assert ev(visible(amplitude_label)) and ev(
-                visible("同步前频率格" if sweep_tracking else "实际原厂频率格")
+                visible(header if fixed_fft else "同步前频率格" if sweep_tracking else "实际原厂频率格")
             )
             assert not ev(visible("undefined")) and not ev(visible("WE1"))
-            click("#body input[type=checkbox]")
+            if fixed_fft:
+                assert ev("document.querySelectorAll('#body input[type=checkbox]').length") == (
+                    2 if fixed_fft == "impt" else 1
+                )
+                if fixed_fft == "impt":
+                    assert ev(visible("接受 IMPT 的实际原厂定时存点"))
+                    click("#body input[type=checkbox]:not(:checked)")
+            click("#body input[type=checkbox]:not(:checked)")
             button("开始样品序列")
             until(
                 f"!deviceQueue.active && !playing && !livePending && !$('box').open && $('live').innerText.includes('{sweep_count}')",
@@ -1134,6 +1192,9 @@ if __name__ == "__main__":
         help="Exercise averaging and integration cycles across EIS receivers",
     )
     mode.add_argument("--sweep-stop", action="store_true", help="Stop while the phase reply is pending")
+    mode.add_argument(
+        "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
+    )
     mode.add_argument("--sweep-fast", action="store_true", help="Check the MHz IMP receiver handoff")
     mode.add_argument("--sweep-low", action="store_true", help="Exercise four low-frequency cycle inputs")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")

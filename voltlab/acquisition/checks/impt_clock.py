@@ -20,19 +20,27 @@ MIN_WINDOW_MS = 12296 * 10 * 1000 // 115200
 MAX_STREAM_WINDOWS = STREAM_MS // MIN_WINDOW_MS + 1
 
 
-def budget(spacing_ms, duration_ms):
+def wire_ms(interleaved):
+    return (6152 * 10 * 1000 // 115200) if interleaved else MIN_WINDOW_MS
+
+
+def max_windows(interleaved):
+    return STREAM_MS // wire_ms(interleaved) + 1
+
+
+def budget(spacing_ms, duration_ms, *, interleaved=False):
     """One final storage interval plus room for setup and in-flight windows."""
     if (type(spacing_ms) is not int or type(duration_ms) is not int
             or not 1000 <= spacing_ms <= 20_000_000 or not spacing_ms <= duration_ms <= 500_000_000):
         raise ValueError("IMPT 原厂计时参数无效")
     horizon = duration_ms + spacing_ms
-    windows = max(MAX_ATTEMPTS, (horizon + 6000) // MIN_WINDOW_MS + 1)
+    windows = max(MAX_ATTEMPTS, (horizon + 6000) // wire_ms(interleaved) + 1)
     elapsed = max(MAX_ELAPSED_MS, ((horizon + 999) // 1000 + 10) * 1000)
     return windows, elapsed
 
 
-def bounds(spacing_ms, duration_ms):
-    windows, elapsed = budget(spacing_ms, duration_ms)
+def bounds(spacing_ms, duration_ms, *, interleaved=False):
+    windows, elapsed = budget(spacing_ms, duration_ms, interleaved=interleaved)
     if spacing_ms == duration_ms:
         raise ValueError("IMPT 必须允许至少两个存点，请让时长大于存点间隔")
     if elapsed > STREAM_MS:
@@ -50,10 +58,10 @@ class Decision:
 
 
 class Clock:
-    def __init__(self, spacing_ms, duration_ms):
+    def __init__(self, spacing_ms, duration_ms, *, interleaved=False):
         # A dry replay can examine the full parameter domain. Only the
         # physical driver additionally applies bounds() before USB access.
-        self.windows, self.elapsed_ms = budget(spacing_ms, duration_ms)
+        self.windows, self.elapsed_ms = budget(spacing_ms, duration_ms, interleaved=interleaved)
         self.spacing = single(spacing_ms / 1000)
         self.duration = single(duration_ms / 1000)
         self.offset = 0

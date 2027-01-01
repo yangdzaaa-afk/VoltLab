@@ -92,7 +92,7 @@ class SpectralComponents(Components):
     def __init__(self, plan, arrival):
         self.method = plan.method
         self.kind = "ZE" if self.method == "IMPE" else "ZT"
-        self.size = spectral.SAMPLE_SIZE
+        self.size = plan.receiver.size
         self.labels = spectral.LABELS
         self.n = len(self.labels)
         self.timed = isinstance(plan, spectral.Timed)

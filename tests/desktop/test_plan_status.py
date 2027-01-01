@@ -198,6 +198,17 @@ def test_fixed_frequency_compiler_preserves_requested_and_synthesized_clock():
     assert any(x["matches"] for x in result["routes"])
 
 
+@pytest.mark.parametrize("hz,word,ticks", [(10000, 53687, 188), (2500.5, 13424, 166)])
+def test_sample_fixed_clocks_do_not_extend_fixture_routing(hz, word, ticks):
+    row = design("bias")
+    row["fields"].update(freq=str(hz))
+    result = preview(row)
+    assert result["encoding"] == "primary" and result["primarySlots"] == [99]
+    assert result["frequencyHz"] == [hz] and result["sampleClockTicks"] == ticks
+    assert result["synthesizedFrequencyHz"] == word * 50_000_000 / 2**28
+    assert not any(x["matches"] for x in result["routes"])
+
+
 def test_low_frequency_uses_integrated_and_interleaved_slots():
     result = preview(design("low"))
     assert result["packetCount"] == result["points"] == len(result["synthesizedHz"]) == 16
@@ -218,8 +229,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-automatic", dict(v="11")),
         ("cv-rate", dict(cl="321")),
         ("cv-rate", dict(v="201")),
-        ("bias", dict(freq="10000")),
-        ("bias", dict(freq="2500.5")),
+        ("bias", dict(freq="100")),
         ("be-limit", dict(preTime="0.0001")),
     ],
 )

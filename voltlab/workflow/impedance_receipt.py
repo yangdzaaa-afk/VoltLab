@@ -72,6 +72,8 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
                 yield packet
         else:
             yield plan.tones[0].request(plan.amplitude_mv)
+    shifts = iter(_fixed_changes(trace["series"])) if plan.method != "IMP" and codes else iter(())
+    change = next(shifts, None)
     for j, x in enumerate(plan.positions()):
         if j == count:
             break
@@ -82,16 +84,18 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
                     yield packet
                 repeated = True
         if plan.method != "IMP" and codes:
-            selected = replace(plan, range_code=codes[j])
-            if codes[j] != (codes[j - 1] if j else plan.range_code):
-                # A change retries the pilot but must not duplicate the potential step.
-                for packet, _ in plan.steps(j, x, ratio):
-                    yield packet
-                    if packet[0] == 99:
-                        break
-                steps = selected.steps(0, x, ratio)
+            # Emit the DC step exactly once, even if the gain changes
+            # repeatedly or finishes on the original code.
+            if change and change["window"] == j + 1:
+                if j and plan.method == "IMPE":
+                    yield next(plan.steps(j, x, ratio))[0]
+                while change and change["window"] == j + 1:
+                    for packet, _ in plan.pilot_steps(x, ratio, change["initial"]):
+                        yield packet
+                    change = next(shifts, None)
+                steps = replace(plan, range_code=codes[j]).steps(0, x, ratio)
             else:
-                steps = selected.steps(j, x, ratio)
+                steps = replace(plan, range_code=codes[j]).steps(j, x, ratio)
         else:
             steps = (
                 plan.steps(
@@ -111,25 +115,55 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
         yield packet
 
 
-def _fixed_codecs(plan, spec, series, count, state):
-    shift = series.get("fixed_downshift")
+def _fixed_changes(series):
+    if "fixed_downshift" in series:
+        if "fixed_changes" in series:
+            raise ValueError("定频阻抗存在两套换档记录")
+        return [series["fixed_downshift"]]
+    changes = series.get("fixed_changes", [])
+    if type(changes) is not list or "fixed_changes" in series and not changes:
+        raise ValueError("定频阻抗换档列表无效")
+    return changes
+
+
+def _fixed_codecs(plan, spec, series, count, state, frames):
+    changes = _fixed_changes(series)
     if not plan.automatic:
-        if shift is not None or "range_code" in series:
+        if changes or "range_code" in series:
             raise ValueError("固定灵敏度出现意外的换档记录")
         return [spec] * count
     active = spectral.FixedRange(spec)
-    if shift is None:
-        at = count + 1
-    else:
-        at = shift["window"]
-        if (
-            type(at) is not int
-            or not 1 <= at <= count + int(state == "stopped")
-            or not active.changed(at, bytes.fromhex(shift["pilot_hex"]))
-            or not same(shift, active.change)
-        ):
-            raise ValueError("定频阻抗的换档试读与量程不符")
-    codecs = [spec if i < at else active.spec for i in range(1, count + 1)]
+    codecs = []
+    pending = iter(changes)
+    change = next(pending, None)
+    saved = iter(frames)
+    for at in range(1, count + 1 + int(state == "stopped")):
+        while change is not None:
+            if type(change) is not dict or type(change.get("window")) is not int:
+                raise ValueError("定频阻抗换档位置无效")
+            if change["window"] != at:
+                break
+            pilot = change.get("pilot_hex")
+            if (
+                type(pilot) is not str
+                or len(pilot) != 16
+                or not active.changed(at, bytes.fromhex(pilot))
+                or not same(change, active.change)
+            ):
+                raise ValueError("定频阻抗的换档试读与量程不符")
+            change = next(pending, None)
+        if at > count:
+            break
+        event = series["timed_windows"][at - 1] if plan.method == "IMPT" else None
+        if event is not None and not event["stored"]:
+            pilot = bytes.fromhex(event["raw_hex"][:16])
+        else:
+            pilot = next(saved, b"")[:8]
+        if active.changed(at, pilot):
+            raise ValueError("定频阻抗尚未完成本窗的换档试读")
+        codecs.append(active.spec)
+    if change is not None or len(changes) != len(active.changes) or not codecs:
+        raise ValueError("定频阻抗换档次序无效")
     if series["range_code"] != codecs[-1].code:
         raise ValueError("定频阻抗末窗量程不符")
     return codecs
@@ -142,7 +176,7 @@ def _rebuild(plan, program, audit, spec, items, series, state):
     codes = []
     if plan.method != "IMP":
         n = len(series["timed_windows"]) if out.timed else len(frames)
-        codecs = _fixed_codecs(plan, spec, series, n, state)
+        codecs = _fixed_codecs(plan, spec, series, n, state, frames)
         if plan.automatic:
             codes = [codec.code for codec in codecs]
     if out.timed:

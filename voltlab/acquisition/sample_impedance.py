@@ -93,7 +93,8 @@ def parameters(plan, program, rows, ratio, envelope):
         spec = receiver(**asdict(plan.from_adc(rows, external=True)), limits=limits)
     else:
         kind = TimedInput if type(plan) is spectral.Timed else PotentialInput
-        first, second = rows[0], rows[2]
+        index = int(plan.receiver.narrow)
+        first, second = rows[index], rows[index + 2]
         spec = kind(
             plan.method,
             plan.count,
