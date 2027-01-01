@@ -60,7 +60,7 @@ class MidHost(SweepHost):
                 delta = round(32768 / 10 * current / sens)
                 raw = struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * n)
         if self.get(OBJ + 0x1B94):
-            assert div == (5 if interleaved else 63) and len(raw) == n * 6
+            assert div == self.plan.tones[len(self.original)].divider and len(raw) == n * 6
             self.blocks.append((sens, raw))
         else:
             assert div == (1 if interleaved else 2) and len(raw) == 8

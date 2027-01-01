@@ -632,7 +632,7 @@ def run_windows(
         series.update(
             external=True,
             load="sample" if sample else "original-we1-passive-dummy",
-            expected_points=None if timed else plan.count,
+            expected_points=None if timed or (automatic and plan.adaptive) else plan.count,
         )
     if timed:
         series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=timer.elapsed_ms,
@@ -747,7 +747,9 @@ def run_windows(
             if plan.tones[0].integrated:
                 scout = bytes.fromhex(evidence["pilots"].pop())
             else:
-                scout = read_window(plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), 2.6, 1)
+                scout = read_window(
+                    plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), plan.tones[0].timeout, 1
+                )
             evidence["scout"] = scout.hex()
             evidence["sha256"] = imp_range.digest(evidence)
             prior, _ = feedback.active().sample(scout, 1)
@@ -828,7 +830,8 @@ def run_windows(
                     # The finite block takes just over 1 s at 115200 baud.
                     # Complete this read before another echo, even on cancel.
                     size = spec.frame_size(i + 1) - (PILOT_SIZE if spec.has_pilot else 0)
-                    data = read_window(packet, size, 2.6, i + 1, pilot)
+                    timeout = plan.tones[i].timeout if plan.method == "IMP" else 2.6
+                    data = read_window(packet, size, timeout, i + 1, pilot)
                     last = i + 1
                     elapsed = perf_counter() - start
                     raw = (pilot or b"") + data

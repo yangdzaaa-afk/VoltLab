@@ -267,6 +267,12 @@ def verify(plan, program, audit, items, envelope, summary, state):
         raise ValueError("阻抗记录含有计划外的静置请求")
     check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
     expected = asdict(spec)
+    if (
+        plan.method == "IMP"
+        and "averaging" not in series["spec"]
+        and plan.averaging == frequency.Averaging()
+    ):
+        expected.pop("averaging")
     legacy = plan.method == "IMP" and "excitationBands" not in program
     if legacy:
         if plan.amplitude_mv != 5 and not (plan.amplitude_mv == 2 and plan.low >= 100):

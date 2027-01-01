@@ -77,6 +77,7 @@ class Integration:
     nominal: float | None = field(default=None, kw_only=True)
     native_cycles: int | None = field(default=None, kw_only=True)
     decade: int = field(default=0, kw_only=True, compare=False)
+    multiplier: int = field(default=1, kw_only=True)
     integrated = True
     interleaved = False
     high = False
@@ -104,9 +105,10 @@ class Integration:
 
     @property
     def cycles(self):
-        if self.native_cycles is not None:
-            return self.native_cycles
-        return max(1, int(self.frequency + 0.5))
+        # 79A06A..79A126: round a single window first (or synchronize
+        # its clock). Only then multiply by the per-decade averaging factor.
+        base = self.native_cycles if self.native_cycles is not None else max(1, int(self.frequency + 0.5))
+        return base * self.multiplier
 
     @property
     def timeout(self):
@@ -152,7 +154,14 @@ class Integration:
 def on_mains(tone, line_hz):
     """The clock is chosen before the gain for this point, using the previous selector."""
     adjusted, cycles = synchronized(tone.frequency, line_hz)
-    return Integration(adjusted, tone.n, native_cycles=cycles, nominal=tone.frequency, decade=tone.decade)
+    return Integration(
+        adjusted,
+        tone.n,
+        native_cycles=cycles,
+        nominal=tone.frequency,
+        decade=tone.decade,
+        multiplier=tone.multiplier,
+    )
 
 
 def tracked(tone, index, previous_code, line_hz):
@@ -161,7 +170,9 @@ def tracked(tone, index, previous_code, line_hz):
     return tone
 
 
-def tones(low, high, density, *, preceding=False, code=4, line_hz=50, adaptive=False):
+def tones(
+    low, high, density, *, preceding=False, code=4, line_hz=50, adaptive=False, average=1, sub_hz=1
+):
     # 799C9E/79AFCB/79C2AA. The native phase integrator compares its
     # stored frequency with the floor only after publishing each point.
     bands = ((10, 10.01, 99.9, SHORT), (1, 1.01, 9.99, SHORT), (0.1, 0.101, 0.999, LONG))
@@ -171,7 +182,7 @@ def tones(low, high, density, *, preceding=False, code=4, line_hz=50, adaptive=F
         for f in fft_clock.decade(scale, high, density):
             # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
             # The first window on a phase-only sweep uses the initial gain.
-            t = Integration(f, n, decade=band)
+            t = Integration(f, n, decade=band, multiplier=average if band < 3 else sub_hz)
             alternate = on_mains(t, line_hz) if preceding and (adaptive or code > 7) else t
             if not adaptive:
                 t = alternate

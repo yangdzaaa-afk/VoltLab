@@ -88,8 +88,23 @@ class SweepHost(SpectralHost):
             (0x1990, 0x3120000),
         ):
             self.put(OBJ + k, value)
+        # Seed the editor values, never the encoded accumulations. The
+        # 21.02 receiver computes its own divisors, gates and cycle counts.
+        hi, lo, sub = p.averaging
         self.floats(
-            {0x1644: p.low, 0x1648: p.high, 0x165C: 1.0, 0x1628: p.amplitude_mv / 1000, 0x162C: p.high}
+            {
+                0x1644: p.low,
+                0x1648: p.high,
+                0x1628: p.amplitude_mv / 1000,
+                0x162C: p.high,
+                0x1654: hi,
+                0x1658: hi,
+                0x165C: hi,
+                0x1660: lo,
+                0x1664: lo,
+                0x1668: lo,
+                0x166C: sub,
+            }
         )
         self.em.mem_write(
             0xE177A8,

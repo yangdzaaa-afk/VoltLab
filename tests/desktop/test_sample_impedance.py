@@ -309,6 +309,7 @@ def test_impedance_old_design_and_clockless_record(api, sample):
     items, _, state = sessions.load(run.path)
     trace = items[0][0].metadata["样品采集核查"]
     assert trace["series"]["spec"].pop("line_hz") == 50
+    assert trace["series"]["spec"].pop("averaging") == [1.0, 1, 1]
     assert trace["series"]["spec"].pop("amplitude_mv") == 5
     p.pop("excitationBands")
     impedance_receipt.verify(plan, p, audit, items, trace["envelope"], sessions.describe(run.path), state)
@@ -874,3 +875,85 @@ def test_phase_feedback_reopen_rejects_truncation_overrun_and_wrong_clock(api, s
     name.source["累加周期数"][-1] = 2
     with pytest.raises(ValueError, match="原始窗复算"):
         verify()
+
+
+@pytest.mark.parametrize("automatic", ["on", "off"])
+def test_requested_averaging_and_executed_windows_survive_reopen(api, sample, automatic):
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(
+        high="20000", low="0.1", ppd="2", avgHigh="0.5", avgLow="3", n1="4", auto=automatic
+    )
+    plan, p, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["averaging"] == p["averaging"]
+    assert p["averaging"]["splitCount"] == 32 and p["averaging"]["interleavedCount"] == 15
+    assert 39.99 < p["longestIntegrationS"] <= 40
+    run = queued_sweep(api, sample, row)
+    items, settings, state = sessions.load(run.path)
+    assert settings["conditionsFrom"] == row and state == "complete"
+    name = items[0][0]
+    assert name.source["累积除数"].tolist() == [32] * 3 + [15] * 2 + [3, 12, 38, 122, 25, 81]
+    assert name.source["累加周期数"][-6:].tolist() == [96, 30, 9, 3, 4, 4]
+    saved = name.metadata["样品采集核查"]
+    saved["series"]["spec"].pop("averaging")
+    with pytest.raises(ValueError, match="阻抗标定"):
+        impedance_receipt.verify(
+            plan, p, audit, items, saved["envelope"], sessions.describe(run.path), state
+        )
+
+
+def test_max_averaging_is_limited_by_the_correct_receiver():
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.bench_impedance import impedance
+
+    row = peer.experiment(
+        high="100000", low=".1", ppd="2", avgHigh="4", avgLow="256", n1="25", lineHz="60", sens="1e-8"
+    )
+    p, program, audit = sample_route.resolve(row)
+    for i, t in enumerate(p.tones):
+        if t.integrated:
+            assert t.cycles > 0 and t.cycles <= 65535
+            assert t.timeout == pytest.approx(t.cycles / t.synthesized + 3.0)
+            assert 65535 * t.cycles * t.divider * (t.n // 4) < 2**48
+            assert int.from_bytes(t.request()[8:10], "little") == t.cycles
+        elif t.interleaved:
+            assert t.divider == 255 and t.timeout > 52.2
+        else:
+            assert t.divider == 63
+    assert p.tones[-1].cycles == 25
+    assert program["averaging"]["maxInterleavedSeconds"] == pytest.approx(52.224)
+    with pytest.raises(ValueError):
+        p.check_fixture(True)
+    with pytest.raises(ValueError, match="台架 IMP"):
+        impedance("eis", audit["operationalPlan"]["fields"], external=True)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(avgHigh=".099"),
+        dict(avgHigh="4.01"),
+        dict(avgLow="256.1"),
+        dict(avgLow="1.5"),
+        dict(n1="26"),
+        dict(n1="0"),
+        dict(n2="2"),
+    ],
+)
+def test_unrepresentable_averages_are_rejected(changes):
+    from voltlab.experiments import sample_route
+
+    with pytest.raises(ValueError):
+        sample_route.resolve(peer.experiment(**changes))
+
+
+@pytest.mark.parametrize("sample", ["stop"], indirect=True)
+def test_stop_in_longer_phase_integration_keeps_completed_windows(api, sample):
+    name = _stop_window(
+        api, sample, peer.experiment(high="50", low=".2", ppd="3", auto="on", avgLow="7", n1="3")
+    )
+    assert name.source["累加周期数"].tolist() == [322, 154, 70]
+    assert name.metadata["样品采集核查"]["series"]["state"] == "cancelled"

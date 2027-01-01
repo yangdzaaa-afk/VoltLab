@@ -7,6 +7,7 @@ the IMPE clock or the fixed-frequency pilot for the sweep receiver.
 
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from typing import NamedTuple
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
@@ -47,6 +48,39 @@ MID_N = 1024
 MID_DIVISOR = 5
 
 
+class Averaging(NamedTuple):
+    high: float = 1.0
+    low: int = 1
+    sub_hz: int = 1
+
+    @classmethod
+    def from_fields(cls, values):
+        # The JSON transport represents the immutable tuple as an array.
+        if not isinstance(values, (list, tuple)) or len(values) != len(cls._fields):
+            raise ValueError("阻抗平均设置字段不完整")
+        result = cls(*values)
+        result.validate()
+        return result
+
+    def validate(self):
+        if type(self.high) not in (int, float) or not 0.1 <= self.high <= 4:
+            raise ValueError("高频平均因子应为 0.1 至 4")
+        if type(self.low) is not int or not 1 <= self.low <= 256:
+            raise ValueError("低频平均数应为 1 至 256 的整数")
+        if type(self.sub_hz) is not int or not 1 <= self.sub_hz <= 25:
+            raise ValueError("0.1 至 1 Hz 积分周期数应为 1 至 25 的整数")
+
+    @property
+    def split(self):
+        # 21.02 797C98: round after converting the editor value to binary32.
+        return min(63, int(64 * single(self.high) + 0.5))
+
+    @property
+    def interleaved(self):
+        # 79949B: one nominal 5 kHz FFT window takes 1024/5000 seconds.
+        return min(255, int(self.low / (MID_N * single(1 / 5000)) + 0.5))
+
+
 @dataclass(frozen=True)
 class Tone:
     frequency: float
@@ -54,8 +88,15 @@ class Tone:
     ticks: int
     high: bool
     interleaved: bool = False
+    accumulations: int | None = field(default=None, kw_only=True)
     integrated = False
-    timeout = 2.6
+
+    @property
+    def timeout(self):
+        # Include serial transfer and the same margin as a one-second read.
+        if not self.interleaved:
+            return 2.6
+        return 2.6 + max(0, self.divider - MID_DIVISOR) * MID_N / 5000
 
     @property
     def size(self):
@@ -67,7 +108,7 @@ class Tone:
 
     @property
     def divider(self):
-        return MID_DIVISOR if self.interleaved else spectral.DIVISOR
+        return self.accumulations or (MID_DIVISOR if self.interleaved else spectral.DIVISOR)
 
     @property
     def prescale(self):
@@ -138,7 +179,7 @@ class Tone:
             1,
             2,
             0 if pilot else 1,
-            2 if pilot else spectral.DIVISOR,
+            2 if pilot else self.divider,
             self.ticks,
             65536 - self.ticks * 2,
             0,
@@ -168,7 +209,8 @@ def tones(low, high, density):
 
 
 @lru_cache(maxsize=128, typed=True)
-def program_tones(low, high, density, code, line_hz=50, *, adaptive=False):
+def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, averaging=Averaging()):
+    averaging.validate()
     if not supports_grid(low, high, density):
         raise ValueError("当前 IMP 傅里叶和积分时钟支持 0.1 至 100000 Hz，每十倍频程 1 至 100 点")
     low, high = single(low), single(high)
@@ -179,7 +221,15 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False):
         if high > scale + 0.0001 and low < 10 * scale - 0.0001:
             for target in fft_clock.split_targets(scale, low, high, density):
                 word, f, ticks = fft_clock.tune(target)
-                result.append(Tone(f, word, ticks, scale == 10_000))
+                result.append(
+                    Tone(
+                        f,
+                        word,
+                        ticks,
+                        scale == 10_000,
+                        accumulations=averaging.split if averaging.split != spectral.DIVISOR else None,
+                    )
+                )
     if high > 100.0001 and low < 999.9999:
         for nominal in fft_clock.decade(100, high, density):
             ideal = nominal * MID_N / 5000
@@ -188,11 +238,23 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False):
             # but do not cross an interior user floor in this receiver.
             if low > 100 and tone.synthesized < low:
                 break
-            result.append(tone)
+            result.append(
+                replace(tone, accumulations=averaging.interleaved)
+                if averaging.interleaved != MID_DIVISOR
+                else tone
+            )
     if low < 100:
         result.extend(
             lockin.tones(
-                low, high, density, preceding=bool(result), code=code, line_hz=line_hz, adaptive=adaptive
+                low,
+                high,
+                density,
+                preceding=bool(result),
+                code=code,
+                line_hz=line_hz,
+                adaptive=adaptive,
+                average=averaging.low,
+                sub_hz=averaging.sub_hz,
             )
         )
     if len(result) < 3:
@@ -215,7 +277,10 @@ class Sweep:
     range_code: int = field(default=4, kw_only=True)
     line_hz: int = field(default=50, kw_only=True)
 
+    averaging: Averaging = field(default=Averaging(), kw_only=True)
+
     def __post_init__(self):
+        object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
         imp_range.manual_sensitivity(self.range_code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):
             raise ValueError("工频仅支持 50 或 60 Hz")
@@ -236,7 +301,13 @@ class Sweep:
     @property
     def tones(self):
         return program_tones(
-            self.low, self.high, self.density, self.range_code, self.line_hz, adaptive=self.adaptive
+            self.low,
+            self.high,
+            self.density,
+            self.range_code,
+            self.line_hz,
+            adaptive=self.adaptive,
+            averaging=self.averaging,
         )
 
     def clock(self, index, prior):
@@ -271,12 +342,15 @@ class Sweep:
             external=external,
             code=self.range_code,
             line_hz=self.line_hz,
+            averaging=self.averaging,
             amplitude_mv=self.amplitude_mv,
         )
 
     def check_fixture(self, external):
         # Legacy diagnostics have a separate reviewed USB path. A
         # decodable sample grid does not authorize running it there.
+        if self.averaging != Averaging():
+            raise ValueError("台架自检不执行自定义阻抗平均设置")
         cfg = dict(method=self.method, low=self.low, high=self.high, density=self.density)
         resolve(cfg, external=external)
         if external and self.low < 100 and (self.low, self.high, self.density) not in EXTERNAL_LOW_BANDS:
@@ -460,6 +534,7 @@ class Input(spectral.WindowInput):
     code: int = 4
     line_hz: int = field(default=50, kw_only=True)
     amplitude_mv: float = field(default=5, kw_only=True)
+    averaging: Averaging = field(default=Averaging(), kw_only=True)
     has_pilot = False
 
     @property
@@ -467,7 +542,9 @@ class Input(spectral.WindowInput):
         return imp_range.manual_sensitivity(self.code)
 
     def grid(self):
-        return program_tones(self.low, self.high, self.density, self.code, self.line_hz)
+        return program_tones(
+            self.low, self.high, self.density, self.code, self.line_hz, averaging=self.averaging
+        )
 
     def tone(self, index):
         return self.grid()[index - 1]
@@ -532,6 +609,7 @@ class Input(spectral.WindowInput):
         return raw, tone.n, tone.divider
 
     def __post_init__(self):
+        object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
         if type(self.external) is not bool or self.method != "IMP":
             raise ValueError("阻抗采样路径与方法不符")
         if self.external:
@@ -590,7 +668,9 @@ class TrackingInput(Input):
     prior_code: int = field(default=imp_range.FIRST, kw_only=True)
 
     def grid(self):
-        return program_tones(self.low, self.high, self.density, 4, self.line_hz, adaptive=True)
+        return program_tones(
+            self.low, self.high, self.density, 4, self.line_hz, adaptive=True, averaging=self.averaging
+        )
 
     def tone(self, index):
         return lockin.tracked(super().tone(index), index - 1, self.prior_code, self.line_hz)

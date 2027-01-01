@@ -19,6 +19,7 @@ def main(
     sweep_auto=False,
     sweep_grid=False,
     sweep_tracking=False,
+    sweep_average=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -61,7 +62,7 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    impedance = impedance or synchronized or sweep_auto or sweep_grid or sweep_tracking
+    impedance = impedance or synchronized or sweep_auto or sweep_grid or sweep_tracking or sweep_average
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
@@ -73,6 +74,9 @@ def main(
     if sweep_grid:
         sweep = spectrum.experiment(high="620", low="0.25", ppd="7", qt="0.16")
         sweep_count = 26
+    if sweep_average:
+        sweep = spectrum.experiment(high="20000", low="0.1", ppd="2", avgHigh="0.5", avgLow="3", n1="4")
+        sweep_count = 11
     if sweep_tracking:
         sweep = spectrum.experiment(high="50", low="2.1", ppd="3", auto="on", qt="0.08")
         sweep_count = 5
@@ -396,7 +400,10 @@ def main(
             click('#methods [data-method-key="eis"]')
             until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
             values = sweep["fields"]
-            for k in ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz"):
+            settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
+            if sweep_average:
+                settings += ("avgHigh", "avgLow", "n1")
+            for k in settings:
                 selector = "#field_" + k
                 ev(
                     "document.querySelector("
@@ -717,6 +724,8 @@ def main(
             return
         if impedance:
             amplitude_label = "交流有效值 7.5 mV" if synchronized or sweep_auto else "交流有效值 5 mV"
+            if sweep_average:
+                assert ev(visible("最长单窗积分约 40")) and ev(visible("有效累加次数"))
             if sweep_auto:
                 assert ev(visible("同一频点降档重读"))
             if sweep_tracking:
@@ -755,6 +764,9 @@ def main(
                 assert phase["elapsed_s"] >= 0.16
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
                 assert len(items[0][0].frames[-1]) == 50
+            if sweep_average:
+                assert items[0][0].source["累积除数"][:5].tolist() == [32, 32, 32, 15, 15]
+                assert items[0][0].source["累加周期数"][-6:].tolist() == [96, 30, 9, 3, 4, 4]
             if sweep_tracking:
                 assert items[0][1][3][-1] == 2.0833334922790527
                 assert items[0][0].metadata["计划点数"] is None
@@ -1055,6 +1067,11 @@ if __name__ == "__main__":
         "--sweep-tracking",
         action="store_true",
         help="Verify automatic line synchronization and variable sweep count",
+    )
+    mode.add_argument(
+        "--sweep-average",
+        action="store_true",
+        help="Exercise averaging and integration cycles across EIS receivers",
     )
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(

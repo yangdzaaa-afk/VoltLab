@@ -1084,10 +1084,26 @@ function showSampleImpedance(box, program) {
       t(' s，按 1 mA/V 单独监测电流。阻抗采样和计时从静置结束后开始。',
         ' s at 1 mA/V. Keep the current readings separate and start the impedance clock after the hold.')))
   }
+  if (program.averaging) {
+    const avg = program.averaging
+    const counts = []
+    if (avg.splitCount) counts.push(t('高频 FFT ', 'High FFT ') + avg.high + ' × → ' + avg.splitCount +
+      (avg.splitCount === 63 ? t('（上限）', ' (limit)') : ''))
+    if (avg.interleavedCount) counts.push(t('交织 FFT ', 'Interleaved FFT ') + avg.low + ' → ' + avg.interleavedCount +
+      (avg.interleavedCount === 255 ? t('（上限）', ' (limit)') : ''))
+    if (counts.length) box.append(el('p', t('平均设置与有效累加次数　', 'Averaging and effective counts  ') + counts.join(' · ')))
+    const cycles = []
+    if (avg.phaseFactor) cycles.push('1–100 Hz × ' + avg.phaseFactor)
+    if (avg.phaseCycles) cycles.push('0.1–1 Hz × ' + avg.phaseCycles)
+    if (cycles.length) box.append(el('p', t('每个频点的周期倍数　', 'Cycles multiplier per point  ') + cycles.join(' · ')))
+    if (avg.interleavedCount > 5) box.append(el('p', t('交织 FFT 每窗约 ', 'Interleaved FFT takes about ') +
+      Math.ceil(avg.maxInterleavedSeconds * 100) / 100 + t(' 秒，另需传输数据。', ' s per window plus transfer time.')))
+    box.append(el('p', t('停止请求在当前窗收完后执行。软件收到原码后才能检查电流是否越限。', 'Stop takes effect at the end of a window. Software checks current after receiving the raw data.')))
+  }
   if (program.longestIntegrationS) {
     const seconds = Math.ceil(program.longestIntegrationS * 100) / 100
     box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + seconds +
-      t(' 秒。点停止后会收完当前窗再退出。', ' s. Stop waits for the active window to finish.')))
+      (program.averaging ? t(' 秒。', ' s.') : t(' 秒。点停止后会收完当前窗再退出。', ' s. Stop waits for the active window to finish.'))))
   }
   if (program.lineFrequencyHz) {
     const details = el('details')
@@ -1331,7 +1347,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     }
     box.append(el('p', instrumentLabel('检查窗为 100 µA、0.05 V。退出未确认时请保持模拟池接线并现场核实。', 'Check limits are 100 µA and 0.05 V. If exit is unconfirmed, keep the dummy connected and check the instrument on site.')))
   }
-  if ((we1 || sample) && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('低频首次载入波形表约需12秒；停止时等待当前完整窗结束，0.1 Hz 可能需十余秒。已收完整窗会保存。', 'Initial low-frequency waveform load takes about 12 s. Stop waits for the current complete window, potentially over 10 s at 0.1 Hz; completed windows are retained.')))
+  if ((we1 || sample) && Number(reviewed.raw?.low) < 100 && reviewed.frequencyHz?.length) box.append(el('p', instrumentLabel('载入低频波形表约需 12 秒。停止后保留已收齐的测量窗。', 'Loading the low-frequency waveform takes about 12 s. Completed windows are retained on stop.')))
   const switchCP = reviewed.nativeCP?.switch === 'potential'
   if (switchCP) {
     const c = reviewed.nativeCP

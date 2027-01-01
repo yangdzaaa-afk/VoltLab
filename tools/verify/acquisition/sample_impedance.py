@@ -48,7 +48,7 @@ class ManualTrial(fr.Sweep):
         return driver.SweepInput(**asdict(spec), limits=driver.Limits(0.03, 1.0))
 
 
-def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
+def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5, **settings):
     row = experiment(
         amp=str(amplitude),
         lineHz=str(hz),
@@ -57,6 +57,7 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
         low=str(low),
         high=str(high),
         sens=f"1e-{code}",
+        **settings,
     )
     plan, program, audit = sample_route.resolve(row)
     preview = compile_requests(audit)
@@ -64,6 +65,7 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5):
     assert program["sensitivityAV"] == preview["fixedSensitivityAV"] == 10.0**-code
     assert preview["frequencyHz"] == program["frequencyHz"]
     assert preview.get("integrationCycles") == program.get("integrationCycles")
+    assert preview.get("averaging") == program.get("averaging")
     p = ManualTrial(**asdict(plan))
     adc = dict(zero=0.0, gain=1.0)
     # Use identical, in-scale ADC patterns. Changing current sensitivity
@@ -213,6 +215,32 @@ def sweep_grids(exe):
     )
     results = [manual_one(exe, *args) for args in cases]
     return len(results), sum(n for n, _ in results), sum(k for _, k in results)
+
+
+def average_sweeps(exe):
+    from .imp_tracking import case
+
+    forbid_serial()
+    for code, hz, ppd, hi, lo, cycles in (
+        (4, 50, 2, 0.5, 3, 4),
+        (8, 60, 3, 0.1, 7, 25),
+        (5, 50, 2, 4, 256, 25),
+        (10, 50, 5, 0.97, 1, 3),
+    ):
+        settings = dict(avgHigh=str(hi), avgLow=str(lo), n1=str(cycles))
+        print("Manual IMP", hi, lo, cycles, manual_one(exe, code, 0.1, 100000, hz, ppd, **settings))
+    for lower, upper, ppd, loads, hi, lo, n in (
+        (0.1, 100000, 2, [1000], 0.25, 4, 3),
+        (0.1, 50, 3, [1e6], 1, 256, 25),
+        (1, 800, 3, [1e3], 1, 7, 1),
+    ):
+        print(
+            "Auto IMP",
+            hi,
+            lo,
+            n,
+            case(exe, lower, upper, ppd, loads, avgHigh=str(hi), avgLow=str(lo), n1=str(n)),
+        )
 
 
 def amplitude_sweeps(exe):
@@ -371,11 +399,19 @@ if __name__ == "__main__":
     mode.add_argument(
         "--grid", action="store_true", help="Check sample IMP grids and receiver boundaries"
     )
+    mode.add_argument(
+        "--averaging",
+        action="store_true",
+        help="Check all IMP averaging controls and feedback with synthetic signals",
+    )
     mode.add_argument("--quiet", action="store_true", help="Check impedance holds and stops")
     mode.add_argument("--fixed", action="store_true", help="Check manual IMPE/IMPT selectors")
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    if args.averaging:
+        average_sweeps(args.exe)
+        raise SystemExit(0)
     if args.quiet:
         replay = monitored
     elif args.grid:

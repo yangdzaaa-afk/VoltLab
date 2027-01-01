@@ -99,8 +99,8 @@ class PhaseHost(MidHost):
         return len(probes), codes, len(self.records)
 
 
-def case(exe, low, high, ppd, loads, edges=(), hz=50):
-    row = experiment(low=str(low), high=str(high), ppd=str(ppd), auto="on", lineHz=str(hz))
+def case(exe, low, high, ppd, loads, edges=(), hz=50, **fields):
+    row = experiment(low=str(low), high=str(high), ppd=str(ppd), auto="on", lineHz=str(hz), **fields)
     p, program, _ = sample_route.resolve(row)
     env = dict(minPotentialV=-0.4, maxPotentialV=0.4, maxCurrentA=0.03)
     spec, _, _ = sample_impedance.parameters(p, program, ROWS, 1.0, env)

@@ -6,7 +6,7 @@ from math import sqrt
 from voltlab.acquisition.checks import fft_clock, frequency, impt_clock, spectral
 from voltlab.data.impedance_program import legacy_biases
 
-from .bench_impedance import impedance, number
+from .bench_impedance import impedance, integer, number
 
 METHODS = frozenset(("eis", "impe", "impt"))
 
@@ -34,6 +34,32 @@ def sweep(fields, cfg):
         automatic=fields["auto"] == "on",
         range_code=sweep_code(fields),
         line_hz=int(hz),
+        averaging=frequency.Averaging(
+            float(number(fields["avgHigh"])),
+            integer(fields["avgLow"], "低频平均数"),
+            integer(fields["n1"], "低频周期数"),
+        ),
+    )
+
+
+def averaging(plan):
+    a = plan.averaging
+    if a == frequency.Averaging():
+        return {}
+    tones = plan.tones
+    split = any(not t.integrated and not t.interleaved for t in tones)
+    mid = any(t.interleaved for t in tones)
+    return dict(
+        averaging=dict(
+            high=a.high,
+            low=a.low,
+            subHz=a.sub_hz,
+            splitCount=a.split if split else None,
+            interleavedCount=a.interleaved if mid else None,
+            phaseFactor=a.low if any(t.integrated and t.decade < 3 for t in tones) else None,
+            phaseCycles=a.sub_hz if any(t.integrated and t.decade == 3 for t in tones) else None,
+            maxInterleavedSeconds=frequency.MID_N * a.interleaved / 5000 if mid else 0.0,
+        )
     )
 
 
@@ -78,7 +104,7 @@ def resolve(audit):
     dc = [start]
     if method == "IMP":
         plan = sweep(fields, cfg)
-        details.update(synchronization(plan), excitationBands=plan.excitation_bands())
+        details.update(synchronization(plan), **averaging(plan), excitationBands=plan.excitation_bands())
         tones = plan.tones
         phase = [t for t in tones if t.integrated]
         if phase:

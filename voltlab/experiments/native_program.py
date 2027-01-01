@@ -323,7 +323,9 @@ def compile_requests(audit, *, coeff=None):
                 sweep = sample_impedance.sweep(f, cfg)
                 code, tones = sweep.range_code, sweep.tones
                 out.update(
-                    sample_impedance.synchronization(sweep), excitationBands=sweep.excitation_bands()
+                    sample_impedance.synchronization(sweep),
+                    **sample_impedance.averaging(sweep),
+                    excitationBands=sweep.excitation_bands(),
                 )
                 if not cfg.get("automatic"):
                     out.update(

@@ -107,11 +107,13 @@ def impedance(method, raw, *, external=False, sample=False):
             raise ValueError("内阻路径仅核对了 0 V 起点")
         options["dc_mv"] = start
     if method == "eis":
-        if (
-            raw["impedance"] != "ft"
-            or any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5"))
-        ):
-            raise ValueError("IMP 仅核对了傅里叶高频路径及单次平均、单周期设置")
+        if raw["impedance"] != "ft":
+            raise ValueError("IMP 目前支持傅里叶高频路径，单频和恒流模式尚未接入")
+        if sample and external:
+            if any(number(raw[k]) != 1 for k in ("n2", "n3", "n4", "n5")):
+                raise ValueError("低于 0.1 Hz 的积分时钟尚未接入，暂不支持这些频段的周期设置")
+        elif any(number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5")):
+            raise ValueError("台架 IMP 仅核对了单次平均、单周期设置")
         high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
         if sample and external:
             return dict(method="IMP", low=numeric_mv(low), high=numeric_mv(high), density=ppd, **options)
