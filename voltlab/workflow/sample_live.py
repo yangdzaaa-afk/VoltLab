@@ -25,6 +25,7 @@ from voltlab.workflow import (
 )
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
+from voltlab.workflow.storage import window_log
 from voltlab.workflow.streaming import Stream
 
 
@@ -54,6 +55,7 @@ class SampleStream(Stream):
         self.bulk = None
         self.stripping = None
         self.spectrum = None
+        self.journal = window_log.Journal() if self.program.get("windowJournal") else None
         self.pulses = None
         self.mixed = None
         self._preview_until = 0.0
@@ -442,6 +444,11 @@ class SampleStream(Stream):
             )
         if self.stripping and self.native.depositing:
             self.info["沉积标定"] = self.trace["series"]["deposition_calibration"]
+        if self.journal is not None:
+            # Keep the exact calibration and receiver even if the application
+            # exits before a terminal receipt can be made. No completed exit is
+            # implied by this initialization snapshot.
+            self.info["样品采集核查"] = window_log.header(self.trace)
         self._calibrated.set()
         self._updated.set()
         # As in WE1, establish the initial durable record before enabling the
@@ -482,6 +489,16 @@ class SampleStream(Stream):
 
     def view(self):
         items, info, all_items, options = super().view()
+        if self.method == "IMPT" and info["state"] == "running":
+            windows = self.trace.get("series", {}).get("timed_windows")
+            if windows:
+                event = windows[-1]
+                info["capture"]["timedWindow"] = dict(
+                    complete=event["index"],
+                    elapsed=event["received_s"],
+                    logical=event["logical_ms"] / 1000,
+                    target=self.native.duration_ms / 1000,
+                )
         if self.noise and info["state"] == "running" and not self.count:
             msg = {
                 "quiet": "ECN 静置中",
@@ -589,9 +606,14 @@ class SampleStream(Stream):
             self.count += 1
         self._updated.set()
 
-    def _save(self, state=None, *, description=None):
+    def _save(self, state=None, *, description=None, terminal=False):
         counts = self._counts()
         items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        if self.journal is not None:
+            feed = self.trace.get("series", {}).get("timed_windows")
+            items[0][0].metadata[window_log.FIELD] = self.journal.checkpoint(
+                feed, counts[0], final=terminal
+            )
         meta = describe_items(items, planned=self.source.lengths if self.phased else self.total)
         if self.recorder is None:
             self.recorder = Recorder(
@@ -679,6 +701,9 @@ class SampleStream(Stream):
                     changed = count != (sum(self.counts) if self.phased else self.counts[0]) or bool(
                         self.pending
                     )
+                if self.journal is not None:
+                    feed = self.trace.get("series", {}).get("timed_windows")
+                    changed |= isinstance(feed, window_log.Feed) and feed.ready(count)
                 if changed:
                     self._save()
                     last = monotonic()
@@ -807,7 +832,7 @@ class SampleStream(Stream):
             if worker.ident is not None:
                 worker.join()
             self.waiting = ""
-            self.info["样品采集核查"] = deepcopy(self.trace)
+            self.info["样品采集核查"] = window_log.header(self.trace)
             self.info["采集退出"] = self.trace.get("exit_sequence", "未启动")
             if type(self.trace.get("closed")) is bool:
                 self.info["端口关闭"] = self.trace["closed"]
@@ -817,11 +842,12 @@ class SampleStream(Stream):
                 self.error = (self.error + "。退出未确认，请保持接线并核实工作站状态").strip("。 ")
                 done = False
             try:
-                if self.count:
+                keep_journal = self.journal is not None and self.recorder is not None
+                if self.count or keep_journal:
                     final = "complete" if done else None if self.error else "stopped"
                     if final:
                         self.info[sample_bytes.FIELD] = self._digest.hexdigest()
-                    self._save(final, description="异常中断" if self.error else None)
+                    self._save(final, description="异常中断" if self.error else None, terminal=True)
                 if max(self._counts()) >= 2:
                     items, settings, result = load(self.path, raw_sample_channels=True)
                     if (
@@ -830,12 +856,12 @@ class SampleStream(Stream):
                         or settings["conditionsFrom"] != self.audit["inputPlan"]
                     ):
                         raise IOError("样品记录重开不一致")
-                else:
+                elif not keep_journal:
                     path = self.path.parent / (self.path.stem + ".sample-usb.json")
                     path.write_text(
                         json.dumps(
                             dict(
-                                trace=self.trace,
+                                trace=window_log.startup_evidence(self.trace),
                                 count=self.count,
                                 error=self.error,
                                 row=self.audit["inputPlan"],
@@ -867,7 +893,7 @@ class SampleStream(Stream):
             finally:
                 if self.recorder is not None:
                     self.recorder.close()
-                    if not self.count:
+                    if not self.count and self.journal is None:
                         self.path.unlink(missing_ok=True)
                 with self.lock:
                     self.state = "complete" if done else "error" if self.error else "stopped"

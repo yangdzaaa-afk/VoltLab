@@ -10,7 +10,7 @@ from voltlab.data import TraceName, phases
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.prefix import visible_name
 
-from . import waveforms
+from . import waveforms, window_log
 
 
 def encode(value):
@@ -126,6 +126,7 @@ def read_channels(
         if current
         else "select pos,raw,null from chunks where series=? order by pos"
     )
+    shared_windows = {}
     for i, (label, rate, k, n, cols, *extra) in enumerate(rows):
         name = TraceName(label)
         name.scan = rate
@@ -134,6 +135,7 @@ def read_channels(
         # Early USB resistor recordings stored the list hint in V/s. Only
         # correct that field when both original mV/s settings agree.
         meta = name.metadata or {}
+        window_log.read(db, i, meta)
         check = meta.get("检查设置")
         speed = meta.get("扫速 / (mV/s)")
         if (
@@ -226,7 +228,8 @@ def read_channels(
             raise ValueError("记录长度与清单不匹配")
         size = waveforms.width(name.metadata)
         if size is not None:
-            name.frames = waveforms.read(db, i, len(arr), size)
+            paged = k == "ZT" and name.technique == "IMPT" and meta.get("分块原始窗") is True
+            name.frames = waveforms.read(db, i, len(arr), size, shared=shared_windows if paged else None)
         if counts is not None:
             if type(counts[i]) is not int or not (0 if separate else 2) <= counts[i] <= len(arr):
                 raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")

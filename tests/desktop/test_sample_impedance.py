@@ -12,12 +12,12 @@ from voltlab.desktop.controllers import capture
 from voltlab.workflow import sessions, worklist
 
 
-def launch(api, monkeypatch, row, fault=None):
+def launch(api, monkeypatch, row, fault=None, *, window_ms=1250):
     monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
     clock = [0.0]
     if row["tech"] == "impt":
         monkeypatch.setattr(spectral, "perf_counter", lambda: clock[0])
-    instance = peer.transcript(row, fault, clock=clock)
+    instance = peer.transcript(row, fault, clock=clock, window_ms=window_ms)
     api._capture.sample_binding = instance
     review = ok(api, "instrumentPlanReview", dict(row=row, scope="sample"))
     assert not instance.wire.at
@@ -1482,3 +1482,271 @@ def test_fixed_phase_divider_words_and_guard_limits():
     assert rx.synthesized == pytest.approx(0.001, rel=0.00002)
     with pytest.raises(ValueError, match="48 位"):
         fixed_phase.tone(0.0001, 100, 8)
+
+
+@pytest.mark.parametrize(
+    ("freq", "duration", "spacing", "elapsed_ms"),
+    [
+        ("0.001", "86400", "20000", 1_001_000),
+        ("0.0001", "500000", "1", 10_001_000),
+    ],
+)
+def test_long_phase_storage_and_real_elapsed(api, monkeypatch, freq, duration, spacing, elapsed_ms):
+    row = peer.experiment("impt", freq=freq, duration=duration, zdt=spacing)
+    run, wire, status = launch(api, monkeypatch, row, window_ms=elapsed_ms)
+    assert run.state == "complete", (run.error, wire.at, len(wire.events), run.count)
+    items, options, state = sessions.load(run.path)
+    assert state == "complete" and options["conditionsFrom"] == row
+    assert run.count == status["points"] == len(items[0][0].frames)
+    assert items[0][1][1][-1] >= float(duration)
+    logical = items[0][0].source["原厂逻辑时间 / s"]
+    assert logical[-2] < float(duration) <= logical[-1]
+    assert logical[0] == int(spacing)
+    assert items[0][1][1][0] == pytest.approx(
+        np.ceil(int(spacing) * 1000 / elapsed_ms) * elapsed_ms / 1000
+    )
+    assert all(n.frames == items[0][0].frames for n, _ in items)
+    assert wire.at == len(wire.events)
+
+
+@pytest.mark.parametrize(
+    ("freq", "auto", "interval", "duration", "elapsed_ms", "fault"),
+    [
+        ("0.01", "on", "211", "4800", 101_000, "phase_rise"),
+        ("2361", "off", "1800", "7200", 600_000, None),
+        ("487.75", "on", "10800", "86400", 5_400_000, None),
+        ("12345", "on", "1800", "7200", 600_000, "fixed_track"),
+    ],
+)
+def test_long_timed_queue_storage(
+    api, sample, monkeypatch, tmp_path, freq, auto, interval, duration, elapsed_ms, fault
+):
+    import sqlite3
+
+    from voltlab.workflow.storage import project, window_log
+
+    original = peer.transcript
+
+    def fast(row, _, *, clock):
+        def advance(seconds):
+            clock[0] += seconds
+
+        monkeypatch.setattr(spectral, "sleep", advance)
+        return original(row, fault, clock=clock, window_ms=elapsed_ms)
+
+    monkeypatch.setattr(peer, "transcript", fast)
+    calls, rows = sample
+    rows[:] = [peer.experiment("impt", freq=freq, auto=auto, zdt=interval, duration=duration)]
+    g, p = prepare(api, rows)
+    started = next_(api, p)
+    _, out = finished(api, p, started, timeout=25)
+    run = api._session
+    assert out["state"] == "complete", (run.error, out)
+    assert len(calls) == 1 and calls[0].at == len(calls[0].events)
+    step = worklist.load(g["key"])["steps"][0]
+    path = worklist.record_path(step)
+    items, options, status = sessions.load(path)
+    assert status == "complete" and options["conditionsFrom"] == rows[0]
+
+    def verify(items):
+        name = items[0][0]
+        assert all(n.frames is name.frames for n, _ in items)
+        trace = window_log.expand(name.metadata, run.native)
+        events = trace["series"]["timed_windows"]
+        assert len(name.frames) == sum(x["stored"] for x in events)
+        assert all(
+            len(bytes.fromhex(x["raw_hex"])) == run.native.receiver.size
+            for x in events
+            if not x["stored"]
+        )
+        assert events[-1]["ending"] and len(events) > len(name.frames)
+        assert trace["steps"][-1]["complete"]
+        if fault:
+            assert (
+                len(trace["series"]["phase_changes" if fault == "phase_rise" else "fixed_changes"]) >= 2
+            )
+
+    verify(items)
+    copy = tmp_path / "window-project.vlt"
+    project.write(copy, items, {})
+    verify(project.read(copy)[0])
+    with sqlite3.connect(path) as db:
+        db.execute("delete from impt_log where lane=1 and pos=0")
+    db.close()
+    with pytest.raises(ValueError, match="定时"):
+        sessions.load(path)
+
+
+def _interrupt_timed_record(folder):
+    """Run only in a dedicated subprocess, with an injected byte transcript."""
+    import os
+    from pathlib import Path
+    from threading import Event
+
+    import serial
+
+    from voltlab.desktop.app import Api
+    from voltlab.workflow.storage import window_log
+
+    destination = Path(folder)
+    if destination.name != "private-impt" or any(destination.iterdir()):
+        raise ValueError("unexpected test location")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no port or station in this test")
+
+    serial.Serial = forbidden
+    capture.station.configured = forbidden
+    capture.candidates = lambda: ["COM8"]
+    capture.device_gate.blocked = lambda port: False
+    sessions.home = lambda: destination
+    clock = [0.0]
+    spectral.perf_counter = lambda: clock[0]
+    row = peer.experiment("impt", duration="7200", zdt="1800", freq="2361")
+    app = Api()
+    binding = peer.transcript(row, clock=clock, window_ms=600000)
+    app._capture.sample_binding = binding
+    read = binding.wire.read
+    writer = window_log.write
+    ready = Event()
+
+    def step(size):
+        # Hold the next pilot until both unselected windows after the second point are durable.
+        if clock[0] == 4800:
+            assert ready.wait(4)
+        return read(size)
+
+    binding.wire.read = step
+
+    def interrupt(db, meta):
+        writer(db, meta)
+        stamp = meta[0][6][window_log.FIELD]
+        n = stamp["windows"][1]
+        if n == 8:
+            ready.set()
+        if n >= 9:
+            assert db.in_transaction
+            # Flush dirty pages before simulating abrupt process loss.
+            db.execute("pragma cache_size=1")
+            db.execute("pragma shrink_memory")
+            os._exit(73)
+
+    window_log.write = interrupt
+    review = ok(app, "instrumentPlanReview", dict(row=row, scope="sample"))
+    ok(
+        app,
+        "instrumentPlanStart",
+        dict(
+            port="COM8",
+            token=review["token"],
+            scope="sample",
+            paper={},
+            confirmed=True,
+            acceptVariableEndpoint=True,
+        ),
+    )
+    app._session.thread.join(15)
+    raise AssertionError((app._session.state, app._session.error))
+
+
+def test_long_capture_recovers_only_committed_windows(tmp_path):
+    import subprocess
+    import sys
+    from hashlib import sha256
+    from pathlib import Path
+
+    from voltlab.workflow.storage import window_log
+
+    folder = tmp_path / "private-impt"
+    folder.mkdir()
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys; from tests.desktop.test_sample_impedance import _interrupt_timed_record as run;run(sys.argv[1])",
+            str(folder),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        timeout=30,
+        capture_output=True,
+    )
+    assert child.returncode == 73, child.stderr.decode(errors="replace")[-500:]
+    (path,) = folder.glob("*.vlt")
+    before = {f: sha256(f.read_bytes()).digest() for f in folder.iterdir() if f.is_file()}
+    items, _, state = sessions.load(path)
+    assert state == "incomplete"
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    assert trace["series"]["spec"]["method"] == "IMPT" and trace["calibration"]["words"]
+    assert trace.get("exit_sequence") != "sent"
+    receipt = name.metadata[window_log.FIELD]
+    windows = receipt.rows("windows")
+    assert len(windows) == 8 and [w["stored"] for w in windows] == [
+        False,
+        False,
+        True,
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert len(name.frames) == 2 and items[0][1][1].tolist() == [1800.0, 3600.0]
+    assert all(n.frames is name.frames for n, _ in items)
+    saved = iter(name.frames)
+    for w in windows:
+        raw = next(saved) if w["stored"] else bytes.fromhex(w["raw_hex"])
+        assert len(raw) == 12296 and sha256(raw).hexdigest() == w["sha256"]
+    assert all(sha256(f.read_bytes()).digest() == digest for f, digest in before.items())
+
+
+def test_long_timed_clock_validates_late_window_without_materializing_series():
+    from voltlab.acquisition import sample_impedance
+    from voltlab.workflow.components import SpectralComponents
+
+    row = peer.experiment("impt", freq="487.75", auto="on", duration="500000", zdt="20000")
+    plan, _, _ = peer.sample_route.resolve(row)
+    receiver = sample_impedance.TimedInput(
+        plan.method,
+        plan.count,
+        plan.frequency,
+        0.0,
+        1.0,
+        0.0,
+        1.0,
+        external=True,
+        code=plan.range_code,
+        voltage_gain=plan.ac.gain,
+        limits=sample_impedance.Limits(0.001, 0.2),
+    )
+    pair = peer.fixed_point(plan, 1)
+    assert plan.count > 500000
+    assert receiver.sample(pair, plan.count)[0].index == plan.count
+    with pytest.raises(ValueError, match="点号"):
+        receiver.sample(pair, plan.count + 1)
+    assert len(SpectralComponents(plan, "elapsed").values) == 26
+
+
+def test_long_timed_failure_preserves_first_fault_and_separate_shutdown(api, monkeypatch):
+    transcript = peer.transcript
+
+    def with_failed_exit(*a, **kw):
+        instance = transcript(*a, **kw)
+        wire = instance.wire
+        wire.events[wire.finish_at] = (b"\x55", b"\x00")
+        return instance
+
+    monkeypatch.setattr(peer, "transcript", with_failed_exit)
+    row = peer.experiment("impt", freq="487.75", auto="on", duration="86400", zdt="10800")
+    run, wire, _ = launch(api, monkeypatch, row, "raw", window_ms=1_800_000)
+    assert run.state == "error" and run.count == 0
+    assert "原码超出累加范围" in run.error and "退出未确认" in run.error, run.error
+    assert run.trace["exit_error"] != run.trace["series"]["failure"]["message"]
+    assert run.trace["closed"] and run.trace["exit_sequence"] == "pending"
+    assert wire.at == wire.finish_at + 1
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(run.path)) as db:
+        assert db.execute("select count(*) from impt_log where lane=1").fetchone()[0] >= 1

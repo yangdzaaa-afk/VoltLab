@@ -8,6 +8,7 @@ from hashlib import sha256
 import numpy as np
 
 from voltlab.acquisition.checks import impt_clock
+from voltlab.workflow.storage.window_log import Rows
 
 
 def same(a, b):
@@ -16,7 +17,7 @@ def same(a, b):
     )
 
 
-def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
+def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None, on_store=None):
     """Rebuild every storage/termination decision from preserved raw-window timing.
 
     A marked prefix may lack later selected waveform blobs; never invent them.
@@ -28,11 +29,12 @@ def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
         or md.get("保护窗数") != plan.count
         or md.get("设定存点间隔 / s") != plan.spacing_ms / 1000
         or md.get("设定逻辑时长 / s") != plan.duration_ms / 1000
-        or type(events) is not list
+        or type(events) not in (list, Rows)
         or not 1 <= len(events) <= plan.count
     ):
         raise ValueError("IMPT 原厂定时计划或完整窗记录异常")
     clock = impt_clock.Clock(plan.spacing_ms, plan.duration_ms, **plan.clock_options)
+    incoming = iter(frames)
     previous, selected = -1, []
     for i, event in enumerate(events, 1):
         if type(event) is not dict:
@@ -42,9 +44,10 @@ def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
             raise ValueError("IMPT 窗口时间戳异常")
         previous = arrival
         outcome = clock.feed(decision)
-        if not same({k: event[k] for k in asdict(outcome)}, asdict(outcome)):
+        expected = asdict(outcome)
+        if not same({k: event[k] for k in expected}, expected):
             raise ValueError("IMPT 原始逻辑时间或存点判定复算不符")
-        keys = set(asdict(outcome)) | {"received_s", "decision_ms", "sha256"}
+        keys = set(expected) | {"received_s", "decision_ms", "sha256"}
         if not outcome.stored:
             keys.add("raw_hex")
         if (
@@ -54,7 +57,7 @@ def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
         ):
             raise ValueError("IMPT 完整窗原始证据列异常")
         if outcome.stored:
-            raw = frames[len(selected)] if len(selected) < len(frames) else None
+            raw = next(incoming, None)
             if raw is None and not prefix:
                 raise ValueError("IMPT 已存完整窗缺少原始字节")
             selected.append((arrival, outcome.native_seconds))
@@ -65,7 +68,9 @@ def timed_audit(md, plan, spec, frames, state, prefix, *, codecs=None):
         if raw is not None:
             if sha256(raw).hexdigest() != event["sha256"]:
                 raise ValueError("IMPT 完整窗原码摘要不符")
-            (codecs[i - 1] if codecs is not None else spec).sample(raw, i)
+            point = (codecs[i - 1] if codecs is not None else spec).sample(raw, i)
+            if on_store is not None and outcome.stored:
+                on_store(len(selected) - 1, arrival, point, arrival, native_time=outcome.native_seconds)
     if len(selected) < len(frames) or not prefix and len(selected) != len(frames):
         raise ValueError("IMPT 实收存点数与原始定时窗不符")
     if state == "complete" and not prefix:

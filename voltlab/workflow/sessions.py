@@ -13,7 +13,7 @@ from pathlib import Path
 from voltlab.data import phases
 from voltlab.workflow import record_quality, we1_data
 from voltlab.workflow.prefix import visible_name
-from voltlab.workflow.storage import retention
+from voltlab.workflow.storage import retention, window_log
 from voltlab.workflow.storage.archive_identity import mark_managed
 from voltlab.workflow.storage.channels import (
     create_chunks,
@@ -376,6 +376,7 @@ class Recorder:
                         meta = [(*r[:3], planned[i], *r[4:]) for i, r in enumerate(meta or self.meta)]
                 db.execute("update run set state=?", (state,))
             if meta is not None:
+                window_log.write(db, meta)
                 db.execute("update run set meta=?", (encode(meta),))
         self.counts = next_counts
         if meta is not None:

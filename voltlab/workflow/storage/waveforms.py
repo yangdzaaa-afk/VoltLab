@@ -8,6 +8,8 @@ import hashlib
 import sqlite3
 import struct
 
+from .window_frames import MAX_STORED, Buffer, Frames
+
 FIELD = "原始采样窗 / B"
 MAX_WIDTH = 131072
 MAX_BYTES = 128 * 1024 * 1024
@@ -42,6 +44,15 @@ def check(size, frames, count, *, start=0):
     if size is None:
         if frames is not None:
             raise ValueError("未登记的原始采样窗")
+    elif isinstance(frames, Frames):
+        # The sealed buffer has checked every byte count at append time.
+        if (
+            type(size) is not int
+            or size != frames.width
+            or len(frames) != count
+            or start + count > MAX_STORED
+        ):
+            raise ValueError("定时原始采样窗与数据点不匹配")
     elif (
         not isinstance(frames, tuple)
         or len(frames) != count
@@ -65,11 +76,27 @@ def add(db, series, at, frames):
         db.execute("insert into wave_index values(?,?,?)", (series, i, key))
 
 
-def read(db, series, count, size):
-    if type(size) is int and size * count > MAX_BYTES:
-        raise ValueError("原始采样窗超过记录上限")
-    out = []
+def read(db, series, count, size, *, shared=None):
+    if shared is not None:
+        if count > MAX_STORED:
+            raise ValueError("IMPT 记录超过原厂存点范围")
+        out = Buffer(size)
+    else:
+        if type(size) is int and size * count > MAX_BYTES:
+            raise ValueError("原始采样窗超过记录上限")
+        out = []
     try:
+        if shared is not None and (cached := shared.get((size, count))):
+            first, view = cached
+            # A synchronized channel may share already verified bytes only
+            # after every ordering key and digest has also been matched.
+            total, matched, unique = db.execute(
+                "select count(*),count(b.pos),count(distinct a.pos) from wave_index a left join wave_index b "
+                "on b.series=? and b.pos=a.pos and b.hash=a.hash where a.series=?",
+                (first, series),
+            ).fetchone()
+            if total == matched == unique == count:
+                return view
         rows = db.execute(
             "select pos,w.hash,case when length(d.raw)<=? then d.raw end "
             "from wave_index w left join wave_data d on w.hash=d.hash "
@@ -87,10 +114,16 @@ def read(db, series, count, size):
             ):
                 raise ValueError(f"第 {series + 1} 条曲线原始采样窗校验失败")
             out.append(raw)
+            if shared is not None and len(out) % 64 == 0:
+                out.prefix(len(out))
     except sqlite3.Error as exc:
         raise ValueError("找不到完整的原始采样窗") from exc
     if len(out) != count:
         raise ValueError("原始采样窗缺失")
+    if shared is not None:
+        view = out.prefix(count)
+        shared[(size, count)] = series, view
+        return view
     return tuple(out)
 
 

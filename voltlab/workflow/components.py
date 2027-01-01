@@ -7,6 +7,8 @@ from voltlab.acquisition.decoders.fft_adc import SPECTRAL_FIELDS
 from voltlab.acquisition.decoders.pulse_adc import GROUPS, TIMED, WIDTH
 from voltlab.data import TraceName
 
+from .storage.window_frames import Buffer, Frames
+
 
 def group_labels(method, kind):
     if (method, kind) in (("IMPE", "ZE"), ("IMPT", "ZT")):
@@ -107,10 +109,24 @@ class SpectralComponents(Components):
             ]
         if self.timed:
             self.names.append("原厂逻辑时间 / s")
-        self.values = np.empty((plan.count, 1 + self.n + len(self.names)), dtype=float)
-        self.frames = []
+        capacity = plan.count
+        if self.timed and plan.paged:
+            # Each accepted point advances the logical clock by at least the
+            # requested spacing. Include the final whole-second crossing.
+            from math import ceil
+
+            from voltlab.acquisition.decoders.adc import single
+
+            seconds = ceil(single(plan.duration_ms / 1000))
+            capacity = min(capacity, int(seconds / single(plan.spacing_ms / 1000)) + 1)
+        self.values = np.empty((capacity, 1 + self.n + len(self.names)), dtype=float)
+        self.frames = Buffer(self.size) if self.timed and plan.paged else []
 
     def append(self, index, x, point, raw, elapsed, *, native_time=None):
+        self.reading(index, x, point, elapsed, native_time=native_time)
+        self.frames.append(bytes(raw))
+
+    def reading(self, index, x, point, elapsed, *, native_time=None):
         packet, pilot = point
         if self.timed != (type(native_time) is int):
             raise ValueError("定时阻抗原厂逻辑时间缺失或不应存在")
@@ -123,11 +139,15 @@ class SpectralComponents(Components):
             *pilot,
             *((native_time,) if self.timed else ()),
         )
-        self.frames.append(bytes(raw))
 
     def items(self, title, count, meta):
         items = super().items(title, count, meta)
-        frames = tuple(self.frames[:count])
+        if isinstance(self.frames, Buffer):
+            frames = self.frames.prefix(count)
+        elif isinstance(self.frames, Frames):
+            frames = self.frames[:count]
+        else:
+            frames = tuple(self.frames[:count])
         for name, _ in items:
             name.frames = frames
         return items

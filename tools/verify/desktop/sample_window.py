@@ -25,6 +25,7 @@ def main(
     sweep_fast=False,
     fixed_fft=None,
     fixed_phase=None,
+    long_impt=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -67,7 +68,7 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    fixed_fft = fixed_fft or fixed_phase
+    fixed_fft = fixed_fft or fixed_phase or ("impt" if long_impt else None)
     impedance = (
         impedance
         or synchronized
@@ -114,6 +115,9 @@ def main(
         sweep_count = 5 if fixed_fft == "impe" else 2
         if fixed_phase:
             sweep["fields"].update(freq="7.3", zcycles="3", lineHz="60")
+        if long_impt:
+            sweep["fields"].update(duration="86400", zdt="10800")
+            sweep_count = 8
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -193,6 +197,9 @@ def main(
         steps = True
     open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
+    from threading import Event
+
+    next_window = Event()
     calls = []
 
     @contextmanager
@@ -234,7 +241,22 @@ def main(
 
                 clock = [0.0]
                 mp.setattr(spectral, "perf_counter", lambda: clock[0])
-            wire = spectrum.transcript(sweep, "phase_wait" if sweep_stop else fault, clock=clock).wire
+            wire = spectrum.transcript(
+                sweep,
+                "phase_wait" if sweep_stop else fault,
+                clock=clock,
+                window_ms=5_400_000 if long_impt else 1250,
+            ).wire
+            if long_impt and not calls:
+                # Pause the virtual experiment between complete windows, never
+                # in a serial echo or inside an ADC transaction.
+                def virtual_time():
+                    if clock[0] == 5400 and trace["series"]["timed_windows"]:
+                        if not next_window.wait(10):
+                            raise AssertionError("未显示首个未到存点时间的完整窗")
+                    return clock[0]
+
+                mp.setattr(spectral, "perf_counter", virtual_time)
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -846,11 +868,22 @@ def main(
                 )
                 if fixed_fft == "impt":
                     assert ev(visible("按完整窗定时存点"))
+                    if long_impt:
+                        assert ev(visible("未选入曲线的完整窗"))
                     click("#body input[type=checkbox]:not(:checked)")
             click("#body input[type=checkbox]:not(:checked)")
             if sweep_stop:
                 assert ev(visible("低频积分等待首字节时可中止"))
             button("开始样品测量")
+            if long_impt:
+                try:
+                    until("$('live').innerText.includes('已收 1 个完整窗')", "首窗实收进度")
+                    assert ev(
+                        "$('live').innerText.includes('已存 0 点') && $('live').innerText.includes('逻辑时间')"
+                    )
+                    assert ev("$('live').title.includes('末窗实收时间')")
+                finally:
+                    next_window.set()
             if sweep_stop:
                 until("playing && !$('finish').disabled", "阻抗积分可中止")
                 assert len(calls) == 1 and calls[0].ready.wait(10)
@@ -883,7 +916,13 @@ def main(
             assert items[0][1][0] == kind and len(items[0][0].frames) == sweep_count
             if fixed_fft:
                 assert len(items) == 3
-                series = items[0][0].metadata["样品采集核查"]["series"]
+                if long_impt:
+                    from voltlab.workflow.storage import window_log
+
+                    series = window_log.expand(items[0][0].metadata, session.native)["series"]
+                    assert all(len(name.frames) == 8 and data[1][-1] == 86400 for name, data in items)
+                else:
+                    series = items[0][0].metadata["样品采集核查"]["series"]
                 if fixed_phase:
                     assert all(len(raw) == 50 for raw in items[0][0].frames)
                     assert len(series["phase_changes"]) == (4 if fixed_phase == "impe" else 0)
@@ -892,7 +931,7 @@ def main(
                 elif fixed_fft == "impe":
                     assert len(series["fixed_changes"]) == 4
                 else:
-                    assert len(series["timed_windows"]) == 4
+                    assert len(series["timed_windows"]) == (16 if long_impt else 4)
                     assert all(len(raw) == 6152 for raw in items[0][0].frames)
             if sweep_grid:
                 phase = items[0][0].metadata["样品采集核查"]["quiet"]
@@ -945,6 +984,8 @@ def main(
                 )
                 if fixed_fft == "impt":
                     assert ev(visible("接受 IMPT 的实际原厂定时存点"))
+                    if long_impt:
+                        assert ev(visible("未选入曲线的完整窗"))
                     click("#body input[type=checkbox]:not(:checked)")
             click("#body input[type=checkbox]:not(:checked)")
             button("开始样品序列")
@@ -1178,6 +1219,8 @@ def main(
             res.append(True)
         except Exception:
             traceback.print_exc(limit=5)
+            if long_impt and (failed_run := api._session):
+                print("IMPT", failed_run.state, failed_run.count, failed_run.error, flush=True)
             try:
                 print(
                     ev(
@@ -1230,6 +1273,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )
+    mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")
     mode.add_argument("--sweep-fast", action="store_true", help="Check the MHz IMP receiver handoff")
     mode.add_argument("--sweep-low", action="store_true", help="Exercise four low-frequency cycle inputs")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")

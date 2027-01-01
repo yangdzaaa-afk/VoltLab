@@ -1092,6 +1092,10 @@ function showSampleImpedance(box, program) {
   box.append(el('p', t('直流偏置 ', 'DC bias ') + bias + t(' V（相对参比） · 交流有效值 ', ' V vs. reference · AC RMS ') + program.amplitudeMV + ' mV'))
   box.append(el('p', t('叠加交流峰值后的电位范围 ', 'Potential range including AC peaks ') +
     fmt(program.lowV - program.peakV) + ' → ' + fmt(program.highV + program.peakV) + ' V'))
+  if (program.windowJournal) {
+    box.append(el('p', t('长测时分批写入同一份记录，保留换档和未选入曲线的完整窗。横轴用实收时间，存点与截止按仪器逻辑时间判断。',
+      'Save range changes and all complete windows in one record as the run progresses. The plot uses arrival times. Storage and cutoff use the instrument clock.')))
+  }
   if (program.driveGuardV) {
     box.append(el('p', t('起始频率设定 ', 'Requested start ') + fmt(program.requestedStartHz) +
       t(' Hz，首个合成频率 ', ' Hz. First synthesized frequency ') + fmt(program.synthesizedHz[0]) +

@@ -50,7 +50,7 @@ FAMILIES = {
     "ftacv": ("fourier",),
     "ipad": ("integrated",),
     "cp cpcr istep": ("current",),
-    "eis impe impt": ("impedance",),
+    "eis impe impt": ("impedance", "window_log"),
     "ocp": ("ocp",),
     "be": ("be",),
     "ssf": ("ssf",),

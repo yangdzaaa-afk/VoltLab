@@ -18,7 +18,7 @@ from voltlab.workflow.storage.channels import (
     write_chunks,
 )
 
-from . import waveforms
+from . import waveforms, window_log
 from .publish import publish as _publish
 from .publish import staging
 
@@ -41,6 +41,7 @@ def _digest(db, manifest, count):
         digest.update(struct.pack("<QQQ", i, pos, len(raw)))
         digest.update(raw)
     waveforms.include_in_digest(db, digest, count)
+    window_log.include_in_digest(db, digest, count)
     return digest.hexdigest()
 
 
@@ -64,6 +65,7 @@ def _write(db, items, state):
         db.execute("create table project(manifest text not null, checksum text not null)")
         create_chunks(db)
         actual = write_chunks(db, meta, initial, iter_blocks(items, initial, lengths))
+        window_log.write(db, meta)
         if actual != lengths:
             raise ValueError("项目通道保存不完整")
         db.execute("insert into project values (?,?)", (manifest, _digest(db, manifest, len(meta))))

@@ -10,8 +10,8 @@ from math import isfinite
 
 from ..decoders.adc import single
 
-# Existing short records retain their original budgets. The streaming layer
-# accepts arrival times below one hour. These limits are not firmware limits.
+# Existing in-memory diagnostic records retain the original one-hour guard.
+# Ordinary acquisition uses a paged journal for larger budgets.
 MAX_ATTEMPTS = 20
 MAX_ELAPSED_MS = 30_000
 STREAM_MS = 3_600_000
@@ -24,7 +24,9 @@ def wire_ms(interleaved):
     return (6152 * 10 * 1000 // 115200) if interleaved else MIN_WINDOW_MS
 
 
-def max_windows(interleaved):
+def max_windows(interleaved, *, sample=False):
+    if sample:
+        return budget(20_000_000, 500_000_000, interleaved=interleaved)[0]
     return STREAM_MS // wire_ms(interleaved) + 1
 
 
@@ -48,11 +50,11 @@ def budget(spacing_ms, duration_ms, *, interleaved=False, phase_ms=None):
     return windows, elapsed
 
 
-def bounds(spacing_ms, duration_ms, *, interleaved=False, phase_ms=None):
+def bounds(spacing_ms, duration_ms, *, interleaved=False, phase_ms=None, paged=False):
     windows, elapsed = budget(spacing_ms, duration_ms, interleaved=interleaved, phase_ms=phase_ms)
     if spacing_ms == duration_ms:
         raise ValueError("IMPT 必须允许至少两个存点，请让时长大于存点间隔")
-    if elapsed > STREAM_MS:
+    if elapsed > STREAM_MS and not paged:
         raise ValueError("IMPT 预计连同末窗和退出余量超出当前采集层 1 小时范围，不自动缩短设定")
     return windows, elapsed
 

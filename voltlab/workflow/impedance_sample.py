@@ -15,6 +15,7 @@ class Spectrum:
         self.method = plan.method
         self.program, self.audit = program, audit
         self.timed = plan.method == "IMPT"
+        self.paged = self.timed and plan.paged
         self.prior_code = None
         self.offset = audit["referenceOffsetV"]
         self.compound = (SweepComponents if plan.method == "IMP" else SpectralComponents)(plan, ARRIVAL)
@@ -23,6 +24,8 @@ class Spectrum:
 
     def metadata(self, info):
         p = self.program
+        if self.paged:
+            info["分块原始窗"] = True
         info.pop("每点字节数")
         info.pop("采样间隔 / s")
         info.update(

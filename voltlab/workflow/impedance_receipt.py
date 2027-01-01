@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from voltlab.acquisition import sample_impedance as driver
 from voltlab.acquisition.checks import fixed_phase, frequency, imp_range, lockin, quiet, spectral
+from voltlab.acquisition.checks.impt_buffer import Tail
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.acquisition.trailer import check_phase_stop
@@ -12,6 +13,7 @@ from voltlab.experiments import sample_route
 from voltlab.workflow.impedance_clock import same, timed_audit
 from voltlab.workflow.impedance_sample import ARRIVAL, Spectrum
 from voltlab.workflow.incoming import measurement
+from voltlab.workflow.storage import window_log
 
 
 def _wave(plan, spec, trace, legacy):
@@ -127,7 +129,7 @@ def _fixed_changes(series):
             raise ValueError("定频阻抗存在两套换档记录")
         return [series["fixed_downshift"]]
     changes = series.get("fixed_changes", [])
-    if type(changes) is not list or "fixed_changes" in series and not changes:
+    if type(changes) not in (list, window_log.Rows) or "fixed_changes" in series and not changes:
         raise ValueError("定频阻抗换档列表无效")
     return changes
 
@@ -139,6 +141,7 @@ def _fixed_codecs(plan, spec, series, count, state, frames):
             raise ValueError("固定灵敏度出现意外的换档记录")
         return [spec] * count
     active = spectral.FixedRange(spec)
+    active.changes = Tail()
     codecs = []
     pending = iter(changes)
     change = next(pending, None)
@@ -178,9 +181,15 @@ def _fixed_codecs(plan, spec, series, count, state, frames):
 def _phase_codecs(plan, spec, series, count, state, frames):
     """Recompute every range decision from the actual, ordered phase replies."""
     changes = series.get("phase_changes")
-    if type(changes) is not list or "fixed_changes" in series or "fixed_downshift" in series:
+    if (
+        type(changes) not in (list, window_log.Rows)
+        or "fixed_changes" in series
+        or "fixed_downshift" in series
+    ):
         raise ValueError("相位窗重测记录无效")
     selection = fixed_phase.Selection(plan, spec)
+    selection.changes = Tail()
+    gains = {}
     saved = iter(frames)
     codecs = []
     pending = series.get("phase_abort")
@@ -210,7 +219,8 @@ def _phase_codecs(plan, spec, series, count, state, frames):
         raw = bytes.fromhex(event["raw_hex"]) if event and not event["stored"] else next(saved, b"")
         if selection.changed(raw):
             raise ValueError("相位窗尚需重测，不能作为最终结果")
-        codecs.append(selection.spec)
+        key = (selection.spec.prior, selection.spec.code)
+        codecs.append(gains.setdefault(key, selection.spec))
     if (
         not count
         or len(selection.changes) != len(changes)
@@ -255,14 +265,11 @@ def _rebuild(plan, program, audit, spec, items, series, state):
                 codes = [codec.code for codec in codecs]
     if out.timed:
         md = dict(name.metadata, 定时窗核查=series["timed_windows"], 定时结束=series.get("timed_end"))
-        arrivals, logical = timed_audit(md, plan, spec, frames, state, False, codecs=codecs)
-        if not len(arrivals) == len(frames):
-            raise ValueError("IMPT 实际窗时间缺失")
-        selected = (s for s, w in zip(codecs, series["timed_windows"], strict=True) if w["stored"])
-        for i, (raw, active) in enumerate(zip(frames, selected, strict=True)):
-            out.compound.append(
-                i, arrivals[i], active.sample(raw, i + 1), raw, arrivals[i], native_time=int(logical[i])
-            )
+        # The read-only input is hashed and decoded in the audit pass. Keep
+        # that exact frame view; replaying through append() would accumulate a
+        # second private copy of every ADC pair until the final point.
+        out.compound.frames = frames
+        timed_audit(md, plan, spec, frames, state, False, codecs=codecs, on_store=out.compound.reading)
         count = len(series["timed_windows"])
     else:
         elapsed = name.source[ARRIVAL]
@@ -353,7 +360,7 @@ def _phase_boundary(trace, plan, state, count):
 def verify(plan, program, audit, items, envelope, summary, state):
     row = audit["inputPlan"]
     name = items[0][0]
-    trace = name.metadata["样品采集核查"]
+    trace = window_log.expand(name.metadata, plan)
     series = trace["series"]
     binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
     count = len(name.frames)

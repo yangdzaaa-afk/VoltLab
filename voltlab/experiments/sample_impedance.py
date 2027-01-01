@@ -143,9 +143,16 @@ def resolve(audit):
         if timed:
             spacing, duration = cfg["spacing_ms"], cfg["duration_ms"]
             windows, elapsed = impt_clock.bounds(
-                spacing, duration, interleaved=rx.interleaved, phase_ms=phase.window_ms if phase else None
+                spacing,
+                duration,
+                interleaved=rx.interleaved,
+                phase_ms=phase.window_ms if phase else None,
+                paged=True,
             )
-            plan = spectral.Timed(method, hz, windows, 0, True, spacing, duration, **kwargs)
+            paged = elapsed > impt_clock.STREAM_MS
+            plan = spectral.Timed(method, hz, windows, 0, True, spacing, duration, paged=paged, **kwargs)
+            if paged:
+                details["windowJournal"] = True
             details.update(
                 ending="native-timed-window",
                 spacingSeconds=spacing / 1000,

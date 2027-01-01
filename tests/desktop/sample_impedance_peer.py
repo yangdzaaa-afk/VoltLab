@@ -79,7 +79,7 @@ def fixed_point(plan, i):
     return fixed_pilot(rx, 0.22) + counts.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
 
 
-def transcript(row, fault=None, *, clock=None):
+def transcript(row, fault=None, *, clock=None, window_ms=1250):
     peer = Replay(design(), None)
     wire = peer.wire
     del wire.events[33:]
@@ -169,7 +169,7 @@ def transcript(row, fault=None, *, clock=None):
                 def timed_read(size):
                     data = previous_read(size)
                     if len(data) == p.receiver.size - (0 if phase else spectral.PILOT_SIZE):
-                        clock[0] += 1.25
+                        clock[0] += window_ms / 1000
                     return data
 
                 wire.read = timed_read
@@ -251,7 +251,11 @@ def transcript(row, fault=None, *, clock=None):
                 # A constant ADC pattern on the most sensitive inputs avoids
                 # synthesizing an out-of-scale current from a fixed resistor.
                 source = replace(adjusted, range_code=4) if adjusted.range_code >= 7 else adjusted
-                block = point(source, angle=0.005 * i, external=True)
+                block = (
+                    fixed_point(source, i)
+                    if timed and p.paged
+                    else point(source, angle=0.005 * i, external=True)
+                )
                 if fault == "shift" and i == 2:
                     # CHI 21.02 repeats the pilot only. This window is not counted twice.
                     for pkt, _ in p.steps(i, x, 1.0):
@@ -312,7 +316,7 @@ def transcript(row, fault=None, *, clock=None):
             if n == 3 and fault in ("raw", "short", "stop", "phase_spike"):
                 break
             if timed:
-                timer.feed((n + extra) * 1250)
+                timer.feed((n + extra) * window_ms)
                 if timer.ended:
                     break
     wire.finish_at = len(wire.events)

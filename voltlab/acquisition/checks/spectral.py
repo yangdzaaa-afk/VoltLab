@@ -255,6 +255,15 @@ class Check:
 class Timed(Check):
     spacing_ms: int = 1000
     duration_ms: int = 5000
+    paged: bool = field(default=False, kw_only=True)
+
+    def verification(self, ratio):
+        if not self.paged:
+            return super().verification(ratio)
+        # A timed experiment has just one DC setting, regardless of how
+        # many windows are polled. Avoid allocating one list per attempt.
+        x = next(self.positions())
+        return dict(ratio=ratio, dc=[[dac.bias(x, ratio)[0], level(x, ratio)]], repeat=self.count)
 
     @property
     def clock_options(self):
@@ -263,7 +272,9 @@ class Timed(Check):
         return dict(interleaved=self.receiver.interleaved)
 
     def __post_init__(self):
-        windows, _ = impt_clock.bounds(self.spacing_ms, self.duration_ms, **self.clock_options)
+        windows, _ = impt_clock.bounds(
+            self.spacing_ms, self.duration_ms, paged=self.paged, **self.clock_options
+        )
         if (
             type(self.count) is not int
             or type(self.step_mv) is not int
@@ -274,7 +285,9 @@ class Timed(Check):
 
     @property
     def elapsed_ms(self):
-        return impt_clock.bounds(self.spacing_ms, self.duration_ms, **self.clock_options)[1]
+        return impt_clock.bounds(
+            self.spacing_ms, self.duration_ms, paged=self.paged, **self.clock_options
+        )[1]
 
     def channel(self, current, voltage, *, external=False):
         if external is not True:
@@ -467,7 +480,9 @@ class Input(WindowInput):
         return Window(
             self.method,
             self.mode,
-            self.length,
+            # A timed receiver validates the running index in _validated().
+            # Each fixed-frequency FFT consumes only this one ADC pair.
+            1 if self.method == "IMPT" and self.limits is not None else self.length,
             rx.n,
             rx.span,
             self.adc_zero,
@@ -522,7 +537,7 @@ class TimedInput(Input):
             and not fft_clock.supported(self.frequency)
             or not impt_clock.MAX_ATTEMPTS
             <= self.length
-            <= impt_clock.max_windows(self.receiver.interleaved)
+            <= impt_clock.max_windows(self.receiver.interleaved, sample=self.limits is not None)
         ):
             raise ValueError("IMPT 定时窗设置异常")
         self.check_calibration()
@@ -649,6 +664,8 @@ def execute(link, plan, ratio, rows, ready, received, cancel, *, preflight, chec
         raise ValueError("阻抗接线类型无效")
     if isinstance(plan, Check) and (
         plan.phase is not None
+        or isinstance(plan, Timed)
+        and plan.paged
         or type(plan.amplitude_mv) not in (int, float)
         or not fft_clock.supported(plan.frequency)
         or type(plan.range_code) is not int
@@ -755,8 +772,21 @@ def run_windows(
             expected_points=None if timed or (automatic and plan.adaptive) else plan.count,
         )
     if timed:
-        series.update(timed_windows=[], window_guard=plan.count, clock_guard_ms=timer.elapsed_ms,
-                      spacing_ms=plan.spacing_ms, duration_ms=plan.duration_ms)
+        series.update(
+            timed_windows=[],
+            window_guard=plan.count,
+            clock_guard_ms=timer.elapsed_ms,
+            spacing_ms=plan.spacing_ms,
+            duration_ms=plan.duration_ms,
+        )
+    if timed and plan.paged:
+        if not sample:
+            raise ValueError("分块定时记录须使用样品采集入口")
+        from .impt_buffer import Feed
+
+        series["timed_windows"] = Feed(link, tracker or selection)
+        if tracker:
+            series["phase_changes"] = tracker.changes
     ready(spec)
     if cancel():
         series["state"] = "cancelled"
@@ -1064,7 +1094,11 @@ def run_windows(
                 raise IOError("IMPT 未形成两个有效存点；保留已有原始窗")
             series["timed_end"] = "native-stored-time"
         series["state"] = "complete"
-    except BaseException:
+    except BaseException as exc:
+        if sample:
+            series.setdefault(
+                "failure", dict(stage=series["state"], message=str(exc) or type(exc).__name__)
+            )
         series["state"] = "interrupted"
         raise
     finally:

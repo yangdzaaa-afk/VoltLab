@@ -636,6 +636,8 @@ const signalInput = (() => {
     const s = info.capture
     const count = info.points.toLocaleString()
     const measurement = liveMeasurementText(info.readout)
+    const timing = s.timedWindow
+    const seconds = x => x.toLocaleString(undefined, { maximumFractionDigits: 3 }) + ' s'
     const action = active.device
       ? (active.sample
         ? (active.replay ? streamLabel('样品传输回放', 'Sample replay') : streamLabel('样品测量', 'Sample measurement'))
@@ -666,6 +668,8 @@ const signalInput = (() => {
           count +
           (Number.isSafeInteger(info.total) ? ' / ' + info.total.toLocaleString() : '') +
           streamLabel(' 点', " points"),
+        timing ? streamLabel('已收 ', 'Received ') + timing.complete.toLocaleString() + streamLabel(' 个完整窗', ' complete windows') : '',
+        timing ? streamLabel('逻辑时间 ', 'Logical time ') + seconds(timing.logical) + ' / ' + seconds(timing.target) : '',
         separate ? phaseSummary(s) : s.channels + streamLabel(' 路', " channels"),
         s.waiting && s.pendingBytes ? streamLabel('下个点 ', "Next point ") + s.pendingBytes + '/' + s.sampleBytes + streamLabel(' 字节', " bytes") : '',
         s.waiting && s.remaining != null && !paused ? streamLabel('等待上限还剩 ', "Wait limit remaining ") + s.remaining + streamLabel(' 秒', " s") : '',
@@ -679,6 +683,7 @@ const signalInput = (() => {
     )
     $('live').title = [
       measurement.detail,
+      timing ? streamLabel('末窗实收时间 ', 'Last window received at ') + seconds(timing.elapsed) : '',
       streamNotice(info.readoutIssue),
       streamNotice(s.waiting) || (active.device ? streamLabel('原始读数与到达时间逐点保存', "Raw readings and arrival time saved point by point") : streamLabel('已校验 ', "Verified ") + s.blocks + streamLabel(' 个输入块', " input blocks")),
     ]
