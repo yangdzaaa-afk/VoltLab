@@ -99,7 +99,9 @@ def test_range(field, value):
         setup.profile(("COM8", "unit"), "synthetic", *values)
 
 
-@pytest.mark.parametrize("action", ["decline", "replace", "ok", "missing_exit"])
+@pytest.mark.parametrize(
+    "action", ["decline", "replace", "ok", "missing_exit", "bad_first", "bad_second", "bad_version"]
+)
 def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     import sys
 
@@ -130,6 +132,12 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     wire.events = wire.events[:3]
     for packet, _ in galvanostatic.finish():
         wire.events.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (packet, b"")])
+    if action == "bad_first":
+        wire.events[0] = (b"\x55", b"\xe0")
+    if action == "bad_second":
+        wire.events[1] = (b"\xaa", b"\x55")
+    if action == "bad_version":
+        wire.events[2] = (wire.events[2][0], bytes(26))
     if action == "missing_exit":
         wire.events[-1] = (b"invalid", b"")
     wire.is_open = False
@@ -166,6 +174,23 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     assert setup.device_gate.blocked("COM8") == (action != "ok"), reply
     if action == "ok":
         assert wire.at == len(wire.events) and reply == dict(ok=True, value="idle"), reply
+    elif action.startswith("bad_"):
+        import json
+
+        assert not reply["ok"] and "未启动测量" in reply["error"]
+        assert wire.at == {"bad_first": 1, "bad_second": 2, "bad_version": 3}[action]
+        [receipt] = (tmp_path / "诊断").glob("*.resistor-idle.json")
+        trace = json.loads(receipt.read_text(encoding="utf8"))["trace"]
+        assert trace["opened"] and trace["closed"] and not trace.get("steps")
+        failure = trace["connection_failure"]
+        assert failure["stage"] == ("firmware" if action == "bad_version" else "handshake")
+        expected = [("55", "55"), ("AA", "AA")]
+        if action == "bad_first":
+            expected = [("55", "E0")]
+        if action == "bad_second":
+            expected[-1] = ("AA", "55")
+        assert [(x["tx"], x["rx"]) for x in failure["echo"]] == expected
+        assert all(x["ms"] >= 0 for x in failure["echo"])
     elif action == "missing_exit":
         assert not reply["ok"] and wire.at == len(wire.events) - 1
     else:

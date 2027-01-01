@@ -483,6 +483,30 @@ def isolated(port_name, *, confirmed, trace, recover=False):
         yield link
 
 
+def _identify_firmware(port, port_name, trace):
+    """Record only the opening exchange on failure, never the raw firmware block."""
+    frames = []
+    stage = "handshake"
+    try:
+        exchange(port, frames=frames)
+        stage = "firmware"
+        fw = _firmware(port)
+        trace["firmware"] = fw
+        if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
+            raise ValueError("固件版本或日期与已核查工作站不一致")
+    except (OSError, ValueError, RuntimeError) as exc:
+        trace["connection_failure"] = dict(stage=stage, echo=frames)
+        label = "握手失败" if stage == "handshake" else "固件核对失败"
+        message = f"{port_name} 已打开，{label}，本次未启动测量。{exc}"
+        if isinstance(exc, ValueError):
+            raise ValueError(message) from exc
+        if isinstance(exc, TimeoutError):
+            raise TimeoutError(message) from exc
+        if isinstance(exc, OSError):
+            raise OSError(message) from exc
+        raise RuntimeError(message) from exc
+
+
 @contextmanager
 def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
     """Common leased transport; callers establish their own load conditions."""
@@ -519,19 +543,18 @@ def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
             opening = True
             with port:
                 opening = False
+                trace["opened"] = True
                 sleep(0.030)
-                exchange(port)
-                fw = _firmware(port)
-                trace["firmware"] = fw
-                if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
-                    raise ValueError("固件版本或日期与已核查工作站不一致")
+                _identify_firmware(port, port_name, trace)
                 yield Link(port, trace)
         except OSError as exc:
             # A bridge can remain in Device Manager after its USB handle is gone.
             # Never call a later handshake, stream or shutdown error an open failure.
             if not opening:
                 raise
-            trace["open_failure"] = str(exc)
+            trace.update(
+                opened=False, open_failure=str(exc), connection_failure=dict(stage="open", echo=[])
+            )
             raise IOError(
                 f"{port_name} 打开失败，本次未发送工作站指令。请检查 USB 连接及端口占用。原始错误 {exc}"
             ) from exc

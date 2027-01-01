@@ -244,7 +244,8 @@ def test_usb_loss_stage_is_not_confused_with_active_io(monkeypatch, code, during
         def __exit__(self, *args):
             self.is_open = False
 
-    def fail(port):
+    def fail(port, *, frames):
+        assert frames == []
         calls.append("exchange")
         raise OSError(f"interrupted ({code})")
 
@@ -261,3 +262,6 @@ def test_usb_loss_stage_is_not_confused_with_active_io(monkeypatch, code, during
     assert calls == (["open"] if during_open else ["open", "exchange"])
     assert trace["closed"] and ("open_failure" in trace) == during_open
     assert ("未发送工作站指令" in str(err.value)) == during_open
+    assert trace["opened"] is (not during_open)
+    assert trace["connection_failure"]["stage"] == ("open" if during_open else "handshake")
+    assert trace["connection_failure"]["echo"] == []

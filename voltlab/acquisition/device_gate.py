@@ -85,13 +85,17 @@ def hold(port, trace, *, recover=False):
             f.seek(0)
             # The window may have observed a pending state before another
             # process finished. Recheck under the lease before opening USB.
-            prior = _effective_state(target, port, f.read(2))
+            current = f.read(2)
+            prior = _effective_state(target, port, current)
             if recover is True:
                 if prior != b"1":
                     raise OSError("未确认端口仍需恢复，未打开串口。请重新检测并核对状态记录。")
             elif prior not in (b"", b"0"):
                 raise IOError(BLOCKED)
-            write(b"1")
+            # Keep the original incident time through failed recovery attempts.
+            # The exclusive lock stays held. Migrate a legacy marker before I/O.
+            if current != b"1":
+                write(b"1")
             try:
                 yield
             finally:

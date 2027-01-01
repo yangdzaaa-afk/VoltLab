@@ -104,3 +104,17 @@ def test_host_process_exit_leaves_hardware_lease_on_disk(state_path):
     with gate.hold(PORT, {"closed": True, "exit_sequence": "sent"}, recover=True):
         pass
     assert not gate.blocked(PORT)
+
+
+def test_unsuccessful_idle_attempt_keeps_the_earlier_incident(state_path):
+    with gate.hold(PORT, dict(closed=True, exit_sequence="pending")):
+        pass
+    os.utime(state_path, (1000000000, 1000000000))
+    prior = state_path.stat().st_mtime_ns
+    with pytest.raises(OSError, match="simulated"), gate.hold(PORT, dict(closed=True), recover=True):
+        raise OSError("simulated failure before firmware query")
+    assert gate.blocked(PORT) and state_path.read_bytes() == b"1"
+    assert state_path.stat().st_mtime_ns == prior
+    with gate.hold(PORT, dict(closed=True, exit_sequence="sent"), recover=True):
+        pass
+    assert not gate.blocked(PORT)
