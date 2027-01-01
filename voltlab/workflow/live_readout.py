@@ -173,6 +173,12 @@ class LiveReadout:
         if elapsed := _elapsed(name, data):
             result["elapsed"] = elapsed
         current = _last(y, len(x)) if kind in ("t", "E") else None
+        if method in ("i-t", "CV", "LSV", "CA", "CP"):
+            from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+            aux = _last(src.get(VOLTAGE), len(x))
+            if aux is not None:
+                result["auxiliaryVoltage"] = dict(value=aux, source=VOLTAGE)
         if method == "ECN":
             from voltlab.data import noise
 

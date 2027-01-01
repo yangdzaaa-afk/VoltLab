@@ -40,7 +40,7 @@ def sample_tests():
 # Tests sharing an encoder/decoder run as one family. The keys select tests
 # only; hardware capabilities always come from the application.
 FAMILIES = {
-    "it": ("route", "charge", "voltage", "adc_stop"),
+    "it": ("route", "charge", "voltage", "adc_stop", "auxiliary"),
     "cv lsv": ("scan", "sweep_levels", "adc_stop"),
     "scv tafel": ("linear",),
     "ca cc step": ("steps", "step_levels"),

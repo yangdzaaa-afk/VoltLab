@@ -106,11 +106,11 @@ def test_rejected_samples_never_switch_target_or_reuse_previous_token(isolated):
     isolated._capture.sample_binding = binding = Replay(row, None)
     call(isolated, "instrumentPlanReview", {"row": row, "scope": "sample"})
     invalid = deepcopy(row)
-    invalid["fields"]["aux"] = "on"
+    invalid["fields"].update(aux="on", dt="0.005")
     plan = planning.preview_wave(None, None, dict(invalid, paper={}))["nativeProgram"]
-    assert not plan["samplePlan"]["matches"] and "单主通道" in plan["samplePlan"]["reason"]
+    assert not plan["samplePlan"]["matches"] and "同步辅助输入" in plan["samplePlan"]["reason"]
     denied = isolated.call("instrumentPlanReview", {"row": invalid, "scope": "sample"})
-    assert not denied["ok"] and "单主通道" in denied["error"]
+    assert not denied["ok"] and "同步辅助输入" in denied["error"]
     assert isolated._capture.plan_offer is None and invalid["fields"]["aux"] == "on"
     assert not call(isolated, "instrumentSampleStatus", {"method": "unknown"})["supported"]
     unsupported = dict(row, tech="unknown")

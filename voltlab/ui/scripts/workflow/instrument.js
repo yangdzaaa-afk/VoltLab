@@ -949,6 +949,12 @@ function sampleIntervalLabel(seconds) {
 }
 
 function showTimedStorage(box, program) {
+  if (program.auxiliaryVoltage) {
+    box.append(el('p', instrumentLabel(
+      '同步记录辅助输入电压（V）。不加参比偏移，电流保护与电量截止仅使用主通道。',
+      'Record auxiliary input voltage (V) without reference shift. Current and charge limits use the primary channel only.',
+    )))
+  }
   const storage = program.timedStorage
   if (!storage) return
   const t = instrumentLabel

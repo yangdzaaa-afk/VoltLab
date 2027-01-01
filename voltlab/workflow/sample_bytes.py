@@ -42,12 +42,12 @@ def _words(name, count, width):
     return data
 
 
-def decode_pending(series, partial, reads, word):
+def decode_pending(series, partial, reads, word, *, paired=False):
     """Return only whole conversions which preceded ESC, never bytes read during drain."""
     encoded = series.get("window_prefix_hex", "")
     if (
         type(word) is not int
-        or word not in (2, 3, 4, 5)
+        or word not in ((4, 8, 10) if paired else (2, 3, 4, 5))
         or type(reads) is not int
         or not 1 <= reads <= 640
         or not isinstance(encoded, str)
@@ -77,7 +77,7 @@ def decode_pending(series, partial, reads, word):
 
 def pending_window(trace):
     from voltlab.acquisition import trailer
-    from voltlab.acquisition.decoders.adc import WIDTH
+    from voltlab.acquisition.decoders.paired_adc import conversion_width, primary_mode
 
     series = trace.get("series", {})
     if "unfinished_sha256" not in series:
@@ -90,9 +90,17 @@ def pending_window(trace):
         or not isinstance(series["unfinished_sha256"], str)
     ):
         raise ValueError("未完成采样窗的参数异常")
-    word = WIDTH[spec["method"]].get(spec["mode"])
+    method, mode = spec["method"], spec.get("wire_mode", spec["mode"])
+    if type(mode) is not int or primary_mode(method, mode) != spec["mode"]:
+        raise ValueError("未完成采样窗与通道模式不符")
+    try:
+        word = conversion_width(method, mode)
+    except KeyError:
+        raise ValueError("未完成采样窗模式无效") from None
     partial = trailer.inspect(trace["stop"]).interrupted
-    return decode_pending(series, partial, spec.get("reads", 1), word) + partial
+    return (
+        decode_pending(series, partial, spec.get("reads", 1), word, paired=mode != spec["mode"]) + partial
+    )
 
 
 def verify(items):

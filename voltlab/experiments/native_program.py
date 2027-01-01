@@ -63,10 +63,9 @@ def _primary_adc(row, *, ratio):
     """Use raw setpoints after coordinate conversion. Never round a DAC input."""
     f = row["fields"]
     tech = row["tech"]
-    if (
-        f.get("auto", "off") not in (("on", "off") if tech in ("cv", "lsv") else ("off",))
-        or f.get("aux", "off") != "off"
-    ):
+    if f.get("auto", "off") not in (("on", "off") if tech in ("cv", "lsv") else ("off",)) or f.get(
+        "aux", "off"
+    ) not in (("on", "off") if tech == "it" else ("off",)):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
     if tech == "it":
@@ -77,6 +76,7 @@ def _primary_adc(row, *, ratio):
             integer(number(f["duration"]) * 1_000_000 / us, "duration / dt"),
             code,
             ratio=ratio,
+            auxiliary=f.get("aux") == "on",
         )
     # RHE translation shifts every absolute level by the same fractional mV.
     # Check distances independently of that offset. Fractional LSV
@@ -237,6 +237,9 @@ def compile_requests(audit, *, coeff=None):
             )
             if tech == "it":
                 out.update(native_adc.timed_storage(p.timing, f["duration"]))
+                if f.get("aux") == "on":
+                    out.update(auxiliaryVoltage=True)
+                    out["notes"].append("同步记录外部电压 / V，不做参比换算。截止电量只累计主通道电流")
                 if p.timing.mode in (0, 1):
                     out.update(readout="buffered", bufferPoints=native_adc.IT_BUFFER_POINTS)
                     out["notes"].append("仪器缓冲后回读，不能用回读数据实时执行过流保护或电量截止")

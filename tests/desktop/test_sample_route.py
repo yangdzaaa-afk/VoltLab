@@ -80,12 +80,17 @@ class Wire:
                 else b""
             )
             tx(pkt, reply)
-        div = 1 if native.timing.mode == 2 else native.timing.low + 65536 * native.timing.high
-        self.words = [
-            int((32768 + i * 20) * div).to_bytes(native.timing.mode, "little") for i in range(count)
-        ]
+        pair = native.timing.mode in (22, 24, 25)
+        width = native.timing.mode - 20 if pair else native.timing.mode
+        div = 1 if width == 2 else native.timing.low + 65536 * native.timing.high
+        self.words = [int((32768 + i * 20) * div).to_bytes(width, "little") for i in range(count)]
         if fault == "overcurrent":
-            self.words[4] = int(60000 * div).to_bytes(native.timing.mode, "little")
+            self.words[4] = int(60000 * div).to_bytes(width, "little")
+        if pair:
+            self.words = [
+                word + ((33523 - i % 1510) * div).to_bytes(width, "little")
+                for i, word in enumerate(self.words)
+            ]
         self.primary = native.request
         tx(self.primary)
         self.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])

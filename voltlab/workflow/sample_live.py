@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from voltlab.acquisition.decoders.adc import SCAN, single
+from voltlab.acquisition.decoders.paired_adc import VOLTAGE, primary_mode
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
 from voltlab.workflow import (
@@ -105,10 +106,16 @@ class SampleStream(Stream):
             )
             self.width, self.words = current_sample.width(self.program), 1
         else:
-            mode = self.native.timing.mode
+            mode = primary_mode(self.method, self.native.timing.mode)
             self.width = SCAN[mode] if self.method in ("CV", "LSV") else 3 if mode == 14 else mode
-            self.words = self.native.reads
-            columns = 14 if self.steps else 12 + self.words if self.scan else 9
+            self.words = self.native.reads * (2 if self.program.get("auxiliaryVoltage") else 1)
+            self.extra_start = 13 if self.scan else 9
+            self.voltage_column = self.extra_start + self.words - 1
+            columns = (
+                14
+                if self.steps
+                else self.voltage_column + int(bool(self.program.get("auxiliaryVoltage")))
+            )
             self.matrix = np.empty((self.native.timing.count, columns))
         self.phases = self.current or self.bulk or self.stripping
         self.names = [
@@ -302,7 +309,9 @@ class SampleStream(Stream):
             design=deepcopy(row),
             origin=binding.origin,
             planned=self.program["points"],
-            sample_bytes=self.width * self.words if self.pulses or self.noise else self.width,
+            sample_bytes=self.width * self.words
+            if self.pulses or self.noise or self.program.get("auxiliaryVoltage")
+            else self.width,
             path=None,
         )
         if self.bulk or self.stripping:
@@ -404,8 +413,10 @@ class SampleStream(Stream):
                 name.source["量程码"] = a[11]
             if self.audit["referenceOffsetV"] is not None:
                 name.source["方案折算电位 / V vs. RHE"] = a[12]
-            for index, label in enumerate(self.names[1:]):
-                name.source[label] = a[13 + index]
+        for index, label in enumerate(self.names[1:]):
+            name.source[label] = a[self.extra_start + index]
+        if self.program.get("auxiliaryVoltage"):
+            name.source[VOLTAGE] = a[self.voltage_column]
         if self.steps:
             name.source.update({"循环序号": a[9], "阶跃序号": a[10], "设定电位 / V": a[11]})
             if self.audit["referenceOffsetV"] is not None:
@@ -430,13 +441,21 @@ class SampleStream(Stream):
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
                 spec, fields, sample_route.scan_bounds(fields)
             )
+        if self.program.get("auxiliaryVoltage"):
+            self.info.update(
+                {
+                    "辅助 ADC 零点 / V": spec.aux_zero,
+                    "辅助 ADC 增益": spec.aux_gain,
+                    "辅助输入": "同步外部电压，不做参比换算，不计入电量",
+                }
+            )
         self.info.update(
             {
                 "ADC 零点 / V": spec.adc_zero,
                 "ADC 增益": spec.adc_gain,
                 "ADC 满标度 / V": spec.full_scale,
                 "累积除数": spec.divider,
-                "采样模式": spec.mode,
+                "采样模式": getattr(spec, "wire_mode", spec.mode),
                 "固件": self.trace["firmware"]["version"],
             }
         )
@@ -523,7 +542,9 @@ class SampleStream(Stream):
                 )
         series = self.trace.get("series", {})
         if info["state"] == "running" and series.get("state") == "settling":
-            info["waiting"] = f"滤波器稳定中 · 等待 {series['filter_wait_ms'] / 1000:g} s，尚未接通电极"
+            info["capture"]["waiting"] = info["waiting"] = (
+                f"滤波器稳定中 · 等待 {series['filter_wait_ms'] / 1000:g} s，尚未接通电极"
+            )
         if self.noise and info["state"] == "running" and not self.count:
             msg = {
                 "quiet": "ECN 静置中",
@@ -630,10 +651,12 @@ class SampleStream(Stream):
                 point.code or 0,
                 x + (self.audit["referenceOffsetV"] or 0),
             )
-            for j in range(1, self.words):
-                self.matrix[i, 12 + j] = int.from_bytes(
-                    raw[j * self.width : (j + 1) * self.width], "little"
-                )
+        for j in range(1, self.words):
+            self.matrix[i, self.extra_start + j - 1] = int.from_bytes(
+                raw[j * self.width : (j + 1) * self.width], "little"
+            )
+        if self.program.get("auxiliaryVoltage"):
+            self.matrix[i, self.voltage_column] = self.spec.voltage(raw)
         with self._point_lock:
             self.count += 1
         self._updated.set()
@@ -680,8 +703,15 @@ class SampleStream(Stream):
             len(items) == 1
             and np.array_equal(x, self.matrix[: self.count, 0])
             and np.array_equal(y, self.matrix[: self.count, 1])
+            and (
+                not self.program.get("auxiliaryVoltage")
+                or np.array_equal(name.source[VOLTAGE], self.matrix[: self.count, self.voltage_column])
+            )
             and all(
-                np.array_equal(name.source[label], self.matrix[: self.count, 2 if not i else 12 + i])
+                np.array_equal(
+                    name.source[label],
+                    self.matrix[: self.count, 2 if not i else self.extra_start + i - 1],
+                )
                 for i, label in enumerate(self.names)
             )
         )
@@ -912,8 +942,10 @@ class SampleStream(Stream):
                                 else self.ocp.rows[: self.count, 2].tolist()
                                 if self.ocp
                                 else self.matrix[: self.count, 2].tolist(),
-                                other_words=self.matrix[: self.count, 13 : 12 + self.words].tolist()
-                                if self.scan
+                                other_words=self.matrix[
+                                    : self.count, self.extra_start : self.voltage_column
+                                ].tolist()
+                                if self.scan or self.program.get("auxiliaryVoltage")
                                 else [],
                             ),
                             ensure_ascii=False,

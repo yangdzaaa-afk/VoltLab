@@ -6,7 +6,7 @@ Do not silently thin a sweep or round away its last sample.
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from math import isfinite
+from math import isfinite, log2
 from struct import pack, unpack_from
 
 from .. import ocpt_run
@@ -263,13 +263,15 @@ def timed_storage(tick, seconds):
     a fictitious last row after an incomplete transfer.
     """
     host_count = int(single(float(seconds)) / tick.interval + single(0.01))
-    if host_count == tick.count and tick.count < IT_HISTORY_ROWS:
+    pair = tick.mode in (22, 24, 25)
+    rows = IT_HISTORY_ROWS // 2 if pair else IT_HISTORY_ROWS
+    if host_count == tick.count and tick.count < rows:
         return {}
     return dict(
         timedStorage=dict(
             hostRequestPoints=host_count,
-            hostHistoryRows=IT_HISTORY_ROWS,
-            sampleBytes=max(2, tick.mode),
+            hostHistoryRows=rows,
+            sampleBytes=2 * (tick.mode - 20) if pair else max(2, tick.mode),
         )
     )
 
@@ -337,11 +339,32 @@ def timed_voltage(volts, ms, count, code, *, ratio):
     return timed_voltage_us(volts, ms * 1000, count, code, ratio=ratio)
 
 
-def timed_voltage_us(volts, us, count, code, *, ratio):
+def _paired_clock(us, count):
+    """21.02 simultaneous current and external voltage, slot 26 modes 22/24/25."""
+    if type(us) is not int or us > 50_000_000:
+        raise ValueError("i-t 同步辅助输入要求整微秒周期，最长 50 s")
+    if us <= 5_000:
+        raise ValueError("i-t 同步辅助输入要求采样间隔大于 0.005 s")
+    if us < 50_000 and us % 100:
+        raise ValueError("i-t 同步辅助输入在 50 ms 以下需使用 0.1 ms 的整数倍，不能自动延长间隔")
+    dt = single((us // 100) * single(0.0001)) if us < 50_000 else us / 1_000_000
+    clock = timing(dt, 2 * us / 1_000_000, 0.001, IT_BUFFER_POINTS, 2e-6, 0.0002, 50)
+    if clock.mode == 2:
+        power = int(log2(clock.interval / 8e-6))
+        clock = replace(clock, low=1 << power, high=power)
+    if clock.mode not in (2, 4, 5) or clock.interval != single(dt):
+        raise ValueError("同步辅助输入计时与指定周期不符")
+    return replace(clock, count=count, mode=clock.mode + 20)
+
+
+def timed_voltage_us(volts, us, count, code, *, ratio, auxiliary=False):
     """21.02 external i-t. Slots 3/4 must agree with all three words in slot 26."""
     if type(volts) not in (float, int) or not isfinite(volts) or abs(volts) > 10:
         raise ValueError("i-t 相对实际参比的电位范围为 ±10 V")
+    paired = _paired_clock(us, count) if auxiliary else None
     base = _timed_us(0, us, count, code)
+    if paired:
+        base = replace(base, timing=paired)
     if abs(single(volts)) <= single(3.2767):
         primary, high, low = galvanostatic.dac(volts), 32768, 0
     else:
@@ -362,6 +385,9 @@ def timed_voltage_us(volts, us, count, code, *, ratio):
         special_range=code == 12,
     )
     request = request[:6] + pack("<HH", high, low) + request[10:]
+    if auxiliary:
+        # Slot 26 word 34 selects the external voltage input. It is not WE2.
+        request = request[:72] + pack("<H", 2) + request[74:]
     return replace(base, setup=setup, request=request)
 
 

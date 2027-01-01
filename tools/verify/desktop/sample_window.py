@@ -30,6 +30,7 @@ def main(
     long_impt=False,
     long_it=False,
     fast_it=False,
+    auxiliary_it=False,
     fast_steps=False,
     scan_clocks=False,
     fine_lsv=False,
@@ -79,6 +80,8 @@ def main(
             row["fields"]["qt"] = seconds
             return row
         row = quiet_row(tech, seconds)
+        if auxiliary_it and tech == "it":
+            row["fields"].update(aux="on", duration="3")
         if fine_lsv and tech == "lsv":
             row["fields"].update(v="50", si=".3", ef=".2047", auto="off")
         if scan_clocks and tech == "cv":
@@ -241,6 +244,8 @@ def main(
     calls = []
     clock_check = fast_it or long_it
     it_dt, it_duration, it_points = ("0.0025", "20", 8_000) if fast_it else ("0.1", "86400", 864_000)
+    if auxiliary_it:
+        quiet_seconds["it"] = "0.2"
     if clock_check or adc_stop:
         quiet_seconds["it"] = "0"
     if adc_stop:
@@ -363,11 +368,20 @@ def main(
                     del wire.words[:4]
                 stop_before(wire, 2 if hold_stop else 1)
         else:
-            technique = ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
+            technique = "it" if auxiliary_it else ("it", "cv", "lsv", "it", "it", "cv", "lsv")[len(calls)]
             expected_row = row_for(technique, quiet_seconds[technique])
             if technique == "it":
                 native, program, _ = sample_route.resolve(expected_row)
                 wire = Wire(native, program["points"], None)
+                if auxiliary_it and not calls:
+                    read = wire.read
+
+                    def paced_pair(size):
+                        if getattr(wire, "streaming", False):
+                            time.sleep(0.075)
+                        return read(size)
+
+                    wire.read = paced_pair
             else:
                 coeff = round(1.00321 * (1 << 31)).to_bytes(4, "little") if wide_scans else None
                 wire = peer(expected_row, None, ratio_bytes=coeff).wire
@@ -599,13 +613,18 @@ def main(
         else:
             for k, v in dict(
                 ei="0.55",
-                duration=it_duration if clock_check or adc_stop else "1.2",
+                duration=it_duration if clock_check or adc_stop else "3" if auxiliary_it else "1.2",
                 dt=it_dt,
                 qt=quiet_seconds["it"],
             ).items():
                 fill("#field_" + k, v)
 
             fill("#field_sens", "0.001")
+            if auxiliary_it:
+                ev(
+                    "document.querySelector('#field_aux').closest('details')?.setAttribute('open','');true"
+                )
+                fill("#field_aux", "on")
         time.sleep(0.6)
         click("#enqueue")
         until("queue.length===1", "加入序列")
@@ -620,6 +639,45 @@ def main(
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if auxiliary_it:
+            from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+            from voltlab.workflow import sample_bytes
+
+            for turn in range(2):
+                if turn:
+                    click("#wave")
+                    until(
+                        "view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口"
+                    )
+                    click("#sampleQueue")
+                    until(visible("开始样品序列"), "双路序列")
+                assert ev(visible("同步记录辅助输入电压"))
+                click("#body input[type=checkbox]:not(:checked)")
+                button("开始样品序列" if turn else "开始样品测量")
+                until("playing", "同步测量启动")
+                if not turn:
+                    until(
+                        "playing && $('live').innerText.includes('辅助电压') && !$('snapshot').disabled",
+                        "辅助电压实时读数",
+                    )
+                    click("#finish")
+                until("!playing && !livePending && !deviceQueue.active && !$('box').open", "同步记录保存")
+                run = api._session
+                assert run.state == ("complete" if turn else "stopped"), run.error
+                items, options, state = sessions.load(run.path)
+                [(name, (_, x, y, _))] = items
+                assert len(x) == len(y) == len(name.source[VOLTAGE]) == run.count
+                assert len(x) == 30 if turn else 2 <= len(x) < 30
+                assert len(calls) == turn + 1 and calls[-1].at == len(calls[-1].events)
+                assert options["conditionsFrom"]["fields"]["aux"] == "on"
+                assert name.metadata["采样模式"] == 24 and run.trace["closed"]
+                assert run.trace["exit_sequence"] == "sent"
+                until("!$('png').disabled && $('plot').naturalWidth > 0", "双路采样主图可导出")
+                sample_bytes.verify(items)
+                print("Synchronized i-t VLT", state, run.count, flush=True)
+            group = worklist.load(api._batch.group["key"])
+            assert group["steps"][0]["state"] == "complete"
+            return
         if adc_stop:
             for points in (0, 1):
                 short_read.clear()
@@ -1564,6 +1622,9 @@ if __name__ == "__main__":
     )
     mode.add_argument("--wide-steps", action="store_true", help="Check calibrated step voltages")
     mode.add_argument("--fast-steps", action="store_true", help="Check 3-byte charge steps")
+    mode.add_argument(
+        "--auxiliary-it", action="store_true", help="Record primary current and external voltage"
+    )
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")
     mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")

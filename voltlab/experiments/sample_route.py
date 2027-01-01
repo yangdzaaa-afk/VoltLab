@@ -14,6 +14,7 @@ from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
+from voltlab.acquisition.decoders.paired_adc import AuxiliaryChannel, primary_mode
 from voltlab.acquisition.decoders.step_adc import Steps
 from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
@@ -121,6 +122,20 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
                         index=count, charge_C=charge, reasons=reasons, limit_C=threshold
                     )
 
+    def inspect_current(partial, before, elapsed):
+        # A delayed or missing voltage word cannot defer the current trip.
+        primary = unit.primary
+        if before < primary.size <= len(partial):
+            raw = bytes(partial[: primary.size])
+            try:
+                ocpt_run.validate_counts(raw, primary)
+                point = primary.sample(raw, series["received"], charge)
+                if point.overflow or abs(point.value) >= limit:
+                    raise IOError("样品电流限值或 ADC 溢出，已停止")
+            except (ValueError, IOError):
+                series["rejected"] = dict(raw_hex=partial.hex(), elapsed_s=elapsed, primary=True)
+                raise
+
     try:
         complete = ocpt_run._collect(
             link,
@@ -128,6 +143,7 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
             accept,
             lambda: reached or cancel(),
             retain_rejected=True,
+            inspect_partial=inspect_current if isinstance(unit, AuxiliaryChannel) else None,
             offset=offset,
             origin=origin,
         )
@@ -190,8 +206,9 @@ def resolve(row):
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
-    if f.get("aux", "off") != "off":
-        raise ValueError("当前仅支持单主通道，尚未接入辅助通道")
+    auxiliary = f.get("aux", "off") == "on"
+    if f.get("aux", "off") not in ("off", "on") or auxiliary and method != "i-t":
+        raise ValueError("此方法尚未接入同步辅助输入")
     scales = int(f.get("scales", "1"))
     charge = (
         single(float(f["charge"])) if method == "i-t" and str(f.get("charge") or "").strip() else None
@@ -220,6 +237,7 @@ def resolve(row):
         dict(
             method=method,
             **(timed_storage(t, f["duration"]) if method == "i-t" else {}),
+            **(dict(auxiliaryVoltage=True) if auxiliary else {}),
             **(
                 dict(currentScales=scales, nominalFullScaleA=float(number(f["sens"]) * 10))
                 if scales > 1
@@ -267,7 +285,16 @@ def _arithmetic(audit):
     return SCAN_ARITHMETIC if audit["operationalPlan"]["tech"] in ("cv", "lsv") else ADC_ARITHMETIC
 
 
-def channel(native, audit, coeff, *, arithmetic=_CURRENT):
+def auxiliary_calibration(program, rows):
+    if not program.get("auxiliaryVoltage"):
+        return None
+    selected = [r for r in rows if r["channel"] == 2 and r["span"] == 10.0]
+    if len(selected) != 1:
+        raise ValueError("同步辅助电压缺少独立的第二通道标定")
+    return selected[0]
+
+
+def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
     if arithmetic is _CURRENT:
         arithmetic = _arithmetic(audit)
     if arithmetic not in (None, ADC_ARITHMETIC, _arithmetic(audit)):
@@ -299,9 +326,19 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT):
         # Store the grouped binary32 increment before taking half a window.
         # The first coordinate of a 10 mV group is 5 mV from the origin.
         step = single(step) if step < 0.001 else single(single(0.001) * int(number(f["si"])))
+    method = tech.upper() if scan or tech in sample_linear.METHODS else "i-t"
+    mode = primary_mode(method, t.mode)
+    pair = {}
+    if mode != t.mode:
+        if f.get("aux") != "on" or auxiliary is None or channel_type is not ExtendedChannel:
+            raise ValueError("同步辅助电压与通道标定或采样设置不一致")
+        channel_type = AuxiliaryChannel
+        pair = dict(wire_mode=t.mode, aux_zero=auxiliary["zero"], aux_gain=auxiliary["gain"])
+    elif f.get("aux") == "on" or auxiliary is not None:
+        raise ValueError("单通道采样与同步辅助电压设置不符")
     return channel_type(
-        tech.upper() if scan or tech in sample_linear.METHODS else "i-t",
-        t.mode,
+        method,
+        mode,
         t.count,
         10.0,
         coeff["zero"],
@@ -313,7 +350,8 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT):
         step=step,
         rate=float(f["v"]) / 1000 if scan else None,
         reads=native.reads,
-        divider=1 if tech == "it" and t.mode in (0, 1, 2) else t.low + 65536 * t.high,
+        divider=1 if tech == "it" and mode in (0, 1, 2) else t.low + 65536 * t.high,
+        **pair,
     )
 
 
@@ -646,7 +684,7 @@ def _execute_adc(
         if not envelope["minPotentialV"] <= hold <= envelope["maxPotentialV"]:
             raise ValueError("静置数字电位超出保护窗口，未启用输出")
     coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
-    spec = channel(native, audit, coeff)
+    spec = channel(native, audit, coeff, auxiliary=auxiliary_calibration(program, rows))
     series = trace["series"] = dict(
         spec=asdict(spec),
         arithmetic=_arithmetic(audit),

@@ -7,6 +7,12 @@ from hashlib import sha256
 from voltlab.acquisition import trailer
 from voltlab.acquisition.checks import quiet, step_levels
 from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.paired_adc import (
+    VOLTAGE,
+    AuxiliaryChannel,
+    conversion_width,
+    primary_mode,
+)
 from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
@@ -155,7 +161,17 @@ def inspect(group, step, items, settings, state, summary):
     coeff = [c for c in trace["calibration"]["rows"] if c["channel"] == 1 and c["span"] == 10.0]
     if len(coeff) != 1:
         raise ValueError("缺少本次量程的标定")
-    spec = sample_route.channel(native, audit, coeff[0], arithmetic=series.get("arithmetic"))
+    auxiliary = sample_route.auxiliary_calibration(nominal, trace["calibration"]["rows"])
+    spec = sample_route.channel(
+        native, audit, coeff[0], arithmetic=series.get("arithmetic"), auxiliary=auxiliary
+    )
+    if auxiliary and (
+        meta.get("采样模式") != spec.wire_mode
+        or meta.get("辅助 ADC 零点 / V") != spec.aux_zero
+        or meta.get("辅助 ADC 增益") != spec.aux_gain
+        or meta.get("每点字节数") != spec.size
+    ):
+        raise ValueError("同步辅助电压标定或采样模式与原码不一致")
     if (
         series.get("request_hex") != native.request.hex()
         or trace.get("applied_request_sha256") != sha256(native.request).hexdigest()
@@ -174,6 +190,16 @@ def inspect(group, step, items, settings, state, summary):
             if point.overflow or abs(point.value) >= envelope["maxCurrentA"]:
                 raise ValueError("未完成采样窗中存在越限转换")
     fragment = receipt.interrupted
+    if isinstance(spec, AuxiliaryChannel) and fragment:
+        primary = sample_route.conversion_channel(spec).primary
+        if len(fragment) >= primary.size:
+            from voltlab.acquisition.ocpt_run import validate_counts
+
+            current_word = fragment[: primary.size]
+            validate_counts(current_word, primary)
+            point = primary.sample(current_word, size * spec.reads + extra, 0.0)
+            if point.overflow or abs(point.value) >= envelope["maxCurrentA"]:
+                raise ValueError("未完成同步采样中存在越限电流")
     if (
         type(series.get("partial_bytes", 0)) is not int
         or series.get("partial_bytes", 0) != len(fragment)
@@ -346,15 +372,15 @@ def inspect(group, step, items, settings, state, summary):
 
 
 def _adc_remainder(series, receipt, native, method, size, stopped):
-    from voltlab.acquisition.decoders.adc import WIDTH
     from voltlab.workflow.sample_bytes import decode_pending
 
-    width = WIDTH[method][native.timing.mode]
-    full = decode_pending(series, receipt.interrupted, native.reads, width)
+    width = conversion_width(method, native.timing.mode)
+    pair = primary_mode(method, native.timing.mode) != native.timing.mode
+    full = decode_pending(series, receipt.interrupted, native.reads, width, paired=pair)
     if full or receipt.interrupted:
         if not stopped or size >= native.timing.count:
             raise ValueError("未完成采样窗与已保存点数不符")
-        if series.get("arithmetic") == sample_route.SCAN_ARITHMETIC and not series.get(
+        if (pair or series.get("arithmetic") == sample_route.SCAN_ARITHMETIC) and not series.get(
             "unfinished_sha256"
         ):
             raise ValueError("未完成采样窗的原码摘要缺失")
@@ -380,8 +406,12 @@ def _cancelled_prefix(stop, receipt, spec, count, stopped):
 
 def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, area=None):
     unit = sample_route.conversion_channel(spec)
-    width = spec.size // spec.reads
-    words = [source[f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"] for i in range(spec.reads)]
+    pair = isinstance(spec, AuxiliaryChannel)
+    nwords = spec.reads * (2 if pair else 1)
+    width = spec.size // nwords
+    words = [source[f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"] for i in range(nwords)]
+    if pair != (VOLTAGE in source) or pair and len(source[VOLTAGE]) != len(x):
+        raise ValueError("同步辅助电压记录与采样计划不符")
     timed = spec.method == "i-t"
     linear = program.get("control") == sample_route.sample_linear.CONTROL
     if not timed:
@@ -412,7 +442,14 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
             parts.append(part)
         if spec.mode == 14 and parts[-1][0] != source["量程码"][i]:
             raise ValueError("样品原码与自动量程码不符")
-        point = spec.sample(b"".join(parts), i, q)
+        frame = b"".join(parts)
+        if pair:
+            from voltlab.acquisition.ocpt_run import validate_counts
+
+            validate_counts(frame, spec)
+            if spec.voltage(frame) != source[VOLTAGE][i]:
+                raise ValueError("同步辅助电压与独立标定原码不符")
+        point = spec.sample(frame, i, q)
         q = point.charge
         if timed:
             expected = (i + 1) * dt_us / 1_000_000

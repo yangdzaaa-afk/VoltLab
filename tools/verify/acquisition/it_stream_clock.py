@@ -5,6 +5,7 @@ The emulator only consumes synthetic ADC words. It is never connected to a port.
 
 import argparse
 from pathlib import Path
+from struct import unpack
 from types import SimpleNamespace
 
 from tools.verify.acquisition.daily_native import forbid_serial
@@ -14,10 +15,13 @@ from tools.verify.acquisition.sample_quiet import compare as compare_quiet
 from tools.verify.acquisition.we1_range_native import TimedHost
 from voltlab.acquisition.checks.native_adc import timed_voltage_us
 from voltlab.acquisition.decoders.adc import ExtendedChannel, single
+from voltlab.acquisition.decoders.paired_adc import AuxiliaryChannel, primary_mode
 from voltlab.experiments.sample_route import external_setup
 
 
 class ClockHost(TimedHost):
+    auxiliary = False
+
     def observe(self, em, addr, *args):
         if addr != 0x7CC592 or self.frames[-1][0] != 26:
             return super().observe(em, addr, *args)
@@ -26,13 +30,19 @@ class ClockHost(TimedHost):
         timer = self.program.timing
         n, mode = self.get(OBJ + 0x1B88), self.get(OBJ + 0x1B94)
         assert (n, mode, self.f(0x15FC)) == (timer.count, timer.mode, timer.interval)
-        width = max(mode, 2)
+        width = max(primary_mode("i-t", mode), 2)
         div = 1 if width == 2 else int(self.f(0x1E3C))
         if width != 2:
             assert div == timer.low + 65536 * timer.high
-        self.spec = ExtendedChannel(
+        cls = AuxiliaryChannel if self.auxiliary else ExtendedChannel
+        extras = (
+            dict(wire_mode=mode, aux_zero=self.f(0x1824), aux_gain=self.f(0x182C))
+            if self.auxiliary
+            else {}
+        )
+        self.spec = cls(
             "i-t",
-            mode,
+            primary_mode("i-t", mode),
             n,
             10.0,
             self.f(0x1820),
@@ -42,9 +52,18 @@ class ClockHost(TimedHost):
             positive="anodic",
             sensitivity=self.sens,
             divider=div,
+            **extras,
         )
         self.begin = self.cursor
-        self.raw = b"".join(((32744 + j % 67) * div).to_bytes(width, "little") for j in range(n))
+        self.raw = b"".join(
+            ((32744 + j % 67) * div).to_bytes(width, "little")
+            + (
+                ((29427 + j * 113 % 6389) * div + (17 * j) % div).to_bytes(width, "little")
+                if self.auxiliary
+                else b""
+            )
+            for j in range(n)
+        )
         self.rx += self.raw
         self.payload = True
 
@@ -52,7 +71,7 @@ class ClockHost(TimedHost):
         mv = -5 if code % 2 else 5
         n = max(67, (1000 + us - 1) // us)
         self.sens = single(10.0**-code)
-        self.program = p = timed_voltage_us(mv / 1000, us, n, code, ratio=1.0)
+        self.program = p = timed_voltage_us(mv / 1000, us, n, code, ratio=1.0, auxiliary=self.auxiliary)
         plan = SimpleNamespace(
             method="i-t",
             range_code=code,
@@ -78,8 +97,14 @@ class ClockHost(TimedHost):
         t = q = 0.0
         width = self.spec.size
         assert self.get(OBJ + 0x1340) == n
+        if self.auxiliary:
+            offset = self.get(OBJ + 0x1348) // 2
+            start = self.get(OBJ + 0x1980) + offset * 4
+            volts = unpack(f"<{n}f", self.em.mem_read(start, n * 4))
         for j, (x, y) in enumerate(zip(self.series(X, n), self.series(Y, n), strict=True)):
             point = self.spec.sample(self.raw[width * j : width * (j + 1)], j + 1, q)
+            if self.auxiliary:
+                assert self.spec.voltage(self.raw[width * j : width * (j + 1)]) == volts[j], (us, code, j)
             q = point.charge
             t = single(t + self.spec.interval)
             assert (x, y) == (t, point.value), (us, code, j)
@@ -91,8 +116,59 @@ class QuietClock(WithQuiet, ClockHost):
     """Reuse the monitored-hold transcript for full runs and quiet-time aborts."""
 
 
-def verify(exe, *, buffered=False):
+class PairedClock(ClockHost):
+    auxiliary = True
+
+    def __init__(self, exe):
+        super().__init__(exe)
+        self.load(0x7354C0, 0x73A770)
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        self.put(OBJ + 0x19B4, 1)
+
+
+class QuietPaired(WithQuiet, PairedClock):
+    """The monitored hold still reads the primary input alone."""
+
+
+def verify(exe, *, buffered=False, auxiliary=False):
     forbid_serial()
+    if auxiliary:
+        host = PairedClock(exe)
+        grid = [
+            5100,
+            7800,
+            7900,
+            8200,
+            10000,
+            10100,
+            20100,
+            49900,
+            50000,
+            50001,
+            99978,
+            130000,
+            140000,
+            299932,
+            999771,
+            2999311,
+            9997701,
+            29993103,
+            50000000,
+        ]
+        points = sum(host.compare(us, code) for us in grid for code in (1, 4, 7, 10, 12))
+        quiet = QuietPaired(exe)
+        quiet.sens = single(0.0001)
+        quiet.program = timed_voltage_us(0.005, 15000, 67, 4, ratio=1.0, auxiliary=True)
+        source = SimpleNamespace(
+            method="i-t", range_code=4, sensitivity=quiet.sens, mv=5, interval=0.015, count=67
+        )
+        compare_quiet(quiet, source, quiet.program, 0.02, 0.005)
+        print(
+            f"21.02 dual i-t: {points} synchronized currents and external voltages, clocks, charge and exits matched"
+        )
+        return
     host = ClockHost(exe)
     if buffered:
         # 0x734355 exits at the programmed count, bypassing 0x73436F
@@ -127,6 +203,8 @@ def verify(exe, *, buffered=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--buffered", action="store_true", help="Verify buffered modes only")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--buffered", action="store_true", help="Verify buffered modes only")
+    group.add_argument("--auxiliary", action="store_true", help="Verify simultaneous voltage input")
     args = parser.parse_args()
-    verify(args.exe, buffered=args.buffered)
+    verify(args.exe, buffered=args.buffered, auxiliary=args.auxiliary)
