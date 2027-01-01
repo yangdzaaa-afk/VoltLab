@@ -121,3 +121,58 @@ def test_interval_cannot_silently_switch_clock_or_round_up(dt, reason):
     row["fields"].update(dt=dt, duration=f"{float(dt) * 10:.6f}")
     with pytest.raises(ValueError, match=reason):
         sample_route.resolve(row)
+
+
+@pytest.mark.parametrize(
+    ("us", "code", "relay", "gain", "mode"),
+    [
+        (1, 6, 5, 1, 0),
+        (2, 6, 6, 0, 0),
+        (8, 7, 6, 1, 0),
+        (9, 7, 6, 1, 1),
+        (10, 7, 6, 1, 1),
+        (15, 7, 7, 0, 1),
+        (100, 8, 7, 1, 1),
+        (150, 8, 8, 0, 1),
+        (300, 12, 9, 1, 1),
+    ],
+)
+def test_buffered_settings_preserve_sensitivity_without_granting_live_execution(
+    us, code, relay, gain, mode
+):
+    from copy import deepcopy
+    from struct import unpack_from
+
+    from voltlab.desktop.controllers.plan_status import status
+    from voltlab.experiments import native_program
+
+    row = design()
+    row["fields"].update(dt=str(us / 1e6), duration=str(us / 1000), sens=f"1e-{code}", charge="0.00001")
+    before = deepcopy(row)
+    audit = native_program.compile_operating_plan(row)
+    review = status(audit, editor=True)
+    assert review["encoding"] == "primary" and review["readout"] == "buffered"
+    assert review["samplePlan"]["matches"] is False and not review["dispatchable"]
+    assert review["points"] == 1000 and review["bufferPoints"] == 262_120
+    assert review["mode"] == mode
+    native = native_program.adc(audit["operationalPlan"])
+    assert unpack_from("<H", native.setup[2][0], 4) == (relay,)
+    assert unpack_from("<H", native.setup[3][0], 8) == (gain,)
+    assert unpack_from("<H", native.request, 18) == (relay,)
+    assert unpack_from("<I", native.request, 34) == (1000,)
+    assert row == before
+    with pytest.raises(ValueError, match="缓冲"):
+        sample_route.resolve(row)
+
+
+def test_buffer_limit_does_not_silently_double_clock():
+    from voltlab.experiments import native_program
+
+    row = design()
+    row["fields"].update(dt="0.00001", duration="2.6212")
+    report = native_program.compile_requests(native_program.compile_operating_plan(row))
+    assert report["points"] == 262120 and report["timedStorage"]["sampleBytes"] == 2
+    row["fields"]["duration"] = "2.62121"
+    report = native_program.compile_requests(native_program.compile_operating_plan(row))
+    assert report["encoding"] == "unmapped" and "262120" in report["reason"]
+    assert "bodySha256" not in report

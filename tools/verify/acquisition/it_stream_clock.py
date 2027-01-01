@@ -24,14 +24,15 @@ class ClockHost(TimedHost):
         Host.observe(self, em, addr, *args)
         assert self.cursor == len(self.rx) and not self.payload
         timer = self.program.timing
-        n, width = self.get(OBJ + 0x1B88), self.get(OBJ + 0x1B94)
-        assert (n, width, self.f(0x15FC)) == (timer.count, timer.mode, timer.interval)
+        n, mode = self.get(OBJ + 0x1B88), self.get(OBJ + 0x1B94)
+        assert (n, mode, self.f(0x15FC)) == (timer.count, timer.mode, timer.interval)
+        width = max(mode, 2)
         div = 1 if width == 2 else int(self.f(0x1E3C))
         if width != 2:
             assert div == timer.low + 65536 * timer.high
         self.spec = ExtendedChannel(
             "i-t",
-            width,
+            mode,
             n,
             10.0,
             self.f(0x1820),
@@ -49,7 +50,7 @@ class ClockHost(TimedHost):
 
     def compare(self, us, code):
         mv = -5 if code % 2 else 5
-        n = 67
+        n = max(67, (1000 + us - 1) // us)
         self.sens = single(10.0**-code)
         self.program = p = timed_voltage_us(mv / 1000, us, n, code, ratio=1.0)
         plan = SimpleNamespace(
@@ -68,7 +69,8 @@ class ClockHost(TimedHost):
         commands += [p.request] + [body for body, _ in p.finish]
         assert self.records == [(ECHO + x, ECHO) for x in commands], (us, code)
         assert self.tx == b"".join(
-            tx + (b"\x1b\x1b" if i == 20 else b"") for i, (tx, _) in enumerate(self.records)
+            tx + (b"\x1b\x1b" if i == 20 and p.timing.mode > 1 else b"")
+            for i, (tx, _) in enumerate(self.records)
         )
         t = q = 0.0
         width = self.spec.size
@@ -86,9 +88,16 @@ class QuietClock(WithQuiet, ClockHost):
     """Reuse the monitored-hold transcript for full runs and quiet-time aborts."""
 
 
-def verify(exe):
+def verify(exe, *, buffered=False):
     forbid_serial()
     host = ClockHost(exe)
+    if buffered:
+        # 0x734355 exits at the programmed count, bypassing 0x73436F
+        # (live stop handling). Verify no ESC in the buffered transfers.
+        grid = [*range(1, 10), *range(10, 100, 5), *range(100, 301, 50)]
+        points = sum(host.compare(us, code) for us in grid for code in range(1, 13))
+        print(f"21.02 buffered i-t: {12 * len(grid)} requests, {points} raw conversions matched")
+        return
     # Full short grid, both sides of the remaining analogue filter edges,
     # and a return to the shortest streaming mode after a long period.
     edges = (29_994, 99_978, 299_932, 999_771, 2_999_311, 9_997_701, 29_993_103)
@@ -112,4 +121,6 @@ def verify(exe):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    verify(parser.parse_args().exe)
+    parser.add_argument("--buffered", action="store_true", help="Verify buffered modes only")
+    args = parser.parse_args()
+    verify(args.exe, buffered=args.buffered)

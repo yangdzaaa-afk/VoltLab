@@ -378,6 +378,10 @@ function planAcquisitionInfo(program) {
       ? planLabel('待本机标定', 'Calibration needed')
       : planLabel('未映射', 'Unmapped')
   add(planLabel('原厂主请求', 'Primary request'), encoding)
+  if (program.readout === 'buffered') {
+    add(planLabel('读数方式', 'Readout'), planLabel('仪器缓冲后回读', 'Instrument buffer'))
+    add(planLabel('缓冲上限', 'Buffer capacity'), program.bufferPoints.toLocaleString() + planLabel(' 点', ' points'))
+  }
   if (program.method === 'HMV' && program.rotationTableWords) {
     const rpm = value => Number(value.toPrecision(6))
     add(planLabel('目标转速范围', 'Target rotation range'), rpm(program.rotationMinRPM) + ' – ' + rpm(program.rotationMaxRPM) + ' rpm')

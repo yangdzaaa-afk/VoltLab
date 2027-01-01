@@ -221,6 +221,9 @@ def compile_requests(audit, *, coeff=None):
             )
             if tech == "it":
                 out.update(native_adc.timed_storage(p.timing, f["duration"]))
+                if p.timing.mode in (0, 1):
+                    out.update(readout="buffered", bufferPoints=native_adc.IT_BUFFER_POINTS)
+                    out["notes"].append("仪器缓冲后回读，不能用回读数据实时执行过流保护或电量截止")
             if (
                 tech == "it"
                 and p.request[6:10] != bytes.fromhex("00800000")
@@ -277,7 +280,7 @@ def compile_requests(audit, *, coeff=None):
                 out["notes"].append(
                     f"自动量程，启动档位码 {int.from_bytes(p.request[18:20], 'little')}，实收逐字读取量程码"
                 )
-            if tech == "it" and str(f.get("charge") or "").strip():
+            if tech == "it" and p.timing.mode >= 2 and str(f.get("charge") or "").strip():
                 out["notes"].append("charge 由主机逐点积分判定，点数仅为上限")
         elif tech in ("cp", "istep", "cpcr", "psa"):
             p = current(raw)

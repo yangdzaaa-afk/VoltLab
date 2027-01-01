@@ -192,6 +192,10 @@ def resolve(row):
     )
     native = adc(raw)
     t = native.timing
+    if method == "i-t" and t.mode in (0, 1):
+        raise ValueError(
+            "i-t 仪器缓冲回读期间无法逐点执行电流保护和电量截止。实时采集请使用 350 µs 或更长间隔"
+        )
     if method == "HMV" and not native.zero:
         raise ValueError("HMV 已编码转速表。非零转速尚需核对旋转控制器及反馈，未输出")
     mixed = method == "SSF"
@@ -283,7 +287,7 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
         step=float(f["si"]) / 1000 if scan else None,
         rate=float(f["v"]) / 1000 if scan else None,
         reads=native.reads,
-        divider=1 if tech == "it" and t.mode == 2 else t.low + 65536 * t.high,
+        divider=1 if tech == "it" and t.mode in (0, 1, 2) else t.low + 65536 * t.high,
     )
 
 
