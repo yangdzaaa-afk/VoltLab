@@ -291,6 +291,25 @@ def components(values):
     return single(a + b - c - d), single(a - b - c + d)
 
 
+def phase_current_bound(extrema, calibration, code):
+    """Bound the absolute input current from slot 53's max/min ADC high bytes."""
+    upper, lower = extrema
+    if upper < lower:
+        raise IOError("相位累加窗电流极值顺序异常")
+    span, zero, gain, _, _ = calibration
+    # 21.02 7B2979..7B29C1: each byte is the top 8 bits of a
+    # 16-bit code. Include the entire unreported upper bucket here.
+    low_v = (lower * 256 - 32768) * span / 32768
+    high_v = (upper * 256 + 255 - 32768) * span / 32768
+    # 79A4D5 and 79AAD1: the 0.1 A/V input uses a lower overload
+    # threshold. An overload must not silently switch a manual range.
+    limit = 2.4 if code == 1 else 9.5
+    if max(abs(low_v), abs(high_v)) >= limit:
+        raise IOError("相位累加窗电流极值超出 ADC 有效范围")
+    scale = imp_range.manual_sensitivity(code)
+    return max(abs(low_v - zero), abs(high_v - zero)) * scale / gain
+
+
 def validate(raw, tone, calibration, *, external=False, limits=None, code=4, voltage_gain=100.0):
     scale = imp_range.manual_sensitivity(code)
     if code != 4 and (not external or limits is None):
@@ -314,14 +333,13 @@ def validate(raw, tone, calibration, *, external=False, limits=None, code=4, vol
         # The two extremum bytes guard the current input independently.
         i_ac = math.hypot(*components(i)) * scale / tone.cycles
         v_ac = math.hypot(*components(v)) / (voltage_gain * tone.cycles)
-        if (
-            raw[48] < raw[49]
-            or max(abs(x - 128) for x in raw[48:]) > 12
-            or max(peak_i, peak_v) >= 9.8
-            or max(peak_i * scale, i_ac) >= limits.current
-            or max(peak_v / voltage_gain, v_ac) >= limits.headroom
-        ):
-            raise IOError("相位累加窗超出电流、电位或 ADC 有效范围")
+        bound = phase_current_bound(raw[48:], calibration, code)
+        if max(peak_i, peak_v) >= 9.8:
+            raise IOError("相位累加窗超出 ADC 有效范围")
+        if max(peak_i * scale, i_ac, bound) >= limits.current:
+            raise IOError("相位累加窗电流上界达到保护限值")
+        if max(peak_v / voltage_gain, v_ac) >= limits.headroom:
+            raise IOError("相位累加窗电位超出保护范围")
         return q, i, v, peak_i, peak_v
     if raw[48] < raw[49] or max(abs(x - 128) for x in raw[48:]) > 12 or peak_i >= 1.0 or peak_v >= 9.8:
         raise IOError("外接 WE1 相位采样超出 ADC/电流检查窗，已中止"

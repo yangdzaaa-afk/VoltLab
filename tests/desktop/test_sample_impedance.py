@@ -404,3 +404,55 @@ def test_calibrated_wave_identity_and_reopen(api, sample):
     tx["table_bytes"] -= 2
     with pytest.raises(ValueError, match="低频输出波形"):
         impedance_receipt.verify(plan, program, audit, items, trace["envelope"], summary, state)
+
+
+def test_phase_extrema_use_sensitivity_and_protect_both_polarities():
+    from voltlab.acquisition import sample_impedance as driver
+    from voltlab.experiments import sample_route
+
+    def sample_extrema(upper, lower, code=6, current=4e-6, zero=0.0, gain=1.0):
+        p, program, _ = sample_route.resolve(peer.experiment(low="0.1", high="100", sens=f"1e-{code}"))
+        rows = [dict(r) for r in peer.ROWS]
+        rows[0].update(zero=zero, gain=gain)
+        limits = dict(minPotentialV=-0.4, maxPotentialV=0.4, maxCurrentA=current)
+        spec, _, _ = driver.parameters(p, program, rows, 1.0, limits)
+        raw = peer.waveform(spec, 1)[:-2] + bytes([upper, lower])
+        return spec.sample(raw, 1)
+
+    # ADC high bytes 153 and 110 span about +2.03 to -1.41 V. Both
+    # are in range at one gain, but not after increasing the A/V scale.
+    assert sample_extrema(153, 110)
+    with pytest.raises(IOError, match="电流"):
+        sample_extrema(153, 110, code=5)
+    for high, low in ((131, 101), (154, 120)):
+        with pytest.raises(IOError, match="电流"):
+            sample_extrema(high, low, current=2e-6)
+    # The unreported low byte could put the true peak above the limit.
+    with pytest.raises(IOError, match="电流"):
+        sample_extrema(132, 126, current=0.35e-6)
+    with pytest.raises(IOError, match="电流"):
+        sample_extrema(131, 124, current=0.32e-6, zero=0.01, gain=0.99)
+    with pytest.raises(IOError, match="极值"):
+        sample_extrema(102, 165)
+    with pytest.raises(IOError, match="ADC"):
+        sample_extrema(251, 127, current=0.001)
+    with pytest.raises(IOError, match="ADC"):
+        sample_extrema(161, 117, code=1, current=0.3)
+
+
+@pytest.mark.parametrize("sample", ["phase_spike"], indirect=True)
+def test_coarse_phase_spike_stops_before_next_sample(api, sample):
+    calls, rows = sample
+    rows[:] = [peer.experiment(low="0.1", high="100", sens="1e-3"), peer.experiment()]
+    group, payload = prepare(api, rows)
+    result = next_(api, payload)
+    _, out = finished(api, payload, result, timeout=15)
+    assert out["state"] == "stopped" and out["done"] == 0
+    run = api._session
+    series = run.trace["series"]
+    assert "电流上界" in run.error and run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+    assert series["received"] == 2 and series["rejected"]["index"] == 3
+    assert bytes.fromhex(series["rejected"]["raw"])[48:] == bytes([153, 127])
+    items, _, state = sessions.load(run.path, raw_sample_channels=True)
+    assert state == "incomplete" and len(items[0][0].frames) == 2
+    assert worklist.load(group["key"])["steps"][1]["state"] == "pending" and len(calls) == 1

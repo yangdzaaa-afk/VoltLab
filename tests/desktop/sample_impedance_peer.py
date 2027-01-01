@@ -128,12 +128,14 @@ def transcript(row, fault=None, *, clock=None):
                 data = b""
                 if pkt[0] in (53, 99, 100):
                     data = block if sweep else block[:8] if pkt[28:30] == bytes(2) else block[8:]
+                    if n == 3 and fault == "phase_spike" and pkt[0] == 53:
+                        data = data[:-2] + bytes([153, 127])
                     if n == 3 and fault == "raw" and len(data) > 8:
                         data = b"\xff" * len(data)
                     if n == 3 and fault == "short" and len(data) > 8:
                         data = data[:-1]
                 tx(pkt, data)
-            if n == 3 and fault in ("raw", "short", "stop"):
+            if n == 3 and fault in ("raw", "short", "stop", "phase_spike"):
                 break
             if timed:
                 timer.feed(n * 1250)
