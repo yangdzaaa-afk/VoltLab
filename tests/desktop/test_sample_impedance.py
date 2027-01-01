@@ -171,10 +171,15 @@ def test_no_successor_if_receipt_is_inconsistent(api, sample, monkeypatch, damag
 @pytest.mark.parametrize("sample", ["stop"], indirect=True)
 @pytest.mark.parametrize("tech", ["impe", "eis"])
 def test_stop_between_header_and_body_finishes_current_frame(api, sample, tech):
+    name = _stop_window(api, sample, peer.experiment(tech))
+    assert len(name.frames) == 3
+
+
+def _stop_window(api, sample, row):
     from time import monotonic, sleep
 
     calls, rows = sample
-    rows[:] = [peer.experiment(tech), peer.experiment()]
+    rows[:] = [row, peer.experiment()]
     g, p = prepare(api, rows)
     first = next_(api, p)
     deadline = monotonic() + 4
@@ -188,7 +193,8 @@ def test_stop_between_header_and_body_finishes_current_frame(api, sample, tech):
     step = worklist.load(g["key"])["steps"][0]
     assert len(calls) == 1 and calls[0].at == len(calls[0].events)
     items, _, state = sessions.load(worklist.record_path(step))
-    assert state == "stopped" and len(items[0][0].frames) == 3
+    assert state == "stopped"
+    return items[0][0]
 
 
 def test_current_trip_precedes_pilot_change_and_respects_ac_peaks():
@@ -509,3 +515,84 @@ def test_fixed_scale_selectors_and_distinct_ac_boundaries():
                 sample_route.resolve(peer.experiment(tech, **invalid))
         with pytest.raises(ValueError, match="诊断"):
             external_impedance.check_fixed_load(replace(p, range_code=2))
+
+
+@pytest.mark.parametrize("sample", ["range_retry", "pilot_fall"], indirect=True)
+def test_sweep_auto_feedback_roundtrip(api, sample):
+    from voltlab.acquisition.checks import imp_range
+
+    run = queued_sweep(api, sample, peer.experiment(auto="on", amp="7.5"))
+    items, _, state = sessions.load(run.path)
+    name, (_, _, _, freq) = items[0]
+    evidence = name.metadata["样品采集核查"]["series"]["autorange"]
+    assert state == "complete" and len(name.frames) == len(freq) == 6
+    assert len(set(freq)) == 6 and evidence["revision"] == 2
+    assert imp_range.digest(evidence) == evidence["sha256"]
+    if "repeats" in evidence:
+        assert len(evidence["pilots"]) == 1
+        [extra] = evidence["repeats"]
+        assert (extra["index"], extra["code"]) == (3, 5)
+        assert len(bytes.fromhex(extra["raw_hex"])) == 6144
+        assert extra["raw_hex"] not in {raw.hex() for raw in name.frames}
+        codes = [5, 5, 4, 4, 4, 4]
+    else:
+        assert len(evidence["pilots"]) == 3
+        codes = [3] * 6
+    assert np.array_equal(name.source["电流灵敏度 / (A V⁻¹)"], [imp_range.sensitivity(c) for c in codes])
+    if "repeats" in evidence:
+        from voltlab.experiments import sample_route
+        from voltlab.workflow import impedance_receipt
+
+        plan, program, audit = sample_route.resolve(peer.experiment(auto="on", amp="7.5"))
+        trace = name.metadata["样品采集核查"]
+
+        def verify():
+            impedance_receipt.verify(
+                plan, program, audit, items, trace["envelope"], sessions.describe(run.path), state
+            )
+
+        extra["code"] = 4
+        with pytest.raises(ValueError, match="摘要"):
+            verify()
+        evidence["sha256"] = imp_range.digest(evidence)
+        with pytest.raises(ValueError, match="重读档位"):
+            verify()
+        extra.update(code=5, raw_hex=name.frames[0].hex())
+        evidence["sha256"] = imp_range.digest(evidence)
+        with pytest.raises(IOError, match="主频"):
+            verify()
+        extra["raw_hex"] = name.frames[2].hex()
+        evidence["sha256"] = imp_range.digest(evidence)
+        with pytest.raises(ValueError, match="重读门限"):
+            verify()
+
+
+@pytest.mark.parametrize("sample", ["range_stop"], indirect=True)
+def test_stop_during_sweep_range_change_keeps_raw_only(api, sample):
+    name = _stop_window(api, sample, peer.experiment(auto="on", amp="7.5"))
+    assert len(name.frames) == 2
+    [repeat] = name.metadata["样品采集核查"]["series"]["autorange"]["repeats"]
+    assert repeat["index"] == 3 and len(bytes.fromhex(repeat["raw_hex"])) == 6144
+
+
+def test_current_trip_rejects_pilot_or_full_range_change():
+    import struct
+    from dataclasses import replace
+
+    from tests.acquisition.test_frequency import waveform
+    from voltlab.acquisition import sample_impedance
+    from voltlab.acquisition.checks import imp_range
+    from voltlab.experiments import sample_route
+
+    row = peer.experiment(auto="on", amp="7.5")
+    p, program, _ = sample_route.resolve(row)
+    envelope = dict(minPotentialV=-0.3, maxPotentialV=0.3, maxCurrentA=60e-6)
+    spec, _, _ = sample_impedance.parameters(p, program, peer.ROWS, 1.0, envelope)
+    feedback = imp_range.Feedback(spec, spec.current_limit)
+    with pytest.raises(IOError, match="越限"):
+        feedback.probe(struct.pack("<HHI", 36045, 29491, 32768 * 1024), 1)
+    assert feedback.code == 3
+    active = replace(spec, code=5)
+    over = peer._high_gain(waveform(active, 1), p.tones[0].divider)
+    with pytest.raises(IOError, match="中止"):
+        active.sample(over, 1)

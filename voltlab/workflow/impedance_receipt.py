@@ -57,16 +57,23 @@ def _commands(plan, setup, ratio, trace, spec, codes, count, tables):
             for header, _ in tables:
                 yield header
             yield lockin.WAVE_QUERY
+    repeats = ()
     if plan.method == "IMP" and plan.automatic:
-        code = imp_range.FIRST
-        for j, raw in enumerate(trace["series"]["autorange"]["pilots"], 1):
-            for packet, _ in imp_range.probe_steps(plan, code, ratio):
+        evidence = trace["series"]["autorange"]
+        repeats = evidence.get("repeats", ())
+        feedback = imp_range.Feedback(spec, spec.current_limit, legacy="revision" not in evidence)
+        for j, raw in enumerate(evidence["pilots"], 1):
+            for packet, _ in imp_range.probe_steps(plan, feedback.code, ratio):
                 yield packet
-            code = imp_range.advance(spec, code, bytes.fromhex(raw), j, spec.current_limit)
+            feedback.probe(bytes.fromhex(raw), j)
         yield plan.tones[0].request(plan.amplitude_mv)
     for j, x in enumerate(plan.positions()):
         if j == count:
             break
+        for retry in repeats:
+            if retry["index"] == j + 1:
+                for packet, _ in plan.steps(j, x, ratio, code=retry["code"]):
+                    yield packet
         if plan.method != "IMP" and codes:
             selected = replace(plan, range_code=codes[j])
             if codes[j] != (codes[j - 1] if j else plan.range_code):
@@ -134,12 +141,14 @@ def _rebuild(plan, program, audit, spec, items, series, state):
     else:
         elapsed = name.source[ARRIVAL]
         if plan.method == "IMP" and plan.automatic:
-            spectra = imp_range.restore(spec, series["autorange"], frames, spec.current_limit)
+            spectra = imp_range.restore(
+                spec, series["autorange"], frames, spec.current_limit, stopped=state == "stopped"
+            )
             for j, (raw, pt) in enumerate(zip(frames, spectra, strict=True)):
                 match = next(
                     (
                         c
-                        for c in range(imp_range.FIRST, imp_range.MAX_CODE + 1)
+                        for c in range(1, imp_range.MAX_CODE + 1)
                         if imp_range.sensitivity(c) == pt.auxiliary[3]
                     ),
                     None,
@@ -257,6 +266,9 @@ def verify(plan, program, audit, items, envelope, summary, state):
             if step.get("request_hex") != packet.hex() or step.get("slot") != packet[0]:
                 raise ValueError("阻抗请求与实际频点或偏置参数不符")
     else:
+        if plan.method == "IMP" and plan.automatic:
+            for retry in series["autorange"].get("repeats", ()):
+                n = max(n, retry["index"])
         suffix = [k.hex() for k, _ in plan.finish(n)]
         if [s.get("request_hex") for s in steps[-len(suffix) :]] != suffix:
             raise ValueError("阻抗停止后缺少对应的退出序列")

@@ -29,6 +29,17 @@ def experiment(tech="eis", **changes):
     return dict(design(), tech=tech, fields=f, name=tech)
 
 
+def _high_gain(raw, divider):
+    # Raise only the current ADC channel from 0.5 V to 8.4 V.
+    # This is an in-scale reading at 10 µA/V, not a current trip.
+    result = bytearray(raw)
+    zero = divider * 32768
+    for i in range(0, len(raw), 6):
+        y = int.from_bytes(raw[i : i + 3], "little")
+        result[i : i + 3] = round(zero + (y - zero) * 16.8).to_bytes(3, "little")
+    return bytes(result)
+
+
 def transcript(row, fault=None, *, clock=None):
     peer = Replay(design(), None)
     wire = peer.wire
@@ -76,10 +87,11 @@ def transcript(row, fault=None, *, clock=None):
     if fault not in ("startup", "calibration", "wave_id"):
         spec = p.from_adc(ROWS, external=True) if sweep else None
         if auto:
-            code = imp_range.FIRST
-            for pkt, _ in imp_range.probe_steps(p, code, 1.0):
-                pilot = struct.pack("<HHI", 33423, 32113, 32768 * p.tones[0].n)
-                tx(pkt, pilot if pkt[0] == 100 else b"")
+            probes = [(3, 65), (4, 3277), (3, 65)] if fault == "pilot_fall" else [(3, 655)]
+            for code, delta in probes:
+                for pkt, _ in imp_range.probe_steps(p, code, 1.0):
+                    pilot = struct.pack("<HHI", 32768 + delta, 32768 - delta, 32768 * p.tones[0].n)
+                    tx(pkt, pilot if pkt[0] == 100 else b"")
             initial = replace(spec, code=code)
             scout = waveform(initial, 1)
             tx(p.tones[0].request(p.amplitude_mv), scout)
@@ -99,6 +111,18 @@ def transcript(row, fault=None, *, clock=None):
         for i, x in enumerate(p.positions()):
             if sweep:
                 code = imp_range.next_code(prior) if auto else None
+                if auto and fault == "pilot_fall":
+                    code = 3
+                if auto and fault in ("range_retry", "range_stop") and i >= 2:
+                    if i == 2:
+                        assert code == 5
+                        retry = _high_gain(waveform(replace(spec, code=5), i + 1), p.tones[i].divider)
+                        for pkt, _ in p.steps(i, x, 1.0, code=5):
+                            tx(pkt, retry if pkt[0] == 100 else b"")
+                        if fault == "range_stop":
+                            n += 1
+                            break
+                    code = 4
                 actual = replace(spec, code=code) if auto else spec
                 # Preserve the requested cycle count on integrated windows.
                 # For high-gain FFT use the same in-scale ADC signal at every
@@ -147,7 +171,7 @@ def transcript(row, fault=None, *, clock=None):
     wire.finish_at = len(wire.events)
     for pkt, _ in p.finish(n):
         tx(pkt)
-    if fault == "stop":
+    if fault in ("stop", "range_stop"):
         read = wire.read
 
         def pause(size):

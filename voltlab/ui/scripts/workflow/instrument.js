@@ -1123,7 +1123,7 @@ function showSampleImpedance(box, program) {
   box.append(el('p', program.automatic
     ? program.method !== 'IMP'
       ? t('自动量程 · 从 100 µA/V 开始，试读需要时切至 1 mA/V，并在同一偏置重新试读。', 'Auto range starts at 100 µA/V. When needed, the pilot is repeated at 1 mA/V at the same bias.')
-      : t('自动量程 · 先试读和预采，按上一窗阻抗选档。试读和预采不计入曲线。', 'Auto range uses a pilot and a scout, excluded from the curve. Each range follows the preceding window.')
+      : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')
     : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
   box.append(el('p', t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))
 }

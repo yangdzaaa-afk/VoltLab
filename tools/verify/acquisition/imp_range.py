@@ -6,12 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from unicorn.x86_const import UC_X86_REG_EBP
 
 from tools.verify.acquisition.daily_native import forbid_serial
 from tools.verify.acquisition.dummy import OBJ, InternalHost
 from tools.verify.acquisition.fft_adc import vector
 from tools.verify.acquisition.frequency import SweepHost
-from voltlab.acquisition.checks import frequency, imp_range, spectral
+from voltlab.acquisition.checks import frequency, imp_range
 from voltlab.acquisition.decoders.adc import single
 
 
@@ -36,9 +37,15 @@ class MidHost(SweepHost):
         div = self.get(OBJ + 0x1B9C)
         sens = self.f(0x1E5C)
         assert n == 1024 and self.cursor == len(self.rx)
-        assert len(self.blocks) <= self.plan.count and len(self.pilots) <= 7
+        assert len(self.blocks) <= self.plan.count + imp_range.MAX_CODE - 1 and len(self.pilots) <= 7
         if self.inputs is not None:
             raw = next(self.inputs)
+        elif callable(self.signal):
+            # Read the actual voltage amplifier selected by the 21.02 parent
+            # routine, independent of our requested range and DAC coding.
+            bp = self.get(em.reg_read(UC_X86_REG_EBP))
+            gain = struct.unpack("<f", em.mem_read(bp - 0xC4, 4))[0]
+            raw = self.signal(self, n, div, sens, gain)
         else:
             current = self.signal[len(self.blocks) % len(self.signal)]
             if self.get(OBJ + 0x1B94):
@@ -72,31 +79,81 @@ class MidHost(SweepHost):
         self.frames_in = range(plan.count)
         self.replay(plan, check=check, internal=False, partial=plan.low > 100, **spec.coefficients()[0])
         assert self.cursor == len(self.rx)
-        assert self.get(OBJ + 0x1340) == len(self.original) == plan.count == len(self.blocks) - 1
+        assert self.get(OBJ + 0x1340) == len(self.original) == plan.count
         assert self.inputs is None or next(self.inputs, None) is None
         expected = list(plan.setup(ratio))
-        code = imp_range.FIRST
+        f = imp_range.Feedback(spec, spec.current_limit)
         for j, raw in enumerate(self.pilots, 1):
-            expected.extend(imp_range.probe_steps(plan, code, ratio))
-            change = imp_range.advance(spec, code, raw, j, spectral.LIMIT)
-            assert (change is None) == (j == len(self.pilots))
-            if change is not None:
-                code = change
+            expected.extend(imp_range.probe_steps(plan, f.code, ratio))
+            assert f.probe(raw, j) == (j < len(self.pilots))
         expected.append((plan.tones[0].request(plan.amplitude_mv), 0))
         codes = []
         for j, (sens, raw) in enumerate(self.blocks):
-            active = replace(spec, code=code)
+            i = len(codes)
+            active = replace(spec, code=f.code)
             assert active.sensitivity == sens
-            point, _ = active.sample(raw, j or 1)
+            point, _ = active.sample(raw, i + 1)
             if j:
-                expected.extend(plan.steps(j - 1, point.auxiliary[0], ratio, code=code))
-                assert self.original[j - 1] == (point.auxiliary[0], *point.values)
-                codes.append(code)
-            if j < plan.count:
-                code = imp_range.next_code(point)
+                expected.extend(plan.steps(i, point.auxiliary[0], ratio, code=f.code))
+                if f.repeat(point):
+                    continue
+                assert self.original[i] == (point.auxiliary[0], *point.values)
+                codes.append(f.code)
+            if len(codes) < plan.count:
+                f.select(point)
+        assert len(codes) == plan.count
         expected.extend(plan.finish(plan.count))
         self.check_transactions(expected, 21)
         return len(self.pilots), codes
+
+
+def _stimulus(pilots, peaks, resistances):
+    """Synthetic ADC, keyed by physical windows, including the scout and any repeats."""
+
+    def block(host, n, div, sens, gain):
+        if div == 1:
+            center, peak = pilots[len(host.pilots)]
+            mid = 32768 + center * 32768 / 10
+            high, low = round(mid + peak * 32768 / 10), round(mid - peak * 32768 / 10)
+            return struct.pack("<HHI", high, low, round(mid * n))
+        j = len(host.blocks)
+        load = resistances[min(j, len(resistances) - 1)]
+        phase = 2 * np.pi * host.get(OBJ + 0x136C) * np.arange(n) / n
+        peak = peaks.get(j, min(0.2, 0.38 / (sens * load * gain)))
+        voltage = 0.25 if j in peaks else peak * sens * load * gain
+        adc_i = vector((32768 - peak * np.sin(phase) * 32768 / 10) * div)
+        adc_v = vector((32768 + voltage * np.sin(phase) * 32768 / 10) * div)
+        return np.frombuffer(adc_i + adc_v, np.uint8).reshape(2, n, 3).transpose(1, 0, 2).tobytes()
+
+    return block
+
+
+def verify_sample(exe):
+    from tests.desktop.sample_impedance_peer import ROWS, experiment
+    from voltlab.acquisition import sample_impedance
+    from voltlab.experiments import sample_route
+
+    envelope = dict(minPotentialV=-1.2, maxPotentialV=1.2, maxCurrentA=0.03)
+    normal = [(0, 0.2)]
+    for amp, pilots, peaks, loads, want in (
+        (0.1, normal, {}, [1000], [5] * 6),
+        (7.5, normal, {2: 8.25}, [1000], [5] + [4] * 5),
+        (25, normal, {3: 8.7, 4: 8.5}, [1000], [5, 5] + [3] * 4),
+        (149.999, normal, {}, [1000], [5] * 6),
+        (150, normal, {}, [1000], [4] * 6),
+        (700, normal, {}, [1000], [4] * 6),
+        (5, [(0, 0.004), (0, 0.02), (0, 1.0), (0, 0.09)], {}, [1000], [4] * 6),
+        (5, [(0, 1.0), (0, 0.11)], {}, [300, 4, 0.2, 4, 300, 10], [2, 2] + [1] * 4),
+        (5, [(0, 5.0), (0, 0.11)], {}, [300], [4] * 6),
+    ):
+        row = experiment(ei="0.30", amp=str(amp), auto="on")
+        plan, program, _ = sample_route.resolve(row)
+        spec, _, _ = sample_impedance.parameters(plan, program, ROWS, 1.0, envelope)
+        host = MidHost(exe)
+        count, codes = host.compare(plan, spec, 1.0, signal=_stimulus(pilots, peaks, loads))
+        assert codes == want and count == len(pilots)
+        assert len(host.blocks) == len(want) + 1 + len(peaks)
+        print("IMP auto", amp, count, codes, "repeated", len(peaks), "requests", len(host.records))
 
 
 def verify_record(exe, path):
@@ -148,10 +205,14 @@ if __name__ == "__main__":
         raise SystemExit("核对工具依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--record", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--record", type=Path)
+    mode.add_argument("--sample", action="store_true")
     args = parser.parse_args()
     forbid_serial()
-    if args.record:
+    if args.sample:
+        verify_sample(args.exe)
+    elif args.record:
         print(verify_record(args.exe, args.record))
     else:
         verify(args.exe)

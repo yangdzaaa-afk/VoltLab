@@ -691,9 +691,11 @@ def run_windows(
             # The scout establishes the first range. Neither the scout nor
             # short pilot replies are measurement points (21.02, 0x7992F9).
             evidence = series["autorange"] = dict(pilots=[])
-            code = imp_range.FIRST
+            feedback = imp_range.Feedback(spec, spec.current_limit)
+            if sample:
+                evidence["revision"] = 2
             while True:
-                for packet, delay in imp_range.probe_steps(plan, code, ratio):
+                for packet, delay in imp_range.probe_steps(plan, feedback.code, ratio):
                     if cancel():
                         series["state"] = "cancelled"
                         return
@@ -703,17 +705,15 @@ def run_windows(
                         evidence["pilots"].append(probe.hex())
                     else:
                         link.request(packet, wait_ms=delay + (10 if packet[:2] == b"\x78\x00" else 0))
-                change = imp_range.advance(spec, code, probe, len(evidence["pilots"]), spec.current_limit)
-                if change is None:
+                if not feedback.probe(probe, len(evidence["pilots"])):
                     break
-                code = change
             if cancel():
                 series["state"] = "cancelled"
                 return
             scout = read_window(plan.tones[0].request(plan.amplitude_mv), spec.frame_size(1), 2.6, 1)
             evidence["scout"] = scout.hex()
             evidence["sha256"] = imp_range.digest(evidence)
-            prior, _ = replace(spec, code=code).sample(scout, 1)
+            prior, _ = replace(spec, code=feedback.code).sample(scout, 1)
         for i, x in enumerate(plan.positions()):
             if timed and cancel():
                 series["state"] = "cancelled"
@@ -722,9 +722,9 @@ def run_windows(
                 raise IOError("IMPT 实际计时超过保护上限，未完成")
             pilot = None
             if automatic:
-                code = imp_range.next_code(prior)
-                active = replace(spec, code=code)
-                commands = plan.steps(i, x, ratio, code=code)
+                feedback.select(prior)
+                active = replace(spec, code=feedback.code)
+                commands = feedback.commands(plan, i, x, ratio)
             elif selection is not None:
                 active = selection.spec
                 commands = plan.steps(i, x, ratio, selection=selection)
@@ -799,6 +799,14 @@ def run_windows(
                             prior, _ = active.sample(
                                 raw, i + 1
                             )  # reject incorrect/absent target bin before publication
+                            if automatic and feedback.repeat(prior):
+                                # A complete but high-gain block is evidence, not a plot point.
+                                evidence.setdefault("repeats", []).append(
+                                    dict(index=i + 1, code=active.code, raw_hex=raw.hex())
+                                )
+                                evidence["sha256"] = imp_range.digest(evidence)
+                                active = replace(spec, code=feedback.code)
+                                continue
                             if automatic or selection is not None:
                                 series["range_code"] = active.code
                     except (ValueError, IOError):

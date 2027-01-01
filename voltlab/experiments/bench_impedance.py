@@ -68,7 +68,7 @@ def impedance(method, raw, *, external=False, sample=False):
             raise ValueError("外接定频 FFT 请使用 1001 至 9999 Hz 的整数频率")
     minimum = Decimal("0.1") if sample and method == "impt" else 1
     variable_ac = (amplitude == 2 and custom) or (external and fixed and minimum <= amplitude <= 1500)
-    if sample and external and method == "eis" and not automatic:
+    if sample and external and method == "eis":
         if raw["bias"] != "off":
             raise ValueError("IMP 交流扫频的直流电流偏置尚未核对")
         if not Decimal("0.01") <= amplitude <= 700:

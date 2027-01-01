@@ -54,7 +54,7 @@ def manual(tone, code):
 
 
 def sensitivity(code):
-    if type(code) is not int or not FIRST <= code <= MAX_CODE:
+    if type(code) is not int or not 1 <= code <= MAX_CODE:
         raise ValueError("交织阻抗灵敏度未核对")
     return SENSITIVITY if code == 4 else single(10.0**-code)
 
@@ -84,12 +84,12 @@ def probe_steps(plan, code, ratio):
     tone = plan.tones[0]
     yield from select(tone, code)
     yield _packet(5, dac.bias(plan.mv / 1000, ratio)[0], 1), 2
-    yield _packet(123, 0, 1, 1), 5
+    yield tone.excitation(plan.amplitude_mv).mux, 5
     yield tone.request(plan.amplitude_mv, pilot=True), 0
 
 
-def advance(spec, code, raw, attempt, limit):
-    """One native pilot. Never retry an invalid reply or an electrical over-limit."""
+def _pilot(spec, code, raw, attempt, limit, *, sample, falling):
+    """Return the next pilot code and the native no-rebound flag."""
     if len(raw) != PILOT_BYTES or not 1 <= attempt <= 7:
         raise ValueError("自动量程试读长度或次数不符")
     scale = sensitivity(code)
@@ -104,50 +104,172 @@ def advance(spec, code, raw, attempt, limit):
     span = upper - lower
     if max(abs(upper), abs(lower), abs(mean), span) * scale >= limit:
         raise IOError("阻抗自动量程试读电流或峰峰值越限")
-    if max(upper, -lower) > 4.75 or span > single(1.6):
-        raise IOError("阻抗试读需要回退量程，尚未核对该切换，已停止")
-    if span <= single(0.1) and code < MAX_CODE:
-        return code + 1
-    return None
+    peak = max(upper, -lower)
+    if peak >= 9.8:
+        raise IOError("自动量程试读 ADC 饱和")
+    over = peak > (single(2.4) if code == 1 else 4.75)
+    if over or span > single(1.6):
+        if not sample or code <= 1 or attempt == 7:
+            raise IOError("阻抗试读需要超出当前范围的量程，已停止")
+        # 798CD1 and 798D3E are different branches. A span-driven
+        # downshift prevents increasing the gain again on this sweep.
+        return code - 1, falling or not over
+    if not falling and span <= single(0.1) and code < MAX_CODE and attempt < 7:
+        return code + 1, falling
+    return None, falling
 
 
-def next_code(point):
-    """7992F9: binary32 natural log, vendor constants, truncate toward zero."""
-    magnitude = point.auxiliary[14]
+def advance(spec, code, raw, attempt, limit):
+    """Legacy fixture probe, without sample-only range transitions."""
+    return _pilot(spec, code, raw, attempt, limit, sample=False, falling=False)[0]
+
+
+def _lookup(magnitude, mv, cap):
     if not math.isfinite(magnitude) or magnitude <= 0:
         raise ValueError("阻抗模值不能用于选档")
+    # 7992F9..799355, including the binary32 RMS value vs. a binary64
+    # threshold. Exactly 150 mV already selects the lower gain.
     value = single(math.log(magnitude)) / single(2.30259) + single(2.2)
-    code = min(MAX_CODE, int(value))
+    code = min(cap, int(value) - int(single(mv / 1000) > 0.15))
     sensitivity(code)
     return code
 
 
+def next_code(point):
+    code = _lookup(point.auxiliary[14], 5, MAX_CODE)
+    if code < FIRST:
+        raise ValueError("诊断扫频超出已核对灵敏度")
+    return code
+
+
+class Feedback:
+    """One pilot chain, one scout, then zero or more ranges per accepted point."""
+
+    def __init__(self, spec, limit, *, legacy=False):
+        self.spec = spec
+        self.limit = limit
+        self.sample = spec.limits is not None and not legacy
+        self.code = FIRST
+        self.falling = False
+        self.cap = MAX_CODE
+
+    def probe(self, raw, attempt):
+        change, self.falling = _pilot(
+            self.spec, self.code, raw, attempt, self.limit, sample=self.sample, falling=self.falling
+        )
+        if change is None:
+            return False
+        self.code = change
+        return True
+
+    def select(self, previous):
+        self.magnitude = previous.auxiliary[14]
+        if self.falling:
+            self.cap = min(self.cap, self.code)
+        self.code = (
+            _lookup(self.magnitude, self.spec.amplitude_mv, self.cap)
+            if self.sample
+            else next_code(previous)
+        )
+
+    def commands(self, plan, i, x, ratio):
+        while True:
+            code = self.code
+            yield from plan.steps(i, x, ratio, code=code)
+            if self.code == code:
+                return
+
+    def repeat(self, point):
+        # 799738..79979A. Only called after the full ADC window, peak
+        # current, voltage and fundamental bins have all been validated.
+        if not self.sample or point.auxiliary[15] <= (2 if self.code == 1 else 8):
+            return False
+        if self.code <= 1:
+            raise IOError("当前频点需要超出 0.1 A/V 的档位，已停止")
+        self.magnitude = single(self.magnitude / 10)
+        self.cap = min(self.cap, self.code - 1)
+        self.code = _lookup(self.magnitude, self.spec.amplitude_mv, self.cap)
+        return True
+
+
 def digest(evidence):
-    return sha256(bytes.fromhex("".join(evidence["pilots"]) + evidence["scout"])).hexdigest()
+    digest = sha256(bytes.fromhex("".join(evidence["pilots"]) + evidence["scout"]))
+    if "revision" in evidence:
+        digest.update(struct.pack("<I", evidence["revision"]))
+    for r in evidence.get("repeats", ()):
+        digest.update(struct.pack("<II", r["index"], r["code"]))
+        digest.update(bytes.fromhex(r["raw_hex"]))
+    return digest.hexdigest()
 
 
-def restore(spec, saved, frames, limit):
-    """Rebuild the entire selector from raw pilots, scout and preceding spectra."""
-    if not isinstance(saved, dict) or saved.keys() != {"pilots", "scout", "sha256"}:
+def restore(spec, saved, frames, limit, *, stopped=False):
+    """Rebuild pilots, the scout, every repeated range and the accepted spectra."""
+    expected = {"pilots", "scout", "sha256"}
+    if isinstance(saved, dict) and "revision" in saved:
+        if type(saved["revision"]) is not int or saved["revision"] != 2 or spec.limits is None:
+            raise ValueError("阻抗自动量程版本不符")
+        expected.add("revision")
+    elif spec.amplitude_mv not in (2, 5):
+        raise ValueError("旧版自动量程预读不支持该激励")
+    if not isinstance(saved, dict) or saved.keys() not in (expected, expected | {"repeats"}):
         raise ValueError("自动量程缺少原始预读记录")
     pilots = saved["pilots"]
     if not isinstance(pilots, list) or not 1 <= len(pilots) <= 7:
-        raise ValueError("阻抗自动量程试读次数不符")
-    code = FIRST
+        raise ValueError("自动量程试读次数不符")
+    selector = Feedback(spec, limit, legacy="revision" not in saved)
     for attempt, item in enumerate(pilots, 1):
         if type(item) is not str or len(item) != 2 * PILOT_BYTES:
             raise ValueError("自动量程试读原码长度不符")
-        change = advance(spec, code, bytes.fromhex(item), attempt, limit)
-        if (change is None) != (attempt == len(pilots)):
+        if selector.probe(bytes.fromhex(item), attempt) != (attempt < len(pilots)):
             raise ValueError("阻抗自动量程试读终点不符")
-        if change is not None:
-            code = change
     scout = saved["scout"]
     if type(scout) is not str or len(scout) != 2 * spec.frame_size(1):
         raise ValueError("自动量程预读窗长度不符")
+    repeats = saved.get("repeats", [])
+    if (
+        type(repeats) is not list
+        or "repeats" in saved
+        and (not repeats or not selector.sample)
+        or len(repeats) > MAX_CODE - 1
+    ):
+        raise ValueError("自动量程重读次数不符")
+    for r in repeats:
+        if (
+            not isinstance(r, dict)
+            or r.keys() != {"index", "code", "raw_hex"}
+            or type(r["index"]) is not int
+            or not 1 <= r["index"] <= spec.length
+            or type(r["code"]) is not int
+            or not 2 <= r["code"] <= MAX_CODE
+            or type(r["raw_hex"]) is not str
+            or len(r["raw_hex"]) != 2 * spec.frame_size(r["index"])
+        ):
+            raise ValueError("自动量程重读记录无效")
     if digest(saved) != saved["sha256"]:
         raise ValueError("自动量程预读原码摘要不符")
-    point, _ = replace(spec, code=code).sample(bytes.fromhex(scout), 1)
-    for i, raw in enumerate(frames, 1):
-        point, _ = replace(spec, code=next_code(point)).sample(raw, i)
+    point, _ = replace(spec, code=selector.code).sample(bytes.fromhex(scout), 1)
+    pending = iter(repeats)
+    retry = next(pending, None)
+
+    def replay_repeats(i):
+        nonlocal retry
+        selector.select(point)
+        while retry and retry["index"] == i:
+            if retry["code"] != selector.code:
+                raise ValueError("自动量程重读档位不符")
+            discarded, _ = replace(spec, code=selector.code).sample(bytes.fromhex(retry["raw_hex"]), i)
+            if not selector.repeat(discarded):
+                raise ValueError("未到重读门限却丢弃阻抗窗")
+            retry = next(pending, None)
+
+    count = 0
+    for count, raw in enumerate(frames, 1):
+        replay_repeats(count)
+        point, _ = replace(spec, code=selector.code).sample(raw, count)
+        if selector.repeat(point):
+            raise ValueError("高增益待重读的窗不能进入阻抗曲线")
         yield point
+    if retry and stopped:
+        replay_repeats(count + 1)
+    if retry:
+        raise ValueError("自动量程重读顺序错误")

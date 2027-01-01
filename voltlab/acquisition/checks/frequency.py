@@ -101,7 +101,7 @@ class Tone:
 
     def request(self, amplitude_mv=5, *, pilot=False):
         ac = self.excitation(amplitude_mv)
-        if pilot and (not self.interleaved or amplitude_mv not in (2, 5)):
+        if pilot and not self.interleaved:
             raise ValueError("该采样方式未核对激励幅值或试读")
         hi, lo = divmod(self.word, 16384)
         if self.interleaved:
@@ -239,8 +239,6 @@ class Sweep:
         imp_range.manual_sensitivity(self.range_code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):
             raise ValueError("工频仅支持 50 或 60 Hz")
-        if self.automatic and self.amplitude_mv not in (2, 5):
-            raise ValueError("自动选档的试读仅核对了 2 或 5 mV")
         if self.automatic and self.range_code != 4:
             raise ValueError("扫频自动选档与手动灵敏度不能同时指定")
 

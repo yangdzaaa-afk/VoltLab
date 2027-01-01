@@ -16,6 +16,7 @@ def main(
     current=False,
     impedance=False,
     synchronized=False,
+    sweep_auto=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -58,12 +59,14 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    impedance = impedance or synchronized
+    impedance = impedance or synchronized or sweep_auto
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
         else spectrum.experiment()
     )
+    if sweep_auto:
+        sweep = spectrum.experiment(auto="on", amp="7.5")
     sweep_count = 16 if synchronized else 6
     mp = MonkeyPatch()
 
@@ -176,7 +179,7 @@ def main(
 
             wire.read = pace
         elif impedance:
-            wire = spectrum.transcript(sweep).wire
+            wire = spectrum.transcript(sweep, "range_retry" if sweep_auto else None).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -704,7 +707,9 @@ def main(
                 print("OCPT reopened", session.count, ev("$('live').innerText.slice(-190)"), flush=True)
             return
         if impedance:
-            amplitude_label = "交流有效值 7.5 mV" if synchronized else "交流有效值 5 mV"
+            amplitude_label = "交流有效值 7.5 mV" if synchronized or sweep_auto else "交流有效值 5 mV"
+            if sweep_auto:
+                assert ev(visible("同一频点降档重读"))
             assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
             assert ev(visible("各频段的电压增益"))
             assert ev(visible("合成器实际频率")) and not ev(visible("undefined"))
@@ -723,6 +728,15 @@ def main(
             items, opts, state = sessions.load(session.path)
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
             assert items[0][1][0] == "Z" and len(items[0][0].frames) == sweep_count
+            if sweep_auto:
+                md = items[0][0].metadata
+                [extra] = md["样品采集核查"]["series"]["autorange"]["repeats"]
+                assert (
+                    extra["index"] == 3
+                    and extra["code"] == 5
+                    and len(bytes.fromhex(extra["raw_hex"])) == 6144
+                )
+                assert len(set(items[0][1][3])) == sweep_count
             if synchronized:
                 md = items[0][0].metadata
                 assert md["低频积分工频 / Hz"] == 60 and md["交流有效值 / mV"] == 7.5
@@ -998,6 +1012,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
+    mode.add_argument(
+        "--sweep-auto", action="store_true", help="Check mid-band EIS feedback and same-tone repeats"
+    )
     mode.add_argument("--synchronized", action="store_true", help="Check 60 Hz high-gain sample EIS")
     mode.add_argument(
         "--pulse", action="store_true", help="Exercise the SWV and difference-channel window"
