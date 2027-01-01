@@ -46,8 +46,6 @@ def phases(row):
     f, tech = row["fields"], row["tech"]
     if f["open1"] not in ("on", "off") or f.get("open2", "off") not in ("on", "off"):
         raise ValueError("开路阶段须明确开启或关闭")
-    if str(f["scales"]) != "1":
-        raise ValueError("当前计时脉冲未核对多量程")
     if tech == "tpa":
         keys = ("e1", "e2", "e3")
         durations = ("t1", "t2", "t3")

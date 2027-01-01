@@ -73,9 +73,8 @@ def fixed_time_end(result):
     return float(end)
 
 
-def visible_path(x, y, limits):
+def visible_path(x, y, limits, *, bins=2048):
     """Bound only the live line. Keep both edges and both extrema per time bin."""
-    bins = 2048
     if len(x) <= 4 * bins:
         return x, y
     x, y = np.asarray(x), np.asarray(y)

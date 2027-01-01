@@ -632,6 +632,7 @@ const signalInput = (() => {
   }
 
   function progressText(info) {
+    if (typeof showCurrentScales === "function") showCurrentScales(info.scaleView, info.scaleViewIssue)
     const s = info.capture
     const count = info.points.toLocaleString()
     const measurement = liveMeasurementText(info.readout)
@@ -704,6 +705,7 @@ const signalInput = (() => {
     const { last, offset, device, internal, noise, we1, sample, replay } = active
     active = null
     lastProgress = null
+    if (typeof showCurrentScales === "function") showCurrentScales(null)
     $('liveChannel').hidden = true
     $('liveChannel').replaceChildren()
     $('liveChannel').onchange = null

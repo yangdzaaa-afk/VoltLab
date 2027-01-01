@@ -35,6 +35,14 @@ def _code(fields):
 
 
 def adc(row, *, ratio=1.0):
+    # This option selects host display scales. It never changes the
+    # physical relay, the ADC conversion or the instantaneous cutoff.
+    if row["tech"] in ("it", "dpa", "ddpa", "tpa") and str(row["fields"]["scales"]) not in (
+        "1",
+        "2",
+        "3",
+    ):
+        raise ValueError("运行时电流标度数须为 1、2 或 3")
     base = (
         sample_ssf.compile_adc(row, _code(row["fields"]))
         if row["tech"] == "ssf"
@@ -60,8 +68,6 @@ def _primary_adc(row, *, ratio):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
     if tech == "it":
-        if f["scales"] != "1":
-            raise ValueError("scales 多标度尚未映射")
         ms = _whole(f, "dt", 1000)
         return native_adc.timed_voltage(
             float(number(f["ei"])),

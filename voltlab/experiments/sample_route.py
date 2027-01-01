@@ -184,8 +184,9 @@ def resolve(row):
     f = raw["fields"]
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
-    if f.get("aux", "off") != "off" or f.get("scales", "1") != "1":
-        raise ValueError("样品传输当前支持单主通道、单显示量程")
+    if f.get("aux", "off") != "off":
+        raise ValueError("当前仅支持单主通道，尚未接入辅助通道")
+    scales = int(f.get("scales", "1"))
     charge = (
         single(float(f["charge"])) if method == "i-t" and str(f.get("charge") or "").strip() else None
     )
@@ -204,6 +205,11 @@ def resolve(row):
         native,
         dict(
             method=method,
+            **(
+                dict(currentScales=scales, nominalFullScaleA=float(number(f["sens"]) * 10))
+                if scales > 1
+                else {}
+            ),
             **(sample_linear.describe(native) if raw["tech"] in sample_linear.METHODS else {}),
             **(sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}),
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),

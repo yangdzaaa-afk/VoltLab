@@ -278,7 +278,8 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
 
     row = design()
     row["name"] = "催化剂 A · 第 3 次"
-    row["fields"].update(dt=str(interval), duration=str(interval * 130))
+    scales = {None: "2", "stop": "3", "exit": "1"}[fault]
+    row["fields"].update(dt=str(interval), duration=str(interval * 130), scales=scales)
     native, program, _ = sample_route.resolve(row)
     checkpoints = {n: (Event(), Event()) for n in (3, 4, 127)}
 
@@ -347,6 +348,15 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
 
         assert checkpoints[3][0].wait(10)
         durable(3)
+        view = call(api, "poll", dict(points=3, revision=0, record=start["record"]))
+        if scales == "1":
+            assert "scaleView" not in view
+        else:
+            monitor = view["scaleView"]
+            assert monitor["fractions"] == [0.01, 0.1, 1][: int(scales)]
+            assert monitor["fullScale"] == 0.01 and monitor["limits"] == [0.0, 130 * interval]
+            assert monitor["x"] == [interval * n for n in (1, 2, 3)]
+            assert np.array_equal(monitor["y"], run.view()[0][0][1][2])
         block_next.set()
         checkpoints[3][1].set()
         assert checkpoints[4][0].wait(1)
@@ -392,3 +402,22 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
         for _, resume in checkpoints.values():
             resume.set()
         api._shutdown()
+
+
+def test_display_scales_keep_spikes_without_changing_sampling():
+    from voltlab.reporting.live_current import snapshot
+
+    row = design()
+    row["fields"].update(duration="86400", dt="1")
+    base = sample_route.resolve(row)[0]
+    row["fields"]["scales"] = "2"
+    native, program, _ = sample_route.resolve(row)
+    assert native.request == base.request and native.setup == base.setup
+    x = np.arange(1, 86401)
+    y = np.zeros_like(x, dtype=float)
+    y[45001:45003] = [0.002, -0.004]
+    s = snapshot(program, ("", ("t", x, y, None)), 0)
+    assert s["limits"] == [0, 86400] and len(s["x"]) <= 960
+    assert s["last"] == [86400, 0]
+    assert s["y"][s["x"].index(45002)] == 0.002
+    assert s["y"][s["x"].index(45003)] == -0.004

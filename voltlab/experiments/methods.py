@@ -155,7 +155,7 @@ for key, label, choices in [
     ("open1", "首步开路", BOOL),
     ("open2", "第二组清洗开路", BOOL),
     ("electrode", "工作电极 1", [("on", "接通"), ("off", "断开")]),
-    ("scales", "电流显示量程数", [(v, v) for v in "123"]),
+    ("scales", "实时电流标度数", [(v, v) for v in "123"]),
     ("bias", "直流偏置", [("off", "关闭"), ("range", "按量程"), ("on", "开启")]),
     ("lineHz", "低频积分工频", [("50", "50 Hz"), ("60", "60 Hz")]),
     ("impedance", "高频测量方式", [("ft", "傅里叶"), ("single", "单频"), ("galv", "恒流")]),

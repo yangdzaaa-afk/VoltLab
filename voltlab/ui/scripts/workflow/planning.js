@@ -95,7 +95,7 @@ const planCatalogLabels = Object.freeze({
   "首步开路": "First step open circuit",
   "第二组清洗开路": "Second cleaning open circuit",
   "工作电极 1": "Working electrode 1",
-  "电流显示量程数": "Current display ranges",
+  "实时电流标度数": "Live current scales",
   "直流偏置": "DC bias",
   "高频测量方式": "High frequency mode",
   "噪声通道": "Noise channels",

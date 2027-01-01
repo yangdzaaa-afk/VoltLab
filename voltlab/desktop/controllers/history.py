@@ -14,6 +14,7 @@ from voltlab.desktop import dialogs
 from voltlab.desktop.controllers import live_figure
 from voltlab.desktop.controllers.plotting import display
 from voltlab.desktop.controllers.record_directory import identity as _identity
+from voltlab.reporting import live_current
 from voltlab.reporting.paper import get_bounds
 from voltlab.reporting.preview import capture_bounds
 from voltlab.workflow import live_readout, sessions, we1_data, we1_import
@@ -517,6 +518,13 @@ def playback(api, cmd, p):
     if streaming:
         items, info, all_items, options = run.view()
         if cmd == "poll" and info["state"] == "running":
+            if isinstance(run, SampleStream) and run.program.get("currentScales") and items:
+                try:
+                    info["scaleView"] = live_current.snapshot(
+                        run.program, items[0], info["capture"]["channel"]
+                    )
+                except (ValueError, TypeError, ArithmeticError, IndexError, KeyError):
+                    info["scaleViewIssue"] = "多标度电流图暂不可用"
             try:
                 readout = getattr(api, "_live_readout", None)
                 if readout is None or readout.record != run.path.name:

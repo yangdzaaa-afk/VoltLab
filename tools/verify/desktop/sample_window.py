@@ -139,7 +139,7 @@ def main(
         step_row = step_peer.experiment("swv", ei=".2", ef=".4", si="2", qt="0.5")
         steps = True
     if timed:
-        step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100", open2="on")
+        step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100", open2="on", scales="3")
         steps = True
     if ecn:
         from tests.desktop import sample_ecn_peer
@@ -558,6 +558,7 @@ def main(
                     for text in ("积分窗", "编码窗长", "80 周期", "0.1835 V"):
                         assert ev(visible(text)), text
                 elif timed:
+                    assert ev(visible("1%, 10%, 100%"))
                     assert ev(visible("开路 × 0.05 s")) and ev(visible("接通和静置"))
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
@@ -661,6 +662,19 @@ def main(
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q记录') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')",
                     "方波实时电位与差值" if pulse else "实时阶跃",
                 )
+                if timed:
+                    until(
+                        "playing && document.querySelectorAll('#currentScales svg').length===3",
+                        "三个电流标度",
+                    )
+                    assert ev(
+                        "Array.from($('currentScales').children).every(p=>p.scrollWidth<=p.clientWidth+1 && p.querySelector('svg').clientHeight>=40)"
+                    )
+                    assert ev("$('currentScales').innerText.includes('Time (s)')")
+                    assert ev("$('currentScales').innerText.includes('I1 ')")
+                    fill("#liveChannel", "2")
+                    until("playing && $('currentScales').innerText.includes('I3 ')", "第三通道电流监视")
+                    print("Live scales", ev("$('currentScales').innerText"), flush=True)
                 print(code, "live", ev("$('live').innerText.slice(0,150)"), flush=True)
                 until(
                     "!deviceQueue.active && !playing && !livePending && !$('box').open && !$('png').disabled",
@@ -731,6 +745,8 @@ def main(
                     assert [n.metadata["通道"] for n, d in items] == [f"通道 {i}" for i in range(1, 5)]
                     assert [len(d[1]) for _, d in items] == [100] * 4
                     assert all(n.metadata["每周期开路段序号"] == [4] for n, _ in items)
+                    assert ev("$('currentScales').hidden")
+                    assert opts["conditionsFrom"]["fields"]["scales"] == "3"
                     print(code, "reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
                     continue
                 if pulse:

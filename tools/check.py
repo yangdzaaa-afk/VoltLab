@@ -172,6 +172,7 @@ def main(argv=None):
                 "planning.js",
                 "device_queue.js",
                 "stream.js",
+                "current_scales.js",
             }:
                 subprocess.run([node, "--check", str(script)], cwd=ROOT, check=True)
         check("pytest", *opts, *targets)

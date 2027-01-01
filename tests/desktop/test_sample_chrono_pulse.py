@@ -136,3 +136,28 @@ def test_check_first_word_before_next_phase(api, sample, method):
     assert trace["series"]["rejected"]["raw_hex"] == calls[0].fragment.hex()
     assert trace["series"]["rejected"]["component"] == 1
     assert trace["exit_sequence"] == "sent" and trace["closed"] and trace["stop"]["sent"] == 2
+
+
+@pytest.mark.parametrize("method", ["dpa", "ddpa", "tpa"])
+def test_live_scale_count_has_no_effect_on_electrode_or_adc(method):
+    normal, _, _ = sample_route.resolve(experiment(method))
+    for scales in ("2", "3"):
+        native, program, _ = sample_route.resolve(experiment(method, scales=scales))
+        assert program["currentScales"] == int(scales)
+        assert program["nominalFullScaleA"] == 0.01
+        assert native.request == normal.request and native.setup == normal.setup
+    with pytest.raises(ValueError):
+        sample_route.resolve(experiment(method, scales="4"))
+
+
+def test_scale_monitor_keeps_reversed_potential_and_latest_sample():
+    from voltlab.reporting.live_current import snapshot
+
+    _, p, _ = sample_route.resolve(experiment("tpa", scales="3", incr="5", ef=".21"))
+    x = np.array([-0.045, -0.050, -0.055])
+    y = np.array([0.00001, -0.00007, 0.0002])
+    live = snapshot(p, ("", ("E", x, y, None)), 0)
+    assert live["limits"] == pytest.approx([-0.09, -0.04])
+    assert np.array_equal(live["x"], x[::-1])
+    assert np.array_equal(live["y"], y[::-1])
+    assert live["last"] == [x[-1], y[-1]]

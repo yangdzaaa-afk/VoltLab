@@ -941,6 +941,14 @@ function showSampleBE(box, p) {
     t(' 个记录窗。到时仍未达截止则保留未完成记录并停止序列。预览时长只用于绘图。', ' windows. Expiry stops the sequence and preserves an incomplete record. Preview duration affects the plot only.'))
 }
 
+function showScaleReview(box, program) {
+  if (!program.currentScales) return
+  const t = instrumentLabel
+  const scales = program.currentScales === 2 ? '1%, 10%' : '1%, 10%, 100%'
+  box.append(el('p', t('原始电流监视 · 满量程的 ', 'Raw current monitor · fractions of full scale ') +
+    scales + t('。仅影响实时显示，灵敏度与保护阈值保持不变。', '. Display only. Sensitivity and protection limits are unchanged.')))
+}
+
 function showTimedPulse(box, program, raw) {
   const t = instrumentLabel
   const levels = program.levelsV.map((v, i) => {
@@ -1344,6 +1352,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     else if (program.control === 'stripping') showStripping(box, program, reviewed.raw)
     else if (!['open-circuit', 'noise'].includes(program.control) && Number.isFinite(envelope.startupToleranceV)) box.append(el('p', instrumentLabel('启动电位允许偏差：', 'Startup potential tolerance: ') + envelope.startupToleranceV + ' V'))
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
+    showScaleReview(box, program)
     if (impedance) showSampleImpedance(box, program)
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
     if (program.control === 'linear-scan') showSampleLinear(box, program, reviewed.raw)
