@@ -14,7 +14,7 @@ from tools.verify.acquisition.sample_quiet import compare as compare_quiet
 from tools.verify.acquisition.we1_range_native import TimedHost
 from voltlab.acquisition.checks.native_adc import timed_voltage_us
 from voltlab.acquisition.decoders.adc import ExtendedChannel, single
-from voltlab.acquisition.ocpt_run import _packet
+from voltlab.experiments.sample_route import external_setup
 
 
 class ClockHost(TimedHost):
@@ -64,10 +64,13 @@ class ClockHost(TimedHost):
         self.replay(plan, internal=False)
         assert self.payload and not self.halted and self.cursor == len(self.rx)
         assert self.cursor - self.begin == len(self.raw) + 2 * len(p.finish)
-        commands = [body for body, _ in p.setup]
-        commands.insert(17, _packet(2))
-        commands += [p.request] + [body for body, _ in p.finish]
-        assert self.records == [(ECHO + x, ECHO) for x in commands], (us, code)
+        expected = (*external_setup(p, "i-t"), (p.request, 200 if p.timing.mode > 1 else 0), *p.finish)
+        assert self.records == [(ECHO + x, ECHO) for x, _ in expected], (us, code)
+        waits = [0] * len(expected)
+        for i, ms in self.waits:
+            assert 1 <= i <= len(waits)
+            waits[i - 1] += ms
+        assert waits == [ms for _, ms in expected], (us, code, waits)
         assert self.tx == b"".join(
             tx + (b"\x1b\x1b" if i == 20 and p.timing.mode > 1 else b"")
             for i, (tx, _) in enumerate(self.records)
@@ -104,7 +107,10 @@ def verify(exe, *, buffered=False):
     grid = [*range(350, 1000, 50), *range(1000, 10001, 100), 10001]
     grid.extend(x for edge in edges for x in (edge - 1, edge))
     grid.extend((50_000_000, 350, 950, 1000))
-    points = sum(host.compare(us, j % 12 + 1) for j, us in enumerate(grid))
+    cases = {(us, j % 12 + 1) for j, us in enumerate(grid)}
+    for edge in (299_932, 2_999_311, 29_993_103):
+        cases.update((dt, code) for dt in (edge - 1, edge) for code in range(1, 13))
+    points = sum(host.compare(us, code) for us, code in sorted(cases))
     quiet = QuietClock(exe)
     for us in (350, 950, 1300, 10000, 10001):
         quiet.sens = single(0.0001)
@@ -114,7 +120,7 @@ def verify(exe, *, buffered=False):
         )
         compare_quiet(quiet, source, quiet.program, 0.02, 0.005)
     print(
-        f"21.02 i-t stream: {len(grid)} requests, {points} raw conversions, time/current/charge matched"
+        f"21.02 i-t stream: {len(cases)} requests, {points} raw conversions, waits/time/current/charge matched"
     )
 
 

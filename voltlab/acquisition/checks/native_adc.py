@@ -310,13 +310,15 @@ def _timed_us(mv, us, count, code):
     timer = replace(tick, count=count, low=1, high=0) if tick.mode == 0 else replace(tick, count=count)
     # First integer microsecond selecting each external 21.02 filter.
     edges = (300, 3000, 29994, 299932, 2999311, 29993103)
-    band = 0 if us < 30 else max(0, min(6, 7 + sum(us >= edge for edge in edges) - relay))
+    band = 0 if us < 30 else 7 + sum(us >= edge for edge in edges)
     if us < 1000:
         k = second = 1 if us < 10 else 2 if us < 100 else 3
     else:
         k = 3 if us < 9998 else 5 if us < 99978 else 6 if us < 999771 else 7
         second = 4 if us < 9998 else k if us < 9997701 else 8
-    setup = input_setup(code, _setup(k, dac, band, second_filter=second))
+    # The unscaled filter band determines the pre-connection settling wait
+    # even when several bands select the same relay or filter setting.
+    setup = list(step_input(k, dac, band, second, code))
     # For these short periods the original keeps the requested sensitivity
     # by using the preceding relay with an extra gain stage in slot 8.
     if (code == 6 and us == 1) or (code == 7 and us <= 10) or (code == 8 and us <= 100):

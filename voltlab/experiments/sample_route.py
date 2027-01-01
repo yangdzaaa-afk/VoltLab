@@ -703,13 +703,16 @@ def _execute_adc(
                 ):
                     raise IOError("样品启动电位核对失败")
             else:
-                if ms > 100 and int.from_bytes(pkt[:2], "little") == 46:
+                if ms >= 100 and int.from_bytes(pkt[:2], "little") == 46:
                     # Remain responsive during high-gain settling. The external
                     # switch is downstream of this delay and is never advanced.
                     link.request(pkt)
                     until = perf_counter() + ms / 1000
+                    series["filter_wait_ms"] = ms
+                    series["state"] = "settling"
                     while (remaining := until - perf_counter()) > 0 and not cancel():
                         sleep(min(remaining, 0.025))
+                    series["state"] = "initializing"
                     if cancel():
                         break
                 else:

@@ -176,3 +176,45 @@ def test_buffer_limit_does_not_silently_double_clock():
     report = native_program.compile_requests(native_program.compile_operating_plan(row))
     assert report["encoding"] == "unmapped" and "262120" in report["reason"]
     assert "bodySha256" not in report
+
+
+def test_stop_during_sensitive_filter_wait_precedes_electrode_switch(monkeypatch, tmp_path):
+    from time import monotonic, sleep
+
+    row = design()
+    row["fields"].update(dt="30", duration="90", sens="0.0000001")
+    peer = Replay(row, None)
+    review = peer.review
+    peer.review = lambda r, p: dict(review(r, p), maxCurrentA=0.0000002)
+    wire = peer.wire
+    at = next(i for i, (p, _) in enumerate(wire.events) if p[:2] == b"\x2e\x00")
+    # Expect the complete exit transcript directly after filter settings.
+    # No external switch, cell check, stream request or ESC is permitted.
+    del wire.events[at + 1 : wire.finish_at]
+    api = Api(sample_binding=peer)
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
+    try:
+        offer = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        call(
+            api,
+            "instrumentPlanStart",
+            dict(token=offer["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+        until = monotonic() + 6
+        while (
+            run.trace.get("series", {}).get("state") != "settling"
+            and monotonic() < until
+            and run.thread.is_alive()
+        ):
+            sleep(0.01)
+        assert "10 s" in run.view()[1]["waiting"], run.error
+        run.request_stop()
+        run.thread.join(4)
+        assert not run.thread.is_alive() and run.state == "stopped" and not run.error, run.error
+        assert wire.at == len(wire.events) and not wire.started and not run.count
+        assert run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+    finally:
+        api._shutdown()

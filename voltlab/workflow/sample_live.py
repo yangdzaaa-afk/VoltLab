@@ -521,6 +521,9 @@ class SampleStream(Stream):
                     logical=event["logical_ms"] / 1000,
                     target=self.native.duration_ms / 1000,
                 )
+        series = self.trace.get("series", {})
+        if info["state"] == "running" and series.get("state") == "settling":
+            info["waiting"] = f"滤波器稳定中 · 等待 {series['filter_wait_ms'] / 1000:g} s，尚未接通电极"
         if self.noise and info["state"] == "running" and not self.count:
             msg = {
                 "quiet": "ECN 静置中",
