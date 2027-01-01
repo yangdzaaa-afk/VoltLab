@@ -24,12 +24,24 @@ def scan(tech, auto=False):
     return row
 
 
-def peer(row, fault):
+def peer(row, fault, *, ratio_bytes=None):
     native, program, audit = sample_route.resolve(row)
     binding = Replay(row, "stop" if fault == "stop" else None)
     w = binding.wire
-    target = program["previewSetpointV"]
-    assert target == -0.0503 and abs(float(audit["operationalPlan"]["fields"]["ei"]) + 0.050247) < 1e-9
+    if ratio_bytes is None:
+        target = program["previewSetpointV"]
+        assert (
+            target == -0.0503 and abs(float(audit["operationalPlan"]["fields"]["ei"]) + 0.050247) < 1e-9
+        )
+    else:
+        from tests.desktop.test_sample_route import Wire
+        from voltlab.acquisition import chi660
+
+        ratio = chi660.ratio_value(ratio_bytes)
+        native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
+        target = sample_route.setpoint(native, program["method"], ratio)
+        w = binding.wire = Wire(native, program["points"], fault)
+        w.events = [(pkt, ratio_bytes if pkt == chi660.RATIO_QUERY else reply) for pkt, reply in w.events]
     w.events = [
         (
             pkt,

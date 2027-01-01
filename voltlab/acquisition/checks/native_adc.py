@@ -4,7 +4,7 @@ Generate the fixed-range primary and settings *before* either relay path.
 Do not silently thin a sweep or round away its last sample.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from math import isfinite
 from struct import pack, unpack_from
 
@@ -12,7 +12,7 @@ from .. import ocpt_run
 from ..decoders.adc import single
 from ..ocpt import Timing, _clock, timing
 from . import dac as dc
-from . import galvanostatic
+from . import galvanostatic, step_levels
 from .common import Program as Program
 from .common import _finish, _setup, input_setup
 from .common import step_input as step_input
@@ -118,7 +118,7 @@ def _scan_input(speed, code, dac, automatic):
     return setup
 
 
-def _scan_data(speed, automatic):
+def _scan_data(speed, automatic, quantum_steps):
     """Slot 13 words 19/21/22, numerical divisor and conversions per mV."""
     # The last two words encode a filter on the direct and auto paths,
     # not an ADC divisor. The gain tag still belongs to every auto word.
@@ -134,18 +134,40 @@ def _scan_data(speed, automatic):
     if speed < 0.0009999:
         dt = single(single(0.0001) / speed)
         divisor = min(16711425, int(single((dt - 5 * single(0.0001)) / tick)))
-        return 6, divisor & 65535, divisor >> 16, divisor, 10
+        return 6, divisor & 65535, divisor >> 16, divisor, quantum_steps
     raw = single(single(single(0.001) / speed) / tick)
     base = int(single(raw / 10))
-    return 4 if raw < 65536 else 5, base, 0, base * 10, 1
+    return 4 if raw < 65536 else 5, base, 0, base * quantum_steps, 1
 
 
-def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False, origin_v=None, end=None):
+@dataclass(frozen=True)
+class Sweep(Program):
+    # Two length fields in 21.02 may lose the last increment although
+    # the origin, step and full set of sampling windows are exact.
+    legacy_lengths: tuple | None = None
+
+
+def sweep(
+    method,
+    start,
+    lo,
+    hi,
+    legs,
+    up,
+    rate,
+    step,
+    code,
+    *,
+    automatic=False,
+    origin_v=None,
+    end=None,
+    ratio=1.0,
+):
     if (
         method not in ("CV", "LSV")
         or type(up) is not bool
         or any(type(x) is not int for x in (start, lo, hi, legs, step))
-        or not -3276 <= lo <= start <= hi <= 3276
+        or not -10000 <= lo <= start <= hi <= 10000
         or not 1 <= legs <= 65535
         or type(rate) not in (float, int)
         or not 0.001 <= rate <= 3000
@@ -157,16 +179,12 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False,
     # a mode-14 body at a faster rate does not establish the actual clock.
     if type(automatic) is not bool or automatic and rate > 10:
         raise ValueError(f"{method} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
-    dac, relay = _range(start, code)
-    if origin_v is not None:
-        if (
-            not isfinite(origin_v)
-            or abs(origin_v * 1000 - start) > 0.500000001
-            or single(origin_v + (lo - start) / 1000) < -single(3.2767)
-            or single(origin_v + (hi - start) / 1000) > single(3.2767)
-        ):
-            raise ValueError("连续扫描超出当前已核对的 DAC 路径")
-        dac = galvanostatic.dac(origin_v)
+    _, relay = _range(0, code)
+    origin = start if origin_v is None else 1000 * origin_v
+    if not isfinite(origin) or abs(origin - start) > 0.500000001:
+        raise ValueError("扫描起点与实际参比换算不符")
+    levels = step_levels.encode(origin, (origin + (lo - start), origin + (hi - start)), ratio)
+    quantum_steps = 5 if levels.coarse else 10
     if automatic:
         code = relay = 3
     first = hi - start if up else start - lo
@@ -175,18 +193,35 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False,
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
     count = scan_count(start, lo, hi, legs, up, step, origin_v=origin_v, end=end)
     speed = single(rate / 1000)
-    clock, prescale, factor = _clock(single(single(0.0001) / speed))
-    mode, low, high, divisor, multiplier = _scan_data(speed, automatic)
+    clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
+    mode, low, high, divisor, multiplier = _scan_data(speed, automatic, quantum_steps)
     words = [0] * 37
-    words[0], words[1], words[7] = dac, 32768, relay
+    words[:3] = [levels.first, levels.high, levels.low]
+    words[7] = relay
     words[8] = int(code == 12)
     words[9:12] = [clock, prescale, factor or 0]
     words[15:17] = [count & 0xFFFF, count >> 16]
-    words[17:23] = [first * multiplier, span * multiplier, mode, 10, low, high]
+    words[17:23] = [first * multiplier, span * multiplier, mode, quantum_steps, low, high]
     words[24:26] = [legs, int(up)]
-    setup = _scan_input(speed, code, dac, automatic)
+    setup = levels.settings(_scan_input(speed, code, levels.first, automatic))
     timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
-    return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step * multiplier)
+    a, bottom, top = (single((origin + (x - start)) / 1000) for x in (start, lo, hi))
+    unit = single(0.001 / multiplier)
+    legacy = (
+        int(single(top - a if up else a - bottom) / unit + 0.001),
+        int((top - bottom) / unit + 0.001),
+    )
+    exact = tuple(words[17:19])
+    if any(x - y not in (0, 1) for x, y in zip(exact, legacy)):
+        raise ValueError("扫描长度无法与原厂采样窗口对齐")
+    return Sweep(
+        timing,
+        tuple(setup),
+        ocpt_run._packet(13, *words),
+        _finish(),
+        step * multiplier,
+        legacy if legacy != exact else None,
+    )
 
 
 # Legacy fixture plans express accumulated ADC timing in whole milliseconds.

@@ -1,7 +1,9 @@
 """Run 21.02 CV and LSV against independent synthetic conversion windows."""
 
+import argparse
 import struct
-import sys
+from decimal import Decimal
+from math import log10
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,7 +39,8 @@ class Receiver(ScanHost):
         mode = self.get(OBJ + 0x1B94)
         width = {2: 2, 4: 4, 5: 5, 6: 5, 14: 2}[mode]
         div = int(self.f(0x1E3C)) if mode in (4, 5, 6) else 1
-        conversions = self.get(OBJ + 0x1B88) * self.plan.step_mv * (10 if mode == 6 else 1)
+        per_mv = round(0.001 / self.f(0x1890)) if mode == 6 else 1
+        conversions = self.get(OBJ + 0x1B88) * self.plan.step_mv * per_mv
         assert 0 < conversions <= 200000 and 0 < div < 1 << 24
         self.raw = b"".join(
             (bytes([3 + i % 4]) if mode == 14 else b"")
@@ -50,6 +53,8 @@ class Receiver(ScanHost):
 
 def compare(h, row, ratio=1.0):
     native, program, audit = sample_route.resolve(row)
+    if ratio != 1.0:
+        native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
     fields = audit["operationalPlan"]["fields"]
     a, lo, hi, up = sample_route.scan_bounds(fields)
     h.a, h.lo, h.hi, h.up = a * 1000, lo * 1000, hi * 1000, up
@@ -57,7 +62,7 @@ def compare(h, row, ratio=1.0):
     h.end = float(fields["endE"]) if fields.get("endE") else None
     h.ratio = ratio
     auto = fields["auto"] == "on"
-    code = 3 if auto else int(fields["sens"].split("-")[1])
+    code = 3 if auto else round(-log10(float(fields["sens"])))
     h.plan = SimpleNamespace(
         method=program["method"],
         range_code=code,
@@ -71,7 +76,8 @@ def compare(h, row, ratio=1.0):
         step_mv=int(fields["si"]),
         timing=SimpleNamespace(mode=14 if auto else 4),
     )
-    check = round((32768 - program["previewSetpointV"] * 32768 / 10) * 50000).to_bytes(4, "little")
+    target = sample_route.setpoint(native, program["method"], ratio)
+    check = round((32768 - target * 32768 / 10) * 50000).to_bytes(4, "little")
     h.replay(h.plan, internal=False, partial=True, check=check)
     n = h.get(OBJ + 0x1340)
     assert not h.halted and h.cursor == len(h.rx) and n == program["points"]
@@ -157,5 +163,41 @@ def verify(exe):
     return runs, points, size
 
 
+def verify_wide(exe):
+    from tests.desktop.test_sample_sweep_levels import design
+
+    forbid_serial()
+    h = Receiver(exe)
+    runs = points = size = 0
+    for code, ratio in enumerate((single(0.9872), 1.0, single(1.00321)), start=3):
+        for method in ("cv", "lsv"):
+            row = design(method)
+            f = row["fields"]
+            f.update(sens=f"1e-{code}", qt="0")
+            for rate, auto in ((0.5, False), (2.125, True), (6.5, False), (32.5, False), (750, False)):
+                f.update(v=str(rate), auto="on" if auto else "off")
+                n, b = compare(h, row, ratio)
+                runs += 1
+                points += n
+                size += b
+    # Independent boundaries exercise the pre-grouping single-precision
+    # increment, including windows where a direct V/1000 would shift X.
+    for s in range(1, 65):
+        row = design("lsv")
+        row["fields"].update(ei="1.4", ef=str(Decimal("1.4") + Decimal(16 * s) / 1000), qt="0", si=str(s))
+        n, b = compare(h, row)
+        runs += 1
+        points += n
+        size += b
+    return runs, points, size
+
+
 if __name__ == "__main__":
-    print("Native 21.02 CV/LSV matched runs, points and raw bytes", verify(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--wide", action="store_true")
+    args = parser.parse_args()
+    print(
+        "Native 21.02 CV/LSV matched runs, points and raw bytes",
+        (verify_wide if args.wide else verify)(args.exe),
+    )

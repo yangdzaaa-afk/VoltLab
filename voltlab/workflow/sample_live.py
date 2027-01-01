@@ -424,6 +424,8 @@ class SampleStream(Stream):
             if actual:
                 self.info["各段数字设定电位 / V"] = actual["levelsV"]
         if self.scan:
+            if "scan_levels" in self.trace:
+                self.info["扫描数字设定（实际参比）"] = dict(self.trace["scan_levels"])
             fields = self.audit["operationalPlan"]["fields"]
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
                 spec, fields, sample_route.scan_bounds(fields)

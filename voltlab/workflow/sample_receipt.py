@@ -5,7 +5,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from voltlab.acquisition import trailer
-from voltlab.acquisition.checks import quiet
+from voltlab.acquisition.checks import quiet, step_levels
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
@@ -219,6 +219,20 @@ def inspect(group, step, items, settings, state, summary):
             sample_route.sample_ssf.check_frame(frame, fragment, 0, envelope["maxCurrentA"])
         verify_packets(trace, native, spec.method)
         return ssf_sample.verify(native, spec, items, audit, program, series, stopped)
+    if spec.method in ("CV", "LSV"):
+        from voltlab.workflow.sine_receipt import verify_packets
+
+        verify_packets(trace, native, spec.method)
+        levels = step_levels.sweep_levels(native, trace["ratio"], envelope)
+        if (
+            trace.get("scan_levels") != (levels or None)
+            or meta.get("扫描数字设定（实际参比）") != (levels or None)
+            or trace.get("digital_setpoint_V")
+            != sample_route.setpoint(native, spec.method, trace["ratio"])
+            or levels
+            and series.get("arithmetic") != sample_route.SCAN_ARITHMETIC
+        ):
+            raise ValueError("扫描起点、量程或电位范围与设备标定不符")
     if timed:
         target = sample_route.setpoint(native, nominal["method"], trace["ratio"])
         expected = [native.request, *(pkt for pkt, _ in native.finish)]
@@ -291,11 +305,12 @@ def inspect(group, step, items, settings, state, summary):
         _verify_steps(spec, items[0], audit, {**program, **(levels or {})}, stopped)
     else:
         if linear:
-            import numpy as np
-
             from voltlab.workflow import linear_receipt
 
             linear_receipt.verify(trace, native, spec, name.source, envelope["maxCurrentA"], stopped)
+        if linear or spec.method in ("CV", "LSV"):
+            import numpy as np
+
             offset = audit["referenceOffsetV"]
             area = float(row["area"]) if str(row.get("area", "")).strip() else None
             if (
@@ -382,9 +397,10 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
             or abs(value) >= program["sampleEnvelope"]["maxCurrentA"]
             or not linear
             and source["接收累积电量 / C"][i] != q
-            or linear
+            or not timed
             and (
-                "接收累积电量 / C" in source
+                linear
+                and "接收累积电量 / C" in source
                 or source["扫描段号"][i] != (1 if i < first else 2 + (i - first) // span)
                 or source["实际灵敏度 / (A/V)"][i] != point.sensitivity
                 or source["ADC 校正电压 / V"][i] != point.volts

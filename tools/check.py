@@ -41,7 +41,7 @@ def sample_tests():
 # only; hardware capabilities always come from the application.
 FAMILIES = {
     "it": ("route", "charge", "voltage"),
-    "cv lsv": ("scan",),
+    "cv lsv": ("scan", "sweep_levels"),
     "scv tafel": ("linear",),
     "ca cc step": ("steps", "step_levels"),
     "dpv npv dnpv swv": ("pulse",),

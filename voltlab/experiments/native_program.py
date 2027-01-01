@@ -10,6 +10,7 @@ from voltlab.acquisition.checks import (
     native_adc,
     quiet,
     spectral,
+    step_levels,
 )
 from voltlab.acquisition.requests import SITES, WORDS
 from voltlab.data.impedance_program import legacy_biases
@@ -103,6 +104,7 @@ def _primary_adc(row, *, ratio):
         code,
         automatic=f["auto"] == "on",
         origin_v=float(start),
+        ratio=ratio,
         end=relative("endE") if tech == "cv" and str(f["endE"]).strip() else None,
     )
 
@@ -214,7 +216,7 @@ def compile_requests(audit, *, coeff=None):
                 raw,
                 ratio=coeff["ratio"]
                 if (
-                    tech == "it"
+                    tech in ("it", "cv", "lsv")
                     or tech in sample_steps.METHODS
                     or tech in sample_pulse.TIMED
                     or tech in sample_pulse.WAVES
@@ -236,6 +238,14 @@ def compile_requests(audit, *, coeff=None):
                 out.update(encoding="calibration-required", points=p.timing.count, mode=p.timing.mode)
                 out["notes"].append("宽量程电位需开机读取参考系数后编码")
                 return out
+            if tech in ("cv", "lsv"):
+                out.update(step_levels.sweep_levels(p, coeff.get("ratio", 1.0) if coeff else 1.0))
+                if out.get("legacyLengths"):
+                    out["notes"].append("原厂单精度会缩短扫描距离。按输入的完整步长和采样窗生成请求")
+                if out.get("scanBias") and not (coeff and "ratio" in coeff):
+                    out.update(encoding="calibration-required", points=p.timing.count, mode=p.timing.mode)
+                    out["notes"].append("扫描偏置将在读取实际设备的标定系数后编码")
+                    return out
             if tech in sample_steps.METHODS:
                 out.update(sample_steps.describe(p, raw, ratio=coeff.get("ratio", 1.0) if coeff else 1.0))
                 if out.get("stepBias") and not (coeff and "ratio" in coeff):

@@ -1,4 +1,4 @@
-"""21.02 step DAC pair selection for CA/CC (16) and STEP (82)."""
+"""21.02 DAC pair selection for CV/LSV (13), CA/CC (16) and STEP (82)."""
 
 from dataclasses import dataclass
 from struct import unpack_from
@@ -15,7 +15,7 @@ FINE = _packet(74, 1)
 def _code(value, unit):
     word = int(single(value) / unit + 32768 + single(0.1))
     if not 0 <= word <= 65535:
-        raise ValueError("阶跃电位超出所选电位档")
+        raise ValueError("电位超出所选电位档")
     return word
 
 
@@ -49,13 +49,13 @@ def encode(start_mv, targets_mv, ratio, *, multi=False):
     """Preserve all input levels, including the unused word slots of method 82."""
     values = (start_mv, *targets_mv)
     if any(type(x) not in (float, int) or not -10000 <= x <= 10000 for x in values):
-        raise ValueError("阶跃电位相对实际参比须在 ±10 V 内")
+        raise ValueError("电位相对实际参比须在 ±10 V 内")
     first, *levels = (single(x / 1000) for x in values)
     if multi:
         levels.extend([0.0] * (12 - len(levels)))
     lo, hi = min(first, *levels), max(first, *levels)
     if hi - lo > 2 * SPAN:
-        raise ValueError("同一阶跃程序的原厂电位跨度超过 13.104 V")
+        raise ValueError("同一电位程序的原厂跨度超过 13.104 V")
     coarse = hi - lo > SPAN
     quantum = single(0.0002 if coarse else 0.0001)
     top = single(32767 * quantum)
@@ -94,7 +94,7 @@ def check_pair(native):
         if setup[8] != (FINE, 5) or setup[at - 2 : at] != _pair(first, high):
             raise ValueError("多步阶跃接通前的电位档或电位字不符")
     elif setup[9:11] != _pair(first, high):
-        raise ValueError("初始电位与阶跃主请求不符")
+        raise ValueError("初始电位与主请求不符")
 
 
 def _volts(word, coarse, high, low, ratio):
@@ -133,3 +133,47 @@ def describe(native, levels, ratio):
             initialProgramV=_volts(first, coarse, high, low, ratio),
         )
     return result
+
+
+def sweep_levels(native, ratio, envelope=None):
+    """Check the initial pair and both limits of the generated ramp.
+
+    Slot 4 selects only the upper bias word before the scan. Slot 13
+    carries the fractional remainder for the waveform itself.
+    """
+    words = unpack_from("<37H", native.request, 4)
+    first, high, low = words[:3]
+    coarse = coarse_range(native)
+    scale = 5 if coarse else 10
+    if native.request[0] != 13 or words[20] != scale:
+        raise ValueError("扫描电位档与主请求不符")
+    check_pair(native)
+    if not coarse and (high, low) == (32768, 0) and not native.legacy_lengths:
+        return {}
+    initial = _volts(first, coarse, high, low, ratio)
+    divisor = scale * 1000 if words[19] == 6 else 1000
+    distance = words[17] / divisor
+    span = words[18] / divisor
+    bottom = initial + distance - span if words[25] else initial - distance
+    top = bottom + span
+    if envelope is not None and not all(
+        -10 <= v <= 10 and envelope["minPotentialV"] <= v <= envelope["maxPotentialV"]
+        for v in (startup(native, ratio), initial, bottom, top)
+    ):
+        raise ValueError("实际标定后的扫描电位超出保护范围，未启用输出")
+    return dict(
+        scanResolutionMV=0.2 if coarse else 0.1,
+        scanBias=(high, low) != (32768, 0),
+        scanStartV=initial,
+        scanLowV=bottom,
+        scanHighV=top,
+        **(
+            dict(
+                legacyLengths=list(native.legacy_lengths),
+                scanLengths=list(words[17:19]),
+                scanLengthUnitMV=1000 / divisor,
+            )
+            if native.legacy_lengths
+            else {}
+        ),
+    )

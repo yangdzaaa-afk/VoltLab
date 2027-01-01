@@ -1395,6 +1395,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'hydrodynamic') showHydrodynamic(box, program, reviewed.raw)
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
+    if (program.legacyLengths) {
+      box.append(el('p', instrumentLabel('原厂舍入会缩短扫描距离。已按输入保留完整步长与采样窗。', 'Kept the entered sweep distances and complete windows without the original rounding loss.')))
+    }
+    if (program.scanResolutionMV) {
+      box.append(el('p', instrumentLabel('扫描电位分辨率 ', 'Sweep resolution ') + program.scanResolutionMV +
+        instrumentLabel(' mV · 接通前复核标定后的起点与上下限', ' mV · Check the calibrated origin and limits before connecting')))
+    }
     if (program.automatic && !impedance) box.append(el('p', instrumentLabel('自动量程 · 按每次转换检查电流并保存量程码', 'Automatic ranging · check every conversion and retain range codes')))
     if (program.quietSeconds && !impedance && program.control !== 'stripping') {
       box.append(el('p', instrumentLabel('起始电位静置 ', 'Hold initial potential for ') + program.quietSeconds +

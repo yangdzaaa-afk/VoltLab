@@ -30,6 +30,7 @@ def main(
     fast_it=False,
     fast_steps=False,
     scan_clocks=False,
+    wide_scans=False,
     wide_steps=False,
     ocp=False,
     steps=False,
@@ -65,6 +66,12 @@ def main(
     from tests.desktop.test_sample_quiet import row_for as quiet_row
 
     def row_for(tech, seconds):
+        if wide_scans and tech in ("cv", "lsv"):
+            from tests.desktop.test_sample_sweep_levels import design
+
+            row = design(tech)
+            row["fields"]["qt"] = seconds
+            return row
         row = quiet_row(tech, seconds)
         if scan_clocks and tech == "cv":
             row["fields"].update(v=".625", endE=".23")
@@ -327,7 +334,8 @@ def main(
                 native, program, _ = sample_route.resolve(expected_row)
                 wire = Wire(native, program["points"], None)
             else:
-                wire = peer(expected_row, None).wire
+                coeff = round(1.00321 * (1 << 31)).to_bytes(4, "little") if wide_scans else None
+                wire = peer(expected_row, None, ratio_bytes=coeff).wire
         calls.append(wire)
         try:
             exchange(wire)
@@ -394,8 +402,8 @@ def main(
                             assert "SYNTHETIC-ONLY" in f["ports"].Text
                             f["connection"].Text = "Windows synthetic USB"
                             f["current"].Text = "1"
-                            f["low"].Text = "-10" if wide_steps else "-0.5"
-                            f["high"].Text = "10" if wide_steps else "0.8"
+                            f["low"].Text = "-10" if wide_steps or wide_scans else "-0.5"
+                            f["high"].Text = "10" if wide_steps or wide_scans else "0.8"
                             f["tolerance"].Text = "50"
                             f["save"].PerformClick()
                             assert f["status"].Text
@@ -1275,11 +1283,12 @@ def main(
                     break
                 time.sleep(0.1)
             print(method, s.state, s.error, s.count, flush=True)
-            cv_points = 130 if scan_clocks else 160
+            cv_points = 50 if wide_scans else 130 if scan_clocks else 160
+            lsv_points = 80 if wide_scans else 100
             assert (
                 s is not last
                 and s.state == "complete"
-                and s.count == (cv_points if method == "cv" else 100)
+                and s.count == (cv_points if method == "cv" else lsv_points)
             )
             items, settings, state = sessions.load(s.path)
             name, (axis, x, y, _) = items[0]
@@ -1290,7 +1299,19 @@ def main(
                 and name.technique == method.upper()
             )
             assert "方案折算电位 / V vs. RHE" in name.source
-            if method == "lsv":
+            if wide_scans:
+                digital = name.metadata["扫描数字设定（实际参比）"]
+                assert digital == s.trace["scan_levels"]
+                assert digital["scanResolutionMV"] == (0.2 if method == "cv" else 0.1)
+                assert (
+                    abs(
+                        name.source["方案折算电位 / V vs. RHE"][0]
+                        - float(expected["fields"]["ei"])
+                        - 0.005
+                    )
+                    < 5e-7
+                )
+            elif method == "lsv":
                 assert len(set(name.source["量程码"])) == 3
             elif scan_clocks:
                 assert s.trace["series"]["conversions"] == 2600
@@ -1350,7 +1371,7 @@ def main(
                     assert state == "complete" and settings["deviceSequence"]["scope"] == "sample"
                     assert items[0][0].metadata["样品采集核查"]["quiet"]["state"] == "complete"
                     counts.append(len(items[0][1][1]))
-                assert counts == [12, cv_points, 100] and all(w.at == len(w.events) for w in calls)
+                assert counts == [12, cv_points, lsv_points] and all(w.at == len(w.events) for w in calls)
                 print("Sample sequence reopened", counts, flush=True)
 
     def start():
@@ -1392,6 +1413,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--wide-scans", action="store_true", help="Check both sweep DAC ranges with non-unit calibration"
+    )
     mode.add_argument(
         "--scan-clocks",
         action="store_true",

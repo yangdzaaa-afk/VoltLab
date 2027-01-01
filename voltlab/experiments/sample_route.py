@@ -9,7 +9,7 @@ from voltlab.acquisition import device_gate, ocpt_run, trailer
 from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
-from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine
+from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine, step_levels
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
@@ -59,6 +59,8 @@ def setpoint(native, method, ratio):
         return native.initial
     if method.lower() in sample_pulse.TIMED:
         return chrono_pulse.startup(native, ratio)
+    if method in ("CV", "LSV"):
+        return step_levels.startup(native, ratio)
     if method in ("CA", "CC", "STEP") or method.lower() in sample_pulse.SCANS:
         return sample_steps.start(native, ratio)
     if method == "i-t":
@@ -198,6 +200,7 @@ def resolve(row):
     if method == "HMV" and not native.zero:
         raise ValueError("HMV 已编码转速表。非零转速尚需核对旋转控制器及反馈，未输出")
     step_data = sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}
+    scan_data = step_levels.sweep_levels(native, 1.0) if method in ("CV", "LSV") else {}
     mixed = method == "SSF"
     if mixed and native.deferred:
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
@@ -219,6 +222,7 @@ def resolve(row):
             ),
             **(sample_linear.describe(native) if raw["tech"] in sample_linear.METHODS else {}),
             **step_data,
+            **scan_data,
             **(sample_pulse.describe(native, raw) if raw["tech"] in sample_pulse.METHODS else {}),
             **(sample_ssf.describe(native, raw) if mixed else {}),
             conversions=None if mixed else native.reads,
@@ -233,6 +237,7 @@ def resolve(row):
             requiresDeviceRatio=(
                 raw["tech"] in sample_pulse.WAVES
                 or step_data.get("stepBias", False)
+                or scan_data.get("scanBias", False)
                 or method == "HMV"
                 or method == "i-t"
                 and native.request[6:10] != bytes.fromhex("00800000")
@@ -249,8 +254,18 @@ def resolve(row):
 ADC_ARITHMETIC = "21.02-x87-offset-v1"
 
 
-def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
-    if arithmetic not in (None, ADC_ARITHMETIC):
+SCAN_ARITHMETIC = "21.02-grouped-scan-v2"
+_CURRENT = object()
+
+
+def _arithmetic(audit):
+    return SCAN_ARITHMETIC if audit["operationalPlan"]["tech"] in ("cv", "lsv") else ADC_ARITHMETIC
+
+
+def channel(native, audit, coeff, *, arithmetic=_CURRENT):
+    if arithmetic is _CURRENT:
+        arithmetic = _arithmetic(audit)
+    if arithmetic not in (None, ADC_ARITHMETIC, _arithmetic(audit)):
         raise ValueError("未识别的样品 ADC 换算版本")
     channel_type = Channel if arithmetic is None else ExtendedChannel
     t = native.timing
@@ -274,6 +289,11 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
             t.low + 65536 * t.high,
         )
     scan = tech in ("cv", "lsv")
+    step = float(f["si"]) / 1000 if scan else None
+    if arithmetic == SCAN_ARITHMETIC:
+        # Store the grouped binary32 increment before taking half a window.
+        # The first coordinate of a 10 mV group is 5 mV from the origin.
+        step = single(single(0.001) * int(number(f["si"])))
     return channel_type(
         tech.upper() if scan or tech in sample_linear.METHODS else "i-t",
         t.mode,
@@ -285,7 +305,7 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
         t.interval,
         positive="anodic",
         sensitivity=None if t.mode == 14 else single(float(f["sens"])),
-        step=float(f["si"]) / 1000 if scan else None,
+        step=step,
         rate=float(f["v"]) / 1000 if scan else None,
         reads=native.reads,
         divider=1 if tech == "it" and t.mode in (0, 1, 2) else t.low + 65536 * t.high,
@@ -362,7 +382,19 @@ def checked(binding, row, program):
     if row["tech"] in ("cv", "lsv"):
         start, low, high, _ = scan_bounds(raw)
         delta = program["previewSetpointV"] - start
-        potentials.extend((low, high, low + delta, high + delta))
+        if "scanResolutionMV" in program:
+            potentials.extend(
+                (
+                    low,
+                    high,
+                    program["previewSetpointV"],
+                    program["scanStartV"],
+                    program["scanLowV"],
+                    program["scanHighV"],
+                )
+            )
+        else:
+            potentials.extend((low, high, low + delta, high + delta))
     if not all(limit["minPotentialV"] - 1e-12 <= v <= limit["maxPotentialV"] + 1e-12 for v in potentials):
         raise ValueError("样品设定电位超出独立核准范围")
     if not program["automatic"] and limit["maxCurrentA"] > float(raw["sens"]) * 9.8:
@@ -593,6 +625,10 @@ def _execute_adc(
         levels = sample_steps.applied(native, audit["operationalPlan"], ratio, envelope)
         if levels:
             trace["step_levels"] = levels
+    if program["method"] in ("CV", "LSV"):
+        levels = step_levels.sweep_levels(native, ratio, envelope)
+        if levels:
+            trace["scan_levels"] = levels
     target = setpoint(native, program["method"], ratio)
     trace["digital_setpoint_V"] = target
     trace["applied_request_sha256"] = sha256(native.request).hexdigest()
@@ -608,7 +644,7 @@ def _execute_adc(
     spec = channel(native, audit, coeff)
     series = trace["series"] = dict(
         spec=asdict(spec),
-        arithmetic=ADC_ARITHMETIC,
+        arithmetic=_arithmetic(audit),
         load="sample",
         external=True,
         received=0,
