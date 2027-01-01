@@ -119,6 +119,22 @@ def _scan_input(speed, code, dac, automatic):
     return setup
 
 
+def _paired_scan_data(speed, automatic, quantum_steps, fine):
+    # 21.02 dual-input scan: the two ADCs share the integration window.
+    # A 10- or 5-tick DAC interval contains eight or four active ticks.
+    if 2 * speed > 0.2001:
+        return 42, 1, 6, 1, 1
+    tick = single(2e-6)
+    if not automatic and (fine or speed < 0.0009999):
+        dt = single(single(0.0001) / speed)
+        divisor = min(16711425, int(single((dt - 5 * single(0.0001)) / 2 / tick)))
+        return 46, divisor & 65535, divisor >> 16, divisor, quantum_steps
+    raw = single(single(single(0.001) / speed) / 2 / tick)
+    mode = 54 if automatic else 44 if raw < 65536 else 45
+    base = int(single(min(65536 if automatic else 16711425, raw) / 10))
+    return mode, base, 0, base * (8 if quantum_steps == 10 else 4), 1
+
+
 def _scan_data(speed, automatic, quantum_steps, *, fine=False):
     """Slot 13 words 19/21/22, numerical divisor and conversions per mV."""
     # The last two words encode a filter on the direct and auto paths,
@@ -160,6 +176,7 @@ def sweep(
     code,
     *,
     automatic=False,
+    auxiliary=False,
     origin_v=None,
     end=None,
     ratio=1.0,
@@ -190,6 +207,8 @@ def sweep(
     # a mode-14 body at a faster rate does not establish the actual clock.
     if type(automatic) is not bool or automatic and rate > 10:
         raise ValueError(f"{method} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
+    if type(auxiliary) is not bool or auxiliary and rate >= 250:
+        raise ValueError(f"{method} 同步辅助输入要求扫速低于 250 mV/s")
     _, relay = _range(0, code)
     origin = start if origin_v is None else 1000 * origin_v
     if not isfinite(origin) or abs(origin - start) > 0.500000001:
@@ -210,8 +229,9 @@ def sweep(
     count = scan_count(start, lo, hi, legs, up, step, origin_v=origin_v, end=end)
     speed = single(rate / 1000)
     clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
-    mode, low, high, divisor, multiplier = _scan_data(speed, automatic, quantum_steps, fine=fine)
-    if fine and (mode != 6 or not divisor):
+    readout = _paired_scan_data if auxiliary else _scan_data
+    mode, low, high, divisor, multiplier = readout(speed, automatic, quantum_steps, fine=fine)
+    if fine and (mode not in (6, 46) or not divisor):
         raise ValueError("LSV 小步长在此扫速无法组成有效的逐级采样窗，请降低扫速或使用整毫伏步长")
     words = [0] * 37
     words[:3] = [levels.first, levels.high, levels.low]
@@ -222,6 +242,11 @@ def sweep(
     words[17:23] = [int(first * multiplier), int(span * multiplier), mode, quantum_steps, low, high]
     words[24:26] = [legs, int(up)]
     setup = levels.settings(_scan_input(speed, code, levels.first, automatic))
+    if auxiliary:
+        words[34] = 2
+        setup = (*setup[:17], (ocpt_run._packet(9, 1, 1), 5), *setup[17:])
+        if automatic:
+            setup += ((ocpt_run._packet(126, 0, 5), 100),)
     timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
     a, bottom, top = (single((origin + (x - start)) / 1000) for x in (start, lo, hi))
     unit = single(0.001 / multiplier)

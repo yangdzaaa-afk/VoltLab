@@ -63,11 +63,13 @@ def compare(host, source, native, seconds, target):
     # 21.02 uses the host clock. Compare every real loop iteration; never
     # infer the number of conversions or dashboard points from wall time.
     setup = list(plan.setup)
-    setup.insert(17, (packet(2), 17))
+    at = 18 if native.timing.mode in (42, 44, 45, 46, 54) else 17
+    setup.insert(at, (packet(2), 17))
+    monitor = at + 6
     spec = SimpleNamespace(
         method=source.method,
         sensitivity=source.sensitivity,
-        mode=native.timing.mode,
+        mode=14 if native.timing.mode == 54 else native.timing.mode,
         overflow_at=9.8,
         adc_zero=0.007,
         adc_gain=0.993,
@@ -80,9 +82,9 @@ def compare(host, source, native, seconds, target):
         assert host.get(OBJ + 0x1340) == (0 if abort else native.timing.count)
         assert len(host.codes) == len(host.current) > 0
         assert [quiet.current(data, spec) for data in host.codes] == host.current
-        expected = [*setup[:23], *[(quiet.CURRENT, 0)] * len(host.codes)]
+        expected = [*setup[:monitor], *[(quiet.CURRENT, 0)] * len(host.codes)]
         if not abort:
-            expected += [*setup[23:], (plan.request, 0)]
+            expected += [*setup[monitor:], (plan.request, 0)]
         before_exit = len(expected)
         expected.extend(plan.finish)
         assert len(expected) == len(host.records)
@@ -93,7 +95,7 @@ def compare(host, source, native, seconds, target):
             assert tx == ECHO + request and reply == ECHO, (index, tx.hex(), request.hex())
             if delay:
                 waits.append((index, delay))
-            if index in (17, 18) or 23 <= index < 23 + len(host.codes):
+            if index in (at, at + 1) or monitor <= index < monitor + len(host.codes):
                 waits.append((index, 1))
             if index == before_exit:
                 waits.extend([(index, 100)] * (1 if abort else 2))

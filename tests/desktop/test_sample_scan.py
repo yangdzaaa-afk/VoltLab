@@ -54,8 +54,14 @@ def peer(row, fault, *, ratio_bytes=None):
     t = native.timing
     w.words = []
     for j in range(native.reads * t.count):
-        level = 39500 if fault == "trip" and j == 5 else 32768 + (j % 37)
-        if t.mode == 14:
+        level = 39500 if fault == "trip" and j == (6 if t.mode == 54 else 5) else 32768 + (j % 37)
+        if t.mode in (42, 44, 45, 46, 54):
+            width = {42: 2, 44: 4, 45: 5, 46: 5, 54: 4}[t.mode]
+            lead = bytes([255 if fault == "tag" and j == 4 else 3 + j % 3]) if t.mode == 54 else b""
+            second = bytes([255 if fault == "aux_tag" and j == 4 else 5]) if t.mode == 54 else b""
+            word = lead + (level * t.low).to_bytes(width, "little")
+            word += second + ((33017 + j % 112) * t.low).to_bytes(width, "little")
+        elif t.mode == 14:
             word = bytes([254 if fault == "tag" and j == 4 else 3 + j % 3]) + level.to_bytes(2, "little")
         else:
             word = (level * t.low).to_bytes(5 if t.mode == 6 else t.mode, "little")

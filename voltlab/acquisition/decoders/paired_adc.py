@@ -6,7 +6,12 @@ from functools import cached_property
 from .adc import WIDTH, ExtendedChannel, _check, offset_voltage, single, word
 
 VOLTAGE = "同步辅助电压 / V"
-PAIR_MODES = {"i-t": {22: 2, 24: 4, 25: 5}}
+_SWEEP = {42: 2, 44: 4, 45: 5, 46: 6, 54: 14}
+PAIR_MODES = {"i-t": {22: 2, 24: 4, 25: 5}, "CV": _SWEEP, "LSV": _SWEEP}
+
+
+def is_paired_sweep(wire_mode):
+    return wire_mode in _SWEEP
 
 
 def primary_mode(method, wire_mode):
@@ -15,7 +20,21 @@ def primary_mode(method, wire_mode):
 
 def conversion_width(method, wire_mode):
     mode = primary_mode(method, wire_mode)
+    if mode == 14 and wire_mode == 54:
+        return 10
     return WIDTH[method][mode] * (2 if mode != wire_mode else 1)
+
+
+class _TaggedAccumulation(ExtendedChannel):
+    """Mode 54 primary tags precede four-byte accumulations rather than uint16."""
+
+    @property
+    def size(self):
+        return 5 * self.reads
+
+    @property
+    def divided(self):
+        return True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,24 +54,46 @@ class AuxiliaryChannel(ExtendedChannel):
 
     @cached_property
     def primary(self):
-        return ExtendedChannel(**{f.name: getattr(self, f.name) for f in fields(ExtendedChannel)})
+        reader = _TaggedAccumulation if self.wire_mode == 54 else ExtendedChannel
+        return reader(**{f.name: getattr(self, f.name) for f in fields(ExtendedChannel)})
+
+    @property
+    def divided(self):
+        return self.wire_mode == 54 or super().divided
 
     @property
     def size(self):
-        return 2 * super().size
+        return conversion_width(self.method, self.wire_mode) * self.reads
 
     @property
     def widths(self):
-        return (WIDTH[self.method][self.mode],) * (2 * self.reads)
+        return (self.size // (2 * self.reads),) * (2 * self.reads)
 
     def sample(self, raw, index, charge):
         if len(raw) != self.size:
             raise ValueError("同步采样缺少电流或辅助电压")
-        return self.primary.sample(raw[: self.primary.size], index, charge)
+        width = self.primary.size // self.reads
+        values = (
+            raw[:width]
+            if self.reads == 1
+            else b"".join(raw[i : i + width] for i in range(0, len(raw), 2 * width))
+        )
+        return self.primary.sample(values, index, charge)
 
     def voltage(self, raw):
         if len(raw) != self.size:
             raise ValueError("辅助电压原码不全")
-        count = word(raw[self.primary.size :])
+        width = self.primary.size // self.reads
+        if self.wire_mode == 54:
+            # Range changes make averaging incompatible. The native host
+            # retains the final voltage, unscaled by either channel's tag.
+            count = word(raw[-4:])
+        elif self.reads == 1:
+            count = word(raw[width:])
+        else:
+            total = 0.0
+            for j in range(width, len(raw), 2 * width):
+                total = single(total + word(raw[j : j + width]))
+            count = single(total / self.reads)
         value = offset_voltage(count, single(self.divider), self.full_scale, single(self.aux_zero))
         return single(value / single(self.aux_gain))

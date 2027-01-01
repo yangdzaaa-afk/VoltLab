@@ -65,7 +65,7 @@ def _primary_adc(row, *, ratio):
     tech = row["tech"]
     if f.get("auto", "off") not in (("on", "off") if tech in ("cv", "lsv") else ("off",)) or f.get(
         "aux", "off"
-    ) not in (("on", "off") if tech == "it" else ("off",)):
+    ) not in ("on", "off"):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
     if tech == "it":
@@ -113,6 +113,7 @@ def _primary_adc(row, *, ratio):
         distance(number(f["si"]), "si"),
         code,
         automatic=f["auto"] == "on",
+        auxiliary=f.get("aux") == "on",
         origin_v=float(start),
         ratio=ratio,
         end=relative("endE") if tech == "cv" and str(f["endE"]).strip() else None,
@@ -237,9 +238,6 @@ def compile_requests(audit, *, coeff=None):
             )
             if tech == "it":
                 out.update(native_adc.timed_storage(p.timing, f["duration"]))
-                if f.get("aux") == "on":
-                    out.update(auxiliaryVoltage=True)
-                    out["notes"].append("同步记录外部电压 / V，不做参比换算。截止电量只累计主通道电流")
                 if p.timing.mode in (0, 1):
                     out.update(readout="buffered", bufferPoints=native_adc.IT_BUFFER_POINTS)
                     out["notes"].append("仪器缓冲后回读，不能用回读数据实时执行过流保护或电量截止")
@@ -309,7 +307,10 @@ def compile_requests(audit, *, coeff=None):
             )
             if tech in sample_pulse.TIMED and number(f["ei"]) != 0 and not (coeff and "ratio" in coeff):
                 out["notes"].append("启动检查使用实机参考系数，设置摘要为标称值")
-            if p.timing.mode == 14:
+            if tech in ("it", "cv", "lsv") and f.get("aux") == "on":
+                out.update(auxiliaryVoltage=True)
+                out["notes"].append("同步记录外部电压 / V，不做参比换算。电量只累计主通道电流")
+            if p.timing.mode in (14, 54):
                 out["notes"].append(
                     f"自动量程，启动档位码 {int.from_bytes(p.request[18:20], 'little')}，实收逐字读取量程码"
                 )

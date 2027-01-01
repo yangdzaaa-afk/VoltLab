@@ -151,7 +151,7 @@ def sweep_levels(native, ratio, envelope=None):
     if not coarse and (high, low) == (32768, 0) and not native.legacy_lengths:
         return {}
     initial = _volts(first, coarse, high, low, ratio)
-    divisor = scale * 1000 if words[19] == 6 else 1000
+    divisor = scale * 1000 if words[19] in (6, 46) else 1000
     distance = words[17] / divisor
     span = words[18] / divisor
     bottom = initial + distance - span if words[25] else initial - distance

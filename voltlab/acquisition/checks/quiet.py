@@ -11,6 +11,7 @@ from struct import Struct
 from time import perf_counter, sleep
 
 from ..decoders.adc import offset_voltage, single, word
+from ..decoders.paired_adc import is_paired_sweep
 from ..requests import packet
 from .common import VERTEX_CURRENT as VERTEX
 
@@ -43,6 +44,7 @@ def prepare(program, seconds):
         check_pair(program)
         connected_at = switch_index(setup)
     sine = slot in (21, 24)
+    pair = slot == 13 and is_paired_sweep(program.timing.mode)
     at = (
         connected_at
         if slot == 82
@@ -51,7 +53,7 @@ def prepare(program, seconds):
         else 19
         if step or sine
         else 18
-        if slot == 51
+        if slot == 51 or pair
         else 17
     )
     initial = setup[at - 2 : at] if timed or slot == 82 else setup[9:11]
@@ -66,6 +68,8 @@ def prepare(program, seconds):
             if step
             else (20,)
             if slot == 51
+            else (20, 22)
+            if pair
             else (19, 20)
         )
         or slot == 21

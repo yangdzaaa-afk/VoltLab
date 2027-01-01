@@ -73,7 +73,8 @@ class Wire:
         tx(chi660.PROFILE_QUERY, b"\x00")
         for k, v in ((1, ()), (93, (0,)), (94, (0,)), (95, (0,)), (92, (1,)), (91, (1,))):
             tx(ocpt_run._packet(k, *v))
-        for pkt, _ in (*native.setup[:17], (ocpt_run._packet(2), 17), *native.setup[17:]):
+        switch = 18 if native.timing.mode in (42, 44, 45, 46, 54) else 17
+        for pkt, _ in (*native.setup[:switch], (ocpt_run._packet(2), 17), *native.setup[switch:]):
             reply = (
                 round((32768 - 0.25 * 32768 / 10) * 50000).to_bytes(4, "little")
                 if pkt == dummy.CHECK
@@ -81,7 +82,10 @@ class Wire:
             )
             tx(pkt, reply)
         pair = native.timing.mode in (22, 24, 25)
+        # Sweep peers supply their own range-tagged and grouped words.
         width = native.timing.mode - 20 if pair else native.timing.mode
+        if switch == 18:
+            count = 0
         div = 1 if width == 2 else native.timing.low + 65536 * native.timing.high
         self.words = [int((32768 + i * 20) * div).to_bytes(width, "little") for i in range(count)]
         if fault == "overcurrent":

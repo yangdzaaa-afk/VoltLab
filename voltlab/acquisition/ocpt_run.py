@@ -212,11 +212,14 @@ def validate_counts(raw, spec):
     if len(raw) != spec.size or sum(widths) != len(raw):
         raise ValueError("每点接收的原码字节数异常")
     if spec.method in ("CV", "LSV", "TAFEL") and spec.mode == 14:
-        # Each native mode-14 tuple is one range byte and one uint16,
-        # not a single unsigned 24-bit accumulated count.
-        for code in raw[::3]:
-            if code > 12:
+        # Each tuple starts with a range byte followed by either a uint16
+        # (14) or a four-byte accumulation (54, both inputs).
+        width = 5 if getattr(spec, "divided", False) else 3
+        for i in range(0, len(raw), width):
+            if raw[i] > 12:
                 raise ValueError("扫描自动量程码无效")
+            if width == 5 and int.from_bytes(raw[i + 1 : i + 5], "little") > 65535 * spec.divider:
+                raise ValueError("扫描自动量程原码超出累加范围")
         return
     offset = 0
     divisors = getattr(spec, "divisors", ()) or (spec.divider,) * len(widths)

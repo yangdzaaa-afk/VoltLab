@@ -223,6 +223,8 @@ def inspect(group, step, items, settings, state, summary):
     if at_vertex and "post_stop_range" in series:
         raise ValueError("返程未启动，不能含有返程末档")
     if not at_vertex and (receipt.excess and not extended or "post_stop_range" in series):
+        if isinstance(spec, AuxiliaryChannel):
+            raise ValueError("双路采样收尾含未核实的余码")
         if spec.mode != 14 or spec.method not in ("CV", "LSV", "TAFEL"):
             raise ValueError("样品记录含未核实的停止余码")
         end = 3 * spec.reads
@@ -432,15 +434,16 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
             if not 0 <= word < 1 << (width * 8) or int(word) != word:
                 raise ValueError("样品 ADC 原码无效")
             part = int(word).to_bytes(width, "little")
-            if spec.reads > 1:
-                conversion = unit.sample(part, i * spec.reads + len(parts), 0.0)
+            parts.append(part)
+            if spec.reads > 1 and (not pair or len(parts) % 2 == 0):
+                data = b"".join(parts[-2:]) if pair else part
+                conversion = unit.sample(data, i * spec.reads + len(parts) // (2 if pair else 1) - 1, 0.0)
                 if (
                     conversion.overflow
                     or abs(conversion.value) >= program["sampleEnvelope"]["maxCurrentA"]
                 ):
                     raise ValueError("样品原码含超过保护限值的转换")
-            parts.append(part)
-        if spec.mode == 14 and parts[-1][0] != source["量程码"][i]:
+        if spec.mode == 14 and parts[-2 if pair else -1][0] != source["量程码"][i]:
             raise ValueError("样品原码与自动量程码不符")
         frame = b"".join(parts)
         if pair:

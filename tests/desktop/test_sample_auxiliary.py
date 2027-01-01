@@ -156,3 +156,135 @@ def test_first_word_is_protected_even_when_second_word_is_late(api, sample, monk
     trace["series"]["unfinished_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="摘要|原码"):
         sample_receipt.inspect(group, step, items, opt, state, summary)
+
+
+@pytest.mark.parametrize(
+    "tech,rate,si,auto,mode,width",
+    [
+        ("cv", "119", "2", False, 42, 2),
+        ("lsv", "97", "2", False, 44, 4),
+        ("cv", "1.25", "2", False, 45, 5),
+        ("lsv", "13", ".2", False, 46, 5),
+        ("cv", "0.25", "1", False, 46, 5),
+        ("lsv", "1.4", "2", True, 54, 5),
+        ("cv", "9.7", "2", True, 54, 5),
+    ],
+)
+def test_sweeps_reopen_each_pair_and_correct_primary(api, sample, tech, rate, si, auto, mode, width):
+    from tests.desktop.test_sample_scan import scan
+
+    calls, rows = sample
+    row = scan(tech, auto)
+    row["fields"].update(aux="on", qt=".025", si=si, v=rate)
+    if tech == "lsv":
+        row["fields"]["ef"] = ".226"
+    else:
+        row["fields"].update(eh=".274", el=".226", cl="2")
+    rows[:] = [row]
+    native, program, audit = sample_route.resolve(row)
+    offer = ok(api, "deviceQueueReview", dict(title="Paired ramps", samples=rows))
+    permit = confirmed(api, offer)
+    _, r = finished(api, permit, next_(api, permit))
+    assert not r["error"] and r["done"] == 1, r
+    (wire,) = calls
+    assert wire.at == len(wire.events) and wire.index == native.reads * native.timing.count
+    s = worklist.load(offer["key"])["steps"][0]
+    items, _, state = sessions.load(worklist.record_path(s))
+    [(name, (_, x, y, _))] = items
+    assert name.metadata["采样模式"] == mode and state == "complete"
+    assert program["auxiliaryVoltage"] and program["automatic"] == auto
+    assert len(name.source[VOLTAGE]) == len(x) == len(y) == program["points"]
+    assert name.metadata["每点字节数"] == native.reads * 2 * width
+    data = name.source
+    assert ("量程码" in data) == auto
+    if auto:
+        assert list(data["量程码"]) == [t[0] for t in wire.words[native.reads - 1 :: native.reads]]
+    # Uniform averaging at fixed range, final conversion on a tagged window.
+    v = 249 + (native.reads - 1) * (1 if auto else 0.5)
+    assert data[VOLTAGE][0] == pytest.approx(v * 10 / 32768, abs=2e-6)
+    assert data["方案折算电位 / V vs. RHE"][-1] == x[-1] + audit["referenceOffsetV"]
+    for i in range(native.reads * 2):
+        label = f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"
+        a = i % 2 * width
+        assert data[label][0] == int.from_bytes(wire.words[i // 2][a : a + width], "little")
+    sample_bytes.verify(items)
+
+
+@pytest.mark.parametrize("fault", ["trip", "tag", "aux_tag", "stop"])
+def test_bad_or_interrupted_pair_stops_sequence(api, sample, monkeypatch, fault):
+    from tests.desktop.test_sample_scan import peer, scan
+
+    calls, rows = sample
+    row = scan("lsv", True)
+    row["fields"].update(aux="on", si="4")
+    rows[:] = [row, design()]
+    ready = Event()
+
+    def factory(r, _):
+        result = peer(r, None if fault == "stop" else fault)
+        if fault == "stop":
+            wire = result.wire
+            read = wire.read
+
+            def interrupted(size):
+                if getattr(wire, "streaming", False) and wire.index == 9 and not wire.data:
+                    if not ready.is_set():
+                        ready.set()
+                        return wire.words[9][:8]
+                    wire.release.wait(0.01)
+                    return b""
+                return read(size)
+
+            wire.read = interrupted
+        return result
+
+    monkeypatch.setattr(sequence, "peer", factory)
+    offer = ok(api, "deviceQueueReview", dict(title="Pending pair", samples=rows))
+    p = confirmed(api, offer)
+    launch = next_(api, p)
+    if fault == "stop":
+        assert ready.wait(7), api._session.error
+        api._session.request_stop()
+    _, result = finished(api, p, launch, stop=fault == "stop")
+    (wire,) = calls
+    assert result["state"] == "stopped" and not api.call("deviceQueueAdvance", p)["ok"], result
+    run = api._session
+    assert wire.at == len(wire.events) and run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+    if fault != "stop":
+        assert run.count == 1 and run.error and "rejected" in run.trace["series"]
+        assert ("电流限值" if fault == "trip" else "量程码") in run.error
+        return
+    assert run.count == 2 and not result["error"], result
+    group = worklist.load(offer["key"])
+    current = group["steps"][0]
+    path = worklist.record_path(current)
+    items, settings, state = sessions.load(path)
+    sample_receipt.inspect(group, current, items, settings, state, sessions.describe(path))
+    trace = items[0][0].metadata["样品采集核查"]
+    assert sample_bytes.pending_window(trace) == wire.words[8] + wire.words[9][:8]
+    assert len(items[0][0].source[VOLTAGE]) == 2
+
+
+@pytest.mark.parametrize(
+    "tech,rate,step,reason",
+    [
+        ("cv", "250", "2", "250 mV/s"),
+        ("lsv", "1.25", ".3", "接收窗"),
+        ("cv", ".001", "2", "接收窗"),
+    ],
+)
+def test_incompatible_auxiliary_timing_cannot_fall_back(api, sample, tech, rate, step, reason):
+    from decimal import Decimal
+
+    from tests.desktop.test_sample_scan import scan
+
+    calls, rows = sample
+    row = scan(tech)
+    if tech == "lsv":
+        row["fields"]["ef"] = str(Decimal(".25") - Decimal(100) * Decimal(step) / 1000)
+    row["fields"].update(v=rate, si=step, aux="on")
+    rows[:] = [row]
+    denied = api.call("instrumentPlanReview", dict(row=row, scope="sample"))
+    assert not denied["ok"] and reason in denied["error"], denied
+    assert not api.call("deviceQueueReview", dict(title="Unsupported", samples=rows))["ok"]
+    assert not calls and row["fields"]["aux"] == "on"

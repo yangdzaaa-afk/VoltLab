@@ -14,7 +14,7 @@ from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
-from voltlab.acquisition.decoders.paired_adc import AuxiliaryChannel, primary_mode
+from voltlab.acquisition.decoders.paired_adc import AuxiliaryChannel, is_paired_sweep, primary_mode
 from voltlab.acquisition.decoders.step_adc import Steps
 from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
@@ -207,7 +207,7 @@ def resolve(row):
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
     auxiliary = f.get("aux", "off") == "on"
-    if f.get("aux", "off") not in ("off", "on") or auxiliary and method != "i-t":
+    if f.get("aux", "off") not in ("off", "on") or auxiliary and method not in ("i-t", "CV", "LSV"):
         raise ValueError("此方法尚未接入同步辅助输入")
     scales = int(f.get("scales", "1"))
     charge = (
@@ -215,6 +215,15 @@ def resolve(row):
     )
     native = adc(raw)
     t = native.timing
+    if method in ("CV", "LSV") and t.mode == 46:
+        # 21.02 at 0x7193EA selects just 1/2/5/10 pairs in fine DAC mode
+        # or one pair on the coarse DAC. Refuse an ambiguous time axis.
+        coarse = step_levels.coarse_range(native)
+        if native.reads not in ((1,) if coarse else (1, 2, 5, 10)):
+            if coarse and method == "CV":
+                raise ValueError("双路 CV 的原厂接收窗与宽量程慢扫步长不符，请核对电位跨度或关闭辅助输入")
+            valid = "0.2" if coarse else "1" if method == "CV" else "0.1、0.2、0.5 或 1"
+            raise ValueError(f"双路逐级扫描的原厂接收窗与指定步长不符。在此量程和扫速下请选 {valid} mV")
     if method == "i-t" and t.mode in (0, 1):
         raise ValueError(
             "i-t 仪器缓冲回读期间无法逐点执行电流保护和电量截止。实时采集请使用 350 µs 或更长间隔"
@@ -250,7 +259,7 @@ def resolve(row):
             **(sample_ssf.describe(native, raw) if mixed else {}),
             conversions=None if mixed else native.reads,
             chargeLimitC=charge,
-            automatic=t.mode == 14 or raw["tech"] in sample_pulse.SINE and t.mode == 1,
+            automatic=t.mode in (14, 54) or raw["tech"] in sample_pulse.SINE and t.mode == 1,
             interval=t.interval,
             points=t.count,
             mode=t.mode,
@@ -346,7 +355,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
         single(10 * single(0.98)),
         t.interval,
         positive="anodic",
-        sensitivity=None if t.mode == 14 else single(float(f["sens"])),
+        sensitivity=None if mode == 14 else single(float(f["sens"])),
         step=step,
         rate=float(f["v"]) / 1000 if scan else None,
         reads=native.reads,
@@ -608,6 +617,7 @@ def host_end(program):
 def external_setup(native, method):
     setup = native.setup
     sine = method.lower() in sample_pulse.WAVES
+    pair = method in ("CV", "LSV") and is_paired_sweep(native.timing.mode)
     if method == "STEP":
         sample_steps.step_levels.check_pair(native)
     at = (
@@ -616,7 +626,7 @@ def external_setup(native, method):
         else 21
         if method == "FTACV"
         else 18
-        if method == "HMV"
+        if method == "HMV" or pair
         else 19
         if sine or method in ("DNPV", "SSF") or method.lower() in sample_pulse.TIMED
         else 17
@@ -627,7 +637,7 @@ def external_setup(native, method):
         or sine
         and [p[0] for p, _ in setup[17:19]] != [74, 67]
         or at == 18
-        and setup[17] != (hmv_scan.RDE_ZERO_HEADER, 0)
+        and setup[17] != ((ocpt_run._packet(9, 1, 1), 5) if pair else (hmv_scan.RDE_ZERO_HEADER, 0))
         or at == 21
         and setup[19:21] != setup[9:11]
         or at == 19

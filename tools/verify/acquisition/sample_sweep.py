@@ -19,6 +19,8 @@ from .we1_range_native import ScanHost
 
 
 class Receiver(ScanHost):
+    auxiliary = False
+
     def __init__(self, exe):
         super().__init__(exe)
         for address in (0x7C99F0, 0x7C9A80, 0x7C9B30):
@@ -28,6 +30,8 @@ class Receiver(ScanHost):
         super().settings_boundary()
         self.em.mem_write(0xD915E8, struct.pack("<f", self.ratio))
         self.put(OBJ + 0xFB4, int(self.end is not None))
+        if self.auxiliary:
+            self.put(OBJ + 0x19B4, 1)
         if self.end is not None:
             self.floats({0x15D8: self.end})
 
@@ -37,20 +41,35 @@ class Receiver(ScanHost):
         Host.observe(self, em, addr, *args)
         assert self.cursor == len(self.rx) and not self.payload
         mode = self.get(OBJ + 0x1B94)
-        width = {2: 2, 4: 4, 5: 5, 6: 5, 14: 2}[mode]
-        div = int(self.f(0x1E3C)) if mode in (4, 5, 6) else 1
-        per_mv = round(0.001 / self.f(0x1890)) if mode == 6 else 1
+        assert (mode >= 40) == self.auxiliary
+        width = {2: 2, 4: 4, 5: 5, 6: 5, 14: 2, 42: 2, 44: 4, 45: 5, 46: 5, 54: 4}[mode]
+        div = int(self.f(0x1E3C)) if mode in (4, 5, 6, 44, 45, 46, 54) else 1
+        per_mv = round(0.001 / self.f(0x1890)) if mode in (6, 46) else 1
         reads = self.plan.step_mv * per_mv
         assert abs(reads - round(reads)) < 1e-8
         conversions = self.get(OBJ + 0x1B88) * round(reads)
         assert 0 < conversions <= 200000 and 0 < div < 1 << 24
         self.raw = b"".join(
-            (bytes([3 + i % 4]) if mode == 14 else b"")
+            (bytes([3 + i % 4]) if mode in (14, 54) else b"")
             + (div * (32758 + (i * 13) % 20) + i % div).to_bytes(width, "little")
+            + (
+                (bytes([4 + i % 3]) if mode == 54 else b"")
+                + (div * (31321 + (i * 79) % 3000) + (19 * i) % div).to_bytes(width, "little")
+                if self.auxiliary
+                else b""
+            )
             for i in range(conversions)
         )
         self.payload = True
         self.rx += self.raw
+
+
+class PairedReceiver(Receiver):
+    auxiliary = True
+
+    def __init__(self, exe):
+        super().__init__(exe)
+        self.load(0x717540, 0x71B750)
 
 
 def compare(h, row, ratio=1.0):
@@ -93,12 +112,25 @@ def compare(h, row, ratio=1.0):
     assert h.tx == b"".join(
         tx + (b"\x1b\x1b" if i == len(setup) else b"") for i, (tx, _) in enumerate(h.records)
     )
-    spec = sample_route.channel(native, audit, dict(zero=h.f(0x1820), gain=h.f(0x1828)))
+    other = None
+    if h.auxiliary:
+        other = dict(zero=h.f(0x1824), gain=h.f(0x182C))
+        gap = h.get(OBJ + 0x1348) // 2
+        pos = h.get(OBJ + 0x1980) + 4 * gap
+        voltage = struct.unpack(f"<{n}f", h.em.mem_read(pos, 4 * n))
+    spec = sample_route.channel(native, audit, dict(zero=h.f(0x1820), gain=h.f(0x1828)), auxiliary=other)
     assert len(h.raw) == n * spec.size
     assert list(sweep(spec, a, lo, hi, up)) == list(h.series(X, n))
+    charge = 0.0
     for i, y in enumerate(h.series(Y, n)):
-        point = spec.sample(h.raw[i * spec.size : (i + 1) * spec.size], i, 0.0)
+        frame = h.raw[i * spec.size : (i + 1) * spec.size]
+        point = spec.sample(frame, i, charge)
         assert y == point.value, (i, y, point.value)
+        if h.auxiliary:
+            assert spec.voltage(frame) == voltage[i], (i, spec.voltage(frame), voltage[i])
+        charge = point.charge
+    if h.auxiliary:
+        assert charge == h.f(0x1814), (charge, h.f(0x1814))
     return n, len(h.raw)
 
 
@@ -225,14 +257,93 @@ def verify_fine(exe):
     return runs + 1, points + n, size + b
 
 
+def verify_auxiliary(exe):
+    from tests.desktop.test_sample_scan import scan
+    from tests.desktop.test_sample_sweep_levels import design
+
+    from .sample_quiet import WithQuiet
+    from .sample_quiet import compare as compare_quiet
+
+    forbid_serial()
+
+    class Monitored(WithQuiet, PairedReceiver):
+        pass
+
+    h = PairedReceiver(exe)
+    runs = points = size = 0
+    for method in ("cv", "lsv"):
+        for automatic in (False, True):
+            rates = (0.001, 0.57, 2.1, 3.814, 3.815, 6.25, 10)
+            if not automatic:
+                rates += (0.9998, 1.04, 83.5, 100.04, 100.05, 194, 249.99)
+            for i, rate in enumerate(rates):
+                row = scan(method, automatic)
+                f = row["fields"]
+                f.update(
+                    aux="on",
+                    v=str(rate),
+                    si="1" if not automatic and rate < 1 else str(1 + i % 4),
+                    sens=f"1e-{i % 12 + 1}",
+                )
+                for sign in (-1, 1):
+                    if method == "cv":
+                        f.update(
+                            pn="p" if sign == 1 else "n",
+                            eh=".274",
+                            el=".226",
+                            cl=str(1 + i % 4),
+                            endE=".262" if sign == 1 else ".238",
+                        )
+                    else:
+                        f.update(ef=".274" if sign == 1 else ".226")
+                    n, b = compare(h, row)
+                    runs += 1
+                    points += n
+                    size += b
+            row = design(method)
+            row["fields"].update(qt="0", aux="on", auto="on" if automatic else "off", v="5")
+            n, b = compare(h, row, ratio=single(1.00321))
+            runs += 1
+            points += n
+            size += b
+            row = scan(method, automatic)
+            row["fields"].update(aux="on", sens="0.001")
+            native, p, audit = sample_route.resolve(row)
+            q = Monitored(exe)
+            q.seconds = 0
+            q.abort = False
+            target = sample_route.setpoint(native, p["method"], 1.0)
+            compare(h, row)
+            for k in ("a", "lo", "hi", "up", "legs", "rate", "end", "ratio"):
+                setattr(q, k, getattr(h, k))
+            compare_quiet(q, h.plan, native, 0.035, target)
+    for si in (".1", ".2", ".5"):
+        row = scan("lsv")
+        row["fields"].update(aux="on", si=si, ef=".23", v="7.25")
+        n, b = compare(h, row)
+        runs += 1
+        points += n
+        size += b
+    return runs, points, size
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--wide", action="store_true")
     cases.add_argument("--fine", action="store_true")
+    cases.add_argument("--auxiliary", action="store_true")
     args = parser.parse_args()
     print(
         "Native 21.02 CV/LSV matched runs, points and raw bytes",
-        (verify_fine if args.fine else verify_wide if args.wide else verify)(args.exe),
+        (
+            verify_auxiliary
+            if args.auxiliary
+            else verify_fine
+            if args.fine
+            else verify_wide
+            if args.wide
+            else verify
+        )(args.exe),
     )

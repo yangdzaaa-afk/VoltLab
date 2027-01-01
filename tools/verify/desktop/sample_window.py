@@ -31,6 +31,7 @@ def main(
     long_it=False,
     fast_it=False,
     auxiliary_it=False,
+    auxiliary_scans=False,
     fast_steps=False,
     scan_clocks=False,
     fine_lsv=False,
@@ -80,6 +81,8 @@ def main(
             row["fields"]["qt"] = seconds
             return row
         row = quiet_row(tech, seconds)
+        if auxiliary_scans and tech in ("cv", "lsv"):
+            row["fields"]["aux"] = "on"
         if auxiliary_it and tech == "it":
             row["fields"].update(aux="on", duration="3")
         if fine_lsv and tech == "lsv":
@@ -1426,12 +1429,19 @@ def main(
                 if key not in ("aux", "endE", "auto") or (key == "endE" and val):
                     fill("#field_" + key, val)
             fill("#field_auto", expected["fields"]["auto"])
+            if auxiliary_scans:
+                ev(
+                    "document.querySelector('#field_aux').closest('details')?.setAttribute('open','');true"
+                )
+                fill("#field_aux", "on")
             time.sleep(0.45)
             click("#enqueue")
             until(f"queue.length==={ordinal + 1}", "加入 " + method)
             until("!document.querySelector('#runPlanSample').hidden", "review " + method)
             click("#runPlanSample")
             until(visible("Windows synthetic USB"), "reviewed")
+            if auxiliary_scans:
+                assert ev(visible("同步记录辅助输入电压"))
             assert len(calls) == ordinal
             click("#body input[type=checkbox]")
             button("开始样品测量")
@@ -1457,6 +1467,14 @@ def main(
                 and name.technique == method.upper()
             )
             assert "方案折算电位 / V vs. RHE" in name.source
+            if auxiliary_scans:
+                from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+                from voltlab.workflow import sample_bytes
+
+                sample_bytes.verify(items)
+                assert settings["conditionsFrom"]["fields"]["aux"] == "on"
+                assert len(name.source[VOLTAGE]) == len(x)
+                assert name.metadata["采样模式"] == (44 if method == "cv" else 54)
             if wide_scans:
                 digital = name.metadata["扫描数字设定（实际参比）"]
                 assert digital == s.trace["scan_levels"]
@@ -1624,6 +1642,9 @@ if __name__ == "__main__":
     mode.add_argument("--fast-steps", action="store_true", help="Check 3-byte charge steps")
     mode.add_argument(
         "--auxiliary-it", action="store_true", help="Record primary current and external voltage"
+    )
+    mode.add_argument(
+        "--auxiliary-scans", action="store_true", help="Synchronized fixed and automatic voltage sweeps"
     )
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")

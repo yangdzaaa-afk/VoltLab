@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import SCAN, single
-from voltlab.acquisition.decoders.paired_adc import VOLTAGE, primary_mode
+from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.paired_adc import VOLTAGE, conversion_width
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
 from voltlab.workflow import (
@@ -106,9 +106,13 @@ class SampleStream(Stream):
             )
             self.width, self.words = current_sample.width(self.program), 1
         else:
-            mode = primary_mode(self.method, self.native.timing.mode)
-            self.width = SCAN[mode] if self.method in ("CV", "LSV") else 3 if mode == 14 else mode
-            self.words = self.native.reads * (2 if self.program.get("auxiliaryVoltage") else 1)
+            mode = self.native.timing.mode
+            inputs = 2 if self.program.get("auxiliaryVoltage") else 1
+            if self.method in ("CV", "LSV", "i-t"):
+                self.width = conversion_width(self.method, mode) // inputs
+            else:
+                self.width = 3 if mode == 14 else mode
+            self.words = self.native.reads * inputs
             self.extra_start = 13 if self.scan else 9
             self.voltage_column = self.extra_start + self.words - 1
             columns = (
@@ -298,7 +302,7 @@ class SampleStream(Stream):
                     self.info["折返停留 / s"] = self.program["vertexHoldS"]
             else:
                 self.info["扫速 / (mV/s)"] = float(fields["v"])
-            self.info["自动量程"] = self.native.timing.mode == 14
+            self.info["自动量程"] = self.program["automatic"]
             if self.info["自动量程"]:
                 self.info.pop("灵敏度 / (A/V)")
         if binding.origin == "sample-transport-replay":
@@ -409,7 +413,7 @@ class SampleStream(Stream):
         if self.scan:
             name.source["扫描段号"] = a[9]
             name.source["实际灵敏度 / (A/V)"] = a[10]
-            if self.native.timing.mode == 14:
+            if self.program["automatic"]:
                 name.source["量程码"] = a[11]
             if self.audit["referenceOffsetV"] is not None:
                 name.source["方案折算电位 / V vs. RHE"] = a[12]

@@ -201,10 +201,11 @@ def decode(spec, raw, index, charge=0.0):
     if spec.mode == 14:
         # Every tuple is consumed. The final value, not the mean, reaches
         # the conversion routine. Reject malformed tags even in earlier tuples.
-        for k in range(0, len(raw), 3):
+        width = spec.size // spec.reads
+        for k in range(0, len(raw), width):
             code = raw[k]
             sens = range_value(code, spec.special_range)
-        count = word(raw[-2:])
+        count = word(raw[-(width - 1) :])
     elif spec.reads == 1:
         count = word(raw)
     else:
@@ -311,7 +312,7 @@ def sweep_grid(step, mode):
         raise ValueError("电位间隔小于该分支的可辨范围")
     first = 0.0
     if step > 0.001001:
-        first = delta if mode in (0, 1, 62) else int(step * 1000 / 2) / 1000
+        first = delta if mode in (0, 1, 54, 62) else int(step * 1000 / 2) / 1000
     return first, delta
 
 
@@ -324,7 +325,7 @@ def sweep(spec, start, low, high, up):
     pos, lo, hi, step = map(single, (start, low, high, spec.step))
     if not lo <= pos <= hi or not lo < hi or not step <= hi - lo + 1.0e-6:
         raise ValueError("扫描起点、上下限和步长不匹配")
-    first, delta = sweep_grid(step, spec.mode)
+    first, delta = sweep_grid(step, getattr(spec, "wire_mode", spec.mode))
     pos += first if up else -first
     tol = single(1.0e-6)
     for _ in range(spec.length):
