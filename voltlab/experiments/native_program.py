@@ -68,11 +68,11 @@ def _primary_adc(row, *, ratio):
         raise ValueError("auto / aux 需要独立的变档或辅助通道，不能套用单通道定量程")
     code = _code(f)
     if tech == "it":
-        ms = _whole(f, "dt", 1000)
-        return native_adc.timed_voltage(
+        us = _whole(f, "dt", 1_000_000)
+        return native_adc.timed_voltage_us(
             float(number(f["ei"])),
-            ms,
-            integer(number(f["duration"]) * 1000 / ms, "duration / dt"),
+            us,
+            integer(number(f["duration"]) * 1_000_000 / us, "duration / dt"),
             code,
             ratio=ratio,
         )

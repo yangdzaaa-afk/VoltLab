@@ -331,7 +331,7 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
         )
     threshold, q = program["chargeLimitC"], 0.0
     if timed:
-        dt_ms = round(float(raw["dt"]) * 1000)
+        dt_us = round(float(raw["dt"]) * 1_000_000)
         native_time = 0.0
         density = source.get("方案折算电流密度 / (mA/cm²)")
         if (area is None) != (density is None):
@@ -356,7 +356,7 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
         point = spec.sample(b"".join(parts), i, q)
         q = point.charge
         if timed:
-            expected = (i + 1) * dt_ms / 1000
+            expected = (i + 1) * dt_us / 1_000_000
             native_time = single(native_time + spec.interval)
             if (
                 source["接收序号"][i] != i + 1

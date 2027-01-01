@@ -9,9 +9,21 @@ from voltlab.experiments import sample_route
 from voltlab.workflow import sessions
 
 
-@pytest.mark.parametrize(("sign", "end"), [(1, 4), (-1, 4), (1, 12), (1, None)])
-def test_actual_length_and_endpoint(monkeypatch, tmp_path, sign, end):
+@pytest.mark.parametrize(
+    ("sign", "end", "us"),
+    [
+        (1, 4, 100000),
+        (-1, 4, 100000),
+        (1, 12, 100000),
+        (1, None, 100000),
+        (-1, 4, 350),
+        (1, 12, 1000),
+        (1, 4, 10001),
+    ],
+)
+def test_actual_length_and_endpoint(monkeypatch, tmp_path, sign, end, us):
     row = design()
+    row["fields"].update(dt=str(us / 1_000_000), duration=str(us * 12 / 1_000_000))
     native, _, audit = sample_route.resolve(row)
     spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
     words = [
@@ -51,6 +63,7 @@ def test_actual_length_and_endpoint(monkeypatch, tmp_path, sign, end):
         name, (axis, x, y, _) = items[0]
         assert state == "complete" and len(x) == n and name.metadata["计划点数"] == 12
         assert name.metadata["截止原因"] == ((["charge"] if end else []) + (["time"] if n == 12 else []))
+        assert x[-1] == n * us / 1_000_000
         assert name.metadata["截止电量 / C"] == qs[n - 1]
         assert list(name.source["接收累积电量 / C"]) == qs[:n]
     finally:
@@ -97,3 +110,14 @@ def test_long_series_still_rejects_partial_period_or_excessive_conversion_budget
         row["fields"].update(dt=spacing, duration=duration)
         with pytest.raises(ValueError, match="duration / dt|单流容量"):
             sample_route.resolve(row)
+
+
+@pytest.mark.parametrize(
+    ("dt", "reason"),
+    [("0.0003", "缓冲"), ("0.000351", "50 µs"), ("0.00105", "100 µs"), ("0.009999", "100 µs")],
+)
+def test_interval_cannot_silently_switch_clock_or_round_up(dt, reason):
+    row = design()
+    row["fields"].update(dt=dt, duration=f"{float(dt) * 10:.6f}")
+    with pytest.raises(ValueError, match=reason):
+        sample_route.resolve(row)

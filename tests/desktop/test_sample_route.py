@@ -80,7 +80,7 @@ class Wire:
                 else b""
             )
             tx(pkt, reply)
-        div = native.timing.low + 65536 * native.timing.high
+        div = 1 if native.timing.mode == 2 else native.timing.low + 65536 * native.timing.high
         self.words = [
             int((32768 + i * 20) * div).to_bytes(native.timing.mode, "little") for i in range(count)
         ]
@@ -179,13 +179,18 @@ def call(api, key, payload=None):
     return reply["value"]
 
 
-@pytest.mark.parametrize("fault", [None, "stop", "overcurrent", "exit"])
-def test_sample_editor_vlt(monkeypatch, tmp_path, fault):
+@pytest.mark.parametrize(
+    ("fault", "dt_us"),
+    [(fault, 100_000) for fault in (None, "stop", "overcurrent", "exit")]
+    + [(None, 350), ("stop", 950), ("overcurrent", 1000), ("exit", 6800), (None, 10_000), (None, 10_001)],
+)
+def test_sample_editor_vlt(monkeypatch, tmp_path, fault, dt_us):
     api = Api()
     monkeypatch.setattr(sessions, "home", lambda: tmp_path)
     monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
     monkeypatch.setattr(capture.device_gate, "blocked", lambda _: False)
     row = design()
+    row["fields"].update(dt=str(dt_us / 1_000_000), duration=str(12 * dt_us / 1_000_000))
     assert sample_route.SCOPE not in call(api, "instrumentPlanTargets", {"method": "it"})
     binding = Replay(row, fault)
     api._capture.sample_binding = binding
@@ -221,7 +226,10 @@ def test_sample_editor_vlt(monkeypatch, tmp_path, fault):
         assert settings["conditionsFrom"] == row
         assert name.metadata["样品采集核查"]["connection_check"]["target_V"] == 0.25
         assert settings["capture"]["origin"] == "sample-transport-replay"
-        assert np.array_equal(x, np.arange(1, expected + 1) / 10)
+        assert np.array_equal(x, np.arange(1, expected + 1) * dt_us / 1_000_000)
+        if dt_us <= 10_000:
+            assert run.width == 2
+            assert y[0] == 0 and y[1] > 0
         assert np.array_equal(name.source["方案折算电流密度 / (mA/cm²)"], y * 4000)
         assert np.array_equal(
             name.source[f"原码字节 1–{run.width} / LE"],

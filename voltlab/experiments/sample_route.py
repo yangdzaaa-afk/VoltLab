@@ -283,7 +283,7 @@ def channel(native, audit, coeff, *, arithmetic=ADC_ARITHMETIC):
         step=float(f["si"]) / 1000 if scan else None,
         rate=float(f["v"]) / 1000 if scan else None,
         reads=native.reads,
-        divider=t.low + 65536 * t.high,
+        divider=1 if tech == "it" and t.mode == 2 else t.low + 65536 * t.high,
     )
 
 

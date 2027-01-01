@@ -57,6 +57,7 @@ const deviceQueue = (() => {
         const scale=row.basis==='rhe'?'RHE':t('原参比','Reference')
         d.append(el('summary',(i+1)+'. '+row.name+' · '+program.method+' · '+extent+(s.state==='complete'?t('（已完成，跳过）',' (completed, skipped)'):'')),
           el('p',program.control==='noise'?t('无外加激励','No applied waveform'):scale+t(' → 原参比电位',' → reference potential')+' · '+voltages.join(' · ')))
+        if(program.method==='i-t') d.append(el('p',t('采样间隔 ','Interval ')+sampleIntervalLabel(raw.dt)+' · '+raw.duration+' s'))
         if(program.timedStorage) showTimedStorage(d,program)
         if(program.currentScales) showScaleReview(d,program)
         if(program.control==='current'){

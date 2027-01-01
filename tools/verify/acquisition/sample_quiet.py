@@ -65,6 +65,7 @@ def compare(host, source, native, seconds, target):
     setup = list(plan.setup)
     setup.insert(17, (packet(2), 17))
     spec = SimpleNamespace(
+        method=source.method,
         sensitivity=source.sensitivity,
         mode=native.timing.mode,
         overflow_at=9.8,

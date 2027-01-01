@@ -579,7 +579,7 @@ class SampleStream(Stream):
             )
         else:
             self.native_time = single(self.native_time + self.spec.interval)
-            x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1000) / 1000
+            x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1_000_000) / 1_000_000
         self.matrix[i, :9] = (
             x,
             point.charge if self.method == "CC" else point.value,

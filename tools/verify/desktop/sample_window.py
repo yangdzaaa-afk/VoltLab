@@ -27,6 +27,7 @@ def main(
     fixed_phase=None,
     long_impt=False,
     long_it=False,
+    fast_it=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -202,7 +203,9 @@ def main(
 
     next_window = Event()
     calls = []
-    if long_it:
+    clock_check = fast_it or long_it
+    it_dt, it_duration, it_points = ("0.0025", "20", 8_000) if fast_it else ("0.1", "86400", 864_000)
+    if clock_check:
         quiet_seconds["it"] = "0"
 
     @contextmanager
@@ -260,14 +263,16 @@ def main(
                     return clock[0]
 
                 mp.setattr(spectral, "perf_counter", virtual_time)
-        elif long_it:
+        elif clock_check:
             row = row_for("it", "0")
-            row["fields"].update(duration="86400", dt="0.1")
+            row["fields"].update(duration=it_duration, dt=it_dt)
             native, program, _ = sample_route.resolve(row)
-            assert program["points"] == 864_000
+            assert program["points"] == it_points
             wire = Wire(native, 1, None)
-            div = native.timing.low + native.timing.high * 65536
-            words = tuple((div * (32754 + j) + j).to_bytes(4, "little") for j in range(31))
+            width = 2 if fast_it else 4
+            assert native.timing.mode == width
+            div = 1 if fast_it else native.timing.low + native.timing.high * 65536
+            words = tuple((div * (32754 + j) + j).to_bytes(width, "little") for j in range(31))
 
             class Conversions:
                 def __len__(self):
@@ -525,7 +530,10 @@ def main(
                 fill(selector, values[k] if k != "sens" or synchronized else "0.0001")
         else:
             for k, v in dict(
-                ei="0.55", duration="86400" if long_it else "1.2", dt="0.1", qt=quiet_seconds["it"]
+                ei="0.55",
+                duration=it_duration if clock_check else "1.2",
+                dt=it_dt,
+                qt=quiet_seconds["it"],
             ).items():
                 fill("#field_" + k, v)
 
@@ -544,7 +552,7 @@ def main(
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
-        if long_it:
+        if clock_check:
             from voltlab.workflow import sample_bytes
 
             for turn in range(2):
@@ -555,8 +563,11 @@ def main(
                     )
                     click("#sampleQueue")
                     until(visible("开始样品序列"), "长时记录核对")
-                assert ev(visible("原厂按单精度计算为")) and ev(visible("原始数据逐点保存"))
-                assert ev("$('body').innerText.replaceAll(',', '').includes('863999')")
+                if fast_it:
+                    assert ev(visible("2.5 ms"))
+                else:
+                    assert ev(visible("原厂按单精度计算为")) and ev(visible("原始数据逐点保存"))
+                    assert ev("$('body').innerText.replaceAll(',', '').includes('863999')")
                 click("#body input[type=checkbox]:not(:checked)")
                 button("开始样品序列" if turn else "开始样品测量")
                 until("playing && !$('finish').disabled", "长时测量启动")
@@ -574,22 +585,22 @@ def main(
                 assert session.state == ("complete" if turn else "stopped"), session.error
                 items, options, state = sessions.load(session.path)
                 [(name, (_, x, y, _))] = items
-                assert state == session.state and options["conditionsFrom"]["fields"]["dt"] == "0.1"
+                assert state == session.state and options["conditionsFrom"]["fields"]["dt"] == it_dt
                 assert session.count == len(x) == len(y)
-                assert len(x) == 864000 if turn else 2 <= len(x) < 864000
-                assert x[-1] == len(x) / 10
+                assert len(x) == it_points if turn else 2 <= len(x) < it_points
+                assert x[-1] == len(x) / (400 if fast_it else 10)
                 assert name.source["接收序号"][-1] == len(x)
                 assert session.trace["digital_setpoint_V"] == 0.25
                 assert abs(name.source["接收累积电量 / C"][-1] - session.charge) == 0
                 if turn:
                     assert session.trace["series"]["endpoint"]["reasons"] == ["time"]
                 sample_bytes.verify(items)
-                column = name.source["原码字节 1–4 / LE"]
+                column = name.source["原码字节 1–2 / LE" if fast_it else "原码字节 1–4 / LE"]
                 assert all(
                     int(v) == int.from_bytes(calls[-1].words[i], "little") for i, v in enumerate(column)
                 )
                 assert not ev("$('png').disabled")
-                print("Long i-t VLT", state, len(x), x[-1], flush=True)
+                print("Streaming i-t VLT", state, len(x), x[-1], flush=True)
             group = worklist.load(api._batch.group["key"])
             assert group["steps"][0]["state"] == "complete", group["steps"][0].get("error")
             return
@@ -1299,7 +1310,7 @@ def main(
             res.append(True)
         except Exception:
             traceback.print_exc(limit=5)
-            if (long_impt or long_it) and (failed_run := api._session):
+            if (long_impt or clock_check) and (failed_run := api._session):
                 print(failed_run.method, failed_run.state, failed_run.count, failed_run.error, flush=True)
             try:
                 print(
@@ -1353,6 +1364,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--fixed-fft", choices=("impe", "impt"), help="Verify fixed-frequency sample windows"
     )
+    mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")
     mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")
     mode.add_argument("--sweep-fast", action="store_true", help="Check the MHz IMP receiver handoff")

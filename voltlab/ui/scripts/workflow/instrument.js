@@ -941,6 +941,13 @@ function showSampleBE(box, p) {
     t(' 个记录窗。到时仍未达截止则保留未完成记录并停止序列。预览时长只用于绘图。', ' windows. Expiry stops the sequence and preserves an incomplete record. Preview duration affects the plot only.'))
 }
 
+function sampleIntervalLabel(seconds) {
+  const us = Math.round(Number(seconds) * 1e6)
+  if (us < 1000) return us + ' µs'
+  if (us < 1e6) return us / 1000 + ' ms'
+  return us / 1e6 + ' s'
+}
+
 function showTimedStorage(box, program) {
   const storage = program.timedStorage
   if (!storage) return
@@ -1563,7 +1570,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   } else if (psaEndpoint) {
     box.append(el('p', reviewed.row.name + ' · PSA · ' + instrumentLabel('最终点数未知；以设备结束标记为准。', 'Final point count is unknown; the device end marker decides completion.')))
     if (!sample) box.append(el('p', instrumentLabel('沉积电流按实际读数时刻保存。溶出采样间隔 ', 'Deposition current uses actual read times. Stripping interval ') + Number((program.interval * 1000).toFixed(3)) + instrumentLabel(' ms。溶出预览 ', ' ms. Stripping preview ') + reviewed.previewOnlySeconds + instrumentLabel(' s 不是限时。主机读出保护（4 s 或 300 次读包循环）触发时保留片段，不记作完成。', ' s is not a deadline. A host read guard (4 s or 300 read attempts) retains a partial run, not a completed one.')))
-  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint || program.adaptiveGrid ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s')))
+  } else box.append(el('p', reviewed.row.name + ' · ' + label + ' · ' + (switchCP || currentEndpoint || program.adaptiveGrid ? instrumentLabel('最多 ', 'Up to ') : '') + program.points + instrumentLabel(' 点', ' points') + (impedance || varying ? '' : ' · ' + (sample && program.method === 'i-t' ? sampleIntervalLabel(reviewed.raw.dt) : (program.control === 'current' ? reviewed.raw.dt : program.interval) + ' s'))))
   if (we1 && ['PSA', 'HMV'].includes(label) && program.we1?.profile) {
     box.append(el('p', instrumentLabel('仅限 WE1 无源模拟电解池，已实测部分参数组合。', 'Passive WE1 only. Selected settings have been tested.')))
   }

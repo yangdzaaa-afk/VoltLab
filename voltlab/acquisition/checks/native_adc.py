@@ -139,8 +139,7 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False,
     return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step)
 
 
-# 21.02 single-channel accumulated ADC. Shorter periods use a different
-# packet / divider. The editor allows periods up to 50 s.
+# Legacy fixture plans express accumulated ADC timing in whole milliseconds.
 TIMED_MS = range(11, 50_001)
 
 
@@ -170,23 +169,43 @@ def timed_storage(tick, seconds):
 
 
 def timed(mv, ms, count, code):
-    dac, relay = _range(mv, code)
-    if type(ms) is not int or type(count) is not int or not 2 <= count <= 0xFFFFFFFF:
-        raise ValueError("i-t 需要整数毫秒间隔、完整周期和可写入的点数")
-    interval = ms / 1000
-    if ms not in TIMED_MS:
+    if type(ms) is not int or ms not in TIMED_MS:
         raise ValueError("i-t 积分时钟需 11–50000 ms，短周期使用另一种读数格式")
-    # Timing and ADC integration depend only on dt. Keep the 32-bit
-    # acquisition count independent of the two-period clock calculation.
+    return _timed_us(mv, ms * 1000, count, code)
+
+
+def _timed_us(mv, us, count, code):
+    """21.02 slot 26 streaming formats, independent of a connected load."""
+    dac, relay = _range(mv, code)
+    if type(count) is not int or not 2 <= count <= 0xFFFFFFFF:
+        raise ValueError("i-t 需要至少两个完整周期和可写入的点数")
+    if type(us) is not int or not 350 <= us <= 50_000_000:
+        raise ValueError("i-t 实时采集间隔为 350 µs 至 50 s，更短间隔需仪器缓冲读取")
+    # Reject off-grid input instead of implicitly rounding up a physical clock.
+    step = 50 if us < 1000 else 100 if us <= 10_000 else 1
+    if us % step:
+        raise ValueError(f"i-t 在该时段以 {step} µs 为步长，请确认采样间隔")
+    interval = us / 1_000_000
     tick = timing(interval, 2 * interval, single(0.00199999) / 6, 60000, 2e-6, 0.0001, 50)
-    if tick.mode not in (4, 5) or tick.factor is None or single(interval) != tick.interval:
+    # The short clock is rounded on the host's binary32 grid. Its two
+    # integration words are a power and exponent, not a raw-code divisor.
+    if not (
+        us <= 10_000
+        and tick.mode == 2
+        and round(tick.interval * 1_000_000) == us
+        or us > 10_000
+        and tick.mode in (4, 5)
+        and tick.factor is not None
+        and single(interval) == tick.interval
+    ):
         raise ValueError("i-t 计时模式或采样间隔不一致")
     timer = replace(tick, count=count)
-    # The second filter switches earlier than a rounded decade. These
-    # boundaries refer to integer ms in the external 21.02 setup transcript.
-    band = min(6, 9 + sum(ms >= edge for edge in (30, 300, 3000, 29994)) - relay)
-    k = 5 if ms < 100 else 6 if ms < 1000 else 7
-    setup = input_setup(code, _setup(k, dac, band, second_filter=8 if ms >= 9998 else k))
+    # First integer microsecond selecting each external 21.02 filter.
+    edges = (3000, 29994, 299932, 2999311, 29993103)
+    band = max(0, min(6, 8 + sum(us >= edge for edge in edges) - relay))
+    k = 3 if us < 9998 else 5 if us < 99978 else 6 if us < 999771 else 7
+    second = 3 if us < 1000 else 4 if us < 9998 else k if us < 9997701 else 8
+    setup = input_setup(code, _setup(k, dac, band, second_filter=second))
     request = ocpt_run._series(
         timer, dac=dac, range_code=relay, direction=int(mv < 0), special_range=code == 12
     )
@@ -194,10 +213,16 @@ def timed(mv, ms, count, code):
 
 
 def timed_voltage(volts, ms, count, code, *, ratio):
+    if type(ms) is not int:
+        raise ValueError("i-t 需要整数毫秒间隔")
+    return timed_voltage_us(volts, ms * 1000, count, code, ratio=ratio)
+
+
+def timed_voltage_us(volts, us, count, code, *, ratio):
     """21.02 external i-t. Slots 3/4 must agree with all three words in slot 26."""
     if type(volts) not in (float, int) or not isfinite(volts) or abs(volts) > 10:
         raise ValueError("i-t 相对实际参比的电位范围为 ±10 V")
-    base = timed(0, ms, count, code)
+    base = _timed_us(0, us, count, code)
     if abs(single(volts)) <= single(3.2767):
         primary, high, low = galvanostatic.dac(volts), 32768, 0
     else:
