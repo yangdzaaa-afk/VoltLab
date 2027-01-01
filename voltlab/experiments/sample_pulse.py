@@ -17,8 +17,8 @@ CONTROLS = ("pulse-scan", "pulse-time", "hydrodynamic")
 def settings(row):
     tech = row["tech"]
     f = row["fields"]
-    if tech not in SCANS or f.get("open1", "off") != "off":
-        raise ValueError("首阶段开路的双脉冲请求尚未核对")
+    if tech not in SCANS or f.get("open1", "off") not in (("off", "on") if tech == "dnpv" else ("off",)):
+        raise ValueError("只有 DNPV 支持基底开路")
     cfg = dict(
         method=tech.upper(),
         start_mv=float(number(f["ei"]) * 1000),
@@ -36,14 +36,18 @@ def settings(row):
             sample_us=integer(number(f["sample"]) * 1_000_000, "采样窗 µs"),
         )
         if tech == "dnpv":
+            if f["open1"] == "on":
+                cfg["open1"] = True
             cfg["second_ms"] = integer(number(f["width2"]) * 1000, "第二脉宽 ms")
     return cfg
 
 
 def phases(row):
     f, tech = row["fields"], row["tech"]
-    if f["open1"] != "off" or f.get("open2", "off") != "off" or str(f["scales"]) != "1":
-        raise ValueError("当前计时脉冲未核对开路阶段或多量程")
+    if f["open1"] not in ("on", "off") or f.get("open2", "off") not in ("on", "off"):
+        raise ValueError("开路阶段须明确开启或关闭")
+    if str(f["scales"]) != "1":
+        raise ValueError("当前计时脉冲未核对多量程")
     if tech == "tpa":
         keys = ("e1", "e2", "e3")
         durations = ("t1", "t2", "t3")
@@ -67,6 +71,8 @@ def phases(row):
         step if stop >= levels[-1] else -step,
         stop,
         number(f["qt"]) > 0,
+        open1=f["open1"] == "on",
+        open2=f.get("open2") == "on",
     )
 
 
@@ -78,6 +84,9 @@ def describe_timed(native, row):
         for j in range(len(requested))
     ]
     lo = chrono_pulse.connected(native)
+    # Keep the connection transient and all encoded biases in the protection
+    # envelope, even if the repeating method opens a phase.
+    opened = [j for j, flag in ((1, p.open1), (4, p.open2)) if flag and p.seconds[j - 1]]
     span = [lo, *requested, *programmed]
     if p.step:
         # The DAC increment is a signed 16.16 count of 0.1 mV units.
@@ -90,6 +99,7 @@ def describe_timed(native, row):
         connectedV=lo,
         requestedLevelsV=requested,
         levelsV=programmed,
+        **({"openPhases": opened} if opened else {}),
         seconds=list(p.seconds),
         measured=[j + 1 for j in p.sampled],
         incrementMV=p.step * 1000,
@@ -215,6 +225,7 @@ def describe(native, row):
         channels=3 if row["tech"] == "swv" else 1,
         words=1 if row["tech"] == "npv" else 2,
         hostEnd=row["tech"] == "dnpv",
+        **({"openPhases": [1]} if cfg.get("open1") else {}),
     )
 
 

@@ -21,10 +21,13 @@ def prepare(api, sample, row):
     return g, confirmed(api, g)
 
 
-@pytest.mark.parametrize("method", ["swv", "dpv", "dnpv", "npv"])
-def test_complete(api, sample, method):
-    row = experiment(method, qt="0.06")
+@pytest.mark.parametrize(
+    ("method", "fields"), [("swv", {}), ("dpv", {}), ("dnpv", {}), ("npv", {}), ("dnpv", {"open1": "on"})]
+)
+def test_complete(api, sample, method, fields):
+    row = experiment(method, qt="0.06", **fields)
     g, p = prepare(api, sample, row)
+    reviewed = g["steps"][0]["plan"]["program"]
     _, out = finished(api, p, next_(api, p))
     assert out["state"] == "running" and not out["error"] and out["done"] == 1, out
     wire = sample[0][0]
@@ -36,6 +39,9 @@ def test_complete(api, sample, method):
     name, (axis, x, y, _) = items[0]
     assert step["kind"] == axis == "E" and len(x) == 20
     assert name.metadata["样品采集核查"]["stop"]["sent"] == (2 if method == "dnpv" else 0)
+    expected = [1] if fields else []
+    assert reviewed.get("openPhases", []) == expected
+    assert name.metadata.get("每周期开路段序号", []) == expected
     assert len(items) == (3 if method == "swv" else 1)
     for nm, (_, xx, yy, _) in items:
         assert np.array_equal(xx, x)

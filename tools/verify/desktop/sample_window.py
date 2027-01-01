@@ -139,7 +139,7 @@ def main(
         step_row = step_peer.experiment("swv", ei=".2", ef=".4", si="2", qt="0.5")
         steps = True
     if timed:
-        step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100")
+        step_row = step_peer.experiment("ddpa", qt="0.5", repeat="100", open2="on")
         steps = True
     if ecn:
         from tests.desktop import sample_ecn_peer
@@ -558,6 +558,7 @@ def main(
                     for text in ("积分窗", "编码窗长", "80 周期", "0.1835 V"):
                         assert ev(visible(text)), text
                 elif timed:
+                    assert ev(visible("开路 × 0.05 s")) and ev(visible("接通和静置"))
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
@@ -729,6 +730,7 @@ def main(
                     assert state == "complete" and kind == "t"
                     assert [n.metadata["通道"] for n, d in items] == [f"通道 {i}" for i in range(1, 5)]
                     assert [len(d[1]) for _, d in items] == [100] * 4
+                    assert all(n.metadata["每周期开路段序号"] == [4] for n, _ in items)
                     print(code, "reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
                     continue
                 if pulse:

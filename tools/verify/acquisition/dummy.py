@@ -249,7 +249,9 @@ class InternalHost(Host):
             divider = int.from_bytes(self.records[-1][0][54:56], "little")  # 2 echo + 4 header + 24 words
         parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
         if self.plan.method in dummy.amperometric.MEASURED:
-            assert size == 0
+            # In slots 69–71 the shared object word is the first open
+            # phase, not the number of ADC bytes.
+            assert size == int(getattr(self.plan, "open1", False))
             # An incremented TPA has a separate potential-dependent end.
             # Keep the real repeat field in the object and feed only the
             # independently predicted number of frames. Replay must consume all.

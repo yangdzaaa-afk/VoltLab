@@ -188,6 +188,13 @@ class SampleStream(Stream):
                 电流保护="逐个采样分量检查，保存原码和分量电流",
                 **{"扫描步长 / mV": self.program["incrementMV"]},
             )
+            if self.program.get("openPhases"):
+                self.info["每周期开路段序号"] = self.program["openPhases"]
+                self.info["开路说明"] = (
+                    "标记段不施加所列电位，接通和静置仍有电位设定"
+                    if self.pulses.timed
+                    else "每周期的基底开路，接通和静置仍有电位设定，两个脉冲均采样"
+                )
             if self.pulses.hmv:
                 self.info.update(
                     转速表="零转速，RDE 接口空置，无电机转速反馈",

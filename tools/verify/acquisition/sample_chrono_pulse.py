@@ -23,6 +23,8 @@ class Host(WithQuiet, PulseHost):
     def settings_boundary(self):
         super().settings_boundary()
         p = self.plan
+        self.put(OBJ + 0xFFC, int(p.open1))
+        self.put(OBJ + 0x1000, int(p.open2))
         self.em.mem_write(0xD915E8, struct.pack("<f", self.ratio))
         self.floats(
             {
@@ -50,6 +52,8 @@ def original(row, count):
     code = next(i for i in range(1, 13) if float(f["sens"]) == 10.0**-i)
     return SimpleNamespace(
         method=k,
+        open1=f["open1"] == "on",
+        open2=f.get("open2") == "on",
         width=0,
         up=True,
         hold_ms=50,

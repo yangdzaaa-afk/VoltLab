@@ -24,6 +24,8 @@ class Phases:
     step: float
     stop: float
     monitored: bool
+    open1: bool = False
+    open2: bool = False
 
     @property
     def sampled(self):
@@ -40,6 +42,9 @@ class Phases:
     def validate(self):
         if (
             self.method not in SLOTS
+            or type(self.open1) is not bool
+            or type(self.open2) is not bool
+            or (self.open2 and self.method != "DDPA")
             or len(self.levels) != (6 if self.method == "DDPA" else 3)
             or len(self.seconds) != len(self.levels)
             or not 2 <= self.count <= 100000
@@ -93,6 +98,9 @@ def encode(p, code, ratio):
     start = native_adc.level(initial * 1000, code)
     setup[17:17] = [(packet(3, start), 2), (packet(4, 32768), 2)]
     words = [0] * 56
+    # The flags belong to the running waveform. They change neither the
+    # connection bias above nor the number of conversions per cycle.
+    words[6:8] = [int(p.open1), int(p.open2)]
     factor = 0
     for j, (v, t) in enumerate(zip(p.levels, times, strict=True)):
         words[j] = native_adc.level(v * 1000, code)

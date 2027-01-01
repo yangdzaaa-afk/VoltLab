@@ -21,6 +21,7 @@ class Host(WithQuiet, PulseHost):
     def settings_boundary(self):
         super().settings_boundary()
         p = self.plan
+        self.put(OBJ + 0xFFC, int(p.open1))
         self.floats(
             {
                 0x15D8: p.end_mv / 1000,
@@ -39,6 +40,7 @@ def original(row, count):
     f = row["fields"]
     return SimpleNamespace(
         method=c["method"],
+        open1=f.get("open1") == "on",
         mv=c["start_mv"],
         end_mv=c["end_mv"],
         width=max(abs(c["start_mv"]), abs(c["end_mv"])),
@@ -122,7 +124,7 @@ def verify(exe):
     forbid_serial()
     host = Host(exe)
     runs = total = 0
-    for m in sorted(sample_pulse.METHODS):
+    for m in sorted(sample_pulse.SCANS):
         total += compare(host, design(m, 4, start=-2.5, end=2.5, step=1))
         runs += 1
         for code in range(1, 13):

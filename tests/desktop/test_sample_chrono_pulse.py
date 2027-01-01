@@ -25,6 +25,10 @@ def prepare(api, sample, row):
     ("method", "fields", "n", "channels"),
     [
         ("dpa", dict(cleanT="0"), 12, 3),
+        ("dpa", dict(open1="on"), 12, 3),
+        ("ddpa", dict(open1="on", open2="on", qt="0.06"), 12, 4),
+        ("ddpa", dict(open2="on"), 12, 4),
+        ("tpa", dict(open1="on", incr="4"), 20, 1),
         ("ddpa", dict(qt="0.06"), 12, 4),
         ("tpa", dict(t1="0", t2="0"), 12, 1),
         ("tpa", dict(incr="4", qt="0.06"), 20, 1),
@@ -34,6 +38,7 @@ def prepare(api, sample, row):
 def test_phases(api, sample, method, fields, n, channels):
     row = experiment(method, **fields)
     g, p = prepare(api, sample, row)
+    reviewed = g["steps"][0]["plan"]["program"]
     _, out = finished(api, p, next_(api, p))
     assert out["state"] == "running" and not out["error"] and out["done"] == 1, out
     wire = sample[0][0]
@@ -50,6 +55,11 @@ def test_phases(api, sample, method, fields, n, channels):
         and trace["series"]["conversions"] == len(wire.words) * len(wire.words[0]) // 5
     )
     assert len(items) == channels
+    expected = [j for j, key in ((1, "open1"), (4, "open2")) if fields.get(key) == "on"]
+    assert reviewed.get("openPhases", []) == expected
+    assert not set(reviewed["measured"]).intersection(expected)
+    for item, _ in items:
+        assert item.metadata.get("每周期开路段序号", []) == expected
     for nm, (_, xx, yy, _) in items:
         assert np.array_equal(xx, x)
         if axis == "E":
@@ -100,9 +110,11 @@ def test_reject_boundary(api, sample):
     for row in (
         experiment("ddpa", clean2="1.101"),
         experiment("tpa", e2="-.21"),
-        experiment("ddpa", open2="on"),
+        experiment("ddpa", open2="on", clean2="1.101"),
+        experiment("dpa", open1="on", clean="1.101", qt="0"),
+        experiment("ddpa", open2="other"),
     ):
-        assert not api.call("deviceQueueReview", dict(title="limit", samples=[row]))["ok"]
+        assert not api.call("deviceQueueReview", dict(title="limit", samples=[row]))["ok"], row["fields"]
     assert not sample[0]
     with pytest.raises(ValueError, match="越过终点"):
         sample_route.resolve(experiment("tpa", incr="3", ef=".34"))

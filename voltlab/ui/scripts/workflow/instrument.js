@@ -943,10 +943,14 @@ function showSampleBE(box, p) {
 
 function showTimedPulse(box, program, raw) {
   const t = instrumentLabel
-  const levels = program.levelsV.map((v, i) => program.seconds[i] ?
-    v + ' V × ' + program.seconds[i] + ' s' + (program.measured.includes(i+1) ? t(' 采样', ' read') : '') : t('跳过', 'skipped'))
+  const levels = program.levelsV.map((v, i) => {
+    if (!program.seconds[i]) return t('跳过', 'skipped')
+    const label = program.openPhases?.includes(i+1) ? t('开路', 'Open circuit') : v + ' V'
+    return label + ' × ' + program.seconds[i] + ' s' + (program.measured.includes(i+1) ? t(' 采样', ' read') : '')
+  })
   box.append(el('p', t('脉冲顺序（相对参比） ', 'Pulse sequence vs. reference ') + levels.join(' → ')))
   box.append(el('p', t('接通时 ', 'On connection ') + program.connectedV + ' V · ' + raw.sens + ' A/V · ' + program.points + t(' 周期', ' cycles')))
+  if (program.openPhases?.length) box.append(el('p', t('开路仅适用于标出的循环段。接通和静置仍有电位设定。', 'Only the indicated phases are open. Connection and quiet time retain a bias.')))
   if (program.incrementMV) box.append(el('p', t('第三脉冲每周期步进 ', 'Third pulse increment ') + program.incrementMV + ' mV → ' + raw.ef + ' V'))
   if (program.method === 'IPAD') box.append(el('p', t('每周期一个积分窗，从第一段末 10 ms 至第四段初 10 ms。编码窗长 ', 'One window from the last 10 ms of phase one through the first 10 ms of phase four. Encoded duration ') +
     Number((program.integrationS * 1000).toPrecision(7)) + ' ms' + t('，仅累计窗内电量。', '. Charge covers only the sampled windows.')))
@@ -1008,6 +1012,7 @@ function showSamplePulse(box, program, raw) {
     labels.push(t('脉宽 ', 'Width ') + widths + ' s', t('采样窗 ', 'Window ') + raw.sample + ' s', t('周期 ', 'Period ') + raw.period + ' s')
   }
   box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
+  if (program.openPhases?.length) box.append(el('p', t('每周期基底开路，接通和静置仍有电位设定。两个脉冲均采样。', 'Open baseline each cycle. Connection and quiet time retain a bias. Both pulses are sampled.')))
   if (program.words > 1) box.append(el('p', t('按两次采样电流分别检查越限。', 'Current limits apply to both readings separately.')))
   if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))
 }

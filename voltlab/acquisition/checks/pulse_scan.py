@@ -69,6 +69,7 @@ def _double(cfg, dac, sign, inc, period, divider):
     clk = clock(single(period) - a - b)
     args = [0] * 37
     args[:6] = [dac, dac, dac + sign * 10 * cfg["amplitude_mv"], *delta(sign * inc), RANGE]
+    args[6] = int(cfg.get("open1", False))
     args[8:11] = clk
     # 21.02 reuses the last timer factor when a short interval switches
     # to an unscaled clock. Preserve even the ignored wire word.
@@ -87,13 +88,17 @@ def resolve(cfg, *, code=None, monitored=False):
         keys.add("amplitude_mv")
     if k == "DNPV":
         keys.add("second_ms")
+        if code is not None and "open1" in cfg:
+            if type(cfg["open1"]) is not bool:
+                raise ValueError("DNPV 开路字段须为布尔值")
+            keys.add("open1")
     if (
         k not in ("DPV", "NPV", "SWV", "DNPV")
         or set(cfg) != keys
         or any(
             type(cfg[key])
             not in ((int, float) if code is not None and key in ("start_mv", "end_mv") else (int,))
-            for key in keys - {"method"}
+            for key in keys - {"method", "open1"}
         )
     ):
         raise ValueError("脉冲参数字段或单位不符")
