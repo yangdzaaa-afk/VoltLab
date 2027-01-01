@@ -85,8 +85,6 @@ def _primary_adc(row, *, ratio):
         return a + integer((number(f[key]) - start) * 1000, key)
 
     if tech == "cv":
-        if str(f["endE"]).strip():
-            raise ValueError("endE 自定义终点尚未映射")
         lo, hi, legs = relative("el"), relative("eh"), _whole(f, "cl")
         up = f["pn"] == "p"
     else:
@@ -100,11 +98,12 @@ def _primary_adc(row, *, ratio):
         hi,
         legs,
         up,
-        _whole(f, "v"),
+        float(number(f["v"])),
         _whole(f, "si"),
         code,
         automatic=f["auto"] == "on",
         origin_v=float(start),
+        end=relative("endE") if tech == "cv" and str(f["endE"]).strip() else None,
     )
 
 

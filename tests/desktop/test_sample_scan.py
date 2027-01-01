@@ -46,7 +46,7 @@ def peer(row, fault):
         if t.mode == 14:
             word = bytes([254 if fault == "tag" and j == 4 else 3 + j % 3]) + level.to_bytes(2, "little")
         else:
-            word = (level * t.low).to_bytes(t.mode, "little")
+            word = (level * t.low).to_bytes(5 if t.mode == 6 else t.mode, "little")
         w.words.append(word)
     return binding
 
@@ -201,3 +201,84 @@ def test_fixed_scan_keeps_extended_precision_until_zero_correction():
     assert old.sample(raw, 19, 0.0).value == -9.195795200866996e-07
     with pytest.raises(ValueError, match="版本"):
         sample_route.channel(p, audit, coeff, arithmetic="unknown")
+
+
+@pytest.mark.parametrize(
+    "tech,rate,mode,reads,end,fault",
+    [
+        ("cv", ".5", 6, 20, ".23", None),
+        ("cv", ".375", 6, 20, ".23", "trip"),
+        ("cv", "7.5", 5, 2, ".23", None),
+        ("cv", "512.5", 2, 2, ".23", None),
+        ("lsv", ".125", 6, 640, "", None),
+        ("lsv", "2.125", 14, 2, "", None),
+        ("lsv", "3000", 2, 2, "", "stop"),
+    ],
+)
+def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mode, reads, end, fault):
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
+    row = scan(tech, mode == 14)
+    row["fields"]["v"] = rate
+    if reads == 640:
+        row["fields"].update(si="64", ef="-.006")
+    if end:
+        row["fields"]["endE"] = end
+    binding = peer(row, None if fault == "trip" else fault)
+    w = binding.wire
+    native = sample_route.resolve(row)[0]
+    native_filter_settle = native.setup[14][1] / 1000
+    if fault == "trip":
+        t = native.timing
+        w.words[reads + 3] = (39500 * t.low).to_bytes(5, "little")
+    api = Api(sample_binding=binding)
+    try:
+        review = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        p = review["program"]
+        assert (p["mode"], p["points"], p["conversions"]) == (
+            mode,
+            130 if end else 4 if reads == 640 else 100,
+            reads,
+        )
+        call(
+            api,
+            "instrumentPlanStart",
+            dict(token=review["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+        if fault == "stop":
+            assert w.ready.wait(5)
+            run.request_stop()
+        run.thread.join(7 + native_filter_settle)
+        assert not run.thread.is_alive() and run.trace["closed"]
+        assert run.trace["exit_sequence"] == "sent" and w.at == len(w.events)
+        assert run.state == ("error" if fault == "trip" else "stopped" if fault else "complete"), (
+            run.error
+        )
+        items, settings, state = sessions.load(run.path, single_input=True)
+        if fault == "trip":
+            with pytest.raises(ValueError, match="不足两个点"):
+                sessions.load(run.path)
+        assert settings["conditionsFrom"] == row and state == (
+            "incomplete" if fault == "trip" else run.state
+        )
+        name, (axis, x, y, _) = items[0]
+        assert axis == "E" and len(x) == len(y) == (1 if fault == "trip" else 2 if fault else p["points"])
+        if fault == "trip":
+            series = run.trace["series"]
+            assert series["window_prefix_hex"] == b"".join(w.words[reads : reads + 3]).hex()
+            assert series["rejected"]["raw_hex"] == w.words[reads + 3].hex()
+        elif not fault:
+            assert run.trace["series"]["conversions"] == len(x) * reads
+            assert name.source["方案折算电位 / V vs. RHE"][-1] == pytest.approx(
+                0.229 if end else 0.026 if reads == 640 else 0.051, abs=1e-7
+            )
+        width = len(w.words[0])
+        for i in range(reads):
+            key = f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"
+            assert [int(v).to_bytes(width, "little") for v in name.source[key]] == w.words[
+                i : len(x) * reads : reads
+            ]
+    finally:
+        api._shutdown()

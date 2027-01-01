@@ -42,7 +42,7 @@ def _range(mv, code):
 MAX_SCAN_POINTS = 256_000
 
 
-def scan_count(start, lo, hi, legs, up, step):
+def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None):
     """The editor grid and 21.02 slot 13 must agree without losing points."""
     first = hi - start if up else start - lo
     span = hi - lo
@@ -52,7 +52,12 @@ def scan_count(start, lo, hi, legs, up, step):
     # 0x713D79–0x713E3A stores the first leg and total in binary32.
     # 0x715C75–0x715CFA divides by the effective grouped ADC increment
     # and truncates after adding 0.001, not half a point.
-    a, low, high = (single(v / 1000) for v in (start, lo, hi))
+    origin = start / 1000 if origin_v is None else origin_v
+
+    def absolute(mv):
+        return single(origin + (mv - start) / 1000)
+
+    a, low, high = map(absolute, (start, lo, hi))
     lead = single(high - a if up else a - low)
     width = high - low
     if count > MAX_SCAN_POINTS or single(lead + width * (legs - 1)) > MAX_SCAN_POINTS * single(
@@ -61,6 +66,19 @@ def scan_count(start, lo, hi, legs, up, step):
         raise ValueError("扫描超过原厂未合并缓冲区，未改动输入。请明确调整步长或段数")
     delta = single(single(0.001) * step)
     native = int(lead / delta + width / delta * (legs - 1) + single(0.001))
+    if end is not None:
+        # 21.02 0x715D06. Only the count changes. Do not shrink the
+        # vertices in the waveform or insert an artificial endpoint.
+        last_up = up == bool(legs % 2)
+        prev = start if legs == 1 else lo if last_up else hi
+        if type(end) is not int or not (prev < end <= hi if last_up else lo <= end < prev):
+            raise ValueError("指定终点必须落在末段扫描方向内")
+        stop = hi if last_up else lo
+        skip = abs(stop - end)
+        if skip % step or count - skip // step < 2:
+            raise ValueError("指定终点须匹配完整采样步长且总计至少两点")
+        count -= skip // step
+        native -= int(abs(absolute(stop) - absolute(end)) / delta + single(0.001))
     if native != count:
         raise ValueError(
             f"原厂单精度请求为 {native} 点，输入需要 {count} 点。请调整步长或段数以保留完整末段"
@@ -68,17 +86,72 @@ def scan_count(start, lo, hi, legs, up, step):
     return count
 
 
-def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False, origin_v=None):
+# First binary32 V/s assigned to each successive 21.02 filter band.
+# Read independently at both sides of each change. Nominal decade
+# cutoffs do not capture the slightly displaced logarithmic boundaries.
+_SCAN_EDGES = (
+    0.00010023052163887769,
+    0.0005011526518501341,
+    0.0010023051872849464,
+    0.005011525936424732,
+    0.010023053735494614,
+    0.05011526867747307,
+    0.10023053735494614,
+    0.5011526942253113,
+    1.0023056268692017,
+)
+
+
+def _scan_input(speed, code, dac, automatic):
+    band = sum(speed >= edge for edge in _SCAN_EDGES)
+    pole = (7, 7, 7, 6, 6, 5, 5, 3, 3, 3)[band]
+    if automatic:
+        setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
+        setup[6] = (ocpt_run._packet(145, 1), 0)
+        setup.append((ocpt_run._packet(6, pole, 4, 5), 100))
+    else:
+        k = (7, 7, 7, 7, 6, 6, 5, 5, 3, 3)[band]
+        channel = (13, 12, 12, 11, 11, 10, 10, 9, 9, 8)[band] - min(code, 9)
+        second = (8, 8, 7, 7, 6, 6, 5, 5, 4, 4)[band]
+        setup = input_setup(code, _setup(k, dac, max(0, min(6, channel)), pole, second_filter=second))
+    setup[14] = (setup[14][0], (10000, 1000, 1000, 100, 100, 0, 0, 0, 0, 0)[band])
+    return setup
+
+
+def _scan_data(speed, automatic):
+    """Slot 13 words 19/21/22, numerical divisor and conversions per mV."""
+    # The last two words encode a filter on the direct and auto paths,
+    # not an ADC divisor. The gain tag still belongs to every auto word.
+    if automatic:
+        power = 16 - sum(speed > edge for edge in (0.00051, 0.0011, 0.0021, 0.0051))
+        return 14, (1 << power) & 65535, power, 1, 1
+    if speed > 0.2001:
+        power = 6 - sum(speed > edge for edge in (0.78125, 1.5625))
+        return 2, 1, power, 1, 1
+    # 0x715852 and 0x715A52. Preserve each binary32 store before
+    # truncation. Mode 6 accumulates one value per DAC step, not per mV.
+    tick = single(2e-6)
+    if speed < 0.0009999:
+        dt = single(single(0.0001) / speed)
+        divisor = min(16711425, int(single((dt - 5 * single(0.0001)) / tick)))
+        return 6, divisor & 65535, divisor >> 16, divisor, 10
+    raw = single(single(single(0.001) / speed) / tick)
+    base = int(single(raw / 10))
+    return 4 if raw < 65536 else 5, base, 0, base * 10, 1
+
+
+def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False, origin_v=None, end=None):
     if (
         method not in ("CV", "LSV")
         or type(up) is not bool
-        or any(type(x) is not int for x in (start, lo, hi, legs, rate, step))
+        or any(type(x) is not int for x in (start, lo, hi, legs, step))
         or not -3276 <= lo <= start <= hi <= 3276
         or not 1 <= legs <= 65535
-        or not 1 <= rate <= 200
+        or type(rate) not in (float, int)
+        or not 0.001 <= rate <= 3000
         or not 1 <= step <= min(hi - lo, 65535)
     ):
-        raise ValueError("当前已核对整数毫伏、1–200 mV/s 整数扫速及有效方向和段数")
+        raise ValueError("当前实时扫描支持整数毫伏步长、0.001–3000 mV/s 扫速及有效电位和段数")
     # CHI660E Auto Sens is documented below 0.01 V/s. The 10 mV/s
     # boundary was measured on this bench for both methods. Generating
     # a mode-14 body at a faster rate does not establish the actual clock.
@@ -94,49 +167,26 @@ def sweep(method, start, lo, hi, legs, up, rate, step, code, *, automatic=False,
         ):
             raise ValueError("连续扫描超出当前已核对的 DAC 路径")
         dac = galvanostatic.dac(origin_v)
-    # 21.02 always starts slow auto scans on relay 3. This is independent
-    # of the last manual selection in the editor.
     if automatic:
         code = relay = 3
     first = hi - start if up else start - lo
     span = hi - lo
-    if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span):
+    if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span or end is not None):
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
-    count = scan_count(start, lo, hi, legs, up, step)
-    clock, prescale, factor = _clock(single(single(0.0001) / single(rate / 1000)))
-    mode = 5 if rate <= 7 else 4
+    count = scan_count(start, lo, hi, legs, up, step, origin_v=origin_v, end=end)
+    speed = single(rate / 1000)
+    clock, prescale, factor = _clock(single(single(0.0001) / speed))
+    mode, low, high, divisor, multiplier = _scan_data(speed, automatic)
     words = [0] * 37
     words[0], words[1], words[7] = dac, 32768, relay
     words[8] = int(code == 12)
     words[9:12] = [clock, prescale, factor or 0]
     words[15:17] = [count & 0xFFFF, count >> 16]
-    words[17:22] = [first, span, mode, 10, 50000 // rate]
+    words[17:23] = [first * multiplier, span * multiplier, mode, 10, low, high]
     words[24:26] = [legs, int(up)]
-
-    k = 7 if rate <= 5 else 6 if rate <= 50 else 5
-    pole = 7 if rate == 1 else 6 if rate <= 10 else 5 if rate <= 100 else 3
-    band = min(6, (12 if rate == 1 else 11 if rate <= 10 else 10 if rate <= 100 else 9) - relay)
-    setup = input_setup(code, _setup(k, dac, band, pole))
-    if automatic:
-        mode = 14
-        power = 15 - sum(rate >= edge for edge in (2, 3, 6, 12, 22, 52))
-        words[19], words[21], words[22] = mode, 1 << power, power
-        setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
-        setup[6] = (ocpt_run._packet(145, 1), 0)
-        setup.append((ocpt_run._packet(6, pole, 4, 5), 100))
-    timing = Timing(
-        single(step / rate),
-        count,
-        mode,
-        clock,
-        prescale,
-        factor or 0,
-        1 if automatic else 10 * words[21],
-        0,
-    )
-    if rate == 1:
-        setup[14] = (setup[14][0], 1000)
-    return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step)
+    setup = _scan_input(speed, code, dac, automatic)
+    timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
+    return Program(timing, tuple(setup), ocpt_run._packet(13, *words), _finish(), step * multiplier)
 
 
 # Legacy fixture plans express accumulated ADC timing in whole milliseconds.

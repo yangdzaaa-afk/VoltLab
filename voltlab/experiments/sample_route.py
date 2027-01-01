@@ -76,13 +76,10 @@ def quiet_setpoint(native, method, ratio):
 
 def conversion_channel(spec):
     """The same physical conversion and limits apply on receipt and on VLT replay."""
-    return (
-        spec
-        if spec.reads == 1
-        else replace(
-            spec, reads=1, length=spec.length * spec.reads, step=0.001, interval=0.001 / spec.rate
-        )
-    )
+    if spec.reads == 1:
+        return spec
+    step = spec.step / spec.reads
+    return replace(spec, reads=1, length=spec.length * spec.reads, step=step, interval=step / spec.rate)
 
 
 def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offset=0, origin=None):

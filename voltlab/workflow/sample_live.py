@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.decoders.adc import SCAN, single
 from voltlab.data import TraceName
 from voltlab.experiments import sample_route
 from voltlab.workflow import (
@@ -105,7 +105,8 @@ class SampleStream(Stream):
             )
             self.width, self.words = current_sample.width(self.program), 1
         else:
-            self.width = 3 if self.native.timing.mode == 14 else self.native.timing.mode
+            mode = self.native.timing.mode
+            self.width = SCAN[mode] if self.method in ("CV", "LSV") else 3 if mode == 14 else mode
             self.words = self.native.reads
             columns = 14 if self.steps else 12 + self.words if self.scan else 9
             self.matrix = np.empty((self.native.timing.count, columns))

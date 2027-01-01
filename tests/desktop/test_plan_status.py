@@ -228,7 +228,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-cycles", dict(auto="on")),
         ("cv-automatic", dict(v="11")),
         ("cv-rate", dict(cl="321")),
-        ("cv-rate", dict(v="201")),
+        ("cv-rate", dict(v="4000")),
         ("bias", dict(freq="26.5", zcycles="2")),
         ("be-limit", dict(preTime="0.0001")),
     ],

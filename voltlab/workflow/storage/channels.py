@@ -25,6 +25,30 @@ def reader(path):
     return db
 
 
+def _sample_scan(technique, k, meta):
+    return (
+        k == "E"
+        and technique in ("CV", "LSV")
+        and isinstance(meta, dict)
+        and meta.get("格式") == "VoltLab 样品 USB"
+        and meta.get("原码来源") in ("sample-usb", "sample-transport-replay")
+    )
+
+
+def _column_count_ok(labels, technique, k, meta):
+    if len(labels) <= 128:
+        return True
+    # Slow fixed sweeps preserve ten five-byte conversions per mV, up
+    # to 64 mV per point. Only the actual ADC columns get this allowance.
+    if not _sample_scan(technique, k, meta):
+        return False
+    size = meta.get("每点字节数")
+    if type(size) is not int or not 50 <= size <= 3200 or size % 50:
+        return False
+    required = {f"原码字节 {i + 1}–{i + 5} / LE" for i in range(0, size, 5)}
+    return len(labels) <= len(required) + 128 and required.issubset(labels)
+
+
 def describe_items(items, *, planned=None):
     meta = []
     for index, (n, (k, x, y, f)) in enumerate(items):
@@ -47,7 +71,7 @@ def describe_items(items, *, planned=None):
             or len(x) != len(y)
             or (k == "Z") != (f is not None)
             or (f is not None and len(f) != len(x))
-            or len(extra) > 128
+            or not _column_count_ok(extra, getattr(n, "technique", None), k, getattr(n, "metadata", None))
             or any(len(v) != len(x) for v in extra.values())
         ):
             raise ValueError("记录列数量或长度异常")
@@ -116,6 +140,7 @@ def read_channels(
     recording=False,
     single_input=False,
     frame_input=False,
+    scan_origin=None,
     split=False,
     independent=False,
 ):
@@ -154,8 +179,8 @@ def read_channels(
         separate = independent or (split and recording and phases.phased(name))
         if (
             not isinstance(labels, list)
-            or len(labels) > 128
             or not all(isinstance(v, str) for v in labels)
+            or not _column_count_ok(labels, name.technique, k, meta)
             or len(labels) != len(set(labels))
             or cols != primary + len(labels)
             or not isinstance(n, int)
@@ -190,6 +215,17 @@ def read_channels(
                 )
             )
             and (name.metadata or {}).get("格式") == "VoltLab USB"
+        )
+        # Keep the first complete sweep window available to the record
+        # inspector when a trip or user stop interrupts the second.
+        one = one or (
+            scan_origin is not None
+            and recording
+            and not complete
+            and counts is None
+            and len(rows) == 1
+            and _sample_scan(name.technique, k, meta)
+            and meta.get("原码来源") == scan_origin
         )
         # A stopped sample impedance run can contain a single complete complex
         # reading. This permits the history/receipt paths only, never a curve.

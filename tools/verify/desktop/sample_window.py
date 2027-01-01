@@ -29,6 +29,7 @@ def main(
     long_it=False,
     fast_it=False,
     fast_steps=False,
+    scan_clocks=False,
     wide_steps=False,
     ocp=False,
     steps=False,
@@ -61,7 +62,16 @@ def main(
     from tests.desktop import sample_ocp_peer as open_peer
     from tests.desktop import sample_steps_peer as step_peer
     from tests.desktop.sample_current_peer import experiment, transcript
-    from tests.desktop.test_sample_quiet import row_for
+    from tests.desktop.test_sample_quiet import row_for as quiet_row
+
+    def row_for(tech, seconds):
+        row = quiet_row(tech, seconds)
+        if scan_clocks and tech == "cv":
+            row["fields"].update(v=".625", endE=".23")
+        if scan_clocks and tech == "lsv":
+            row["fields"].update(v="2.125")
+        return row
+
     from tests.desktop.test_sample_route import Wire
     from tools.check_desktop import controls
     from voltlab.acquisition import chi660, station
@@ -1247,7 +1257,7 @@ def main(
             time.sleep(0.45)
             expected = row_for(method, quiet_seconds[method])
             for key, val in expected["fields"].items():
-                if key not in ("aux", "endE", "auto"):
+                if key not in ("aux", "endE", "auto") or (key == "endE" and val):
                     fill("#field_" + key, val)
             fill("#field_auto", expected["fields"]["auto"])
             time.sleep(0.45)
@@ -1265,7 +1275,12 @@ def main(
                     break
                 time.sleep(0.1)
             print(method, s.state, s.error, s.count, flush=True)
-            assert s is not last and s.state == "complete" and s.count == (160 if method == "cv" else 100)
+            cv_points = 130 if scan_clocks else 160
+            assert (
+                s is not last
+                and s.state == "complete"
+                and s.count == (cv_points if method == "cv" else 100)
+            )
             items, settings, state = sessions.load(s.path)
             name, (axis, x, y, _) = items[0]
             assert (
@@ -1277,6 +1292,10 @@ def main(
             assert "方案折算电位 / V vs. RHE" in name.source
             if method == "lsv":
                 assert len(set(name.source["量程码"])) == 3
+            elif scan_clocks:
+                assert s.trace["series"]["conversions"] == 2600
+                assert len(name.source["原码字节 96–100 / LE"]) == 130
+                assert abs(name.source["方案折算电位 / V vs. RHE"][-1] - 0.229) < 1e-7
             assert calls[-1].at == len(calls[-1].events) and s.trace["exit_sequence"] == "sent"
         until(
             "!playing && !$('wave').inert && $('live').innerText.includes('点数符合计划')",
@@ -1331,7 +1350,7 @@ def main(
                     assert state == "complete" and settings["deviceSequence"]["scope"] == "sample"
                     assert items[0][0].metadata["样品采集核查"]["quiet"]["state"] == "complete"
                     counts.append(len(items[0][1][1]))
-                assert counts == [12, 160, 100] and all(w.at == len(w.events) for w in calls)
+                assert counts == [12, cv_points, 100] and all(w.at == len(w.events) for w in calls)
                 print("Sample sequence reopened", counts, flush=True)
 
     def start():
@@ -1373,6 +1392,11 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--scan-clocks",
+        action="store_true",
+        help="Run slow CV with an explicit final potential and fractional auto LSV",
+    )
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument(
         "--sweep-grid", action="store_true", help="Check a fractional floor and a custom EIS grid"
