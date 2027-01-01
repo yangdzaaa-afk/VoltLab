@@ -29,7 +29,7 @@ def ratio_value(reply):
     return value
 
 
-def _phase_reply(port, step, size, timeout):
+def _phase_reply(port, step, size, timeout, abort_pending=None):
     """Read one finite reply with the Windows port configuration held fixed.
 
     The original host checks the queue and yields while integrating.
@@ -43,6 +43,10 @@ def _phase_reply(port, step, size, timeout):
     while len(data) < size and perf_counter() - start < timeout:
         waiting = port.in_waiting
         if not waiting:
+            # 21.02 7C9E40: cancel only while the first byte is still pending.
+            # A started reply must drain normally, including timeout diagnostics.
+            if not data and abort_pending is not None and abort_pending():
+                return None
             sleep(0.002)
             continue
         if not data:
@@ -154,7 +158,16 @@ class Link:
         raise TimeoutError("退出回显超时")
 
     def request(
-        self, packet, *, size=0, wait_ms=0, timeout=TIMEOUT, stream=False, table=None, tafel_turn=None
+        self,
+        packet,
+        *,
+        size=0,
+        wait_ms=0,
+        timeout=TIMEOUT,
+        stream=False,
+        table=None,
+        tafel_turn=None,
+        abort_pending=None,
     ):
         """Perform one internally selected transaction. Never infer a missing echo."""
         if not self.aligned:
@@ -273,6 +286,16 @@ class Link:
             and series.get("state") == "depositing"
             and series.get("spec", {}).get("method") == "PSA"
         )
+        if abort_pending is not None and not (
+            slot == 53
+            and size == 50
+            and not stream
+            and not wait_ms
+            and series.get("load") == "sample"
+            and impedance
+            and series["spec"]["method"] == "IMP"
+        ):
+            raise ValueError("只允许在普通阻抗相位窗等待首字节时中止")
         finite_reply = current_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite
@@ -325,6 +348,23 @@ class Link:
                 self._resume()
                 if not check_turn(True):
                     raise IOError("Tafel 段间退出回显异常，未重新设定电位")
+            elif self.stop_reply and len(self.steps) >= 2 and self.steps[-2].get("phase_interrupted"):
+                from .trailer import check_phase_stop
+
+                if (
+                    not impedance
+                    or series.get("load") != "sample"
+                    or series["spec"]["method"] != "IMP"
+                    or self.steps[-2]["slot"] != 53
+                    or self.steps[-2]["bytes"] != 0
+                    or packet != bytes((11, 0, 1, 0, 0, 128))
+                    or wait_ms != 2
+                    or size
+                    or stream
+                ):
+                    raise IOError("中止积分后必须先将交流幅值归零")
+                self._resume()
+                check_phase_stop(self.trace["stop"])
             elif self.stop_reply:
                 # The 21.02 ECN voltage path leaves its input selector
                 # before slot 1. Never permit this as a generic post-ESC command.
@@ -406,10 +446,20 @@ class Link:
                 try:
                     if notify:
                         notify(True)
-                    data = _phase_reply(p, step, size, timeout) if finite_reply else p.read(size)
+                    data = (
+                        _phase_reply(p, step, size, timeout, abort_pending)
+                        if finite_reply
+                        else p.read(size)
+                    )
                 finally:
                     if notify:
                         notify(False)
+                if data is None and abort_pending is not None:
+                    if not self.stop_reply or p.in_waiting:
+                        raise IOError("未确认阻抗积分中止边界")
+                    step.update(phase_interrupted=True, complete=True)
+                    self.aligned = True
+                    return None
                 step["bytes"] = len(data)
                 if current_monitor or (
                     series.get("load") == "sample"

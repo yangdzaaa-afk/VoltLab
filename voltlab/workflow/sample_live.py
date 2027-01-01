@@ -447,6 +447,21 @@ class SampleStream(Stream):
         return self.stop.is_set() or self._abort.is_set()
 
     @property
+    def empty_sweep_stopped(self):
+        series = self.trace.get("series", {})
+        return (
+            self.method == "IMP"
+            and self.state == "stopped"
+            and self.stop.is_set()
+            and not self.error
+            and self.count == 0
+            and series.get("received") == 0
+            and series.get("state") == "cancelled"
+            and self.trace.get("exit_sequence") == "sent"
+            and self.trace.get("closed") is True
+        )
+
+    @property
     def quiet_stopped(self):
         return (
             self.state == "stopped"
@@ -485,6 +500,8 @@ class SampleStream(Stream):
                 )
         if info["state"] == "stopped" and self.quiet_stopped:
             info["capture"]["quietStopped"] = True
+        elif self.empty_sweep_stopped:
+            info["capture"]["sweepEmpty"] = True
         return items, info, all_items, options
 
     def _hold_progress(self, remaining, current):
@@ -661,6 +678,9 @@ class SampleStream(Stream):
             if driver_error is not None:
                 raise driver_error
             series = self.trace.get("series", {})
+            if self.method == "IMP" and "phase_abort" in series:
+                phase = "自动量程试读" if series["phase_abort"]["probe"] else "积分"
+                self.info["停止阶段"] = f"第 {self.count + 1} 个频点在{phase}时中止，仅保留完整频点。"
             if self.ocp and series.get("post_stop_input_hex"):
                 self.info["停止阶段"] = "中止后首次可读的一个字与末点相同，已单独保存，不计入曲线及提醒。"
             if (

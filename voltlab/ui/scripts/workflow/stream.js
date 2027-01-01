@@ -730,7 +730,10 @@ const signalInput = (() => {
     const holdStop = info?.state === 'stopped' && info?.capture?.quietStopped === true
       ? streamLabel('静置已停止，正式采集未启动', 'Hold stopped. Measurement did not start.')
       : ''
-    const summary = holdStop || preStop || (data
+    const sweepStop = info?.state === 'stopped' && info?.capture?.sweepEmpty === true
+      ? streamLabel('扫频已停止，未收到完整频点', 'Sweep stopped before the first complete frequency point.')
+      : ''
+    const summary = holdStop || sweepStop || preStop || (data
       ? terminal.text
       : single
         ? streamLabel('已保存单个读数', "Single reading saved")
@@ -783,7 +786,7 @@ const signalInput = (() => {
         ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
         : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      streamNotice(problem) || holdStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || holdStop || sweepStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

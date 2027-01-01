@@ -1098,12 +1098,11 @@ function showSampleImpedance(box, program) {
     if (cycles.length) box.append(el('p', t('每个频点的周期倍数　', 'Cycles multiplier per point  ') + cycles.join(' · ')))
     if (avg.interleavedCount > 5) box.append(el('p', t('交织 FFT 每窗约 ', 'Interleaved FFT takes about ') +
       Math.ceil(avg.maxInterleavedSeconds * 100) / 100 + t(' 秒，另需传输数据。', ' s per window plus transfer time.')))
-    box.append(el('p', t('停止请求在当前窗收完后执行。软件收到原码后才能检查电流是否越限。', 'Stop takes effect at the end of a window. Software checks current after receiving the raw data.')))
   }
   if (program.longestIntegrationS) {
     const seconds = Math.ceil(program.longestIntegrationS * 100) / 100
     box.append(el('p', t('最长单窗积分约 ', 'Longest integration window about ') + seconds +
-      (program.averaging ? t(' 秒。', ' s.') : t(' 秒。点停止后会收完当前窗再退出。', ' s. Stop waits for the active window to finish.'))))
+      t(' 秒。', ' s.')))
   }
   if (program.lineFrequencyHz) {
     const details = el('details')
@@ -1162,7 +1161,9 @@ function showSampleImpedance(box, program) {
         ? t('自动量程 · 试读只用于选档，单独保存原码。后续按上一点阻抗换档，电流越限立即中止。', 'Automatic range uses the previous impedance. Store initial readings separately and stop at the current limit.')
         : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')
     : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
-  box.append(el('p', t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))
+  box.append(el('p', program.longestIntegrationS
+    ? t('低频积分等待首字节时可中止。已开始回传的频点和 FFT 窗会收完再退出。每窗收完后检查电流。', 'Stop can interrupt a phase integration before the first byte. A reply in progress or an FFT window must finish. Current is checked after each complete window.')
+    : t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))
 }
 
 function showCurrentProgram(box, program, raw) {

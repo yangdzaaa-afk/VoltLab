@@ -182,7 +182,7 @@ def test_stop_between_header_and_body_finishes_current_frame(api, sample, tech):
     assert len(name.frames) == 3
 
 
-def _stop_window(api, sample, row):
+def _interrupt_window(api, sample, row):
     from time import monotonic, sleep
 
     calls, rows = sample
@@ -196,6 +196,14 @@ def _stop_window(api, sample, row):
     api._session.request_stop()
     calls[0].release.set()
     _, out = finished(api, p, first, stop=True, timeout=15)
+    assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+    return g, out
+
+
+def _stop_window(api, sample, row):
+    g, out = _interrupt_window(api, sample, row)
+    calls, _ = sample
     assert out["state"] == "stopped" and not out["error"], out
     step = worklist.load(g["key"])["steps"][0]
     assert len(calls) == 1 and calls[0].at == len(calls[0].events)
@@ -957,3 +965,103 @@ def test_stop_in_longer_phase_integration_keeps_completed_windows(api, sample):
     )
     assert name.source["累加周期数"].tolist() == [322, 154, 70]
     assert name.metadata["样品采集核查"]["series"]["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("sample", ["phase_wait"], indirect=True)
+@pytest.mark.parametrize("automatic", ["off", "on"])
+def test_stop_before_first_phase_byte_excludes_pending_window(api, sample, automatic):
+    data = _stop_window(api, sample, peer.experiment(high="50", low=".2", ppd="3", auto=automatic))
+    trace = data.metadata["样品采集核查"]
+    assert len(data.source["累加周期数"]) == 3
+    assert trace["series"]["phase_abort"]["index"] == 4
+    assert trace["stop"]["replies"] == ["55", "aa"]
+    assert trace["exit_sequence"] == "sent"
+
+    from voltlab.workflow import impedance_receipt
+
+    run = api._session
+    items, _, state = sessions.load(run.path)
+    trace = items[0][0].metadata["样品采集核查"]
+    summary = sessions.describe(run.path)
+
+    def check():
+        impedance_receipt.verify(
+            run.native, run.program, run.audit, items, trace["envelope"], summary, state
+        )
+
+    check()
+    pending = next(s for s in trace["steps"] if s.get("phase_interrupted"))
+    for target, key, wrong in (
+        (trace["stop"], "tail_hex", "00" * 11),
+        (trace["stop"], "replies", ["55", "e0"]),
+        (trace["series"]["phase_abort"], "code", 1),
+        (trace["series"]["phase_abort"], "index", 3),
+        (trace["series"]["phase_abort"], "release_ms", 0),
+        (pending, "request_hex", "3500"),
+        (pending, "bytes", 1),
+        (pending, "phase_interrupted", False),
+    ):
+        old, target[key] = target[key], wrong
+        with pytest.raises(ValueError):
+            check()
+        target[key] = old
+
+
+@pytest.mark.parametrize("sample", ["phase_extra", "phase_missing"], indirect=True)
+def test_phase_stop_requires_exact_stop_boundary(api, sample):
+    _, out = _interrupt_window(api, sample, peer.experiment(high="50", low=".2", ppd="3", auto="on"))
+    assert out["state"] == "stopped" and out["error"]
+    trace = api._session.trace
+    assert api._session.count == 3 and trace["closed"]
+    assert trace["stop"]["sent"] == 2 and trace["stop"]["tail_hex"]
+    assert not trace["steps"][-1]["complete"] and trace["steps"][-1]["slot"] == 53
+    assert trace["exit_sequence"] != "sent"
+
+
+@pytest.mark.parametrize("sample", ["phase_first"], indirect=True)
+def test_phase_abort_at_first_window_does_not_invent_a_point(api, sample):
+    _, out = _interrupt_window(api, sample, peer.experiment(high="50", low=".2", ppd="3"))
+    trace = api._session.trace
+    assert out["state"] == "stopped" and not out["error"], out
+    assert api._session.count == 0 and trace["exit_sequence"] == "sent"
+    assert trace["series"]["phase_abort"]["index"] == 1
+
+    assert api._session.view()[1]["capture"]["sweepEmpty"]
+    assert not api._session.path.exists()
+
+
+@pytest.mark.parametrize("sample", ["phase_second"], indirect=True)
+def test_phase_abort_preserves_one_reading(api, sample):
+    _, out = _interrupt_window(api, sample, peer.experiment(high="50", low=".2", ppd="3", auto="on"))
+    assert out["state"] == "stopped" and not out["error"], out
+    items, _, state = sessions.load(api._session.path, single_input=True)
+    assert state == "stopped" and len(items[0][0].frames) == 1
+    from voltlab.desktop.controllers import history
+
+    reading = history._read(api, api._session.path, {})
+    assert not reading.get("we1") and reading["closed"]
+    assert [key for key, _ in reading["single"][:3]] == ["频率 / Hz", "Z′ / Ω", "−Z″ / Ω"]
+    with pytest.raises(ValueError, match="记录尚不足两个点"):
+        sessions.load(api._session.path)
+
+
+def test_pending_phase_stop_does_not_discard_a_started_reply():
+    from voltlab.acquisition.chi660 import _phase_reply
+
+    class Charge:
+        chunks = iter((1, 0, 49))
+
+        @property
+        def in_waiting(self):
+            return next(self.chunks)
+
+        def read(self, size):
+            return b"x" * size
+
+    step = {}
+
+    def pending():
+        pytest.fail("ESC may not split an incoming accumulation")
+
+    assert _phase_reply(Charge(), step, 50, 1, pending) == b"x" * 50
+    assert step["chunks"] == 2 and step["bytes"] == 50

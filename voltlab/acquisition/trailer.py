@@ -138,6 +138,24 @@ def repeated_scan_range(stop, last_conversion, *, check_echo=True):
     )
 
 
+def check_phase_stop(stop, *, check_echo=True):
+    """Only a complete, isolated ESC boundary can end a waiting phase reply."""
+    tail = inspect(stop)
+    quiet = stop.get("quiet_ms")
+    if (
+        tail.tail != MARKER
+        or tail.excess
+        or tail.interrupted
+        or tail.marker != len(MARKER)
+        or stop.get("format") != 1
+        or stop.get("sent") != 2
+        or type(quiet) not in (int, float)
+        or not 400 <= quiet <= 3500
+        or (check_echo and stop.get("replies") != ["55", "aa"])
+    ):
+        raise ValueError("阻抗积分中止后未确认独立停止标记或退出回显")
+
+
 def check_be_handoff(stop, *, cancelled_fragment=b""):
     """Require an intact pre-stage exit, clean drain and independent echo."""
     tail = inspect(stop)

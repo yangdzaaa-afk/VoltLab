@@ -8,7 +8,8 @@ from dataclasses import asdict, dataclass, field, replace
 from time import perf_counter, sleep
 
 from ..decoders.adc import single
-from ..ocpt_run import _packet
+from ..ocpt_run import _packet, _stop
+from ..trailer import check_phase_stop
 from . import dac, fft_clock, imp_range, impt_clock, lockin, quiet
 from .common import CHECK, SENSITIVITY, _finish, _setup, check_start
 
@@ -642,8 +643,26 @@ def run_windows(
         series["state"] = "cancelled"
         return
 
-    def read_window(packet, size, timeout, index, pilot=None):
+    def abort_pending():
+        if not cancel() or link.port.in_waiting:
+            return False
+        _stop(link)
         try:
+            check_phase_stop(link.trace["stop"], check_echo=False)
+        except ValueError as exc:
+            raise IOError(str(exc)) from exc
+        return True
+
+    def read_window(packet, size, timeout, index, pilot=None, *, probing=False):
+        nonlocal pause_after, pause_ms
+        try:
+            if sample and packet[:2] == bytes([53, 0]):
+                data = link.request(packet, size=size, timeout=timeout, abort_pending=abort_pending)
+                if data is None:
+                    series["phase_abort"] = dict(index=index, probe=probing)
+                    series["state"] = "cancelled"
+                    pause_after, pause_ms = 2, 100
+                return data
             return link.request(packet, size=size, timeout=timeout)
         except OSError:
             if external and link.steps:
@@ -730,8 +749,10 @@ def run_windows(
                         series["state"] = "cancelled"
                         return
                     if packet[0] == 53:
-                        probe = read_window(packet, lockin.LENGTH, plan.tones[0].timeout, 1)
+                        probe = read_window(packet, lockin.LENGTH, plan.tones[0].timeout, 1, probing=True)
                         last = 1
+                        if probe is None:
+                            return
                         evidence["pilots"].append(probe.hex())
                     elif packet[0] in (99, 100):
                         probe = read_window(packet, imp_range.PILOT_BYTES, 0.8, 1)
@@ -780,6 +801,9 @@ def run_windows(
                         raise ValueError("低频采集指令与计划不符")
                     raw = read_window(packet, lockin.LENGTH, tone.timeout, i + 1)
                     last = i + 1
+                    if raw is None:
+                        series["phase_abort"]["code"] = active.code
+                        return
                     elapsed = perf_counter() - start
                     try:
                         if external:
@@ -902,7 +926,10 @@ def run_windows(
                     link.request(packet, wait_ms=delay)
                     if index == pause_after:
                         sleep(pause_ms / 1000)
-                        series["quiet_release_ms"] = pause_ms
+                        if "phase_abort" in series:
+                            series["phase_abort"]["release_ms"] = pause_ms
+                        else:
+                            series["quiet_release_ms"] = pause_ms
                 link.trace["exit_sequence"] = "sent"
             except BaseException:
                 series["state"] = "interrupted"

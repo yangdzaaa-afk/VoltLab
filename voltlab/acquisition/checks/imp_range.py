@@ -262,7 +262,7 @@ def digest(evidence):
     return digest.hexdigest()
 
 
-def restore(spec, saved, frames, limit, *, stopped=False):
+def restore(spec, saved, frames, limit, *, stopped=False, pending_phase=None):
     """Rebuild pilots, the scout, every repeated range and the accepted spectra."""
     expected = {"pilots", "scout", "sha256"}
     adaptive = hasattr(spec, "prior_code")
@@ -346,6 +346,12 @@ def restore(spec, saved, frames, limit, *, stopped=False):
         yield point
     if adaptive and not stopped and not ended and count != spec.length:
         raise ValueError("阻抗扫描尚未达到实际频率下限")
+    if pending_phase is not None:
+        if not stopped or not adaptive or ended or count >= spec.length or retry:
+            raise ValueError("不能在扫频结束或待重读时追加中止频点")
+        selector.select(point, count + 1)
+        if not selector.tone.integrated or pending_phase != selector.code:
+            raise ValueError("中止频点的接收方式或自动档位不符")
     if retry and stopped and not ended and count < spec.length:
         replay_repeats(count + 1)
     if retry:

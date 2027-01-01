@@ -208,6 +208,30 @@ def transcript(row, fault=None, *, clock=None):
                     if n == 3 and fault == "short" and len(data) > 8:
                         data = data[:-1]
                 tx(pkt, data)
+            if n == {
+                "phase_first": 1,
+                "phase_second": 2,
+                "phase_wait": 4,
+                "phase_missing": 4,
+                "phase_extra": 4,
+            }.get(fault):
+                from voltlab.acquisition.trailer import MARKER
+
+                assert pkt[:2] == bytes([53, 0]) and len(data) == 50
+                wire.events[-1] = (pkt, b"")
+                waiting = len(wire.events)
+                tail = {"phase_missing": MARKER[:-1], "phase_extra": b"x" + MARKER}.get(fault, MARKER)
+                wire.events.extend([(b"\x1b", b""), (b"\x1b", tail)])
+                transmit = wire.write
+
+                def mark_waiting(body):
+                    result = transmit(body)
+                    if wire.at == waiting:
+                        wire.ready.set()
+                    return result
+
+                wire.write = mark_waiting
+                break
             if auto and p.tones[i].integrated and tone.frequency < p.low:
                 break
             if n == 3 and fault in ("raw", "short", "stop", "phase_spike"):

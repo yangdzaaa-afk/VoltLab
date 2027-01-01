@@ -20,6 +20,7 @@ def main(
     sweep_grid=False,
     sweep_tracking=False,
     sweep_average=False,
+    sweep_stop=False,
     ocp=False,
     steps=False,
     pulse=False,
@@ -62,7 +63,15 @@ def main(
     from voltlab.experiments import sample_route
     from voltlab.workflow import sessions
 
-    impedance = impedance or synchronized or sweep_auto or sweep_grid or sweep_tracking or sweep_average
+    impedance = (
+        impedance
+        or synchronized
+        or sweep_auto
+        or sweep_grid
+        or sweep_tracking
+        or sweep_average
+        or sweep_stop
+    )
     sweep = (
         spectrum.experiment(low="0.1", high="100", sens="0.00000001", lineHz="60", amp="7.5")
         if synchronized
@@ -77,6 +86,8 @@ def main(
     if sweep_average:
         sweep = spectrum.experiment(high="20000", low="0.1", ppd="2", avgHigh="0.5", avgLow="3", n1="4")
         sweep_count = 11
+    if sweep_stop:
+        sweep = spectrum.experiment(high="50", low=".2", ppd="3", auto="on", avgLow="3")
     if sweep_tracking:
         sweep = spectrum.experiment(high="50", low="2.1", ppd="3", auto="on", qt="0.08")
         sweep_count = 5
@@ -192,7 +203,7 @@ def main(
             wire.read = pace
         elif impedance:
             fault = "band_retry" if sweep_auto else "phase_sync" if sweep_tracking else None
-            wire = spectrum.transcript(sweep, fault).wire
+            wire = spectrum.transcript(sweep, "phase_wait" if sweep_stop else fault).wire
         elif current:
             wire = transcript(experiment(switch="potential")).wire
         else:
@@ -401,7 +412,7 @@ def main(
             until("$('field_ppd') && !$('sampleConnection').hidden", "样品阻抗输入")
             values = sweep["fields"]
             settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
-            if sweep_average:
+            if sweep_average or sweep_stop:
                 settings += ("avgHigh", "avgLow", "n1")
             for k in settings:
                 selector = "#field_" + k
@@ -734,7 +745,7 @@ def main(
                 assert ev(visible("2.083333 Hz")) and ev(visible("2 / 3"))
             assert not calls and ev(visible(amplitude_label)) and ev(visible("0.07 V"))
             assert ev(visible("各频段的电压增益"))
-            header = "同步前的频率格与合成器频率" if sweep_tracking else "合成器实际频率"
+            header = "同步前的频率格与合成器频率" if sweep_tracking or sweep_stop else "合成器实际频率"
             assert ev(visible(header)) and not ev(visible("undefined"))
             if sweep_grid:
                 assert ev(visible("起始电位静置 0.16 s")) and ev(visible("1 mA/V 单独监测电流"))
@@ -748,7 +759,29 @@ def main(
                 click("#body details summary")
                 assert ev(visible("3.75 Hz")) and ev(visible("3.981072 Hz"))
             click("#body input[type=checkbox]")
+            if sweep_stop:
+                assert ev(visible("低频积分等待首字节时可中止"))
             button("开始样品测量")
+            if sweep_stop:
+                until("playing && !$('finish').disabled", "阻抗积分可中止")
+                assert len(calls) == 1 and calls[0].ready.wait(10)
+                click("#finish")
+                until(
+                    "!playing && !livePending && !$('png').disabled && $('plot').naturalWidth>0",
+                    "积分已中止",
+                )
+                session = api._session
+                assert session.state == "stopped" and not session.error, session.error
+                assert calls[0].at == len(calls[0].events)
+                items, _, state = sessions.load(session.path)
+                md = items[0][0].metadata
+                assert state == "stopped" and len(items[0][0].frames) == 3
+                assert md["样品采集核查"]["series"]["phase_abort"]["index"] == 4
+                assert md["样品采集核查"]["exit_sequence"] == "sent"
+                print(
+                    "EIS stopped in pending phase window; three accepted frequencies reopened", flush=True
+                )
+                return
             until(
                 f"!playing && !livePending && !$('png').disabled && $('plot').complete && $('plot').naturalWidth>0 && $('live').innerText.includes('{sweep_count}')",
                 "阻抗扫频完毕",
@@ -1073,6 +1106,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Exercise averaging and integration cycles across EIS receivers",
     )
+    mode.add_argument("--sweep-stop", action="store_true", help="Stop while the phase reply is pending")
     mode.add_argument("--impedance", action="store_true", help="Exercise the sample EIS window")
     mode.add_argument(
         "--sweep-auto", action="store_true", help="Check cross-band EIS feedback and same-tone repeats"

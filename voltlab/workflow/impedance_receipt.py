@@ -7,6 +7,7 @@ from voltlab.acquisition import sample_impedance as driver
 from voltlab.acquisition.checks import frequency, imp_range, lockin, quiet, spectral
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
+from voltlab.acquisition.trailer import check_phase_stop
 from voltlab.experiments import sample_route
 from voltlab.workflow.impedance_clock import same, timed_audit
 from voltlab.workflow.impedance_sample import ARRIVAL, Spectrum
@@ -159,7 +160,12 @@ def _rebuild(plan, program, audit, spec, items, series, state):
         elapsed = name.source[ARRIVAL]
         if plan.method == "IMP" and plan.automatic:
             spectra = imp_range.restore(
-                spec, series["autorange"], frames, spec.current_limit, stopped=state == "stopped"
+                spec,
+                series["autorange"],
+                frames,
+                spec.current_limit,
+                stopped=state == "stopped",
+                pending_phase=series.get("phase_abort", {}).get("code"),
             )
             for j, (raw, pt) in enumerate(zip(frames, spectra, strict=True)):
                 match = next(
@@ -195,6 +201,43 @@ def _rebuild(plan, program, audit, spec, items, series, state):
     return codes, count
 
 
+def _phase_boundary(trace, plan, state, count):
+    series = trace["series"]
+    steps = trace["steps"]
+    interrupted = [i for i, step in enumerate(steps) if "phase_interrupted" in step]
+    if not interrupted and "phase_abort" not in series and "stop" not in trace:
+        return None
+    info = series.get("phase_abort")
+    if (
+        plan.method != "IMP"
+        or state != "stopped"
+        or count >= plan.count
+        or not isinstance(info, dict)
+        or type(info.get("code")) is not int
+        or info.get("index") != count + 1
+        or info.get("probe") is not False
+        or info.get("release_ms") != 100
+        or not plan.tones[count].integrated
+        or (not plan.automatic and info["code"] != plan.range_code)
+    ):
+        raise ValueError("阻抗中止的频点、量程或退出等待不符")
+    index = len(steps) - len(plan.finish(count + 1)) - 1
+    if index < 4 or interrupted != [index]:
+        raise ValueError("阻抗中止未紧接在等待的相位窗之后")
+    step = steps[index]
+    if (
+        step.get("slot") != 53
+        or step.get("phase_interrupted") is not True
+        or step.get("body_started") is not True
+        or step.get("bytes") != 0
+        or step.get("chunks") != 0
+        or any(k in step for k in ("first_ms", "partial_hex", "extra_bytes"))
+    ):
+        raise ValueError("中止的阻抗积分已收到原码或边界不符")
+    check_phase_stop(trace.get("stop"))
+    return info["code"]
+
+
 def verify(plan, program, audit, items, envelope, summary, state):
     row = audit["inputPlan"]
     name = items[0][0]
@@ -220,7 +263,7 @@ def verify(plan, program, audit, items, envelope, summary, state):
         or any(k in series for k in ("failed_transaction", "rejected", "timed_unaccepted"))
         or series.get("received") != count
         or count != summary["points"]
-        or not 2 <= count <= plan.count
+        or not (1 if plan.method == "IMP" and state == "stopped" else 2) <= count <= plan.count
         or complete
         and not program["variable"]
         and not program.get("adaptiveGrid")
@@ -302,13 +345,19 @@ def verify(plan, program, audit, items, envelope, summary, state):
         if t < 0 or t <= previous:
             raise ValueError("阻抗接收时间不连续")
         previous = t
+    phase_code = _phase_boundary(trace, plan, state, count)
     codes, n = _rebuild(plan, program, audit, spec, items, series, state)
+    if phase_code is not None:
+        # The last request is real, but it produced no measurement.
+        n += 1
+        if plan.automatic:
+            codes.append(phase_code)
     steps = trace["steps"]
     if [s.get("slot") for s in steps[:4]] != [112, 112, 112, 63] or any(
         s.get("complete") is not True for s in steps
     ):
         raise ValueError("阻抗请求未完整退出")
-    if complete:
+    if complete or phase_code is not None:
         for packet, step in zip(
             _commands(plan, setup, ratio, trace, spec, codes, n, tables), steps[4:], strict=True
         ):

@@ -44,7 +44,7 @@ class PhaseHost(MidHost):
         self.rx += raw
         self.blocks.append((sensitivity, raw))
 
-    def compare_phase(self, plan, spec, loads, edges=()):
+    def run_phase(self, plan, spec, loads, edges=()):
         self.cached = True
         self.loads = loads
         self.edges = iter(edges)
@@ -57,8 +57,11 @@ class PhaseHost(MidHost):
         self.em.mem_write(0xD915E8, struct.pack("<f", 1.0))
         check = round((32768 - plan.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
         self.replay(plan, check=check, internal=False, partial=False, **spec.coefficients()[0])
-        n = len(self.original)
         assert not self.halted and self.cursor == len(self.rx)
+
+    def compare_phase(self, plan, spec, loads, edges=()):
+        self.run_phase(plan, spec, loads, edges)
+        n = len(self.original)
         assert self.get(OBJ + 0x1340) == n and 2 <= n <= plan.count
         expected = list(plan.setup(1.0))
         feedback = imp_range.Feedback(spec, spec.current_limit)
@@ -107,6 +110,47 @@ def case(exe, low, high, ppd, loads, edges=(), hz=50, **fields):
     return PhaseHost(exe).compare_phase(p, spec, loads, edges)
 
 
+class PendingHost(PhaseHost):
+    """Exercise the native 7C9E40 wait loop with no next ADC byte."""
+
+    def charge(self, em, *_):
+        if self.cursor < len(self.rx) or len(self.original) < self.after:
+            return super().charge(em)
+        assert self.frames[-1][0] == 53 and not hasattr(self, "boundary")
+        self.boundary = len(self.records), len(self.tx), len(self.waits)
+        self.put(0xE175C0, 1)
+
+    def compare_stop(self, plan, spec, after):
+        self.after = after
+        self.run_phase(plan, spec, [1000])
+        assert self.get(OBJ + 0x19A8) == 1 and len(self.original) == after
+        record, offset, pause = self.boundary
+        echo = b"\x55\xaa"
+        assert self.records[record - 1][0].startswith(echo + b"\x35\x00")
+        tail = plan.finish(after + 1)
+        assert self.tx[offset:] == b"\x1b\x1b" + b"".join(echo + pkt for pkt, _ in tail)
+        assert self.records[record:] == [(echo + pkt, echo) for pkt, _ in tail]
+        waits = [(0, 100), (0, 100)]
+        for i, (_, ms) in enumerate(tail, 1):
+            if ms:
+                waits.append((i, ms))
+            if i == 2:
+                waits.append((i, 100))
+        assert [(i - record, ms) for i, ms in self.waits[pause:]] == waits
+        return len(tail)
+
+
+def verify_stop(exe):
+    forbid_serial()
+    for high, after, setting in ((50, 0, "on"), (50, 3, "on"), (10000, 7, "on"), (50, 6, "off")):
+        row = experiment(low=".1", high=str(high), ppd="3", auto=setting)
+        plan, program, _ = sample_route.resolve(row)
+        env = dict(minPotentialV=-0.4, maxPotentialV=0.4, maxCurrentA=0.03)
+        spec, _, _ = sample_impedance.parameters(plan, program, ROWS, 1.0, env)
+        n = PendingHost(exe).compare_stop(plan, spec, after)
+        print("IMP phase stop", high, after, setting, n)
+
+
 def verify(exe):
     forbid_serial()
     for args in (
@@ -127,4 +171,6 @@ if __name__ == "__main__":
         raise SystemExit("Verification requires assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    verify(parser.parse_args().exe)
+    parser.add_argument("--stop", action="store_true")
+    args = parser.parse_args()
+    (verify_stop if args.stop else verify)(args.exe)
