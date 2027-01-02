@@ -1446,6 +1446,11 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'hydrodynamic') showHydrodynamic(box, program, reviewed.raw)
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
+    if (program.openCircuitCenter) {
+      box.append(el('p', instrumentLabel('以本次开路电位为中心。起止输入只确定扫描方向和跨度 ', 'Center on the measured open-circuit potential. Endpoints specify only direction and span ') +
+        (program.openCircuitSpanV > 0 ? '+' : '') + Number(program.openCircuitSpanV.toPrecision(8)) +
+        instrumentLabel(' V。读数后核对两端和数字设定，越界不扫描。', ' V. Both limits and encoded levels are checked before the sweep.')))
+    }
     if (program.legacyLengths) {
       box.append(el('p', instrumentLabel('原厂舍入会缩短扫描距离。已按输入保留完整步长与采样窗。', 'Kept the entered sweep distances and complete windows without the original rounding loss.')))
     }

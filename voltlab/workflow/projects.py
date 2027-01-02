@@ -2,14 +2,13 @@
 
 import json
 
-from voltlab.experiments.methods import METHODS
+from voltlab.experiments.methods import METHODS, acquisition_fields
 from voltlab.experiments.station import validate
 from voltlab.workflow.storage import project
 from voltlab.workflow.storage.channels import encode
 
 KINDS = frozenset("E t V U C Z ZE ZT index Q".split())
 VIEWS = ("wave", "curve")
-_LEGACY_FIELD = {"cp": "controlRange", "istep": "controlRange", "be": "sens", "ipad": "scales"}
 
 
 def _form(obj):
@@ -32,11 +31,10 @@ def _draft(draft):
         or draft.get("currentBasis", "absolute") not in ("absolute", "density")
         or not _form(draft.get("fields"))
         or (
-            set(draft["fields"]) != set(METHODS[draft["tech"]][1])
+            set(draft["fields"]) != acquisition_fields(draft["tech"], draft["fields"])
             and not (
-                draft["tech"] in _LEGACY_FIELD
-                and set(draft["fields"])
-                == set(METHODS[draft["tech"]][1]) - {_LEGACY_FIELD[draft["tech"]]}
+                draft["tech"] in ("cp", "istep")
+                and set(draft["fields"]) == set(METHODS[draft["tech"]][1]) - {"controlRange"}
             )
         )
     ):

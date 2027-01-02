@@ -43,6 +43,13 @@ def verify(trace, native, envelope, count, stopped, *, fourier=False):
 def verify_packets(trace, native, method, *, wave=None):
     """Verify actual setup and switching order, including the external selection."""
     steps = trace["steps"]
+    if method == "LSV" and "lsv_center" in trace:
+        first = sample_route.lsv_center.verify(trace)
+    else:
+        first = 4
+        if [s["slot"] for s in steps[:first]] != [112, 112, 112, 63]:
+            raise ValueError(f"{method} 标定步骤不完整")
+    baseline = first + 6
     packets = []
     setup = sample_route.external_setup(native, method)
     for i, (pkt, _) in enumerate(setup):
@@ -63,12 +70,12 @@ def verify_packets(trace, native, method, *, wave=None):
     packets.append((native.request, 1, None, None))
     packets.extend((pkt, 1, None, None) for pkt, _ in native.finish)
     if (
-        len(steps) != 10 + len(packets)
-        or [s["slot"] for s in steps[:10]] != [112, 112, 112, 63, 1, 93, 94, 95, 92, 91]
+        len(steps) != baseline + len(packets)
+        or [s["slot"] for s in steps[first:baseline]] != [1, 93, 94, 95, 92, 91]
         or not all(s.get("complete") is True for s in steps)
     ):
         raise ValueError(f"{method} 仪器设置步骤不完整")
-    for step, (pkt, n, reply, length) in zip(steps[10:], packets, strict=True):
+    for step, (pkt, n, reply, length) in zip(steps[baseline:], packets, strict=True):
         if (
             step.get("request_hex") != pkt.hex()
             or step.get("repeat", 1) != n

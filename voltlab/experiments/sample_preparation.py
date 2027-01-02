@@ -27,6 +27,8 @@ def nominal_sample(method, f, info, samples):
         else:
             last = f["ef"]
             up = last > f["ei"]
+            if f.get("openCircuit") == "on":
+                nominal.update(openCircuitCenter=True, openCircuitSpanV=last - f["ei"])
         nominal.update(
             startV=f["ei"],
             endV=last,

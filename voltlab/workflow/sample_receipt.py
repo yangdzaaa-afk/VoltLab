@@ -106,7 +106,20 @@ def inspect(group, step, items, settings, state, summary):
     series = trace["series"]
     binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
     receipt = trailer.inspect(trace["stop"])
-    native = adc(audit["operationalPlan"], ratio=trace["ratio"])
+    if nominal.get("openCircuitCenter"):
+        native, raw = sample_route.lsv_center.compile_sweep(
+            audit["operationalPlan"], nominal, trace, envelope
+        )
+        if (meta.get("实测开路电位 / V"), meta.get("居中起点 / V"), meta.get("居中终点 / V")) != (
+            trace["lsv_center"]["potential_V"],
+            raw["ei"],
+            raw["ef"],
+        ):
+            raise ValueError("LSV 居中电位与原始方案或实测值不符")
+    else:
+        if "lsv_center" in trace:
+            raise ValueError("非开路居中方案出现额外开路读数")
+        native = adc(audit["operationalPlan"], ratio=trace["ratio"])
     unfinished, extra = (
         _adc_remainder(series, receipt, native, nominal["method"], size, stopped)
         if scan or timed or steps

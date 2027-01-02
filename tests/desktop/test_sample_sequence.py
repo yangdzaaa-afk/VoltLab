@@ -137,6 +137,50 @@ def test_wait_and_resume_sample(api, sample, monkeypatch):
         assert settings["conditionsFrom"]["ref"] == rows[i]["ref"]
 
 
+@pytest.mark.parametrize("direction,damage", [(1, False), (-1, False), (-1, True)])
+def test_lsv_center_follows_actual_ocp_and_rejects_changed_reading(
+    api, sample, monkeypatch, direction, damage
+):
+    import numpy as np
+
+    calls, rows = sample
+    row = scan("lsv", direction > 0)
+    fields = row["fields"]
+    fields["openCircuit"] = "on"
+    if direction > 0:
+        fields["ei"], fields["ef"] = fields["ef"], fields["ei"]
+    rows[:] = [row, design()] if damage else [row]
+    g = ok(api, "deviceQueueReview", dict(title="center", samples=rows))
+    p = confirmed(api, g)
+    first = next_(api, p)
+    run = api._session
+    run.thread.join(10)
+    assert run.state == "complete", run.error
+    items, settings, status = sessions.load(run.path)
+    name, (_, x, y, _) = items[0]
+    assert status == "complete" and len(x) == len(y) == 100 and run.trace["closed"]
+    assert settings["conditionsFrom"] == row == name.metadata["实验方案"]
+    assert name.metadata["实测开路电位 / V"] == pytest.approx(0.125)
+    assert x[0] == pytest.approx(0.125 - direction * 0.099, abs=2e-7)
+    assert np.all(np.diff(x) * direction > 0)
+    np.testing.assert_allclose(name.source["方案折算电位 / V vs. RHE"], x + 0.300247)
+    assert run.trace["exit_sequence"] == "sent" and len(calls) == 1
+    if damage:
+        load = sessions.load
+
+        def forged(*args, **kwargs):
+            items, config, state = load(*args, **kwargs)
+            items[0][0].metadata["样品采集核查"]["steps"][11]["reply_hex"] = "01000000"
+            return items, config, state
+
+        monkeypatch.setattr(sessions, "load", forged)
+    _, receipt = finished(api, p, first)
+    assert receipt["state"] == ("stopped" if damage else "complete"), receipt
+    if damage:
+        assert "开路" in receipt["error"] and not api.call("deviceQueueAdvance", p)["ok"]
+        assert len(calls) == 1
+
+
 def test_wait_cancel_and_separate_scope(api, sample):
     calls, rows = sample
     with pytest.raises(AssertionError, match="不能混"):

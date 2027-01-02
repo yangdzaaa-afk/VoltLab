@@ -159,7 +159,6 @@ DIALOGS = {
 
 # The resource, data exchange and operational branches are separate evidence.
 UNMAPPED = {
-    ("lsv", "openCircuit"): "开路电位选项",
     ("ssf", "aux"): "辅助输入",
 }
 SHARED = {

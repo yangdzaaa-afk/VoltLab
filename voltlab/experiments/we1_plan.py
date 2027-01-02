@@ -8,7 +8,7 @@ from voltlab.acquisition import we1_check
 from voltlab.acquisition.checks import be_endpoint, it_endpoint, we1_cp, we1_range, we1_scan
 
 from . import we1_current
-from .methods import METHODS
+from .methods import METHODS, acquisition_fields
 from .sample_plan import compile_sample_plan
 from .station import resolve_trial, validate
 
@@ -66,7 +66,9 @@ def resolve(row):
     row = deepcopy(row)
     tech = row["tech"]
     fields = row.get("fields")
-    required = set(METHODS[tech][1])
+    required = acquisition_fields(tech, fields)
+    if tech == "lsv" and isinstance(fields, dict) and fields.get("openCircuit", "off") != "off":
+        raise ValueError("实测开路电位居中需使用普通样品采集")
     if tech == "be" and type(fields) is dict:
         required -= {"beGuard", "auto", "sens"} - fields.keys()
     if type(fields) is not dict or fields.keys() != required:

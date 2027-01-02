@@ -25,6 +25,8 @@ def scan(tech, auto=False):
 
 
 def peer(row, fault, *, ratio_bytes=None):
+    if row["fields"].get("openCircuit") == "on":
+        return centered_peer(row, fault)
     native, program, audit = sample_route.resolve(row)
     binding = Replay(row, "stop" if fault == "stop" else None)
     w = binding.wire
@@ -67,6 +69,124 @@ def peer(row, fault, *, ratio_bytes=None):
             word = (level * t.low).to_bytes(5 if t.mode == 6 else t.mode, "little")
         w.words.append(word)
     return binding
+
+
+def centered_peer(row, fault):
+    """Synthetic +125 mV center, independently specified ±100 mV sweep."""
+    from voltlab.acquisition.ocpt_run import _packet
+
+    fields = row["fields"]
+    start, end = (".225", ".025") if float(fields["ei"]) > float(fields["ef"]) else (".025", ".225")
+    expected = dict(row, basis="raw", fields=dict(fields, openCircuit="off", ei=start, ef=end))
+    binding = peer(expected, fault, ratio_bytes=(1 << 31).to_bytes(4, "little"))
+    wire = binding.wire
+    events = wire.events
+    prefix = []
+
+    def exchange(pkt, reply=b""):
+        prefix.extend([(b"\x55", b"\x55"), (b"\xaa", b"\xaa"), (pkt, reply)])
+
+    exchange(_packet(120, 3))
+    prefix.extend(events[3:12])
+    exchange(_packet(11, 32768))
+    exchange(_packet(6, 3, 0, 3))
+    prefix.extend(events[12:15])
+    for packet in ((93, 0), (91, 1), (92, 1), (48,)):
+        exchange(_packet(*packet))
+    mv = {"unsafe": 750, "saturated": 9900}.get(fault, 125)
+    raw = round(32768 * 50000 * (1 - mv / 10000)).to_bytes(4, "little")
+    exchange(_packet(7, 9, 50000), raw[:2] if fault == "partial" else raw)
+    for packet in ((92, 0), (91, 0), (47,)):
+        exchange(_packet(*packet))
+    wire.finish_at += len(prefix) - 12
+    events[3:15] = prefix
+    return binding
+
+
+def test_lsv_centered_preview_and_old_file_defaults():
+    from voltlab.desktop.controllers import planned_capture
+    from voltlab.experiments import we1_plan
+    from voltlab.experiments.native_program import describe
+
+    row = scan("lsv")
+    f = row["fields"]
+    previous = sample_route.resolve(row)[:2]
+    del f["openCircuit"]
+    assert sample_route.resolve(row)[:2] == previous
+    f["openCircuit"] = "on"
+    p = sample_route.resolve(row)[1]
+    assert p["openCircuitSpanV"] == -0.2 and p["points"] == 100
+    assert p["previewSetpointV"] is p["requestSha256"] is p["setupSha256"] is None
+    assert describe(row)["encoding"] == "calibration"
+    row.update(basis="raw", area="")
+    for resolve in (planned_capture.resolve, we1_plan.resolve):
+        with pytest.raises(ValueError, match="开路"):
+            resolve(row)
+    f.update(ei="-.7", ef=".7")
+    with pytest.raises(ValueError, match="跨度"):
+        sample_route.checked(Replay(row, None), row, sample_route.resolve(row)[1])
+
+
+def test_lsv_centered_current_trip_keeps_raw_conversion_and_exits():
+    row = scan("lsv")
+    row["fields"].update(openCircuit="on", qt=".03")
+    binding = peer(row, "trip")
+    n, p, a = sample_route.resolve(row)
+    trace = {}
+    with pytest.raises(OSError, match="电流限值"):
+        sample_route.execute(
+            binding,
+            "COM8",
+            n,
+            p,
+            a,
+            sample_route.checked(binding, row, p),
+            trace=trace,
+            ready=lambda *_: None,
+            received=lambda *_: None,
+            cancel=lambda: False,
+        )
+    assert binding.wire.started and binding.wire.monitored > 0
+    assert trace["closed"] and trace["exit_sequence"] == "sent"
+    assert trace["quiet_setpoint_V"] == trace["digital_setpoint_V"] == pytest.approx(0.225)
+    assert trace["series"]["rejected"]["raw_hex"] == binding.wire.words[5].hex()
+
+
+@pytest.mark.parametrize("fault", ["stop", "unsafe", "saturated", "partial"])
+def test_lsv_spot_protection_before_sweep(fault):
+    row = scan("lsv")
+    row["fields"].update(openCircuit="on")
+    binding = peer(row, fault)
+    n, p, a = sample_route.resolve(row)
+    trace = {}
+
+    def run():
+        sample_route.execute(
+            binding,
+            "COM8",
+            n,
+            p,
+            a,
+            sample_route.checked(binding, row, p),
+            trace=trace,
+            ready=lambda *_: pytest.fail("should not arm"),
+            received=lambda *_: pytest.fail("data"),
+            cancel=lambda: fault == "stop" and "lsv_center" in trace,
+        )
+
+    if fault == "stop":
+        run()
+        assert trace["series"]["state"] == "cancelled"
+    else:
+        with pytest.raises((ValueError, OSError), match="保护范围|满量程|读数超时"):
+            run()
+    assert trace["closed"] and not binding.wire.started
+    assert all(s["slot"] != 13 for s in trace["steps"])
+    assert trace["exit_sequence"] == ("pending" if fault == "partial" else "sent")
+    if fault == "partial":
+        assert len(trace["steps"][-1]["reply_hex"]) == 4
+    else:
+        assert sample_route.lsv_center.verify(trace) == 15
 
 
 @pytest.mark.parametrize(

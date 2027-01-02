@@ -72,11 +72,23 @@ class PairedReceiver(Receiver):
         self.load(0x717540, 0x71B750)
 
 
-def compare(h, row, ratio=1.0):
+def compare(h, row, ratio=1.0, *, center=None):
     native, program, audit = sample_route.resolve(row)
     if ratio != 1.0:
         native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
     fields = audit["operationalPlan"]["fields"]
+    if program.get("openCircuitCenter"):
+        from .transport import OBJ as HOST
+
+        assert center is not None and center["ratio"] == ratio
+        native, fields = sample_route.lsv_center.compile_sweep(
+            audit["operationalPlan"],
+            program,
+            dict(ratio=ratio, lsv_center=center),
+            dict(minPotentialV=-10, maxPotentialV=10),
+        )
+        assert fields["ei"] == h.ocp.floats(HOST + 0x15CC, 1)[0]
+        assert fields["ef"] == h.ocp.floats(HOST + 0x15D8, 1)[0]
     a, lo, hi, up = sample_route.scan_bounds(fields)
     h.a, h.lo, h.hi, h.up = a * 1000, lo * 1000, hi * 1000, up
     h.legs, h.rate = int(fields.get("cl", 1)), float(fields["v"])
@@ -132,6 +144,47 @@ def compare(h, row, ratio=1.0):
     if h.auxiliary:
         assert charge == h.f(0x1814), (charge, h.f(0x1814))
     return n, len(h.raw)
+
+
+def verify_center(exe):
+    from unittest.mock import patch
+
+    from tests.desktop.test_sample_scan import scan
+    from voltlab.acquisition import chi660
+
+    from .ocp import Spot
+    from .replies import Replies
+
+    forbid_serial()
+    h = Receiver(exe)
+    h.ocp = Spot(exe)
+    z = 32768 * 50000
+    cal = struct.pack(
+        "<18I", *([z] * 4 + [round(z * 1.9), round(z * 1.96)] * 2 + [32768, 16384] + [z] * 8)
+    )
+    runs = points = size = 0
+    for direction in (1, -1):
+        for mv, auto in ((-273.46, False), (0, True), (154.21, True), (3628.45, False)):
+            row = scan("lsv", auto)
+            f = row["fields"]
+            f.update(openCircuit="on", si="1")
+            if direction > 0:
+                f["ei"], f["ef"] = f["ef"], f["ei"]
+            raw = sample_route.resolve(row)[2]["operationalPlan"]["fields"]
+            endpoints = tuple(float(raw[k]) for k in ("ei", "ef"))
+            expected = h.ocp.capture(cal, 0, round(z * (1 - mv / 10000)), sweep=endpoints)
+            peer = Replies(zip(h.ocp.records, h.ocp.responses, strict=True))
+            trace = {}
+            with patch.object(chi660, "sleep", lambda _: None):
+                ratio, _ = sample_route.lsv_center.measure(chi660.Link(peer, trace))
+            assert not peer.steps and not peer.in_waiting
+            center = trace["lsv_center"]
+            assert center["potential_V"] == expected
+            n, b = compare(h, row, ratio, center=center)
+            runs += 1
+            points += n
+            size += b
+    return runs, points, size
 
 
 def verify(exe):
@@ -334,11 +387,14 @@ if __name__ == "__main__":
     cases.add_argument("--wide", action="store_true")
     cases.add_argument("--fine", action="store_true")
     cases.add_argument("--auxiliary", action="store_true")
+    cases.add_argument("--center", action="store_true")
     args = parser.parse_args()
     print(
         "Native 21.02 CV/LSV matched runs, points and raw bytes",
         (
-            verify_auxiliary
+            verify_center
+            if args.center
+            else verify_auxiliary
             if args.auxiliary
             else verify_fine
             if args.fine

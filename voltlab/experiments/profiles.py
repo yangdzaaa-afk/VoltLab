@@ -47,6 +47,8 @@ class Profile:
         self.recording = []
         self.current_density = row.get("currentBasis", "absolute") == "density"
         self.d = current_rebase(row, "absolute")
+        if k == "lsv" and "openCircuit" not in self.d:
+            self.d = dict(self.d, openCircuit="off")
         self.area = float(row["area"]) if self.current_density else None
         if self.area is not None:
             self.notes.append(
@@ -198,6 +200,10 @@ class Profile:
             length = abs(last - prev) + (abs(a - targets[0]) + (n - 2) * full if n >= 2 else 0)
         else:
             a, b = self.sweep()
+            if k == "lsv" and self.is_on("openCircuit"):
+                self.notes.append(
+                    "开路电位居中。预览起止电位只确定跨度和方向，启动时实测开路电位并平移两端，越界不扫描。"
+                )
             n = self.num("segments", 1, 2, True) if k == "tafel" else 1
             targets = (b, a)
             last = targets[(n - 1) % 2]

@@ -43,7 +43,7 @@ def _range(mv, code):
 MAX_SCAN_POINTS = 256_000
 
 
-def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None):
+def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None, centered_end_v=None):
     """The editor grid and 21.02 slot 13 must agree without losing points."""
     first = hi - start if up else start - lo
     span = hi - lo
@@ -56,6 +56,8 @@ def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None):
     origin = start / 1000 if origin_v is None else origin_v
 
     def absolute(mv):
+        if centered_end_v is not None and mv != start:
+            return centered_end_v
         return single(origin + (mv - start) / 1000)
 
     a, low, high = map(absolute, (start, lo, hi))
@@ -178,6 +180,7 @@ def sweep(
     automatic=False,
     auxiliary=False,
     origin_v=None,
+    centered_end_v=None,
     end=None,
     ratio=1.0,
 ):
@@ -213,7 +216,15 @@ def sweep(
     origin = start if origin_v is None else 1000 * origin_v
     if not isfinite(origin) or abs(origin - start) > 0.500000001:
         raise ValueError("扫描起点与实际参比换算不符")
-    levels = step_levels.encode(origin, (origin + (lo - start), origin + (hi - start)), ratio)
+    targets = origin + (lo - start), origin + (hi - start)
+    if centered_end_v is not None:
+        # 0x705B95. Both endpoints are independently rounded to binary32.
+        # Deriving the far end from the rounded start perturbs slot 13's
+        # fractional bias word. Distances still use the exact entered grid.
+        if method != "LSV" or not isfinite(centered_end_v) or (1000 * centered_end_v > origin) != up:
+            raise ValueError("开路居中扫描方向与计划不符")
+        targets = tuple(sorted((origin, 1000 * centered_end_v)))
+    levels = step_levels.encode(origin, targets, ratio)
     quantum_steps = 5 if levels.coarse else 10
     if fine:
         if (step * quantum_steps).denominator != 1:
@@ -226,7 +237,9 @@ def sweep(
     span = hi - lo
     if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span or end is not None):
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
-    count = scan_count(start, lo, hi, legs, up, step, origin_v=origin_v, end=end)
+    count = scan_count(
+        start, lo, hi, legs, up, step, origin_v=origin_v, end=end, centered_end_v=centered_end_v
+    )
     speed = single(rate / 1000)
     clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
     readout = _paired_scan_data if auxiliary else _scan_data
@@ -248,7 +261,7 @@ def sweep(
         if automatic:
             setup += ((ocpt_run._packet(126, 0, 5), 100),)
     timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
-    a, bottom, top = (single((origin + (x - start)) / 1000) for x in (start, lo, hi))
+    a, bottom, top = (single(v / 1000) for v in (origin, *targets))
     unit = single(0.001 / multiplier)
     legacy = (
         int(single(top - a if up else a - bottom) / unit + 0.001),

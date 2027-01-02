@@ -14,7 +14,7 @@ from voltlab.desktop.controllers import planned_capture_targets as targets
 from voltlab.experiments import remaining_capture, sample_route, we1_plan
 from voltlab.experiments.bench_impedance import fixed_common, integer, number
 from voltlab.experiments.bench_program import PULSE_SCAN, PULSE_TIMED, configuration
-from voltlab.experiments.methods import METHODS
+from voltlab.experiments.methods import METHODS, acquisition_fields
 from voltlab.experiments.operating_plan import compile_operating_plan
 from voltlab.experiments.station import (
     resolve_phases,
@@ -109,8 +109,11 @@ def resolve(row, *, external_step=False):
         raise ValueError("台架不是样品，请勿设置电极面积或电流密度")
     method = row["tech"]
     fields = row.get("fields")
-    if not isinstance(fields, dict) or set(fields) != set(METHODS[method][1]):
+    required = acquisition_fields(method, fields) if method == "lsv" else set(METHODS[method][1])
+    if not isinstance(fields, dict) or set(fields) != required:
         raise ValueError("方案参数不完整或含额外参数，请重新核对")
+    if method == "lsv" and fields.get("openCircuit", "off") != "off":
+        raise ValueError("实测开路电位居中需使用普通样品采集")
     summary = validate([row])[0]
     raw = compile_operating_plan(row)["operationalPlan"]["fields"]
     fixed_common(raw)

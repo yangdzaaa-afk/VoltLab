@@ -44,6 +44,30 @@ def test_raw_columns_in_mixed_project(tmp_path):
         assert db.execute("select count(*) from chunks").fetchone()[0] == 6
 
 
+def test_old_sample_drafts_keep_implicit_defaults_and_reject_missing_inputs(tmp_path):
+    s = state()
+    s["draft"] = plan("lsv")
+    del s["draft"]["fields"]["openCircuit"]
+    for code, field in (
+        ("lsv", "openCircuit"),
+        ("be", "sens"),
+        ("eis", "lineHz"),
+        ("ipad", "scales"),
+        ("cp", "controlRange"),
+        ("istep", "controlRange"),
+        ("psa", "psaGuard"),
+    ):
+        draft = plan(code)
+        del draft["fields"][field]
+        s["drafts"].append([code, draft])
+    path = tmp_path / "old-fields.vlproj"
+    projects.save(path, [], s)
+    assert projects.load(path)[1] == s
+    del s["draft"]["fields"]["ei"]
+    with pytest.raises(ValueError, match="实验草稿"):
+        projects.save(path, [], s)
+
+
 def test_only_plan_and_incomplete_edit(tmp_path):
     s = state()
     s["queue"] = [plan(k) for k in METHODS]

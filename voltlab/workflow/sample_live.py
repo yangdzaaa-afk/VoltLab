@@ -438,6 +438,11 @@ class SampleStream(Stream):
             if "scan_levels" in self.trace:
                 self.info["扫描数字设定（实际参比）"] = dict(self.trace["scan_levels"])
             fields = self.audit["operationalPlan"]["fields"]
+            if self.program.get("openCircuitCenter"):
+                center = self.trace["lsv_center"]["potential_V"]
+                start, end = sample_route.lsv_center.bounds(fields, center)
+                fields = dict(fields, ei=start, ef=end)
+                self.info.update({"实测开路电位 / V": center, "居中起点 / V": start, "居中终点 / V": end})
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
                 spec, fields, sample_route.scan_bounds(fields)
             )

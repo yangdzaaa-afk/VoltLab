@@ -3,7 +3,7 @@
 GROUPS = {
     "扫描与脉冲": [
         ("cv", "循环伏安", "ei el eh pn cl v si endE qt sens auto aux"),
-        ("lsv", "线性扫描", "ei ef v si qt sens auto aux"),
+        ("lsv", "线性扫描", "ei ef openCircuit v si qt sens auto aux"),
         ("scv", "阶梯波伏安", "ei ef si segments period sample qt sens"),
         ("tafel", "Tafel 扫描", "ei ef segments slow si hold qt sens auto"),
         ("dpv", "差分脉冲伏安", "ei ef si amp width sample period qt sens"),
@@ -152,6 +152,7 @@ OPTIONS = {"pn": [("p", "正向"), ("n", "负向")]}
 for key, label, choices in [
     ("auto", "自动量程", BOOL),
     ("aux", "同步辅助信号", BOOL),
+    ("openCircuit", "以开路电位为扫描中心", BOOL),
     ("open1", "首步开路", BOOL),
     ("open2", "第二组清洗开路", BOOL),
     ("electrode", "工作电极 1", [("on", "接通"), ("off", "断开")]),
@@ -211,6 +212,7 @@ def acquisition_fields(tech, fields):
         "psa": "psaGuard",
         "be": "sens",
         "ipad": "scales",
+        "lsv": "openCircuit",
     }.get(tech)
     if optional and isinstance(fields, dict) and optional not in fields:
         required.remove(optional)

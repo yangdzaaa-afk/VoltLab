@@ -62,6 +62,8 @@ def _host_inputs(method, f):
     else:
         values.update({"0x1604": f["dt"], "0x1620": f["duration"]})
     ints = {"0x12F0": NUMBER[method]}
+    if method == "LSV" and f.get("openCircuit") == "on":
+        ints["0xFC8"] = 1
     # Only the 12 decade sensitivities were independently checked via
     # the native range_pair() function. Never round another value to a
     # supported hardware range; this is a candidate, not range selection.
@@ -88,7 +90,7 @@ def _bench_equivalent(row, f, samples):
     """
     from voltlab.acquisition import dummy
 
-    if row.get("macro") or row.get("legacyFields") is not None:
+    if row.get("macro") or row.get("legacyFields") is not None or f.get("openCircuit") == "on":
         return None
     if f["sens"] != 1e-4 or f["qt"] != 0 or f["aux"] != "off":
         return None
@@ -201,6 +203,8 @@ def compile_sample_plan(row):
         unresolved.append("指定末段终点仅计入名义时序，原厂末段覆盖尚未核验")
     if f.get("auto") == "on":
         unresolved.append("自动量程的实际切换和接收分支尚未核验")
+    if f.get("openCircuit") == "on":
+        unresolved.append("开路电位居中须在本次采集连接上读取，输入的起止电位仅确定跨度和方向")
     if f["aux"] == "on":
         unresolved.append("辅助信号的完整实时采集分支尚未核验")
     if f.get("charge") is not None:

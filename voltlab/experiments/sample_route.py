@@ -20,6 +20,7 @@ from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
 from voltlab.experiments import (
+    lsv_center,
     sample_be,
     sample_current,
     sample_ecn,
@@ -234,6 +235,11 @@ def resolve(row):
         raise ValueError("HMV 已编码转速表。非零转速尚需核对旋转控制器及反馈，未输出")
     step_data = sample_steps.describe(native, raw) if raw["tech"] in sample_steps.METHODS else {}
     scan_data = step_levels.sweep_levels(native, 1.0) if method in ("CV", "LSV") else {}
+    centered = method == "LSV" and f.get("openCircuit") == "on"
+    if centered:
+        scan_data = dict(
+            openCircuitCenter=True, openCircuitSpanV=float(number(f["ef"]) - number(f["ei"]))
+        )
     mixed = method == "SSF"
     if mixed and native.deferred:
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
@@ -265,11 +271,12 @@ def resolve(row):
             interval=t.interval,
             points=t.count,
             mode=t.mode,
-            requestSha256=sha256(native.request).hexdigest(),
-            setupSha256=sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
+            requestSha256=None if centered else sha256(native.request).hexdigest(),
+            setupSha256=None if centered else sha256(b"".join(p for p, _ in native.setup)).hexdigest(),
             hardwareVerified=False,
             requiresDeviceRatio=(
-                raw["tech"] in sample_pulse.WAVES
+                centered
+                or raw["tech"] in sample_pulse.WAVES
                 or step_data.get("stepBias", False)
                 or scan_data.get("scanBias", False)
                 or method == "HMV"
@@ -278,7 +285,7 @@ def resolve(row):
                 or method.lower() in sample_pulse.TIMED
                 and number(f["ei"]) != 0
             ),
-            previewSetpointV=setpoint(native, method, 1.0),
+            previewSetpointV=None if centered else setpoint(native, method, 1.0),
             **(dict(quietSeconds=quiet_seconds) if quiet_seconds else {}),
         ),
         audit,
@@ -433,7 +440,12 @@ def checked(binding, row, program):
         )
         if "stepResolutionMV" in program:
             potentials.extend((program["connectedV"], program["initialProgramV"]))
-    if row["tech"] in ("cv", "lsv"):
+    if program.get("openCircuitCenter"):
+        # Absolute endpoints are unknown until the open-circuit acquisition.
+        if abs(program["openCircuitSpanV"]) > limit["maxPotentialV"] - limit["minPotentialV"] + 1e-12:
+            raise ValueError("扫描跨度大于保护窗口，无法以开路电位居中")
+        potentials = []
+    elif row["tech"] in ("cv", "lsv"):
         start, low, high, _ = scan_bounds(raw)
         delta = program["previewSetpointV"] - start
         if "scanResolutionMV" in program:
@@ -541,9 +553,12 @@ def execute(
         fw = trace.get("firmware", {})
         if (fw.get("version"), fw.get("revision")) != ("22.02", "2022-10-11"):
             raise ValueError("样品固件版本或日期不符")
-        ratio, rows = link.read_calibration()
+        if program.get("openCircuitCenter"):
+            ratio, rows = lsv_center.measure(link)
+        else:
+            ratio, rows = link.read_calibration()
         trace.update(ratio=ratio, calibration=link.calibration)
-        if link.profile() != 0:
+        if not program.get("openCircuitCenter") and link.profile() != 0:
             raise ValueError("样品设备配置与当前 ADC 编码不符")
         trace["opened"] = True
         baseline = tuple(
@@ -661,7 +676,13 @@ def _execute_adc(
 ):
     # The sample plan hashes are for the nominal ratio, not authority to
     # reuse a DAC word from another device. Bind only after calibration.
-    native = adc(audit["operationalPlan"], ratio=ratio)
+    if program.get("openCircuitCenter"):
+        if cancel():
+            trace["series"]["state"] = "cancelled"
+            return
+        native, _ = lsv_center.compile_sweep(audit["operationalPlan"], program, trace, envelope)
+    else:
+        native = adc(audit["operationalPlan"], ratio=ratio)
     wave = None
     if isinstance(native, sine.Scan):
         wave = sine.bound_wave(native, trace["calibration"], envelope)

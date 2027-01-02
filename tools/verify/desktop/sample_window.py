@@ -42,6 +42,7 @@ def main(
     fast_steps=False,
     scan_clocks=False,
     fine_lsv=False,
+    center_lsv=False,
     adc_stop=False,
     wide_scans=False,
     wide_steps=False,
@@ -101,6 +102,8 @@ def main(
             row["fields"].update(dt=it_dt, duration=it_duration)
         if auxiliary_it and tech == "it":
             row["fields"].update(aux="on", duration="3")
+        if center_lsv and tech == "lsv":
+            row["fields"]["openCircuit"] = "on"
         if fine_lsv and tech == "lsv":
             row["fields"].update(v="50", si=".3", ef=".2047", auto="off")
         if scan_clocks and tech == "cv":
@@ -1653,6 +1656,8 @@ def main(
             until("!document.querySelector('#runPlanSample').hidden", "review " + method)
             click("#runPlanSample")
             until(visible("Windows synthetic USB"), "reviewed")
+            if center_lsv and method == "lsv":
+                assert ev(visible("以本次开路电位为中心"))
             if auxiliary_scans:
                 assert ev(visible("同步记录辅助输入电压"))
             assert len(calls) == ordinal
@@ -1706,6 +1711,12 @@ def main(
                 assert abs(name.source["方案折算电位 / V vs. RHE"][-1] - 0.205) < 1e-7
             elif method == "lsv":
                 assert len(set(name.source["量程码"])) == 3
+                if center_lsv:
+                    assert settings["conditionsFrom"]["fields"]["openCircuit"] == "on"
+                    assert abs(name.metadata["实测开路电位 / V"] - 0.125) < 1e-7
+                    assert abs(x[0] - 0.224) < 2e-7 and abs(x[-1] - 0.026) < 2e-7
+                    assert abs(name.source["方案折算电位 / V vs. RHE"][0] - 0.524247) < 2e-7
+                    print("Centered LSV reopened", len(x), x[0], x[-1], flush=True)
             elif scan_clocks:
                 assert s.trace["series"]["conversions"] == 2600
                 assert len(name.source["原码字节 96–100 / LE"]) == 130
@@ -1828,6 +1839,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Stop before two complete readings, then inspect the saved first reading",
     )
+    mode.add_argument("--center-lsv", action="store_true", help="Center LSV using the measured OCP")
     mode.add_argument(
         "--fine-lsv",
         action="store_true",

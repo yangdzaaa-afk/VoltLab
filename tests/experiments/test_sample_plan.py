@@ -65,6 +65,14 @@ def test_cv_vertices_and_final_direction(up, segments):
     assert partial["nominal"]["sampleCount"] == (5 if segments == 1 else nominal["sampleCount"] - 10)
 
 
+def test_centered_lsv_does_not_report_an_unshifted_fixed_request():
+    row = raw_plan("lsv", ei="-0.01", ef="0.01", v="20", si="1", openCircuit="on")
+    plan = compile_sample_plan(row)
+    assert plan["hostInputEvidence"]["integer"]["0xFC8"] == 1
+    assert plan["nominal"]["openCircuitSpanV"] == 0.02
+    assert plan["benchPrimaryAudit"] is None
+
+
 def test_rhe_lsv_is_converted_only_once():
     row = setup_row("lsv")
     row["ref"] = {"kind": "total", "offset": 0.8}

@@ -475,9 +475,13 @@ class Link:
                     self.aligned = True
                     return None
                 step["bytes"] = len(data)
-                if current_monitor or (
-                    series.get("load") == "sample"
-                    and series.get("spec", {}).get("method") in ("ACV", "SHACV", "FTACV", "HMV")
+                if (
+                    current_monitor
+                    or series.get("state") == "lsv_center"
+                    or (
+                        series.get("load") == "sample"
+                        and series.get("spec", {}).get("method") in ("ACV", "SHACV", "FTACV", "HMV")
+                    )
                 ):
                     step["reply_hex"] = data.hex()
                 if len(data) != size or perf_counter() - began > timeout:

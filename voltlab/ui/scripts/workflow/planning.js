@@ -92,6 +92,7 @@ const planCatalogLabels = Object.freeze({
   "沉积时间 / s": "Deposition time / s",
   "自动量程": "Auto range",
   "同步辅助信号": "Simultaneous auxiliary signal",
+  "以开路电位为扫描中心": "Center sweep on measured open-circuit potential",
   "首步开路": "First step open circuit",
   "第二组清洗开路": "Second cleaning open circuit",
   "工作电极 1": "Working electrode 1",
@@ -459,7 +460,9 @@ function samplePreparation(nominal) {
         ? ''
         : planLabel(' 或 |Q| ≥ ', ' or |Q| ≥ ') + unit(cutoff.chargeC, 'C') + planLabel('（先达到）', ' (whichever comes first)')))
   } else {
-    add('实际起点 → 最终终点（原始参比）', 'Start → final endpoint (raw reference)', unit(nominal.startV, 'V') + ' → ' + unit(nominal.endV, 'V'))
+    if (nominal.openCircuitCenter)
+      add('实测开路电位居中 · 扫描跨度', 'Span centered on measured OCP', unit(Math.abs(nominal.openCircuitSpanV), 'V'))
+    else add('实际起点 → 最终终点（原始参比）', 'Start → final endpoint (raw reference)', unit(nominal.startV, 'V') + ' → ' + unit(nominal.endV, 'V'))
     if (nominal.segments != null)
       add('设定扫描下限 / 上限（原始参比）', 'Configured lower / upper sweep limits (raw reference)', unit(nominal.lowV, 'V') + ' / ' + unit(nominal.highV, 'V'))
     add('起始扫描方向', 'Initial scan direction', nominal.direction === 'increasing'

@@ -26,7 +26,7 @@ def reading(data, coeff):
     return dict(raw=code, zero=z, gain=g, potential_V=potential, near_limit=abs(potential) >= 9.8)
 
 
-def measure(link):
+def measure(link, *, expected_profile=None):
     """Execute only the separate menu operation. No initial bias or sweep input."""
     # The first delay also covers the 20 ms calibration object setup and the
     # 50 ms delay in its reference factor path.
@@ -35,6 +35,8 @@ def measure(link):
     link.request(bytes((11, 0, 1, 0, 0, 128)), wait_ms=12)
     link.request(bytes((6, 0, 3, 0, 3, 0, 0, 0, 3, 0)), wait_ms=100)
     profile = link.profile()
+    if expected_profile is not None and profile != expected_profile:
+        raise ValueError("开路电位测量配置与样品通路不符，未开始扫描")
     link.request(bytes((93, 0, 1, 0, 0, 0)), wait_ms=3)
     link.trace["exit_sequence"] = "pending"
     try:

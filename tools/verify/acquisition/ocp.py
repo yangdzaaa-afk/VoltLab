@@ -86,7 +86,7 @@ class Spot(Scale):
             value = struct.unpack("<f", struct.pack("<I", arg))[0]
             self.waits.append((len(self.frames), value))
 
-    def capture(self, adc, status, measurement, ref=1 << 31):
+    def capture(self, adc, status, measurement, ref=1 << 31, *, sweep=None):
         self.reset()
         self.frames = []
         self.waits = []
@@ -116,13 +116,26 @@ class Spot(Scale):
         self.run(0x6FFD09, end=0x6FFD18)
         self.run(0x6FFE4F, end=0x6FFE82)
         self.put(OBJ + 0x12F4, 660)
-        self.run(0x70CF00, end=RETURN + 6)
+        if sweep is None:
+            self.run(0x70CF00, end=RETURN + 6)
+        else:
+            # Parameter 646/1114 -> 0x6CB720 +28 -> 0x4E49FF +8006BC
+            # -> 0x4E6A18 +FC8 on the actual run object at EBP-325C.
+            self.load(0x705B5C, 0x705C86)
+            self.load(0xC09340, 0xC09348)
+            self.put(bp - 0x27C, OBJ)
+            self.put(OBJ + 0x12F0, 1)
+            self.put(OBJ + 0xFC8, 1)
+            a, b = sweep
+            self.em.mem_write(OBJ + 0x15CC, struct.pack("<f", a))
+            self.em.mem_write(OBJ + 0x15D8, struct.pack("<3f", b, max(a, b), min(a, b)))
+            self.run(0x705B5C, end=0x705C86)
         assert not self.pending and self.cursor == len(self.rx)
         self.records = [
             bytes(self.tx[k:j])
             for (_, k, _), j in zip(self.frames, [r[1] for r in self.frames[1:]] + [len(self.tx)])
         ]
-        return self.floats(RETURN + 16, 1)[0]
+        return self.floats(RETURN + 16 if sweep is None else OBJ + 0x15E4, 1)[0]
 
 
 def verify(exe, n=256):

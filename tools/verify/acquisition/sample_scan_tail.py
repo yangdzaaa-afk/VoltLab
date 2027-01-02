@@ -38,6 +38,11 @@ def compare(exe, path):
     series, stop = trace["series"], trace["stop"]
     native, program, audit = sample_route.resolve(name.metadata["实验方案"])
     f = audit["operationalPlan"]["fields"]
+    if program.get("openCircuitCenter"):
+        sample_route.lsv_center.verify(trace)
+        native, f = sample_route.lsv_center.compile_sweep(
+            audit["operationalPlan"], program, trace, trace["envelope"]
+        )
     spec = series["spec"]
     assert trace["source"] == "sample-usb" and trace["closed"]
     assert axis == "E" and spec["method"] in ("CV", "LSV")
