@@ -64,6 +64,7 @@ const api=async(command,params)=>{
   calls.push([command,structuredClone(params)])
   if(command==='guide') return structuredClone(fixture[params.language])
   if(command==='guideSetting') {assert.equal(JSON.stringify(params),experiment);return structuredClone(fixture.summary)}
+  if(command==='estimate' && params.rule==='reverse') return structuredClone(fixture.reverse)
   if(command==='estimate'){ assert.equal(params.rule,'ac'); return structuredClone(fixture.estimate) }
   throw Error('Unexpected bridge command '+command)
 }
@@ -82,6 +83,13 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
   assert(controls.helpWindow.open); assert.equal(article().dataset.topic,'method-cv')
   assert.match(article().textContent,/循环伏安/)
   assert.equal(controls.helpCategories.children.length,3)
+  search('双阶跃反向扩散电流');button(controls.helpList,'calc-reverse').click()
+  await delay()
+  assert.match(article().textContent,/反向电流/)
+  assert(fixture.reverse.value<0)
+  assert.equal(article().querySelectorAll('strong').at(-1).textContent,
+    Number(fixture.reverse.value.toPrecision(7))+' µA')
+  assert.equal(calls.filter(x=>x[0]==='estimate').at(-1)[1].values.forward,'0.5')
   // Query English aliases even in Chinese mode. Open the actual OPJU operation.
   search('project events');button(controls.helpList,'plots').click()
   assert.match(article().textContent,/原生 Origin 工程 OPJU/)

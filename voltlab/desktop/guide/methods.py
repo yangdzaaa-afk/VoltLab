@@ -2,38 +2,44 @@
 
 from voltlab.experiments.methods import CODES, GROUPS, PAGES
 
+SWEEP_RULES = (
+    "randles surface levich koutecky scan_charge cv_width surface_width irrev_width thin thin_irrev "
+    "surface_irrev cv_irrev cv_irrev_peak thin_peak linear cv_half ads_peak ads_irrev_peak preceding "
+    "preceding_half following catalytic"
+)
+
 # Time below is for the active stage unless a note explicitly includes quiet time.
 # The displayed numbers come from experiments.station.program, never from this text.
 METHOD_INFO = {
     "cv": (
         "t扫 = Σ |E终 − E始| / v　　Δt = ΔE / v",
         "沿起扫方向逐段计算。首段从初始电位出发，末段可以提前停在设定终点。两段常构成一次往返。检查起扫方向和圈数后再比较峰位。",
-        "randles surface",
+        SWEEP_RULES,
     ),
     "lsv": (
         "t扫 = |E终 − E始| / v　　Δt = ΔE / v",
         "把扫速和电位间隔换成相同的电位单位。扫速翻倍时，同一电位范围的扫描用时减半。只对传质和动力学条件适用的区间使用下面的关系。",
-        "randles levich",
+        SWEEP_RULES + " strip mercury_strip",
     ),
     "scv": (
         "v平均 = ΔE / P　　t扫 = 步数 × 周期 P",
         "每级末端取样，采样窗不得超过半个阶梯周期。不能整除时预览把最后一级缩短至终点。阶梯程序的取样窗口与连续线性扫描不同。",
-        "",
+        "half_wave wave drop_end drop_mean drop_cap drop_cap_mean",
     ),
     "tafel": (
         "η = a + b log₁₀(|j| / j单位)",
         "实验设计先按扫速估计时长，往返时另计折返停留。分析时只选同一反应支近似线性的区间，检查电流正负号、面积、RHE 换算与 iR 修正。多条曲线需确认共同标度后分别拟合、核对测点与各自系数；改变电位参比后重新确认拟合区间和平衡电位。斜率单位为 mV/dec。",
-        "tafel",
+        "tafel overpotential tafel_net",
     ),
     "dpv": (
         "P = t基底 + t脉冲　　v平均 = ΔE / P",
         "比较脉冲前和脉冲末的采样窗。负振幅会改变脉冲方向。脉冲幅值、阶梯步长和采样延时是三个不同的量。",
-        "pulse",
+        "pulse dp_peak dp_width",
     ),
     "npv": (
         "t基底 = P − t脉冲",
         "每轮先回到起始电位，再将脉冲推至下一个电位，靠近脉冲末端采样。自动测量可选 S 形波，检查波前和平台是否都有足够点数。",
-        "normal",
+        "normal half_wave",
     ),
     "dnpv": (
         "t基底 = P − t₁ − t₂",
@@ -43,12 +49,12 @@ METHOD_INFO = {
     "swv": (
         "P = 1 / f　　t半 = 1 / (2f)　　v平均 = ΔE f",
         "同一级电位上有正向和反向两个半周期。分析差值峰时请确认左侧通道。对照单个方向的电流能帮助判断差值的来源。",
-        "",
+        "square",
     ),
     "acv": (
         "E(t) = E阶梯 + ΔE sin(2πft)",
         "交流激励叠加在每级直流电位上。每级需容纳至少一个完整周期。注意区分基频响应、同相与正交分量，以及交流峰值与峰峰值。",
-        "ac",
+        "ac half_wave phase",
     ),
     "shacv": (
         "f响应 = 2f激励",
@@ -63,27 +69,27 @@ METHOD_INFO = {
     "hmv": (
         "r(t) = [√r₀ + √r调 sin(2πft)]²",
         "每周期 200 个转速设定值。第一点在起始电位加一步处，余量不足一步时不补点。试读使用两路合成信号做有符号差分。转速为设定值，未驱动外设。",
-        "levich",
+        "levich koutecky mod_amp mod_current mod_speed",
     ),
     "it": (
         "N = ⌊t采集 / Δt⌋",
         "恒电位记录电流随时间的变化。积分时使用采样时刻并核对电流方向。只有满足扩散控制等前提时才用下式估算电流。",
-        "cottrell",
+        "cottrell charging",
     ),
     "ca": (
         "N = 步数 × ⌊t阶跃 / Δt⌋",
         "从初始电位按起始方向跳至高限或低限。比较不同阶跃时，各段时间从对应的跳变重新计起，反向阶跃受前一段的浓度分布影响。",
-        "cottrell",
+        "cottrell reverse reverse_ratio charging reverse_charge",
     ),
     "cc": (
         "Q(t) = ∫ I(t) dt　　Q总 = Q扩散 + Q双电层 + Q吸附",
         "电位切换产生的双电层充电和吸附项都可能影响截距。对扩散段可核对电量与时间平方根的关系。原始列已是电量时请勿再次作电流积分。",
-        "anson faraday",
+        "anson faraday total_charge reverse_charge",
     ),
     "be": (
         "Q = ∫ I(t) dt",
         "分开预电解和正式电解。预览的时长用于观察设定电位，实际结束取决于电流等判据。注意核对电流方向、目标反应和法拉第效率。",
-        "faraday decay",
+        "faraday decay charging log_decay",
     ),
     "dpa": (
         "P = t清洗 + t₁ + t₂",
@@ -118,17 +124,17 @@ METHOD_INFO = {
     "eis": (
         "N = ⌈每十倍频程点数 × log₁₀(f高 / f低)⌉ + 1",
         "频率按对数步进，末点落在下限。Nyquist 图纵轴使用 −Im Z。变换到 Bode 视图后先检查频率范围，拟合需同时检查残差。",
-        "corner rct",
+        "corner rct half_wave phase warburg zw faradaic cell_real cell_imag",
     ),
     "impt": (
         "N = ⌊t记录 / Δt记录⌋",
         "在固定频率下观察阻抗随时间的变化。记录间隔和交流周期各有含义，单一频率的时间序列无法替代完整频谱。",
-        "",
+        "warburg zw faradaic cell_real cell_imag",
     ),
     "impe": (
         "N = ⌈|E终 − E始| / ΔE⌉ + 1",
         "在固定频率改变直流偏置，点数包含起点和终点。波形横轴为点号，真实耗时还取决于逐点稳定及测量过程。",
-        "",
+        "warburg zw faradaic cell_real cell_imag",
     ),
     "ocp": (
         "N = ⌊t记录 / Δt⌋",
@@ -143,7 +149,7 @@ METHOD_INFO = {
     "cp": (
         "N时间优先 = Σ ⌊t段 / Δt⌋",
         "恒流段记录电位，限位保持段记录电流。时间优先也可能因提前达到限值而换向。快速采样时两段共用量程，检查小电流是否低于输出分辨率。",
-        "sand",
+        "sand quarter chrono chrono_irrev",
     ),
     "cpcr": (
         "t斜坡 = |I终 − I始| / |dI/dt|",
@@ -153,12 +159,12 @@ METHOD_INFO = {
     "istep": (
         "N = 重复次数 × Σ ⌊t步 / Δt⌋",
         "可从 Excel 或 Origin 粘贴电流和时长两列数字。超过点数上限会延长记录间隔，短于 1 ms 或一个采样周期的步骤会跳过。共用量程时核对最小电流的分辨率。",
-        "",
+        "quarter chrono chrono_irrev",
     ),
     "psa": (
         "t示意 = t沉积 + t静置 + t溶出预览",
         "沉积阶段按读数时刻观察电流，溶出阶段按采样间隔观察电位。预览只画溶出电流幅值，溶出用时随实际响应而变。",
-        "",
+        "quarter chrono chrono_irrev",
     ),
 }
 

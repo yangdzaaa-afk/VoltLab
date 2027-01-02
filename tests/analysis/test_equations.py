@@ -28,9 +28,17 @@ def test_each_equation_requires_finite_inputs(key):
     model = RULES[key]
     d = model.description(key)
     assert d["expression"] and d["name"] and d["unit"] and d["condition"]
-    assert result(key) > 0
+    assert (
+        result(key) < 0
+        if key in {"reverse", "overpotential", "linear", "log_decay", "thin_peak", "tafel_net"}
+        else result(key) > 0
+    )
     for field in d["fields"]:
-        for v in ("", "zero", float("nan"), "inf", None, False, -273.15 if field["key"] == "temp" else 0):
+        invalid = ["", "zero", float("nan"), "inf", None, False]
+        spec = INPUTS[field["key"]]
+        if not spec.signed:
+            invalid.append(-273.15 if field["key"] == "temp" else (-1 if spec.zero else 0))
+        for v in invalid:
             with pytest.raises(ValueError):
                 result(key, **{field["key"]: v})
     with pytest.raises(ValueError):

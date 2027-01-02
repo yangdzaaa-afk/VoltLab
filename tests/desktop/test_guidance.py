@@ -7,7 +7,7 @@ import pytest
 
 from tests.experiments.test_station import setup_row
 from voltlab import __version__
-from voltlab.analysis.equations import RULES
+from voltlab.analysis.equations import RULES, evaluate
 from voltlab.desktop.app import Api
 from voltlab.experiments.methods import CODES, METHODS, PAGES
 from voltlab.experiments.station import program
@@ -18,7 +18,7 @@ def test_complete_search_index_links_and_calculations(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions, "home", lambda: tmp_path)
     api = Api()
     topics = api._dispatch("guide", None)
-    assert Counter(t["category"] for t in topics) == {"使用帮助": 14, "实验方法": 31, "公式试算": 14}
+    assert Counter(t["category"] for t in topics) == {"使用帮助": 14, "实验方法": 31, "公式试算": 64}
     by_id = {t["id"]: t for t in topics}
     assert len(by_id) == len(topics)
     assert __version__ in by_id["about"]["articles"][0][0]
@@ -31,7 +31,8 @@ def test_complete_search_index_links_and_calculations(monkeypatch, tmp_path):
             assert key in RULES and item["related"]
             args = {v["key"]: v["example"] for v in calc["fields"]}
             result = api._dispatch("estimate", dict(rule=key, values=args))
-            assert result["value"] > 0 and result["unit"] == calc["unit"]
+            assert result["unit"] == calc["unit"]
+            assert result["value"] == evaluate(calc["key"], args)["value"]
             assert not api.call("estimate", dict(rule=key, values={}))["ok"]
         if "code" in item:
             method = item["id"].removeprefix("method-")

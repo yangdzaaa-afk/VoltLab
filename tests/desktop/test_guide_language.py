@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.experiments.test_station import setup_row
+from voltlab.analysis.equations import evaluate
 from voltlab.desktop.app import Api
 from voltlab.workflow import sessions
 
@@ -44,7 +45,7 @@ def test_all_help_topics_bilingual_with_identical_scientific_keys(tmp_path, monk
     api = Api()
     original = response(api, "guide", None)
     zh, en = (catalog(api, lang) for lang in (ZH, EN))
-    assert len(original) == len(zh) == len(en) == 59
+    assert len(original) == len(zh) == len(en) == 109
     assert response(api, "readUiLanguage", None)["language"] == ZH
     for obj, ch, eng in zip(original, zh, en, strict=True):
         assert {k: v for k, v in ch.items() if k != "searchAliases"} == obj
@@ -64,7 +65,8 @@ def test_all_help_topics_bilingual_with_identical_scientific_keys(tmp_path, monk
             ]
             values = {f["key"]: f["example"] for f in two["fields"]}
             result = response(api, "estimate", {"rule": two["key"], "values": values})
-            assert result["value"] > 0 and result["unit"] == two["unit"]
+            assert result["unit"] == two["unit"]
+            assert result["value"] == evaluate(two["key"], values)["value"]
     by_id = {t["id"]: t for t in en}
     assert "not identify a non-Faradaic region" in str(by_id["reference"]["articles"])
     assert "template-free writing or direct BIN writing" in str(by_id["tables"]["articles"])
@@ -114,6 +116,12 @@ def test_actual_help_open_search_calculation_and_language_reopen(tmp_path, monke
     calc = next(t["calculator"] for t in payload[EN] if t["id"] == "calc-ac")
     payload["estimate"] = response(
         api, "estimate", {"rule": calc["key"], "values": {f["key"]: f["example"] for f in calc["fields"]}}
+    )
+    reverse = next(t["calculator"] for t in payload[ZH] if t["id"] == "calc-reverse")
+    payload["reverse"] = response(
+        api,
+        "estimate",
+        {"rule": "reverse", "values": {f["key"]: f["example"] for f in reverse["fields"]}},
     )
     fixture = tmp_path / "help.json"
     fixture.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
