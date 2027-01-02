@@ -59,7 +59,7 @@ class Profile:
             )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
-        if k in ("cp", "cpcr", "istep"):
+        if k in ("cp", "cpcr", "istep", "ocp"):
             self.legacy_clock = "clockPolicy" not in self.d
             self.d.setdefault("clockPolicy", FIELDS["clockPolicy"][1])
         # Pre-existing plans keep the exact legacy relay and monitor count.
@@ -703,7 +703,45 @@ class Profile:
         )
         if dt > duration and k != "be":
             raise ValueError("采样周期超过时长")
+        if k == "ocp" and dt < 0.00035:
+            from voltlab.acquisition.checks.native_adc import open_clock
+
+            from .current_design import interval_label
+            from .sample_ocp import count_mismatch
+
+            try:
+                selection = open_clock(dt, duration)
+            except ValueError as exc:
+                self.warnings.append(str(exc))
+            else:
+                effective = dt * selection.multiplier
+                expected = intervals(duration, effective)
+                if selection.timer.count != expected:
+                    self.warnings.append(
+                        count_mismatch(effective, duration, selection.timer.count, expected)
+                    )
+                if selection.multiplier > 1:
+                    original = intervals(duration, dt)
+                    label = interval_label(round(effective * 1e6))
+                    if selection.wrapped_count is not None:
+                        self.warnings.append(
+                            f"原厂 32 位计数回绕会误发 {selection.wrapped_count} 点。倍增按完整时长重算，不采用截断值"
+                        )
+                    if self.d["clockPolicy"] == "native":
+                        self.recording.extend([("输入点数", f"{original:,} 点"), ("实际采样间隔", label)])
+                        self.notes.append(
+                            f"原厂缓存超限，采样间隔按输入的 {selection.multiplier} 倍执行，初始滤波设置不变"
+                        )
+                        dt = effective
+                    else:
+                        self.warnings.append(
+                            f"开路仪器缓存超过 262120 点，原设置未改变。选择按原厂倍增后使用 {label}，预计 {selection.timer.count:,} 点"
+                        )
         self.samples = intervals(duration, dt)
+        if k == "ocp":
+            self.ocp_interval = dt
+        if k == "ocp" and self.d["clockPolicy"] == "native":
+            self.recording.append(("预计末点", f"{self.samples * dt:.12g} s · {self.samples:,} 点"))
         if k == "ecn":
             from voltlab.acquisition.checks.noise import point_count
 
@@ -715,10 +753,13 @@ class Profile:
         if k in ("ocp", "ecn"):
             if self.samples > 5_000_000:
                 self.warnings.append("超出本机单次采集 500 万点容量。请确认时长与采样间隔，原设置未改变")
-            if k == "ocp" and dt < 0.00035:
+            if k == "ocp" and dt < 0.00199999 / 6:
                 self.notes.append("高速开路电位先在仪器缓存，再回传读数。电位提醒依据收到的数据更新")
             self.add(self.quiet, 0)
-            self.add(self.duration, self.samples)
+            self.add(
+                self.samples * dt if k == "ocp" and self.d["clockPolicy"] == "native" else self.duration,
+                self.samples,
+            )
             self.axis = "Sampling intervals"
             if self.quiet:
                 self.phase("静置", self.quiet)

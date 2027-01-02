@@ -314,6 +314,7 @@ def resolve_timed(row):
         )
     settings.update(points=form.samples, quiet=form.quiet)
     if form.tech == "ocp":
+        settings["interval"] = form.ocp_interval
         return dict(**settings, low=float(raw["el"]), high=float(raw["eh"]))
     if form.tech == "it":
         return dict(**settings, level=float(raw["ei"]), sensitivity=form.num("sens"))

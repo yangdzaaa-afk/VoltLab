@@ -82,7 +82,14 @@ def test_ocp_fault_blocks_next_output(api, sample):
 
 
 @pytest.mark.parametrize("sample", ["stop"], indirect=True)
-@pytest.mark.parametrize("fields", [{}, {"dt": ".00005", "duration": ".005"}])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"dt": ".00005", "duration": ".005"},
+        {"dt": ".000001", "duration": "4295.1", "clockPolicy": "native"},
+    ],
+)
 def test_ocp_operator_stop(api, sample, fields):
     from time import monotonic, sleep
 
@@ -99,6 +106,12 @@ def test_ocp_operator_stop(api, sample, fields):
     step = worklist.load(g["key"])["steps"][0]
     items, _, state = sessions.load(worklist.record_path(step))
     assert state == "stopped" and len(items[0][1][1]) == 4
+    if fields.get("clockPolicy"):
+        name, (_, x, _, _) = items[0]
+        assert name.metadata["原厂回绕点数"] == 132812
+        assert name.metadata["计划点数"] == 131076
+        assert name.metadata["间隔倍数"] == 32768
+        assert np.array_equal(x, np.arange(1, 5) * 0.032768)
     trace = items[0][0].metadata["样品采集核查"]
     assert trace["stop"]["sent"] == 2 and trace["stop"]["marker_bytes"] == 11
 
@@ -120,6 +133,91 @@ def test_day_plan_streams_without_shortening_the_record(api, sample):
     assert np.array_equal(
         name.source["原码字节 1–5 / LE"], [int.from_bytes(v, "little") for v in calls[0].words]
     )
+
+
+def test_adjusted_ocp_clock_survives_review_usb_and_reopen(api, sample):
+    from voltlab.workflow import sample_receipt
+
+    row = experiment(dt="0.000008", duration="2.097152", clockPolicy="native")
+    g, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p), timeout=60)
+    assert out["state"] == "running", (api._session.error, out)
+    group = worklist.load(g["key"])
+    step = group["steps"][0]
+    path = worklist.record_path(step)
+    items, opts, state = sessions.load(path)
+    name, (_, x, y, _) = items[0]
+    assert opts["conditionsFrom"] == row and state == "complete"
+    assert len(y) == 131072 and len(sample[0]) == 1
+    assert name.metadata["输入间隔 / s"] == 8e-6 and name.metadata["间隔倍数"] == 2
+    assert name.metadata["采样间隔 / s"] == 16e-6 and name.metadata["输入点数"] == 262144
+    assert np.array_equal(x, np.arange(1, len(x) + 1) * 16e-6)
+    assert np.array_equal(
+        name.source["原厂采样时间 / s"], (np.arange(1, len(x) + 1) * float(np.float32(16e-6))).astype("f")
+    )
+    assert np.array_equal(
+        name.source["原码字节 1–2 / LE"], np.frombuffer(b"".join(sample[0][0].words), "<u2")
+    )
+    name.metadata["间隔倍数"] = 4
+    with pytest.raises(ValueError):
+        sample_receipt.inspect(group, step, items, opts, state, sessions.describe(path))
+
+
+@pytest.mark.parametrize(
+    "us,seconds,factor,n,mode",
+    [
+        (1, 0.262121, 2, 131060, 0),
+        (8, 3.2, 2, 200000, 1),
+        (25, 26, 4, 260000, 1),
+        (300, 300, 4, 250000, 2),
+        (1, 4295.1, 32768, 131076, 4),
+        (1, 500000, 2097152, 238418, 5),
+        (300, 500000, 8192, 203450, 5),
+    ],
+)
+def test_adjusted_ocp_preserves_original_filters(us, seconds, factor, n, mode):
+    from hashlib import sha256
+
+    from voltlab.acquisition.checks.native_adc import open_circuit
+    from voltlab.experiments import native_program, station
+
+    dt = us / 1e6
+    params = dict(dt=str(dt), duration=str(seconds))
+    legacy = experiment(**params)
+    del legacy["fields"]["clockPolicy"]
+    for rejected in (legacy, experiment(**params, clockPolicy="exact")):
+        with pytest.raises(ValueError, match="262120"):
+            sample_route.resolve(rejected)
+    row = experiment(**params, clockPolicy="native")
+    native, spec, audit = sample_route.resolve(row)
+    out = native_program.describe(row)
+    view = station.program(row)
+    trial = station.resolve_timed(row)
+    assert trial["points"] == n and trial["interval"] == dt * factor
+    assert native.setup == open_circuit(dt, 0.01).setup
+    assert spec["points"] == n == view["samples"] == audit["nominalPoints"] == out["points"]
+    assert spec["requestedInterval"] == dt and spec["intervalFactor"] == factor
+    assert spec["interval"] == dt * factor == out["intervalS"]
+    assert spec["mode"] == mode and spec["alertOnly"]
+    assert audit["inputPlan"] == row and spec["durationSeconds"] == seconds
+    assert out["bodySha256"] == sha256(native.request).hexdigest()
+    if seconds == 4295.1:
+        assert out["wrappedHostPoints"] == spec["wrappedHostPoints"] == 132812
+        assert any("回绕" in warning for warning in view["warnings"])
+
+
+def test_wrapped_or_rounded_count_cannot_silently_shorten_or_extend_ocp():
+    from voltlab.experiments import native_program, station
+
+    row = experiment(dt="0.000001", duration="4295", clockPolicy="native")
+    out = native_program.describe(row)
+    assert out["encoding"] == "unmapped" and "0.032773" in out["reason"]
+    assert any("32714" in warning for warning in station.program(row)["warnings"])
+    with pytest.raises(ValueError, match="131073"):
+        sample_route.resolve(row)
+    assert sample_route.resolve(experiment(dt="0.032773", duration="4295"))[1]["points"] == 131053
+    with pytest.raises(ValueError, match="262120"):
+        sample_route.resolve(experiment(dt="0.000009", duration="2.359089", clockPolicy="native"))
 
 
 def test_grid_and_alert_conditions():

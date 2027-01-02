@@ -149,6 +149,10 @@ def coordinates(spec, axis):
                     val = single(val + inc)
 
         return steps()
+    if spec.method == "OCPT" and axis == {"grid": "ideal"}:
+        # New trials share the indexed live axis. Preserve the cumulative
+        # single-precision clock for existing VLRX files with an empty axis.
+        return (j * spec.interval for j in range(1, spec.length + 1))
     if axis and spec.method in ("CPCR", "ISTEP"):
         from .current_stream import Drive
 

@@ -524,8 +524,16 @@ def compile_requests(audit, *, coeff=None):
             if "dcWords" not in out:
                 out["notes"].append("直流电位字及收数换算仍需本次连接的标定")
         elif tech == "ocp":
-            ocp = native_adc.open_circuit(float(number(f["dt"])), float(number(f["duration"])))
-            out.update(primary(method, [ocp.request]), points=ocp.timing.count, mode=ocp.timing.mode)
+            from .sample_ocp import compile_fields
+
+            ocp, changes = compile_fields(f, audit["nominalPoints"])
+            out.update(
+                primary(method, [ocp.request]), points=ocp.timing.count, mode=ocp.timing.mode, **changes
+            )
+            if changes:
+                out.update(intervalS=changes["requestedInterval"] * ocp.interval_factor)
+            if ocp.wrapped_count is not None:
+                out["notes"].append("原厂 32 位点数回绕，已按完整输入时长和选定的倍增策略计算")
             out["notes"].append("el / eh 仅为开路电位提醒")
         elif tech == "ecn":
             from .sample_ecn import compile_fields

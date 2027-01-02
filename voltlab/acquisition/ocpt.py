@@ -68,8 +68,20 @@ def _round_interval(dt):
     return dt
 
 
+@dataclass(frozen=True)
+class ClockPlan:
+    requested: float
+    multiplier: int
+    timer: Timing
+    wrapped_count: int | None
+
+
 def timing(dt, seconds, threshold, capacity, adc_tick, overhead, hz):
-    """Model isolated 21.02 computation. Bounds are offline test limits."""
+    return clock_plan(dt, seconds, threshold, capacity, adc_tick, overhead, hz).timer
+
+
+def clock_plan(dt, seconds, threshold, capacity, adc_tick, overhead, hz):
+    """Select the initial grid once, then double without reapplying it."""
     if (
         type(hz) is not int
         or hz not in (50, 60)
@@ -78,23 +90,34 @@ def timing(dt, seconds, threshold, capacity, adc_tick, overhead, hz):
     ):
         raise ValueError("请核对工频和容量")
     if (
-        any(
-            type(x) not in (int, float) or not 1e-12 <= x <= 400
-            for x in (dt, seconds, threshold, adc_tick)
-        )
+        any(type(x) not in (int, float) or not 1e-12 <= x <= 400 for x in (dt, threshold, adc_tick))
+        or type(seconds) not in (int, float)
+        or not 1e-12 <= seconds <= 500000
         or type(overhead) not in (int, float)
         or not 0 <= overhead <= 1
     ):
         raise ValueError("缺少有效的计时字段")
-    dt = _round_interval(single(dt))
+    requested = dt = _round_interval(single(dt))
+    multiplier, wrapped = 1, None
     seconds, threshold, tick, overhead = map(single, (seconds, threshold, adc_tick, overhead))
     count = int(seconds / dt + single(0.01))
     if dt < threshold:
+        # 75911D only tests the threshold on entry to this loop. 759144
+        # compares the low 32 bits. Preserve evidence of premature host
+        # exit, while sizing the actual request from the full duration.
         while count > capacity:
+            if wrapped is None and count > 0xFFFFFFFF and (count & 0xFFFFFFFF) <= capacity:
+                wrapped = count & 0xFFFFFFFF
+            multiplier *= 2
             dt = single(dt * 2)
             count = int(seconds / dt + single(0.01))
     if not count or dt > 400:
         raise ValueError("缺少完整采样间隔")
+    timer = _mode(dt, count, threshold, tick, overhead, hz)
+    return ClockPlan(requested, multiplier, timer, wrapped)
+
+
+def _mode(dt, count, threshold, tick, overhead, hz):
     clock = _clock(dt)
     if dt < 8e-6:
         return Timing(dt, count, 0, *clock, None, None)

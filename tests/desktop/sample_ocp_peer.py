@@ -6,7 +6,7 @@ from voltlab.experiments import sample_ocp, sample_route
 
 
 def experiment(**changes):
-    fields = dict(duration="1.2", dt="0.03", el="0.299", eh="0.301")
+    fields = dict(duration="1.2", dt="0.03", el="0.299", eh="0.301", clockPolicy="exact")
     fields.update(changes)
     return dict(design(), tech="ocp", name="Open circuit", fields=fields)
 

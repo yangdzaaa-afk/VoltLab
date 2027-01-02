@@ -113,6 +113,16 @@ def verify(native, program, audit, items, envelope, summary, state):
         or meta.get("有效点数") != n
         or meta.get("每点字节数") != spec.size
         or meta.get("计划点数") != spec.length
+        or (
+            "intervalFactor" in program
+            and (
+                meta.get("输入间隔 / s") != program["requestedInterval"]
+                or meta.get("输入点数") != program["requestedPoints"]
+                or meta.get("间隔倍数") != program["intervalFactor"]
+                or meta.get("采样间隔 / s") != program["interval"]
+                or meta.get("原厂回绕点数") != program.get("wrappedHostPoints")
+            )
+        )
         or meta.get("实验方案") != row
         or meta.get("测量条件") != measurement(SimpleNamespace(design=row))
         or meta.get("输入方案标度审核") != audit

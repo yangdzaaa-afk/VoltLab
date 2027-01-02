@@ -76,4 +76,5 @@ def trial(key, *, interval, duration, points, quiet, **args):
 
     if quiet:
         note += f"静置 {quiet:g} s 不记点。"
-    return records(spec, {}, batches()), spec.method + " · 定时试读", note
+    axis = {"grid": "ideal"} if key == "ocp" else {}
+    return records(spec, axis, batches()), spec.method + " · 定时试读", note

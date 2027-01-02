@@ -228,7 +228,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-cycles", dict(auto="on")),
         ("cv-automatic", dict(v="11")),
         ("cv-rate", dict(cl="321")),
-        ("cv-rate", dict(v="4000")),
+        ("cv-rate", dict(v="25001")),
         ("bias", dict(freq="26.5", zcycles="2")),
         ("be-limit", dict(preTime="0.0001")),
     ],
@@ -239,6 +239,35 @@ def test_unsupported_options_are_visible_not_rounded_or_replaced(key, fields):
     result = preview(row)
     assert result["encoding"] == "unmapped" and result["reason"] and "bodySha256" not in result
     assert not any(x["matches"] for x in result["routes"])
+
+
+@pytest.mark.parametrize(
+    "step,mode,route,count,expected",
+    [
+        ("1", 1, "buffered", 4000, "44b09b28b813db6e9fb26e911c3c1fbc0e1a10bb2ff8de9aacc671d76c55e06c"),
+        ("2", 3, "stream", 2000, "d0c3eb72acc316488dd1360332f696660d2c11affdca260927a0ea688364c853"),
+    ],
+)
+def test_fast_sweep_preview_matches_native_without_authorizing_buffered_output(
+    step, mode, route, count, expected
+):
+    from voltlab.experiments import sample_route
+
+    # 21.02 receiver replay of the same five-leg synthetic sweep on both
+    # sides of the readout switch. A known request alone cannot start USB.
+    row = design("cv-rate")
+    row["fields"].update(v="4000", si=step)
+    result = preview(row)
+    assert result["encoding"] == "primary" and result["primarySlots"] == [13]
+    assert (result["mode"], result["readout"], result["points"]) == (mode, route, count)
+    assert result["bodySha256"] == expected
+    assert not any(x["matches"] for x in result["routes"])
+    if route == "buffered":
+        with pytest.raises(ValueError, match="缓冲回读"):
+            sample_route.resolve(row)
+    else:
+        native, program, _ = sample_route.resolve(row)
+        assert native.timing.count == count and program["mode"] == 3
 
 
 def test_sub_millisecond_pre_settings_use_the_native_elapsed_clock():

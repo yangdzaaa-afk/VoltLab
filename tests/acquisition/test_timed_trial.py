@@ -144,6 +144,18 @@ def test_noise_input_polarity_and_gain_in_single_and_paired_channels(gain):
             assert n.metadata["电压放大倍数"] == int(gain)
 
 
+def test_open_circuit_trial_uses_full_selected_periods_without_float_drift():
+    from voltlab.acquisition.framing import coordinates
+
+    z = source("ocp", basis="raw", el=-1, eh=1, duration="2.097152", dt="0.000008", clockPolicy="native")
+    [(name, (_, x, _, _))] = read(z)
+    assert name.metadata["试读方案"]["fields"]["dt"] == "0.000008"
+    assert np.array_equal(x, np.arange(1, 131073) * 16e-6)
+    with z.open() as (_, capture, _):
+        old = np.fromiter(coordinates(capture.spec, {}), float)
+    assert old[-1] == np.cumsum(np.full(len(x), 16e-6, dtype="f"))[-1] != x[-1]
+
+
 @pytest.mark.parametrize(("lo", "hi", "edge"), [(-0.18, 0, "低限"), (-1, -0.2, "高限"), (-1, 1, "")])
 def test_open_circuit_alert_continues_to_end(lo, hi, edge):
     z = source("ocp", basis="raw", el=lo, eh=hi, duration=10, dt=0.1)

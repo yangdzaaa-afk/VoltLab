@@ -80,6 +80,43 @@ class Primary(Host):
         super().observe(em, addr, *args)
 
 
+def adjusted_cases():
+    for us in (1, 3, 8, 9, 10, 15, 25, 95, 100, 250, 300):
+        for seconds in (262121 * us / 1e6, 1040000 * us / 1e6, 401, 500000):
+            yield us, seconds
+    yield from ((1, 4295), (1, 4295.1), (3, 12885.1), (300, 300))
+
+
+def verify_adjusted(p):
+    """Capture original settings before sizing, and slot 26 after doubling."""
+    modes = set()
+    wrapped = {}
+    for us, seconds in adjusted_cases():
+        dt = us / 1e6
+        p.init(dt, seconds)
+        m = open_circuit(dt, seconds, policy="native")
+        t = m.timing
+        # At the f32 boundary 9 µs × 262121 rounds down inside 21.02.
+        assert m.interval_factor > 1 or (us == 9 and t.count == 262120)
+        modes.add(t.mode)
+        assert p.halted == "before raw" and len(p.records) == 25
+        assert p.waits == [(i, d) for i, (_, d) in enumerate(m.setup, 1) if d]
+        assert [cmd for cmd, _ in p.records[:-1]] == [ECHO + cmd for cmd, _ in m.setup]
+        if m.wrapped_count is not None:
+            # The host prematurely accepts the low word of a 64-bit count.
+            # Compare the corrected main request against the same duration
+            # and effective clock; the original filter check remains above.
+            wrapped[us, seconds] = p.get(OBJ + 0x1B88)
+            assert wrapped[us, seconds] == m.wrapped_count
+            assert p.records[-1][0] != ECHO + m.request
+            p.init(t.interval, seconds)
+        assert t.count == p.get(OBJ + 0x1B88)
+        assert t.interval == p.f(0x15FC) and t.mode == p.get(OBJ + 0x1B94)
+        assert p.records[-1][0] == ECHO + m.request
+    assert modes == {0, 1, 2, 4, 5}
+    assert wrapped == {(1, 4295): 32714, (1, 4295.1): 132812, (3, 12885.1): 65755}
+
+
 def verify(exe):
     forbid_serial()
     h = Host(exe)
@@ -106,6 +143,7 @@ def verify(exe):
     n = sum(compare(h, dt, int(1 / dt) + 5) for dt in grid)
     # The long series are stopped before the first byte, not a duration test.
     p = Primary(exe)
+    verify_adjusted(p)
     totals = []
     for dt in (1e-6, 0.0003):
         p.init(dt, dt * 262120)

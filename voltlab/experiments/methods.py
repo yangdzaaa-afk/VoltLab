@@ -43,7 +43,7 @@ GROUPS = {
         ),
         ("impt", "阻抗随时间", "ei freq amp duration zdt zcycles qt auto sens lineHz bias"),
         ("impe", "阻抗随电位", "ei ef freq amp si zcycles qt auto sens lineHz bias"),
-        ("ocp", "开路电位", "duration dt el eh"),
+        ("ocp", "开路电位", "duration dt el eh clockPolicy"),
         ("ecn", "电化学噪声", "duration dt signal gain qt sens"),
     ],
     "恒流与溶出": [
@@ -218,6 +218,7 @@ def acquisition_fields(tech, fields):
         "ssf": "aux",
         "cp": "clockPolicy",
         "cpcr": "clockPolicy",
+        "ocp": "clockPolicy",
         "istep": "clockPolicy",
     }.get(tech)
     if optional and isinstance(fields, dict):

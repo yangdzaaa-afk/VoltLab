@@ -103,6 +103,7 @@ class SampleStream(Stream):
             self.noise = ecn_sample.NoiseData(self.program, self.area)
             self.width, self.words = 5, self.noise.channels
         elif self.method == "OCPT":
+            self.interval = self.program["interval"]
             self.width, self.words = max(2, self.native.timing.mode), 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
         elif self.program.get("control") == "current":
@@ -159,6 +160,12 @@ class SampleStream(Stream):
                 self.info.pop("电流方向")
                 self.info.pop("电流检查限值 / A")
         elif self.ocp:
+            if self.program.get("intervalFactor"):
+                self.info["输入间隔 / s"] = self.program["requestedInterval"]
+                self.info["输入点数"] = self.program["requestedPoints"]
+                self.info["间隔倍数"] = self.program["intervalFactor"]
+                if "wrappedHostPoints" in self.program:
+                    self.info["原厂回绕点数"] = self.program["wrappedHostPoints"]
             self.info.pop("电流方向")
             self.info.pop("电流检查限值 / A")
             self.info.update(

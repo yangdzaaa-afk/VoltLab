@@ -11,7 +11,7 @@ from struct import pack, unpack_from
 
 from .. import ocpt_run
 from ..decoders.adc import single
-from ..ocpt import Timing, _clock, timing
+from ..ocpt import Timing, _clock, clock_plan, timing
 from . import dac as dc
 from . import galvanostatic, step_levels
 from .common import Program as Program
@@ -480,6 +480,8 @@ OCP_FILTERS = tuple(
 @dataclass(frozen=True, kw_only=True)
 class OpenCircuit(Program):
     count_end: bool
+    interval_factor: int = 1
+    wrapped_count: int | None = None
 
 
 def _ends_by_count(t, seconds):
@@ -494,30 +496,47 @@ def _ends_by_count(t, seconds):
     return clock < single(seconds)
 
 
-def open_circuit(interval, seconds):
-    """Open circuit is a voltage input. Neither alert bounds nor area drive the DAC."""
+def open_clock(interval, seconds):
+    """The initial filter clock and the final timer can differ on OCPT."""
     if not 1e-6 <= interval <= 50 or not 0.001 <= seconds <= 500000:
         raise ValueError("开路电位间隔或记录时长不在原厂设置范围内")
-    # Cache only the physical timing and accumulation constants. The count
-    # is a separate pair of words derived from the requested full duration.
-    t = timing(interval, 2 * interval, single(0.00199999) / 6, IT_BUFFER_POINTS, 2e-6, 0.0001, 50)
-    us = round(t.interval * 1e6)
+    profile = clock_plan(interval, seconds, single(0.00199999) / 6, IT_BUFFER_POINTS, 2e-6, 0.0001, 50)
+    us = round(profile.requested * 1e6)
     if interval < 0.01 and abs(interval * 1e6 - us) > 1e-7:
         raise ValueError(
             "原厂会调整此开路采样间隔。10、100、1000 µs 以内分别按 1、5、50 µs 步进，1–10 ms 按 0.1 ms 步进"
         )
-    n = int(single(seconds) / t.interval + single(0.01))
-    if not 2 <= n <= 0xFFFFFFFF:
+    if not 2 <= profile.timer.count <= 0xFFFFFFFF:
         raise ValueError("开路电位至少需要两个完整采样间隔")
-    if t.mode in (0, 1) and n > IT_BUFFER_POINTS:
-        raise ValueError("开路仪器缓存超过 262120 点，原厂会放大间隔。请明确调整间隔或时长")
-    t = replace(t, count=n, low=1, high=0) if t.mode == 0 else replace(t, count=n)
-    band = sum(t.interval >= edge for edge in OCP_FILTERS)
+    return profile
+
+
+def open_circuit(interval, seconds, *, policy="exact"):
+    """Open circuit is a voltage input. Neither alert bounds nor area drive the DAC."""
+    if policy not in ("exact", "native"):
+        raise ValueError("请核对采样间隔策略")
+    profile = open_clock(interval, seconds)
+    if profile.multiplier > 1 and policy != "native":
+        actual = round(interval * profile.multiplier * 1e6)
+        raise ValueError(f"开路仪器缓存超过 262120 点。请调整时长或明确选择原厂倍增后按 {actual} µs 采样")
+    t = profile.timer
+    if t.mode == 0:
+        t = replace(t, low=1, high=0)
+    # The host sends these settings before sizing slot 26, even when
+    # doubling crosses a filter boundary or leaves buffered acquisition.
+    us = round(profile.requested * 1e6)
+    band = sum(profile.requested >= edge for edge in OCP_FILTERS)
     if us < 1000:
         pole = 1 if us < 10 else 2 if us < 100 else 3
         setup = ocpt_run.filter_setup(pole, pole, band=0 if us < 10 else 6)
     else:
         setup = ocpt_run.filter_setup((3, 5, 6, 7, 7)[band], 4 + band)
     return OpenCircuit(
-        t, setup, ocpt_run._series(t), ocpt_run.finish(), count_end=_ends_by_count(t, seconds)
+        t,
+        setup,
+        ocpt_run._series(t),
+        ocpt_run.finish(),
+        count_end=_ends_by_count(t, seconds),
+        interval_factor=profile.multiplier,
+        wrapped_count=profile.wrapped_count,
     )
