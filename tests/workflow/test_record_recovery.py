@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 import subprocess
 import sys
+import zlib
 from contextlib import closing
 
 import numpy as np
@@ -124,6 +125,52 @@ def test_failed_transaction_does_not_discard_previous_commit(tmp_path):
     assert state == "incomplete"
     np.testing.assert_array_equal(recovered[0][1][1], x[:4])
     np.testing.assert_array_equal(recovered[0][1][2], y[:4])
+
+
+def test_long_mark_retains_only_requested_data_but_checks_entire_record(tmp_path):
+    path = tmp_path / "mark.vlt"
+    x = np.arange(1.0, 12001.0)
+    name = TraceName("synthetic long i-t")
+    name.technique = "i-t"
+    name.source = {"原码字节 1–2 / LE": x + 11}
+    items = [(name, ("t", x, -x / 1e6, None))]
+    opts = encode({"mode": "raw"})
+    end = 17
+    with closing(sessions.Recorder(path, describe_items(items), opts, "replay")) as rec:
+        for start, stop in ((0, 8), (8, 5000), (5000, 11999), (11999, 12000)):
+            rec.write(sessions.iter_blocks(items, [start], [stop]))
+        rec.write([], [sessions.revision_row(1, [end], opts)], state="complete")
+    marked, _, state = sessions.load(path, 1, cut=True)
+    n, (_, xx, yy, _) = marked[0]
+    assert state == "bookmark"
+    np.testing.assert_array_equal(xx, x[:end])
+    np.testing.assert_array_equal(yy, -x[:end] / 1e6)
+    np.testing.assert_array_equal(n.source["原码字节 1–2 / LE"], x[:end] + 11)
+    # A short NumPy slice alone would pin all future rows via .base.
+    assert xx.base.nbytes == 3 * 8 * end
+    with closing(sqlite3.connect(path)) as db:
+
+        def damage(pos, *, crc_ok):
+            old, checksum = db.execute("select raw,crc from chunks where pos=?", (pos,)).fetchone()
+            raw = bytearray(old)
+            np.frombuffer(raw, dtype="<f8")[-1] = np.nan
+            with db:
+                crc = zlib.crc32(raw)
+                db.execute(
+                    "update chunks set raw=?,crc=? where pos=?", (raw, crc if crc_ok else crc ^ 1, pos)
+                )
+            with pytest.raises(ValueError, match="非有限" if crc_ok else "校验失败"):
+                sessions.load(path, 1, cut=True)
+            with db:
+                db.execute("update chunks set raw=?,crc=? where pos=?", (old, checksum, pos))
+
+        damage(11999, crc_ok=False)
+        damage(11999, crc_ok=True)
+        damage(8, crc_ok=True)
+        with db:
+            db.execute("delete from chunks where pos=11999")
+        with pytest.raises(ValueError, match="长度"):
+            sessions.load(path, 1, cut=True)
 
 
 def test_rollback_journal_change_invalidates_record_identity(tmp_path):

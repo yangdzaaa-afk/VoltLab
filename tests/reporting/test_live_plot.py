@@ -118,3 +118,43 @@ def test_no_fabricated_plan_bounds_for_unknown_or_nonuniform_time():
     assert capture_bounds(valid, dict(cfg, paper=dict(xmin="1", xmax="3"))) is None
     name.metadata["计划点数"] = None
     assert capture_bounds(valid, cfg) is None
+
+
+def test_live_it_sample_plan_uses_hours_but_charge_and_manual_views_follow_actual_data():
+    from voltlab.data import TraceName
+    from voltlab.reporting import time_axis
+
+    name = TraceName("synthetic sample i-t")
+    name.technique = "i-t"
+    fields = {"dt": "1", "duration": "86400", "charge": ""}
+    name.metadata = {
+        "格式": "VoltLab 样品 USB",
+        "原码来源": "sample-transport-replay",
+        "实验方案": {"tech": "it", "fields": fields},
+        "接收状态": "正在采集",
+        "有效点数": 4,
+        "计划点数": 86400,
+        "采样间隔 / s": 1.0,
+    }
+    cfg = dict(mode="raw", paper=dict(unit="A"))
+    x = np.arange(1.0, 5.0)
+    result = prepare([(name, ("t", x, np.ones_like(x), None))], cfg, preview=True)
+    assert capture_bounds(result, cfg)[0][:2] == (0.0, 86400.0)
+    assert time_axis.choose(result).unit == "h"
+    assert capture_bounds(result, dict(cfg, paper=dict(xmin="1", xmax="2"))) is None
+    fields["charge"] = "0.1"
+    assert capture_bounds(result, cfg) is None and time_axis.choose(result).unit == "s"
+    fields["charge"] = ""
+    name.metadata["运行中截止"] = {"edits": [dict(mode="below")]}
+    assert capture_bounds(result, cfg) is None
+    name.metadata["运行中截止"]["edits"].append(dict(mode="off"))
+    assert capture_bounds(result, cfg)[0][:2] == (0.0, 86400.0)
+    assert time_axis.choose(result).unit == "h"
+    fields["charge"] = "1"
+    assert capture_bounds(result, cfg) is None
+    fields["charge"] = ""
+    name.metadata["运行中截止"]["hit"] = {"index": 4}
+    assert capture_bounds(result, cfg) is None
+    del name.metadata["运行中截止"]
+    name.metadata["接收状态"] = "stopped"
+    assert capture_bounds(result, cfg) is None

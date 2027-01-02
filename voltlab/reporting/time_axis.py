@@ -47,9 +47,25 @@ def fixed_time_end(result):
         return None
     name, x, _, _ = rows[0]
     meta = getattr(name, "metadata", None) or {}
-    if meta.get("格式") not in ("VoltLab USB", "VoltLab 接收记录 VLRX/1"):
-        return None
-    if meta.get("方法") not in ("i-t", "OCPT", "ECN"):
+    if meta.get("格式") == "VoltLab 样品 USB":
+        # SampleStream keeps the method on the trace. A charge cutoff
+        # makes the duration a ceiling, not a predicted final time.
+        plan = meta.get("实验方案")
+        fields = plan.get("fields") if isinstance(plan, dict) and plan.get("tech") == "it" else None
+        if (
+            getattr(name, "technique", None) != "i-t"
+            or meta.get("原码来源") not in ("sample-usb", "sample-transport-replay")
+            or meta.get("接收状态") != "正在采集"
+            or not isinstance(fields, dict)
+            or str(fields.get("charge") or "").strip()
+            or _variable_stop(meta.get("运行中截止"))
+        ):
+            return None
+    elif meta.get("格式") not in ("VoltLab USB", "VoltLab 接收记录 VLRX/1") or meta.get("方法") not in (
+        "i-t",
+        "OCPT",
+        "ECN",
+    ):
         return None
     points, dt = meta.get("计划点数"), meta.get("采样间隔 / s")
     if (
@@ -120,13 +136,28 @@ def choose(result, settings=None, *, extent=None):
         magnitude = max(magnitude, abs(extent))
     elif len(rows) == 1:
         meta = getattr(rows[0][0], "metadata", None) or {}
-        if meta.get("接收状态") in ("正在接收", "等待数据", "采集中"):
+        if meta.get("接收状态") in ("正在接收", "等待数据", "采集中", "正在采集"):
             end = fixed_time_end(result)
             if end is not None:
                 magnitude = max(magnitude, end)
     if not math.isfinite(magnitude):
         raise ValueError("时间坐标中有非有限值")
     return Axis(unit_for_extent(magnitude))
+
+
+def _variable_stop(record):
+    if not record:
+        return False
+    # The audit retains cancelled conditions. Only the active rule can
+    # shorten a fixed run. Unknown evidence does not justify a fixed end.
+    edits = record.get("edits") if isinstance(record, dict) else None
+    return not (
+        isinstance(edits, list)
+        and edits
+        and isinstance(edits[-1], dict)
+        and edits[-1].get("mode") == "off"
+        and record.get("hit") is None
+    )
 
 
 def planned_extent(result, bounds):

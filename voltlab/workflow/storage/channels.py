@@ -130,6 +130,45 @@ def restore_usb_volts(name):
     name.metadata["ADC 电压列版本"] = 1
 
 
+def _finite_values(raw):
+    # Bound the boolean scratch array even when reopening several million points.
+    values = np.frombuffer(raw, dtype="<f8")
+    for start in range(0, len(values), 262144):
+        if not np.isfinite(values[start : start + 262144]).all():
+            raise ValueError("记录包含非有限数值")
+
+
+def _read_matrix(chunks, series, cols, current, keep):
+    """Validate the entire recording, retaining only the requested numerical prefix."""
+    width = 8 * cols
+    saved = bytearray()
+    tail = bytearray()
+    received = 0
+    for at, raw, crc in chunks:
+        if at != received or not raw or len(raw) % width:
+            raise ValueError("数据不连续或分块不完整")
+        if current and zlib.crc32(raw) != crc:
+            raise ValueError(f"第 {series + 1} 条记录从第 {at + 1} 点起的数据块校验失败")
+        received += len(raw) // width
+        if keep is None or received <= keep:
+            saved.extend(raw)
+            continue
+        if at < keep:
+            saved.extend(memoryview(raw)[: (keep - at) * width])
+        # A mark may fall inside a chunk. Check even the hidden rows and
+        # coalesce small commits without keeping a copy of the entire tail.
+        if len(raw) >= 65536:
+            _finite_values(raw)
+        else:
+            tail.extend(raw)
+            if len(tail) >= 65536:
+                _finite_values(tail)
+                tail.clear()
+    _finite_values(tail)
+    _finite_values(saved)
+    return np.frombuffer(saved, dtype="<f8").reshape(-1, cols), received
+
+
 def read_channels(
     db,
     rows,
@@ -187,13 +226,12 @@ def read_channels(
             or n < (1 if separate else 2)
         ):
             raise ValueError("记录通道或长度异常")
-        buf = bytearray()
-        for at, raw, crc in db.execute(query, (i,)):
-            if at * cols * 8 != len(buf) or not raw or len(raw) % (8 * cols):
-                raise ValueError("数据不连续或分块不完整")
-            if current and zlib.crc32(raw) != crc:
-                raise ValueError(f"第 {i + 1} 条记录从第 {at + 1} 点起的数据块校验失败")
-            buf.extend(raw)
+        keep = None
+        if counts is not None:
+            keep = counts[i]
+            if type(keep) is not int or not (0 if separate else 2) <= keep <= n:
+                raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
+        arr, received = _read_matrix(db.execute(query, (i,)), i, cols, current, keep)
         one = (
             single_input
             and recording
@@ -261,23 +299,18 @@ def read_channels(
             and (name.metadata or {}).get("格式") == "VoltLab USB 合成原码"
             and (name.metadata or {}).get("合成采集帧") is True
         )
-        if not separate and len(buf) < (8 if one else 16) * cols:
+        if not separate and received < (1 if one else 2):
             raise ValueError("记录尚不足两个点")
-        arr = np.frombuffer(buf, dtype="<f8").reshape(-1, cols)
-        if not np.isfinite(arr).all():
-            raise ValueError("记录包含非有限数值")
-        if len(arr) > n or (complete and len(arr) != n):
+        if received > n or (complete and received != n):
             raise ValueError("记录长度与清单不匹配")
+        if keep is not None and keep > received:
+            raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
         size = waveforms.width(name.metadata)
         if size is not None:
             paged = k == "ZT" and name.technique == "IMPT" and meta.get("分块原始窗") is True
-            name.frames = waveforms.read(db, i, len(arr), size, shared=shared_windows if paged else None)
-        if counts is not None:
-            if type(counts[i]) is not int or not (0 if separate else 2) <= counts[i] <= len(arr):
-                raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
-            arr = arr[: counts[i]]
-            if size is not None:
-                name.frames = name.frames[: len(arr)]
+            name.frames = waveforms.read(db, i, received, size, shared=shared_windows if paged else None)
+            if keep is not None:
+                name.frames = name.frames[:keep]
         if len(arr) < n:
             # A variable-length channel can have a protective cap, not a predicted
             # endpoint. Retain the unknown plan length on partial reopening.
