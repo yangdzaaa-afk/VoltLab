@@ -89,6 +89,9 @@
 #dataFields dt:last-of-type + dd {
   font-size: 12px;
 }
+#gridView .gridTools:has(#gridChiTxt) {
+  flex-wrap: wrap;
+}
 .gridTools {
   display: flex;
   align-items: center;

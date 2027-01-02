@@ -136,22 +136,32 @@ class VendorApp:
         self.gui.PostMessage(self.main, self.con.WM_COMMAND, number, 0)
         self.last_file_command = number
 
+    def _window_class(self, handle):
+        # The Windows file dialog can destroy a child between enumeration
+        # and GetClassName. Skip only that stale handle, not a live error box.
+        try:
+            return self.gui.GetClassName(handle) if self.owns(handle) else ""
+        except Exception as exc:
+            if getattr(exc, "winerror", None) == 1400 and not self.gui.IsWindow(handle):
+                return ""
+            raise
+
     def dialogs(self):
-        return [h for h in self.roots() if self.gui.GetClassName(h) == "#32770"]
+        return [h for h in self.roots() if self._window_class(h) == "#32770"]
 
     def error(self, *, hide=True):
         for h in self.dialogs():
-            message = " ".join(
-                self.gui.GetWindowText(c)
-                for c in self.children(h)
-                if self.gui.GetClassName(c) == "Static"
-                and self.gui.GetDlgCtrlID(c) == 65535
-                and self.gui.GetWindowText(c)
-            )
-            if message:
-                if hide:
+            if not self.owns(h):
+                continue
+            messages = []
+            for c in self.children(h):
+                if self._window_class(c) == "Static" and self.gui.GetDlgCtrlID(c) == 65535:
+                    if text := self.gui.GetWindowText(c):
+                        messages.append(text)
+            if messages:
+                if hide and self.owns(h):
                     self.gui.ShowWindow(h, self.con.SW_HIDE)
-                return message
+                return " ".join(messages)
         return ""
 
     def diagnostic(self):
@@ -329,9 +339,20 @@ class VendorApp:
         if path.parent != self.folder:
             raise ValueError("原厂只打开本次临时目录中的副本")
         if text:
-            before = len(self.children(self.main))
+
+            def views():
+                return {
+                    h
+                    for h in self.children(self.main)
+                    if self._window_class(h).startswith("AfxFrameOrView")
+                }
+
+            before = views()
             self.command(NEW)
-            self.wait(lambda: len(self.children(self.main)) > before, "新建导入文档")
+            self.wait(lambda: views() - before and self.gui.IsWindowEnabled(self.main), "新建导入文档")
+            # Do not post IMPORT during MFC's new-document initialisation.
+            self.send(self.main, 0)  # WM_NULL on the private receiver only
+            time.sleep(0.25)
         self.command(IMPORT if text else OPEN)
         dialog = self._dialog("导入 TXT" if text else "打开 BIN")
         self._filename(dialog, path)

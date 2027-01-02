@@ -17,6 +17,9 @@ MONTHS = "January February March April May June July August September October No
 MONTH_NUMBER = {alias.lower(): i for i, month in enumerate(MONTHS, 1) for alias in (month, month[:3])}
 
 
+# 21.02 uses "Sept." (0xC3F02C), in addition to common Sep./September.
+MONTH_NUMBER["sept"] = 9
+
 # Keep original/English parameter spellings separate from display units.
 PARAMETERS = {
     "initial": ("起始电位 / V", "Init E (V)"),
@@ -128,6 +131,8 @@ def checked(item):
         raise ValueError("仅支持完整的单通道 CV，不输出恢复、分段或截断数据")
     if info.get("接收状态") not in (None, "complete"):
         raise ValueError("仅支持已结束的完整 CV，不能输出正在接收或停止的记录")
+    if info.get("原厂交换附加设置"):
+        raise ValueError("原始文件含额外设置或处理，不能用普通 CV 模板替换")
     if info.get("内置电阻") or "外接模拟电解池" in info:
         raise ValueError("诊断/模拟电解池记录不能伪装为一般 CV 原厂实验文件")
     if info.get("核验范围") or info.get("未参与计算的尾部 / 字节"):

@@ -99,12 +99,14 @@ async function api(cmd,req){
   calls.push([cmd,req])
   if(cmd==='checkRecipe') return true
   if(cmd==='readPlotStyle') return {}
+  if(cmd==='chiExportPreview') return {method:'CV',points:2,name:'demo',conditions:'Segment = 2',direct:true,warning:'',token:'raw'}
+  if(cmd==='chiExport') return null
   if(cmd==='dataTable') return {start:0,total:2,rows:[[0.1,0.002],[0.2,0.003]],options:['数据处理'],headers:['E/V','清空'],name:'数据处理',meta:{'格式':'VoltLab 原始 CSV/1','SHA-256':'abcd','来源':'原名'}}
   throw Error(cmd)
 }
 const payload=()=>({ids:[0],o:{basis:'original',area:'',limit:100,paper:{unit:'A'}}})
 `,context)
-for (const relative of ['plots/appearance.js','plots/annotations.js','plots/panels.js','plots/stages.js','workflow/editor.js','workflow/grid.js']) {
+for (const relative of ['plots/appearance.js','plots/annotations.js','plots/panels.js','plots/stages.js','workflow/editor.js','workflow/conversion.js','workflow/grid.js']) {
   vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts',relative),'utf8'),context)
 }
 ;(async()=>await vm.runInContext(`(async()=>{
@@ -205,6 +207,17 @@ for (const relative of ['plots/appearance.js','plots/annotations.js','plots/pane
   assert.deepEqual(grid.children[0].children[0].children.map(n=>n.textContent),['Point','E/V','清空'])
   assert.deepEqual(grid.children[1].children[0].children.map(n=>n.textContent),['1','0.1','0.002'])
   assert.equal(toolbar.children[1].options[0].textContent,'数据处理')
+  const exchange=toolbar.children.find(n=>n.id==='gridChiTxt')
+  assert.equal(exchange.textContent,'CHI raw TXT…')
+  await toolbar.children[0].children[1].onclick()
+  assert(exchange.hidden)
+  await toolbar.children[0].children[0].onclick()
+  assert(!exchange.hidden)
+  await exchange.onclick()
+  assert.equal(lastDialog.title,'CHI TXT exchange · Original columns')
+  assert(lastDialog.body.some(n=>n.textContent==='Segment = 2'))
+  await lastDialog.body.find(n=>n.textContent==='Confirm original record and save TXT…').onclick()
+  assert.deepEqual(calls.at(-1),['chiExport',{ids:[0],token:'raw'}])
   lang='zh-CN'
   await openGrid()
   assert.equal(lastDialog.title,'数据表')

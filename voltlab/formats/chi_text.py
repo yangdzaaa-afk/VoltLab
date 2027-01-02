@@ -436,7 +436,7 @@ def table(path, kind, names, h, a, scale, tokens, lines, base, trace, block, sec
     return pair_noise(out)
 
 
-def read_text(path, trace):
+def read_text(path, trace, *, on_source=None):
     raw = path.read_bytes()
     body = decode(raw).replace("\r\r\n", "\n").splitlines()
     sections = []
@@ -518,4 +518,11 @@ def read_text(path, trace):
             raise ValueError(f"第 {j} 个数据区存在非有限数值")
         group = section or (f"第 {j} 组" if len(sections) > 1 else "")
         items.extend(table(path, kind, names, h, a, scale, tokens, meta, base, trace, group, section))
+    if (
+        on_source
+        and len(items) == 1
+        and len(sections) == 1
+        and "Instrument Model" in items[0][0].metadata
+    ):
+        on_source(items[0], lines=meta, names=names, sep=sep)
     return items

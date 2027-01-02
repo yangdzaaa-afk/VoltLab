@@ -163,11 +163,17 @@ def test_text_open_timeout_never_submits_filename_or_retries(tmp_path):
     incoming = tmp_path / "candidate.txt"
     incoming.write_bytes(b"do not pass a filename to a hidden dialog")
     previous = app.children
+    lookup, exists = app.gui.GetClassName, app.gui.IsWindow
+    app.gui.GetClassName = lambda h: "AfxFrameOrView" if h == 102 else lookup(h)
+    app.gui.IsWindow = lambda h: h == 102 or exists(h)
+    app.gui.IsWindowEnabled = lambda h: h == app.main
+    flush = []
+    app.send = lambda h, message: flush.append((h, message))
 
     def children(parent):
         values = previous(parent)
         if parent == app.main and any(c == ("post", (100, 273, vendor_app.NEW, 0)) for c in calls):
-            return [*values, 101]
+            return [*values, 102]
         return values
 
     app.children = children
@@ -178,4 +184,27 @@ def test_text_open_timeout_never_submits_filename_or_retries(tmp_path):
         ("post", (100, 273, vendor_app.NEW, 0)),
         ("post", (100, 273, vendor_app.IMPORT, 0)),
     ]
+    assert flush == [(app.main, 0)]
     assert incoming.read_bytes() == b"do not pass a filename to a hidden dialog"
+
+
+def test_child_disappearing_during_native_save_does_not_repeat_file_command(tmp_path):
+    app, calls = fake_receiver(tmp_path)
+    original = app.gui.GetClassName
+    stale = set()
+    app.gui.IsWindow = lambda h: h not in stale
+
+    def lookup(h):
+        if h == 201:
+            stale.add(h)
+            failure = OSError("destroyed dialog control")
+            failure.winerror = 1400
+            raise failure
+        return original(h)
+
+    app.gui.GetClassName = lookup
+    assert not app.error() and 201 in stale and not calls
+    app.gui.IsWindow = lambda h: True
+    with pytest.raises(OSError, match="destroyed dialog"):
+        app.error()
+    assert not calls

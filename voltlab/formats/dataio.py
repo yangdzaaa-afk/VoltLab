@@ -8,6 +8,7 @@ from voltlab.data.noise import pair as pair_noise
 from voltlab.formats.chi_archive import WIDTHS as WIDTHS
 from voltlab.formats.chi_archive import accumulated, sweep, unpack
 from voltlab.formats.chi_text import read_text
+from voltlab.formats.vendor_direct import remember as remember_exchange
 
 
 def block(raw):
@@ -173,6 +174,8 @@ def binary_bundle(filename, raw):
         if key in ("CV", "LSV", "TAFEL") and p[4] > 0:
             name.scan = float(p[4]) * 1000
         out.append((name, d))
+    if len(out) == 1 and "Instrument Model" in rec.metadata:
+        remember_exchange(out[0])
     if len(out) == 4:
         from voltlab.data.pulse_pairs import pair
 
@@ -197,4 +200,4 @@ def text_bundle(path):
 
     if (items := ec_lab_text.read(path)) is not None:
         return items
-    return read_text(path, TraceName)
+    return read_text(path, TraceName, on_source=remember_exchange)

@@ -161,7 +161,8 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   selected=[0,1];await assert.rejects(exchange.click(),/Selection changed/)
   selected=[1];chiReply='已保存到 用户原始CV.txt';await exchange.click()
   assert(messages.at(-1).text.includes('用户原始CV.txt'))
-  selected=[1];files[1][4]='IMP';assert(chiExchangeAvailable())
+  selected=[1];for (const method of ['LSV','i-t','IMP']) {files[1][4]=method;assert(chiExchangeAvailable())}
+  files[1][4]='CP';assert(!chiExchangeAvailable())
   selected=[0,1];assert(!chiExchangeAvailable());files[1][4]='LSV'
   // Chinese remains the default and reversible for the same controls.
   language='zh-CN';modal.close();await recordBrowser.open()

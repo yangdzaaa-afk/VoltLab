@@ -79,6 +79,16 @@ async function openGrid() {
   holder.append(raw, displayed)
   bar.append(holder, chart, el('span', ''), csvSave, tsvSave)
   bar.children[2].className = 'spacer'
+  let exchange
+  if (typeof chiExchangeAvailable === 'function' && chiExchangeAvailable()) {
+    exchange = btn(gridText('CHI 原始 TXT…', 'CHI raw TXT…'), () => {
+      if (derived || query.ids.join() !== checked().join())
+        throw Error(gridText('请重新打开原始数据表。', 'Reopen the raw data table.'))
+      return exportChiCvDialog(openGrid)
+    })
+    exchange.id = 'gridChiTxt'
+    bar.append(exchange)
+  }
   pages.append(first, prev, next, last, count, el('span', ''), el('small', gridText('点号', 'Point')), position, jump)
   pages.children[5].className = 'spacer'
   if (playing) pages.append(btn(gridText('更新', 'Refresh'), () => show(pos)))
@@ -92,6 +102,7 @@ async function openGrid() {
     displayed.classList.toggle('chosen', derived)
     csvSave.textContent = derived ? gridText('导出 CSV', 'Export CSV') : gridText('CSV（含条件）', 'CSV (with conditions)')
     csvSave.title = derived ? gridText('普通数值表', 'Numeric table') : gridText('原始数据及其已记录采集条件，可重新导入，末列保存条件', 'Raw data with recorded acquisition conditions; reimportable, conditions in the final column')
+    if (exchange) exchange.hidden = derived
     const request = ask(at)
     const record = await api('dataTable', request)
     if (ticket !== serialGrid || !main.isConnected) return

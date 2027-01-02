@@ -208,19 +208,21 @@ async function convertBin() {
 // direct BIN writing, no replacement of the original file or instrument run.
 function chiExchangeAvailable() {
   const ids = checked()
-  return !playing && ids.length === 1 && ['CV', 'IMP'].includes(files[ids[0]]?.[4])
+  return !playing && ids.length === 1 && ['CV', 'LSV', 'i-t', 'IMP'].includes(files[ids[0]]?.[4])
 }
-async function exportChiCvDialog() {
+async function exportChiCvDialog(back = tools) {
   if (!chiExchangeAvailable())
     throw Error(conversionLabel(
-      '请先结束采集或回放，再单独选中一条完整的原始 CV 或 EIS (IMP)。',
-      'Finish acquisition or playback, then select exactly one complete original CV or EIS (IMP) trace.'))
+      '请先结束采集或回放，再单独选中一条完整的原厂 CV、LSV、i–t 或 EIS (IMP)。',
+      'Finish acquisition or playback, then select exactly one complete original CV, LSV, i–t or EIS (IMP) trace.'))
   const ids = checked()
   const preview = await api('chiExportPreview', { ids })
   if (!preview) return
-  const choose = btn(conversionLabel(
-    '确认原始记录，选择原厂模板并导出…',
-    'Confirm original record, choose CHI template and export…'), async () => {
+  const direct = preview.direct
+  const action = direct
+    ? conversionLabel('确认原始记录并另存 TXT…', 'Confirm original record and save TXT…')
+    : conversionLabel('确认原始记录，选择原厂模板并导出…', 'Confirm original record, choose CHI template and export…')
+  const choose = btn(action, async () => {
     if (!chiExchangeAvailable() || checked().join() !== ids.join())
       throw Error(conversionLabel('所选数据已改变，请重新打开本对话框。', 'Selection changed; reopen this dialog.'))
     choose.disabled = true
@@ -237,17 +239,26 @@ async function exportChiCvDialog() {
     }
   })
   choose.className = 'primary'
-  dialog(conversionLabel('CHI TXT 交换 · 需匹配模板', 'CHI TXT exchange · Matching template required'), [
-    el('strong', preview.name),
-    el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
+  const heading = direct
+    ? conversionLabel('CHI TXT 交换 · 原始双列', 'CHI TXT exchange · Original columns')
+    : conversionLabel('CHI TXT 交换 · 需匹配模板', 'CHI TXT exchange · Matching template required')
+  const details = direct ? [
+    el('p', conversionLabel('已从原文件核对以下参数，无需再次选择模板。', 'The following settings were checked against the source. No external template is needed.')),
+    el('pre', preview.conditions),
+  ] : [
     el('p', conversionLabel(
       '仅导出所选完整原始 CV 或 IMP，不应用参比换算、面积归一化或分析处理。须提供逐点原始坐标和实验条件一致的原厂 TXT 模板。不会覆盖原始文件，也不直接写入 BIN。',
       'Export the selected complete CV or IMP without reference conversion, area normalization or analysis processing. A matching original CHI TXT template with the same conditions and raw point-by-point coordinates is required. Files are not overwritten; BIN is not written directly.')),
     el('p', conversionLabel(
-      'CHI660E 21.02 已读回一份 1,200 点合成 CV。EIS 仅核对一份原厂 60 点 Imp FT 模板，原厂接收待验证；请保留 VLT 原始记录。',
-      'CHI660E 21.02 read back one 1,200-point synthetic CV. EIS is restricted to the verified 60-point Imp FT template layout; native receiving is pending. Keep the original VLT record.')),
-    el('p', preview.warning),
+      'CHI660E 21.02 已读回一份 1,200 点合成 CV。EIS 已核对一份原厂 60 点 Imp FT 数据。原厂重导出会以首末频点替代原设频率上下限，请保留 VLT。',
+      'CHI660E 21.02 read back one 1,200-point synthetic CV. EIS is restricted to the verified 60-point Imp FT template layout. CHI re-export uses the first and last recorded frequencies as limits. Keep the original VLT record.')),
+  ]
+  dialog(heading, [
+    el('strong', preview.name),
+    el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
+    ...details,
+    el('p', direct ? conversionLabel(preview.warning, 'Only the original two columns are exported. No reference conversion, area scaling, sign changes, cropping or processing are applied. Paths, notes and stale results are removed. Tested with single-channel examples in CHI 21.02. Keep the VLT. No BIN will be written.') : preview.warning),
     choose,
-    btn(conversionLabel('返回工作台设置', 'Back to workbench settings'), tools),
+    btn(conversionLabel('返回', 'Back'), typeof back === 'function' ? back : tools),
   ])
 }

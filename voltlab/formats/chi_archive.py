@@ -142,6 +142,26 @@ def details(key, fields, u, a, p, raw, n, tail, explicit):
         "坐标来源": ("文件坐标列" if explicit or key in Z else "原始采样参数"),
         "SHA-256": hashlib.sha256(raw).hexdigest(),
     }
+    if key in ("CV", "LSV", "i-t") and not explicit and not tail:
+        # Numeric header slot -> archive object -> 21.02 text converter.
+        # 185/+310 and 199/+37C feed 0x597980 and 0x59A120, respectively.
+        # Retain the time setting itself, not a guess from the last sample.
+        if key == "i-t":
+            info["起始电位 / V"] = float(p[0])
+            if np.isfinite(a[199]) and a[199] > 0:
+                info["运行时间设定 / s"] = float(f"{a[199]:.7g}")
+        # 0x4CDD09/1B -> 0x50EA01/13 -> 0x59546C, A...F indexed from 1.
+        # Only publish the model/source pair for the verified direct layout.
+        model = {(920, 4): "CHI920D", (660, 5): "CHI660E"}.get((int(u[107]), int(u[157])))
+        # No fitted, processed, dummy, RDE, preconditioned, stripping, auto
+        # sensitivity, four-electrode, centered or compensated data.
+        # The active Final E slot belongs only to CV (0x597DE0).
+        # Center E and stripping conditions are read only on the LSV branch.
+        special = (key == "CV" and u[82]) or (key == "LSV" and u[[19, 20, 46]].any())
+        if special or u[5:19].any() or u[21:29].any() or u[[2, 77, 78, 88]].any() or a[215:217].any():
+            info["原厂交换附加设置"] = "文件含额外设置、处理或非普通实验标志"
+        elif model and u[1] == 1:
+            info.update({"Data Source": "Experiment", "Instrument Model": model})
     if tail:
         info["未参与计算的尾部 / 字节"] = tail
     if key in ("CA", "CC") and not explicit:
@@ -268,6 +288,39 @@ def imp_text_import_signature(key, fields, u, raw, pos, n):
     return hashlib.sha256(data[:, 0].astype("<f4").tobytes()).hexdigest() == IMP_TEXT_FREQ_SHA256
 
 
+def _it_text_import(key, fields, a, u, raw, pos, n):
+    """21.02 File → Import TXT → Save As, one current channel.
+
+    A zero redundant count alone is never enough. Require the native
+    empty annotation tables, paired clock words, separately written run
+    time and a complete matrix. Never relabel this as an original acquisition.
+    """
+    if (
+        key != "i-t"
+        or n < 2
+        or u[97]
+        or u[98]
+        or fields[1] != b"Amperometric i-t Curve"
+        or any(fields[2:])
+        or pos != len(MAGIC) + 19 * 4 + len(fields[0]) + len(fields[1])
+        or len(raw) != pos + (NWORDS + n) * 4
+        or any(u[j] for j in (17, 24, 27, 28, 48, 49, 84, 124, 125, 126, 127))
+        or u[73] != 1
+        or u[1] != 1
+        or u[183] != 1
+        or a[326] != 1
+        or u[193] != u[194]
+        or not np.isfinite(a[[185, 193, 195, 196, 199]]).all()
+        or a[193] <= 0
+        or a[195] <= 0
+        or a[196] < 0
+        or a[199] <= 0
+    ):
+        return False
+    count = float(a[199]) / float(a[193])
+    return abs(count - n) <= min(0.125, 2e-7 * n)
+
+
 def unpack(raw):
     key, fields, pos = prefix(raw)
     if key == "LSV" and not fields[1] and pos == 83:
@@ -279,10 +332,11 @@ def unpack(raw):
     if int(u[91]) != NUMBER[key]:
         raise ValueError("方法名与 BIN 内部方法编号不匹配")
     n = int(u[96])
-    imported_imp = False
+    imported_imp = imported_it = False
     if n < 2 or u[97] != 0 or u[98] != n:
         imported_imp = imp_text_import_signature(key, fields, u, raw, pos, n)
-        if not imported_imp:
+        imported_it = _it_text_import(key, fields, a, u, raw, pos, n)
+        if not (imported_imp or imported_it):
             raise ValueError("BIN 点数不一致或有附加记录")
     # Separate potential/time columns appear before the dependent channels.
     if any(u[i] for i in (2, 32, 42, 45, 77, 86)) or (u[27] and key != "DDPA"):
@@ -318,6 +372,10 @@ def unpack(raw):
             raise ValueError("不同通道的显式坐标不一致")
         data = data[:, width // 2 :]
     info = details(key, fields, u, a, p, raw, n, tail, explicit)
+    if imported_it:
+        info["原厂点数校验槽"] = 0
+        info["核验范围"] = "原厂 TXT 导入另存的 i–t 单通道布局 · 按运行时间和采样间隔复核，非原始采集"
+        info.pop("Data Source", None)
     if imported_imp:
         info["原厂点数校验槽"] = 0
         info["核验范围"] = "原厂 TXT 导入另存的 60 点 IMP 数值布局 · 采集参数未证，不视为原始仪器采集"
