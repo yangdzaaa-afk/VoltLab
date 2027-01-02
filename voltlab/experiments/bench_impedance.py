@@ -98,7 +98,7 @@ def impedance(method, raw, *, external=False, sample=False):
         from voltlab.acquisition.checks.impedance_bias import MODES
 
         if raw["bias"] not in MODES:
-            raise ValueError("请按接收频段设置直流电流偏置，旧按量程选项只供模拟")
+            raise ValueError("此方案的直流电流偏置方式不可用。请按频段设置，或选择关闭")
         if method in ("impe", "impt") and not minimum <= amplitude <= 1500:
             raise ValueError(f"定频阻抗交流幅值限 {minimum} 至 1500 mV")
     if (raw["bias"] != "off" and not (sample and external)) or (amplitude != 5 and not variable_ac):

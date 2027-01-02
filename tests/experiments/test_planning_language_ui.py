@@ -94,6 +94,16 @@ vm.runInContext(`
 resistorChecks=[];benchLimits={}
 $('area').value='0.25';$('kind').value='';$('ph').value='7';$('temp').value='25'
 $('name').value='工具';$('basis').value='raw'
+for (const k of ['eis','impt','impe','acv','shacv']) {
+  const bias=(value)=>planChoices(choices.bias,k,'bias',value).map(x=>x[0])
+  assert(!bias('off').includes('range'))
+  assert(bias('range').includes('range'))
+  assert.equal(bias('on').includes('below001'), k.startsWith('i')||k==='eis')
+}
+const highModes=(value)=>planChoices(choices.impedance,'eis','impedance',value).map(x=>x[0])
+assert.equal(highModes('single').join(), 'single')
+for(const value of ['ft','galv','multisine'])
+  assert.equal(highModes(value).join(), 'single,'+value)
 const han=/[\\u3400-\\u9fff]/
 let fieldCount=0
 for(const [k,[name,keys]] of Object.entries(methods)){

@@ -91,7 +91,7 @@ async function importMacro(template = null) {
   function render(e, index) {
     for (const r of body.rows) r.classList.toggle('active', r.sectionRowIndex === index)
     info.replaceChildren(el('h2', e.name))
-    if (e.blocked) info.append(el('strong', macroLabel('仅预览 · ', 'Preview only · ') + e.blocked))
+    if (e.blocked) info.append(el('strong', macroLabel('无法转换 · ', 'Cannot convert · ') + e.blocked))
     if (e.error && e.error !== e.blocked) info.append(el('p', e.error))
     if (e.plan?.delayBeforeS)
       info.append(el('strong', macroLabel('运行前自动延时 ', 'Delay before start ') + time(e.plan.delayBeforeS)))
@@ -159,7 +159,7 @@ async function importMacro(template = null) {
       e.tech ? code(e.tech) : macroLabel('未知', 'Unknown'),
       e.name,
       e.summary?.note || '—',
-      !e.row ? macroLabel('无法导入', 'Unavailable') : e.blocked ? macroLabel('仅预览', 'Preview only') : e.missing.length ? macroLabel('核对 ' + e.missing.length + ' 项', 'Review ' + e.missing.length + ' items') : macroLabel('可转换', 'Ready to convert'),
+      !e.row ? macroLabel('无法导入', 'Unavailable') : e.blocked ? macroLabel('无法转换', 'Cannot convert') : e.missing.length ? macroLabel('核对 ' + e.missing.length + ' 项', 'Review ' + e.missing.length + ' items') : macroLabel('可转换', 'Ready to convert'),
     ])
       tr.insertCell().textContent = value
     if (e.blocked) tr.className = 'blocked'

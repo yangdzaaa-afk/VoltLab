@@ -104,7 +104,7 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   await nodes().find(n=>n.tag==='button'&&n.textContent.includes('Change default')).click()
   assert.equal(modal.title,'Default export formats')
   assert(nodes().some(n=>n.textContent.includes('project events')))
-  assert(nodes().some(n=>n.textContent.includes('not available yet')))
+  assert(nodes().some(n=>n.textContent.includes('currently unavailable')))
   profile.available=['opju']; profile.unavailable={}
   await preferredExport()
   assert.deepEqual(calls.find(([cmd])=>cmd==='opju')[1],{ids:[0,1],o:{area:'0.5',eq:'0.6'}})

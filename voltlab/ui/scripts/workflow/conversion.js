@@ -125,7 +125,7 @@ async function convertBin() {
           warning ||
           (opts.data && (opts.interval > 1 || opts.digits)
             ? conversionLabel('取点或舍入会损失细节，定量计算建议使用原始 BIN。', "Subsampling or rounding loses detail. Use the original BIN for quantitative analysis.")
-            : conversionLabel('仅预览开头几行。每份 BIN 生成一个文件，另附转换清单。', "Only the first rows are previewed. Each BIN creates one file, plus a conversion manifest."))
+            : conversionLabel('下方显示前几行。每份 BIN 单独保存，并附转换清单。', "The first rows are shown below. Each BIN is saved separately with a conversion list."))
       } catch (err) {
         if (token === revision && !running) {
           sample.textContent = err.message

@@ -14,9 +14,9 @@ LABELS = {"ppd": "每十倍频点数", "avgHigh": "高频平均因子", "avgLow"
 def require_single(mode):
     """21.02: dialog 826 control 202. The former ft token also drove this path."""
     if mode == "multisine":
-        raise ValueError("IMP 多频傅里叶激励尚未接入，不能用单频逐点测量代替")
+        raise ValueError("当前无法执行 IMP 多频傅里叶测量，已保留原方案设置")
     if mode == "galv":
-        raise ValueError("IMP 恒流高频模式仅支持合成试读，不能下发测量")
+        raise ValueError("当前无法执行 IMP 恒流高频测量，已保留原方案设置")
     if mode not in ("single", "ft"):
         raise ValueError("请核对 IMP 高频测量方式")
 

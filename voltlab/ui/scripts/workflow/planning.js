@@ -135,15 +135,15 @@ const planCatalogLabels = Object.freeze({
   "接通": "Connected",
   "断开": "Disconnected",
   "按量程": "By range",
-  "按量程（仅模拟）": "By range (simulation only)",
+  "按量程（旧方案，无法测量）": "By range (legacy, unavailable)",
   "0.01 Hz 低频段": "0.01 Hz low-frequency band",
   "1 Hz 低频段": "1 Hz low-frequency band",
   "100 Hz 低频段": "100 Hz low-frequency band",
   "低于 1 Hz": "Below 1 Hz",
   "低于 100 Hz": "Below 100 Hz",
   "单频（逐频 FFT）": "Single frequency (FFT per tone)",
-  "多频傅里叶（未接入）": "Multisine FT (unavailable)",
-  "恒流（仅试读）": "Galvanostatic (simulation only)",
+  "多频傅里叶（无法测量）": "Multisine FT (unavailable)",
+  "恒流（无法测量）": "Galvanostatic (unavailable)",
   "恒流": "Galvanostatic",
   "电位和电流": "Potential and current",
   "电位": "Potential",
@@ -166,6 +166,9 @@ function planChoices(pairs, tech, key, saved) {
       ['on', planLabel('外部电压', 'External voltage')],
       ['current', planLabel('控制电流监视', 'Current control')],
     ]
+  // Keep imported modes identifiable without offering them for a new run.
+  if (tech === 'eis' && key === 'impedance')
+    pairs = pairs.filter(([value]) => value === 'single' || value === saved)
   if (tech === 'eis' && key === 'impedance' && saved === 'ft')
     return [
       ...pairs.map(([value, label]) => [value, planCatalogLabel(label)]),
@@ -175,7 +178,7 @@ function planChoices(pairs, tech, key, saved) {
     pairs = pairs.filter(([value]) => value === 'on')
   if (key === 'bias') {
     const ac = ['acv', 'shacv'].includes(tech)
-    pairs = pairs.filter(([v]) => v === saved || !ac || (v !== 'range' && v !== 'below001'))
+    pairs = pairs.filter(([v]) => v === saved || (v !== 'range' && (!ac || v !== 'below001')))
     if (['eis', 'impe', 'impt'].includes(tech)) {
       const bands = { below1: '1 Hz 低频段', below100: '100 Hz 低频段' }
       pairs = pairs.map(([v, label]) => [v, bands[v] || label])

@@ -21,7 +21,7 @@ async function exportPreferenceSettings() {
     node.type = 'checkbox'
     node.checked = settings.formats.includes(id)
     node.setAttribute('aria-label', title)
-    const label = el('label', title + (settings.available.includes(id) ? '' : exportLabel('（待接入）', " (not available yet)")))
+    const label = el('label', title + (settings.available.includes(id) ? '' : exportLabel('（当前不可用）', " (currently unavailable)")))
     label.prepend(node)
     return { id, node, label }
   })
@@ -33,11 +33,11 @@ async function exportPreferenceSettings() {
     await exportPreferenceSettings()
   })
   const nodes = [
-    el('p', exportLabel('“按设置导出”使用以下格式。可同时选择多种；当前每种格式分别选择保存位置。原有单格式导出及原始 VLT 入口仍然有效。', "Export defaults uses the following formats. Multiple formats may be selected; choose a save location for each. Individual exports and original VLT export remain available.")),
+    el('p', exportLabel('可同时选择多种格式，导出时分别选择保存位置。', 'Select one or more formats. Choose a destination for each file when exporting.')),
     ...fields.map(({ label }) => label),
     el('p', exportLabel(
-      'OPJU 当前图导出可使用已验收的独立模板或本机可用的 Orglab；首次在 Origin 打开需要允许工程事件，才能生成原生图形。请以实际导出和重开验证为准。',
-      'OPJU current-figure export uses a verified standalone template or an available local Orglab component. Origin must permit project events when first opening the file to create native graphs. Confirm support by actual export and reopening.')),
+      '首次在 Origin 中打开 OPJU 时，请允许工程事件以生成可编辑图形。',
+      'When first opening an OPJU in Origin, allow project events to create editable graphs.')),
     ...exportNotes(settings),
     ...(settings.stageOpju && !settings.stageOpju.available ? [
       el('p', exportLabel('阶段 OPJU：', 'Stage OPJU: ') + settings.stageOpju.reason),
@@ -45,7 +45,6 @@ async function exportPreferenceSettings() {
     ...(settings.relatedOpju && !settings.relatedOpju.available ? [
       el('p', exportLabel('关联原图 OPJU：', 'Related source OPJU: ') + settings.relatedOpju.reason),
     ] : []),
-    el('p', exportLabel('OPJU 为默认选择，PNG 不默认勾选。暂未接入的格式可以保留为偏好，但不会自动替换为其他格式。', "OPJU is selected by default; PNG is not. Unavailable formats may remain preferences, but are never silently replaced with other formats.")),
   ]
   for (const [format, reason] of Object.entries(settings.unavailable))
     nodes.push(el('p', exportLabel(reason, format.toUpperCase() + ' unavailable: ' + reason)))
