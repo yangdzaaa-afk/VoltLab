@@ -457,6 +457,7 @@ def test_cp_control_current_is_separate_from_setpoint(api, sample, dt, mode, siz
     [(name, (kind, x, y, _))] = items
     assert kind == "V" and len(x) == len(y) == 30
     assert name.metadata["采样模式"] == mode and name.metadata["每点字节数"] == size
+    assert "同步监视" in name.metadata["控制电流说明"] and "仅电位保持" not in name.metadata["控制电流说明"]
     assert int.from_bytes(wire.primary[42:44], "little") == mode
     assert sample_bytes._words(name, len(x), size).tobytes() == b"".join(wire.words[:-1])
     assert wire.words[-1] == b"\x63" and wire.at == len(wire.events)

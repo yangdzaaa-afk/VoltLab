@@ -180,12 +180,16 @@ class SampleStream(Stream):
                 截止依据="主段原始电量或相对首窗的电流比。扣背景仅供分析。",
             )
             if not self.program["automatic"]:
-                self.info["灵敏度 / (A/V)"] = 1e-4
+                self.info["灵敏度 / (A/V)"] = 10.0**-self.native.main.range_code
         elif self.current:
             self.info.update(
                 坐标来源="各通道独立计时，另存全程累计采样时间和接收时钟",
                 保持通道=bool(self.program["holdPoints"]),
-                控制电流说明="设定电流为方案值，电位为实测值。仅电位保持时测电流。",
+                控制电流说明=(
+                    "同步监视列按原厂标度 A 记录，与设定电流分列，不参与电量积分。"
+                    if self.program.get("controlCurrent")
+                    else "设定电流为方案值，电位为实测值。仅电位保持时测电流。"
+                ),
                 结束方式="电位换向" if self.program["variable"] else "按计划结束",
                 总保护点数=self.native.timing.count,
             )

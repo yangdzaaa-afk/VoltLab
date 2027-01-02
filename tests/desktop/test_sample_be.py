@@ -199,6 +199,7 @@ def test_fixed_sensitivity_both_stages(api, sample, code):
     assert len(items) == 2
     for name, (_, x, y, _) in items:
         assert len(x) and np.all(name.source["量程码 1"] == code)
+        assert name.metadata["灵敏度 / (A/V)"] == 10.0**-code
     _, (_, _, main_current, _) = items[-1]
     assert main_current[0] == pytest.approx(1200 * 10 / 32768 * 10.0**-code, rel=1e-5, abs=0)
     assert sample[0][0].at == len(sample[0][0].events)
