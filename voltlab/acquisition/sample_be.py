@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 
 from voltlab.acquisition import ocpt_run, trailer
 from voltlab.acquisition.checks import be_history
-from voltlab.acquisition.checks.common import CHECK
+from voltlab.acquisition.checks.common import CHECK, settle_before_check
 from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.checks.pulse_scan import ScanInput
 from voltlab.acquisition.spot import reading
@@ -147,6 +147,8 @@ def _setup(link, sequence, coeff, target, envelope, cancel):
         if packet != CHECK:
             link.request(packet, wait_ms=delay)
             continue
+        if not settle_before_check(sequence, link.trace["series"], cancel):
+            return False
         raw = link.request(packet, size=4, timeout=0.55)
         link.trace["series"]["startup_raw_hex"] = raw.hex()
         check = reading(raw, coeff)

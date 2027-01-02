@@ -1,6 +1,7 @@
 """Fixed-range settings and static 660E internal resistor sequences."""
 
 from dataclasses import dataclass
+from time import perf_counter, sleep
 
 from ..decoders.adc import Channel, single
 from ..decoders.charge_adc import Charge
@@ -110,6 +111,32 @@ class Internal:
             step=self.scan_step if self.method in ("CV", "LSV") else None,
             rate=self.rate / 1000 if self.method in ("CV", "LSV") else None,
         )
+
+
+def settle_before_check(setup, series, cancel):
+    """Let the slow input filter settle before the single startup reading.
+
+    The ordinary slot 46 wait occurs *after* the voltage check. Keep both
+    waits on the disconnected side of slot 2. Never resample a failed check.
+    """
+    slow = False
+    for packet, _ in setup:
+        if packet == CHECK:
+            break
+        if packet[:2] == b"\x02\x00":
+            return not cancel()
+        if len(packet) == 10 and packet[:4] == b"\x06\x00\x03\x00":
+            slow = int.from_bytes(packet[8:], "little") in (6, 7)
+    else:
+        return not cancel()
+    if slow:
+        series["preflight_settle_ms"] = 500
+        until = perf_counter() + 0.5
+        while (remaining := until - perf_counter()) > 0:
+            if cancel():
+                return False
+            sleep(min(remaining, 0.025))
+    return not cancel()
 
 
 def _setup(k, dac, bandwidth, pole=1, *, second_filter=None):

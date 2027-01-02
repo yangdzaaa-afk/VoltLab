@@ -10,7 +10,7 @@ from voltlab.acquisition import sample_current as current_driver
 from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
 from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine, step_levels
-from voltlab.acquisition.checks.common import CHECK
+from voltlab.acquisition.checks.common import CHECK, settle_before_check
 from voltlab.acquisition.checks.native_adc import sweep_increment, timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
@@ -807,6 +807,8 @@ def _execute_adc(
                 if ack != bytes([RDE_ZERO_EXTERNAL_ACK]):
                     raise IOError("HMV 零转速表未确认，未开始扫描")
             elif pkt == CHECK:
+                if not settle_before_check(setup, series, cancel):
+                    break
                 raw = link.request(pkt, size=4, timeout=0.55)
                 series["startup_raw_hex"] = raw.hex()
                 check = reading(raw, coeff)

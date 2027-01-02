@@ -232,3 +232,65 @@ def test_stop_during_sensitive_filter_wait_precedes_electrode_switch(monkeypatch
         assert run.trace["closed"] and run.trace["exit_sequence"] == "sent"
     finally:
         api._shutdown()
+
+
+@pytest.mark.parametrize("filter_code", (1, 3, 5, 6, 7))
+def test_voltage_check_wait_only_for_slow_disconnected_filter(monkeypatch, filter_code):
+    from voltlab.acquisition.checks import common
+    from voltlab.acquisition.requests import packet
+
+    waits = []
+    monkeypatch.setattr(common, "perf_counter", lambda: sum(waits))
+    monkeypatch.setattr(common, "sleep", waits.append)
+    setup = ((packet(6, 1, 6, filter_code), 100), (common.CHECK, 0), (packet(2), 18))
+    series = {}
+    assert common.settle_before_check(setup, series, lambda: False)
+    if filter_code in (6, 7):
+        assert max(waits) <= 0.025 and sum(waits) == pytest.approx(0.5)
+        assert series["preflight_settle_ms"] == 500
+    else:
+        assert waits == [] and not series
+    waits.clear()
+    assert common.settle_before_check((setup[2], *setup), {}, lambda: False)
+    assert waits == []
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_slow_preflight_stop_or_wrong_reading_never_switches_on(monkeypatch, tmp_path, stop):
+    from voltlab.acquisition.checks import common
+
+    row = design()
+    row["fields"].update(dt="1", duration="5")
+    peer = Replay(row, None)
+    wire = peer.wire
+    at = next(i for i, (pkt, _) in enumerate(wire.events) if pkt == common.CHECK)
+    # Stopping before the check omits its handshake. A bad reading must
+    # complete exactly once and go directly to the full exit sequence.
+    wire.events[at] = common.CHECK, (32768 * 50000).to_bytes(4, "little")
+    del wire.events[at - 2 if stop else at + 1 : wire.finish_at]
+    api = Api(sample_binding=peer)
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    monkeypatch.setattr(capture, "candidates", lambda: ["COM8"])
+    monkeypatch.setattr(capture.device_gate, "blocked", lambda p: False)
+    if stop:
+        monkeypatch.setattr(common, "sleep", lambda _: api._session.request_stop())
+    try:
+        offer = call(api, "instrumentPlanReview", dict(row=row, scope="sample"))
+        call(
+            api,
+            "instrumentPlanStart",
+            dict(token=offer["token"], scope="sample", port="COM8", confirmed=True, paper={}),
+        )
+        run = api._session
+        run.thread.join(6)
+        assert not run.thread.is_alive() and wire.at == len(wire.events), run.error
+        assert run.trace["series"]["preflight_settle_ms"] == 500
+        assert not wire.started and not run.count
+        assert run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+        if stop:
+            assert run.state == "stopped" and "startup_raw_hex" not in run.trace["series"]
+        else:
+            assert run.state == "error" and "电位核对失败" in run.error
+            assert not run.trace["connection_check"]["passed"]
+    finally:
+        api._shutdown()
