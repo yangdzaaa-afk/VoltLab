@@ -250,6 +250,8 @@ def review(api, p):
         old = worklist.load(p["parent"])
         if not old.get("deviceQueue"):
             raise ValueError("不是同一类设备序列")
+        if old.get("recoveryBlocked"):
+            raise ValueError("此序列有无法核对的样品记录，不能续做。如需重新测量，请另建实验")
         port = old["port"]
         title = old["title"]
         specs = [dict(row=s["plan"], scope=s["scope"]) for s in old["steps"]]
@@ -291,7 +293,9 @@ def review(api, p):
                 raise ValueError("请逐项明确指定方案及接线")
             if old and old["steps"][i]["state"] == "complete":
                 step = deepcopy(old["steps"][i])
-                sequence_receipt.inspect(old, step, worklist.record_path(step))
+                _, _, state = sequence_receipt.inspect(old, step, worklist.record_path(step))
+                if state != "complete":
+                    raise ValueError("已复核的原始记录状态发生变化，请重新打开序列")
                 step.setdefault("origin", old["key"])
                 g["steps"].append(step)
                 continue

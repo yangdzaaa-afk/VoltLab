@@ -532,7 +532,7 @@ const recordBrowser = (() => {
       note.textContent = !list.length
         ? external
           ? historyLabel('当前范围内没有 VLT 记录。可勾选包含一级子目录或选择其他目录。', "No VLT records in the current scope. Include immediate subfolders or choose another folder.")
-          : historyLabel('这里会保留保存的分析、试读和工作站记录。', "Saved analyses, trial records and workstation records appear here.")
+          : historyLabel('测量完成或保存分析后，可在这里重开记录。', "Open completed measurements and saved analyses here.")
         : historyLabel('没有符合条件的记录，请调整筛选或搜索内容。', "No matching records. Adjust filters or search terms.")
       note.hidden = n > 0
       rows.hidden = !n

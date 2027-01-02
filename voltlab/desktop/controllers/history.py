@@ -296,6 +296,10 @@ def restore(api, cmd, p):
         selected = dialogs.open_files(("VoltLab 记录 (*.vlt)",))
         return open_record(api, selected[0]) if selected else None
     options = dict(p) if isinstance(p, dict) else {"file": p}
+    if ("sequenceKey" in options or "sequenceIndex" in options) and (
+        cmd != "restore" or options.keys() != {"file", "sequenceKey", "sequenceIndex"}
+    ):
+        raise ValueError("请从原样品序列重新选择整份记录")
     path = _registered(api, options)
     if path.suffix.lower() != ".vlt" or not path.is_file():
         raise ValueError("找不到实验记录")
@@ -357,6 +361,10 @@ def _read(api, path, options):
     items, o, state = sessions.load(
         path, options.get("revision"), options.get("cut", False), single_input=True
     )
+    if "sequenceKey" in options:
+        from voltlab.workflow.worklist import verify_sample_open
+
+        verify_sample_open(options["sequenceKey"], options["sequenceIndex"], path, items, o, state)
     context = o.get("capture")
     if isinstance(context, dict) and context.get("origin") == we1_data.LIVE:
         counts = [len(data[1]) for _, data in items]

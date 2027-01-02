@@ -39,18 +39,38 @@ def _internal_impedance(name, data, config):
         raise ValueError("内阻 EIS 曲线与原码复算不符")
 
 
-def inspect(group, step, path):
+def read_record(group, step, path):
+    """Check file identity independently of evidence for continuing a queue."""
     items, settings, state = sessions.load(
         path, single_input=True, raw_sample_channels=step["scope"] == "sample"
     )
     summary = sessions.describe(path)
+    check_identity(group, step, items, settings, state, summary)
+    return items, settings, state, summary
+
+
+def check_identity(group, step, items, settings, state, summary):
     if (
         settings.get("deviceSequence") != tag(group, step)
         or summary["source"] != "instrument"
+        or summary["state"] != state
         or not items
         or step["type"] != items[0][0].technique
     ):
         raise ValueError("原始记录与当前序列、方案、接线或方法不符")
+    if step["scope"] == "sample":
+        row = {k: v for k, v in step["plan"].items() if k != "waitBefore"}
+        if (
+            settings.get("conditionsFrom") != row
+            or step["frozen"]["row"] != row
+            or summary.get("captureOrigin") != "sample-usb"
+            or settings["capture"].get("method") != step["type"]
+        ):
+            raise ValueError("样品文件与序列的来源、方案或方法不符")
+
+
+def inspect(group, step, path):
+    items, settings, state, summary = read_record(group, step, path)
     if step["scope"] == "sample":
         from voltlab.workflow import sample_receipt
 

@@ -19,6 +19,10 @@ from voltlab.experiments import cv_reverse, sample_route
 from voltlab.experiments.native_program import adc
 
 
+class MissingRequest(ValueError):
+    """A readable sample lacks the recorded command needed for continuation."""
+
+
 def inspect(group, step, items, settings, state, summary):
     from voltlab.workflow import sample_bytes
 
@@ -291,14 +295,20 @@ def inspect(group, step, items, settings, state, summary):
             sample_route.sample_ssf.check_frame(frame, fragment, 0, envelope["maxCurrentA"])
         verify_packets(trace, native, spec.method)
         return ssf_sample.verify(native, spec, items, audit, program, series, stopped)
-    if (scan or timed) and not any("request_hex" in s for s in trace.get("steps", ())):
+    requests = trace.get("steps", ())
+    # Calibration has its own responses. The six baseline switches and
+    # method settings, in contrast, are logged as individual writes.
+    if ((scan or timed) and not any("request_hex" in s for s in requests)) or (
+        timed and any(not s.get("request_hex") for s in requests[4:])
+    ):
         # Early files retained the slot IDs and ADC bytes, without the
         # command bodies. A reconstructed packet is not evidence of a write.
-        raise ValueError(f"{spec.method} 记录缺少逐条请求报文。可重开查看数据，无法据此续跑序列")
-    if spec.method in ("CV", "LSV"):
+        raise MissingRequest(f"{spec.method} 记录缺少逐条请求报文。可重开查看数据，无法据此续跑序列")
+    if timed or spec.method in ("CV", "LSV"):
         from voltlab.workflow.sine_receipt import verify_packets
 
         verify_packets(trace, native, spec.method)
+    if spec.method in ("CV", "LSV"):
         levels = step_levels.sweep_levels(native, trace["ratio"], envelope)
         if (
             trace.get("scan_levels") != (levels or None)

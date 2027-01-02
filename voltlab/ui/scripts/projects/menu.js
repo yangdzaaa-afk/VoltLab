@@ -38,7 +38,7 @@ const projectMenu = (() => {
     text(
       'projectHint',
       playing
-        ? '回放和接收期间请用“标记当前时刻”'
+        ? '运行中可用“标记当前时刻”保存分析。'
         : historyAnalysis
           ? '此窗口仅用于历史分析，不连接仪器；关闭窗口不影响正在进行的采集。'
           : '项目包含当前草稿、实验序列、全部数据和处理设置。打开时使用独立窗口。',
@@ -65,7 +65,7 @@ const projectMenu = (() => {
     timer = setTimeout(() => guard(update), 90)
   }
   async function save() {
-    if (playing) throw Error('请先结束回放或接收，过程中可用“标记当前时刻”')
+    if (playing) throw Error('运行结束后可另存项目。当前分析可用“标记当前时刻”保存。')
     if (pendingScale) throw Error('正在换算电位，请稍后保存')
     const state = projectState.snapshot(),
       encoded = stamp(state)

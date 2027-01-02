@@ -14,15 +14,15 @@ ARTICLES = {
             ),
             (
                 "View data",
-                "Press Ctrl+O to import BIN, TXT, CSV or supported Gamry DTA curves. If no sample is available, try the three CV examples in Experiment design. Click a file name to view one curve, or select signals of the same coordinate type to overlay them.",
+                "Press Ctrl+O to import BIN, TXT, CSV or supported Gamry DTA traces. Press F1 for CV examples or Method example at the top of Help. Click a file name to view one trace, or select traces with matching axes to overlay them.",
             ),
             (
                 "Keep a reproducible record",
                 "Choose an analysis and verify its units before using Save analysis to history. VLT retains raw columns, settings and processing steps. Excel helps inspect values; SVG and PDF suit publication layout.",
             ),
             (
-                "Offline design and equipment checks",
-                "Offline design does not connect the device. The following applies only to documented disconnected-electrode checks, after locally confirming the equipment is idle, the port is correct and safety conditions are met. The workstation check offers local USB or an experimental computer connection. Open-circuit potential can be read once or continuously. The built-in 1 kΩ resistor supports low-amplitude checks for i-t, CV, LSV, SCV, TAFEL, CA, CC, DPV, NPV, SWV, DNPV, DPA, DDPA, TPA, ACV, SHACV, IMP, IMPE and IMPT. Keep check parameters separate from sample conditions.",
+                "Start a sample measurement",
+                "In Experiment, open USB & limits and check the local USB port, wiring and protection limits. Once configured, choose Measure to review device settings and endpoints. Confirm the instrument is idle and the settings are correct before choosing Start sample measurement. Design and preview do not start acquisition.",
             ),
         ],
     ),
@@ -35,11 +35,11 @@ ARTICLES = {
             ),
             (
                 "Continue an experiment",
-                "Use Ctrl+Shift+O to open a project or Ctrl+N to create one. Each project uses its own window. Switch from the Project menu or with Ctrl+PageUp / Ctrl+PageDown. An asterisk in the title indicates unsaved changes.",
+                "Use Ctrl+Shift+O to open a project or Ctrl+N to create one. Each project uses its own window. Switch from the File menu or with Ctrl+PageUp or Ctrl+PageDown. An asterisk in the title indicates unsaved changes.",
             ),
             (
                 "Save only selected content",
-                "Save plan retains the experimental sequence only. VLT saves selected curves and analysis conditions. A project is a reproducible workspace, not a replacement for separately retained instrument files. During playback or reception, mark the current time and save the project after the run ends.",
+                "Save plan retains the sequence only. VLT saves selected curves and analysis settings. Keep the original files as well as the project. Mark the current time to save an analysis during a run, then save the project after the run ends.",
             ),
             (
                 "Operations requiring manual resumption",
@@ -110,7 +110,7 @@ ARTICLES = {
             ),
             (
                 "CHI file exchange",
-                "Tools → Batch convert BIN creates generic TXT/CSV, not native CHI format. CHI CV TXT exchange accepts an eligible complete original CV and its matching original CHI TXT template, checking conditions, potential axis and point count. CHI660E 21.02 read back one 1,200-point synthetic CV. The same menu also offers EIS (IMP) TXT candidates only for the confirmed CHI920D 60-point Imp FT layout and matching original template; native EIS reception has not yet been verified. Neither path supports template-free writing or direct BIN writing. Retain originals; VLT remains the default native record.",
+                "Tools → Batch BIN conversion produces generic TXT or CSV. To exchange a single original trace, choose Tools → CHI TXT exchange. Eligible two-column CHI CV, LSV and i–t files or completed or stopped VoltLab sample USB primary-current records can be saved directly as TXT. Other supported CV traces and the verified 60-point Imp FT layout require a matching original CHI TXT template. Neither of those two cases supports template-free writing or direct BIN writing. Verify original coordinates, acquisition settings and point count. Display conversions and processing are excluded. Keep original files and VLT records.",
             ),
         ],
     ),
@@ -157,23 +157,23 @@ ARTICLES = {
         ],
     ),
     "capture": (
-        "Block reception and directory monitoring",
+        "Acquisition, live analysis and folder monitoring",
         [
             (
-                "Square-wave voltammetry check",
-                "The built-in resistor SWV check is for electrodes disconnected as specified. During capture, switch channels beside Stop; all three channels are written together. After completion, select differential, forward and reverse currents to compare. The original potential plot is in mV; raw records, intervals and peak parameters are in V.",
+                "View live channels",
+                "During multichannel acquisition choose a channel beside Stop. Changing the display leaves raw data intact. For example, SWV offers differential, forward and reverse currents. After acquisition, select channels in Analysis to compare them on one plot.",
             ),
             (
-                "Simulate reception and calculation",
-                "Use Tools → Offline block reception to try SWV. Choose any display channel while all channels are saved together. A local VLRX test file can also be read as its writer appends blocks.",
+                "Save analysis and inspect earlier records",
+                "Adjust analysis settings during a run to preview results. Mark the current time to retain the point count and analysis conditions. History opens previous records in a separate window that can be closed without interrupting acquisition.",
             ),
             (
                 "Interrupted reception",
-                "Bytes that do not form a complete point are not treated as data. Offline reception saves observed points; some offline sources cannot create a curve record with fewer than two complete points. Stopping USB acquisition is not the same as stopping playback: request a normal stop and wait for exit confirmation. If exit is unconfirmed, do not start another experiment; maintain the safe connection state specified for that check and inspect the instrument locally. Overflow readings remain unchanged; check the analysis warnings.",
+                "After Stop acquisition or Stop entire sequence, wait for device exit confirmation. If exit is unconfirmed, do not start another experiment. Check the instrument state. Review the stored VLT point count, warnings and overflow flags. Incomplete sample bytes do not count as curve points.",
             ),
             (
                 "Original BIN files",
-                "Monitor BIN directory on the lower left imports files after saving. It cannot read a curve still held in the CHI application. VLRX is a separate local test format.",
+                "Monitor BIN folder imports CHI files after they are saved. If a curve is only visible in the CHI window, save the file first.",
             ),
         ],
     ),
@@ -203,19 +203,19 @@ ARTICLES = {
         [
             (
                 "Design a sequence",
-                "Check each method's parameters before adding it to the sequence. Ctrl+Enter adds the current experiment. After importing MCR or TXT, check unmapped statements and added default conditions.",
+                "Check settings in Experiment, then press Ctrl+Enter to add an item. Alternatively, choose File → Import macro to load MCR or TXT. Review unmapped statements and default settings. Importing a macro sends no commands to the instrument.",
             ),
             (
-                "Continuous offline trial",
-                "Choose Continuous trial next to the sequence, check each row and real-time analysis, and select display speed. The trial uses simulated signals, saves all channels per item and never connects to the workstation. After stopping, View and resume retains completed records and repeats incomplete items from their start. Open from Sequence history.",
+                "Run a sample sequence",
+                "Configure USB & limits, then choose Run sequence. Review the actual settings, limits and waits for each item before choosing Start sample sequence. At a manual wait the sequence needs your confirmation to proceed. A stop or failure does not advance to the next item.",
             ),
             (
-                "Match individual records",
-                "Batch analyze selected data applies to a group of files. When matching plans, check the method, sample and parameter differences, particularly sampling components, area and reference electrode.",
+                "Analyze existing curves in a batch",
+                "Select curves in Analysis and choose Batch analysis. Verify sample names, channels, potential scales and analysis settings. Choose Review conditions, then Process and archive directly after checking differences. Each item is saved separately.",
             ),
             (
-                "Results",
-                "Inspect complete, pending and interrupted items by batch. Export a summary workbook or multi-page figures when needed. Macro import only creates an offline plan and never sends commands.",
+                "Review and resume",
+                "Open Sequence history to inspect results and export completed items to Excel or a multipage PDF. Review and resume eligible sample steps from the measurement window only. If a request is missing or sequence and VLT states conflict, a matching record can be analyzed read-only. Start a new sequence to repeat the measurement. Older bench records and simulated signals remain available for analysis.",
             ),
         ],
     ),
@@ -275,11 +275,11 @@ ARTICLES = {
         [
             (
                 "VoltLab Studio " + __version__,
-                "An independent electrochemistry workbench for CHI660E files and USB checks, with simulation, real-time analysis, figures and local records.",
+                "VoltLab connects to a CHI660E over local USB for experiment design, acquisition, live analysis, local records and figure export.",
             ),
             (
                 "Data and equipment",
-                "Calculators use only their input values. Examples are marked simulated or synthetic. Open-circuit, built-in-resistor and some external WE1 simulated-load configurations have been checked. Offline playback and limited hardware checks do not establish actual electrochemical-cell, all-method, independent metrology or fail-safe acceptance. Do not start another experiment without local confirmation or if the exit state is unknown.",
+                "Calculators use only the entered values. Keep examples separate from sample data. Check wiring, protection limits and actual settings before measuring. Confirm suitability for the instrument and load. Existing verification does not cover every sample, range or failure mode. Do not start a new run if the exit state is unknown.",
             ),
             (
                 "Shortcuts",

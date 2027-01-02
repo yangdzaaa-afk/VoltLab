@@ -456,8 +456,11 @@ def test_auto_range_tail_requires_exact_last_conversion_and_idle_receipt(api, sa
         assert not api.call("deviceQueueAdvance", p)["ok"]
 
 
-@pytest.mark.parametrize("tech", ["it", "cv", "lsv"])
-def test_slots_alone_allow_viewing_but_not_advancing(api, sample, tech, monkeypatch):
+@pytest.mark.parametrize(
+    ("tech", "damage"),
+    [("it", "all"), ("cv", "all"), ("lsv", "all"), ("it", "setup"), ("it", "altered")],
+)
+def test_slots_alone_allow_viewing_but_not_advancing(api, sample, tech, damage, monkeypatch):
     calls, rows = sample
     rows[:] = [design() if tech == "it" else scan(tech), design()]
     g = ok(api, "deviceQueueReview", dict(title="read-only", samples=rows))
@@ -469,13 +472,22 @@ def test_slots_alone_allow_viewing_but_not_advancing(api, sample, tech, monkeypa
 
     def slots_only(*args, **kwargs):
         items, settings, state = original(*args, **kwargs)
-        for step in items[0][0].metadata["样品采集核查"]["steps"]:
-            step.pop("request_hex", None)
+        steps = items[0][0].metadata["样品采集核查"]["steps"]
+        if damage == "all":
+            for step in steps:
+                step.pop("request_hex", None)
+        elif damage == "setup":
+            del steps[11]["request_hex"]
+        else:
+            body = bytearray.fromhex(steps[11]["request_hex"])
+            body[-1] ^= 1
+            steps[11]["request_hex"] = body.hex()
         return items, settings, state
 
     monkeypatch.setattr(sessions, "load", slots_only)
     _, end = finished(api, p, first)
-    assert end["state"] == "stopped" and "缺少逐条请求" in end["error"], end
+    expected = "缺少逐条请求" if damage != "altered" else "实际回读不一致"
+    assert end["state"] == "stopped" and expected in end["error"], end
     assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
     items, _, state = sessions.load(api._session.path)
     assert state == "complete" and len(items[0][1][1]) == api._session.count

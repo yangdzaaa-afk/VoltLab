@@ -109,7 +109,8 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
   assert.match(article().textContent,/Stage snapshot and retention/)
   assert.match(article().textContent,/without pausing acquisition/)
   search('CHI CV TXT');button(controls.helpList,'tables').click()
-  assert.match(article().textContent,/template-free writing or direct BIN writing/)
+  assert.match(article().textContent,/can be saved directly as TXT/)
+  assert.match(article().textContent,/60-point Imp FT.*matching original CHI TXT template.*template-free writing or direct BIN writing/)
   search('small-amplitude AC');button(controls.helpList,'calc-ac').click()
   await delay()
   assert.match(article().textContent,/Small-amplitude AC peak current/)
@@ -134,7 +135,9 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
   document.handlers.keydown({key:'F1',preventDefault(){},stopPropagation(){}})
   await lastGuard
   assert.equal(article().dataset.topic,'capture')
-  assert.match(article().textContent,/分块接收与目录监测/)
+  assert.match(article().textContent,/采集、实时分析与目录监测/)
+  assert.match(article().textContent,/标记当前时刻.*独立窗口.*等待设备退出确认/)
+  assert.doesNotMatch(article().textContent,/离线分块接收|内置电阻检查/)
   assert(signalInput.active && playing) // Showing help does not stop or restart capture.
   controls.helpClose.click()
   assert.deepEqual(calls.filter(x=>x[0]==='guide').map(x=>x[1].language),

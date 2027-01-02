@@ -170,7 +170,7 @@ function recoveryDialog() {
     el('p', toolsLabel('只读恢复完整行，末行残缺会注明。请核对参比、量程和采样点，记录本身不能证明实验已结束。', "Recover complete rows read-only; an incomplete final row is noted. Verify reference, range and sample count. The record alone does not establish that the experiment ended.")),
     line(toolsLabel('ECN 需指定通道', "ECN channel selection"), noise),
     choose,
-    el('p', toolsLabel('在 VoltLab 里保存的回放和分析请打开“历史记录”。', "Open History for playback and analysis saved in VoltLab.")),
+    el('p', toolsLabel('查看已保存的实验和分析，请打开“历史记录”。', "Open History to view saved measurements and analyses.")),
   ])
 }
 async function inspectPreferences() {

@@ -305,6 +305,8 @@ def review(p, items, prepare):
         raise ValueError("\n".join(errors[:10]) + (" …" if len(errors) > 10 else ""))
     if p.get("parent"):
         previous = load(p["parent"])
+        if previous.get("deviceQueue"):
+            raise ValueError("设备序列不能作为配对回放续做")
         if previous.get("trial"):
             raise ValueError("请从连续试读继续模拟记录")
         if sum(v["state"] != "complete" for v in previous["steps"]) != len(bindings):
@@ -379,14 +381,87 @@ def _trial_integrity(status):
         raise ValueError("试读记录完整性核对失败：来源、存储、元数据或计划点数不一致")
 
 
-def load(key):
+def _source(group):
+    if group.get("trial"):
+        return "trial"
+    if group.get("deviceQueue"):
+        scopes = {s.get("scope") for s in group["steps"]}
+        if scopes == {"sample"}:
+            return "sample"
+        return "unknown" if "sample" in scopes or None in scopes else "bench"
+    return "paired" if any(s.get("plan") for s in group["steps"]) else "analysis"
+
+
+def _sample_history(group, step, index):
+    """Only a matching VLT and verified receipt can count as a completed step."""
+    from voltlab.workflow import sample_receipt, sequence_receipt
+
+    original = step["state"]
+    view = dict(indexState=original, recordState=None, receipt="invalid", canOpen=False)
+    try:
+        if type(step["ordinal"]) is not int or step["ordinal"] != index:
+            raise ValueError("样品记录的序号与原始序列不符")
+        items, settings, state, summary = sequence_receipt.read_record(group, step, record_path(step))
+        view["recordState"] = state
+        step["mode"] = summary["mode"]
+        view["canOpen"] = True
+        if state == "incomplete" and original in ("recording", "error", "incomplete"):
+            # Interrupted runs retain the ordinary explicit recovery path.
+            if original == "recording":
+                step["state"] = "incomplete"
+            return dict(view, receipt="incomplete", reviewIssue="记录尚未完成，仅保留已存数据")
+        sample_receipt.inspect(group, step, items, settings, state, summary)
+    except (OSError, sqlite3.Error):
+        view["reviewIssue"] = "找不到或无法读取原始样品记录"
+    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:
+        if isinstance(exc, sample_receipt.MissingRequest):
+            view["receipt"] = "missing"
+        view["reviewIssue"] = str(exc) if isinstance(exc, ValueError) else "样品记录信息不完整"
+    else:
+        if state == original and state in ("complete", "stopped"):
+            return dict(view, receipt="verified")
+        view.update(receipt="mismatch", reviewIssue="序列索引与原始记录的结束状态不一致")
+    # The original index and VLT are never repaired or promoted by browsing.
+    step["state"] = "error"
+    group["recoveryBlocked"] = True
+    return view
+
+
+def _read_index(key):
     path = location(key)
     if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("序列索引缺失或过大")
     group = json.loads(path.read_text(encoding="utf-8"))
     if group["format"] != 1 or group["key"] != key or not 1 <= len(group["steps"]) <= 500:
         raise ValueError("序列索引不完整")
-    for step in group["steps"]:
+    return group
+
+
+def verify_sample_open(key, index, path, items, settings, state):
+    """Recheck the selected VLT against its own index entry before display."""
+    from voltlab.workflow import sequence_receipt
+
+    group = _read_index(key)
+    if _source(group) != "sample" or type(index) is not int or not 0 <= index < len(group["steps"]):
+        raise ValueError("请从原样品序列选择一条记录")
+    step = group["steps"][index]
+    if type(step["ordinal"]) is not int or step["ordinal"] != index or path != record_path(step):
+        raise ValueError("序列索引或文件已经变化，请重新打开序列")
+    sequence_receipt.check_identity(group, step, items, settings, state, sessions.describe(path))
+
+
+def load(key):
+    group = _read_index(key)
+    # Derive these from the VLT now. Never trust cached review flags from disk.
+    group.pop("_history", None)
+    group.pop("recoveryBlocked", None)
+    if group.get("deviceQueue") and any(s.get("scope") == "sample" for s in group["steps"]):
+        group["_history"] = dict(indexState=group["state"], steps={})
+    for i, step in enumerate(group["steps"]):
+        if "_history" in group and step.get("scope") == "sample":
+            if step.get("file") or step["state"] == "complete":
+                group["_history"]["steps"][i] = _sample_history(group, step, i)
+            continue
         if step.get("file") and step["state"] in ("recording", "complete", "stopped"):
             try:
                 status = sessions.describe(record_path(step))
@@ -407,7 +482,9 @@ def load(key):
                     step["mode"] = status["mode"]
             except (OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
                 step["state"] = "missing"
-    if all(s["state"] == "complete" for s in group["steps"]):
+    if all(s["state"] == "complete" for s in group["steps"]) and (
+        "_history" not in group or group["state"] == "complete"
+    ):
         group["state"] = "complete"
     elif group["state"] != "stopped":
         group["state"] = "incomplete"
@@ -425,6 +502,7 @@ def index():
                     key=group["key"],
                     title=group["title"],
                     created=group["created"],
+                    source=_source(group),
                     state=group["state"],
                     count=len(group["steps"]),
                     **({"trial": True} if group.get("trial") else {}),
@@ -434,7 +512,13 @@ def index():
         except (OSError, ValueError, TypeError, IndexError, KeyError):
             rows.append(
                 dict(
-                    key=path.stem, title="无法读取序列", created="", state="unavailable", count=0, done=0
+                    key=path.stem,
+                    title="无法读取序列",
+                    created="",
+                    state="unavailable",
+                    count=0,
+                    done=0,
+                    source="unknown",
                 )
             )
     return sorted(rows, key=lambda a: a["created"], reverse=True)
@@ -442,11 +526,13 @@ def index():
 
 def details(group):
     steps = []
-    for step in group["steps"]:
+    history = group.get("_history")
+    for i, step in enumerate(group["steps"]):
         o = step["settings"]
         steps.append(
             dict(
                 sample=step["sample"],
+                **(history["steps"].get(i, {}) if history else {}),
                 **(
                     dict(
                         **{k: step[k] for k in ("choices", "channels", "lengths", "labels")},
@@ -516,6 +602,12 @@ def details(group):
         key=group["key"],
         title=group["title"],
         created=group["created"],
+        source=_source(group),
+        **(
+            dict(indexState=history["indexState"], recoveryBlocked=bool(group.get("recoveryBlocked")))
+            if history
+            else {}
+        ),
         **({"trial": True} if group.get("trial") else {}),
         **({"transport": group["transport"]} if group.get("transport") else {}),
         **({"deviceQueue": True, "port": group["port"]} if group.get("deviceQueue") else {}),

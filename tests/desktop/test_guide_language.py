@@ -70,6 +70,33 @@ def test_all_help_topics_bilingual_with_identical_scientific_keys(tmp_path, monk
     by_id = {t["id"]: t for t in en}
     assert "not identify a non-Faradaic region" in str(by_id["reference"]["articles"])
     assert "template-free writing or direct BIN writing" in str(by_id["tables"]["articles"])
+    assert "can be saved directly as TXT" in str(by_id["tables"]["articles"])
+    for topics, visible, removed in (
+        (
+            zh,
+            ["开始样品测量", "文件 → 导入宏", "运行序列", "只读分析", "直接处理并归档"],
+            ["连续试读", "逐项配对", "离线分块接收", "内置 1 kΩ"],
+        ),
+        (
+            en,
+            [
+                "Start sample measurement",
+                "File → Import macro",
+                "Run sequence",
+                "read-only",
+                "Process and archive directly",
+            ],
+            ["Continuous trial", "Offline block reception", "built-in 1 kΩ"],
+        ),
+    ):
+        text = " ".join(
+            word
+            for topic in topics
+            if topic["id"] in ("start", "projects", "tables", "capture", "batch")
+            for word in display_strings(topic)
+        )
+        assert all(phrase in text for phrase in visible)
+        assert all(phrase not in text for phrase in removed)
     assert "without pausing acquisition" in str(by_id["record"]["articles"])
     assert "project events" in str(by_id["plots"]["articles"])
     assert "without Origin or OrgLab installed" in str(by_id["plots"]["articles"])
