@@ -163,6 +163,14 @@ def upgrade_plan(row):
     return dict(row, version=2, legacyFields=old, fields=fields)
 
 
+def delay_before(row):
+    # Up to 50,000 expanded macro commands of at most 32,000 seconds.
+    seconds = row.get("delayBeforeS", 0)
+    if type(seconds) is not int or not 0 <= seconds <= 50_000 * 32_000:
+        raise ValueError("序列延时须为有效的非负整数秒")
+    return seconds
+
+
 def wait_before(row):
     """Optional human instruction before an offline trial, never a command."""
     instruction = row.get("waitBefore", "")
@@ -192,6 +200,9 @@ def validate(rows):
         for key in ("stopCondition", "nativeLongItAudit"):
             if key in data:
                 summary[key] = data[key]
+        if seconds := delay_before(row):
+            summary["delayBeforeS"] = seconds
+            summary["note"] = f"运行前延时 {seconds} s · " + summary["note"]
         if waiting:
             summary["waitBefore"] = waiting
         summaries.append(summary)

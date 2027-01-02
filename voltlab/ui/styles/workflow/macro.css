@@ -110,6 +110,7 @@
   background: #eaf5f3;
 }
 .macroActions {
+  flex-wrap: wrap;
   gap: 8px;
 }
 

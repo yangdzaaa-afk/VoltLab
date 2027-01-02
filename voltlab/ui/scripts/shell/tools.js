@@ -281,8 +281,8 @@ function tools() {
   const exchange = btn(uiLanguage.label('CHI TXT 交换…（CV、LSV、i–t、EIS）', 'CHI TXT exchange… (CV, LSV, i–t, EIS)'), exportChiCvDialog)
   exchange.disabled = !chiExchangeAvailable()
   exchange.title = uiLanguage.label(
-    '单选完整原厂记录。支持的双列原始数据可直接另存，其他 CV 和限定 IMP 需配套模板。',
-    'Select one complete CHI record. Eligible two-column sources export directly. Other CV and supported IMP require a matching template.')
+    '单选一条原始记录。支持完整原厂双列及已结束的 VoltLab 样品 USB 主电流双列，其他 CV 和限定 IMP 需配套模板。',
+    'Select one original trace. Eligible CHI and finished or stopped VoltLab sample USB records export the primary current directly. Other CV and supported IMP require a matching template.')
   dialog(uiLanguage.label('工作台设置', 'Workbench settings'), [
     btn('界面语言 / Navigation language…', uiLanguage.settings),
     btn(uiLanguage.label('记录与恢复设置…', 'Record and recovery settings…'), recordRetentionSettings),

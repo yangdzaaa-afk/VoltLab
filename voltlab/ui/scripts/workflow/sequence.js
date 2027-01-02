@@ -127,6 +127,7 @@ async function submit() {
   const a = queue.slice()
   const draft = row()
   if (edit >= 0 && a[edit]?.waitBefore) draft.waitBefore = a[edit].waitBefore
+  if (edit >= 0 && a[edit]?.delayBeforeS) draft.delayBeforeS = a[edit].delayBeforeS
   a[edit < 0 ? a.length : edit] = draft
   await replace(a, true)
   // Explicitly adding or updating this validated experiment is a confirmation;

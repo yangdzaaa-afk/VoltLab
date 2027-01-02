@@ -147,3 +147,90 @@ def test_threshold_and_settings():
     text = " ".join(prepare([(n, d)], o)[2])
     assert "离线试算" in text and "条件差异" in text
     assert check_limit(n, ("t", d[1][:3], d[2][:3], None), r).get("point") is None
+
+
+@pytest.mark.parametrize("mcr", [False, True])
+def test_reviewable_plans_inherit_units_and_override_settings(mcr):
+    result = read(
+        "tech:lsv\nei=.1\nef=.3\nsi=.002\nv=.005\nautosens\nrun\n"
+        "sens=.001\nfor=2\ndelay=2\ndelay=3\nrun\nsave=series\nnext\n"
+        "tech:imp\nimpft\namp=.005\nrun\nimpsf\nrun\ntech:lsv\nrun",
+        mcr=mcr,
+    )
+    a, b, c, d, e, f = [r.get("plan") for r in result["runs"]]
+    assert a["fields"]["auto"] == "on" and b["fields"]["auto"] == "off"
+    assert b["fields"] == c["fields"] == f["fields"]
+    assert b["fields"]["si"] == "2" and f["fields"]["v"] == "5"
+    assert b["name"] == "serie1" and c["name"] == "serie2"
+    assert b["delayBeforeS"] == c["delayBeforeS"] == 5 and "delayBeforeS" not in f
+    assert "waitBefore" not in b
+    assert d is None and "201" in result["runs"][3]["blocked"]
+    d = result["runs"][3]["draft"]
+    assert d["fields"]["amp"] == "5" and d["fields"]["impedance"] == "multisine"
+    assert e["fields"]["impedance"] == "single"
+    legacy = dict(e, fields=dict(e["fields"], impedance="ft"))
+    assert read("run", legacy)["runs"][0]["plan"]["fields"]["impedance"] == "ft"
+    assert "macro" not in a and "macro" in result["runs"][0]["row"]
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "unknown=123",
+        "macrotest",
+        "purge=2",
+        "stir=4",
+        "eio",
+        "abortigt=.001",
+        "abort10s=.01\nabortchgt=30",
+        "eiincr=.01",
+        "cellon",
+        "tech:lssv",
+    ],
+)
+def test_unresolved_actions_cannot_become_ordinary_plans(instruction):
+    entry = read("tech:lsv\n" + instruction + "\nrun")["runs"][0]
+    assert entry["blocked"] and "plan" not in entry
+
+
+def test_series_and_flow_fail_closed():
+    for bad in ("for=2\nif=1\nrun\nnext", "run=other", "abortchgt=3601\nrun"):
+        with pytest.raises(ValueError):
+            read("tech:cv\n" + bad)
+    for extra in ("es13=.2", "is1=.01", "st0=9"):
+        row = read("tech:step\nes1=.2\nst1=1\n" + extra + "\nrun")["runs"][0]
+        assert row["blocked"] and "plan" not in row
+    for macro in ("tech:step\nst1=0\nrun", "ei=.4\ntech:cv\nrun", "tech:cv\nrun\ndelay=1"):
+        assert read(macro)["runs"][0]["blocked"]
+
+
+def test_absolute_potential_cancels_open_circuit_and_noabort_clears_template():
+    a, b = read("tech:lsv\neio\nrun\nei=.2\nrun")["runs"]
+    assert a["blocked"] and b["plan"]["fields"]["ei"] == "0.2"
+    template = read("tech:i-t\nabortq=3\nrun")["runs"][0]["plan"]
+    assert read("noabort\nrun", template)["runs"][0]["plan"]["fields"]["charge"] == ""
+
+
+def test_common_auxiliary_and_per_method_flags():
+    a, b, c, d = read(
+        "auxon\ntech:i-t\nrun\ntech:ca\nrun\nauxoff\ntech:i-t\nrun\n"
+        "tech:ecn\necn2\necne\necngain100\necngain10\nrun"
+    )["runs"]
+    assert a["plan"]["fields"]["aux"] == b["plan"]["fields"]["aux"] == "on"
+    assert c["plan"]["fields"]["aux"] == "off"
+    assert d["blocked"] and "auxoff" in d["blocked"]
+    e = read("tech:ecn\necn2\necne\necngain100\necngain10\nrun")["runs"][0]
+    assert e["plan"]["fields"]["gain"] == "10" and e["plan"]["fields"]["signal"] == "e"
+    assert set(e["row"]["macro"]["inputs"]) == {"ecne", "ecngain10"}
+
+
+def test_delay_uses_whole_seconds_once_per_next_run():
+    m = read("tech:i-t\ndelay=1.9\nrun\nfor=2\ndelay=32000\nrun\nrun\nnext")
+    assert [r["plan"].get("delayBeforeS", 0) for r in m["runs"]] == [1, 32000, 0, 32000, 0]
+    assert m["issues"] and m["delay"] == 64001
+    for value in (0, -1, 32001):
+        with pytest.raises(ValueError):
+            read(f"tech:i-t\ndelay={value}\nrun")
+    for invalid in (True, "1", -1, 1.1, None):
+        with pytest.raises(ValueError):
+            validate([dict(m["runs"][0]["plan"], delayBeforeS=invalid)])

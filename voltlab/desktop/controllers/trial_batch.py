@@ -138,6 +138,8 @@ def review(api, p):
                 group["steps"].append(old)
                 continue
             validate([row])
+            if row.get("delayBeforeS"):
+                raise ValueError("宏延时仅在本机测量序列计时，离线试读不会跳过延时执行")
             options = old["settings"] if old else p.get("options", {})
             builder = frame_sequence.prepare if transport else _step
             step = builder(group, i, len(rows), row, options)

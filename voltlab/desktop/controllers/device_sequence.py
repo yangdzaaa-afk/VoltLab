@@ -1,6 +1,7 @@
 """Bounded LOCAL device sequence. No durable authorization, automatic retries or remote fallback."""
 
 from copy import deepcopy
+from time import monotonic_ns
 from uuid import uuid4
 from weakref import ref
 
@@ -8,7 +9,7 @@ from voltlab.acquisition.sample_route import LocalBinding
 from voltlab.desktop.controllers import capture, planned_capture, trial_batch
 from voltlab.experiments import sample_route
 from voltlab.experiments.methods import CODES
-from voltlab.experiments.station import wait_before
+from voltlab.experiments.station import delay_before, wait_before
 from voltlab.workflow import sequence_plan, sequence_receipt, worklist
 
 INTERNAL, EXTERNAL = "internal-resistor-only", "external-we1-only"
@@ -296,6 +297,12 @@ def review(api, p):
                 continue
             row = deepcopy(s["row"])
             scope = s["scope"]
+            if not isinstance(row, dict):
+                raise ValueError("需要完整的实验方案")
+            # Store the delay on the sequence step only. A recovery starts
+            # the full delay again, never a saved deadline or old token.
+            seconds = delay_before(old["steps"][i] if old else row)
+            row.pop("delayBeforeS", None)
             _, f = compile_step(api, row, scope)
             prog = f["program"]
             if samples:
@@ -306,6 +313,7 @@ def review(api, p):
                 method = (prog.get("internal") or prog["we1"])["method"]
             step = dict(
                 ordinal=i,
+                delayBeforeS=seconds,
                 plan=row,
                 frozen=f,
                 scope=scope,
@@ -362,6 +370,7 @@ def review(api, p):
                     scope=s["scope"],
                     state=s["state"],
                     wait=wait_before(s["plan"]),
+                    delayBeforeS=delay_before(s),
                     plan=deepcopy(s["frozen"]),
                 )
                 for i, s in enumerate(g["steps"])
@@ -437,10 +446,12 @@ def confirm(api, p):
         raise ValueError("请重新确认全部步骤、本机端口、首项实际接线和未完成项；尚未启动")
     if capture.device_gate.blocked(g["port"]):
         raise ValueError(capture.device_gate.BLOCKED)
+    delays = tuple(delay_before(step) for step in g["steps"])
     b.start({"key": g["key"]})
     _owner = ref(api)
     b.queue_authority = dict(
         permit=uuid4().hex,
+        delays=delays,
         scope=p["firstScope"],
         timedAccepted=bool(timed),
         chargeAccepted=bool(charge),
@@ -449,10 +460,27 @@ def confirm(api, p):
     return dict(key=g["key"], index=b.position, permit=b.queue_authority["permit"])
 
 
+def _countdown(api, authority):
+    # Only the active window can renew this short lease. Sleep, stalled UI
+    # or a lost bridge must never turn an old countdown into a launch.
+    timer = authority["timer"]
+    now = monotonic_ns()
+    if not 0 <= now - timer["last"] <= 5_000_000_000:
+        stop_state(api, "倒计时中断，请重新审核序列")
+        raise ValueError("倒计时中断，序列已停止")
+    timer["last"] = now
+    left = max(0, timer["until"] - now)
+    if left:
+        return {"remainingMs": (left + 999_999) // 1_000_000}
+    if "token" not in timer:
+        timer["token"] = uuid4().hex
+    return {"remainingMs": 0, "token": timer["token"]}
+
+
 def advance(api, p):
     b, g, a = _auth(api, p)
     if (
-        p.keys() - {"key", "index", "permit", "waitAck", "port", "scope", "confirmed"}
+        p.keys() - {"key", "index", "permit", "delayAck", "waitAck", "port", "scope", "confirmed"}
         or api._capture.pending
         or b.current
     ):
@@ -460,6 +488,26 @@ def advance(api, p):
     s = g["steps"][b.position]
     if s["state"] != "pending":
         raise ValueError("本项不是待启动状态")
+    seconds = a["delays"][b.position]
+    if seconds != delay_before(s) or api._retired or api._history_of is not None:
+        stop_state(api, "窗口或延时已变化，未启动")
+        raise ValueError("窗口或延时已变化，未启动")
+    if seconds and a.get("elapsed") != b.position:
+        if p.keys() == {"key", "index", "permit"}:
+            if "timer" not in a:
+                now = monotonic_ns()
+                a["timer"] = dict(last=now, until=now + seconds * 1_000_000_000)
+            return dict(countdown=_countdown(api, a))
+        if p.keys() != {"key", "index", "permit", "delayAck"} or "timer" not in a:
+            raise ValueError("须先完成本项倒计时")
+        countdown = _countdown(api, a)
+        if countdown["remainingMs"] or p["delayAck"] != countdown["token"]:
+            raise ValueError("倒计时未完成或确认已失效")
+        a.pop("timer")
+        a["elapsed"] = b.position
+        p = {k: v for k, v in p.items() if k != "delayAck"}
+    elif "delayAck" in p:
+        raise ValueError("本项不接受过期的延时确认")
     switched = s["scope"] != a["scope"]
     note = wait_before(s["plan"])
     if switched or note:
@@ -604,9 +652,11 @@ def dispatch(api, cmd, p):
     if cmd == "deviceQueueAdvance":
         return advance(api, p)
     if cmd == "deviceQueueCurrent":
-        b, _, _ = _auth(api, p)
+        b, _, authority = _auth(api, p)
         if p.keys() != {"key", "index", "permit"}:
             raise ValueError("只能查看本次当前记录")
+        if "timer" in authority:
+            return {"record": None, "countdown": _countdown(api, authority)}
         return {"record": b.current["file"] if b.current and b.run is api._session else None}
     return finish(api, p, stop=cmd == "deviceQueueStop")
 

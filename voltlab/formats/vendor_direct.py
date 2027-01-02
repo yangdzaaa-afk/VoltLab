@@ -241,9 +241,13 @@ def checked_original(item):
     raise ValueError("原厂交换所需的来源、参数或原始列发生变化，请重新导入原文件")
 
 
-def encode(record):
-    stream = io.BytesIO()
+def write(record, stream):
     stream.write(record.header.encode("ascii"))
     for x, y in zip(record.x, record.y, strict=True):
         stream.write(f"{x:.17g}, {y:.17g}\r\n".encode("ascii"))
+
+
+def encode(record):
+    stream = io.BytesIO()
+    write(record, stream)
     return stream.getvalue()

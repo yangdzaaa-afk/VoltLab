@@ -11,7 +11,7 @@ vm.runInContext(`
 let lang = 'zh-CN'
 const uiLanguage = { label: (zh, en) => lang === 'zh-CN' ? zh : en }
 const nodes = new Map(), buttons = [], fields = new Map()
-let lastDialog = null, schedules = 0
+let lastDialog = null, schedules = 0, usbPreview = false
 class FakeNode {
   constructor(tag, content='') {
     this.tag = tag; this.content = String(content); this.children=[];this.childNodes=[]
@@ -99,7 +99,7 @@ async function api(cmd,req){
   calls.push([cmd,req])
   if(cmd==='checkRecipe') return true
   if(cmd==='readPlotStyle') return {}
-  if(cmd==='chiExportPreview') return {method:'CV',points:2,name:'demo',conditions:'Segment = 2',direct:true,warning:'',token:'raw'}
+  if(cmd==='chiExportPreview') return {usb:usbPreview,warningEn:'VoltLab sample USB. TXT export time only. Auto range.',method:'CV',points:2,name:'demo',conditions:'Segment = 2',direct:true,warning:'',token:'raw'}
   if(cmd==='chiExport') return null
   if(cmd==='dataTable') return {start:0,total:2,rows:[[0.1,0.002],[0.2,0.003]],options:['数据处理'],headers:['E/V','清空'],name:'数据处理',meta:{'格式':'VoltLab 原始 CSV/1','SHA-256':'abcd','来源':'原名'}}
   throw Error(cmd)
@@ -218,6 +218,10 @@ for (const relative of ['plots/appearance.js','plots/annotations.js','plots/pane
   assert(lastDialog.body.some(n=>n.textContent==='Segment = 2'))
   await lastDialog.body.find(n=>n.textContent==='Confirm original record and save TXT…').onclick()
   assert.deepEqual(calls.at(-1),['chiExport',{ids:[0],token:'raw'}])
+  usbPreview=true
+  await exchange.onclick()
+  assert(lastDialog.body.some(n=>n.textContent.includes('VoltLab sample USB') && n.textContent.includes('export time only')))
+  usbPreview=false
   lang='zh-CN'
   await openGrid()
   assert.equal(lastDialog.title,'数据表')

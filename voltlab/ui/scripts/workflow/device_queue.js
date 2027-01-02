@@ -97,6 +97,7 @@ const deviceQueue = (() => {
         }
         if(!sample&&frequencies.some(f=>f<100))d.append(el('p',t('低频首次波表载入和完整窗收尾可能需要十余秒。','Initial waveform load and low-frequency window completion may take over ten seconds.')))
       }
+      if(s.delayBeforeS)d.append(el('p',t('开始前倒计时 ', 'Countdown before start ')+s.delayBeforeS+' s'+t('，到时自动继续。可随时停止序列。',' then continue automatically. Stop the sequence at any time.')))
       if(s.wait)d.append(el('p',s.wait));return d
     })
     const [approve,a]=check(noiseOnly?t('已核对 ECN 专用接线、各项通道和限值，有等待标记时由我确认继续。','I checked ECN wiring, channels and limits for each step. Pause at manual waits.'):sample?t('已核对样品接线、实际参比电位、量程、保护和各项参数。同一接线按顺序测量，有等待标记时由我确认继续。','I verified sample wiring, reference potentials, ranges, limits and all steps. Proceed on the same connection and pause at manual waits.'):t('我在现场，已核对全部设定（含 BE 实测截止、EIS 实际频率格及 IMPT 原厂实际定时及 i–t 电量/时长截止）、端口和首项接线，授权同一夹具自动逐段测量。','I am on site. I reviewed every setting including BE measured endpoints, EIS native frequency grids IMPT native timed endpoints and i-t charge/duration endpoints, this port and the first fixture, and authorize consecutive steps on that fixture.'))
@@ -119,19 +120,75 @@ const deviceQueue = (() => {
     const limits=sample?[el('p',envelope.connection+' · USB '+envelope.usbSerial),el('p',noiseOnly?t('ECN 仅对采集中的通道检查读数。','ECN checks only the channels being recorded.'):t('原参比保护范围 ','Reference limits ')+envelope.minPotentialV+' … '+envelope.maxPotentialV+' V · |I| < '+envelope.maxCurrentA*1000+' mA'+(g.steps.some(s=>s.plan.program.control!=='current')?' · '+t('恒电位与扫描启动容差 ','Potential/scan startup tolerance ')+envelope.startupToleranceV*1000+' mV':'')),el('p',t('端子实际关断尚待独立核验。停止或异常将终止整个序列。','Physical shutdown awaits independent verification. Stop or fault ends the sequence.'))]:[]
     dialog(sample?t('核对样品序列','Review sample sequence'):t('核对冻结的台架序列','Review frozen bench sequence'),[el('strong',g.port+' · '+wiring(first.scope)),...limits,...details,a,...(timedRow?[timedRow]:[]),...(chargeRow?[chargeRow]:[]),...(potentialRow?[potentialRow]:[]),...(z?[z]:[]),go])
   }
-  async function abort(){
+  async function abort(idle=false){
     const a=run;if(!a)return
     a.cleanup?.();a.cleanup=null
-    try{if(!a.record)a.record=(await api('deviceQueueCurrent',auth(a))).record
+    try{if(!idle&&!a.record)a.record=(await api('deviceQueueCurrent',auth(a))).record
         if(a.record){const info=await api('end',{record:a.record});signalInput.finish(info)}
         await api('deviceQueueStop',{...auth(a),record:a.record})}finally{run=null;status(t('已停止推进；请核实序列历史及仪器状态。','No more steps; check sequence history and actual device state.'))}
+  }
+  function countdown(a,initial){
+    const modal=$('box'), label=el('strong','')
+    let timer,closed=false
+    const active=()=>!closed&&run===a&&modal.open&&label.isConnected
+    function clear(){
+      closed=true
+      clearTimeout(timer)
+      observer.disconnect()
+      modal.removeEventListener('close',dismiss)
+      a.cleanup=null
+    }
+    async function cancel(){
+      if(closed||run!==a)return
+      clear()
+      await abort(true)
+    }
+    function dismiss(){if(!active()&&!closed)guard(cancel)}
+    function show(c){
+      if(!Number.isSafeInteger(c?.remainingMs)||c.remainingMs<0)throw Error(t('倒计时状态异常','Invalid countdown'))
+      label.textContent=t('剩余 ', 'Remaining ')+Math.ceil(c.remainingMs/1000)+' s'
+      timer=setTimeout(poll,Math.min(1000,c.remainingMs))
+    }
+    async function poll(){
+      if(!active())return dismiss()
+      try{
+        const {countdown:c}=await api('deviceQueueCurrent',auth(a))
+        if(!active())return dismiss()
+        if(c?.remainingMs===0&&c.token){
+          clear()
+          return await advance({delayAck:c.token})
+        }
+        if(!c?.remainingMs)throw Error(t('倒计时确认已失效','Countdown authorization expired'))
+        show(c)
+      }catch(e){
+        if(closed)return
+        try{await cancel()}catch(stopError){issue(stopError);return}
+        issue(e)
+      }
+    }
+    const stop=btn(t('停止序列','Stop sequence'),async()=>{
+      if(closed)return
+      await cancel()
+      modal.close()
+    })
+    dialog(t('运行前倒计时','Countdown before measurement'),[
+      el('p',(a.index+1)+' / '+a.steps.length+' · '+a.steps[a.index].plan.row.name),
+      label,el('p',t('到时自动继续。关闭窗口或倒计时通信中断超过 5 秒将停止序列。','Continues automatically. Closing this dialog or losing countdown updates for over 5 seconds stops the sequence.')),stop,
+    ])
+    const observer=new MutationObserver(dismiss)
+    observer.observe(modal,{attributes:true,attributeFilter:['open'],childList:true,subtree:true})
+    modal.addEventListener('close',dismiss)
+    a.cleanup=clear
+    show(initial)
   }
   async function advance(ack=null){
     const a=run;if(!a)return
     try{
       const last={files,view,...payload()},r=await api('deviceQueueAdvance',{...auth(a),...(ack||{})})
       if(a!==run)return
-      if(r.waiting){
+      if(r.countdown){
+        countdown(a,r.countdown)
+      }else if(r.waiting){
         const modal=$('box'),w=r.waiting,[confirm,checkbox]=check(t('已在现场确认本项接线、端口和等待说明。','I checked this fixture, port and wait instruction on site.'))
         let used=false
         function clear(){used=true;a.cleanup?.();a.cleanup=null}

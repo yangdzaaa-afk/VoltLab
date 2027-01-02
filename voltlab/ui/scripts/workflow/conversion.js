@@ -213,8 +213,8 @@ function chiExchangeAvailable() {
 async function exportChiCvDialog(back = tools) {
   if (!chiExchangeAvailable())
     throw Error(conversionLabel(
-      '请先结束采集或回放，再单独选中一条完整的原厂 CV、LSV、i–t 或 EIS (IMP)。',
-      'Finish acquisition or playback, then select exactly one complete original CV, LSV, i–t or EIS (IMP) trace.'))
+      '请先结束采集或回放，再单独选中一条原始 CV、LSV、i–t 或 EIS (IMP)。',
+      'Finish acquisition or playback, then select exactly one original CV, LSV, i–t or EIS (IMP) trace.'))
   const ids = checked()
   const preview = await api('chiExportPreview', { ids })
   if (!preview) return
@@ -243,7 +243,7 @@ async function exportChiCvDialog(back = tools) {
     ? conversionLabel('CHI TXT 交换 · 原始双列', 'CHI TXT exchange · Original columns')
     : conversionLabel('CHI TXT 交换 · 需匹配模板', 'CHI TXT exchange · Matching template required')
   const details = direct ? [
-    el('p', conversionLabel('已从原文件核对以下参数，无需再次选择模板。', 'The following settings were checked against the source. No external template is needed.')),
+    el('p', conversionLabel('已从原始记录核对以下参数，无需再次选择模板。', 'The following settings were checked against the source. No external template is needed.')),
     el('pre', preview.conditions),
   ] : [
     el('p', conversionLabel(
@@ -253,11 +253,14 @@ async function exportChiCvDialog(back = tools) {
       'CHI660E 21.02 已读回一份 1,200 点合成 CV。EIS 已核对一份原厂 60 点 Imp FT 数据。原厂重导出会以首末频点替代原设频率上下限，请保留 VLT。',
       'CHI660E 21.02 read back one 1,200-point synthetic CV. EIS is restricted to the verified 60-point Imp FT template layout. CHI re-export uses the first and last recorded frequencies as limits. Keep the original VLT record.')),
   ]
+  const warning = preview.usb
+    ? conversionLabel(preview.warning, preview.warningEn)
+    : direct ? conversionLabel(preview.warning, 'Only the original two columns are exported. No reference conversion, area scaling, sign changes, cropping or processing are applied. Paths, notes and stale results are removed. Tested with single-channel examples in CHI 21.02. Keep the VLT. No BIN will be written.') : preview.warning
   dialog(heading, [
     el('strong', preview.name),
     el('p', preview.method + ' · ' + preview.points + conversionLabel(' 个原始点', ' original points')),
     ...details,
-    el('p', direct ? conversionLabel(preview.warning, 'Only the original two columns are exported. No reference conversion, area scaling, sign changes, cropping or processing are applied. Paths, notes and stale results are removed. Tested with single-channel examples in CHI 21.02. Keep the VLT. No BIN will be written.') : preview.warning),
+    el('p', warning),
     choose,
     btn(conversionLabel('返回', 'Back'), typeof back === 'function' ? back : tools),
   ])

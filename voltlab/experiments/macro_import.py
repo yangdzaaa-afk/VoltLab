@@ -44,6 +44,8 @@ FLAG = {
     "auxon": ("aux", "on"),
     "auxoff": ("aux", "off"),
     "autosens": ("auto", "on"),
+    "impft": ("impedance", "multisine"),
+    "impsf": ("impedance", "single"),
     "impautosens": ("auto", "on"),
     "e1on": ("electrode", "on"),
     "e1off": ("electrode", "off"),
@@ -113,6 +115,8 @@ def read_commands(raw, mcr=False):
             arg = parts[1].strip() if len(parts) > 1 else ""
         if len(key) > 40 or len(arg) > 4096 or len(commands) > 20000:
             raise ValueError(f"第 {i} 行过长或命令数过多")
+        if not key or (arg and key in {*FLAG, "next", "run", "end", "abortov", "noabort", "macrotest"}):
+            raise ValueError(f"第 {i} 行命令或参数格式错误")
         if key == "end":
             break
         commands.append((i, key, arg))
@@ -142,8 +146,6 @@ def expand(commands):
                     yield *command, idx
             count = 0
             loop = []
-        elif count:
-            loop.append((line, key, v))
         elif re.fullmatch(r"(?:for|next)[a-z]", key) or key in (
             "sub",
             "call",
@@ -153,6 +155,8 @@ def expand(commands):
             "else",
         ):
             raise ValueError(f"第 {line} 行含 {key}，无法安全展开流程")
+        elif count:
+            loop.append((line, key, v))
         else:
             total += 1
             yield line, key, v, 0
@@ -218,14 +222,17 @@ def mapping(k, keyword):
     }.get(keyword, (None, 1))
 
 
+SERIES = {
+    "ssf": ("sequence", ["ei", "ef", "v", "es", "st"], 6),
+    "step": ("steps", ["es", "st"], 12),
+    "istep": ("currents", ["is", "st"], 12),
+}
+
+
 def series(k, values):
-    if k not in ("ssf", "step", "istep"):
+    if k not in SERIES:
         return None
-    dest, keys, limit = {
-        "ssf": ("sequence", ["ei", "ef", "v", "es", "st"], 6),
-        "step": ("steps", ["es", "st"], 12),
-        "istep": ("currents", ["is", "st"], 12),
-    }[k]
+    dest, keys, limit = SERIES[k]
     rows = []
     for i in range(1, limit + 1):
         raw = [values.get(s + str(i)) for s in keys]
@@ -252,6 +259,9 @@ def translate(k, inputs, initial, limit):
                 data[key] = initial[key]
     for key, value in inputs.items():
         if re.fullmatch(r"(?:es|is|st|ei|ef|v)\d+", key) and k in ("step", "ssf", "istep"):
+            _, keys, maximum = SERIES[k]
+            if not any(key == f"{prefix}{i}" for prefix in keys for i in range(1, maximum + 1)):
+                unmapped.add(key)
             continue
         if key in FLAG:
             dest, v = FLAG[key]
@@ -275,9 +285,14 @@ def translate(k, inputs, initial, limit):
         if dest == "ei" and key == "depe" and k != "psa":
             unmapped.add(key)
             continue
+        if key == "sens" and "auto" in data:
+            data["auto"] = "off"
+            specified.add("auto")
         data[dest] = v
         specified.add(dest)
     seq = series(k, inputs)
+    if not seq and k in SERIES and any(re.fullmatch(r"(?:es|is|st|ei|ef|v)\d+", key) for key in inputs):
+        raise ValueError("未指定有效的阶跃，不能使用默认序列替代")
     if seq:
         data[seq[0]] = seq[1]
         specified.add(seq[0])
@@ -308,6 +323,71 @@ def translate(k, inputs, initial, limit):
     return data, assumed, notes, sorted(unmapped)
 
 
+# 21.02 hidd_dialog_macro.htm, Legal Commands for Specific Techniques.
+# A field name alone does not establish that a command uses the same unit.
+PLAN_KEYS = {
+    "cv": "ei eh el pn v cl si qt sens autosens",
+    "lsv": "ei ef v si qt sens autosens",
+    "scv": "ei ef incre sw prod qt sens",
+    "tafel": "ei ef cl ht v qt sens autosens",
+    "ca": "ei eh el pn cl pw si qt sens",
+    "cc": "ei ef cl pw si qt sens",
+    "dpv": "ei ef incre amp pw sw prod qt sens",
+    "npv": "ei ef incre pw sw prod qt sens",
+    "dnpv": "ei ef incre amp pw1 pw2 sw prod qt sens",
+    "swv": "ei ef incre amp freq qt sens",
+    "acv": "ei ef incre amp freq prod qt sens autosens",
+    "shacv": "ei ef incre amp freq prod qt sens autosens",
+    "it": "ei si st qt sens",
+    "be": "ei iratio si bepe bept",
+    "hmv": "ei ef incre rpm freq modamp cl qt sens",
+    "ssf": "ei si st qt sens",
+    "step": "ei si qt sens cl",
+    "istep": "eh el si cl",
+    "eis": "ei fl fh amp qt sens impautosens impft impsf",
+    "impt": "ei amp freq si st cl1 qt sens",
+    "impe": "ei ef incre amp freq cl1 qt sens",
+    "cp": "ic ia eh el tc ta pn si cl priot prioe",
+    "cpcr": "ic ia v eh el si",
+    "psa": "depe dept ef i qt",
+    "ecn": "si st qt sens ecni ecne ecn2 ecngain1 ecngain10 ecngain100 ecngain1000",
+}
+
+
+def conversion_error(entry):
+    row = entry["row"]
+    if not row:
+        return entry["error"]
+    origin = row["macro"]
+    tech = row["tech"]
+    if tech not in PLAN_KEYS:
+        return "尚未核实该方法的宏参数和单位"
+    if origin["unmapped"]:
+        return "未映射的命令 " + "、".join(origin["unmapped"])
+    allowed = set(PLAN_KEYS[tech].split()) | {"auxon", "auxoff"}
+    for key in origin["inputs"]:
+        if key in allowed or tech in SERIES and re.fullmatch(r"(?:es|is|st|ei|ef|v)\d+", key):
+            continue
+        return f"未核实 {tech} 的 {key} 指令"
+    for action in origin["before"]:
+        if action["type"] != "delay":
+            return "无法执行附件操作 " + action["type"]
+    limit = origin["limit"]
+    if limit and not (limit["mode"] == "charge" and tech in ("it", "be") and limit["value"] > 0):
+        return f"第 {limit['line']} 行终止条件仅供离线核对"
+    return ""
+
+
+def ordinary_plan(row):
+    # Build a separate design. Never expose macro commands to the device queue.
+    plan = {k: row[k] for k in ("version", "tech", "ref", "area", "basis", "name")}
+    plan["fields"] = row["fields"].copy()
+    seconds = sum(action["seconds"] for action in row["macro"]["before"])
+    if seconds:
+        plan["delayBeforeS"] = seconds
+    return plan
+
+
 def parse_macro(raw, filename, reference, area="", template=None):
     commands = read_commands(raw, filename.lower().endswith(".mcr"))
     digest = hashlib.sha256(raw).hexdigest()
@@ -316,6 +396,7 @@ def parse_macro(raw, filename, reference, area="", template=None):
     pending = {}
     actions = []
     controls = {}
+    auxiliary = None
     limit = None
     technique = None
     identifier = ""
@@ -323,6 +404,13 @@ def parse_macro(raw, filename, reference, area="", template=None):
     delay = 0.0
     info = {}
     seen = set()
+    blocker = ""
+
+    def block(line, text):
+        nonlocal blocker
+        issue(line, text)
+        if not blocker:
+            blocker = f"第 {line} 行 · {text}"
 
     def issue(line, text):
         if (line, text) not in seen:
@@ -337,12 +425,16 @@ def parse_macro(raw, filename, reference, area="", template=None):
             info["folder"] = True
             continue
         if key == "tech":
-            identifier = arg.lower().strip()
+            if not arg:
+                raise ValueError(f"第 {line} 行缺少方法名")
+            if technique is None and pending.get(None):
+                block(line, "切换方法前的参数归属不明，请先指定方法")
+            identifier = "".join(arg.lower().split())
             technique = TECH.get(identifier)
             if not technique:
-                issue(line, "未识别的方法 " + identifier[:32])
+                block(line, "未识别的方法 " + identifier[:32])
             elif identifier in ALIASES:
-                issue(line, "按主方法展示 " + identifier + "，溶出或极谱附加设置须核对")
+                block(line, "按主方法展示 " + identifier + "，溶出或极谱附加设置须核对")
             continue
         if key in ("save", "tsave"):
             if not arg:
@@ -373,12 +465,20 @@ def parse_macro(raw, filename, reference, area="", template=None):
             issue(line, "原宏允许覆盖已有文件，本次导入不采用此选项")
             continue
         if key in ("header", "note"):
+            issue(line, key + " 仅在宏预览保留，不写入普通方案")
             controls[key] = arg[:500]
             continue
         if key in ("delay", "purge", "stir"):
             t = number(arg)
             if not 1 <= t <= 32000:
                 raise ValueError(f"第 {line} 行 {key} 时长超出范围")
+            if key == "delay":
+                # 21.02 0x4F9221 converts a single to an integer. The modal
+                # timer at 0x460F18 divides elapsed GetTickCount by 1000.
+                seconds = int(np.float32(t))
+                if seconds != t:
+                    issue(line, f"按原厂整秒计时，delay {arg} 转为 {seconds} 秒")
+                t = seconds
             actions.append({"type": key, "seconds": t, "line": line})
             if key == "delay":
                 delay += t
@@ -387,6 +487,7 @@ def parse_macro(raw, filename, reference, area="", template=None):
             continue
         if key == "noabort":
             limit = None
+            controls["noabort"] = True
             continue
         if key in LIMITS:
             high = {"abortq": 100000, "abort10s": 1}.get(key, 2)
@@ -397,6 +498,8 @@ def parse_macro(raw, filename, reference, area="", template=None):
             continue
         if key == "abortchgt":
             controls["interval"] = number(arg)
+            if not 1 <= controls["interval"] <= 3600:
+                raise ValueError(f"第 {line} 行 abortchgt 应为 1 至 3600 秒")
             continue
         if key == "run":
             if len(entries) >= 500:
@@ -433,7 +536,13 @@ def parse_macro(raw, filename, reference, area="", template=None):
                 continue
             try:
                 specified = target().copy()
+                if auxiliary:
+                    specified[auxiliary] = ""
                 data, missing, notes, unknown = translate(selected, specified, fields, limit)
+                if controls.get("noabort") and not limit and "charge" in data:
+                    data["charge"] = ""
+                    if "charge" in missing:
+                        missing.remove("charge")
                 if unknown:
                     issue(line, "未映射的命令 " + ", ".join(unknown)[:200])
                 last["notes"].extend(notes)
@@ -463,6 +572,11 @@ def parse_macro(raw, filename, reference, area="", template=None):
                     name=title,
                     macro=origin,
                 )
+                if selected == "eis" and data["impedance"] == "multisine":
+                    last["error"] = "IMP 多频激励（impft，201）尚未接入，不替换为单频"
+                    last["draft"] = row
+                    actions = []
+                    continue
                 try:
                     summary = validate([row])[0]
                     last.update(row=row, summary=summary)
@@ -474,8 +588,10 @@ def parse_macro(raw, filename, reference, area="", template=None):
             actions = []
             continue
         if key in ("beep", "macrotest"):
+            if key == "beep":
+                issue(line, "不执行蜂鸣提示")
             if key == "macrotest":
-                issue(line, "原宏含 macrotest，仅供检查")
+                block(line, "原宏含 macrotest，仅供检查")
             continue
         if key in (
             "eiincr",
@@ -489,31 +605,49 @@ def parse_macro(raw, filename, reference, area="", template=None):
             "rpmsqrtincr",
         ):
             base = key[:-4]
+            if key in ("vincr", "pwincr", "deptincr"):
+                block(line, "递增时机尚未核实，" + key + " 仅供预览")
             if base in target() and key in ("vincr", "pwincr", "deptincr"):
                 target()[base] = fmt(number(target()[base]) + number(arg))
             elif number(arg) != 0:
-                issue(line, "保留未确定的递增指令 " + key + "，更新条件前请核对")
+                block(line, "保留未确定的递增指令 " + key + "，更新条件前请核对")
                 target()[key] = arg
             continue
         if key in ("auxon", "auxoff"):
-            target().pop("auxoff" if key == "auxon" else "auxon", None)
-        if key in ("noabort", "sens", "autosens"):
-            target().pop("autosens", None)
+            auxiliary = key
+            continue
+        if len(arg) > 256:
+            raise ValueError(f"第 {line} 行参数过长，无法完整保留")
+        if key in FLAG or key == "sens":
+            dest = "auto" if key == "sens" else FLAG[key][0]
+            for old in list(target()):
+                if old in FLAG and FLAG[old][0] == dest:
+                    target().pop(old)
+        for old in {"ei": ("eio", "eioei", "eioef"), "ef": ("efo",), "eh": ("eho",), "el": ("elo",)}.get(
+            key, ()
+        ):
+            target().pop(old, None)
         if key in ("eio", "eho", "elo", "efo", "eiocenter", "eioei", "eioef", "efoei", "efoef"):
             issue(line, "依赖开路实测电位 " + key + "，不能只据宏还原")
         if (
-            key not in FLAG
+            key not in ("eio", "eho", "elo", "efo", "eioei", "eioef", "eiocenter")
+            and key not in FLAG
             and mapping(technique, key)[0] is None
             and not re.fullmatch(r"(?:es|is|st|ei|ef|v)\d+", key)
         ):
-            issue(line, "只记录命令 " + key + "，不执行")
+            block(line, "只记录命令 " + key + "，不执行")
         # Retain the spelling and value of method parameters for audit. Never
         # evaluate script text, expand environment variables or open paths.
         target().pop(key, None)
-        target()[key] = arg[:256] if not re.search(r"[\\/:]", arg) else "（路径省略）"
+        target()[key] = arg if not re.search(r"[\\/:]", arg) else "（路径省略）"
     if not entries:
         raise ValueError("没有读取到 run。请选择含运行步骤的 MCR 或宏文本")
+    for action in actions:
+        block(action["line"], action["type"] + " 后没有实验，无法编入序列")
     for entry in entries:
+        entry["blocked"] = blocker or conversion_error(entry)
+        if not entry["blocked"]:
+            entry["plan"] = ordinary_plan(entry["row"])
         if not entry["saves"]:
             entry["notes"].append("该次 run 后没有明确的保存指令")
     return dict(
