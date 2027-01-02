@@ -59,6 +59,8 @@ def test_repeated_turns_and_crash_prefix():
     assert sent == [b"\x12", b"\x12"]
     assert x == [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert turn.end == len(x)
+    note = turn.coordinate_source()
+    assert "反扫 2 次" in note and "第 7 点后发令" in note and "第 8 点后接收队列为空" in note
     for prefix in (3, 4, 7, 8, len(x)):
         assert cv_reverse.verify_events(turn.record(prefix), prefix) == {
             n: i for n, i in [(4, 1), (8, 2)] if n <= prefix
@@ -160,6 +162,9 @@ def test_reverse_stream(api, sample, monkeypatch, aux, auto, queued):
         )
     ]
     assert len(x) == info["capture"]["manualReverse"]["end"] < name.metadata["计划点数"]
+    note = name.metadata["坐标来源"]
+    assert "第 4 点后发令" in note and f"第 {n} 点后接收队列为空" in note
+    assert "未逐点测量端子电位" in note and "末段电位可能偏移" in note
     assert np.argmax(x[: n + 3]) == n
     assert name.source["扫描段号"][n - 1 : n + 1].tolist() == [1, 2]
     np.testing.assert_allclose(name.source["方案折算电位 / V vs. RHE"], x + 0.300247)

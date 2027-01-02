@@ -1084,7 +1084,7 @@ class SampleStream(Stream):
                 worker.join()
             self.waiting = ""
             if self.reverse and self.reverse.applied:
-                self.info["坐标来源"] = "按反扫指令及主机接收队列推算转向，非实测端子电位"
+                self.info["坐标来源"] = self.reverse.coordinate_source()
             if self.operator_stop and self.operator_stop.edits:
                 self.trace["operator_stop"] = self.operator_stop.record(self._counts()[-1])
                 if self.operator_stop.hit:

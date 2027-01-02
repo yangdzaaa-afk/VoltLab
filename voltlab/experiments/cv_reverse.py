@@ -73,6 +73,16 @@ class Control:
             self.pending = dict(requested=a.count, segment=segment, state="queued")
             self.events.append(self.pending)
 
+    def coordinate_source(self):
+        """Describe the last host-side direction change, never infer voltage from current."""
+        with self.lock:
+            turn = next(e for e in reversed(self.events) if e["state"] == "inferred")
+            return (
+                f"主机推算反扫 {self.applied} 次。最近一次在第 {turn['sentAfter']} 点后发令，"
+                f"第 {turn['appliedAfter']} 点后接收队列为空，主机据此换向。"
+                "未逐点测量端子电位，实际转向点和末段电位可能偏移，请核对峰位。"
+            )
+
     def record(self, count, *, close=False):
         with self.lock:
             self.closed |= close

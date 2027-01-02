@@ -169,11 +169,12 @@ def compare(h, row, ratio=1.0, *, center=None, buffered=False):
 
 
 class TurnReceiver(Receiver):
-    """Inject a UI request after 3 points and one queued window, never an X coordinate."""
+    """Inject a UI event and Windows queue observations, never a coordinate or stop."""
 
-    def __init__(self, exe, auxiliary):
+    def __init__(self, exe, auxiliary, *, send_after=3, backlog=None):
         super().__init__(exe)
         self.auxiliary = auxiliary
+        self.send_after, self.backlog = send_after, backlog
         if auxiliary:
             self.load(0x717540, 0x71B750)
         self.put(0xBF8730, self.ui + 0x300)  # MessageBeep after host-side direction change
@@ -182,7 +183,8 @@ class TurnReceiver(Receiver):
         self.em.hook_add(UC_HOOK_CODE, self.key, begin=pump, end=pump)
 
     def key(self, em, address, *args):
-        if self.get(OBJ + 0x1340) == 3:
+        if self.get(OBJ + 0x1340) == self.send_after:
+            self.polls = []
             self.put(0xE175C8, 1)
 
     def _windows(self, em, address, *args):
@@ -191,7 +193,11 @@ class TurnReceiver(Receiver):
         super()._windows(em, address, *args)
         sp = em.reg_read(UC_X86_REG_ESP)
         if self.api[address] == b"ClearCommError" and self.get(sp) in (0x716838, 0x719F20):
-            queued = len(self.raw) // self.turned_count if self.get(OBJ + 0x1340) == 4 else 0
+            n = self.get(OBJ + 0x1340)
+            queued = self.backlog if self.backlog is not None else len(self.raw) // self.turned_count
+            if n != self.send_after + 1:
+                queued = 0
+            self.polls.append((n, queued))
             self.put(self.get(sp + 12) + 4, queued)
 
     def check_turn(self, axis, fields):
@@ -200,13 +206,18 @@ class TurnReceiver(Receiver):
         sent = bytearray()
         port = SimpleNamespace(write=lambda data: sent.extend(data) or len(data))
         control = Control(axis, fields)
+        queues = dict(self.polls)
         for i, value in enumerate(self.series(X, self.turned_count), 1):
             assert next(axis) == value
-            if i == 3:
-                control.request(0, 1)
-            port.in_waiting = len(self.raw) // self.turned_count if i == 4 else 0
+            port.in_waiting = queues.get(i)
             assert control.boundary(port, i, lambda: False) == (i == self.turned_count)
-        assert sent == b"\x12" and control.events[0]["appliedAfter"] == 5
+            # The reader may already be acquiring the next window when the operator clicks.
+            if i == self.send_after - 1:
+                control.request(0, 1)
+        event = control.events[0]
+        assert sent == b"\x12" and event["sentAfter"] == self.send_after
+        assert self.polls == list(enumerate(event["queuedBytes"], self.send_after + 1))
+        assert event["appliedAfter"] == self.send_after + (1 if self.backlog == 0 else 2)
 
 
 def verify_reverse(exe):
@@ -238,6 +249,17 @@ def verify_reverse(exe):
             runs += 1
             points += n
             size += b
+    # Compare identical nominal scans. Even one pending byte defers the host
+    # turn by another whole window. The actual ADC words do not determine X.
+    row = dict(scan("cv"), basis="raw")
+    row["fields"].update(ei="0", el="-.027", eh=".027", cl="2", si="1", sens=".0001")
+    for backlog in (0, 1):
+        h = TurnReceiver(exe, False, send_after=6, backlog=backlog)
+        h.turned_count = 42 if not backlog else 44
+        n, b = compare(h, row)
+        runs += 1
+        points += n
+        size += b
     return runs, points, size
 
 
