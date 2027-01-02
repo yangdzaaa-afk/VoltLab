@@ -25,6 +25,9 @@ def prepare(api, sample, row):
     ("method", "fields", "n", "channels"),
     [
         ("dpa", dict(cleanT="0"), 12, 3),
+        ("dpa", dict(cleanT=".0005", open1="on", t1=".01"), 12, 3),
+        ("ddpa", dict(cleanT=".001", cleanT2=".0007", open1="on", open2="on", qt=".06"), 12, 4),
+        ("tpa", dict(t1=".0005", t2=".001", open1="on", incr="5", ef=".21"), 10, 1),
         ("dpa", dict(open1="on"), 12, 3),
         ("ddpa", dict(open1="on", open2="on", qt="0.06"), 12, 4),
         ("ddpa", dict(open2="on"), 12, 4),
@@ -56,6 +59,9 @@ def test_phases(api, sample, method, fields, n, channels):
     )
     assert len(items) == channels
     expected = [j for j, key in ((1, "open1"), (4, "open2")) if fields.get(key) == "on"]
+    zero_repeat = [j for j, dt in enumerate(reviewed["seconds"], 1) if 0 < dt < 0.001]
+    assert reviewed.get("zeroRepeatPhases", []) == zero_repeat
+    expected = [j for j in expected if j not in zero_repeat]
     assert reviewed.get("openPhases", []) == expected
     assert not set(reviewed["measured"]).intersection(expected)
     for item, _ in items:
@@ -81,8 +87,9 @@ def test_phases(api, sample, method, fields, n, channels):
 
 
 @pytest.mark.parametrize("sample", ["part_stop"], indirect=True)
-def test_cancel(api, sample):
-    g, p = prepare(api, sample, experiment("ddpa"))
+@pytest.mark.parametrize("fields", [{}, dict(cleanT=".0005", cleanT2=".001", open2="on")])
+def test_cancel(api, sample, fields):
+    g, p = prepare(api, sample, experiment("ddpa", **fields))
     first = next_(api, p)
     until = monotonic() + 5
     while not sample[0] and monotonic() < until:
@@ -99,16 +106,44 @@ def test_cancel(api, sample):
 
 
 @pytest.mark.parametrize("sample", ["overcurrent", "exit"], indirect=True)
-def test_no_next(api, sample):
-    g, p = prepare(api, sample, experiment("ddpa"))
+@pytest.mark.parametrize("fields", [{}, dict(cleanT2=".0005", open2="on", qt=".06")])
+def test_no_next(api, sample, fields):
+    g, p = prepare(api, sample, experiment("ddpa", **fields))
     _, out = finished(api, p, next_(api, p))
     assert out["error"] and len(sample[0]) == 1
     assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
 
 
+@pytest.mark.parametrize(
+    ("duration", "sens", "bandwidth", "first", "second", "relay", "boost"),
+    [
+        (".0005", "1e-8", 2, 5, 5, 8, 0),
+        (".001", "1e-7", 2, 3, 3, 6, 1),
+        (".00101", "1e-7", 1, 3, 3, 7, 0),
+        (".00449", "1e-8", 1, 3, 3, 7, 1),
+        (".0045", "1e-8", 2, 3, 4, 7, 1),
+    ],
+)
+def test_short_conditioning(duration, sens, bandwidth, first, second, relay, boost):
+    from struct import unpack
+
+    native, program, _ = sample_route.resolve(experiment("tpa", t1="0", t2=duration, sens=sens))
+    setup = [packet for packet, _ in native.setup]
+    assert unpack("<3H", setup[0][4:]) == (1, bandwidth, first)
+    assert unpack("<2H", setup[1][4:]) == (0, second)
+    assert unpack("<H", setup[2][4:]) == (relay,)
+    assert unpack("<3H", setup[3][4:]) == (0, 0, boost)
+    words = unpack("<56H", native.request[4:])
+    assert words[33:37] == (0, 0, int(duration != ".0005"), 0)
+    assert words[13] and program["measured"] == [3]
+    assert program["connectedV"] == program["levelsV"][1]
+
+
 def test_reject_boundary(api, sample):
     for row in (
         experiment("ddpa", clean2="1.101"),
+        experiment("ddpa", clean2="1.101", cleanT2=".0007", open2="on"),
+        experiment("tpa", e1="1.101", t1=".0005", open1="on"),
         experiment("tpa", e2="-.21"),
         experiment("ddpa", open2="on", clean2="1.101"),
         experiment("dpa", open1="on", clean="1.101", qt="0"),

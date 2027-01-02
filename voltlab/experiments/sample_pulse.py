@@ -86,7 +86,14 @@ def describe_timed(native, row):
     lo = chrono_pulse.connected(native)
     # Keep the connection transient and all encoded biases in the protection
     # envelope, even if the repeating method opens a phase.
-    opened = [j for j, flag in ((1, p.open1), (4, p.open2)) if flag and p.seconds[j - 1]]
+    zero_repeat = [
+        j for j, t in enumerate(p.seconds, 1) if t and single(t) < chrono_pulse.MIN_CONDITIONING
+    ]
+    opened = [
+        j
+        for j, flag in ((1, p.open1), (4, p.open2))
+        if flag and p.seconds[j - 1] and j not in zero_repeat
+    ]
     span = [lo, *requested, *programmed]
     if p.step:
         # The DAC increment is a signed 16.16 count of 0.1 mV units.
@@ -100,6 +107,7 @@ def describe_timed(native, row):
         requestedLevelsV=requested,
         levelsV=programmed,
         **({"openPhases": opened} if opened else {}),
+        **({"zeroRepeatPhases": zero_repeat} if zero_repeat else {}),
         seconds=list(p.seconds),
         measured=[j + 1 for j in p.sampled],
         incrementMV=p.step * 1000,

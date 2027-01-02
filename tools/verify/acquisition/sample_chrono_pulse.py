@@ -138,10 +138,41 @@ def design(tech, code, dt=0.089, qt=0.0, start=0.02104, repeat=13):
     return dict(name="Time pulse", tech=tech, fields=f, basis="raw", area="")
 
 
+def short_phases():
+    """21.02 repeat, relay and filter transitions, including adjacent binary32 values."""
+    for k in ("dpa", "ddpa", "tpa"):
+        for code, edge in ((8, 0x3C23D70D), (7, 0x3A83126F)):
+            for word in (edge - 1, edge):
+                dt = str(struct.unpack("<f", struct.pack("<I", word))[0])
+                row = design(k, code, qt=0.06 if word == edge else 0)
+                f = row["fields"]
+                f.update(open1="on")
+                if k == "tpa":
+                    f.update(t1="0.0005", t2=dt, incr="5", e3=".04", ef="-.04")
+                else:
+                    f.update(cleanT=dt if code == 7 else ".0005", t1=dt if code == 8 else ".01")
+                    if k == "ddpa":
+                        f.update(cleanT2=".0007", open2="on", t3=".039", t4=".057")
+                yield row
+    for code in range(1, 13):
+        for edge in (0x3A831272, 0x3B936C0C):
+            for word in (edge - 1, edge):
+                dt = struct.unpack("<f", struct.pack("<I", word))[0]
+                row = design("tpa", code, dt)
+                row["fields"].update(t1="0", t3=".055")
+                yield row
+
+
 def verify(exe):
     forbid_serial()
     h = Host(exe)
     runs = total = 0
+    for row in short_phases():
+        total += compare(h, row)
+        runs += 1
+        if float(row["fields"]["qt"]):
+            total += compare(h, row, abort=True)
+            runs += 1
     rng = Random(1721)
     for k in ("dpa", "ddpa", "tpa"):
         for j in range(50):

@@ -11,6 +11,7 @@ from ..requests import packet
 from . import dac, native_adc
 from .common import _finish
 
+MIN_CONDITIONING = single(0.001)
 SLOTS = {"DPA": 69, "DDPA": 70, "TPA": 71}
 
 
@@ -74,10 +75,10 @@ def encode(p, code, ratio):
     sampled = dict(zip(p.sampled, p.divisors, strict=True))
     n = len(p.levels)
     times = tuple(map(single, p.seconds))
-    shortest = min(times[j] for j in ((1, 2, 4, 5) if n == 6 else (1, 2)) if times[j])
+    shortest = min(times[j] for j in ((1, 2, 4, 5) if n == 6 else (1, 2)) if times[j] >= MIN_CONDITIONING)
     # First positive binary32 duration selecting the next hardware
     # filter, measured on both sides in 21.02. Decimal 4.5 s is late.
-    # Cleaning durations do not select a filter.
+    # DPA and DDPA cleaning durations do not select a filter.
     thresholds = (
         (0x3CF5B418, 0x3E99908F, 0x403FF4B3, 0x41EFF1E0)
         if n == 6
@@ -86,8 +87,12 @@ def encode(p, code, ratio):
     word = unpack("<I", pack("<f", shortest))[0]
     corner = sum(word >= level for level in thresholds)
     first, band, second = ((3, 9, 4), (5, 10, 5), (6, 11, 6), (7, 12, 7), (7, 13, 8))[corner]
-    fast = code == 8 and shortest <= single(0.01)
-    relay = 7 if fast else code
+    # TPA phase 2 can select a faster filter even though only phase 3
+    # is sampled. First binary32 values on the slower side in 21.02.
+    if word < 0x3B936C0C:
+        first, band, second = 3, 8, 3
+    fast = (code == 7 and word < 0x3A831272) or (code == 8 and word < 0x3C23D70D)
+    relay = code - 1 if fast else code
     setup = list(native_adc.step_input(first, 32768, band, second, relay))
     if fast:
         setup[3] = (packet(8, 0, 0, 1), 5)
@@ -110,7 +115,9 @@ def encode(p, code, ratio):
         factor = ticks[2] or factor
         addr = 9 + 4 * j
         words[addr : addr + 3] = [ticks[0] & 65535, ticks[1], factor]
-        div = sampled.get(j, int(t > 0))
+        # A sub-ms conditioning phase keeps its timer, connection bias and
+        # nominal axis duration, but 21.02 writes a zero repeat count.
+        div = sampled.get(j, int(t >= MIN_CONDITIONING))
         words[33 + 2 * j : 35 + 2 * j] = [div & 65535, div >> 16]
     if p.step:
         words[3:5] = dac.delta(p.step)

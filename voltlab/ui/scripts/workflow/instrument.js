@@ -1012,6 +1012,8 @@ function showTimedPulse(box, program, raw) {
   const t = instrumentLabel
   const levels = program.levelsV.map((v, i) => {
     if (!program.seconds[i]) return t('跳过', 'skipped')
+    if (program.zeroRepeatPhases?.includes(i + 1))
+      return v + ' V × ' + program.seconds[i] + t(' s（循环计数为零，保留设定时长）', ' s (zero repeats, duration retained)')
     const label = program.openPhases?.includes(i+1) ? t('开路', 'Open circuit') : v + ' V'
     return label + ' × ' + program.seconds[i] + ' s' + (program.measured.includes(i+1) ? t(' 采样', ' read') : '')
   })

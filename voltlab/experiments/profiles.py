@@ -565,6 +565,10 @@ class Profile:
         self.notes.append(
             "按 21.02 的 50 Hz 配置，累积计数相当于脉宽的三分之一。图示与试读取末三分之一，实际采样位置未测"
         )
+        if any(single(dt) < single(0.001) for _, _, dt, _, _ in phases):
+            self.notes.append(
+                "短于 1 ms 的清洗或调理段在原厂请求中循环计数为零。预览和时间轴保留设定时长，接通电位仍须核对"
+            )
         period = sum(dt for _, _, dt, _, _ in phases)
         for name, u, dt, sample, opened in phases:
             self.phase(name, dt, "开路" if opened else f"{u:g} V" + (" · 末段采样" if sample else ""), n)
