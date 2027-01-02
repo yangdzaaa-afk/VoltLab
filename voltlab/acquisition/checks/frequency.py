@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import NamedTuple
 
-from voltlab.data.impedance_bands import density_ok, expand
+from voltlab.data.impedance_bands import density_ok, expand, sensitivity_codes
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
@@ -225,11 +225,9 @@ def band_preview(fields):
     if fields["impedance"] != "ft":
         raise ValueError("分段扫频当前适用于傅里叶模式")
     auto = fields["auto"] == "on"
-    scale = float(fields["sens"])
-    try:
-        code = next(i for i in range(1, 13) if scale == 10.0**-i)
-    except StopIteration:
-        raise ValueError("分段扫频的手动灵敏度须为整十倍档位") from None
+    code = sensitivity_codes(fields["sens"])
+    if auto and isinstance(code, tuple):
+        raise ValueError("自动量程与分段灵敏度不能同时指定")
     return program_tones(
         float(fields["low"]),
         float(fields["high"]),
@@ -244,6 +242,21 @@ def receiver_band(tone):
     if tone.integrated:
         return tone.decade + 3
     return 3 if tone.interleaved else 0 if tone.fast else 1 if tone.high else 2
+
+
+def selected_code(codes, tone):
+    """Use the original receiver, even when the tuned frequency crosses a boundary."""
+    return codes[receiver_band(tone)] if isinstance(codes, tuple) else codes
+
+
+def check_codes(codes):
+    if isinstance(codes, tuple):
+        if len(codes) != 11:
+            raise ValueError("IMP 分段量程需覆盖 11 个频段")
+        for code in codes:
+            imp_range.manual_sensitivity(code)
+    else:
+        imp_range.manual_sensitivity(codes)
 
 
 def mid_tone(bin_):
@@ -321,7 +334,8 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
                 high,
                 bands[4:],
                 preceding=bool(result),
-                code=code,
+                code=code[4:] if isinstance(code, tuple) else code,
+                previous_code=selected_code(code, result[-1]) if result else None,
                 line_hz=line_hz,
                 adaptive=adaptive,
                 average=tuple(int(single(v) + 0.9) for v in expand(averaging.low, 3)[1:]),
@@ -346,7 +360,7 @@ class Sweep:
     mv: float = 0
     amplitude_mv: float = 5
     automatic: bool = False
-    range_code: int = field(default=4, kw_only=True)
+    range_code: int | tuple = field(default=4, kw_only=True)
     line_hz: int = field(default=50, kw_only=True)
 
     averaging: Averaging = field(default=Averaging(), kw_only=True)
@@ -355,14 +369,25 @@ class Sweep:
         if isinstance(self.density, list):
             object.__setattr__(self, "density", tuple(self.density))
         object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
-        imp_range.manual_sensitivity(self.range_code)
+        if isinstance(self.range_code, list):
+            object.__setattr__(self, "range_code", tuple(self.range_code))
+        check_codes(self.range_code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):
             raise ValueError("工频仅支持 50 或 60 Hz")
         if self.automatic and self.range_code != 4:
             raise ValueError("扫频自动选档与手动灵敏度不能同时指定")
 
     @property
+    def banded(self):
+        return isinstance(self.range_code, tuple)
+
+    def code_for(self, tone):
+        return selected_code(self.range_code, tone)
+
+    @property
     def sensitivity(self):
+        if self.banded:
+            raise ValueError("请按实际接收频段查询灵敏度")
         return imp_range.manual_sensitivity(self.range_code)
 
     pulse = False
@@ -414,7 +439,8 @@ class Sweep:
             narrow_v["zero"],
             narrow_v["gain"],
             external=external,
-            code=self.range_code,
+            code=self.code_for(self.tones[0]) if self.banded else self.range_code,
+            manual_codes=self.range_code if self.banded else (),
             line_hz=self.line_hz,
             averaging=self.averaging,
             amplitude_mv=self.amplitude_mv,
@@ -423,6 +449,8 @@ class Sweep:
     def check_fixture(self, external):
         # Legacy diagnostics have a separate reviewed USB path. A
         # decodable sample grid does not authorize running it there.
+        if self.banded:
+            raise ValueError("分段灵敏度需使用普通样品采集")
         if self.averaging != Averaging():
             raise ValueError("台架自检不执行自定义阻抗平均设置")
         cfg = dict(method=self.method, low=self.low, high=self.high, density=self.density)
@@ -532,7 +560,7 @@ class Sweep:
             yield from tone.steps(
                 prior_tone,
                 dac.bias(self.mv / 1000, ratio)[0],
-                code=code if self.automatic else self.range_code,
+                code=code if self.automatic else self.code_for(tone),
                 amplitude_mv=self.amplitude_mv,
             )
             return
@@ -548,7 +576,7 @@ class Sweep:
         if self.automatic:
             yield from imp_range.select(tone, code)
         else:
-            yield from imp_range.manual(tone, self.range_code)
+            yield from imp_range.manual(tone, self.code_for(tone))
         if tone.fast:
             yield _packet(6, 6, 0, 0), 100
         else:
@@ -651,6 +679,7 @@ class Input(spectral.WindowInput):
     narrow_v_gain: float
     external: bool = False
     code: int = 4
+    manual_codes: tuple = field(default=(), kw_only=True)
     line_hz: int = field(default=50, kw_only=True)
     amplitude_mv: float = field(default=5, kw_only=True)
     averaging: Averaging = field(default=Averaging(), kw_only=True)
@@ -662,7 +691,12 @@ class Input(spectral.WindowInput):
 
     def grid(self):
         return program_tones(
-            self.low, self.high, self.density, self.code, self.line_hz, averaging=self.averaging
+            self.low,
+            self.high,
+            self.density,
+            self.manual_codes or self.code,
+            self.line_hz,
+            averaging=self.averaging,
         )
 
     def tone(self, index):
@@ -682,12 +716,21 @@ class Input(spectral.WindowInput):
     def frame_size(self, index):
         return self.tone(index).size
 
+    def selected(self, index):
+        if not self.manual_codes:
+            return self
+        code = selected_code(self.manual_codes, self.tone(index))
+        return self if self.code == code else replace(self, code=code)
+
     def _check_index(self, index):
         if type(index) is not int or not 1 <= index <= self.length:
             raise ValueError("阻抗采样点号异常")
 
     def validate(self, raw, index=1):
         self._check_index(index)
+        selected = self.selected(index)
+        if selected is not self:
+            return selected.validate(raw, index)
         tone = self.tone(index)
         if tone.integrated:
             lockin.validate(
@@ -704,6 +747,9 @@ class Input(spectral.WindowInput):
 
     def sample(self, raw, index):
         self._check_index(index)
+        selected = self.selected(index)
+        if selected is not self:
+            return selected.sample(raw, index)
         tone = self.tone(index)
         if tone.integrated:
             return lockin.sample(
@@ -730,6 +776,15 @@ class Input(spectral.WindowInput):
         if isinstance(self.density, list):
             object.__setattr__(self, "density", tuple(self.density))
         object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
+        if self.manual_codes:
+            if (
+                not self.external
+                or isinstance(self, TrackingInput)
+                or not isinstance(self.manual_codes, (tuple, list))
+            ):
+                raise ValueError("分频段灵敏度仅适用于普通手动扫频")
+            object.__setattr__(self, "manual_codes", tuple(self.manual_codes))
+            check_codes(self.manual_codes)
         if type(self.external) is not bool or self.method != "IMP":
             raise ValueError("阻抗采样路径与方法不符")
         if self.external:
@@ -777,7 +832,7 @@ class Input(spectral.WindowInput):
             span,
             z2,
             g2,
-            (tone.setting(self.code, self.amplitude_mv),),
+            (tone.setting(selected_code(self.manual_codes or self.code, tone), self.amplitude_mv),),
         )
 
 

@@ -56,13 +56,17 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5, *
         ei=".32",
         low=str(low),
         high=str(high),
-        sens=f"1e-{code}",
+        sens=",".join(f"1e-{c}" for c in code) if isinstance(code, tuple) else f"1e-{code}",
         **settings,
     )
     plan, program, audit = sample_route.resolve(row)
     preview = compile_requests(audit)
-    assert preview["fixedRangeCode"] == plan.range_code == code
-    assert program["sensitivityAV"] == preview["fixedSensitivityAV"] == 10.0**-code
+    if isinstance(code, tuple):
+        assert preview["fixedRangeCodes"] == list(plan.range_code) == list(code)
+        assert program["sensitivityAV"] is None
+    else:
+        assert preview["fixedRangeCode"] == plan.range_code == code
+        assert program["sensitivityAV"] == preview["fixedSensitivityAV"] == 10.0**-code
     assert preview["frequencyHz"] == program["frequencyHz"]
     assert preview.get("integrationCycles") == program.get("integrationCycles")
     assert preview.get("averaging") == program.get("averaging")
@@ -306,6 +310,10 @@ def segmented_sweeps(exe):
         flat = fr.Sweep(lo, hi, 5, averaging=fr.Averaging(float(value)))
         assert separate.tones == flat.tones
         print("Independent split", index, manual_one(exe, 4, lo, hi, ppd=5, avgHigh=value))
+    gains = (4, 3, 4, 5, 8, 5, 9, 4, 10, 7, 8)
+    for hz in (50, 60):
+        print("Independent gains", hz, manual_one(exe, gains, 1e-5, 1e6, hz, 2))
+    print("Skipped gains", manual_one(exe, gains, 0.01, 1200, ppd="0,0,3,0,2,2,3,0,0,0,0"))
     print("Automatic bands", case(exe, 0.1, 8000, "2,3,2,4,3,2,4,3,2,4,3", [1000], avgLow="1.75,2.2,3.5"))
 
 

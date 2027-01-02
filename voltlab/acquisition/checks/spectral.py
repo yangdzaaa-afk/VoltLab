@@ -762,6 +762,8 @@ def run_windows(
     series = link.trace["series"] = dict(
         spec=asdict(spec), state="initializing", received=0, internal=not external, isolated=not external
     )
+    if plan.method == "IMP" and not series["spec"].get("manual_codes"):
+        series["spec"].pop("manual_codes", None)
     if sample and plan.method == "IMP":
         series["spec"]["averaging"] = plan.averaging.recorded(plan.low)
     if tracker:
@@ -1006,7 +1008,7 @@ def run_windows(
                 active = selection.spec
                 commands = plan.steps(i, x, ratio, selection=selection)
             else:
-                active = spec
+                active = spec.selected(i + 1) if plan.method == "IMP" else spec
                 commands = plan.steps(i, x, ratio)
             for packet, delay in commands:
                 if cancel():

@@ -26,7 +26,7 @@ CAP = 80e-6
 
 
 def _segmented(p):
-    return any(isinstance(p[k], (tuple, list)) for k in ("ppd", "avgLow", "avgHigh"))
+    return any(isinstance(p[k], (tuple, list)) for k in ("ppd", "avgLow", "avgHigh", "sens"))
 
 
 def _axes(key, p, n):
@@ -93,7 +93,12 @@ def _model(key, p, x, f):
 def _limits(key, p, model):
     _, _, voltage, current, _, dc, removed = model
     peak = abs(current) + abs(dc - removed)
-    sense = np.full(len(peak), p["sens"], dtype=float)
+    if key == "eis" and isinstance(p["sens"], (tuple, list)):
+        from .checks.frequency import band_preview, receiver_band
+
+        sense = np.asarray([p["sens"][receiver_band(t)] for t in band_preview(p)], dtype=float)
+    else:
+        sense = np.full(len(peak), p["sens"], dtype=float)
     if p["auto"] == "on":
         if key != "eis":
             peak_for_range = np.max(peak)

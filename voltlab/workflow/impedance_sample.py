@@ -34,7 +34,6 @@ class Spectrum:
                 "起始电位 / V": p["initialPotentialV"],
                 "交流有效值 / mV": p["amplitudeMV"],
                 "自动量程": p["automatic"],
-                "请求灵敏度 / (A/V)": p["sensitivityAV"],
                 "坐标来源": {
                     "IMP": "原厂实际频点，Nyquist 纵轴为负虚部",
                     "IMPE": "原厂累加的直流偏置，相对实际参比",
@@ -42,6 +41,10 @@ class Spectrum:
                 }[self.method],
             }
         )
+        if self.method == "IMP" and p["sensitivityAV"] is None:
+            info["分段灵敏度 / (A/V)"] = [b["sensitivityAV"] for b in p["bandSettings"]]
+        else:
+            info["请求灵敏度 / (A/V)"] = p["sensitivityAV"]
         if "lineFrequencyHz" in p:
             info["低频积分工频 / Hz"] = p["lineFrequencyHz"]
             info["同步前计划频率 / Hz"] = p["nominalFrequencyHz"]

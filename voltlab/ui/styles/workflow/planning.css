@@ -189,6 +189,15 @@
   display: none;
 }
 
+#box:has(#bandSensitivities) {
+  width: min(790px, 95vw);
+}
+#body:has(#bandSensitivities) .sweepEditor :is(td, th):first-child {
+  width: 23%;
+}
+#body:has(#bandSensitivities) .sweepEditor :is(td, th):last-child {
+  width: 16%;
+}
 #body .sweepEditor :is(td, th):first-child {
   text-align: left;
   white-space: nowrap;

@@ -210,6 +210,7 @@ def tones(
     *,
     preceding=False,
     code=4,
+    previous_code=None,
     line_hz=50,
     adaptive=False,
     average=1,
@@ -229,6 +230,9 @@ def tones(
     )
     cycles = (*expand(average, 2), sub_hz, *lower_cycles)
     points = expand(density, len(bands))
+    # Selection follows the actual preceding point, skipping omitted decades.
+    selectors = expand(code, len(bands))
+    gain = selectors[0] if previous_code is None else previous_code
     for band, (scale, start, floor, n) in enumerate(bands, 1):
         if not points[band - 1] or high <= start or low >= floor:
             continue
@@ -236,7 +240,8 @@ def tones(
             # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
             # The first window on a phase-only sweep uses the initial gain.
             t = Integration(f, n, decade=band, multiplier=cycles[band - 1])
-            alternate = on_mains(t, line_hz) if preceding and (adaptive or code > 7) else t
+            alternate = on_mains(t, line_hz) if preceding and (adaptive or gain > 7) else t
+            gain = selectors[band - 1]
             if adaptive:
                 t.check_capacity()
             else:

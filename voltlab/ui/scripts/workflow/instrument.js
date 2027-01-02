@@ -1183,6 +1183,7 @@ function showSampleImpedance(box, program) {
       result += band.points + t(' 点', ' points') + ' · ' + band.density + ' / dec · ' + band.average
       if (band.accumulations) result += ' → ' + band.accumulations + t(' 次累加', ' accumulations')
       else if (band.multiplier) result += ' → ×' + band.multiplier + t(' 基础周期', ' base cycles')
+      if (band.sensitivityAV != null) result += ' · ' + band.sensitivityAV.toExponential() + ' A/V'
       return result
     })
     for (const value of lines) body.append(el('div', value))
@@ -1289,7 +1290,9 @@ function showSampleImpedance(box, program) {
       : program.adaptiveGrid
         ? t('自动量程 · 试读只用于选档，单独保存原码。后续按上一点阻抗换档，电流越限立即中止。', 'Automatic range uses the previous impedance. Store initial readings separately and stop at the current limit.')
         : t('自动量程 · 按上一窗阻抗选档。增益过高时在同一频点降档重读。VLT 保留试读、预采和换档原码，图上只显示有效点。', 'Auto range uses the preceding impedance. At high gain the same frequency is measured again at lower gain. Pilot, scout and discarded windows stay in the VLT, off the plot.')
-    : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
+    : program.sensitivityAV === null
+        ? t('按频段固定灵敏度，详情见频段设置。', 'Fixed sensitivity by band. See the band settings.')
+        : t('固定灵敏度 ', 'Fixed sensitivity ') + program.sensitivityAV + ' A/V'))
   box.append(el('p', program.longestIntegrationS
     ? t('低频积分等待首字节时可中止。已开始回传的频点和 FFT 窗会收完再退出。每窗收完后检查电流。', 'Stop can interrupt a phase integration before the first byte. A reply in progress or an FFT window must finish. Current is checked after each complete window.')
     : t('按完整阻抗窗检查电流。点击停止后，等当前窗接收完再退出。', 'Current is checked per complete window. Stop waits for the current window before exiting.')))

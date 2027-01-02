@@ -333,7 +333,9 @@ def resolve_trial(row, methods):
     from voltlab.data import impedance_bands as bands
 
     fields = {
-        key: bands.parse(key, raw[key])
+        key: bands.sensitivity_values(raw[key])
+        if row["tech"] == "eis" and key == "sens" and ("," in str(raw[key]) or "，" in str(raw[key]))
+        else bands.parse(key, raw[key])
         if key in bands.WIDTHS
         else raw[key]
         if key in OPTIONS

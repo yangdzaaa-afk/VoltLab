@@ -2,6 +2,7 @@
 
 import argparse
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -61,8 +62,15 @@ class SweepHost(SpectralHost):
             em.emu_stop()
 
     def settings_boundary(self):
-        InternalHost.settings_boundary(self)
         p = self.plan
+        # The common editor transfers one scalar. The IMP branch then reads
+        # eleven independent selectors, including the first active band.
+        if p.banded:
+            self.plan = replace(p, range_code=4)
+        try:
+            InternalHost.settings_boundary(self)
+        finally:
+            self.plan = p
         densities = (p.density,) * 11 if isinstance(p.density, int) else p.density
         for k, value in (
             (0xFF0, 0),
@@ -71,7 +79,7 @@ class SweepHost(SpectralHost):
             (0x1368, 1),
             *((0x1370 + 4 * i, n) for i, n in enumerate(densities) if i < 7 or p.low < 10.0 ** (6 - i)),
             # Manual IMP selectors are one-based and independent by decade.
-            *((key, p.range_code + 1) for key in range(0x13CC, 0x13F8, 4)),
+            *((0x13CC + 4 * i, code + 1) for i, code in enumerate(fr.expand(p.range_code, 11))),
             (0x1994, 0x3140000),
             (0x198C, 0x3100000),
             (0x1990, 0x3120000),
@@ -125,7 +133,10 @@ class SweepHost(SpectralHost):
         size = self.get(OBJ + 0x1B8C)
         div = struct.unpack("<f", em.mem_read(em.reg_read(UC_X86_REG_EBP) + 16, 4))[0]
         assert (n, size, div) == (tone.n, tone.n // 4, tone.divider)
-        assert (self.f(0x162C), self.f(0x1E5C)) == (tone.frequency, self.plan.sensitivity)
+        assert (self.f(0x162C), self.f(0x1E5C)) == (
+            tone.frequency,
+            fr.imp_range.manual_sensitivity(self.plan.code_for(tone)),
+        )
         if self.simulate:
             centers = (-124, 21, 150, -19, 1510, 53, -1542, -7)
             self.frames_in.append(

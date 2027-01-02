@@ -1762,6 +1762,19 @@ def test_long_timed_failure_preserves_first_fault_and_separate_shutdown(api, mon
         ("eis", dict(high="1000", low="1", ppd="2", bias="below100"), 7, 4, 4),
         ("eis", dict(high="1000", low="1", ppd="2", auto="on", bias="below100"), 7, 4, 4),
         ("eis", dict(auto="on", bias="on"), 6, 1, 7),
+        (
+            "eis",
+            dict(
+                high="1000",
+                low="1",
+                ppd="2",
+                sens="1e-4,1e-4,1e-3,1e-4,1e-5,1e-4,1e-5,1e-4,1e-4,1e-4,1e-4",
+                bias="on",
+            ),
+            7,
+            1,
+            7,
+        ),
     ],
 )
 def test_current_bias_does_not_create_extra_points(api, sample, tech, opts, n, first, reads):
@@ -1968,3 +1981,122 @@ def test_entire_sweep_search_clamps_each_receiver_instead_of_collapsing_microher
     assert plan.count == 19
     assert p["frequencyHz"][-3:] == pytest.approx([4.6415887482e-5, 2.1544346964e-5, 1e-5])
     assert p["bandSettings"][-1]["points"] == 3
+
+
+@pytest.mark.parametrize("hz", [50, 60])
+def test_manual_band_sensitivities_drive_and_reopen(api, sample, hz, monkeypatch):
+    from voltlab.acquisition import chi660
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.native_program import compile_requests
+    from voltlab.workflow import impedance_receipt
+
+    # Simulated serial only. Keep the full settling schedule without waiting.
+    waiting = []
+    monkeypatch.setattr(chi660, "sleep", waiting.append)
+    monkeypatch.setattr(spectral, "_settle_phase", lambda ms, cancel: waiting.append(ms / 1000))
+    codes = (4, 3, 4, 5, 8, 5, 9, 4, 10, 7, 8)
+    row = peer.experiment(
+        low="0.00001", high="1000000", ppd="2", lineHz=str(hz), sens="，".join(f"1e-{i}" for i in codes)
+    )
+    plan, p, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["fixedRangeCodes"] == list(codes)
+    assert preview["bandSettings"] == p["bandSettings"]
+    assert [b["rangeCode"] for b in p["bandSettings"]] == list(codes)
+    assert p["sensitivityAV"] is None
+    assert [plan.code_for(t) for t in plan.tones] == [
+        c for c, b in zip(codes, p["bandSettings"], strict=True) for _ in range(b["points"])
+    ]
+    run = queued_sweep(api, sample, row)
+    assert sum(waiting) > 0
+    items, opts, state = sessions.load(run.path)
+    assert state == "complete" and opts["conditionsFrom"] == row
+    saved = items[0][0]
+    assert len(saved.frames) == plan.count
+    assert saved.metadata["分段灵敏度 / (A/V)"] == [10.0**-c for c in codes]
+    np.testing.assert_allclose(
+        saved.source["电流灵敏度 / (A V⁻¹)"],
+        [10.0 ** -plan.code_for(t) for t in plan.tones],
+        rtol=2e-7,
+        atol=0,
+    )
+    check = saved.metadata["样品采集核查"]
+
+    def verify():
+        impedance_receipt.verify(
+            plan, p, audit, items, check["envelope"], sessions.describe(run.path), state
+        )
+
+    verify()
+    check["series"]["spec"]["manual_codes"][2] = 7
+    with pytest.raises(ValueError, match="阻抗标定"):
+        verify()
+    check["series"]["spec"]["manual_codes"][2] = codes[2]
+    saved.metadata["分段灵敏度 / (A/V)"][2] = 1e-7
+    with pytest.raises(ValueError):
+        verify()
+
+
+def test_invalid_or_ambiguous_sweep_gains():
+    from voltlab.experiments import sample_route
+
+    for text in [
+        ",".join(["1e-4"] * 10),
+        ",".join(["1e-4"] * 10 + ["1.00001e-5"]),
+        ",".join(["1e-4"] * 10 + ["NaN"]),
+        ",".join(["1e-4"] * 11 + ["1e-3"]),
+    ]:
+        with pytest.raises(ValueError):
+            sample_route.resolve(peer.experiment(sens=text))
+    with pytest.raises(ValueError, match="自动"):
+        sample_route.resolve(peer.experiment(sens=",".join(["1e-4"] * 11), auto="on"))
+
+
+@pytest.mark.parametrize("sample", ["phase_wait"], indirect=True)
+def test_pending_manual_gain_uses_interrupted_receiver_not_first_band(api, sample):
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(
+        high="50", low=".2", ppd="3", sens="1e-4,1e-4,1e-4,1e-4,1e-4,1e-5,1e-6,1e-4,1e-4,1e-4,1e-4"
+    )
+    _stop_window(api, sample, row)
+    run = api._session
+    items, _, state = sessions.load(run.path)
+    trace = items[0][0].metadata["样品采集核查"]
+    pending = trace["series"]["phase_abort"]
+    assert pending["index"] == 4 and pending["code"] == 5
+    assert len(items[0][0].frames) == 3 and state == "stopped"
+
+    def verify():
+        impedance_receipt.verify(
+            run.native,
+            run.program,
+            run.audit,
+            items,
+            trace["envelope"],
+            sessions.describe(run.path),
+            state,
+        )
+
+    verify()
+    pending["code"] = 4
+    with pytest.raises(ValueError, match="量程"):
+        verify()
+
+
+def test_segmented_simulation_respects_selected_current_range():
+    from voltlab.acquisition import impedance_trial
+    from voltlab.experiments import station
+
+    gains = ["1e-4"] * 11
+
+    def simulate():
+        row = peer.experiment(high="80000", low="0.1", ppd="2", sens=",".join(gains))
+        return impedance_trial.trial("eis", *station.resolve_trial(row, {"eis"}))
+
+    gains[1] = "1e-3"
+    gains[10] = "1e-12"  # inactive
+    simulate()
+    gains[5] = "1e-12"
+    with pytest.raises(ValueError, match="电流超量程"):
+        simulate()

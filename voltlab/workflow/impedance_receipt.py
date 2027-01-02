@@ -345,7 +345,11 @@ def _phase_boundary(trace, plan, state, count):
         or info.get("release_ms") != 100
         or plan.method == "IMP"
         and not plan.tones[count].integrated
-        or (not plan.automatic and info["code"] != plan.range_code)
+        or (
+            not plan.automatic
+            and info["code"]
+            != (plan.code_for(plan.tones[count]) if plan.method == "IMP" else plan.range_code)
+        )
     ):
         raise ValueError("阻抗中止的频点、量程或退出等待不符")
     index = len(steps) - len(plan.finish(count + 1)) - 1
@@ -411,6 +415,12 @@ def verify(plan, program, audit, items, envelope, summary, state):
             or meta.get("有效点数") != len(x)
             or len(x) != count
             or meta.get("交流有效值 / mV") != program["amplitudeMV"]
+            or plan.method == "IMP"
+            and plan.banded
+            and (
+                meta.get("分段灵敏度 / (A/V)") != [10.0**-c for c in plan.range_code]
+                or "请求灵敏度 / (A/V)" in meta
+            )
             or meta.get("低频积分工频 / Hz") != program.get("lineFrequencyHz")
             or meta.get("同步前计划频率 / Hz") != program.get("nominalFrequencyHz")
         ):
@@ -437,6 +447,8 @@ def verify(plan, program, audit, items, envelope, summary, state):
         raise ValueError("阻抗记录含有计划外的静置请求")
     check = driver.startup(bytes.fromhex(series["startup_raw_hex"]), rows[0], applied[0], envelope)
     expected = asdict(spec)
+    if not expected.get("manual_codes"):
+        expected.pop("manual_codes", None)
     if (
         plan.method == "IMP"
         and "averaging" not in series["spec"]

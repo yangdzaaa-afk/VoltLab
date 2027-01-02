@@ -78,7 +78,11 @@ class Profile:
             elif (choices := option_choices(k, key)) and field not in dict(choices):
                 raise ValueError("请核对" + self.label(key))
         self.quiet = self.num("qt", 0, 100000) if "qt" in self.opts else 0
-        if "sens" in self.opts:
+        if k == "eis" and ("," in str(self.d["sens"]) or "，" in str(self.d["sens"])):
+            self.impedance_sensitivities = bands.sensitivity_values(self.d["sens"])
+            if self.is_on("auto"):
+                raise ValueError("自动量程与分段灵敏度不能同时指定")
+        elif "sens" in self.opts:
             self.num("sens", 1e-9 if k == "ecn" else 1e-12, 0.1)
         if "el" in self.opts and self.volts("el") >= self.volts("eh"):
             raise ValueError("低电位必须小于高电位")
@@ -764,6 +768,8 @@ class Profile:
         else:
             high, low = self.num("high", 1e-4, 2e6), self.num("low", 1e-5, 1e5)
             grid = {k: bands.parse(k, self.d[k]) for k in bands.WIDTHS}
+            if hasattr(self, "impedance_sensitivities"):
+                grid["sens"] = self.impedance_sensitivities
             ppd = grid["ppd"]
             if low >= high:
                 raise ValueError("起始高频应大于低频")

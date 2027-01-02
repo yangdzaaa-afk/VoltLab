@@ -400,14 +400,14 @@ def compile_requests(audit, *, coeff=None):
                     excitationBands=sweep.excitation_bands(),
                 )
                 if not cfg.get("automatic"):
-                    out.update(
-                        fixedRangeCode=code,
-                        fixedSensitivityAV=float(f["sens"]),
-                        rangeRequests=[
-                            [packet.hex() for packet, _ in spectral.imp_range.manual(t, code)]
-                            for t in tones
-                        ],
-                    )
+                    if sweep.banded:
+                        out.update(fixedRangeCodes=list(code))
+                    else:
+                        out.update(fixedRangeCode=code, fixedSensitivityAV=float(f["sens"]))
+                    out["rangeRequests"] = [
+                        [packet.hex() for packet, _ in spectral.imp_range.manual(t, sweep.code_for(t))]
+                        for t in tones
+                    ]
                 if 100 < cfg["low"] < 1000:
                     out["hostFrequencyCutoffHz"] = cfg["low"]
                     out["notes"].append(

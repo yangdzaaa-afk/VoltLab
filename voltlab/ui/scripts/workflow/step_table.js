@@ -230,9 +230,13 @@ function editFrequencyBands() {
   }
   const table = el('table', '')
   table.className = 'stepEditor sweepEditor'
+  const manual = source('auto').value === 'off'
+  const gains = manual ? split('sens', 11) : []
+  const choices = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
   const header = table.createTHead().insertRow()
-  for (const title of [t('频段', 'Band'), t('点数 / 十倍频', 'Points / decade'), t('平均或周期', 'Average or cycles'), t('单位', 'Setting')])
-    header.append(el('th', title))
+  const titles = [t('频段', 'Band'), t('点数 / 十倍频', 'Points / decade'), t('平均或周期', 'Average or cycles')]
+  if (manual) titles.push(t('灵敏度 / A/V', 'Sensitivity / A/V'))
+  for (const title of [...titles, t('单位', 'Setting')]) header.append(el('th', title))
   const grid = table.createTBody()
   const pane = el('div', '')
   pane.className = 'stepPane'
@@ -241,6 +245,17 @@ function editFrequencyBands() {
   const feedback = el('p', '')
   feedback.className = 'stepNotice'
   feedback.setAttribute('role', 'status')
+  if (manual) {
+    const suggestions = el('datalist', '')
+    suggestions.id = 'bandSensitivities'
+    for (const v of choices) {
+      const option = el('option', '')
+      option.value = v
+      suggestions.append(option)
+    }
+    pane.append(suggestions)
+    note.append(t(' 灵敏度可选 1e-1 至 1e-12 A/V 的整十倍档。', ' Choose a decade from 1e-1 to 1e-12 A/V.'))
+  }
   const original = split('ppd', 11)
   const average = [...split('avgHigh', 3), ...split('avgLow', 3), ...Array.from({ length: 5 }, (_, i) => source('n' + (i + 1)).value)]
   const cells = sweepLabels.map((name, i) => {
@@ -251,14 +266,17 @@ function editFrequencyBands() {
       field.value = value
       field.setAttribute('aria-label', name + ' ' + header.cells[col].textContent)
       field.autocomplete = 'off'
-      field.inputMode = col === 1 || i >= 6 ? 'numeric' : 'decimal'
+      if (col === 3) field.setAttribute('list', 'bandSensitivities')
+      else field.inputMode = col === 1 || i >= 6 ? 'numeric' : 'decimal'
       tr.insertCell().append(field)
       return field
     }
     const count = make(1, original[i])
     const factor = make(2, average[i])
+    const fields = [count, factor]
+    if (manual) fields.push(make(3, gains[i]))
     tr.insertCell().textContent = i < 3 ? t('FFT 因子', 'FFT factor') : i < 6 ? t('平均设置', 'Average') : t('周期', 'Cycles')
-    return [count, factor]
+    return fields
   })
   const check = () => {
     let msg = ''
@@ -269,9 +287,15 @@ function editFrequencyBands() {
       field.setAttribute('aria-invalid', String(!ok))
       if (!ok && !msg) msg = field.getAttribute('aria-label') + '　' + lo + '–' + hi + (integer ? t('，整数', ', integer') : '')
     }
-    cells.forEach(([count, average], i) => {
+    cells.forEach(([count, average, gain], i) => {
       valid(count, 0, 100, true)
       valid(average, i < 3 ? 0.1 : 1, i < 3 ? 4 : i < 6 ? 256 : i === 10 ? 4 : 25, i >= 6)
+      if (gain) {
+        const s = gain.value.trim()
+        const ok = /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) && choices.some((v) => Number(v) === Number(s))
+        gain.setAttribute('aria-invalid', String(!ok))
+        if (!ok && !msg) msg = gain.getAttribute('aria-label') + t('　请选择整十倍档', '  Choose a decade')
+      }
       grid.rows[i].classList.toggle('skipBand', Number(count.value) === 0)
     })
     if (!msg && !cells.some(([v]) => Number(v.value) > 0)) msg = t('请保留至少一个扫频频段', 'Keep at least one active band')
@@ -287,6 +311,7 @@ function editFrequencyBands() {
     if (!check()) return
     if (tech !== 'eis' || JSON.stringify(row()) !== frozen) throw Error(t('实验参数已变动，请重新打开分频段设置', 'Reopen the band editor after changing the experiment'))
     source('ppd').value = packed(cells.map(([v]) => v), true)
+    if (manual) source('sens').value = packed(cells.map((r) => r[2]), true)
     const values = cells.map(([, v]) => v)
     source('avgHigh').value = packed(values.slice(0, 3), true)
     source('avgLow').value = packed(values.slice(3, 6), Number.isInteger(Number(values[3].value)))
@@ -301,10 +326,12 @@ function editFrequencyBands() {
     const raw = event.clipboardData.getData('text/plain').trimEnd()
     if (!/[\t\r\n]/.test(raw)) return
     event.preventDefault()
-    const top = event.target.closest('tr').sectionRowIndex
-    const col = event.target.closest('td').cellIndex - 1
+    const td = event.target.closest('td')
+    if (!td || !grid.contains(td)) return
+    const top = td.parentElement.sectionRowIndex
+    const col = td.cellIndex - 1
     const rows = raw.split(/\r?\n/).map((s) => s.split('\t'))
-    if (top + rows.length > 11 || rows.some((r) => r.length + col > 2 || r.length !== rows[0].length)) {
+    if (col < 0 || top + rows.length > 11 || rows.some((r) => r.length + col > cells[0].length || r.length !== rows[0].length)) {
       feedback.textContent = t('超出表格或列数不一致，没有粘贴。', 'Block outside the table or rows have different widths. Nothing pasted.')
       return
     }

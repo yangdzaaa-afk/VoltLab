@@ -1,6 +1,5 @@
 """Compile the editor's physical impedance settings independently of any load."""
 
-from decimal import Decimal
 from math import sqrt
 
 from voltlab.acquisition.checks import fixed_fft, frequency, impedance_bias, impt_clock, spectral
@@ -13,13 +12,10 @@ METHODS = frozenset(("eis", "impe", "impt"))
 
 
 def sweep_code(fields):
-    scale = number(fields["sens"])
-    for code in range(1, 13):
-        if scale == Decimal(10) ** (-code):
-            if fields["auto"] == "on" and code != 4:
-                raise ValueError("自动扫频不采用手动灵敏度，请关闭自动选档或恢复默认量程字段")
-            return code
-    raise ValueError("扫频手动灵敏度须选 1e-1 至 1e-12 A/V 的整十倍档位")
+    code = bands.sensitivity_codes(fields["sens"])
+    if fields["auto"] == "on" and code != 4:
+        raise ValueError("自动扫频不采用手动灵敏度，请关闭自动选档或恢复默认量程字段")
+    return code
 
 
 def sweep(fields, cfg):
@@ -54,6 +50,9 @@ def band_settings(plan):
             strict=True,
         )
     ]
+    if plan.banded:
+        for band, code in zip(rows, plan.range_code, strict=True):
+            band.update(rangeCode=code, sensitivityAV=10.0**-code)
     for tone in plan.tones:
         row = rows[frequency.receiver_band(tone)]
         row["points"] += 1
@@ -66,7 +65,7 @@ def band_settings(plan):
 
 def averaging(plan):
     a = plan.averaging
-    if any(isinstance(x, tuple) for x in (plan.density, a.high, a.low)):
+    if plan.banded or any(isinstance(x, tuple) for x in (plan.density, a.high, a.low)):
         return dict(bandSettings=band_settings(plan))
     if a == frequency.Averaging() and plan.low >= 0.1:
         return {}
@@ -109,7 +108,7 @@ def synchronization(plan):
             synchronizedSynthHz=[t.synthesized for t in tuned],
             synchronizedCycles=[t.cycles if t.integrated else None for t in tuned],
         )
-    if plan.range_code <= 7 or plan.low >= 100:
+    if plan.low >= 100 or all(plan.code_for(t) <= 7 for t in plan.tones):
         return {}
     return dict(
         lineFrequencyHz=plan.line_hz,
@@ -229,7 +228,7 @@ def resolve(audit):
             lowV=min(dc),
             highV=max(dc),
             peakV=amp * sqrt(2) / 1000,
-            sensitivityAV=float(fields["sens"]),
+            sensitivityAV=None if method == "IMP" and plan.banded else float(fields["sens"]),
             variable=timed,
             hardwareVerified=False,
             requiresDeviceRatio=True,

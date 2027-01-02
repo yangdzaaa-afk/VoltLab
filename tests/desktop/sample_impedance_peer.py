@@ -217,13 +217,13 @@ def transcript(row, fault=None, *, clock=None, window_ms=1250):
                             n += 1
                             break
                     code = 4
-                actual = replace(spec, code=code) if auto else spec
+                actual = replace(spec, code=code) if auto else spec.selected(i + 1)
                 # Preserve the requested cycle count on integrated windows.
                 # For high-gain FFT use the same in-scale ADC signal at every
                 # sensitivity instead of overflowing a fictitious 1 kΩ load.
                 seed = actual
                 if not auto and actual.code != 4 and not actual.tone(i + 1).integrated:
-                    seed = replace(actual, code=4)
+                    seed = replace(actual, code=4, manual_codes=())
                 block = waveform(seed, i + 1)
                 if auto:
                     prior = actual.sample(block, i + 1)[0]

@@ -54,3 +54,32 @@ def density_ok(value):
         and any(value)
         and all(type(n) is int and 0 <= n <= 100 for n in value)
     )
+
+
+def sensitivity_codes(raw):
+    """Return an exact relay decade or one code per receiver, high to low."""
+    if isinstance(raw, (list, tuple)):
+        parts = list(raw)
+        if len(parts) != 11:
+            raise ValueError("扫频分档需要 11 个灵敏度")
+    else:
+        parts = str(raw).replace("，", ",").split(",")
+        if len(parts) not in (1, 11):
+            raise ValueError("扫频灵敏度需填一个共用值或从高到低的 11 个分段值")
+    codes = []
+    scales = {Decimal(10) ** -i: i for i in range(1, 13)}
+    for i, item in enumerate(parts):
+        try:
+            scale = Decimal(str(item).strip())
+        except InvalidOperation:
+            scale = Decimal("NaN")
+        if not scale.is_finite() or scale not in scales:
+            which = f"第 {i + 1} 段" if len(parts) > 1 else ""
+            raise ValueError(f"扫频{which}手动灵敏度须选 1e-1 至 1e-12 A/V 的整十倍档位")
+        codes.append(scales[scale])
+    return tuple(codes) if len(codes) > 1 else codes[0]
+
+
+def sensitivity_values(raw):
+    codes = sensitivity_codes(raw)
+    return tuple(10.0**-i for i in codes) if isinstance(codes, tuple) else 10.0**-codes

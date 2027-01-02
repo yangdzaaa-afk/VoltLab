@@ -154,6 +154,7 @@ def main(
             high="80000",
             low="0.1",
             ppd="3,2,0,4,0,3,2,0,0,0,0",
+            sens="1e-4,1e-3,1e-4,1e-5,1e-4,1e-4,1e-5,1e-4,1e-4,1e-4,1e-4",
             avgHigh="1,0.5,0.3",
             avgLow="1.75,2.2,3.5",
             n1="2",
@@ -717,9 +718,14 @@ def main(
             if sweep_bands:
                 before = ev("JSON.stringify(fields())")
                 click("#editFrequencyBands")
-                until("document.querySelectorAll('.sweepEditor input').length===22", "11 个频段")
+                until("document.querySelectorAll('.sweepEditor input').length===33", "11 个频段")
                 assert ev("$('box').scrollWidth<=$('box').clientWidth+1")
                 target = ".sweepEditor tbody tr:first-child input"
+                cell = ".sweepEditor tbody tr:first-child td:nth-child(4) input"
+                fill(cell, "2e-4")
+                assert ev("document.querySelector('.stepActions .primary').disabled")
+                fill(cell, "1e-4")
+                assert not ev("document.querySelector('.stepActions .primary').disabled")
                 fill(target, "101")
                 assert ev("document.querySelector('.stepActions .primary').disabled")
                 button("取消")
@@ -732,7 +738,10 @@ def main(
                     + [values["n" + str(i)] for i in range(1, 6)]
                 )
                 table = "\n".join(
-                    f"{n}\t{a}" for n, a in zip(values["ppd"].split(","), factors, strict=True)
+                    f"{n}\t{a}\t{g}"
+                    for n, a, g in zip(
+                        values["ppd"].split(","), factors, values["sens"].split(","), strict=True
+                    )
                 )
                 ev(
                     "(()=>{const data=new DataTransfer();data.setData('text/plain',"
@@ -740,7 +749,7 @@ def main(
                     + ");document.querySelector('.sweepEditor input').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))})();true"
                 )
                 button("应用频段设置")
-                for k in ("ppd", "avgHigh", "avgLow", "n1"):
+                for k in ("ppd", "avgHigh", "avgLow", "n1", "sens"):
                     assert ev("fields()[" + json.dumps(k) + "]") == values[k], k
         else:
             for k, v in dict(
@@ -1295,6 +1304,8 @@ def main(
                     "0.5 → 32 次累加",
                     "1.75 → 9 次累加",
                     "3.5 → ×4 基础周期",
+                    "1e-3 A/V",
+                    "1e-5 A/V",
                 ):
                     assert ev(visible(label)), label
             if sweep_average:
@@ -1417,7 +1428,7 @@ def main(
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
                 assert len(items[0][0].frames[-1]) == 50
             if sweep_bands:
-                for k in ("ppd", "avgHigh", "avgLow", "n1"):
+                for k in ("ppd", "avgHigh", "avgLow", "n1", "sens"):
                     assert opts["conditionsFrom"]["fields"][k] == sweep["fields"][k]
                 assert items[0][0].source["累积除数"][:7].tolist() == [32] * 3 + [9] * 4
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
