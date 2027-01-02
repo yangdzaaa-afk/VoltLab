@@ -18,6 +18,13 @@ class TafelRows(list):
         self.potential_label = ""
 
 
+class ImpedanceFitRows(list):
+    """Each calculated trace immediately precedes its measured spectrum."""
+
+    def fitted_label(self, index):
+        return "" if index % 2 else f"Fit {index // 2 + 1}"
+
+
 class CapacitanceRows(list):
     """Carry the actual branch interpolation and absolute fit alongside the chart."""
 
@@ -106,6 +113,8 @@ def process(items, o, *, trace_conditions=None):
         labels = labels[0], impedance_axis(n for n, _ in items)
     out, notes, caps, branches = [], [], [], []
     mode = o.get("mode", "raw")
+    if mode == "eis":
+        out = ImpedanceFitRows()
     if mode == "tafel":
         out = TafelRows()
         out.potential_label = ("iR corrected " if r else "") + labels[0]

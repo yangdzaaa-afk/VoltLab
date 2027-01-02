@@ -255,8 +255,9 @@ def traces(cfg, rows, colors):
                 if mv in phases:
                     automatic = "dashed"
                 phases.add(mv)
-        if str(name).endswith(" fit"):
-            label = "Fit " + str(i // 2 + 1)
+        # A user name ending in " fit" carries no analysis semantics.
+        if hasattr(rows, "fitted_label"):
+            label = rows.fitted_label(i) or label
         bases.append(label)
         methods.append(method)
         line_styles.append(automatic)

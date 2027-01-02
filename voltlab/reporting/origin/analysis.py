@@ -34,10 +34,52 @@ def _peaks(rows):
     return tables, records
 
 
+def _impedance(rows):
+    """Preserve acquisition order even when a plotted model is frequency sorted."""
+    tables, records = [], []
+    for i, (spectrum, info) in enumerate(zip(rows.spectra, rows.details, strict=True), 1):
+        name, f, z, pred, used = spectrum
+        group = f"Circuit {i}"
+        # Raw and Nyquist use -Im. Diagnostics use signed Im, as in the
+        # residual view. Never join on frequency (repeats are allowed).
+        delta = pred - z
+        columns = {
+            "Frequency (Hz)": f,
+            "Model − data Re (Ω)": delta.real,
+            "Model − data Im (Ω)": delta.imag,
+            "Original point #": np.arange(1, len(f) + 1),
+            "Included (1=yes)": used.astype(int),
+            "Data Re (Ω)": z.real,
+            "Data Im (Ω)": z.imag,
+            "Model Re (Ω)": pred.real,
+            "Model Im (Ω)": pred.imag,
+        }
+        tables.append((group, list(columns), tuple(columns.values()), {}))
+        summary = {
+            "Source": str(name),
+            "Status": "已拟合" if rows.fitted else "模型对照",
+            "Included": info["n"],
+            "RMSE (Ω)": info["rmse"],
+            "Weighted RMS": info["weighted"],
+            "Rank": info["rank"],
+            "Free parameters": info["free"],
+            "Condition number": info["condition"],
+        }
+        records.extend((group, key, value) for key, value in summary.items() if value is not None)
+        for param in info["parameters"]:
+            key = f"{param['name']} · {param['label']} ({param['unit']})"
+            records.append((group, key, param["value"]))
+            if param["se"] is not None:
+                records.append((group, "SE " + key, param["se"]))
+    return tables, records
+
+
 def extracted(result):
     """Return independent numeric groups and readable record fields, with full precision."""
     labels, rows, _ = result
     tables, records = [], []
+    if getattr(rows, "spectra", None):
+        return _impedance(rows)
     if hasattr(rows, "peak_outline") and getattr(rows, "metrics", None):
         tables, records = _peaks(rows)
     if getattr(rows, "tafel", None) and getattr(rows, "fit_inputs", None):

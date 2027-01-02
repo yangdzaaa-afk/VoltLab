@@ -29,6 +29,13 @@ def build(result, items, options, *, bounds=None, partial=False, single_multicol
     styles = [schema.curve_style(line, i) for i, line in enumerate(native["lines"])]
     axis = time_axis.choose(result, cfg, extent=time_axis.planned_extent(result, bounds))
     displayed = time_axis.display_table(result, cfg, axis=axis)
+    results = table_of(items, displayed)
+    if getattr(result[1], "spectra", None):
+        # Circuit analysis uses a legacy " fit" suffix for both predictions
+        # and unfit models. Match the renderer without rewriting source names.
+        for i, (table, style) in enumerate(zip(results, result[1].styles, strict=True)):
+            if style == "model":
+                results[i] = (table[0].removesuffix(" fit") + " model", *table[1:])
     metadata = dict(
         format="VoltLab native OPJU/1",
         application=__version__,
@@ -63,7 +70,7 @@ def build(result, items, options, *, bounds=None, partial=False, single_multicol
         native=native,
         styles=styles,
         raw=deepcopy(table_of(items)),
-        result=deepcopy(table_of(items, displayed)),
+        result=deepcopy(results),
         extracted=deepcopy(analysis.extracted(result)),
         metadata=metadata,
     ), preview

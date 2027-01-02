@@ -185,3 +185,119 @@ def test_tafel_signed_inputs_and_residuals_in_both_workbooks():
             np.testing.assert_array_equal(values(book, "Sample #", "Raw2"), np.r_[1:8, 1:7])
             assert len(book["Plot2"]) == 8
             np.testing.assert_array_equal(book["Results2"][1][3], book["Fit2"][1][3])
+
+
+@pytest.mark.parametrize("view", ["nyquist", "bode", "phase", "residual", "relative"])
+def test_circuit_views_keep_original_point_identity_and_model_status(view):
+    from voltlab.analysis.impedance.model import Circuit, preset
+
+    f = np.array([100, 1, 10, 10000, 1000, 0.1, 100.0])
+    model = preset()
+    predicted = Circuit(model).solve(f)
+    z = predicted + np.arange(1, 8) * (0.3 - 0.4j)
+    items = [("A fit", ("Z", z.real, -z.imag, f))]
+    paper = {} if view == "nyquist" else dict(rangeX="Frequency (Hz)", xmin="1", xmax="1000")
+    options = dict(mode="circuit", circuit=dict(view=view, model=model, skip="3"), paper=paper)
+    result = prepare(items, options)
+    spec, png = specification.build(result, items, options)
+    book = sheets.sheets(spec)
+    verify(standalone.encode(book, "single"), book)
+    assert png.startswith(b"\x89PNG")
+    np.testing.assert_array_equal(values(book, "-Im/Ω", "Raw"), -z.imag)
+    assert ("Circuit 1", "Status", "模型对照") in spec["extracted"][1]
+    diag = {c[0]: c[3] for c in book["Results"] if c[1] == "Circuit 1"}
+    np.testing.assert_array_equal(diag["Frequency (Hz)"], f)
+    np.testing.assert_array_equal(diag["Original point #"], np.arange(1, 8))
+    np.testing.assert_array_equal(diag["Included (1=yes)"], [1, 1, 0, 1, 1, 1, 1])
+    np.testing.assert_array_equal(diag["Data Im (Ω)"], z.imag)
+    np.testing.assert_array_equal(diag["Model Re (Ω)"], predicted.real)
+    np.testing.assert_array_equal(diag["Model − data Im (Ω)"], (predicted - z).imag)
+    np.testing.assert_array_equal(diag["Model − data Re (Ω)"], (predicted - z).real)
+    axis = dict(zip(book["View"][1][3], book["View"][0][3], strict=True))
+    if view != "nyquist":
+        assert (axis["xlog"], axis["xmin"], axis["xmax"]) == (1, 1, 1000)
+    if view in ("nyquist", "bode", "phase"):
+        assert book["Results"][0][1] == "A fit"
+        assert book["Plot"][1][0] == "A fit"
+        assert any(c[1] == "A fit model" for c in book["Results"])
+        assert book["Plot"][-1][0] == "Model"
+        ordered = predicted[np.argsort(-f, kind="stable")]
+        expected = {"nyquist": -ordered.imag, "phase": -np.angle(ordered, deg=True), "bode": abs(ordered)}
+        np.testing.assert_allclose(book["Plot"][-1][3], expected[view])
+    else:
+        used = diag["Included (1=yes)"].astype(bool)
+        delta = (predicted - z)[used]
+        if view == "relative":
+            delta *= 100 / abs(z[used])
+        np.testing.assert_allclose(book["Plot"][-1][3], delta.imag)
+
+
+def test_circuit_fit_loses_status_after_changing_selection():
+    from voltlab.analysis.impedance import results
+    from voltlab.analysis.impedance.model import Circuit, grid, preset
+
+    model = preset()
+    f = grid()
+    z = Circuit(model).solve(f) + 0.01j
+    item = ("A", ("Z", z.real, -z.imag, f))
+    config = dict(model=model, skip="3", starts=1)
+    config.update(results.solve(item, config, None, None))
+    for skip, status, label in [("3", "已拟合", "Fit"), ("4", "模型对照", "Model")]:
+        options = dict(mode="circuit", circuit=dict(config, skip=skip))
+        result = prepare([item], options)
+        spec, _ = specification.build(result, [item], options)
+        book = sheets.sheets(spec)
+        verify(standalone.encode(book, "single"), book)
+        assert book["Plot"][-1][0] == label
+        assert any(c[1] == "A " + label.lower() for c in book["Results"])
+        record = dict((k, v) for g, k, v in zip(*(c[3] for c in book["Record"])) if g == "Circuit 1")
+        assert record["Status"] == status
+        assert float(record["RMSE (Ω)"]) == result[1].details[0]["rmse"]
+        assert any(key.startswith("SE ") for key in record) == (label == "Fit")
+
+
+def test_selected_circuit_png_matches_standalone_export(no_com, monkeypatch, tmp_path):
+    from voltlab.analysis.impedance.model import preset
+    from voltlab.analysis.impedance.results import simulate
+
+    api = Api()
+    model = preset()
+    source = simulate(model, dict(high=10000, low=0.1, density=5))
+    api._add([sweep(), source])
+    options = dict(
+        mode="circuit",
+        circuit=dict(model=model, view="bode", skip="3"),
+        paper=dict(rangeX="Frequency (Hz)", xmin="1", xmax="1000"),
+    )
+    selection = dict(ids=[1], o=options)
+    images = {}
+    build = specification.build
+
+    def capture(*args, **kwargs):
+        spec, images["native"] = build(*args, **kwargs)
+        images["book"] = sheets.sheets(spec)
+        return spec, images["native"]
+
+    path = tmp_path / "model.opju"
+    monkeypatch.setattr(dialogs, "save_as", lambda name, data: images.update(png=data))
+    monkeypatch.setattr(dialogs, "select_destination", lambda _: path)
+    monkeypatch.setattr(specification, "build", capture)
+    assert api.call("png", selection)["ok"]
+    response = api.call("opju", selection)
+    assert response["ok"], response
+    assert images["native"] == images["png"]
+    verify(path.read_bytes(), images["book"])
+    assert len(images["book"]["Raw"]) == 3
+    np.testing.assert_array_equal(values(images["book"], "f/Hz", "Raw"), source[1][3])
+
+def test_legend_does_not_infer_fit_from_a_source_name():
+    from voltlab.analysis.core import process
+    from voltlab.reporting.appearance import traces
+
+    freq = np.geomspace(1, 1e5, 25)
+    z = 10 + 200 / (1 + 2j * np.pi * freq * 200 * 1e-5)
+    items = [("Unmodified fit", ("Z", z.real, -z.imag, freq))]
+    for mode, expected in [("raw", ["Unmodified fit"]), ("eis", ["Fit 1", "Unmodified fit"])]:
+        rows = process(items, dict(mode=mode))[1]
+        labels = traces({}, rows, ["#000000"] * len(rows))
+        assert [line["defaultLabel"] for line in labels] == expected
