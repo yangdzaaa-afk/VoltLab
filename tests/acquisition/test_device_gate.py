@@ -118,3 +118,47 @@ def test_unsuccessful_idle_attempt_keeps_the_earlier_incident(state_path):
     with gate.hold(PORT, dict(closed=True, exit_sequence="sent"), recover=True):
         pass
     assert not gate.blocked(PORT)
+
+
+def test_reconnect_is_bound_to_one_incident_and_requires_verified_release(state_path):
+    trace = dict(closed=True, exit_sequence="pending")
+    with gate.hold(PORT, trace):
+        assert gate.pending_reconnect(PORT) is None
+    lease = gate.pending_reconnect(PORT)
+    assert lease and lease.port == PORT
+    when = state_path.stat().st_mtime_ns
+    incomplete = dict(closed=True, exit_sequence="sent")
+    with gate.hold(PORT, incomplete, recover=lease):
+        assert gate.pending_reconnect(PORT) is None
+    assert gate.blocked(PORT) and gate.pending_reconnect(PORT) is None
+    assert state_path.stat().st_mtime_ns == when
+    with pytest.raises(OSError, match="未打开串口"), gate.hold(PORT, {}, recover=lease):
+        pytest.fail("a second blind reconnect is not permitted")
+    with gate.hold(PORT, incomplete, recover=True):
+        pass
+    assert not gate.blocked(PORT)
+    with gate.hold(PORT, trace):
+        pass
+    now = state_path.stat().st_mtime_ns
+    if now == when:  # Filesystems can have coarse mtime resolution.
+        os.utime(state_path, ns=(now, now + 2_000_000_000))
+    current = gate.pending_reconnect(PORT)
+    assert current and current != lease
+    with pytest.raises(OSError, match="未打开串口"), gate.hold(PORT, {}, recover=lease):
+        pytest.fail("previous incident")
+    with gate.hold(PORT, dict(incomplete, idle_verified=True), recover=current):
+        pass
+    assert not gate.blocked(PORT)
+
+
+def test_reconnect_exception_after_verification_keeps_lock():
+    with gate.hold(PORT, dict(closed=True, exit_sequence="pending")):
+        pass
+    token = gate.pending_reconnect(PORT)
+    assert token
+    with (
+        pytest.raises(OSError, match="close failed"),
+        gate.hold(PORT, dict(exit_sequence="sent", closed=True, idle_verified=True), recover=token),
+    ):
+        raise OSError("close failed")
+    assert gate.blocked(PORT) and not gate.pending_reconnect(PORT)

@@ -124,14 +124,30 @@ def configure(api, payload, lock, *, recovery=False):
 
 def confirm_resistor(owner, identity):
     if not hasattr(owner, "Invoke"):
-        raise ValueError("必须在本机窗口核对接线和重启状态")
+        raise ValueError("必须在本机窗口核对接线和设备状态")
     from System import Action
     from System.Windows import Forms as ui
 
     port, serial = identity
     result = []
+    pending = device_gate.pending_reconnect(port)
 
     def show():
+        if pending is not None:
+            answer = ui.MessageBox.Show(
+                owner,
+                f"{port} · CP210x {serial}  上次退出未确认。\n\n"
+                "请确认工作站空闲，只接无源电阻，未接真实电解池或其他设备。\n\n"
+                "自动核验会重新握手，检查固件，发送固定空闲指令，再次核对固件并关闭串口。"
+                "不会启动或续做实验，也不测量端子电压。任一环节失败将保留保护锁。\n\n"
+                "确认接线和空闲状态，开始一次核验吗？",
+                "VoltLab   /   无源电阻恢复空闲",
+                ui.MessageBoxButtons.YesNo,
+                ui.MessageBoxIcon.Warning,
+                ui.MessageBoxDefaultButton.Button2,
+            )
+            result.append(pending if answer == ui.DialogResult.Yes else False)
+            return
         answer = ui.MessageBox.Show(
             owner,
             f"{port} · CP210x {serial}  正在占用或上次退出未确认。\n\n"
@@ -147,7 +163,7 @@ def confirm_resistor(owner, identity):
         result.append(answer == ui.DialogResult.Yes)
 
     owner.Invoke(Action(show))
-    return result == [True]
+    return result[0] if len(result) == 1 else False
 
 
 def recover_resistor(api, lock, identity):
@@ -157,7 +173,8 @@ def recover_resistor(api, lock, identity):
     if device_sequence.owner() is not None:
         raise ValueError("已有测量序列占用设备")
     approved = confirm_resistor(api._window.native, identity)
-    if approved is not True:
+    reconnect = type(approved) is device_gate.Reconnect
+    if approved is not True and not reconnect:
         return False
     with lock:
         work = check_window(api)
@@ -167,10 +184,14 @@ def recover_resistor(api, lock, identity):
         work.plan_offer = work.we1_review = None
 
         def restore(_api, _cmd, _payload):
+            if reconnect:
+                return diagnostics.resistor_idle(*identity, reconnect=approved, resistor_only=True)
             return diagnostics.resistor_idle(*identity, power_cycled=approved, resistor_only=approved)
 
         result = api._call_device(restore, "resistorIdle", {})
         if not result["ok"]:
+            if reconnect:
+                raise IOError(result["error"] + "。空闲未核实，请检查本体、USB 和接线。")
             raise IOError(result["error"])
         return "idle"
 

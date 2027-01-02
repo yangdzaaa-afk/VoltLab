@@ -100,7 +100,26 @@ def test_range(field, value):
 
 
 @pytest.mark.parametrize(
-    "action", ["decline", "replace", "ok", "missing_exit", "bad_first", "bad_second", "bad_version"]
+    "action",
+    [
+        "decline",
+        "replace",
+        "ok",
+        "missing_exit",
+        "bad_first",
+        "bad_second",
+        "bad_version",
+        "reconnect",
+        "reconnect-stale",
+        "reconnect-echo",
+        "reconnect-mid",
+        "reconnect-last",
+        "reconnect-busy",
+        "reconnect-forged",
+        "reconnect-tail",
+        "reconnect-serial",
+        "reconnect-close",
+    ],
 )
 def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     import sys
@@ -117,12 +136,21 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     with setup.device_gate.hold("COM8", dict(closed=True, exit_sequence="pending")):
         pass
     assert not setup.devices()
+    soft = action.startswith("reconnect")
+    ticket = setup.device_gate.pending_reconnect("COM8")
+    assert ticket is not None
     calls = []
 
     def confirm(owner, identity):
         calls.append(identity)
-        if action == "replace":
+        if action in ("replace", "reconnect-serial"):
             setup.list_ports.comports()[0].serial_number = "other"
+        if action == "reconnect-stale":
+            from dataclasses import replace
+
+            return replace(ticket, stamp=(0, 0, 0))
+        if soft:
+            return ticket
         return action != "decline"
 
     monkeypatch.setattr(setup, "confirm_resistor", confirm)
@@ -140,6 +168,18 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
         wire.events[2] = (wire.events[2][0], bytes(26))
     if action == "missing_exit":
         wire.events[-1] = (b"invalid", b"")
+    if soft:
+        wire.events.extend(wire.events[:3])
+        if action == "reconnect-echo":
+            wire.events[0] = (b"\x55", b"\xe0")
+        if action == "reconnect-mid":
+            wire.events[9] = (b"\x55", b"\xaa")
+        if action == "reconnect-last":
+            wire.events[-1] = (wire.events[-1][0], bytes(26))
+        if action == "reconnect-tail":
+            wire.events[-1] = (wire.events[-1][0], wire.events[-1][1] + b"\xe0")
+        if action == "reconnect-busy":
+            wire.data.extend(b"\x55")
     wire.is_open = False
 
     class Context:
@@ -151,7 +191,7 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
             return wire
 
         def __exit__(self, *args):
-            wire.is_open = False
+            wire.is_open = action == "reconnect-close"
 
         @property
         def is_open(self):
@@ -164,6 +204,10 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
     assert not calls and wire.at == 0 and setup.device_gate.blocked("COM8")
     assert not desktop.call("resistorIdleRecovery", {"powerCycled": True})["ok"]
     assert not calls and wire.at == 0
+    if action == "reconnect-forged":
+        assert not desktop.call("resistorIdleRecovery", {"reconnect": True})["ok"]
+        assert not calls and not wire.at and setup.device_gate.pending_reconnect("COM8") == ticket
+        return
     reply = desktop.call("resistorIdleRecovery", {})
     assert calls == [("COM8", "unit")]
     assert (
@@ -171,6 +215,33 @@ def test_native_resistor_idle_only(desktop, monkeypatch, tmp_path, action):
         and not desktop._capture.configuring
         and desktop._capture.sample_binding is None
     )
+    if soft:
+        import json
+
+        ok = action == "reconnect"
+        assert setup.device_gate.blocked("COM8") is not ok
+        assert reply["ok"] is ok, reply
+        if action in ("reconnect-stale", "reconnect-serial"):
+            assert not wire.at and setup.device_gate.pending_reconnect("COM8") == ticket
+            return
+        assert setup.device_gate.pending_reconnect("COM8") is None
+        [receipt] = (tmp_path / "诊断").glob("*.resistor-idle.json")
+        report = json.loads(receipt.read_text(encoding="utf8"))
+        trace = report["trace"]
+        assert report["powerCycled"] is None and report["recovery"] == "reconnect"
+        assert report["ok"] is ok
+        if ok:
+            assert wire.at == len(wire.events) and trace["closed"] and trace["idle_verified"]
+            assert len(trace["steps"]) == len(galvanostatic.finish())
+            assert all(len(s["echo"]) == 2 and s["complete"] for s in trace["steps"])
+            assert trace["idle_recheck"]["firmware"]["version"] == trace["firmware"]["version"]
+        else:
+            at = wire.at
+            assert at == {"reconnect-busy": 0, "reconnect-echo": 1, "reconnect-mid": 10}.get(
+                action, len(wire.events)
+            )
+            assert not desktop.call("resistorIdleRecovery", {})["ok"] and wire.at == at
+        return
     assert setup.device_gate.blocked("COM8") == (action != "ok"), reply
     if action == "ok":
         assert wire.at == len(wire.events) and reply == dict(ok=True, value="idle"), reply

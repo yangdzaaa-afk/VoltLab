@@ -91,28 +91,35 @@ def we1_recovery(port):
     )
 
 
-def resistor_idle(port, serial, *, power_cycled, resistor_only):
+def resistor_idle(port, serial, *, resistor_only, power_cycled=False, reconnect=None):
     """Same fixed idle action as the bench recovery, never select a cell or measurement."""
     from voltlab.acquisition import chi660, device_gate
     from voltlab.acquisition.checks import galvanostatic
 
+    soft = type(reconnect) is device_gate.Reconnect and reconnect.port == port
     if (
-        power_cycled is not True
+        (not soft and (reconnect is not None or power_cycled is not True))
+        or (soft and power_cycled is not False)
         or resistor_only is not True
         or not isinstance(serial, str)
         or not serial.strip()
         or not device_gate.blocked(port)
     ):
-        raise ValueError("需要核对本次断电重启、无源电阻和原端口的退出联锁")
+        raise ValueError("请核对无源电阻、原端口联锁及本次恢复方式")
     start = datetime.now().astimezone()
-    trace = dict(opened=False)
+    trace = dict(opened=False, verifying_idle=soft)
     error = ""
     try:
-        with chi660._local_link(port, trace=trace, recover=True, expected_usb_serial=serial) as link:
-            trace.update(opened=True, exit_sequence="pending")
-            for packet, delay in galvanostatic.finish():
-                link.request(packet, wait_ms=delay)
-            trace["exit_sequence"] = "sent"
+        with chi660._local_link(
+            port, trace=trace, recover=reconnect if soft else True, expected_usb_serial=serial
+        ) as link:
+            if soft:
+                link.verify_idle(port)
+            else:
+                trace.update(opened=True, exit_sequence="pending")
+                for packet, delay in galvanostatic.finish():
+                    link.request(packet, wait_ms=delay)
+                trace["exit_sequence"] = "sent"
         if trace.get("closed") is not True or device_gate.blocked(port):
             raise IOError("串口关闭或恢复空闲未确认")
     except (OSError, ValueError, RuntimeError) as exc:
@@ -123,7 +130,8 @@ def resistor_idle(port, serial, *, power_cycled, resistor_only):
             time=start.isoformat(timespec="milliseconds"),
             port=port,
             test="无源电阻恢复空闲",
-            powerCycled=True,
+            powerCycled=None if soft else True,
+            recovery="reconnect" if soft else "after-power-cycle",
             resistorOnly=True,
             ok=not error,
             error=error,

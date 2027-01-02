@@ -96,6 +96,33 @@ class Link:
             # exchange checks the queue before writing even the first token.
             exchange(self.port, frames=frames)
 
+    def verify_idle(self, port_name):
+        """No measurement, cell enable, restart or parameter download.
+
+        Re-establish a protocol boundary both before and after the fixed
+        21.02 idle sequence. This does not measure the external terminals.
+        """
+        from .checks import galvanostatic
+
+        if self.steps or self.stop_reply or not self.aligned or "firmware" not in self.trace:
+            raise ValueError("空闲核验须使用独立的新连接")
+        self.trace["idle_verified"] = False
+        self.trace["exit_sequence"] = "pending"
+        for packet, delay in galvanostatic.finish():
+            self.request(packet, wait_ms=delay)
+            step = self.steps[-1]
+            if (
+                not step["complete"]
+                or not self.aligned
+                or [(e["tx"], e["rx"]) for e in step["echo"]] != [("55", "55"), ("AA", "AA")]
+            ):
+                raise IOError("没有收到完整空闲交互，未解除保护")
+        self.trace["idle_recheck"] = after = {"verifying_idle": True}
+        _identify_firmware(self.port, port_name, after)
+        if any(after["firmware"][k] != self.trace["firmware"][k] for k in ("version", "revision")):
+            raise IOError("退出后固件核对不一致")
+        self.trace.update(idle_verified=True, exit_sequence="sent")
+
     def _deposit_request(self, step, packet):
         # A cyclic collection in the plot thread can suspend every Python
         # thread between 55, AA and the slot body. Defer automatic collections
@@ -267,8 +294,11 @@ class Link:
             "IMPE",
             "IMPT",
         )
-        if series.get("load") == "sample" and (
-            impedance or series.get("input_only") or series.get("external")
+        checking_idle = self.trace.get("idle_verified") is False
+        if (
+            checking_idle
+            or series.get("load") == "sample"
+            and (impedance or series.get("input_only") or series.get("external"))
         ):
             step["request_hex"] = packet.hex()
         # Preserve the failing exchange after a passive sweep. A full
@@ -423,7 +453,7 @@ class Link:
                 )
                 self._exchange(
                     step,
-                    record_echo=current_monitor or impedance or ft_exit or after_passive,
+                    record_echo=checking_idle or current_monitor or impedance or ft_exit or after_passive,
                 )
             if impedance:
                 step["body_started"] = True
@@ -437,7 +467,7 @@ class Link:
                 )
             ):
                 raise ValueError("交流波形表长度异常")
-            if after_passive:
+            if after_passive or checking_idle:
                 step["body_started"] = True
             if not psa_monitor and p.write(packet) != len(packet):
                 raise IOError("请求只写入了部分字节")
@@ -570,6 +600,8 @@ def _identify_firmware(port, port_name, trace):
         trace["firmware"] = fw
         if (fw["version"], fw["revision"]) != ("22.02", "2022-10-11"):
             raise ValueError("固件版本或日期与已核查工作站不一致")
+        if trace.get("verifying_idle"):
+            trace["opening_echo"] = frames
     except (OSError, ValueError, RuntimeError) as exc:
         trace["connection_failure"] = dict(stage=stage, echo=frames)
         label = "握手失败" if stage == "handshake" else "固件核对失败"
@@ -623,6 +655,13 @@ def _local_link(port_name, *, trace, recover=False, expected_usb_serial=None):
                 sleep(0.030)
                 _identify_firmware(port, port_name, trace)
                 yield Link(port, trace)
+                if type(recover) is device_gate.Reconnect:
+                    try:
+                        identify()
+                        require_idle()
+                    except (OSError, ValueError, RuntimeError):
+                        trace.update(idle_verified=False, exit_sequence="pending")
+                        raise
         except OSError as exc:
             # A bridge can remain in Device Manager after its USB handle is gone.
             # Never call a later handshake, stream or shutdown error an open failure.

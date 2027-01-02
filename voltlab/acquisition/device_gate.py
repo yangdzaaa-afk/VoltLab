@@ -3,6 +3,7 @@
 import os
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -58,6 +59,59 @@ def blocked(port):
     return _effective_state(path, port, _read_state(path)) not in (b"", b"0")
 
 
+@dataclass(frozen=True)
+class Reconnect:
+    """A single attempt for the observed pending lease. Not a release token."""
+
+    port: str
+    stamp: tuple[int, int, int]
+
+
+def _stamp(stat):
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns
+
+
+def _attempt(target, stamp, *, reserve=False):
+    # Preserve the original state byte and incident time on failure. A new
+    # acquisition writes a new marker under the same lease, invalidating this stamp.
+    path = target.with_suffix(".reconnect")
+    expected = ",".join(str(n) for n in stamp).encode("ascii")
+    try:
+        with path.open("rb") as f:
+            previous = f.read(129)
+    except FileNotFoundError:
+        previous = None
+    if previous is not None and (
+        previous == expected
+        or len(previous) > 128
+        or len(previous.split(b",")) != 3
+        or not all(n.isdigit() for n in previous.split(b","))
+    ):
+        return False
+    if reserve:
+        with path.open("wb") as f:
+            if f.write(expected) != len(expected):
+                raise OSError("无法记录本次空闲核验")
+            f.flush()
+            os.fsync(f.fileno())
+    return True
+
+
+def pending_reconnect(port):
+    """Peek only. A leased, damaged or legacy-only marker is not eligible."""
+    if sys.platform != "win32":
+        return None
+    target = _path(port)
+    try:
+        with target.open("rb") as f:
+            if f.read(2) != b"1":
+                return None
+            stamp = _stamp(os.fstat(f.fileno()))
+        return Reconnect(port, stamp) if _attempt(target, stamp) else None
+    except OSError:
+        return None
+
+
 @contextmanager
 def hold(port, trace, *, recover=False):
     if sys.platform != "win32":
@@ -87,20 +141,35 @@ def hold(port, trace, *, recover=False):
             # process finished. Recheck under the lease before opening USB.
             current = f.read(2)
             prior = _effective_state(target, port, current)
-            if recover is True:
+            soft = type(recover) is Reconnect
+            if recover is True or soft:
                 if prior != b"1":
                     raise OSError("未确认端口仍需恢复，未打开串口。请重新检测并核对状态记录。")
+                if soft and (
+                    current != b"1"
+                    or recover.port != port
+                    or recover.stamp != _stamp(os.fstat(fd))
+                    or not _attempt(target, recover.stamp, reserve=True)
+                ):
+                    raise OSError("已有恢复尝试或退出记录已变更，未打开串口")
             elif prior not in (b"", b"0"):
                 raise IOError(BLOCKED)
             # Keep the original incident time through failed recovery attempts.
             # The exclusive lock stays held. Migrate a legacy marker before I/O.
             if current != b"1":
                 write(b"1")
+            returned = False
             try:
                 yield
+                returned = True
             finally:
                 exited = trace.get("exit_sequence")
-                if trace.get("closed") is True and (exited == "sent" or (not recover and exited is None)):
+                checked = not soft or (returned and trace.get("idle_verified") is True)
+                if (
+                    checked
+                    and trace.get("closed") is True
+                    and (exited == "sent" or (not recover and exited is None))
+                ):
                     write(b"0")
         finally:
             f.seek(0)
