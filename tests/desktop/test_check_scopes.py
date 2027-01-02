@@ -125,3 +125,11 @@ def test_utf8_goes_to_workers_without_changing_the_parent(monkeypatch):
     assert launched[0][1]["env"]["PYTHONUTF8"] == "1"
     assert launched[0][1]["check"]
     assert check.os.environ["PYTHONUTF8"] == "0"
+
+
+def test_method_checklist_tracks_forms_encoders_and_scripts():
+    from tools.verify.acquisition import method_coverage
+
+    assert method_coverage.report() == method_coverage.TARGET.read_text(encoding="utf-8"), (
+        "请检查普通样品范围和验收差异，再运行 python -m tools.verify.acquisition.method_coverage --write"
+    )

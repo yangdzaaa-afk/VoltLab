@@ -1,0 +1,237 @@
+"""Audited distinctions that cannot be inferred from the presence of a form field.
+
+These are review notes and source references. They must never enable or
+disable an instrument. Capability decisions belong to the actual compiler.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Scope:
+    encoder: str
+    replay: str
+    controls: str
+    boundary: str
+    next_check: str
+
+
+CATALOG = {
+    "cv": Scope(
+        "native_adc",
+        "sample_sweep",
+        "多段换向、指定末点、自动档、辅助电压",
+        "末点须落在有效步长上。高速缓存及合并读数待核",
+        "新报文记录、快速尾帧、换向时变档",
+    ),
+    "lsv": Scope(
+        "native_adc",
+        "sample_sweep",
+        "双向、亚毫伏、自动档、辅助电压",
+        "亚毫伏须定档。缓存与连续传输的切换待核",
+        "新报文记录、尾帧与小步长读数",
+    ),
+    "scv": Scope(
+        "linear_adc",
+        "sample_linear",
+        "阶梯、积分采样窗及多段扫描",
+        "尚不合并超长台阶序列",
+        "多段折返处中止与积分窗",
+    ),
+    "tafel": Scope(
+        "linear_adc",
+        "sample_linear",
+        "单程或往返、折返停留、自动档",
+        "固定 1 mV 读数，不能自动移动非整步终点",
+        "换向停留、自动档末帧与慢扫漂移",
+    ),
+    "dpv": Scope(
+        "pulse_scan",
+        "sample_pulse",
+        "脉宽、周期、前后窗与差值",
+        "采样窗和脉宽受半周期及计数器约束",
+        "不同脉宽、首尾双窗及中止",
+    ),
+    "npv": Scope(
+        "pulse_scan",
+        "sample_pulse",
+        "脉冲阶梯、周期及采样时刻",
+        "非整窗及超容量处理待核",
+        "基底恢复及反向脉冲",
+    ),
+    "dnpv": Scope(
+        "pulse_scan",
+        "sample_pulse",
+        "不等双脉宽、差值、基底开路",
+        "第二脉冲与周期余量须同时满足",
+        "开路切换、双窗不等时和中止",
+    ),
+    "swv": Scope(
+        "pulse_scan",
+        "sample_pulse",
+        "正反半周期与差分通道",
+        "当前接收路径核对 2–100 Hz 整数频率",
+        "不同频率的相位、退出与基线",
+    ),
+    "acv": Scope(
+        "sine",
+        "sample_sine",
+        "基波、四档补偿、变档和同电位重采",
+        "按输入频率严格比较，偏置试读不增加曲线点",
+        "补偿开启的变档与独立电流对照",
+    ),
+    "shacv": Scope(
+        "sine",
+        "sample_sine",
+        "二次谐波、四档补偿、自动档与重采",
+        "同频边界及同点重试保留原码，实物幅相待核",
+        "二次谐波幅相与补偿后残差",
+    ),
+    "ftacv": Scope(
+        "ft_scan",
+        "sample_fourier",
+        "傅里叶扫描、往返与整块接收",
+        "输出与叠加峰值均需核对。高速结束边界待扩证",
+        "往返大块读数、提前停止与尾码",
+    ),
+    "hmv": Scope(
+        "hmv_scan",
+        "sample_hmv",
+        "调制周期、双窗与零转速确认",
+        "未开放非零转速驱动",
+        "旋转附件标定、转速反馈和停机",
+    ),
+    "it": Scope(
+        "native_adc",
+        "it_stream_clock",
+        "积分时钟、电量截止、多标度、辅助电压",
+        "快速缓存模式无法逐点保护，不能用于实时采集",
+        "新报文记录、长时漂移与掉线恢复",
+    ),
+    "ca": Scope(
+        "native_adc",
+        "sample_steps",
+        "双向电位阶跃、计时、辅助电压",
+        "短窗受传输和双通道时钟约束",
+        "阶跃瞬态及双通道外部参照",
+    ),
+    "cc": Scope(
+        "native_adc",
+        "sample_steps",
+        "电位阶跃、分段电荷和快采",
+        "短窗缓存与超长段的组合待核",
+        "积分基线、反向电荷与中止",
+    ),
+    "be": Scope(
+        "electrolysis",
+        "sample_be",
+        "预电解、背景、自动档、电流比及原始电量截止",
+        "保护超时不作正常完成。预段停止不启动主段",
+        "背景稳定性、近零初值与最先到达的截止",
+    ),
+    "dpa": Scope(
+        "chrono_pulse",
+        "sample_chrono_pulse",
+        "清洗开路、双脉冲、独立计时和标度",
+        "仅完整周期计入曲线，极短转换待核",
+        "清洗切换与中途半帧",
+    ),
+    "ddpa": Scope(
+        "chrono_pulse",
+        "sample_chrono_pulse",
+        "两组清洗、四窗与开路",
+        "四窗共享周期边界，极限时钟组合待核",
+        "两组开路及清洗段的独立电位",
+    ),
+    "tpa": Scope(
+        "chrono_pulse",
+        "sample_chrono_pulse",
+        "三脉冲、基底开路、末段步进",
+        "末段须匹配完整步长",
+        "第三脉冲末点与变向中止",
+    ),
+    "ipad": Scope(
+        "integrated",
+        "sample_integrated",
+        "清洗、双向斜坡、积分与重复",
+        "受累加器及联合段时约束",
+        "积分窗边界与变速斜坡",
+    ),
+    "step": Scope(
+        "native_adc",
+        "sample_steps",
+        "多电位、循环、分段时长",
+        "断开工作电极的阶段控制待接入",
+        "断开与恢复时的端子状态",
+    ),
+    "ssf": Scope(
+        "ssf_scan",
+        "sample_ssf",
+        "扫描与阶跃交替、混合帧",
+        "高速集中回传尚无逐点保护",
+        "多组切换时的速率、停止与尾帧",
+    ),
+    "eis": Scope(
+        "frequency",
+        "sample_impedance",
+        "FFT、相位积分、同步、变档、平均和电流偏置",
+        "单频与恒流高频路径未接。最低频段特殊密度待核",
+        "长积分提前停止、补偿、跨频段阻容标准件",
+    ),
+    "impt": Scope(
+        "spectral",
+        "fixed_phase",
+        "定频窗、按实时时钟存点、换档、补偿",
+        "受整窗和采样间隔约束，跨窗时刻需复核",
+        "长时阻容稳定性和开补偿的重测",
+    ),
+    "impe": Scope(
+        "spectral",
+        "fixed_fft",
+        "偏置步进、定频 FFT 或积分、自动档及补偿",
+        "须分辨目标频点，跳过不满步长的尾段",
+        "逐电位稳定时间、补偿与幅相",
+    ),
+    "ocp": Scope(
+        "native_adc",
+        "sample_ocp",
+        "开路电位、上下限提示和定时",
+        "越界为提示，未作为自动断电条件",
+        "高输入阻抗参照和漂移",
+    ),
+    "ecn": Scope(
+        "noise",
+        "noise",
+        "电流、电位、同步噪声与增益",
+        "电流单通道不套用电位增益，接线按信号选择",
+        "独立参考或双工作电极、底噪与共模",
+    ),
+    "cp": Scope(
+        "chronopotentiometry",
+        "chronopotentiometry",
+        "时间或电位优先、保持、电流方向及辅助电压",
+        "短周期缓存和辅助输入下的保持组合受限",
+        "换向阈值、保持电流与辅助电压极性",
+    ),
+    "cpcr": Scope(
+        "current_ramp",
+        "current_ramp",
+        "起终电流、斜率、采样时钟及电位保护",
+        "微小斜率受控制字分辨率约束",
+        "过零斜坡、超限和提前停止",
+    ),
+    "istep": Scope(
+        "galvanostatic",
+        "galvanostatic",
+        "多电流、独立时长、循环与分段量程",
+        "部分快时钟只允许共用量程",
+        "阶跃换档、电位限幅与中止",
+    ),
+    "psa": Scope(
+        "stripping",
+        "sample_psa",
+        "沉积监测、溶出电流、结束标记与保护时长",
+        "无结束标记时不得按时长推断完成",
+        "原生结束标记、沉积转溶出与真实终点",
+    ),
+}

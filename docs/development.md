@@ -93,6 +93,7 @@ python -X utf8 -m voltlab
 | Windows 隐藏窗口，模拟 CV 寻峰、标注、多窗口项目、历史、目录监测和文本回读 | `python -X utf8 -m tools.check_desktop` |
 | 方法专项，示例同时选择共用扫描驱动的 CV 和 LSV | `python -X utf8 -m tools.check --focus sample --methods CV LSV` |
 | 共享驱动或存档改动，示例合并验证 CP 和 HMV。只查共享路径可省略方法参数 | `python -X utf8 -m tools.check --focus sample-core --methods CP HMV` |
+| [普通样品功能清单](verification/样品功能清单.md)与当前源码一致 | `python -X utf8 -m tools.verify.acquisition.method_coverage --check` |
 | 普通样品阶段回归，包含全部样品方法、共享保护、序列和重开 | `python -X utf8 -m tools.check --focus sample` |
 | WE1 台架专项，附带样品隔离检查 | `python -X utf8 -m tools.check --focus we1` |
 | 只测分析模块 | `python -X utf8 -m pytest tests/analysis -q` |

@@ -1,10 +1,10 @@
 # VoltLab Studio
 
-[使用指南](docs/guide.md)　·　[实验电脑安装](docs/lab-installation.md)　·　[按操作查源码](voltlab/)　·　[开发指南](docs/development.md)　·　[方法清单](docs/verification/方法覆盖.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
+[使用指南](docs/guide.md)　·　[实验电脑安装](docs/lab-installation.md)　·　[按操作查源码](voltlab/)　·　[开发指南](docs/development.md)　·　[样品功能清单](docs/verification/样品功能清单.md)　·　[命令对照](docs/verification/命令覆盖.md)　·　[原厂核查](docs/verification/README.md)　·　[复核工具](tools/README.md)
 
 Windows 电化学工作台。把实验设计、数据回放、测量、拟合和图表导出放在同一份实验记录中。可独立读取辰华 BIN，无需安装或启动原厂界面。 对支持的科研图，实验电脑无需安装 Origin 或 OrgLab 即可离线生成原生可编辑 OPJU，保留原始数据、结果、样式与图线关系。
 
-> **在实验电脑上运行 VoltLab，经 USB 直接控制 CHI660E。** 首选[本机 USB](docs/lab-installation.md)启动，采集、实时图和记录都留在实验电脑。运行便携版不需要 Python、SSH、RustDesk 或辰华软件。独立驱动已为 31 种方法取得至少一组限定条件的台架采集记录。现阶段只开放断夹输入、内置电阻和固定 WE1 模拟电解池检查。真实电解池、完整参数范围、输出精度、端子断电和故障联锁仍需现场验收。[逐项核查](docs/verification/方法覆盖.md)
+> **在实验电脑上运行 VoltLab，经 USB 直接控制 CHI660E。** 通过[本机 USB](docs/lab-installation.md)采集，实时图和记录都留在实验电脑。开发分支的普通样品入口已覆盖 31 种方法的代表方案。可按方法审核、采集、自动保存并重开。已用模拟 USB 验证控制器和出图，实际设备验收受方法、接线和参数范围限制。真实电解体系、独立精度以及整机保护仍需现场核对。[按方法查看能力与限制](docs/verification/样品功能清单.md)
 
 ![同一项目的三条模拟 CV 与一组阻抗，按 RHE 标度显示峰位、基线和电流密度](docs/assets/autopeak.png)
 
@@ -44,7 +44,7 @@ python -X utf8 -m voltlab
 |---|---|
 | 数据何时能看到 | [原厂运行与保存路径](docs/verification/CHI660E.md)分别处理采样、传输和文件保存。目录监测可读取已保存的 BIN，无法看到原厂窗口中尚未落盘的点。 |
 | 自动寻峰依据是什么 | 从 21.02 的计算入口追踪高斯峰、扩散峰、S 形波和计时峰，按相同输入完成 792 组数值对照。[算法证据与误差](docs/verification/analysis/自动寻峰核查.md) · [实现](voltlab/analysis/peaks/autopeak.py) |
-| 31 种方法都验证过了吗 | 31 种均能按实验参数离线试读。USB 实测包括 23 种内置电阻程序、断夹 OCPT 和 ECN 电流输入，以及七种固定 WE1 外接诊断，其中 i-t 与内阻检查重复。桌面实时验收按具体版本和方法另计。33 份随附 BIN 覆盖 22 种方法，其余 9 种暂无同方法原厂 BIN 样例。[逐项核查](docs/verification/方法覆盖.md) |
+| 31 种方法都验证过了吗 | 每种方法都有桌面控制器、模拟 USB、重开和 PNG 验证用例。编译、固定台架、实际接线与正式样品的证据分开核对。参阅[普通样品清单](docs/verification/样品功能清单.md)和[历史台架与原厂 BIN](docs/verification/方法覆盖.md)。 |
 | 能直接控制仪器吗 | 在实验电脑打开 VoltLab，进入“工作站检查”，选择“本机 USB”。支持[断夹输入](docs/guide.md#测量开路输入)、[内置电阻](docs/guide.md#检查内置电阻)和 [WE1 模拟电解池](docs/guide.md#检查-we1-模拟电解池)。实验设计的“按方案台架采集”已连接 31 种方法在既有核对范围内的参数、实时采集和原始记录（22 种内阻、2 种断夹、12 种外接 WE1，中间有重叠）；[具体限制](docs/guide.md#检查内置电阻)。i-t、CV、LSV 可明确选择已核对的内阻或原 WE1 模拟电解池接线，外接 CP 使用物理签名。任意样品、超出台架参数域的外接方案及未验条件仍未验证，不会替代执行。 |
 
 ## 项目目录
