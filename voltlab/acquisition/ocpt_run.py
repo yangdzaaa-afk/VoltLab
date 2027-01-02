@@ -137,6 +137,8 @@ def _stop(link, *, abort=True):
             stop["ssf_frame_bytes"] = series["ssf_frame_bytes"]
             if series.get("load") == "sample":
                 stop["ssf_word_bytes"] = series["ssf_word_bytes"]
+                if series.get("ssf_inputs") == 2:
+                    stop["ssf_inputs"] = 2
     method = series.get("spec", {}).get("method")
     observe_tail = (
         series.get("external") is True
@@ -248,6 +250,8 @@ def _collect(
             series["ssf_frame_bytes"] = frame.size
             if series.get("load") == "sample":
                 series["ssf_word_bytes"] = frame.widths[0]
+                if frame.dual:
+                    series["ssf_inputs"] = 2
         observe_final = timed_input and index == spec.length - 1
         if observe_final:
             last_start = perf_counter()

@@ -62,6 +62,8 @@ class Profile:
             self.d = {"auto": "off", "sens": "1e-4", **self.d}
         if k == "ipad":
             self.d = {"scales": "1", **self.d}
+        if k == "ssf":
+            self.d = {"aux": "off", **self.d}
         if k in ("eis", "impe", "impt") and "lineHz" not in self.d:
             self.d = dict(self.d, lineHz="50")
         self.opts = METHODS[k][1]
@@ -604,7 +606,13 @@ class Profile:
         t = self.init(self.volts("ei"))
         points = 0
         phases = 0
-        for i, (s, e, rate, v, duration) in enumerate(steps(self.d["sequence"], 5, 6), 1):
+        pairs = steps(self.d["sequence"], 5, 6)
+        if self.is_on("aux"):
+            from voltlab.acquisition.checks.ssf_scan import validate_auxiliary
+
+            validate_auxiliary(pairs, dt)
+            self.recording.append(("辅助电压", "与扫描及阶跃电流同步 · 不做参比换算"))
+        for i, (s, e, rate, v, duration) in enumerate(pairs, 1):
             a, b, u = map(self.voltage, (s, e, v))
             if max(a, b, u) - min(a, b, u) > 13.1 + 1e-10 or not 0 <= duration <= 10000:
                 raise ValueError(f"第 {i} 组电位跨度或时长超出范围")

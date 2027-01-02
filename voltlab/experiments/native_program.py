@@ -320,10 +320,10 @@ def compile_requests(audit, *, coeff=None):
             )
             if tech in sample_pulse.TIMED and number(f["ei"]) != 0 and not (coeff and "ratio" in coeff):
                 out["notes"].append("启动检查使用实机参考系数，设置摘要为标称值")
-            if tech in ("it", "cv", "lsv", "ca") and f.get("aux") == "on":
+            if tech in ("it", "cv", "lsv", "ca", "ssf") and f.get("aux") == "on":
                 out.update(auxiliaryVoltage=True)
                 out["notes"].append("同步记录外部电压 / V，不做参比换算。电量只累计主通道电流")
-            if p.timing.mode in (14, 54):
+            if tech != "ssf" and p.timing.mode in (14, 54):
                 out["notes"].append(
                     f"自动量程，启动档位码 {int.from_bytes(p.request[18:20], 'little')}，实收逐字读取量程码"
                 )

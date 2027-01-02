@@ -70,6 +70,7 @@ def test_reopen(api, sample, interval, hold_width):
     "sample,fields,width",
     [
         ("part_stop", {}, 4),
+        ("part_stop", dict(sequence=".20:.5:200:.26:.05", si="50", dt=".005", aux="on"), 4),
         ("part_stop", dict(sequence=".26:.32:600:.25:.15"), 2),
         ("part_stop", dict(sequence=".32:.32:10:.25:.15", dt=".0005"), 3),
     ],
@@ -94,6 +95,10 @@ def test_cancel_incomplete_frame(api, sample, fields, width):
     trace = items[0][0].metadata["样品采集核查"]
     assert trace["stop"]["partial_hex"] == wire.fragment.hex()
     assert trace["stop"]["ssf_word_bytes"] == width
+    if fields.get("aux") == "on":
+        assert trace["stop"]["ssf_inputs"] == 2
+        assert len(wire.fragment) == 399
+        assert trace["stop"]["ssf_frame_bytes"] == 400
     assert trace["stop"]["sent"] == 2 and trace["exit_sequence"] == "sent"
 
 
@@ -121,3 +126,109 @@ def test_high_speed_encoding_does_not_authorize_deferred_reads(api, sample):
             "deviceQueueReview", dict(title="invalid", samples=[experiment("ssf", sequence=seq)])
         )["ok"]
     assert not sample[0]
+
+
+@pytest.mark.parametrize("increment", ["2", "50"])
+def test_ssf_dual_preserves_interleaved_frames(api, sample, increment):
+    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+    row = experiment(
+        "ssf",
+        sequence=".18:.48:200:.29:.045,.33:.23:100:.31:.035",
+        si=increment,
+        dt=".005",
+        qt=".07",
+        aux="on",
+    )
+    scan, program, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["auxiliaryVoltage"] and not program["automatic"]
+    assert not any("自动量程" in message for message in preview["notes"])
+    assert scan.request[304:306] == b"\x01\x00"
+    assert [part.mode for part in scan.parts] == [14] * 4
+    assert [part.divisor for part in scan.parts] == [2200, 1100, 4700, 1100]
+    g, p = review(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], (out, api._session.error)
+    (wire,) = sample[0]
+    assert wire.monitored and wire.at == len(wire.events)
+    g = worklist.load(g["key"])
+    step = g["steps"][0]
+    items, opts, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    assert state == "complete" and opts["conditionsFrom"] == row
+    [(name, (_, x, y, _))] = items
+    src = name.source
+    assert name.metadata["各段采样模式"] == [14] * 4
+    assert set(src["本点字节数"]) == {8, 8 * int(increment)}
+    assert list(ssf_sample.frames(name, len(x))) == wire.words
+    assert sum(src["原码个数"]) == scan.conversions == program["conversionsTotal"]
+    # At the 50 mV increment, the host rounds the sum after each
+    # conversion. Test the exact native operation rather than an ideal mean.
+    expected = []
+    for i, (d, words) in enumerate(zip(src["累积除数"], src["原码个数"], strict=True)):
+        reads = int(words // 2)
+        adc = np.float32((34816 + i % 4) * int(d))
+        total = np.float32(0)
+        for _ in range(reads):
+            total += adc
+        mean = float(total / np.float32(reads))
+        expected.append(np.float32((32768 * d - mean) * 10 / (32768 * d)))
+    assert np.array_equal(src[VOLTAGE], expected)
+    assert np.all(np.abs(y) < 0.0001)
+    assert np.all(src["阶跃段内累积电量 / C"][src["扫描标志"] == 1] == 0)
+    readout = LiveReadout(None).values(items, dict(method="SSF"))
+    assert readout["auxiliaryVoltage"]["value"] == src[VOLTAGE][-1]
+    assert readout["current"]["value"] == y[-1]
+    assert readout["potential"]["rhe"] == src["方案折算电位 / V vs. RHE"][-1]
+    assert readout["charge"]["value"] == src["阶跃段内累积电量 / C"][-1]
+
+
+@pytest.mark.parametrize("sample", ["part_trip", "bad_half", "overcurrent"], indirect=True)
+def test_dual_current_and_auxiliary_guards(api, sample, request):
+    row = experiment("ssf", sequence=".25:.31:190:.29:.09", dt=".015", aux="on")
+    g, p = review(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["error"] and api._session.count == 4 and len(sample[0]) == 1
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+    fault = request.node.callspec.params["sample"]
+    assert ("辅助电压" if fault == "bad_half" else "电流保护") in out["error"]
+    wire = sample[0][0]
+    assert wire.at == len(wire.events)
+    rejected = api._session.trace["series"]["rejected"]
+    assert rejected["raw_hex"] == (wire.fragment if fault == "part_trip" else wire.words[4]).hex()
+
+
+def test_ssf_auxiliary_domain_and_legacy():
+    row = experiment("ssf", aux="off")
+    regular, program, _ = sample_route.resolve(row)
+    row["fields"].pop("aux")
+    legacy, previous, _ = sample_route.resolve(row)
+    assert regular == legacy and program == previous
+    for seq, dt in ((".26:.34:200.01:.22:.05", ".005"), (".26:.34:100:.28:.04", ".004")):
+        with pytest.raises(ValueError, match="同步辅助电压"):
+            sample_route.resolve(experiment("ssf", aux="on", sequence=seq, dt=dt))
+
+
+def test_dual_large_partial_requires_interleaved_words_and_known_width():
+    from voltlab.acquisition.trailer import inspect
+
+    suffix = dict(
+        format=1,
+        trailing_bytes=0,
+        excess_bytes=0,
+        ssf_frame_bytes=400,
+        ssf_word_bytes=4,
+        partial_bytes=399,
+        partial_hex="ac" * 399,
+    )
+    with pytest.raises(ValueError):
+        inspect(suffix)
+    assert len(inspect(dict(suffix, ssf_inputs=2)).interrupted) == 399
+    for invalid in (
+        dict(ssf_inputs=3),
+        dict(ssf_inputs=2, ssf_frame_bytes=408),
+        dict(ssf_inputs=2, ssf_word_bytes=2),
+        dict(ssf_inputs=2, partial_bytes=400, partial_hex="ac" * 400),
+    ):
+        with pytest.raises(ValueError):
+            inspect(suffix | invalid)

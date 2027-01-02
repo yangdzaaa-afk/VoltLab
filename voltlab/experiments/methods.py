@@ -33,7 +33,7 @@ GROUPS = {
             "ei t1 peak forward ret backward stay stayT ox oxT red redT repeat qt sens scales",
         ),
         ("step", "多电位阶跃", "ei steps cycles dt qt sens electrode"),
-        ("ssf", "扫描与阶跃", "ei sequence si dt qt sens"),
+        ("ssf", "扫描与阶跃", "ei sequence si dt qt sens aux"),
     ],
     "阻抗与噪声": [
         (
@@ -213,6 +213,7 @@ def acquisition_fields(tech, fields):
         "be": "sens",
         "ipad": "scales",
         "lsv": "openCircuit",
+        "ssf": "aux",
     }.get(tech)
     if optional and isinstance(fields, dict) and optional not in fields:
         required.remove(optional)

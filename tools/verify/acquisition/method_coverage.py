@@ -89,6 +89,10 @@ def switches(tech):
                 fields["v"] = "5"
             if tech == "cp" and key == "aux":
                 fields.update(lowT="0", highT="0")
+            if tech == "ssf" and key == "aux" and value == "on":
+                # Use the dual-channel sweep clock here. The faster single-channel
+                # case remains in the method example and must reject this switch.
+                fields["sequence"] = ".24:.32:100:.318:.15,.32:.25:200:.267:.09"
             if tech == "ecn" and key == "signal":
                 fields["gain"] = "1"
             fields[key] = value

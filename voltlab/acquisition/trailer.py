@@ -55,12 +55,17 @@ def inspect(stop):
     if "ssf_frame_bytes" in stop:
         size = stop["ssf_frame_bytes"]
         word_size = stop.get("ssf_word_bytes", 4)
+        inputs = stop.get("ssf_inputs", 1)
         if (
             type(size) is not int
             or type(word_size) is not int
             or word_size not in (2, 3, 4)
-            or not word_size <= size <= word_size * 50
-            or size % word_size
+            or type(inputs) is not int
+            or inputs not in (1, 2)
+            or inputs == 2
+            and word_size != 4
+            or not word_size * inputs <= size <= word_size * inputs * 50
+            or size % (word_size * inputs)
             or word_size == 3
             and size != 3
         ):

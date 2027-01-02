@@ -210,7 +210,11 @@ def resolve(row):
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
     auxiliary = f.get("aux", "off") == "on"
-    if f.get("aux", "off") not in ("off", "on") or auxiliary and method not in ("i-t", "CV", "LSV", "CA"):
+    if (
+        f.get("aux", "off") not in ("off", "on")
+        or auxiliary
+        and method not in ("i-t", "CV", "LSV", "CA", "SSF")
+    ):
         raise ValueError("此方法尚未接入同步辅助输入")
     scales = int(f.get("scales", "1"))
     charge = (
@@ -267,7 +271,9 @@ def resolve(row):
             **(sample_ssf.describe(native, raw) if mixed else {}),
             conversions=None if mixed else native.reads,
             chargeLimitC=charge,
-            automatic=t.mode in (14, 54) or raw["tech"] in sample_pulse.SINE and t.mode == 1,
+            automatic=(not mixed and t.mode in (14, 54))
+            or raw["tech"] in sample_pulse.SINE
+            and t.mode == 1,
             interval=t.interval,
             points=t.count,
             mode=t.mode,
@@ -322,7 +328,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
     f = audit["operationalPlan"]["fields"]
     tech = audit["operationalPlan"]["tech"]
     if tech == "ssf":
-        return native.channel(coeff)
+        return native.channel(coeff, auxiliary=auxiliary)
     if tech in sample_pulse.METHODS:
         return sample_pulse.channel(native, audit["operationalPlan"], coeff)
     if tech in sample_steps.METHODS and f.get("aux") != "on" and auxiliary is None:

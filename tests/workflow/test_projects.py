@@ -50,6 +50,7 @@ def test_old_sample_drafts_keep_implicit_defaults_and_reject_missing_inputs(tmp_
     del s["draft"]["fields"]["openCircuit"]
     for code, field in (
         ("lsv", "openCircuit"),
+        ("ssf", "aux"),
         ("be", "sens"),
         ("eis", "lineHz"),
         ("ipad", "scales"),

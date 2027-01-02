@@ -471,7 +471,11 @@ class SampleStream(Stream):
             }
         )
         if self.mixed:
-            self.info["各段采样模式"] = [frame.mode for frame in spec.frames]
+            self.info["各段采样模式"] = [part.mode for part in self.native.parts]
+            if self.native.auxiliary:
+                self.info["原码说明"] = (
+                    "每组依次为电流与辅助电压的两个 uint32 小端字，按本点原码个数读取，未使用的列补零"
+                )
             self.info.pop("采样模式")
         if self.pulses and self.pulses.timed:
             self.info.pop("累积除数")

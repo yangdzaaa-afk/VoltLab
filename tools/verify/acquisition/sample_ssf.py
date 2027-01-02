@@ -23,9 +23,20 @@ class External(WithQuiet, Host):
         super().__init__(exe)
         # Pure display operation while plotting the buffered 16-bit series.
         self.stub(0xAD216D, 1)
+        self.load(0x749FD0, 0x74C9F0)
+        # Native dual SSF uses the second half of the 131072-point Y buffer.
+        self.map_pages(Y + 2 * 131072, Y + 2 * 131072 + 4 * 4000)
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        # 0x6cf80f copies control 1062 to form +0x40. The UI moves it
+        # through +0x800678 to run object +0x19b4 (0x4e49db, 0x4e64e9).
+        self.put(OBJ + 0x19B4, int(self.plan.auxiliary))
+        if self.plan.auxiliary:
+            self.floats({0x1824: self.second["zero"], 0x182C: self.second["gain"]})
 
 
-def compare(host, row, *, measurements=None, calibration=None):
+def compare(host, row, *, measurements=None, calibration=None, second=None):
     from voltlab.experiments.native_program import adc
     from voltlab.experiments.operating_plan import compile_operating_plan
 
@@ -46,6 +57,7 @@ def compare(host, row, *, measurements=None, calibration=None):
     host.seconds = program.get("quietSeconds", 0)
     plan = SimpleNamespace(
         method="SSF",
+        auxiliary=fields.get("aux") == "on",
         sensitivity=single(float(fields["sens"])),
         range_code=scan.code,
         interval=program["interval"],
@@ -60,7 +72,16 @@ def compare(host, row, *, measurements=None, calibration=None):
         request=scan.request,
     )
     coeff = calibration or dict(channel=1, span=10.0, zero=single(0.001), gain=single(0.995))
-    spec = scan.decoder(coeff) if scan.deferred else sample_route.channel(scan, audit, coeff)
+    if plan.auxiliary and second is None:
+        if measurements is not None:
+            raise ValueError("回放 SSF 双路原码需要第二通道原始标定")
+        second = dict(channel=2, span=10.0, zero=single(0.008), gain=single(0.994))
+    host.second = second
+    spec = (
+        scan.decoder(coeff)
+        if scan.deferred
+        else sample_route.channel(scan, audit, coeff, auxiliary=second)
+    )
     if measurements is None:
         measurements = []
         for i in range(count):
@@ -115,6 +136,10 @@ def compare(host, row, *, measurements=None, calibration=None):
         ms + int(i + 1 < len(expected) and expected[i + 1][0] == quiet.CURRENT)
         for i, (_, ms) in enumerate(expected)
     ]
+    if plan.auxiliary:
+        assert host.f(0x1824) == second["zero"] and host.f(0x182C) == second["gain"]
+        assert host.get(OBJ + 0x1348) == 131072
+        extra = host.series(Y + 2 * host.get(OBJ + 0x1348), count)
     pos = -1
     charge = 0.0
     for i, (x, y) in enumerate(zip(host.series(X, count), host.series(Y, count), strict=True)):
@@ -126,6 +151,8 @@ def compare(host, row, *, measurements=None, calibration=None):
             charge = 0.0
         point = frame.sample(measurements[i], j + 1, charge)
         charge = point.charge or 0.0
+        if plan.auxiliary:
+            assert point.auxiliary == (extra[i],), (i, point.auxiliary, extra[i])
         if part.mode == 1:
             # 21.02 starts deferred reads at index zero and multiplies dx.
             axis = (
@@ -173,6 +200,10 @@ def verify(path):
             )
             points += compare(host, row)
             rows += 1
+            if rate <= 200 and ms >= 5:
+                paired = dict(row, fields=dict(row["fields"], aux="on"))
+                points += compare(host, paired)
+                rows += 1
     for seq in (
         ".24:.24:10:.32:.09",
         ".2:.3:20:0:0",
@@ -180,6 +211,14 @@ def verify(path):
         ",".join([".33:.24:100:.4:.09"] * 6),
     ):
         points += compare(host, experiment("ssf", sequence=seq, qt=".08"))
+        rows += 1
+    for seq, increment in (
+        (".20:.25:200:.27:.05", "2"),
+        (".31:.31:10:.20:.1", "50"),
+        (".35:.20:.1:0:0", "50"),
+    ):
+        paired = experiment("ssf", sequence=seq, si=increment, dt=".005", qt=".08", aux="on")
+        points += compare(host, paired)
         rows += 1
     delayed = 0
     for rate, dt in (("4000", ".001"), ("50000", ".00025"), ("110", ".0002"), ("12000", ".0001")):

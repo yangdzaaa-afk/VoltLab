@@ -109,7 +109,7 @@ def resolve(row, *, external_step=False):
         raise ValueError("台架不是样品，请勿设置电极面积或电流密度")
     method = row["tech"]
     fields = row.get("fields")
-    required = acquisition_fields(method, fields) if method == "lsv" else set(METHODS[method][1])
+    required = acquisition_fields(method, fields) if method in ("lsv", "ssf") else set(METHODS[method][1])
     if not isinstance(fields, dict) or set(fields) != required:
         raise ValueError("方案参数不完整或含额外参数，请重新核对")
     if method == "lsv" and fields.get("openCircuit", "off") != "off":

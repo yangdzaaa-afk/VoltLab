@@ -158,9 +158,7 @@ DIALOGS = {
 }
 
 # The resource, data exchange and operational branches are separate evidence.
-UNMAPPED = {
-    ("ssf", "aux"): "辅助输入",
-}
+UNMAPPED: dict[tuple[str, str], str] = {}
 SHARED = {
     ("eis", "ppd"): "11 段独立选点，0 跳段",
     ("eis", "avgHigh"): "3 档高频各自累加，手动档按各段均一设置单独对照",

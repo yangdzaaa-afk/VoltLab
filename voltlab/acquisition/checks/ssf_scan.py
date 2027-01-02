@@ -43,6 +43,14 @@ class Input:
     frames: tuple[SweepStep, ...]
     overflow_at: float = single(9.8)
 
+    @property
+    def aux_zero(self):
+        return self.frames[0].second_zero
+
+    @property
+    def aux_gain(self):
+        return self.frames[0].second_gain
+
     @cached_property
     def endpoints(self):
         return tuple(accumulate(f.length for f in self.frames))
@@ -69,27 +77,39 @@ class Scan(Program):
     initial: float
 
     @property
+    def auxiliary(self):
+        # Slot 81 mode 14 is a fixed-range pair, not a CV range tag.
+        return self.timing.mode == 14
+
+    @property
     def conversions(self):
-        return sum(p.count * p.reads for p in self.parts)
+        return (1 + self.auxiliary) * sum(p.count * p.reads for p in self.parts)
 
     @property
     def deferred(self):
         return [p.number for p in self.parts if p.mode == 1]
 
-    def channel(self, coeff):
+    def channel(self, coeff, *, auxiliary=None):
         if self.deferred:
             raise ValueError("SSF 高速段在采集结束后集中回读，尚未核对实时保护")
-        return self.decoder(coeff)
+        return self.decoder(coeff, auxiliary=auxiliary)
 
-    def decoder(self, coeff):
+    def decoder(self, coeff, *, auxiliary=None):
         """Frame layouts in program order. Mode 1 is read back last, with reversed polarity."""
         if coeff["span"] != 10 or coeff["channel"] != 1:
             raise ValueError("SSF 需要第一通道的 10 V 满标度标定")
+        if self.auxiliary != (auxiliary is not None):
+            raise ValueError("SSF 第二通道标定与采集方式不符")
+        second = {}
+        if self.auxiliary:
+            if auxiliary["channel"] != 2 or auxiliary["span"] != 10:
+                raise ValueError("SSF 同步电压需第二通道的 10 V 满标度标定")
+            second = dict(second_scale=10.0, second_zero=auxiliary["zero"], second_gain=auxiliary["gain"])
         sensitivity = single(10.0**-self.code)
         frames = tuple(
             SweepStep(
                 "SSF",
-                part.mode,
+                4 if self.auxiliary else part.mode,
                 part.count,
                 10.0,
                 coeff["zero"],
@@ -101,6 +121,7 @@ class Scan(Program):
                 "sweep" if part.sweep else "hold",
                 part.divisor,
                 part.reads,
+                **second,
             )
             for part in self.parts
         )
@@ -108,7 +129,7 @@ class Scan(Program):
             "SSF",
             self.timing.count,
             self.timing.interval,
-            self.timing.mode,
+            4 if self.auxiliary else self.timing.mode,
             10.0,
             coeff["zero"],
             coeff["gain"],
@@ -117,9 +138,21 @@ class Scan(Program):
         )
 
 
-def _sweep(rate):
+def validate_auxiliary(pairs, dt):
+    # 21.02, SSF dialog 343/1062, rate entered in mV/s.
+    if dt < 0.005 or any(a != b and rate > 200 for a, b, rate, _, _ in pairs):
+        raise ValueError("SSF 同步辅助电压要求扫速不超过 200 mV/s，阶跃采样间隔至少 5 ms")
+
+
+def _sweep(rate, auxiliary=False):
     speed = single(rate / 1000)
     clock = _clock(single(single(0.0001) / speed))
+    if auxiliary:
+        # 0x74CA89 stores remaining aperture in single precision before
+        # ticking. Every pair averages ten times the encoded field.
+        aperture = single(single(0.001) / speed - 6 * single(0.0001))
+        div = single(aperture / single(0.000002))
+        return clock, 14, int(min(div, 65536) / 10 + single(0.001))
     if speed > single(3.0006):
         power = 1 + sum(speed <= edge for edge in (3.125, 6.25, 12.5, 25.1))
         return clock, 1, power
@@ -129,10 +162,14 @@ def _sweep(rate):
     return clock, 4, int(min(div, 65536) / 10 + single(0.001))
 
 
-def _hold(dt):
+def _hold(dt, auxiliary=False):
     tick = single(0.000002)
     interval = single(dt)
     clock = _clock(interval)
+    if auxiliary:
+        # 0x74CDCD halves the time available after the settling interval.
+        div = single((interval - 6 * single(0.0001)) / 2 / tick)
+        return clock, 14, min(65535, int(div))
     if interval < single(0.00199999) / 6:
         width = single(interval / tick + single(0.0001))
         return clock, 1, 1 << (int(width).bit_length() - 1)
@@ -151,7 +188,7 @@ def _filters(rate, increment, code, dac):
     return (*base[:17], *base[9:11], *base[17:])
 
 
-def encode(start, pairs, dt, increment, code):
+def encode(start, pairs, dt, increment, code, *, auxiliary=False):
     """All voltages in V, rate and step in mV/s and mV, time in seconds."""
     if (
         type(increment) is not int
@@ -160,6 +197,10 @@ def encode(start, pairs, dt, increment, code):
         or not 1 <= len(pairs) <= 6
     ):
         raise ValueError("SSF 需要 1–6 组、1–50 整 mV 扫描增量和有效阶跃间隔")
+    if type(auxiliary) is not bool:
+        raise ValueError("请核对 SSF 辅助输入")
+    if auxiliary:
+        validate_auxiliary(pairs, dt)
     bias = level(start * 1000, code)
     words = [0] * 152
     words[84:96] = [32768] * 12
@@ -169,6 +210,7 @@ def encode(start, pairs, dt, increment, code):
     words[130] = words[132] = words[133] = 1
     words[139] = 2
     words[140] = int(start < 0)
+    words[150] = int(auxiliary)
     parts = []
     timers = []
     fastest = single(0.02) if len(pairs) < 6 else 0.0
@@ -199,7 +241,7 @@ def encode(start, pairs, dt, increment, code):
             n = round(span)
             if abs(span - n) > 1e-7 or n % increment:
                 raise ValueError(f"SSF 第 {slot + 1} 段电位跨度需为扫描增量的整倍数")
-            clock, mode, field = _sweep(rate)
+            clock, mode, field = _sweep(rate, auxiliary)
             words[132] = increment
             words[135] = 10
             dx = increment / 1000 * (1 if end > begin else -1)
@@ -211,7 +253,7 @@ def encode(start, pairs, dt, increment, code):
                 mode,
                 n // increment,
                 increment if mode != 1 else 1,
-                field * 10 if mode == 4 else 1,
+                field * 10 if mode in (4, 14) else 1,
                 increment / rate,
                 single(begin),
                 dx,
@@ -225,7 +267,7 @@ def encode(start, pairs, dt, increment, code):
             t = single(dt)
             if single(duration) < max(0.0009999, 3 * t) or int(single(duration) / t + 0.001) != n:
                 raise ValueError(f"原厂单精度会跳过 SSF 第 {slot + 2} 段或改变点数，请调整时长")
-            clock, mode, field = _hold(dt)
+            clock, mode, field = _hold(dt, auxiliary)
             part = Segment(
                 slot + 2,
                 mode,

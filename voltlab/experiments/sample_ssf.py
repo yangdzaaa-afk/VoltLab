@@ -16,7 +16,16 @@ def compile_adc(row, code):
     inc = float(f["si"])
     if not inc.is_integer():
         raise ValueError("SSF 扫描增量需要整 mV")
-    return ssf_scan.encode(float(f["ei"]), steps(f["sequence"], 5, 6), float(f["dt"]), int(inc), code)
+    if f.get("aux", "off") not in ("on", "off"):
+        raise ValueError("请核对 SSF 的同步辅助输入")
+    return ssf_scan.encode(
+        float(f["ei"]),
+        steps(f["sequence"], 5, 6),
+        float(f["dt"]),
+        int(inc),
+        code,
+        auxiliary=f.get("aux") == "on",
+    )
 
 
 def describe(native, row):
@@ -41,7 +50,7 @@ def conversions(scan, count):
     total = 0
     for p in scan.parts:
         used = min(count, p.count)
-        total += used * p.reads
+        total += used * p.reads * (1 + scan.auxiliary)
         count -= used
     return total
 
@@ -50,11 +59,25 @@ def check_frame(frame, raw, prior, limit):
     width = frame.widths[0]
     for j in range(prior // width, len(raw) // width):
         part = raw[j * width : (j + 1) * width]
-        level = volts(word(part), frame.divider, frame.full_scale, frame.adc_zero, frame.adc_gain)
-        if (
-            int.from_bytes(part, "little") > 65535 * frame.divider
-            or not abs(level) < frame.overflow_at
-            or not abs(single(level * frame.sensitivity)) < limit
+        aux = frame.dual and j % 2 == 1
+        span, zero, gain = (
+            (frame.second_scale, frame.second_zero, frame.second_gain)
+            if aux
+            else (frame.full_scale, frame.adc_zero, frame.adc_gain)
+        )
+        integer = int.from_bytes(part, "little")
+        level = volts(word(part), frame.divider, span, zero, gain)
+        # Large sums lose low bits in the host's floating representation.
+        # Guard both forms, including the first word of an interrupted pair.
+        middle = 32768 * frame.divider
+        exact = ((integer - middle) * span / middle - zero) / gain
+        overflow = integer > 65535 * frame.divider or max(abs(level), abs(exact)) >= frame.overflow_at
+        if aux:
+            if overflow:
+                raise ValueError(f"第 {j // 2 + 1} 组辅助电压原码或标定读数超出量程")
+        elif (
+            overflow
+            or max(abs(single(level * frame.sensitivity)), abs(exact * frame.sensitivity)) >= limit
         ):
             raise ValueError(f"第 {j + 1} 个转换超出量程或电流保护限值")
 
@@ -78,6 +101,6 @@ def collect(link, spec, received, cancel, limit):
         frame, _ = spec.at(series["received"])
         guard(raw, 0, elapsed)
         received(raw, elapsed)
-        series["conversions"] += frame.reads
+        series["conversions"] += len(frame.widths)
 
     return ocpt_run._collect(link, spec, accept, cancel, retain_rejected=True, inspect_partial=guard)

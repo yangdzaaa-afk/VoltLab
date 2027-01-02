@@ -52,6 +52,7 @@ def main(
     timed=False,
     ipad=False,
     ssf=False,
+    aux_ssf=False,
     hmv=False,
     ecn=False,
     psa=False,
@@ -241,8 +242,10 @@ def main(
 
         step_row = sample_hmv_peer.experiment(ei="0.385", ef="0.225", si="2", sens="1e-3")
         steps = True
+    ssf = ssf or aux_ssf
     if ssf:
-        step_row = step_peer.experiment("ssf", qt=".12")
+        extra = dict(sequence=".24:.32:100:.318:.15,.32:.25:200:.267:.09", aux="on") if aux_ssf else {}
+        step_row = step_peer.experiment("ssf", qt=".12", **extra)
         steps = True
     if ipad:
         step_row = step_peer.experiment("ipad", qt=".12", repeat="80")
@@ -959,10 +962,12 @@ def main(
                     for text in ("零转速", "无电机反馈", "两半周期电流差", "2.5 Hz"):
                         assert ev(visible(text)), text
                 elif ssf:
+                    if aux_ssf:
+                        assert ev(visible("同步记录辅助输入电压"))
                     for text in (
                         "扫描与阶跃（实际参比）",
                         "40 点 × 20 ms",
-                        "35 点 × 4 ms",
+                        "35 点 × 10 ms" if aux_ssf else "35 点 × 4 ms",
                         "0.018 V",
                         "单独累计电量",
                     ):
@@ -1070,7 +1075,9 @@ def main(
                     "playing && $('live').textContent.includes('I幅值') && $('live').textContent.includes('V vs. RHE') && $('live').textContent.includes('E设定')"
                     if sine and sine != "ftacv"
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
-                    if linear or sine == "ftacv" or ssf
+                    if linear or sine == "ftacv" or ssf and not aux_ssf
+                    else "playing && $('live').textContent.includes('辅助电压') && $('live').textContent.includes('I原始') && $('live').textContent.includes('V vs. RHE')"
+                    if aux_ssf
                     else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('V vs. RHE')"
                     if hmv
                     else "playing && $('live').textContent.includes('I窗均') && $('live').textContent.includes('Q窗内累计')"
@@ -1160,7 +1167,12 @@ def main(
                     assert state == "complete" and kind == "t" and len(y) == 91
                     assert opts["conditionsFrom"]["basis"] == "rhe"
                     assert list(name.source["程序段号"]) == [1] * 40 + [2] * 10 + [3] * 35 + [4] * 6
-                    assert set(name.source["本点字节数"]) == {4, 8}
+                    assert set(name.source["本点字节数"]) == ({8, 16} if aux_ssf else {4, 8})
+                    if aux_ssf:
+                        from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+                        assert len(name.source[VOLTAGE]) == 91
+                        assert opts["conditionsFrom"]["fields"]["aux"] == "on"
                     assert name.source["阶跃段内累积电量 / C"][49] != 0
                     assert name.source["阶跃段内累积电量 / C"][50] == 0
                     print(code, "reopened", len(y), flush=True)
@@ -1923,6 +1935,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--hmv", action="store_true", help="Check zero rotation and separate current protection"
     )
+    mode.add_argument("--aux-ssf", action="store_true", help="Check paired sweep and hold segments")
     mode.add_argument("--ssf", action="store_true", help="Check variable-width sweep and hold segments")
     mode.add_argument("--ipad", action="store_true", help="Check the six-phase integration window")
     mode.add_argument(

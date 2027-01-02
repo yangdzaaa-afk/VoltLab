@@ -93,7 +93,7 @@ def transcript(row, fault=None, *, ratio_bytes=None):
         else spec.size
     )
     words = program.get("words", 1)
-    if auxiliary:
+    if auxiliary and row["tech"] != "ssf":
         width, words = spec.size // 2, 2
     divisors = (1,) if row["tech"] == "ssf" else getattr(spec, "divisors", ()) or (spec.divider,) * words
     wire.words = [
@@ -116,6 +116,11 @@ def transcript(row, fault=None, *, ratio_bytes=None):
             levels = [32748 + (i + 7 * k) % 41 for k in range(frame.reads)]
             if i == 4 and fault == "overcurrent":
                 levels[:2] = [41000, 24536]
+            if frame.dual:
+                # Keep a voltage probe far above the current limit in ADC
+                # space. It must never be interpreted as a second current.
+                aux = 65535 if i == 4 and fault == "bad_half" else 34816 + i % 4
+                levels = [v for value in levels for v in (value, aux)]
             wire.words.append(
                 b"".join(
                     (value * frame.divider).to_bytes(w, "little")
@@ -147,6 +152,8 @@ def transcript(row, fault=None, *, ratio_bytes=None):
         wire.fragment = (
             (41000 * divisors[0]).to_bytes(width, "little")
             if fault == "part_trip"
+            else wire.words[4][:-1]
+            if row["tech"] == "ssf" and auxiliary
             else wire.words[4][: width - 1]
             if row["tech"] == "ssf"
             else wire.words[4][:3]

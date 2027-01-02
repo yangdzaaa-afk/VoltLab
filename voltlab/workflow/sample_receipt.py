@@ -179,10 +179,13 @@ def inspect(group, step, items, settings, state, summary):
         native, audit, coeff[0], arithmetic=series.get("arithmetic"), auxiliary=auxiliary
     )
     if auxiliary and (
-        meta.get("采样模式") != spec.wire_mode
-        or meta.get("辅助 ADC 零点 / V") != spec.aux_zero
+        meta.get("辅助 ADC 零点 / V") != spec.aux_zero
         or meta.get("辅助 ADC 增益") != spec.aux_gain
-        or meta.get("每点字节数") != spec.size
+        or (
+            meta.get("各段采样模式") != [p.mode for p in native.parts]
+            if mixed
+            else meta.get("采样模式") != spec.wire_mode or meta.get("每点字节数") != spec.size
+        )
     ):
         raise ValueError("同步辅助电压标定或采样模式与原码不一致")
     if (
@@ -274,6 +277,7 @@ def inspect(group, step, items, settings, state, summary):
             frame = spec.at(size)[0]
             if (
                 trace["stop"].get("ssf_frame_bytes") != frame.size
+                or trace["stop"].get("ssf_inputs", 1) != 1 + frame.dual
                 or trace["stop"].get("ssf_word_bytes") != frame.widths[0]
                 or len(fragment) >= frame.size
             ):

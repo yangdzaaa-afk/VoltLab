@@ -173,7 +173,7 @@ class LiveReadout:
         if elapsed := _elapsed(name, data):
             result["elapsed"] = elapsed
         current = _last(y, len(x)) if kind in ("t", "E") else None
-        if method in ("i-t", "CV", "LSV", "CA", "CP"):
+        if method in ("i-t", "CV", "LSV", "CA", "CP", "SSF"):
             from voltlab.acquisition.decoders.paired_adc import VOLTAGE as AUXILIARY_VOLTAGE
 
             aux = _last(src.get(AUXILIARY_VOLTAGE), len(x))
