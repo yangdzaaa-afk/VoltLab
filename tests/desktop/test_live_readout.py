@@ -101,6 +101,24 @@ def named(method, kind, x, y, *, label="", columns=None, **metadata):
     return name, (kind, np.asarray(x, dtype=float), np.asarray(y, dtype=float), None)
 
 
+@pytest.mark.parametrize("method", ["CP", "CPCR", "ISTEP", "OCPT", "PSA"])
+def test_electrode_potential_readout_is_independent_of_auxiliary_voltage(method):
+    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+    columns = {"方案折算电位 / V vs. RHE": [0.58, 0.64]}
+    if method == "CP":
+        columns[VOLTAGE] = [-0.12, 0.08]
+    electrode = named(method, "V", [0.5, 1.0], [0.18, 0.24], columns=columns)
+    result = LiveReadout("test").values([electrode], {"method": method})
+    assert result["potential"]["value"] == 0.24
+    assert result["potential"]["rhe"] == 0.64
+    assert not result["potential"]["setpoint"]
+    if method == "CP":
+        assert result["auxiliaryVoltage"]["value"] == 0.08
+    else:
+        assert "auxiliaryVoltage" not in result
+
+
 def test_current_charge_view_and_phase_selection_cannot_change_measurement_identity():
     readout = LiveReadout("live.vlt")
     time_trace = named("BE", "t", [1, 2], [-0.01, -0.02], columns={"接收累积电量 / C": [-0.01, -0.03]})

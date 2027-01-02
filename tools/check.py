@@ -79,6 +79,7 @@ SHARED = (
     "tests/desktop/test_sample_startup.py",
     "tests/desktop/test_sample_preparation.py",
     "tests/desktop/test_record_quality.py",
+    "tests/desktop/test_live_readout.py",
     "tests/desktop/test_plan_status.py",
     "tests/desktop/test_device_sequence_ui.py",
     "tests/experiments/test_sample_plan.py",
