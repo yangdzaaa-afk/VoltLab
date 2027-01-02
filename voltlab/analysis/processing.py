@@ -74,14 +74,38 @@ def slices(name, k, x):
     return [slice(s.start, s.stop - int(i < len(pieces) - 1)) for i, s in enumerate(pieces)]
 
 
+def _staircase_settings(name):
+    info = getattr(name, "metadata", None) or {}
+    return number(info, "阶梯周期 / s"), number(info, "扫描步长 / mV")
+
+
 def spacing_seconds(name, k, x, o):
     if k in ("t", "V", "U", "C", "Q", "ZT"):
         return abs(axis_step(x))
     if k == "E":
+        if getattr(name, "technique", None) == "SCV":
+            # 21.02 0x456ED5 uses step duration, not the ADC integration
+            # window. Interpolation changes the step, not the sweep duration.
+            period, step = _staircase_settings(name)
+            if period <= 0 or step <= 0:
+                raise ValueError("SCV 需要记录的阶梯周期和步长，频谱也可选择序号或原始横坐标倒数")
+            return period * abs(axis_step(x)) * 1000 / step
         rate = number(o, "scan") or getattr(name, "scan", 0)
         if rate and rate > 0 and getattr(name, "technique", None) in ("CV", "LSV", "TAFEL", None):
             return abs(axis_step(x)) * 1000 / rate
     raise ValueError("需要真实时间间隔，线性扫描请填写扫速")
+
+
+def _chi_grid(main, other):
+    """21.02 compares each X with ±2 first steps, without interpolation."""
+    if len(main) < 2 or len(main) != len(other):
+        raise ValueError("原厂按序号匹配需要相同点数且至少两点")
+    if not np.array_equal(np.sign(np.diff(main)), np.sign(np.diff(other))):
+        raise ValueError("扫描方向、分段或停留位置不同，不能按序号合并")
+    a, b = signals.rounded(main), signals.rounded(other)
+    tolerance = 2 * abs(float(np.float32(a[1] - a[0])))
+    if not np.isfinite(tolerance) or not np.all(np.abs(a - b) <= tolerance):
+        raise ValueError("横轴差超出主曲线首个步长的两倍，不能按序号合并")
 
 
 def combine(items, step):
@@ -94,26 +118,61 @@ def combine(items, step):
     if len({getattr(n, "scan", None) for n, d in items}) > 1:
         raise ValueError("扫速不同，不能直接扣背景或平均")
     n0, (k, x, y, f) = items[0]
+    grid = step.get("grid", "exact")
+    if grid not in ("exact", "chi"):
+        raise ValueError("请选择横轴匹配方式")
+    chi = grid == "chi"
+    if chi and k not in ("E", "t"):
+        raise ValueError("原厂按序号匹配仅适用于电位或时间对应的电流曲线")
+    staircase = None
+    if chi and getattr(n0, "technique", None) == "SCV":
+        staircase = _staircase_settings(n0)
+        if any(_staircase_settings(n) != staircase for n, _ in items[1:]):
+            raise ValueError("阶梯周期或步长不同，不能按序号合并")
     for n, (kind, xx, yy, ff) in items[1:]:
         if not np.array_equal(phases.breaks(n0, x), phases.breaks(n, xx)):
             raise ValueError("两条曲线的采样中断位置不同，不能直接扣背景或平均")
+        if chi:
+            if step["op"] == "mean":
+                _chi_grid(x, xx)
+            continue
         coord1, coord2 = (f, ff) if k == "Z" else (x, xx)
         if len(coord1) != len(coord2) or not np.allclose(coord1, coord2, rtol=1e-8, atol=1e-10):
             raise ValueError("横轴网格或扫描分段不一致，未进行扣除或平均")
 
-    def named(title):
-        v = TraceName(title)
+    def named(title, coord_source=n0):
+        v = TraceName(title + " · 原厂按序号" if chi else title)
         v.technique = getattr(n0, "technique", None)
         v.scan = getattr(n0, "scan", None)
-        v.gap_times = phases.gap_times(n0)
+        v.gap_times = phases.gap_times(coord_source)
+        if staircase is not None:
+            v.metadata = {"阶梯周期 / s": staircase[0], "扫描步长 / mV": staircase[1]}
         return v
 
     if step["op"] == "mean":
-        if k == "Z":
-            x = np.mean([d[1] for _, d in items], axis=0)
-        return [(named(f"平均 · {len(items)} 条"), (k, x, np.mean([d[2] for _, d in items], axis=0), f))]
+        if chi:
+            # Binary32 addition in selection order, then a single division.
+            avg = np.array(y, dtype=np.float32, copy=True)
+            for _, (_, _, yy, _) in items[1:]:
+                avg += np.asarray(yy, dtype=np.float32)
+            avg = signals.rounded(avg / len(items))
+        else:
+            if k == "Z":
+                x = np.mean([d[1] for _, d in items], axis=0)
+            avg = np.mean([d[2] for _, d in items], axis=0)
+        return [(named(f"平均 · {len(items)} 条"), (k, x, avg, f))]
     idx = integer(step, "blank", len(items), 1, len(items)) - 1
     base, (_, bx, by, _) = items[idx]
+    if chi:
+        rows = []
+        blank = signals.rounded(by)
+        for i, (n, (_, xx, yy, _)) in enumerate(items):
+            if i == idx:
+                continue
+            _chi_grid(xx, bx)
+            delta = signals.rounded(signals.rounded(yy) - blank)
+            rows.append((named(f"{n} − {base}", base), (k, bx, delta, None)))
+        return rows
     return [
         (named(f"{n} − {base}"), (k, xx - bx if k == "Z" else xx, yy - by, ff))
         for i, (n, (_, xx, yy, ff)) in enumerate(items)
@@ -298,6 +357,47 @@ def math_operation(a, p, label):
     return result, label
 
 
+def _legacy_unary(a, op, label):
+    """Opt-in 0x456A40 conventions. Strict domain checking remains the default."""
+    v = np.asarray(a, dtype=np.float32).astype(float)
+    if not np.isfinite(v).all():
+        raise ValueError("原厂单精度数学变换超出范围")
+    note = ""
+    if op == "sqrt":
+        out = np.sqrt(np.abs(v))
+        title = f"√|{label}|"
+    elif op == "log10":
+        nz = v != 0
+        out = np.full_like(v, -20.0)
+        out[nz] = np.log10(np.abs(v[nz]))
+        title = f"log₁₀|{label}|"
+        if not nz.all():
+            note = f"{np.count_nonzero(~nz)} 个零值按原厂记作 −20"
+    elif op == "reciprocal":
+        nz = v != 0
+        out = np.full_like(v, 1e20)
+        out[nz] = 1 / v[nz]
+        title = f"1 / ({label})"
+        if not nz.all():
+            note = f"{np.count_nonzero(~nz)} 个零值按原厂记作 10²⁰，不是有效倒数"
+    elif op == "exp":
+        out = np.exp(np.clip(v, -50.0, 50.0))
+        title = f"exp({label})"
+        if n := np.count_nonzero(np.abs(v) > 50):
+            note = f"{n} 个指数按原厂限制到 ±50"
+    elif op == "square":
+        # The reference only caps large *positive* operands before squaring.
+        out = np.minimum(v, 1e10) ** 2
+        title = f"({label})²"
+        if n := np.count_nonzero(v > 1e10):
+            note = f"{n} 个大于 10¹⁰ 的正值平方按原厂记作 10²⁰"
+    else:
+        raise ValueError("无效原厂数学运算")
+    if np.max(abs(out)) > np.finfo(np.float32).max:
+        raise ValueError("原厂单精度数学变换超出范围")
+    return out.astype(np.float32).astype(float), title, note
+
+
 def _units(label):
     return label[label.rfind("(") + 1 : -1] if label.endswith(")") else label
 
@@ -309,7 +409,17 @@ def transform(items, o):
     mode = o.get("transform", "derivative")
     # Scale only for presentation. A-s integration and V derivatives have explicit units.
     base = dict(o, mode="raw", r="", cycle="", scan="")
-    labels, rows, _ = scale_current(process(items, base), o.setdefault("paper", {}))
+    profile = o.get("spectrumView", "positive") if mode == "fft" else "positive"
+    if profile not in ("positive", "full", "log"):
+        raise ValueError("请选择单边、全谱或对数全谱")
+    math_op = o.get("mathOp", "")
+    legacy = mode == "math" and math_op in ("chiExp", "chiLog10", "chiSquare", "chiSqrt", "chiReciprocal")
+    if profile != "positive" or legacy:
+        # CHI reads the data columns, not the axis labelling multiplier.
+        # Scaling before log changes its values, unlike a linear presentation.
+        labels, rows, _ = process(items, dict(base, area="", shift=""))
+    else:
+        labels, rows, _ = scale_current(process(items, base), o.setdefault("paper", {}))
     out = []
     notes = []
     xlabel, ylabel = labels
@@ -318,16 +428,29 @@ def transform(items, o):
     for index, (name, x, y, _) in enumerate(rows, 1):
         if mode == "math":
             dim = o.get("mathAxis", "y")
+            if dim not in ("x", "y"):
+                raise ValueError("请选择 X 或 Y 列，未替换成其他通道")
             axis = 0 if dim == "x" else 1
             labels2 = list(labels)
             a = [x, y]
-            a[axis], labels2[axis] = math_operation(a[axis], o, labels[axis])
+            warning = ""
+            if legacy:
+                a[axis], labels2[axis], warning = _legacy_unary(
+                    a[axis], math_op[3:].lower(), labels[axis]
+                )
+            else:
+                a[axis], labels2[axis] = math_operation(a[axis], o, labels[axis])
             cuts = phases.breaks(name, x)
             if len(cuts) and axis == 0:
                 name = TraceName(str(name))
                 name.gap_indices = cuts
             out.append((name, a[0], a[1], None))
-            notes.append(f"{index:02}  {name}  ·  对 {dim.upper()} 列运算 · {len(a[0])} 点")
+            note = f"{index:02}  {name}  ·  对 {dim.upper()} 列运算 · {len(a[0])} 点"
+            if legacy:
+                note += " · 原厂输入列单位，未经参比、面积和显示倍率换算"
+                if warning:
+                    note += " · " + warning
+            notes.append(note)
             continue
         pieces = slices(name, k, x)
         for j, s in enumerate(pieces):
@@ -340,6 +463,7 @@ def transform(items, o):
             if orientation not in ("path", "signed"):
                 raise ValueError("请指定步长方向")
             labels2 = [xlabel, ylabel]
+            details = ""
             if mode == "derivative":
                 order = integer(o, "derivOrder", 1, 1, 5)
                 width = integer(o, "derivWidth", 9, 5, 49)
@@ -374,31 +498,54 @@ def transform(items, o):
             elif mode == "fft":
                 axis = o.get("spectrumAxis", "frequency")
                 component = o.get("component", "abs")
-                size = signals.fft_size(len(a))
-                b = signals.spectrum(b, component)
+                samples = len(a)
+                size = signals.fft_size(samples)
+                full = profile != "positive"
+                b = (
+                    signals.native_spectrum(b, component, logarithmic=profile == "log")
+                    if full
+                    else signals.spectrum(b, component)
+                )
+                bins = np.arange(len(b), dtype=float)
                 if axis == "index":
-                    a = np.arange(len(b), dtype=float)
+                    a = bins
                     labels2[0] = "Component"
                 elif axis == "frequency":
                     dt = spacing_seconds(name, k, a, o)
-                    a = np.fft.rfftfreq(size, d=dt)
+                    a = bins / (size * dt) if full else np.fft.rfftfreq(size, d=dt)
                     labels2[0] = "Frequency / Hz"
                 elif axis == "native":
-                    a = np.fft.rfftfreq(size, d=abs(axis_step(a)))
+                    dx = abs(axis_step(a))
+                    a = bins / (size * dx) if full else np.fft.rfftfreq(size, d=dx)
                     labels2[0] = "Frequency / " + ("Hz" if xu == "s" else xu + "⁻¹")
                 else:
                     raise ValueError("未识别频谱横坐标")
-                labels2[1] = {"abs": "|FFT|", "real": "Re(FFT)", "imag": "Im(FFT)"}[
-                    component
-                ] + f" ({yunit})"
+                quantity = {"abs": "|FFT|", "real": "Re(FFT)", "imag": "Im(FFT)"}[component]
+                labels2[1] = (
+                    f"log₁₀ [{quantity} / {yunit}]" if profile == "log" else quantity + f" ({yunit})"
+                )
+                if full:
+                    details = f" · 按输入列原始单位 {yunit} 计算全谱。"
+                    if size != samples:
+                        details += f"补零至 {size} 点。"
+                    if size > 2:
+                        details += f"第 {size // 2 + 2} 点起为负频率，横轴按原厂顺序回绕。"
+                    if profile == "log":
+                        details += (
+                            "小于 10⁻³⁸ 的分量（含负值）记作 −38，非 dB。近零分量可能受舍入误差影响。"
+                        )
+                if axis == "frequency" and getattr(name, "technique", None) == "SCV":
+                    details += " · 按记录的设定阶梯周期换算，未使用采样窗宽。"
             else:
                 raise ValueError("未选择数据变换")
             if not np.isfinite(b).all():
                 raise ValueError("信号范围过大，请更换单位或参数")
             out.append((title, a, b, None))
             low, high = extrema_text(min(b), max(b), 6)
+            suffix = "" if mode == "fft" and profile == "log" else " " + _units(labels2[1])
             notes.append(
-                f"{index:02}  {title}  ·  {len(a)} 点 · 最小 {low} / 最大 {high} {_units(labels2[1])}"
+                f"{index:02}  {title}  ·  {len(a)} 点 · 最小 {low} / 最大 {high}{suffix}"
+                + details
                 + (f" · 末值 {b[-1]:.6g}" if mode in ("integral", "semiintegral") else "")
             )
     return tuple(labels2), out, notes

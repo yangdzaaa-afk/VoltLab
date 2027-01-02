@@ -158,6 +158,11 @@ function operationSummary(p) {
       p.unit +
       (p.note ? ' · ' + p.note : '')
     )
+  if (op === 'subtract' || op === 'mean') {
+    const label = op === 'subtract' ? editorText('空白曲线 ', 'Blank curve ') + (p.blank || editorText('末条', 'last')) : ''
+    const grid = p.grid === 'chi' ? editorText('原厂按序号', 'CHI index match') : editorText('相同横轴网格', 'Matching X grid')
+    return [operationNames()[op], label, grid].filter(Boolean).join(' · ')
+  }
   if (op === 'snip') return editorText(`去除首端 ${p.start || 0} 点、末端 ${p.end || 0} 点`, `Trim ${p.start || 0} points at start, ${p.end || 0} at end`)
   if (['line', 'drawLine', 'baseline'].includes(op)) {
     const mode = {
@@ -249,8 +254,8 @@ function signalEditor(initial = 'smooth') {
       drawLine:
         editorText('仅选区扣除线段本身。CHI 斜线只扣高度变化，终点之后沿拖动方向维持该扣除量。水平线归零作用于整段。', 'Local subtraction removes the line within the region. A sloped CHI line subtracts only its height change and keeps that correction beyond the endpoint in the drag direction. Horizontal zeroing applies to the full segment.'),
       line: editorText('通过两个指定横坐标处的信号做直线，扣除整段基线。按 iR 修正前坐标填写。', 'Build a line through the signals at two specified X coordinates and subtract it from the full segment. Enter coordinates before iR correction.'),
-      subtract: editorText('选择一条空白曲线，取其余每条曲线减空白。方法、横坐标和扫速必须一致。', 'Select a blank curve to subtract from each other curve. Methods, X coordinates and scan rates must match.'),
-      mean: editorText('等权逐点平均。不同扫速、网格或方法不合并。', 'Compute an equally weighted pointwise average. Different scan rates, grids or methods are not combined.'),
+      subtract: editorText('选择一条空白曲线，取其余每条曲线减空白。方法和扫速须一致，默认要求相同横轴网格。', 'Select a blank curve to subtract from each other curve. Methods and scan rates must match. Matching X grids are required by default.'),
+      mean: editorText('等权逐点平均。方法和扫速须一致，默认要求相同横轴网格。', 'Average pointwise with equal weights. Methods and scan rates must match. Matching X grids are required by default.'),
       interpolate: editorText('在原始首尾点间加密。插值不会产生新的测量信息。', 'Interpolate between the first and last original samples. Interpolation adds no new measurement information.'),
       resample: editorText('在每段首尾之间进行线性插值，不向外延伸。', 'Linearly interpolate within each segment without extrapolation.'),
       segment: editorText('按采集顺序编号，换向点属于下一段。', 'Number in acquisition order; turning points belong to the next segment.'),
@@ -303,6 +308,14 @@ function signalEditor(initial = 'smooth') {
     if (op === 'subtract') {
       const names = checked().map((i, j) => [String(j + 1), j + 1 + ' · ' + files[i][0]])
       input('blank', editorText('空白曲线', 'Blank curve'), names.length, names)
+    }
+    if (['subtract', 'mean'].includes(op) && ['E', 't'].includes(kind)) {
+      input('grid', editorText('横轴匹配', 'X alignment'), 'exact', [
+        ['exact', editorText('相同网格', 'Matching grid')],
+        ['chi', editorText('原厂按序号 · ±2 步', 'CHI index match · ±2 steps')],
+      ])
+      desc.textContent += editorText(' 原厂按序号时不插值，横坐标差不得超过主曲线首个步长的两倍。', ' CHI matches by index without interpolation. Each X difference may be at most twice the first step of the primary curve.')
+      desc.textContent += op === 'subtract' ? editorText('结果沿用空白曲线的横坐标。', ' The result uses the blank X grid.') : editorText('结果沿用首条曲线的横坐标。', ' The result uses the first X grid.')
     }
     if (op === 'interpolate')
       input(
@@ -391,13 +404,20 @@ function configureTransform() {
   $('fftParams').hidden = kind !== 'fft'
   $('mathParams').hidden = kind !== 'math'
   $('mathValueWrap').hidden = !['add', 'subtract', 'multiply', 'divide'].includes($('mathOp').value)
+  const full = $('spectrumView')?.value
+  const compat = $('mathOp').value?.startsWith('chi')
   $('transformHelp').textContent = {
     derivative: editorText('局部多项式求导。用采集方向时，步长取绝对值。', 'Local polynomial differentiation. In acquisition direction, absolute step sizes are used.'),
     integral: editorText('梯形积分，分段从零开始。电位积分单位是电流乘伏特，时间积分才给出电量。', 'Trapezoidal integration, starting each segment from zero. Potential integration has units of current × voltage; only time integration yields charge.'),
     semiderivative: editorText('先用七点窗口求导，再计算因果半积分。各扫描段独立计算。', 'Differentiate with a seven-point window, then calculate the causal semi-integral. Each sweep segment is calculated independently.'),
     semiintegral: editorText('按离散半积分权重从每段起点累加。', 'Accumulate discrete semi-integral weights from the start of each segment.'),
-    fft: editorText('非负频率，除以补零后的总长度。未做单边幅值加倍，保留直流项。', 'Nonnegative frequencies, divided by padded total length. No one-sided amplitude doubling; retain DC.'),
-    math: editorText('对当前显示单位的数值做运算。面积和参比换算先于本操作。', 'Operate on values in current display units, after area and reference conversion.'),
+    fft: ['full', 'log'].includes(full)
+      ? editorText('按输入列原始单位分段计算全谱，负频率排在奈奎斯特频率后。', 'Full spectrum per segment in source units. Negative frequencies follow Nyquist in CHI order.') +
+        (full === 'log' ? editorText('小于 10⁻³⁸ 的值（含负数）记作 −38，非 dB。', ' Values below 10⁻³⁸, including negatives, become −38. This is not dB.') : '')
+      : editorText('非负频率，除以补零后的总长度。未做单边幅值加倍，保留直流项。', 'Nonnegative frequencies, divided by padded total length. No one-sided amplitude doubling; retain DC.'),
+    math: compat
+      ? editorText('使用输入列单位和原厂边界值，不做面积、参比和显示倍率换算。原始数据保留。', 'Use source units and CHI boundary values, before area, reference and display scaling. Source data are preserved.')
+      : editorText('对当前显示单位的数值做运算。面积和参比换算先于本操作。', 'Operate on values in current display units, after area and reference conversion.'),
   }[kind]
 }
 // Called by uiLanguage.apply() on language changes. This refreshes presentation

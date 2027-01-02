@@ -547,6 +547,13 @@
               </select></label
             >
             <div id="fftParams" hidden>
+              <label data-ui-text="Spectrum view"
+                >频谱范围<select id="spectrumView" name="spectrumView">
+                  <option value="positive" data-ui-text="Single side · display units">单边线性 · 显示单位</option>
+                  <option value="full" data-ui-text="Full · CHI linear">全谱 · 原厂线性</option>
+                  <option value="log" data-ui-text="Full · CHI log₁₀">全谱 · 原厂 log₁₀</option>
+                </select></label
+              >
               <label data-ui-text="Spectrum X-axis"
                 >频谱横轴<select name="spectrumAxis">
                   <option value="frequency" data-ui-text="Frequency / Hz">频率 / Hz</option>
@@ -583,6 +590,13 @@
                     <option value="ln">ln</option>
                     <option value="log10">log₁₀</option>
                     <option value="exp" data-ui-text="Exponential">指数</option>
+                    <optgroup label="原厂 · 输入列单位" data-ui-label="CHI · source units">
+                      <option value="chiSqrt" data-ui-text="√|value|">绝对值开方</option>
+                      <option value="chiLog10" data-ui-text="log₁₀|value| · zero → −20">绝对值对数 · 零记 −20</option>
+                      <option value="chiReciprocal" data-ui-text="Reciprocal · zero → 10²⁰">倒数 · 零记 10²⁰</option>
+                      <option value="chiExp" data-ui-text="Exponential · clamp to ±50">指数 · 限 ±50</option>
+                      <option value="chiSquare" data-ui-text="Square · positive input capped at 10¹⁰">平方 · 正值上限 10¹⁰</option>
+                    </optgroup>
                   </select></label
                 >
               </div>

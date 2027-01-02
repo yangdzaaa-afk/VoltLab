@@ -154,6 +154,52 @@ def interpolate(y, scale):
     return result
 
 
+def native_spectrum(y, component="abs", *, logarithmic=False):
+    """21.02 0x456D50, all bins. Round rotations before adding each butterfly.
+
+    A double-precision FFT is appropriate for the regular nonnegative view.
+    Its rounding noise near zero can become a false peak after log scaling.
+    """
+    if component not in ("abs", "real", "imag"):
+        raise ValueError("请选择频谱分量")
+    if len(y) < 2 or not np.isfinite(y).all():
+        raise ValueError("原厂全谱至少需要两个有限输入点")
+    n = fft_size(len(y))
+    with np.errstate(over="ignore", invalid="ignore"):
+        source = np.zeros(n, dtype=np.float32)
+        source[: len(y)] = y
+        # Bit-reversed input, then progressively longer blocks.
+        bits = (2,) * (n.bit_length() - 1)
+        z = source.reshape(bits).T.ravel().astype(np.complex64)
+        for k in range(1, n.bit_length()):
+            h = 1 << (k - 1)
+            theta = 6.28318530717959 / (2 * h)
+            delta = complex(-2 * math.sin(theta / 2) ** 2, math.sin(theta))
+            twiddle = np.empty(h, dtype=np.complex128)
+            w = 1 + 0j
+            for j in range(h):
+                twiddle[j] = w
+                w += w * delta
+            block = z.reshape(-1, 2 * h)
+            rotated = (block[:, h:] * twiddle).astype(np.complex64)
+            block[:, h:] = block[:, :h] - rotated
+            block[:, :h] += rotated
+        z[1:] = z[:0:-1]
+        if component == "abs":
+            power = z.real.astype(float) ** 2 + z.imag.astype(float) ** 2
+            value = np.sqrt(power.astype(np.float32))
+        else:
+            value = z.real if component == "real" else z.imag
+        value = value / np.float32(n)
+    if not np.isfinite(value).all():
+        raise ValueError("原厂单精度频谱超出数值范围，请使用单边线性频谱")
+    if logarithmic:
+        # +0x58 applies to every component, including *signed* real/imag.
+        # This is neither a decibel scale nor the logarithm of absolute values.
+        value = np.log10(np.maximum(value.astype(float), 1e-38)).astype(np.float32)
+    return value.astype(float)
+
+
 def spectrum(y, component="abs"):
     """Return the nonnegative half of the zero-padded FFT, scaled by FFT length."""
     if component not in ("abs", "real", "imag"):
