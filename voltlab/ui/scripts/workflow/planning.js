@@ -127,6 +127,9 @@ const planCatalogLabels = Object.freeze({
   "接通": "Connected",
   "断开": "Disconnected",
   "按量程": "By range",
+  "按量程（仅模拟）": "By range (simulation only)",
+  "低于 1 Hz": "Below 1 Hz",
+  "低于 100 Hz": "Below 100 Hz",
   "傅里叶": "Fourier",
   "单频": "Single frequency",
   "恒流": "Galvanostatic",
@@ -142,7 +145,11 @@ const planCatalogLabels = Object.freeze({
 function planCatalogLabel(zh) {
   return planLabel(zh, Object.hasOwn(planCatalogLabels, zh) ? planCatalogLabels[zh] : zh)
 }
-function planChoices(pairs) {
+function planChoices(pairs, tech, key, saved) {
+  if (key === 'bias') {
+    const ac = ['acv', 'shacv'].includes(tech)
+    pairs = pairs.filter(([v]) => v === saved || (ac ? v !== 'range' : !v.startsWith('below')))
+  }
   return pairs?.map(([value, label]) => [value, planCatalogLabel(label)])
 }
 const drafts = new Map()

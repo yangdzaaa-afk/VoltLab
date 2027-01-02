@@ -93,9 +93,10 @@ def range_codes(native, spec, name, rows, arrivals, limit, stopped):
     count = len(rows)
     # At most six steps up from range 3 and nine steps down. A down
     # transition suppresses any subsequent upward transition in this sweep.
+    # A compensation retry uses the current code and may precede each change.
     if (
         type(trials) is not list
-        or len(trials) > 15
+        or len(trials) > 15 + (3 * (count + 1 + 15) if native.compensated else 0)
         or type(decisions) is not int
         or not ack <= decisions <= count
         or decisions > ack + 1
@@ -104,6 +105,7 @@ def range_codes(native, spec, name, rows, arrivals, limit, stopped):
         raise ValueError("交流量程的确认或试读次数不符")
     ranger = Ranger(native, spec, limit)
     codes = []
+    replies = bytearray()
     at = 0
     last = 0.0
     for i in range(count + 1):
@@ -124,28 +126,39 @@ def range_codes(native, spec, name, rows, arrivals, limit, stopped):
             ):
                 raise ValueError("交流试读缺少原码、量程或时钟")
             raw = bytes.fromhex(trial["raw_hex"])
-            change = ranger.decide(raw, i)
-            expected = ranger.trial(raw, i, elapsed, change)
-            if change == ranger.code:
-                raise ValueError("交流试读没有触发换档")
+            feedback = ranger.decide(raw, i)
+            expected = ranger.trial(raw, i, elapsed, feedback)
+            if not feedback.repeat:
+                raise ValueError("交流试读没有触发重测")
             if (
                 stopped
                 and i == count
                 and at == len(trials)
                 and not s.get("partial_hex")
-                and trial["control_hex"] == ""
+                and trial["control_hex"] != expected["control_hex"]
             ):
-                expected["control_hex"] = ""
-                change = ranger.code
+                _check_prefix(feedback, bytes.fromhex(trial["control_hex"]))
+                expected["control_hex"] = trial["control_hex"]
             if trial != expected:
                 raise ValueError("交流试读的量程与应答不符")
-            ranger.switch(trial, change)
+            ranger.advance(feedback, trial)
             last = elapsed
         if i < count:
-            if last > arrivals[i] or ranger.decide(rows[i].tobytes(), i) != ranger.code:
-                raise ValueError("交流自动量程尚需重测或采样时钟异常")
+            feedback = ranger.decide(rows[i].tobytes(), i)
+            if last > arrivals[i] or feedback.repeat:
+                raise ValueError("交流量程或偏置尚需重测，或采样时钟异常")
             codes.append(ranger.code)
+            if i < decisions:
+                if native.compensated:
+                    replies.extend(feedback.control)
+                ranger.advance(feedback)
+            elif native.compensated:
+                tail = bytes.fromhex(s["bias_hex"])[len(replies) :]
+                _check_prefix(feedback, tail)
+                replies.extend(tail)
             last = arrivals[i]
+    if native.compensated and s.get("bias_hex") != replies.hex():
+        raise ValueError("交流偏置与逐点应答不一致")
     if (
         at != len(trials)
         or s["range_code"] != ranger.code
@@ -154,3 +167,13 @@ def range_codes(native, spec, name, rows, arrivals, limit, stopped):
         raise ValueError("交流试读原码、次序或末档不一致")
     ranger.protect(bytes.fromhex(s.get("partial_hex", "")))
     return codes
+
+
+def _check_prefix(feedback, raw):
+    """A stop may interrupt a multi-part reply, never an individual write."""
+    prefix = b""
+    for block, _ in feedback.blocks:
+        if raw == prefix:
+            return
+        prefix += block
+    raise ValueError("交流中止时的未完成应答不一致")

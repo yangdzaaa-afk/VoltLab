@@ -86,6 +86,8 @@ class AlternatingHost(InternalHost):
                 for i in range(n)
             )
         extra = 15 if getattr(self.plan, "automatic", False) else 0
+        if getattr(self.plan, "compensated", False):
+            extra += 3 * (n + extra)
         assert len(self.raw) % 24 == 0 and 0 < len(self.raw) <= 24 * (n + extra)
         assert self.partial == (len(self.raw) < 24 * n)
         self.payload = True

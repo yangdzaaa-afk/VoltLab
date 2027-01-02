@@ -188,7 +188,13 @@ def test_sweep_parameters_independent_of_envelope():
         and p.band != q.band
         and waveform(p, 1.0).digest != waveform(q, 1.0).digest
     )
-    for kw in (dict(auto="invalid"), dict(bias="on"), dict(amp="44.5"), dict(freq="10", period=".15")):
+    for kw in (
+        dict(auto="invalid"),
+        dict(bias="range"),
+        dict(bias="bad"),
+        dict(amp="44.5"),
+        dict(freq="10", period=".15"),
+    ):
         with pytest.raises(ValueError):
             sample_route.resolve(experiment("acv", **kw))
 
@@ -330,3 +336,104 @@ def test_primary_trip_survives_unconfirmed_shutdown(api, sample):
     side = json.loads(run.path.with_suffix(".sample-usb.json").read_text(encoding="utf8"))
     assert side["count"] == 0 and side["trace"]["series"]["rejected"] == rejected
     assert rejected["reason"] in side["error"] and t["exit_error"] in side["error"]
+
+
+@pytest.mark.parametrize("method,auto", [("acv", "on"), ("shacv", "off")])
+def test_bias_series_and_repeat(api, sample, method, auto):
+    from dataclasses import replace
+
+    from voltlab.acquisition.sample_route import LocalBinding
+    from voltlab.workflow import pulse_sample, sample_bytes
+
+    if auto == "off":
+        current = api._capture.sample_binding
+        api._capture.sample_binding = LocalBinding(replace(current.profile, max_current=0.00097))
+    row = experiment(method, auto=auto, sens="1e-4", bias="below100")
+    g, p = review(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], (out, api._session.error)
+    g = worklist.load(g["key"])
+    step = g["steps"][0]
+    items, opts, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    assert state == "complete" and opts["conditionsFrom"] == row
+    (wire,) = sample[0]
+    assert wire.at == len(wire.events) and wire.primary[30:32] == b"\1\0"
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    series = trace["series"]
+    assert trace["closed"] and trace["exit_sequence"] == "sent"
+    assert series["acknowledged"] == series["decisions"] == 12
+    assert series["range_trials"][-1]["control_hex"] == "02008043"
+    assert series["range_trials"][-1]["index"] == 3
+    assert [len(y) for _, (_, _, y, _) in items] == [12] * 3
+    assert "补偿后分量 1 电流 / A" in name.source
+    raw = sample_bytes._words(name, 12, 24).tobytes()
+    skip = int(auto == "on")
+    assert raw == b"".join(wire.words[skip : skip + 2] + wire.words[skip + 3 :])
+    assert bytes.fromhex(series["range_trials"][-1]["raw_hex"]) == wire.words[skip + 2]
+    assert "01577f" in series["bias_hex"]
+    assert np.allclose(items[0][1][2], np.hypot(items[1][1][2], items[2][1][2]), rtol=2e-7, atol=0)
+    native, program, audit = sample_route.resolve(row)
+    program["sampleEnvelope"] = dict(maxCurrentA=api._capture.sample_binding.profile.max_current)
+    coeff = next(v for v in trace["calibration"]["rows"] if v["channel"] == 1 and v["span"] == 10.0)
+    spec = sample_route.channel(native, audit, coeff)
+    pulse_sample.verify(native, spec, items, audit, program, False)
+    for n, _ in items:
+        s = n.metadata["样品采集核查"]["series"]
+        s["bias_hex"] = s["bias_hex"].replace("01577f", "01567f")
+    with pytest.raises(ValueError, match="偏置"):
+        pulse_sample.verify(native, spec, items, audit, program, False)
+
+
+@pytest.mark.parametrize("sample", ["bias-bound", "bias-short", "bias-stop"], indirect=True)
+def test_stop_between_bias_and_relay(api, sample, request):
+    fault = request.node.callspec.params["sample"]
+    g, p = review(api, sample, experiment("acv", auto="on", bias="on"))
+    started = next_(api, p)
+    if fault == "bias-stop":
+        deadline = monotonic() + 5
+        while not sample[0] and monotonic() < deadline:
+            sleep(0.01)
+        (wire,) = sample[0]
+        assert wire.pause.wait(6)
+        api._session.request_stop()
+        wire.release.set()
+    _, out = finished(api, p, started, stop=fault == "bias-stop")
+    (wire,) = sample[0]
+    g = worklist.load(g["key"])
+    first, second = g["steps"]
+    assert not out["done"] and second["state"] == "pending"
+    t = api._session.trace
+    assert t["closed"] and t["exit_sequence"] == "sent" and wire.at == len(wire.events)
+    s = t["series"]
+    if fault == "bias-stop":
+        items, _, state = sequence_receipt.inspect(g, first, worklist.record_path(first))
+        assert state == "stopped" and len(items[0][1][1]) == 2
+        assert s["range_trials"][-1]["control_hex"] == "020080"
+    elif fault == "bias-short":
+        assert out["error"] and s["range_trials"][-1]["short_write"] == 1
+        assert s["range_trials"][-1]["attempted_hex"] == "020080"
+    else:
+        assert out["error"] and s["rejected"]["component"] == 5 and s["received"] == 3
+
+
+@pytest.mark.parametrize(
+    "mode,hz,active",
+    [
+        ("off", 0.1, False),
+        ("below1", 0.999, True),
+        ("below1", 1, False),
+        ("below100", 99.99, True),
+        ("below100", 100, False),
+        ("on", 5000, True),
+    ],
+)
+def test_bias_request_cutoffs(mode, hz, active):
+    from voltlab.experiments.native_program import describe
+
+    row = experiment("shacv", bias=mode, freq=str(hz), period="11")
+    native, program, _ = sample_route.resolve(row)
+    assert native.compensated is active
+    assert native.request[30:32] == bytes([active, 0])
+    assert bool(program.get("currentBias")) == active
+    assert bool(describe(row).get("currentBias")) == active

@@ -31,7 +31,16 @@ def install(link, scan, wave, cancel):
 
 
 def collect(link, ranger, received, cancel):
-    """Slot 24, mode 1. Respond to trials immediately, pace only the final ACK."""
+    """Slot 24. Preserve the actual accepted-frame replies, also on interruption."""
+    replies = bytearray()
+    try:
+        return _collect(link, ranger, received, cancel, replies)
+    finally:
+        if ranger.compensated:
+            link.trace["series"]["bias_hex"] = replies.hex()
+
+
+def _collect(link, ranger, received, cancel, replies):
     from time import perf_counter
 
     port = link.port
@@ -63,7 +72,7 @@ def collect(link, ranger, received, cancel):
                 now = perf_counter()
                 if now > deadline:
                     series.update(partial_bytes=len(pending), partial_hex=pending.hex())
-                    raise TimeoutError(f"交流自动档第 {i + 1} 点超时，已收到 {len(pending)} 字节")
+                    raise TimeoutError(f"交流采样第 {i + 1} 点超时，已收到 {len(pending)} 字节")
                 if not chunk:
                     continue
                 elapsed = now - start
@@ -72,7 +81,7 @@ def collect(link, ranger, received, cancel):
                         ranger.protect(pending, prior)
                     else:
                         raw = bytes(pending)
-                        change = ranger.decide(raw, i)
+                        feedback = ranger.decide(raw, i)
                 except ValueError as exc:
                     rejected = series["rejected"] = dict(
                         index=i + 1,
@@ -86,27 +95,37 @@ def collect(link, ranger, received, cancel):
                     if hasattr(exc, "component"):
                         rejected["component"] = exc.component
                     raise
-            if change == ranger.code:
-                break
-            trial = ranger.trial(raw, i, elapsed, change)
-            trials.append(trial)
-            if cancel():
+            trial = None
+            if feedback.repeat:
+                trial = ranger.trial(raw, i, elapsed, feedback)
+                trials.append(trial)
                 trial["control_hex"] = ""
-                ranger.switch(trial, ranger.code)
-                series["trial_sha256"] = ranger.digest.hexdigest()
-                return False
-            sent = port.write(bytes.fromhex(trial["control_hex"]))
-            if sent != 2:
-                trial["short_write"] = sent
-                raise IOError("交流换档命令写入不完整")
-            ranger.switch(trial, change)
-            series.update(range_code=ranger.code, trial_sha256=ranger.digest.hexdigest())
-        received(raw, elapsed)
-        series.update(received=i + 1, conversions=(i + 1) * len(spec.widths))
-        if cancel():
-            return False
-        if port.write(b"\0") != 1:
-            raise IOError("交流量程确认未完整写入")
+            else:
+                received(raw, elapsed)
+                series.update(received=i + 1, conversions=(i + 1) * len(spec.widths))
+            for block, delay in feedback.blocks:
+                if cancel():
+                    if trial:
+                        ranger.advance(feedback, trial)
+                        series["trial_sha256"] = ranger.digest.hexdigest()
+                    return False
+                sent = port.write(block)
+                if sent != len(block):
+                    target = trial if trial else series
+                    target["short_write"] = sent
+                    target["attempted_hex"] = block.hex()
+                    raise IOError("交流换档或偏置命令写入不完整")
+                if trial:
+                    trial["control_hex"] += block.hex()
+                elif ranger.compensated:
+                    replies.extend(block)
+                if delay:
+                    sleep(delay / 1000)
+            ranger.advance(feedback, trial)
+            if trial:
+                series.update(range_code=ranger.code, trial_sha256=ranger.digest.hexdigest())
+            else:
+                break
         series["decisions"] = i + 1
         while (left := ack_at - perf_counter()) > 0:
             if cancel():

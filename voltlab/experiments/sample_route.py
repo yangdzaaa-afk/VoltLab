@@ -793,7 +793,7 @@ def _execute_adc(
                             done = collect_windows(
                                 link, leg, received, cancel, limit, offset=leg.length, origin=origin
                             )
-                elif isinstance(native, sine.Scan) and native.parameters.automatic:
+                elif isinstance(native, sine.Scan) and native.feedback:
                     from voltlab.acquisition import sample_sine
 
                     from .sine_range import Ranger

@@ -117,7 +117,8 @@ class PulseData:
                 ) = parts
             else:
                 for j, col in enumerate(parts, 1):
-                    name.source[f"采样分量 {j} 电流 / A"] = col
+                    label = "补偿后分量" if self.program.get("currentBias") else "采样分量"
+                    name.source[f"{label} {j} 电流 / A"] = col
             if c.kind == "E" and self.offset is not None:
                 name.source["方案折算电位 / V vs. RHE"] = x + self.offset
             if self.area is not None:
@@ -182,7 +183,7 @@ def verify(native, spec, items, audit, program, stopped):
             raise ValueError("傅里叶采样周期、扫描段数或电流方向不一致")
     rows = sample_bytes._words(name, count, spec.size)
     codes = None
-    if data.codes is not None:
+    if data.codes is not None or (data.sine and native.compensated):
         from .sine_receipt import range_codes
 
         codes = range_codes(

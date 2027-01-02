@@ -122,7 +122,9 @@ def transcript(row, fault=None):
             if fault == "last"
             else count
         )
-        if program["automatic"]:
+        if p.compensated:
+            _bias_script(wire, program["automatic"], fault)
+        elif program["automatic"]:
             controls_at = len(wire.events)
             # Four ordinary points. At the next position the native selector
             # moves 3->4->5->4 and then stays at 4 despite the weak signal.
@@ -165,6 +167,13 @@ def transcript(row, fault=None):
     base = wire.write
 
     def write(pkt):
+        if fault == "bias-short" and pkt == b"\x02\0\x80":
+            return 1
+        if fault == "bias-stop" and pkt == b"\x02\0\x80":
+            sent = base(pkt)
+            wire.pause.set()
+            wire.release.wait(2)
+            return sent
         if fault == "short-trial" and pkt == b"\x01\x04":
             return 1
         if fault == "decision-only" and pkt == b"\x00" and wire.index == len(wire.words):
@@ -214,3 +223,37 @@ def transcript(row, fault=None):
 
     wire.read = read
     return replay
+
+
+def _bias_script(wire, automatic, fault):
+    """Independent replies for unit DAC ratio and a 45/53 Hz sine."""
+
+    # Two ordinary points at code 4, then a gain redistribution at the
+    # third potential. The two peak words have an exact zero midpoint.
+    def frame(i, high, low):
+        return wire.words[i][:20] + pack("<HH", high, low)
+
+    weak = wire.words[0]
+    trial = frame(2, 64100, 1436)
+    for i in range(len(wire.words)):
+        wire.words[i] = frame(i, 35450, 30030)
+    wire.words[2] = frame(2, 39000, 30000)
+    wire.words.insert(2, trial)
+    if automatic:
+        wire.words.insert(0, weak)
+        wire.events.extend([(b"\0", b""), (b"\x01\x04", b"")])
+    zeroes = 3 if automatic else 2
+    wire.events.extend([(b"\0", b"")] * (2 * zeroes))
+    if fault == "bias-short":
+        return
+    wire.events.append((b"\x02\0\x80", b""))
+    if fault == "bias-stop":
+        return
+    wire.events.extend([(b"\x43", b""), (b"\x01\x57\x7f", b"")])
+    wire.events.extend([(b"\0", b"")] * (zeroes - 1))
+    if fault == "bias-bound":
+        # Neither the residual nor the bias alone reaches 1 mA.
+        j = 4 + int(automatic)
+        wire.words[j] = frame(j, 64100, 1450)
+        return
+    wire.events.extend([(b"\0", b"")] * (zeroes * (len(wire.words) - 4 - int(automatic))))

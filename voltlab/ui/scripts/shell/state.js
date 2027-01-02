@@ -108,7 +108,7 @@ function method(k, values = {}, entryBasis = null) {
         ? currentDefault(key, initial, area)
         : (values[key] ?? initial)
     const options = presets[key]?.map((n) => [String(n), String(n)]) || choices[key]
-    const node = options ? select(planChoices(options)) : el('input', '')
+    const node = options ? select(planChoices(options, k, key, value)) : el('input', '')
     node.name = key
     if (presets[key] && !options.some(([v]) => v === String(value))) {
       const matching = options.find(([v]) => Number(v) === Number(value))

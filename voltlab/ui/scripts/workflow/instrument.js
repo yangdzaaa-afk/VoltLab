@@ -1042,6 +1042,10 @@ function showSamplePulse(box, program, raw) {
       if (program.quietSeconds) labels.push(t('静置 ', 'Quiet ') + (program.method === 'ACV' ? '10 µA/V' : raw.sens + ' A/V'))
       box.append(el('p', t('换档时在同一电位重新采样，保留试读原码，实际用时可能延长。', 'Range changes repeat the same potential. Trial readings are retained and can extend the run.')))
     }
+    if (program.currentBiasMode) {
+      labels.push(program.currentBias ? t('直流电流偏置开启', 'DC current bias active') : t('当前频率不启用直流电流偏置', 'DC current bias inactive at this frequency'))
+      if (program.currentBias) box.append(el('p', t('偏置调整可能在同一电位重测。试读单独保留，保护按补偿前的电流上界执行。', 'Bias adjustments can repeat a potential. Trial readings are kept separately. The guard includes the offset.')))
+    }
     labels.push(raw.freq + ' Hz', t('周期 ', 'Period ') + raw.period + ' s')
     box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
     box.append(el('p', t('时钟折算 ', 'Clock frequency ') + Number(program.clockHz.toPrecision(7)) + ' Hz · ' +

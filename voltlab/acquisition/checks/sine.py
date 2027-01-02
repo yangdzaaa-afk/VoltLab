@@ -10,7 +10,7 @@ from ..decoders.adc import single
 from ..decoders.scan_axis import intervals
 from ..ocpt import Timing, _clock
 from ..requests import packet
-from . import dac
+from . import current_bias, dac
 from .common import Program, _finish, _setup, input_setup
 
 QUERY = packet(67)
@@ -29,6 +29,7 @@ class Parameters:
     period: float
     code: int
     automatic: bool = False
+    bias: str = "off"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,6 +42,14 @@ class Scan(Program):
     groups: int
     cycles: int
     ratio: float
+
+    @property
+    def compensated(self):
+        return current_bias.sine_enabled(self.parameters.bias, self.parameters.frequency)
+
+    @property
+    def feedback(self):
+        return self.parameters.automatic or self.compensated
 
     @property
     def quiet_code(self):
@@ -196,6 +205,7 @@ def encode(p, ratio=1.0):
     w = [0] * 37
     w[:5] = [32768, high, fine, *dac.increment(p.step if up else -p.step, ratio)]
     w[7:12] = [gain & 15, int(bool(gain & 16)), r, scale, factor or 0]
+    w[13] = int(current_bias.sine_enabled(p.bias, p.frequency))
     w[15] = count
     w[17:19] = [n, average * groups]
     w[19:22] = [int(p.automatic), skip, 1]

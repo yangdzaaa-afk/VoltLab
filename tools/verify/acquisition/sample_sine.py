@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 from types import SimpleNamespace
 
-from voltlab.acquisition.checks import quiet, sine
+from voltlab.acquisition.checks import current_bias, quiet, sine
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.scan_axis import staircase
 from voltlab.experiments import sample_route, sine_range
@@ -30,7 +30,7 @@ class Host(WithQuiet, AlternatingHost):
 
     def settings_boundary(self):
         super().settings_boundary()
-        self.put(OBJ + 0x139C, 0)
+        self.put(OBJ + 0x139C, current_bias.SINE_MODES.index(self.plan.bias))
         self.put(OBJ + 0xFF0, int(self.plan.automatic))
 
 
@@ -41,6 +41,22 @@ def automatic_raw(scan, record, raw):
         for trial in reversed(t["range_trials"]):
             words.insert(trial["index"] - 1, bytes.fromhex(trial["raw_hex"]))
         return b"".join(words)
+    if scan.compensated:
+        d = scan.timing.low * (scan.groups >> 2)
+        # A centering step, a near-rail input with a same-position retry,
+        # the opposite polarity and a no-op. The first weak signal raises
+        # the initial range when automatic selection is enabled.
+        reads = [(33000, 32500)] if scan.parameters.automatic else []
+        if not scan.parameters.automatic and scan.parameters.code == 1:
+            reads = [(36600, 29000)] * scan.timing.count
+        else:
+            reads += [(64100, 1436), (39000, 30000), (36000, 22000)]
+            reads += [(35600, 30200)] * (scan.timing.count - 2)
+        return b"".join(
+            b"".join((d * (32748 + i + j) + i).to_bytes(5, "little") for j in (7, 21, -3, -15))
+            + struct.pack("<HH", *peaks)
+            for i, peaks in enumerate(reads)
+        )
     # Six upward steps, one accepted point, a reduction and a small
     # signal. The reduction inhibits subsequent upward transitions.
     d = scan.timing.low * (scan.groups >> 2)
@@ -56,22 +72,22 @@ def automatic_raw(scan, record, raw):
 def decisions(scan, spec, raw):
     replies = bytearray()
     accepted = []
-    auto = sine_range.Ranger(scan, spec, 0.25) if scan.parameters.automatic else None
+    waits = []
+    ranger = sine_range.Ranger(scan, spec, 0.25) if scan.feedback else None
     for start in range(0, len(raw), 24):
         data = raw[start : start + 24]
         i = len(accepted)
-        if auto:
-            code = auto.decide(data, i)
-            if code != auto.code:
-                trial = auto.trial(data, i, 0, code)
-                replies.extend(bytes.fromhex(trial["control_hex"]))
-                auto.switch(trial, code)
+        if ranger:
+            feedback = ranger.decide(data, i)
+            replies.extend(feedback.control)
+            waits.extend(ms for block, ms in feedback.blocks if ms)
+            ranger.advance(feedback)
+            if feedback.repeat:
                 continue
-            replies.append(0)
-        accepted.append((auto.spec if auto else spec).sample(data, i, 0))
+        accepted.append((ranger.spec if ranger else spec).sample(data, i, 0))
         replies.append(0)
     assert len(accepted) == scan.timing.count
-    return accepted, bytes(replies)
+    return accepted, bytes(replies), tuple(waits)
 
 
 def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
@@ -94,6 +110,8 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
     plan = SimpleNamespace(
         method=p.method,
         automatic=p.automatic,
+        bias=p.bias,
+        compensated=scan.compensated,
         mv=1000 * p.start,
         end_mv=1000 * p.stop,
         width=1000 * max(abs(p.start), abs(p.stop)),
@@ -109,7 +127,7 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
         timing=scan.timing,
         count=scan.timing.count,
     )
-    if p.automatic:
+    if scan.feedback:
         raw = automatic_raw(scan, record, raw)
     host.seconds = pr.get("quietSeconds", 0)
     host.profile = 0
@@ -136,8 +154,8 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
         expected.append((pkt, b"", waits))
         if i and setup[i - 1][0] == quiet.AUX_ZERO:
             expected.extend((quiet.CURRENT, b"", ()) for _ in host.codes)
-    points, acks = decisions(scan, spec, host.raw)
-    expected.append((scan.request, acks + bytes([27, 27]), (100, 100)))
+    points, acks, delays = decisions(scan, spec, host.raw)
+    expected.append((scan.request, acks + bytes([27, 27]), (*delays, 100, 100)))
     expected.extend((pkt, b"", (ms,) if ms else ()) for pkt, ms in scan.finish)
     for (tx, echo), (packet, _, _) in zip(host.records, expected, strict=True):
         assert tx == ECHO + packet and echo == ECHO, (tx.hex(), packet.hex())
@@ -156,7 +174,7 @@ def compare(host, row, *, ratio=1.0, factors=(1.0,) * 4, record=None):
     return plan.count
 
 
-def verify(exe, *, automatic=False):
+def verify(exe, *, automatic=False, bias=False):
     forbid_serial()
     host = Host(exe)
     total = cases = 0
@@ -194,7 +212,7 @@ def verify(exe, *, automatic=False):
                     qt="0.06" if i % 3 else "0",
                     amp=str((1.67, 8.8, 12.1, 44, 46, 79.2, 120, 360)[(i * 2 + j) % 8]),
                     auto="on" if automatic else "off",
-                    bias="off",
+                    bias=("below1", "below100", "on")[(i + j) % 3] if bias else "off",
                 )
                 row = dict(
                     tech=tech,
@@ -219,8 +237,13 @@ if __name__ == "__main__":
     cli.add_argument(
         "--auto", action="store_true", help="Include repeated range trials before each accepted point"
     )
+    cli.add_argument(
+        "--bias",
+        action="store_true",
+        help="Check frequency gates, current compensation and trial replies",
+    )
     args = cli.parse_args()
     print(
         "ACV / SHACV matched %d programs and %d three-channel frames"
-        % verify(args.exe, automatic=args.auto)
+        % verify(args.exe, automatic=args.auto, bias=args.bias)
     )

@@ -370,8 +370,8 @@ def collect(link, spec, received, cancel, limit):
 def sine_plan(f, method, code, ratio):
     from voltlab.acquisition.checks import sine
 
-    if f["auto"] not in ("on", "off") or f["bias"] != "off":
-        raise ValueError("请选择有效量程设置，交流直流偏置所需的额外读数与逐点应答尚未核对")
+    if f["auto"] not in ("on", "off"):
+        raise ValueError("请选择有效的交流量程设置")
     params = sine.Parameters(
         method.upper(),
         float(number(f["ei"])),
@@ -382,6 +382,7 @@ def sine_plan(f, method, code, ratio):
         float(number(f["period"])),
         code,
         automatic=f["auto"] == "on",
+        bias=f["bias"],
     )
     return sine.encode(params, ratio)
 
@@ -407,4 +408,5 @@ def describe_sine(native):
         cycles=native.cycles,
         outputBand=native.band,
         waveformId=native.identifier,
+        **(dict(currentBias=native.compensated, currentBiasMode=p.bias) if p.bias != "off" else {}),
     )

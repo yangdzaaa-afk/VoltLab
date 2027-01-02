@@ -98,7 +98,7 @@ async function importMacro(template = null) {
       for (const key of e.missing) {
         const id = e.tech + '_' + key
         if (!overrides.has(id)) {
-          const input = choices[key] ? select(typeof planChoices === 'function' ? planChoices(choices[key]) : choices[key]) : el('input', '')
+          const input = choices[key] ? select(typeof planChoices === 'function' ? planChoices(choices[key], e.tech, key, r.fields[key]) : choices[key]) : el('input', '')
           input.value = r.fields[key]
           input.id = 'review_' + id
           overrides.set(id, input)

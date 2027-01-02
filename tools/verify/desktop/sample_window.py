@@ -53,6 +53,7 @@ def main(
     linear=None,
     sine=None,
     sine_auto=False,
+    sine_bias=False,
 ):
     current_stop = current_stop or hold_stop
     current = current or current_stop or auxiliary_cp
@@ -221,6 +222,8 @@ def main(
     if sine:
         from tests.desktop import sample_sine_peer
 
+        if sine_bias and (sine == "ftacv" or not sine_auto):
+            raise ValueError("偏置模拟请选 ACV 或 SHACV 自动量程")
         if sine == "ftacv" and sine_auto:
             raise ValueError("FTACV 使用固定灵敏度")
         step_row = (
@@ -234,6 +237,7 @@ def main(
                 freq="45",
                 period=".129",
                 auto="on" if sine_auto else "off",
+                bias="below100" if sine_bias else "off",
             )
         )
         steps = True
@@ -816,6 +820,8 @@ def main(
                     for label in ("直流偏置", "12.5 Hz", "32 点/周期", "8192 点", "时钟折算", "谐波分析"):
                         assert ev(visible(label)), label
                 elif sine:
+                    if sine_bias:
+                        assert ev(visible("直流电流偏置开启"))
                     if sine_auto:
                         assert ev(visible("扫描从 1 mA/V 开始"))
                         assert ev(visible("同一电位重新采样"))
@@ -1010,7 +1016,15 @@ def main(
                     assert [n.metadata["通道"] for n, d in items] == ["幅值", "同相", "正交"]
                     assert [len(d[1]) for n, d in items] == [36] * 3
                     assert name.metadata["样品采集核查"]["series"]["acknowledged"] == 36
-                    if sine_auto:
+                    if sine_bias:
+                        series = name.metadata["样品采集核查"]["series"]
+                        assert [t["control_hex"] for t in series["range_trials"]] == [
+                            "000104",
+                            "02008043",
+                        ]
+                        assert "01577f" in series["bias_hex"]
+                        assert all(list(n.source["量程码"]) == [4] * 36 for n, _ in items)
+                    elif sine_auto:
                         assert all(list(n.source["量程码"]) == [3] * 4 + [4] * 32 for n, _ in items)
                         assert len(name.metadata["样品采集核查"]["series"]["range_trials"]) == 3
                     print(code, "reopened", len(y), len(items), flush=True)
@@ -1733,6 +1747,11 @@ if __name__ == "__main__":
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     mode.add_argument(
         "--steps", action="store_true", help="Exercise the charge and potential step window"
+    )
+    parser.add_argument(
+        "--sine-bias",
+        action="store_true",
+        help="Exercise current compensation, gain redistribution and same-potential repeats",
     )
     parser.add_argument("--sine-auto", action="store_true", help="Exercise AC range changes")
     main(**vars(parser.parse_args()))

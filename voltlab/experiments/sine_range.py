@@ -1,9 +1,10 @@
 """ACV/SHACV profile 0. A range change repeats the same staircase position."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from struct import pack
 
+from voltlab.acquisition.checks.current_bias import Compensation
 from voltlab.acquisition.checks.sine import _relay
 from voltlab.acquisition.decoders.adc import range_value, single, word
 
@@ -25,16 +26,51 @@ class ComponentTrip(ValueError):
         super().__init__(f"交流第 {self.component} 分量（{label}）{message}")
 
 
+@dataclass(frozen=True)
+class Feedback:
+    code: int
+    state: Compensation
+    bias: bytes
+    range_reply: bytes
+
+    @property
+    def repeat(self):
+        return len(self.bias) == 4 or len(self.range_reply) == 2
+
+    @property
+    def blocks(self):
+        """The slot-24 replies in order, before the paced point ACK."""
+        if self.bias:
+            yield self.bias[:3], 5 if len(self.bias) > 1 else 0
+            if len(self.bias) == 4:
+                yield self.bias[3:], 5
+        if self.range_reply:
+            yield self.range_reply, 0
+
+    @property
+    def control(self):
+        return self.bias + self.range_reply
+
+
 class Ranger:
     """Same decisions at acquisition and at VLT verification, including trial reads."""
 
     def __init__(self, native, spec, limit):
-        if spec.method.lower() not in SINE or spec.mode != 1 or not native.parameters.automatic:
-            raise ValueError("交流自动量程需要对应的采样请求")
+        if (
+            spec.method.lower() not in SINE
+            or spec.mode != int(native.parameters.automatic)
+            or not native.feedback
+        ):
+            raise ValueError("交流量程与偏置需要对应的采样请求")
         self.frequency = native.range_frequency
         self.limit = limit
-        self.code = 3
-        self.spec = at_range(spec, self.code)
+        self.automatic = native.parameters.automatic
+        self.compensated = native.compensated
+        self.ratio = native.ratio
+        self.code = 3 if self.automatic else native.parameters.code
+        self.spec = at_range(spec, self.code) if self.automatic else spec
+        self.state = Compensation(_relay(self.code, self.frequency)[0])
+        self.retries = 0
         self.descended = False
         self.digest = sha256()
 
@@ -53,43 +89,71 @@ class Ranger:
                 raise ComponentTrip(i, "触及 ADC 端点或累加无效，停止换档")
             count = single(value) if 1 <= i <= 3 else word(part)
             v = single(s.offset(count, single(divisor), single(s.adc_zero)) / single(s.adc_gain))
-            if not abs(single(v * s.sensitivity)) < self.limit:
+            residual = abs(single(v * s.sensitivity))
+            allowance = self.state.bound(self.ratio) * s.sensitivity if self.compensated else 0
+            if not residual + allowance < self.limit:
                 raise ComponentTrip(i, "按当前档折算达到电流限值，停止换档")
 
     def decide(self, raw, index):
         """0x72d58c compares the two uncorrected peak words, not the plotted amplitude."""
         if len(raw) != self.spec.size:
-            raise ValueError("交流自动量程采样未收齐")
+            raise ValueError("交流分量未收齐")
         self.protect(raw)
         high, low = self.spec.sample(raw, index, 0).auxiliary
         if high < low:
             raise ValueError("交流上下限原码次序异常")
+        state, bias = self.state, b""
+        if self.compensated:
+            state, bias = state.adjust(high, low, self.ratio)
+        retry = len(bias) == 4
+        if retry and self.retries >= 3:
+            # Two possible gain redistributions, then a final offset-only
+            # correction. Do not loop on a saturated input without bound.
+            raise ValueError("交流直流电流偏置重测后仍饱和，已停止")
+        code = self._range(high, low) if self.automatic and not retry else self.code
+        reply = b""
+        if code != self.code:
+            state = replace(state, relay=_relay(code, self.frequency)[0])
+            reply = bytes([1, state.relay])
+        elif not retry:
+            checked_point(self.spec, raw, index, self.limit)
+            if self.automatic:
+                reply = b"\0"
+        if self.compensated and not state.bound(self.ratio) * range_value(code) < self.limit:
+            raise ValueError("交流直流电流偏置达到电流限值，未发送调整指令")
+        return Feedback(code, state, bias, reply)
+
+    def _range(self, high, low):
         factor = (40, 2)[self.code] if self.code < 2 else 1
         peak = max(high, -low)
         if peak >= single(self.spec.overflow_at / factor):
             if not self.code:
                 raise ValueError("交流自动档已达最大电流量程")
             return self.code - 1
-        # Once the gain has been reduced, the native host will not increase
-        # it again during this sweep. At most six upward changes from code 3.
         if peak < single(single(0.6) / factor) and not self.descended and self.code < 9:
             return self.code + 1
-        checked_point(self.spec, raw, index, self.limit)
         return self.code
 
-    def trial(self, raw, index, elapsed, next_code):
-        relay = _relay(next_code, self.frequency)[0]
+    def trial(self, raw, index, elapsed, feedback):
         return dict(
             index=index + 1,
             code=self.code,
             raw_hex=raw.hex(),
             elapsed_s=elapsed,
-            control_hex=bytes([1, relay]).hex(),
+            control_hex=feedback.control.hex(),
         )
 
-    def switch(self, trial, next_code):
-        self.digest.update(pack("<IBBd", trial["index"], self.code, next_code, trial["elapsed_s"]))
-        self.digest.update(bytes.fromhex(trial["raw_hex"] + trial["control_hex"]))
-        self.descended |= next_code < self.code
-        self.code = next_code
-        self.spec = at_range(self.spec, self.code)
+    def advance(self, feedback, trial=None):
+        complete = not trial or trial["control_hex"] == feedback.control.hex()
+        code = feedback.code if complete else self.code
+        if trial:
+            self.digest.update(pack("<IBBd", trial["index"], self.code, code, trial["elapsed_s"]))
+            self.digest.update(bytes.fromhex(trial["raw_hex"] + trial["control_hex"]))
+        if not complete:
+            return
+        self.retries = self.retries + 1 if len(feedback.bias) == 4 else 0
+        self.state = feedback.state
+        if code != self.code:
+            self.descended |= code < self.code
+            self.code = code
+            self.spec = at_range(self.spec, self.code)
