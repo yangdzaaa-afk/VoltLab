@@ -268,6 +268,10 @@ def inspect(group, step, items, settings, state, summary):
             sample_route.sample_ssf.check_frame(frame, fragment, 0, envelope["maxCurrentA"])
         verify_packets(trace, native, spec.method)
         return ssf_sample.verify(native, spec, items, audit, program, series, stopped)
+    if (scan or timed) and not any("request_hex" in s for s in trace.get("steps", ())):
+        # Early files retained the slot IDs and ADC bytes, without the
+        # command bodies. A reconstructed packet is not evidence of a write.
+        raise ValueError(f"{spec.method} 记录缺少逐条请求报文。可重开查看数据，无法据此续跑序列")
     if spec.method in ("CV", "LSV"):
         from voltlab.workflow.sine_receipt import verify_packets
 

@@ -70,7 +70,7 @@ def verify_packets(trace, native, method, *, wave=None):
         raise ValueError(f"{method} 仪器设置步骤不完整")
     for step, (pkt, n, reply, length) in zip(steps[10:], packets, strict=True):
         if (
-            step["request_hex"] != pkt.hex()
+            step.get("request_hex") != pkt.hex()
             or step.get("repeat", 1) != n
             or step["slot"] != int.from_bytes(pkt[:2], "little")
             or reply is not None

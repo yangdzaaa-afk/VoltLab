@@ -410,3 +410,28 @@ def test_auto_range_tail_requires_exact_last_conversion_and_idle_receipt(api, sa
     else:
         assert receipt["state"] == "stopped" and len(calls) == 1 and receipt["error"]
         assert not api.call("deviceQueueAdvance", p)["ok"]
+
+
+@pytest.mark.parametrize("tech", ["it", "cv", "lsv"])
+def test_slots_alone_allow_viewing_but_not_advancing(api, sample, tech, monkeypatch):
+    calls, rows = sample
+    rows[:] = [design() if tech == "it" else scan(tech), design()]
+    g = ok(api, "deviceQueueReview", dict(title="read-only", samples=rows))
+    p = confirmed(api, g)
+    first = next_(api, p)
+    api._session.thread.join(10)
+    assert api._session.state == "complete"
+    original = sessions.load
+
+    def slots_only(*args, **kwargs):
+        items, settings, state = original(*args, **kwargs)
+        for step in items[0][0].metadata["样品采集核查"]["steps"]:
+            step.pop("request_hex", None)
+        return items, settings, state
+
+    monkeypatch.setattr(sessions, "load", slots_only)
+    _, end = finished(api, p, first)
+    assert end["state"] == "stopped" and "缺少逐条请求" in end["error"], end
+    assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
+    items, _, state = sessions.load(api._session.path)
+    assert state == "complete" and len(items[0][1][1]) == api._session.count
