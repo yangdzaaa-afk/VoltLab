@@ -35,3 +35,25 @@ def validate_resources():
         if not path.is_relative_to(root) or not path.is_file() or path.suffix not in (".js", ".css"):
             raise RuntimeError(f"界面资源缺失或路径错误 · {path.name}")
     return [index, *files]
+
+
+def validate_bridge():
+    """Check the desktop's JS bridge independently of the application's HTML assets."""
+    try:
+        from webview.util import get_js_dir
+
+        directory = Path(get_js_dir())
+    except (ImportError, OSError) as exc:
+        raise RuntimeError("无法加载 pywebview 桌面组件，请修复本机运行环境。") from exc
+
+    # pywebview 6 orders the bootstrap using the polyfill slot, even on Edge
+    # where the polyfill itself is skipped. Omitting js/lib breaks API binding.
+    names = ("api.js", "state.js", "customize.js", "finish.js", "lib/polyfill.js", "lib/dom_json.js")
+    for name in names:
+        try:
+            with (directory / name).open("rb") as file:
+                if file.read(1):
+                    continue
+        except OSError:
+            pass
+        raise RuntimeError(f"界面无法响应操作。请补齐 pywebview/js/{name} 后重新打开 VoltLab。")

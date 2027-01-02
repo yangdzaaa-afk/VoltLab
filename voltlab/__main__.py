@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from voltlab import __version__
-from voltlab.desktop.assets import validate_resources
+from voltlab.desktop.assets import validate_bridge, validate_resources
 
 
 def main(argv=None):
@@ -88,6 +88,18 @@ def main(argv=None):
         except (ValueError, OSError):
             return 1
         return 0
+    if sys.platform == "win32":
+        try:
+            validate_bridge()
+        except RuntimeError as exc:
+            if sys.stderr is not None:
+                print(exc, file=sys.stderr)
+            elif not args.check_renderers:
+                from ctypes import windll
+
+                windll.user32.MessageBoxW(None, str(exc), "VoltLab", 0x10)
+            return 1
+
     import matplotlib
 
     matplotlib.use("Agg")
@@ -122,9 +134,8 @@ def main(argv=None):
 
     import webview
 
-    from voltlab.desktop.windows import Windows
-
     from voltlab.desktop import sample_profile
+    from voltlab.desktop.windows import Windows
 
     binding, profile_problem = None, None
     try:

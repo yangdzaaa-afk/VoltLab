@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from voltlab import __version__
 from voltlab.acquisition import device_gate, link660
+from voltlab.desktop.assets import validate_bridge
 from voltlab.workflow import sessions
 
 EDGE_RUNTIME = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -45,6 +46,10 @@ def _storage_roundtrip():
 def inspect():
     """Report software readiness separately from enumerated USB devices."""
     issues = {}
+    try:
+        validate_bridge()
+    except RuntimeError as exc:
+        issues["bridge"] = str(exc)
     runtime = edge_runtime()
     if not runtime:
         issues["webview2"] = "未检测到已安装的 WebView2 运行时"
@@ -84,4 +89,4 @@ def check(report):
             output.write("\n")
     except OSError:
         return 1
-    return int(bool({"webview2", "storage", "usb"} & result["issues"].keys()))
+    return int(bool({"bridge", "webview2", "storage", "usb"} & result["issues"].keys()))
