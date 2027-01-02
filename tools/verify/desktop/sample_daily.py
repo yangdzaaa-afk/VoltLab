@@ -59,6 +59,48 @@ class Day:
 
         wire.read = gated
 
+    def cutoff(self, active, calls, fill):
+        ev, wait, click = controls(active._window, timeout=15)
+        wait(
+            LOADED + " && playing && livePointCount===6 && !$('operatorStop').disabled", "运行中截止入口"
+        )
+        panel = "#operatorStopPanel"
+        click("#operatorStop")
+        wait("$('operatorStopPanel')", "运行中截止面板")
+        assert ev("""(() => {
+            const box = $('operatorStopPanel').getBoundingClientRect()
+            const r = $('finish').getBoundingClientRect()
+            return box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
+                   !$('finish').disabled && (box.bottom<=r.top || box.left>=r.right || box.right<=r.left)
+        })()""")
+        fill(panel + " select", "above")
+        fill(panel + " input", "1")
+        click(panel + " .primary")
+        wait("$('operatorStopPanel')?.querySelector('[role=alert]').textContent", "拒绝覆盖原电流保护")
+        fill(panel + " input", "0.3")
+        click(panel + " .primary")
+        wait("!$('operatorStopPanel') && $('operatorStop').textContent.includes('0.3 mA')", "已设置")
+        click("#operatorStop")
+        click(panel + " button:first-child")
+        wait("!$('operatorStopPanel') && $('operatorStop').textContent.includes('运行截止')", "已撤销")
+        click("#operatorStop")
+        fill(panel + " select", "charge")
+        fill(panel + " input", "0.0000001")
+        click(panel + " .primary")
+        wait("!$('operatorStopPanel') && $('operatorStop').textContent.includes('|Q|')", "已设电量")
+        self.resume.set()
+        wait("!playing && !livePending && $('live').innerText.includes('本次运行截止')", "下一完整点截止")
+        s = active._session
+        assert len(calls) == 1 and calls[0].at == len(calls[0].events)
+        assert s.trace["closed"] and s.trace["exit_sequence"] == "sent" and s.trace["stop"]["sent"] == 2
+        items, opts, state = sessions.load(s.path)
+        assert state == "stopped" and len(items[0][1][1]) == 7
+        assert not opts["conditionsFrom"]["fields"]["charge"]
+        op = items[0][0].metadata["运行中截止"]
+        assert op["hit"]["index"] == sessions.describe(s.path)["operatorStopIndex"] == 7
+        assert [(x["mode"], x["after"]) for x in op["edits"]] == [("above", 6), ("off", 6), ("charge", 6)]
+        print("Temporary limit changed at 6 and triggered at 7. VLT and exit verified.", flush=True)
+
     def during(self, host, active, previous):
         ev, wait, click = controls(active._window, timeout=15)
         wait(

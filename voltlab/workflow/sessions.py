@@ -217,6 +217,14 @@ def describe(path):
             ("instrument", "sample-usb"),
             ("capture", "sample-transport-replay"),
         )
+        cutoff = details.get("运行中截止点")
+        reached = (
+            known_input
+            and origin in ("sample-usb", "sample-transport-replay")
+            and state in ("stopped", "complete")
+            and type(cutoff) is int
+            and cutoff > 0
+        )
         changes = marks = 0
         if versioned(db):
             changes, marks = db.execute("select count(*),sum(note!='') from revisions").fetchone()
@@ -228,6 +236,7 @@ def describe(path):
             file=path.name,
             **({"temporaryRecovery": True} if temporary else {}),
             **({"captureOrigin": origin} if known_input else {}),
+            **({"operatorStopIndex": cutoff} if reached else {}),
             finish=details.get("接收状态"),
             started=details.get("开始时间") if isinstance(details.get("开始时间"), str) else "",
             **record_quality.summarize(db, source, state, rows, o),

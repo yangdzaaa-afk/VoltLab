@@ -456,6 +456,10 @@ const recordBrowser = (() => {
           device ? '' : item.technique,
           origin,
           item.conditions,
+          item.operatorStopIndex
+            ? historyLabel('运行中截止 · 正式段第 ', 'Run cutoff · main-stage reading ') +
+              item.operatorStopIndex + historyLabel(' 点', '')
+            : '',
           item.count > 1 ? item.count + historyLabel(' 路', ' channels') : '',
           item.mode && item.mode !== 'raw' ? modeName(item.mode) : '',
           item.subfolder,

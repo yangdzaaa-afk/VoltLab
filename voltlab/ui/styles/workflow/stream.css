@@ -189,6 +189,45 @@ body:not(.planView) #benchStart,
 header #ports.isReading em {
   background: #62ddba;
 }
+#transport #operatorStop {
+  max-width: 178px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--key);
+}
+#operatorStopPanel {
+  position: fixed;
+  z-index: 15;
+  width: min(360px, 95vw);
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: white;
+  box-shadow: 0 3px 18px #12233026;
+}
+#operatorStopPanel div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+#operatorStopPanel input {
+  width: 100px;
+  flex: 1;
+}
+#operatorStopPanel small {
+  color: var(--dim);
+  line-height: 1.5;
+}
+#operatorStopPanel [role='alert'] {
+  color: #a63231;
+}
+#operatorStopPanel [role='alert']:empty {
+  display: none;
+}
 #finish.stopUSB {
   color: #fff;
   background: #a63231;

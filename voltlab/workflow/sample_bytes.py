@@ -173,3 +173,7 @@ def verify(items):
             digest.update(data)
     if digest.hexdigest() != expected:
         raise ValueError("样品原码摘要与采集时不符")
+    if getattr(name, "technique", None) in ("i-t", "BE"):
+        from . import run_control
+
+        run_control.verify(items)

@@ -21,6 +21,7 @@ from voltlab.workflow import (
     ocp_sample,
     psa_sample,
     pulse_sample,
+    run_control,
     sample_bytes,
     ssf_sample,
 )
@@ -49,6 +50,10 @@ class SampleStream(Stream):
         self.charge = 0.0
         self.native_time = 0.0
         self.method = self.program["method"]
+        self.operator_stop = (
+            run_control.OperatorStop(envelope["maxCurrentA"]) if self.method in ("i-t", "BE") else None
+        )
+        self._rule_changed = Event()
         self.linear = self.program.get("control") == sample_route.sample_linear.CONTROL
         self.scan = self.method in ("CV", "LSV") or self.linear
         self.steps = self.program.get("control") == "potential-steps"
@@ -555,8 +560,35 @@ class SampleStream(Stream):
             and "stop" not in self.trace
         )
 
+    def _can_change_stop(self):
+        series = self.trace.get("series", {})
+        return bool(
+            self.operator_stop
+            and not self.operator_stop.closed
+            and not self._cancel()
+            and self.accepting
+            and self.state == "running"
+            and self.count < self.total
+            and "stop" not in self.trace
+            and "endpoint" not in series
+            and (self.bulk.counts[-1] and series.get("main_started") if self.bulk else self.count)
+        )
+
+    def change_stop(self, revision, mode, value):
+        with self._point_lock:
+            if not self._can_change_stop():
+                raise ValueError("仅可在 i-t 或正式电解接收完整读数后修改本次截止条件")
+            count = self.bulk.counts[-1] if self.bulk else self.count
+            state = self.operator_stop.change(count, revision, mode, value)
+            self._rule_changed.set()
+        self._updated.set()
+        return state
+
     def view(self):
         items, info, all_items, options = super().view()
+        if self.operator_stop:
+            with self._point_lock:
+                info["capture"]["operatorStop"] = self.operator_stop.status(self._can_change_stop())
         if self.method == "IMPT" and info["state"] == "running":
             windows = self.trace.get("series", {}).get("timed_windows")
             if windows:
@@ -642,6 +674,12 @@ class SampleStream(Stream):
             with self._point_lock:
                 self.phases.append(raw, elapsed)
                 self.count += 1
+                if (
+                    self.bulk
+                    and not raw.pre
+                    and self.operator_stop.reached(raw.index, raw.current, raw.charge)
+                ):
+                    self.request_stop()
             self._updated.set()
             return
         i = self.count
@@ -691,11 +729,19 @@ class SampleStream(Stream):
             self.matrix[i, self.voltage_column] = self.spec.voltage(raw)
         with self._point_lock:
             self.count += 1
+            if self.operator_stop and self.operator_stop.reached(self.count, point.value, point.charge):
+                self.request_stop()
         self._updated.set()
 
     def _save(self, state=None, *, description=None, terminal=False):
+        self._rule_changed.clear()
         counts = self._counts()
         items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        if self.operator_stop:
+            with self._point_lock:
+                evidence = self.operator_stop.record(counts[-1])
+            if evidence:
+                items[-1][0].metadata[run_control.FIELD] = evidence
         if self.journal is not None:
             feed = self.trace.get("series", {}).get("timed_windows")
             items[0][0].metadata[window_log.FIELD] = self.journal.checkpoint(
@@ -773,6 +819,9 @@ class SampleStream(Stream):
             except Exception as exc:
                 driver_error = exc
             finally:
+                if self.operator_stop:
+                    with self._point_lock:
+                        self.operator_stop.closed = True
                 received_done.set()
                 self._updated.set()
 
@@ -798,7 +847,7 @@ class SampleStream(Stream):
                 if self.journal is not None:
                     feed = self.trace.get("series", {}).get("timed_windows")
                     changed |= isinstance(feed, window_log.Feed) and feed.ready(count)
-                if changed:
+                if changed or self._rule_changed.is_set():
                     self._save()
                     last = monotonic()
             if driver_error is not None:
@@ -928,6 +977,10 @@ class SampleStream(Stream):
             if worker.ident is not None:
                 worker.join()
             self.waiting = ""
+            if self.operator_stop and self.operator_stop.edits:
+                self.trace["operator_stop"] = self.operator_stop.record(self._counts()[-1])
+                if self.operator_stop.hit:
+                    self.info["运行中截止点"] = self.operator_stop.hit["index"]
             self.info["样品采集核查"] = window_log.header(self.trace)
             self.info["采集退出"] = self.trace.get("exit_sequence", "未启动")
             if type(self.trace.get("closed")) is bool:
@@ -952,6 +1005,12 @@ class SampleStream(Stream):
                     items, settings, result = load(
                         self.path, single_input=lone_adc, raw_sample_channels=True
                     )
+                    if (
+                        self.operator_stop
+                        and self.operator_stop.edits
+                        and items[-1][0].metadata.get(run_control.FIELD) != self.trace["operator_stop"]
+                    ):
+                        raise IOError("样品运行中截止记录重开不一致")
                     if (
                         result != ("complete" if done else "incomplete" if self.error else "stopped")
                         or not self._matches(items)

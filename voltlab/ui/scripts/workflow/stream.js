@@ -641,7 +641,130 @@ const signalInput = (() => {
     return s.counts.map((n, i) => s.labels[i] + ' ' + n.toLocaleString()).join(' / ')
   }
 
+  // This is deliberately non-modal: the red Stop button must remain reachable.
+  let cutoffPanel = null
+  function closeCutoff() {
+    if (cutoffPanel) {
+      cutoffPanel.remove()
+      cutoffPanel = null
+      $('operatorStop').setAttribute('aria-expanded', 'false')
+    }
+  }
+
+  function cutoffTitle(rule) {
+    if (!rule || rule.mode === 'off') return ''
+    return rule.mode === 'charge' ? '|Q| ≥ ' + rule.value + ' C'
+      : '|I| ' + (rule.mode === 'above' ? '≥ ' : '≤ ') + Number((rule.value * 1000).toPrecision(12)) + ' mA'
+  }
+
+  function cutoffButton(control) {
+    const toggle = $('operatorStop')
+    if (!toggle) return
+    if (!active?.device || !active.sample || !control) {
+      toggle.hidden = true
+      closeCutoff()
+      return
+    }
+    if (active.control && active.control.revision > control.revision) {
+      control = { ...active.control, editable: !!control.editable && active.control.editable }
+    }
+    active.control = control
+    const label = cutoffTitle(control.latest)
+    toggle.hidden = false
+    toggle.disabled = !control.editable
+    toggle.textContent = label || streamLabel('运行截止…', 'Run cutoff…')
+    toggle.title = !control.editable
+      ? streamLabel('正式段收到完整读数后可设置', 'Available after the first main-stage reading')
+      : streamLabel('修改或撤销本次附加截止条件', 'Change or clear this temporary cutoff')
+    toggle.onclick = () => cutoffPanel ? closeCutoff() : editCutoff(toggle)
+    if (!control.editable) closeCutoff()
+  }
+
+  function editCutoff(toggle) {
+    const run = active
+    const control = run?.control
+    if (!control?.editable) return
+    const t = streamLabel
+    const panel = el('div', '')
+    panel.id = 'operatorStopPanel'
+    panel.setAttribute('role', 'group')
+    const heading = t('本次运行截止', 'Temporary run cutoff')
+    panel.setAttribute('aria-label', heading)
+    const mode = select([
+      ['charge', t('累计电量 |Q| ≥', 'Signed total |Q| ≥')],
+      ['above', t('电流 |I| ≥', 'Current |I| ≥')],
+      ['below', t('电流 |I| ≤', 'Current |I| ≤')],
+    ])
+    mode.setAttribute('aria-label', t('截止条件', 'Stop condition'))
+    const value = el('input', '')
+    value.inputMode = 'decimal'
+    value.type = 'number'
+    value.step = 'any'
+    value.min = '0'
+    const unit = el('span', '')
+    const fields = el('div', '')
+    fields.append(mode, value, unit)
+    const enabled = !!cutoffTitle(control.latest)
+    mode.value = enabled ? control.latest.mode : 'charge'
+    function changeMode() {
+      unit.textContent = mode.value === 'charge' ? 'C' : 'mA'
+      value.setAttribute('aria-label', t('截止值 / ', 'Threshold / ') + unit.textContent)
+      value.value = enabled && mode.value === control.latest.mode
+        ? String(control.latest.value * (mode.value === 'charge' ? 1 : 1000)) : ''
+    }
+    mode.onchange = changeMode
+    changeMode()
+    const message = el('small', '')
+    message.setAttribute('role', 'alert')
+    const save = btn(t('应用', 'Apply'), () => update(false))
+    const clear = btn(t('撤销条件', 'Clear rule'), () => update(true))
+    clear.hidden = !enabled
+    async function update(remove) {
+      const level = Number(value.value)
+      if (!remove && (!value.value.trim() || !Number.isFinite(level))) {
+        message.textContent = t('请填写有效的截止值', 'Enter a valid threshold')
+        return
+      }
+      if (run !== active || panel !== cutoffPanel || save.disabled) return
+      save.disabled = clear.disabled = true
+      try {
+        const updated = await api('operatorStop', {
+          record: run.record, revision: control.revision, mode: remove ? 'off' : mode.value,
+          value: remove ? null : level / (mode.value === 'charge' ? 1 : 1000),
+        })
+        if (run !== active) return
+        if (panel === cutoffPanel) closeCutoff()
+        cutoffButton(updated)
+        status(remove ? t('已撤销本次附加截止条件', 'Temporary cutoff cleared')
+          : cutoffTitle(updated.latest) + t(' · 从正式段第 ', ' · Effective at main-stage reading ') +
+            (updated.latest.after + 1) + t(' 点起判断', ''))
+      } catch (e) {
+        message.textContent = e.message
+        save.disabled = clear.disabled = false
+      }
+    }
+    const actions = el('div', '')
+    actions.append(clear, btn(t('取消', 'Cancel'), closeCutoff), save)
+    save.className = 'primary'
+    panel.append(el('strong', heading), fields,
+      el('small', t('从下个完整记录窗起判断。电流取窗平均，电量按正式段有符号累计。原计划和电流保护保持有效。触发即停止本次及后续队列。',
+        'Checked at the next complete window using its mean current or signed charge from the main-stage start. Original cutoffs and protection remain active. Stops the queue.')),
+      message, actions)
+    panel.onkeydown = event => {
+      if (event.key === 'Escape') closeCutoff()
+      if (event.key === 'Enter' && event.target === value) save.click()
+    }
+    document.body.append(panel)
+    cutoffPanel = panel
+    toggle.setAttribute('aria-expanded', 'true')
+    const anchor = toggle.getBoundingClientRect()
+    panel.style.left = Math.max(8, Math.min(anchor.left, window.innerWidth - panel.offsetWidth - 8)) + 'px'
+    panel.style.bottom = Math.max(8, window.innerHeight - anchor.top + 6) + 'px'
+    value.focus()
+  }
+
   function progressText(info) {
+    cutoffButton(info.capture?.operatorStop)
     if (typeof showCurrentScales === "function") showCurrentScales(info.scaleView, info.scaleViewIssue)
     const s = info.capture
     const count = info.points.toLocaleString()
@@ -721,6 +844,7 @@ const signalInput = (() => {
     if (!active) return
     const { last, offset, device, internal, noise, we1, sample, replay } = active
     active = null
+    cutoffButton(null)
     lastProgress = null
     if (typeof showCurrentScales === "function") showCurrentScales(null)
     $('liveChannel').hidden = true
@@ -760,7 +884,12 @@ const signalInput = (() => {
     const partial = fragment
       ? streamLabel(' · 末窗 ', ' · ') + fragment + streamLabel(' 字节另存，未计入曲线', ' bytes saved separately from the curve')
       : ''
-    const summary = holdStop || sweepStop || adcStop || preStop || (data
+    const op = info?.capture?.operatorStop
+    const triggered = op?.hit && !problem && !terminal.review
+      ? streamLabel('本次运行截止 · 正式段第 ', 'Temporary cutoff · main-stage reading ') +
+        op.hit.index + streamLabel(' 点 · ', ' · ') + cutoffTitle(op.latest)
+      : ''
+    const summary = triggered || holdStop || sweepStop || adcStop || preStop || (data
       ? terminal.text
       : single
         ? isolated
@@ -817,7 +946,7 @@ const signalInput = (() => {
         ? streamLabel('检查记录已保存到历史，未形成曲线', "Check record saved to history; no trace formed")
         : streamLabel('接收已结束，未形成曲线', "Reception ended; no trace formed")
     status(
-      streamNotice(problem) || holdStop || sweepStop || adcStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
+      streamNotice(problem) || triggered || holdStop || sweepStop || adcStop || preStop || detail || (data && terminal.review ? terminal.text : data ? saved : empty),
       !!problem || (data && terminal.review),
     )
     if (device && problem && !info?.points && info?.capture?.diagnostic) {

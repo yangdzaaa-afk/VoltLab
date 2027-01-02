@@ -444,7 +444,7 @@ def main(
             if technique == "it":
                 native, program, _ = sample_route.resolve(expected_row)
                 wire = Wire(native, program["points"], None)
-                if daily and len(calls) == 4:
+                if daily and (len(calls) == 4 or daily == "cutoff" and not calls):
                     day.pause_wire(wire)
                 if auxiliary_it and not calls:
                     read = wire.read
@@ -790,6 +790,11 @@ def main(
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
+        if daily == "cutoff":
+            click("#body input[type=checkbox]")
+            button("开始样品测量")
+            day.cutoff(api, calls, fill)
+            return
         if auxiliary_it:
             from voltlab.acquisition.decoders.paired_adc import VOLTAGE
             from voltlab.workflow import sample_bytes
@@ -1862,6 +1867,13 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--run-cutoff",
+        dest="daily",
+        action="store_const",
+        const="cutoff",
+        help="Edit, clear and trigger a live i-t rule using a simulated serial stream",
+    )
     mode.add_argument(
         "--daily", action="store_true", help="Operator sequence, live analysis, history and PNG"
     )

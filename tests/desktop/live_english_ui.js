@@ -59,4 +59,62 @@ const evaluate = code => vm.runInContext(code, ctx)
   evaluate('refreshLiveLanguage()')
   assert.match(node('live').textContent, /I原始 .*Q接收累计 .* C.*已存 28/)
   assert.equal(evaluate('runtimeNotice(raw)'), raw)
+  const trigger = node('operatorStop')
+  assert.equal(trigger.hidden, true) // Streaming BIN cannot change instrument stop rules.
+  const panels = [], calls = []
+  const element = () => ({
+    style: {}, children: [], offsetWidth: 340,
+    setAttribute(k, value) { this[k] = value },
+    add(option) { this.children.push(option) },
+    append(...args) { this.children.push(...args) },
+    focus() {}, remove() { this.closed = true },
+  })
+  ctx.document.createElement = element
+  ctx.document.body = {append(panel) { panels.push(panel) }}
+  trigger.setAttribute = element().setAttribute
+  trigger.getBoundingClientRect = () => ({left: 50, top: 602})
+  ctx.window = {
+    innerWidth: 960, innerHeight: 720,
+    pywebview: {api: {call: async (cmd, p) => {
+      calls.push({cmd, ...p})
+      const latest = {mode: p.mode, value: p.value, after: 28}
+      return {ok: true, value: {editable: true, revision: p.revision + 1, latest}}
+    }}},
+  }
+  ctx.reply.options.capture = {origin: 'sample-transport-replay', method: 'i-t'}
+  await evaluate('signalInput.present(reply, {}, true)')
+  info.capture.operatorStop = {editable: false, revision: 0, latest: null}
+  evaluate('signalInput.progress(info)')
+  assert.equal(trigger.disabled, true)
+  info.capture.operatorStop.editable = true
+  evaluate('signalInput.progress(info)')
+  assert.equal(trigger.hidden, false)
+  assert.equal(trigger.disabled, false)
+  trigger.onclick()
+  let panel = panels.at(-1)
+  const [mode, value, unit] = panel.children[1].children
+  assert.equal(unit.textContent, 'C')
+  mode.value = 'below'
+  mode.onchange()
+  assert.equal(unit.textContent, 'mA')
+  await panel.children.at(-1).children.at(-1).onclick()
+  assert.equal(calls.length, 0)
+  value.value = '0.005'
+  await panel.children.at(-1).children.at(-1).onclick()
+  assert.deepEqual(calls[0], {cmd: 'operatorStop', record: start.record, revision: 0, mode: 'below', value: 5e-6})
+  assert.equal(panel.closed, true)
+  // A late poll must not overwrite the newer edit or resubmit a stale revision.
+  evaluate('signalInput.progress(info)')
+  assert.match(trigger.textContent, /≤ 0.005 mA/)
+  trigger.onclick()
+  panel = panels.at(-1)
+  await panel.children.at(-1).children[0].onclick()
+  assert.deepEqual(calls[1], {cmd: 'operatorStop', record: start.record, revision: 1, mode: 'off', value: null})
+  assert.equal(panel.closed, true)
+  assert.equal(trigger.textContent, '运行截止…')
+  trigger.onclick()
+  info.capture.operatorStop.editable = false
+  evaluate('signalInput.progress(info)')
+  assert.equal(panels.at(-1).closed, true)
+  assert.equal(trigger.disabled, true)
 })().catch(e => { console.error(e); process.exitCode = 1 })
