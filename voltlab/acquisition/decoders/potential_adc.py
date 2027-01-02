@@ -191,9 +191,22 @@ class Potential:
         return Packet(index, ns, vs, values, sens, code, over, q, extra)
 
 
+# CHI660E 21.02, CP 713 radio 204/205. The latter adds five to the
+# external-voltage wire mode at 0x7524DF. Conversion widths are identical.
+CP_CONTROL_MODES = (16, 18, 19)
+CP_AUX_MODES = (11, 13, 14, *CP_CONTROL_MODES)
+CONTROL_CURRENT = "控制电流监视 / A"
+
+
+def cp_primary_mode(mode):
+    if mode in CP_CONTROL_MODES:
+        return mode - 15
+    return mode - 10 if mode in CP_AUX_MODES else mode
+
+
 @dataclass(frozen=True, kw_only=True)
 class PairedPotential(Potential):
-    """CP packs the tag once, followed by electrode and independent voltage words."""
+    """CP packs one tag, electrode potential and a separately calibrated monitor."""
 
     wire_mode: int
     aux_zero: float
@@ -204,12 +217,12 @@ class PairedPotential(Potential):
         if (
             self.method != "CP"
             or self.channel != "E"
-            or self.wire_mode not in (11, 13, 14)
-            or self.wire_mode != self.mode + 10
+            or self.wire_mode not in CP_AUX_MODES
+            or cp_primary_mode(self.wire_mode) != self.mode
             or self.full_scale != 10.0
             or self.amplification != 1
         ):
-            raise ValueError("CP 双路电压标定或模式不匹配")
+            raise ValueError("CP 双路标定或模式不匹配")
         _check(self.aux_zero, "辅助 ADC 零点", -10.0, 10.0)
         _check(self.aux_gain, "辅助 ADC 增益", 1e-6, 1e6)
 
@@ -223,14 +236,16 @@ class PairedPotential(Potential):
 
     def sample(self, raw, index, charge):
         if len(raw) != self.size:
-            raise ValueError("缺少 CP 电极电位或辅助电压")
+            raise ValueError("缺少 CP 电极电位或辅助读数")
         pt = self.primary.sample(raw[: self.primary.size], index, charge)
         n = word(raw[self.primary.size :])
         if int.from_bytes(raw[self.primary.size :], "little") > 65535 * self.divider:
-            raise ValueError("CP 辅助电压原码超出 ADC 累加范围")
+            raise ValueError("CP 辅助原码超出 ADC 累加范围")
         v = single(
             offset_voltage(n, single(self.divider), self.full_scale, single(self.aux_zero))
             / single(self.aux_gain)
         )
-        # In the dual CP routine both voltage inputs have negative polarity.
+        # 0x753294..0x7532d2 inverts both auxiliary inputs. 0x75340d
+        # reports the mode-205 value in A without another range multiplier.
+        # The value at 0x753839 is not the programmed current.
         return replace(pt, counts=pt.counts + (n,), volts=pt.volts + (v,), values=pt.values + (-v,))

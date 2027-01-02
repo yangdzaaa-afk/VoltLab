@@ -43,6 +43,7 @@ def _settings(form, us, rows):
         high_hold=form.num("highT", 0),
         timed=d["switch"] == "time",
         auxiliary=form.is_on("aux"),
+        control_current=d["aux"] == "current",
         **limits,
     )
 
@@ -100,7 +101,9 @@ def assessed_clock(form, dt, rows=None):
             form.recording.append(
                 ("限位保持", f"电流 · {plan.current_count:,} 点" if plan.timed else "记录电流")
             )
-        if form.is_on("aux"):
+        if plan.control_current:
+            form.recording.append(("控制电流监视", "与电位同步 · 原厂标度 A，和设定电流分列"))
+        elif form.is_on("aux"):
             form.recording.append(("辅助电压", "与电位同步 · 独立标定，不做参比换算"))
     elif form.tech == "psa":
         if plan.depositing:

@@ -43,6 +43,7 @@ def test_probe_distinguishes_unsupported_options_from_compatible_combinations():
 
     assert state("cv", "auto", "on") == "primary"
     assert state("cp", "aux", "on") == "calibration"
+    assert state("cp", "aux", "current") == "calibration"
     assert state("ecn", "signal", "i") == "primary"
     assert "单频" in state("eis", "impedance", "single")
     assert "恒流" in state("eis", "impedance", "galv")

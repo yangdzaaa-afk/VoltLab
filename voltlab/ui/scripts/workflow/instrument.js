@@ -951,6 +951,13 @@ function sampleIntervalLabel(seconds) {
 }
 
 function showTimedStorage(box, program) {
+  if (program.controlCurrent) {
+    box.append(el('p', instrumentLabel(
+      '同步记录控制电流监视值（原厂标度 A）。与设定电流分列，按电流上限保护，不参与电量积分。实物标度待独立核验。',
+      'Record the current monitor in native A separately from the setpoint. The current limit applies. Excluded from charge integration. Physical scaling awaits independent verification.',
+    )))
+    return
+  }
   if (program.auxiliaryVoltage) {
     if (program.method === 'CP') {
       box.append(el('p', instrumentLabel(

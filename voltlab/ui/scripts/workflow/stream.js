@@ -112,6 +112,11 @@ function liveMeasurementText(readout) {
     values.push(currentLabel + current + (overload ? streamLabel('（溢出）', " (overflow)") : ''))
     details.push(streamKnown(source) + '：' + current + '（' + streamKnown(sign) + '）')
   }
+  if (Number.isFinite(readout.controlCurrent?.value)) {
+    const current = streamLabel('控制电流监视 ', 'Current monitor ') + fmt(readout.controlCurrent.value * 1e3) + ' mA'
+    values.push(current)
+    details.push(current + streamLabel(' · 原厂标度，未计入电量', ' · Native scale, excluded from charge'))
+  }
   if (Number.isFinite(readout.auxiliaryVoltage?.value)) {
     const voltage = streamLabel('辅助电压 ', 'Aux voltage ') + fmt(readout.auxiliaryVoltage.value) + ' V'
     values.push(voltage)
@@ -675,7 +680,7 @@ const signalInput = (() => {
           streamLabel(' 点', " points"),
         timing ? streamLabel('已收 ', 'Received ') + timing.complete.toLocaleString() + streamLabel(' 个完整窗', ' complete windows') : '',
         timing ? streamLabel('逻辑时间 ', 'Logical time ') + seconds(timing.logical) + ' / ' + seconds(timing.target) : '',
-        separate ? phaseSummary(s) : Number.isFinite(info.readout?.auxiliaryVoltage?.value)
+        separate ? phaseSummary(s) : Number.isFinite(info.readout?.auxiliaryVoltage?.value ?? info.readout?.controlCurrent?.value)
           ? streamLabel('2 路输入 · 1 条主曲线', '2 inputs · 1 primary curve')
           : s.channels + streamLabel(' 路', " channels"),
         s.waiting && s.pendingBytes ? streamLabel('下个点 ', "Next point ") + s.pendingBytes + '/' + s.sampleBytes + streamLabel(' 字节', " bytes") : '',

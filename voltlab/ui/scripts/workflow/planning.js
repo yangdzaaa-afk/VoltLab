@@ -149,6 +149,12 @@ function planCatalogLabel(zh) {
   return planLabel(zh, Object.hasOwn(planCatalogLabels, zh) ? planCatalogLabels[zh] : zh)
 }
 function planChoices(pairs, tech, key, saved) {
+  if (tech === 'cp' && key === 'aux')
+    return [
+      ['off', planLabel('关闭', 'Off')],
+      ['on', planLabel('外部电压', 'External voltage')],
+      ['current', planLabel('控制电流监视', 'Current control')],
+    ]
   if (tech === 'step' && key === 'electrode' && saved === 'on')
     pairs = pairs.filter(([value]) => value === 'on')
   if (key === 'bias') {

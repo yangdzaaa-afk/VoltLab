@@ -209,9 +209,9 @@ CATALOG = {
     "cp": Scope(
         "chronopotentiometry",
         "chronopotentiometry",
-        "时间或电位优先、保持、电流方向及辅助电压",
+        "时间或电位优先、保持、辅助电压或控制电流监视",
         "短周期缓存和辅助输入下的保持组合受限",
-        "换向阈值、保持电流与辅助电压极性",
+        "换向阈值、辅助电压极性与控制电流监视的独立标定",
     ),
     "cpcr": Scope(
         "current_ramp",

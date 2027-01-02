@@ -179,6 +179,12 @@ class LiveReadout:
             aux = _last(src.get(AUXILIARY_VOLTAGE), len(x))
             if aux is not None:
                 result["auxiliaryVoltage"] = dict(value=aux, source=AUXILIARY_VOLTAGE)
+        if method == "CP":
+            from voltlab.acquisition.decoders.potential_adc import CONTROL_CURRENT
+
+            monitor = _last(src.get(CONTROL_CURRENT), len(x))
+            if monitor is not None:
+                result["controlCurrent"] = dict(value=monitor, source=CONTROL_CURRENT)
         if method == "ECN":
             from voltlab.data import noise
 

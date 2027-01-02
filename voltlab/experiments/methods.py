@@ -179,6 +179,14 @@ for key, label, choices in [
     FIELDS[key] = (label, choices[0][0])
     OPTIONS[key] = choices
 
+
+def option_choices(tech, key):
+    """Choices for one technique, even if another method shares its field name."""
+    if (tech, key) == ("cp", "aux"):
+        return (("off", "关闭"), ("on", "外部电压"), ("current", "控制电流监视"))
+    return OPTIONS.get(key, ())
+
+
 VOLTAGES = "ei el eh ef endE pre clean clean2 e1 e2 e3 e4 peak ret stay ox red".split()
 METHODS = {k: (name, keys.split()) for group in GROUPS.values() for k, name, keys in group}
 

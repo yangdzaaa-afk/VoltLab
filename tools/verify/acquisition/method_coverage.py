@@ -13,7 +13,16 @@ from tests.desktop.method_cases import example
 from tools.check import FAMILIES, ROOT
 from voltlab.data import impedance_bands
 from voltlab.experiments import sample_route
-from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
+from voltlab.experiments.methods import (
+    CODES,
+    FIELDS,
+    GROUPS,
+    LABELS,
+    METHODS,
+    PAGES,
+    VOLTAGES,
+    option_choices,
+)
 from voltlab.experiments.native_program import compile_requests
 from voltlab.experiments.profiles import Profile
 
@@ -70,7 +79,7 @@ def switches(tech):
     enforcement from a successful parse. Never change a user's plan.
     """
     for key in METHODS[tech][1]:
-        for value, label in OPTIONS.get(key, ()):
+        for value, label in option_choices(tech, key):
             if key == "bias" and (value == "range" or tech in ("acv", "shacv") and value == "below001"):
                 # Simulation-only or not present on the method's menu.
                 continue

@@ -33,7 +33,7 @@ def parameters(plan, rows, ratio, envelope):
                 aux_gain=aux[0]["gain"],
             )
             if voltage.size != plan.frame_width:
-                raise ValueError("CP 双路电压帧格式不一致")
+                raise ValueError("CP 双路帧格式不一致")
         if plan.current_count:
             hold = plan.channel(coeff, True)
             for slot, count in ((4, plan.counts[3]), (6, plan.counts[2])):
@@ -152,8 +152,14 @@ class CurrentState:
                     raise ValueError("实测电位超出接线保护范围")
                 if (p.method != "CP" or p.timed) and not p.low <= v <= p.high:
                     raise ValueError("实测电位超出方案限值，保留触发原码")
-        if self.paired and len(point.volts) == 2 and abs(point.volts[1]) >= spec.full_scale * 0.98:
-            raise ValueError("CP 辅助电压超出 ADC 有效量程")
+        if self.paired and len(point.volts) == 2:
+            second = int.from_bytes(data[end:], "little")
+            actual = ((second - middle) * spec.full_scale / middle - spec.aux_zero) / spec.aux_gain
+            peak = max(abs(point.volts[1]), abs(actual))
+            if peak >= spec.full_scale * 0.98:
+                raise ValueError("CP 辅助读数超出 ADC 有效量程")
+            if p.control_current and peak >= self.envelope["maxCurrentA"]:
+                raise ValueError("CP 控制电流监视值达到核准限值")
 
     def inspect_prefix(self, data):
         """Check the electrode before waiting for the auxiliary input."""
@@ -341,6 +347,12 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
     decoder = CurrentState(plan, voltage, hold, envelope)
     trace["applied_request_sha256"] = sha256(packet).hexdigest()
     trace["applied_setup_sha256"] = sha256(b"".join(pkt for pkt, _ in plan.setup)).hexdigest()
+    if plan.method == "CP" and (
+        plan.timing.mode != program["mode"]
+        or plan.control_current != bool(program.get("controlCurrent"))
+        or (plan.auxiliary and not plan.control_current) != bool(program.get("auxiliaryVoltage"))
+    ):
+        raise ValueError("CP 同步记录方式与核准的方案不符")
     if trace["applied_setup_sha256"] != program["setupSha256"]:
         raise ValueError("恒流配置与已核对计划不一致")
     series = trace["series"] = dict(

@@ -424,3 +424,84 @@ def test_cp_pair_rejects_conflicting_settings_and_missing_calibration(api, sampl
     plan, _, _ = sample_route.resolve(cp_pair())
     with pytest.raises(ValueError, match="标定"):
         parameters(plan, [dict(channel=1, span=10.0, zero=0, gain=1)], 1.0, {})
+
+
+@pytest.mark.parametrize("dt,mode,size", [(".000625", 16, 6), (".001", 18, 7), (".05", 19, 9)])
+def test_cp_control_current_is_separate_from_setpoint(api, sample, dt, mode, size):
+    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+    from voltlab.acquisition.decoders.potential_adc import CONTROL_CURRENT
+    from voltlab.experiments.native_program import describe
+    from voltlab.workflow import sample_bytes, sequence_receipt
+    from voltlab.workflow.live_readout import LiveReadout
+
+    wires, rows = sample
+    row = experiment(
+        aux="current",
+        lowT="0",
+        highT="0",
+        dt=dt,
+        cathTime=str(20 * float(dt)),
+        anTime=str(10 * float(dt)),
+    )
+    rows[:] = [row]
+    preview = describe(row)
+    assert preview["controlCurrent"] and "auxiliaryVoltage" not in preview
+    g = ok(api, "deviceQueueReview", dict(title="Controller monitor", samples=rows))
+    confirm = confirmed(api, g)
+    _, out = finished(api, confirm, next_(api, confirm))
+    assert out["state"] == "complete", (out, api._session.error)
+    (wire,) = wires
+    step = worklist.load(g["key"])["steps"][0]
+    items, opts, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    assert opts["conditionsFrom"] == row and state == "complete"
+    [(name, (kind, x, y, _))] = items
+    assert kind == "V" and len(x) == len(y) == 30
+    assert name.metadata["采样模式"] == mode and name.metadata["每点字节数"] == size
+    assert int.from_bytes(wire.primary[42:44], "little") == mode
+    assert sample_bytes._words(name, len(x), size).tobytes() == b"".join(wire.words[:-1])
+    assert wire.words[-1] == b"\x63" and wire.at == len(wire.events)
+    assert VOLTAGE not in name.source and "电流 / A" not in name.source
+    assert name.source["设定电流 / mA"][0] == -0.05
+    # The 4-byte accumulation passes through a native single before
+    # midpoint subtraction (unlike the exact integer used by the guard).
+    divider = 1 if mode == 16 else int.from_bytes(wire.primary[46:48], "little")
+
+    def monitor(delta):
+        adc = float(np.float32((32768 + delta) * divider))
+        return float(np.float32((32768 * divider - adc) * 10 / (32768 * divider)))
+
+    assert list(name.source[CONTROL_CURRENT]) == [monitor(1)] * 20 + [monitor(-1)] * 10
+    readout = LiveReadout("check").values(items, dict(method="CP", channel=0))
+    assert readout["controlCurrent"]["value"] == name.source[CONTROL_CURRENT][-1]
+    assert "auxiliaryVoltage" not in readout and "charge" not in readout
+    assert readout["potential"]["rhe"] == pytest.approx(y[-1] + 0.3)
+
+
+@pytest.mark.parametrize("sample", ["monitor-trip"], indirect=True)
+def test_monitor_limit_retains_raw_and_stops_queue(api, sample):
+    wires, rows = sample
+    rows[:] = [experiment(aux="current", lowT="0", highT="0"), experiment("istep")]
+    g = ok(api, "deviceQueueReview", dict(title="Current limit", samples=rows))
+    p = confirmed(api, g)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "stopped" and out["error"] and not api.call("deviceQueueAdvance", p)["ok"]
+    run = api._session
+    (wire,) = wires
+    assert run.count == 4 and run.trace["closed"] and wire.at == len(wire.events)
+    rejected = run.trace["series"]["rejected"]
+    assert rejected["raw_hex"] == wire.words[4].hex() and "控制电流监视" in rejected["error"]
+    assert sessions.load(run.path)[2] == "incomplete"
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+
+
+def test_control_current_mode_is_cp_only_and_respects_shared_input():
+    from tests.desktop.test_sample_route import design
+
+    row = design()
+    row["fields"]["aux"] = "current"
+    with pytest.raises(ValueError):
+        sample_route.resolve(row)
+    with pytest.raises(ValueError, match="保持"):
+        sample_route.resolve(experiment(aux="current"))
+    with pytest.raises(ValueError, match="0.5 ms"):
+        sample_route.resolve(experiment(aux="current", lowT="0", highT="0", dt=".00049"))

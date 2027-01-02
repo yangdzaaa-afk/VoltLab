@@ -441,12 +441,14 @@ class SampleStream(Stream):
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
                 spec, fields, sample_route.scan_bounds(fields)
             )
-        if self.program.get("auxiliaryVoltage"):
+        if self.program.get("auxiliaryVoltage") or self.program.get("controlCurrent"):
             self.info.update(
                 {
                     "辅助 ADC 零点 / V": spec.aux_zero,
                     "辅助 ADC 增益": spec.aux_gain,
-                    "辅助输入": "同步外部电压，不做参比换算，不计入电量",
+                    "辅助输入": "同步控制电流监视，原厂标度 A，不代替设定电流，不计入电量"
+                    if self.program.get("controlCurrent")
+                    else "同步外部电压，不做参比换算，不计入电量",
                 }
             )
         self.info.update(

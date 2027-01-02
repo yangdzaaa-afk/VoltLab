@@ -5,10 +5,10 @@ wire order as well, including the partial average that is missing from the
 native plot at the end of some long runs.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..decoders.adc import single
-from ..decoders.potential_adc import Potential
+from ..decoders.potential_adc import CP_AUX_MODES, CP_CONTROL_MODES, Potential, cp_primary_mode
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
 from . import current_ramp as cr
@@ -161,8 +161,8 @@ def split_tagged(raw, voltage, current=None, *, capacity=4000):
 
 
 def frame_size(mode):
-    pair = mode in (11, 13, 14)
-    base = mode - 10 if pair else mode
+    pair = mode in CP_AUX_MODES
+    base = cp_primary_mode(mode)
     if base not in (1, 2, 3, 4):
         raise ValueError("未知 CP 帧格式")
     return 1 + int(base == 1) + max(2, base) * (2 if pair else 1)
@@ -258,11 +258,15 @@ class Chronopotentiometry:
 
     @property
     def auxiliary(self):
-        return self.timing.mode in (11, 13, 14)
+        return self.timing.mode in CP_AUX_MODES
+
+    @property
+    def control_current(self):
+        return self.timing.mode in CP_CONTROL_MODES
 
     @property
     def primary_mode(self):
-        return self.timing.mode - 10 if self.auxiliary else self.timing.mode
+        return cp_primary_mode(self.timing.mode)
 
     @property
     def frame_width(self):
@@ -339,19 +343,27 @@ def cp(
     shared=True,
     positive="anodic",
     auxiliary=False,
+    control_current=False,
 ):
     """Signed mA as in the planner. The native second field has the opposite sign."""
     if type(timed) is not bool or type(shared) is not bool or positive not in ("anodic", "cathodic"):
         raise ValueError("请核对切换优先级、量程与显示方向")
     times = (cathodic_time, anodic_time, low_hold, high_hold)
-    if type(auxiliary) is not bool:
-        raise ValueError("请核对 CP 辅助输入设置")
+    if (
+        type(auxiliary) is not bool
+        or type(control_current) is not bool
+        or (auxiliary and control_current)
+    ):
+        raise ValueError("CP 只允许选择一种同步辅助输入")
+    auxiliary = auxiliary or control_current
     if auxiliary and (low_hold or high_hold):
-        raise ValueError("CP 同步辅助电压与电位保持共用输入，请取消辅助输入或将高低电位保持时间均设为零")
+        raise ValueError("CP 同步辅助信号与电位保持共用输入，请取消辅助输入或将高低电位保持时间均设为零")
     if auxiliary and (type(sample_us) is not int or sample_us < 500):
         raise ValueError("CP 同步辅助输入要求记录间隔至少 0.5 ms")
     t, counts, vcount, icount = _schedule(times, segments, first, sample_us, auxiliary=auxiliary)
     codes, outputs, initial, peak = _drives(cathodic, anodic, shared or t.mode in (1, 2, 11))
+    if control_current:
+        t = replace(t, mode=t.mode + 5)
     span, amp = cr.input_range(low, high)
     if icount or auxiliary:
         span, amp = 10.0, 1

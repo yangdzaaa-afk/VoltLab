@@ -16,6 +16,7 @@ def main(
     current=False,
     daily=False,
     auxiliary_cp=False,
+    control_current_cp=False,
     current_stop=False,
     hold_stop=False,
     impedance=False,
@@ -60,6 +61,7 @@ def main(
     sine_bias=False,
 ):
     current_stop = current_stop or hold_stop
+    auxiliary_cp = auxiliary_cp or control_current_cp
     current = current or current_stop or auxiliary_cp
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
@@ -80,8 +82,9 @@ def main(
     from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for as quiet_row
 
+    channel = "current" if control_current_cp else "on"
     cp_row = experiment(
-        switch="potential", **({"aux": "on", "lowT": "0", "highT": "0"} if auxiliary_cp else {})
+        switch="potential", **({"aux": channel, "lowT": "0", "highT": "0"} if auxiliary_cp else {})
     )
 
     def row_for(tech, seconds):
@@ -1467,6 +1470,8 @@ def main(
             return
         if current:
             label = "同步记录辅助输入电压" if auxiliary_cp else "保持期间的实测电流"
+            if control_current_cp:
+                label = "同步记录控制电流监视值"
             assert not calls and ev(visible(label)) and ev(visible("-0.05 mA"))
             assert ev(visible("接受 CP 按电位换向"))
             click("#body input[type=checkbox]")
@@ -1504,9 +1509,10 @@ def main(
                 print("Stopped CP reopened", run.count, flush=True)
                 return
             if auxiliary_cp:
+                signal = "控制电流监视" if control_current_cp else "辅助电压"
                 until(
-                    "playing && $('live').textContent.includes('辅助电压') && $('live').textContent.includes('V vs. RHE')",
-                    "恒流同步电压读数",
+                    f"playing && $('live').textContent.includes('{signal}') && $('live').textContent.includes('V vs. RHE')",
+                    "恒流同步读数",
                 )
                 print("CP live", ev("$('live').innerText"), flush=True)
             until(
@@ -1521,9 +1527,12 @@ def main(
             assert state == "complete" and opts["conditionsFrom"]["currentBasis"] == "density"
             if auxiliary_cp:
                 from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+                from voltlab.acquisition.decoders.potential_adc import CONTROL_CURRENT
 
-                assert opts["conditionsFrom"]["fields"]["aux"] == "on"
-                assert len(items) == 1 and len(items[0][0].source[VOLTAGE]) == len(items[0][1][1]) == 10
+                assert opts["conditionsFrom"]["fields"]["aux"] == channel
+                key = CONTROL_CURRENT if control_current_cp else VOLTAGE
+                assert len(items) == 1 and len(items[0][0].source[key]) == len(items[0][1][1]) == 10
+                assert (VOLTAGE if control_current_cp else CONTROL_CURRENT) not in items[0][0].source
             else:
                 assert [len(d[1]) for _, d in items] == [10, 6]
             assert items[0][0].source["设定电流 / mA"][0] == -0.05
@@ -1834,6 +1843,9 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--current-stop", action="store_true", help="Reopen a CP stop after its first voltage reading"
+    )
+    mode.add_argument(
+        "--control-current-cp", action="store_true", help="Check the independent CP current monitor"
     )
     mode.add_argument("--auxiliary-cp", action="store_true", help="Check synchronous CP voltage pairs")
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")

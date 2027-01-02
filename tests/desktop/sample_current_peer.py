@@ -44,7 +44,7 @@ def transcript(row, fault=None):
     del wire.events[15 + 6 * 3 :]
     wire.fault = fault
     coeff = [dict(channel=1, zero=0.0, gain=1.0, span=s) for s in (10.0, 2.5)]
-    if program.get("auxiliaryVoltage"):
+    if program.get("auxiliaryVoltage") or program.get("controlCurrent"):
         coeff.append(dict(channel=2, span=10.0, zero=0.0, gain=1.0))
     v, _, _, wire.primary = parameters(plan, coeff, 1.0, replay.review(row, program))
 
@@ -59,6 +59,9 @@ def transcript(row, fault=None):
             word += int((32768 + 256 + len(wire.words) % 5) * v.divider).to_bytes(
                 max(2, v.mode), "little"
             )
+        if program.get("controlCurrent"):
+            delta = 4 if fault == "monitor-trip" and len(wire.words) == 4 else 1 - 2 * tag
+            word += int((32768 + delta) * v.divider).to_bytes(max(2, v.mode), "little")
         return word
 
     for pkt, _ in plan.setup:
@@ -117,6 +120,7 @@ def transcript(row, fault=None):
         "wrong-tag",
         "overvoltage",
         "primary-trip",
+        "monitor-trip",
         "terminal",
         "partial",
         "hold-limit",

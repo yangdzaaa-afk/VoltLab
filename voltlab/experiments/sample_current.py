@@ -95,7 +95,13 @@ def resolve(audit):
             setupSha256=sha256(b"".join(q for q, _ in p.setup)).hexdigest(),
             hardwareVerified=False,
             requiresDeviceRatio=bool(holds),
-            **(dict(auxiliaryVoltage=True) if cp and p.auxiliary else {}),
+            **(
+                dict(controlCurrent=True)
+                if cp and p.control_current
+                else dict(auxiliaryVoltage=True)
+                if cp and p.auxiliary
+                else {}
+            ),
         ),
         audit,
     )

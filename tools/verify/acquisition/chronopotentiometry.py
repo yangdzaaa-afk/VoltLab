@@ -2,6 +2,7 @@
 
 import argparse
 import struct
+from itertools import product
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
@@ -125,7 +126,10 @@ class PairedHost(TaggedHost):
 
     def settings_boundary(self):
         super().settings_boundary()
-        self.put(OBJ + 0x19B4, 1)
+        # 713/204 writes form +0x40, 713/205 writes +0x10 (0x6D09D6).
+        # 0x4E64E9..0x4E6501 transfers these to two separate run flags.
+        self.put(OBJ + 0x19B4, int(not self.plan.control_current))
+        self.put(OBJ + 0x1008, int(self.plan.control_current))
 
     def paired(self, p):
         from voltlab.acquisition.sample_current import parameters
@@ -195,7 +199,7 @@ def verify_pairs(exe):
         500000000,
     ):
         for first in ("a", "c"):
-            for timed in (True, False):
+            for timed, monitor in product((True, False), repeat=2):
                 dt = us / 1e6
                 plan = cp.cp(
                     0.005,
@@ -209,7 +213,8 @@ def verify_pairs(exe):
                     high=0.83,
                     shared=us < 667 or first == "c",
                     timed=timed,
-                    auxiliary=True,
+                    auxiliary=not monitor,
+                    control_current=monitor,
                 )
                 points += host.paired(plan)
                 count += 1

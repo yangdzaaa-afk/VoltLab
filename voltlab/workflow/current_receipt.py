@@ -9,7 +9,7 @@ from voltlab.acquisition import sample_current as driver
 from voltlab.acquisition import trailer
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
-from voltlab.workflow.current_sample import columns, raw_fields, values, width
+from voltlab.workflow.current_sample import columns, monitor_column, raw_fields, values, width
 from voltlab.workflow.incoming import measurement
 
 
@@ -116,18 +116,21 @@ def _verify_words(items, program, audit, size, state):
     labels = [columns(program, j, offset, area) for j in range(len(items))]
     parts = raw_fields(program)
     from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+    from voltlab.acquisition.decoders.potential_adc import CONTROL_CURRENT
 
+    signal = monitor_column(program)
     for name, (_, x, _, _) in items:
-        if bool(program.get("auxiliaryVoltage")) != (VOLTAGE in name.source):
-            raise ValueError("CP 辅助电压与计划不符")
-        if VOLTAGE in name.source and (
-            len(name.source[VOLTAGE]) != len(x)
+        found = {VOLTAGE, CONTROL_CURRENT}.intersection(name.source)
+        if found != ({signal} if signal else set()):
+            raise ValueError("CP 辅助信号与计划不符")
+        if signal and (
+            len(name.source[signal]) != len(x)
             or name.metadata.get("采样模式") != state.voltage.wire_mode
             or name.metadata.get("辅助 ADC 零点 / V") != state.voltage.aux_zero
             or name.metadata.get("辅助 ADC 增益") != state.voltage.aux_gain
             or name.metadata.get("每点字节数") != width(program)
         ):
-            raise ValueError("CP 辅助电压原码或独立标定不符")
+            raise ValueError("CP 辅助原码或独立标定不符")
     last = 0
     for order in range(1, size + 1):
         for j, (name, (_, x, y, _)) in enumerate(items):

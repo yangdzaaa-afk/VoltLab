@@ -14,7 +14,7 @@ from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
 from voltlab.experiments.current_design import assessed_clock
 from voltlab.experiments.current_units import current_rebase
-from voltlab.experiments.methods import FIELDS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
+from voltlab.experiments.methods import FIELDS, LABELS, METHODS, PAGES, VOLTAGES, option_choices
 from voltlab.experiments.step_values import steps
 
 
@@ -71,7 +71,7 @@ class Profile:
                 raise ValueError("请填写" + self.label(key))
             if key in VOLTAGES:
                 self.volts(key)
-            elif key in OPTIONS and field not in dict(OPTIONS[key]):
+            elif (choices := option_choices(k, key)) and field not in dict(choices):
                 raise ValueError("请核对" + self.label(key))
         self.quiet = self.num("qt", 0, 100000) if "qt" in self.opts else 0
         if "sens" in self.opts:
