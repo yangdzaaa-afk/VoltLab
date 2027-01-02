@@ -446,21 +446,47 @@ OCP_FILTERS = tuple(
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class OpenCircuit(Program):
+    count_end: bool
+
+
+def _ends_by_count(t, seconds):
+    # 0x759625 exits only buffered modes at the received count. The
+    # binary32 running clock at 0x759D04 may have sent ESC first. It is
+    # independent of the final, evenly spaced time axis in the record.
+    if t.mode not in (0, 1):
+        return False
+    clock = 0.0
+    for _ in range(t.count):
+        clock = single(clock + t.interval)
+    return clock < single(seconds)
+
+
 def open_circuit(interval, seconds):
     """Open circuit is a voltage input. Neither alert bounds nor area drive the DAC."""
-    if not 0.0025 <= interval <= 50 or not 1 <= seconds <= 500000:
+    if not 1e-6 <= interval <= 50 or not 0.001 <= seconds <= 500000:
         raise ValueError("开路电位间隔或记录时长不在原厂设置范围内")
     # Cache only the physical timing and accumulation constants. The count
     # is a separate pair of words derived from the requested full duration.
-    t = timing(interval, 2 * interval, single(0.00199999) / 6, 60000, 2e-6, 0.0001, 50)
-    if t.mode not in (2, 4, 5) or (
-        interval < 0.01 and abs(interval * 10000 - round(interval * 10000)) > 1e-7
-    ):
-        raise ValueError("原厂会调整此开路采样间隔。10 ms 以下请按 0.1 ms 步进输入")
+    t = timing(interval, 2 * interval, single(0.00199999) / 6, IT_BUFFER_POINTS, 2e-6, 0.0001, 50)
+    us = round(t.interval * 1e6)
+    if interval < 0.01 and abs(interval * 1e6 - us) > 1e-7:
+        raise ValueError(
+            "原厂会调整此开路采样间隔。10、100、1000 µs 以内分别按 1、5、50 µs 步进，1–10 ms 按 0.1 ms 步进"
+        )
     n = int(single(seconds) / t.interval + single(0.01))
     if not 2 <= n <= 0xFFFFFFFF:
         raise ValueError("开路电位至少需要两个完整采样间隔")
-    t = replace(t, count=n)
+    if t.mode in (0, 1) and n > IT_BUFFER_POINTS:
+        raise ValueError("开路仪器缓存超过 262120 点，原厂会放大间隔。请明确调整间隔或时长")
+    t = replace(t, count=n, low=1, high=0) if t.mode == 0 else replace(t, count=n)
     band = sum(t.interval >= edge for edge in OCP_FILTERS)
-    setup = ocpt_run.filter_setup((3, 5, 6, 7, 7)[band], 4 + band)
-    return Program(t, setup, ocpt_run._series(t), ocpt_run.finish())
+    if us < 1000:
+        pole = 1 if us < 10 else 2 if us < 100 else 3
+        setup = ocpt_run.filter_setup(pole, pole, band=0 if us < 10 else 6)
+    else:
+        setup = ocpt_run.filter_setup((3, 5, 6, 7, 7)[band], 4 + band)
+    return OpenCircuit(
+        t, setup, ocpt_run._series(t), ocpt_run.finish(), count_end=_ends_by_count(t, seconds)
+    )

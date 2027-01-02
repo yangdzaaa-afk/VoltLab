@@ -193,7 +193,9 @@ def verify_sample(exe):
         for code in range(1, 10):
             plan = case(code, 0.137, 11.645)
             samples += h.compare(plan, ratio, selector=0)
-        for dt, duration in ((0.5, 86400), (0.1, 100000)):
+        for code, dt in ((1, 0.01), (8, 0.0125), (9, 0.0999)):
+            samples += h.compare(case(code, dt, 10.0), ratio, selector=0)
+        for dt, duration in ((0.5, 86400), (0.1, 100000), (0.02, 100000)):
             plan = case(3, dt, duration)
             assert plan.spec.length == round(duration / dt)
             large += h.compare(plan, ratio, selector=0, prefix=5)

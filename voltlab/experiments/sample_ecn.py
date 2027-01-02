@@ -84,6 +84,8 @@ def resolve(audit):
         raise ValueError("ECN 的实际采样数与方案预览不符")
     if p.count < 2:
         raise ValueError("噪声曲线和统计需要至少两个独立采样点，请延长测量或缩短间隔")
+    if p.count > 5_000_000:
+        raise ValueError("ECN 记录超过本机单次采集 500 万点容量，未改变输入间隔或时长")
     return (
         p,
         dict(

@@ -674,14 +674,14 @@ class Profile:
         k = self.tech
         duration = self.num(
             "duration",
-            {"ecn": 10, "ocp": 1, "impt": 1}.get(k, 0.001),
+            {"ecn": 10, "impt": 1}.get(k, 0.001),
             {"it": 10_000_000, "be": 100_000_000, "ecn": 100_000}.get(k, 500_000),
         )
         dt = (
             self.num("zdt", 1, 20000)
             if k == "impt"
             else self.num(
-                "dt", *{"it": (1e-6, 50), "ocp": (0.0025, 50), "ecn": (0.1, 10), "be": (0.01, 100)}[k]
+                "dt", *{"it": (1e-6, 50), "ocp": (1e-6, 50), "ecn": (0.01, 10), "be": (0.01, 100)}[k]
             )
         )
         if dt > duration and k != "be":
@@ -696,6 +696,10 @@ class Profile:
         self.note = f"每 {dt:g} s 记录一次"
         self.duration = self.quiet + duration
         if k in ("ocp", "ecn"):
+            if self.samples > 5_000_000:
+                self.warnings.append("超出本机单次采集 500 万点容量。请确认时长与采样间隔，原设置未改变")
+            if k == "ocp" and dt < 0.00035:
+                self.notes.append("高速开路电位先在仪器缓存，再回传读数。电位提醒依据收到的数据更新")
             self.add(self.quiet, 0)
             self.add(self.duration, self.samples)
             self.axis = "Sampling intervals"

@@ -39,6 +39,8 @@ def review(api, sample, row):
         {},
         dict(signal="i", gain="1", dt=".153", qt="0", sens="1e-3"),
         dict(signal="e", gain="1000", dt="1", sens="1e-9"),
+        dict(dt=".01", duration="10"),
+        dict(dt=".0999", duration="10", signal="i", gain="1"),
     ],
 )
 def test_noise_capture(api, sample, fields):
@@ -180,6 +182,7 @@ def test_corrupt_aligned_trace_and_baseline_reject_handoff(api, sample):
     "dt,seconds,n,divider",
     [
         (".1", "100000", 1_000_000, 24750),
+        (".02", "100000", 5_000_000, 4750),
         (".5", "86400", 172800, 124750),
         (".137", "11.645", 85, 34000),
     ],
@@ -196,7 +199,7 @@ def test_sample_clock_and_plan_size(dt, seconds, n, divider):
     "fields",
     [
         dict(duration="100001"),
-        dict(dt=".0999"),
+        dict(dt=".00999"),
         dict(dt="10.01"),
         dict(qt="-1"),
         dict(sens="1e-10"),
@@ -207,3 +210,13 @@ def test_sample_clock_and_plan_size(dt, seconds, n, divider):
 def test_invalid_sampling_or_missing_second_point(fields):
     with pytest.raises(ValueError):
         sample_route.resolve(experiment(**fields))
+
+
+def test_ecn_unabridged_clock_and_local_record_limit():
+    from voltlab.experiments.sample_ecn import compile_fields
+
+    row = experiment(dt=".01", duration="100000")
+    p = compile_fields(row["fields"])
+    assert p.count == 10_000_000 and p.divider == 2250
+    with pytest.raises(ValueError, match="500 万点"):
+        sample_route.resolve(row)

@@ -12,7 +12,7 @@ from voltlab.acquisition.decoders.adc import ExtendedChannel, single
 def compare(h, dt, n):
     p = open_circuit(dt, n * dt)
     t = p.timing
-    div = 1 if t.mode == 2 else t.low + 65536 * t.high
+    div = 1 if t.mode <= 2 else t.low + 65536 * t.high
     ch = ExtendedChannel(
         "OCPT", t.mode, t.count, 10.0, single(0.007), single(0.993), single(9.8), t.interval, divider=div
     )
@@ -29,11 +29,12 @@ def compare(h, dt, n):
     for i, (_, delay) in enumerate(cmds, 1):
         if delay:
             waits.append((i, delay))
-        if i == 25:
+        if i == 25 and not p.count_end:
             waits.extend([(i, 100), (i, 100)])
     assert waits == h.waits and h.used == n * ch.size
     assert h.tx == b"".join(
-        cmd + (b"\x1b\x1b" if j == 25 else b"") for j, (cmd, _) in enumerate(h.records, 1)
+        cmd + (b"\x1b\x1b" if j == 25 and not p.count_end else b"")
+        for j, (cmd, _) in enumerate(h.records, 1)
     )
     for i, (a, (b, _)) in enumerate(zip(arr, cmds)):
         if a != b:
@@ -63,6 +64,14 @@ def compare(h, dt, n):
 
 
 class Primary(Host):
+    def settings_boundary(self):
+        # Use the full original constructor's history and buffer boundaries.
+        # This probe stops before the first data word.
+        from .it_history import INITIAL
+
+        self.put(OBJ + 0x1348, INITIAL[0])
+        self.put(OBJ + 0x134C, INITIAL[1])
+
     def observe(self, em, addr, *args):
         if addr == 0x7595A7:
             self.halted = "before raw"
@@ -74,6 +83,8 @@ class Primary(Host):
 def verify(exe):
     forbid_serial()
     h = Host(exe)
+    short = [*range(1, 10), *range(10, 100, 5), *range(100, 1000, 50), *range(1000, 2500, 100)]
+    buffered = sum(compare(h, us / 1e6, max(100, 1000 // us + 1)) for us in short)
     grid = [k / 10000 for k in range(25, 101)] + [
         0.0101,
         0.01713,
@@ -96,6 +107,20 @@ def verify(exe):
     # The long series are stopped before the first byte, not a duration test.
     p = Primary(exe)
     totals = []
+    for dt in (1e-6, 0.0003):
+        p.init(dt, dt * 262120)
+        assert p.records[-1][0] == ECHO + open_circuit(dt, dt * 262120).request
+        # At the next point 21.02 doubles the spacing without asking.
+        # Verify what it sent, and that VoltLab won't replace the user's dt.
+        seconds = dt * 262121
+        p.init(dt, seconds)
+        assert p.records[-1][0] == ECHO + open_circuit(dt * 2, seconds).request
+        try:
+            open_circuit(dt, seconds)
+        except ValueError as exc:
+            assert "262120" in str(exc)
+        else:
+            raise AssertionError("超过原厂缓冲容量时必须提示实际间隔变化")
     for dt, duration in ((1, 86400), (0.05, 12000), (30, 500000), (0.005, 3600)):
         p.init(dt, duration)
         native = open_circuit(dt, duration)
@@ -106,7 +131,7 @@ def verify(exe):
         )
         assert p.records[-1][0] == ECHO + native.request
         totals.append(native.timing.count)
-    return len(grid), n, totals
+    return len(grid) + len(short), n + buffered, totals
 
 
 if __name__ == "__main__":

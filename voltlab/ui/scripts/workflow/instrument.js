@@ -1151,6 +1151,7 @@ function showSampleSteps(box, program, raw) {
 
 function showOpenCircuit(box, program) {
   const t = instrumentLabel
+  if (program.bufferedReadback) box.append(el('p', t('高速采样先存入仪器缓存。读数回传后才显示电位与提醒，不能用作实时截止。', 'High-speed readings are buffered. Values and alerts appear on readback and cannot act as real-time cutoffs.')))
   box.append(el('p', t('开路观测，不施加激励。提醒范围 ', 'Open circuit, no excitation. Alert range ') +
     program.alertLowV + ' → ' + program.alertHighV + t(' V（相对参比）。超出时标记读数，采集继续。', ' V vs. reference. Values outside these limits are flagged while recording continues.')))
   box.append(el('p', t('采样间隔 ', 'Interval ') + program.interval + ' s · ' + t('设定时长 ', 'Requested duration ') + program.durationSeconds +

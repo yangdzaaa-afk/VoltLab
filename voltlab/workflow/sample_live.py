@@ -98,7 +98,7 @@ class SampleStream(Stream):
             self.noise = ecn_sample.NoiseData(self.program, self.area)
             self.width, self.words = 5, self.noise.channels
         elif self.method == "OCPT":
-            self.width, self.words = self.native.timing.mode, 1
+            self.width, self.words = max(2, self.native.timing.mode), 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
         elif self.program.get("control") == "current":
             # Keep the entered decimal precision, as in the planned time axis.

@@ -34,7 +34,8 @@ def transcript(row, fault=None):
         wire.words[{"saturation": 4, "first": 0, "second": 1}[fault]] = int(65530 * ch.divider).to_bytes(
             ch.size, "little"
         )
-    wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
+    if not native.count_end or fault in ("stop", "saturation", "first", "second"):
+        wire.events.extend([(b"\x1b", b""), (b"\x1b", ocpt_run.MARKER)])
     if fault in ("prequeued", "inflight", "matching", "different"):
         word = wire.words[-1]
         if fault == "prequeued":

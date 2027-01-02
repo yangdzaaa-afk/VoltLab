@@ -90,9 +90,9 @@ def primary(channel, interval, points, amplification=1, positive="anodic", *, co
         type(channel) is not str
         or channel not in CHANNELS
         or type(interval) not in (int, float)
-        or not 0.1 <= interval <= 10
+        or not 0.01 <= interval <= 10
         or type(points) is not int
-        or not 1 <= points <= 1_000_000
+        or not 1 <= points <= 10_000_000
         or type(code) is not int
         or not 1 <= code <= 9
         or (

@@ -277,6 +277,11 @@ class Link:
             series.get("internal") is False
             and series.get("external_route", {}).get("slot") == 2
             or series.get("load") == "sample"
+            and series.get("input_only") is True
+            and series.get("spec", {}).get("method") == "OCPT"
+            and series["spec"].get("mode") in (0, 1)
+            and self.trace["stop"].get("sent") == 0
+            or series.get("load") == "sample"
             and series.get("external") is True
             and not impedance
         )

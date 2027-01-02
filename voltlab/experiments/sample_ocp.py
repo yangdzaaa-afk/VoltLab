@@ -26,6 +26,7 @@ def resolve(audit):
             control="open-circuit",
             points=t.count,
             mode=t.mode,
+            **(dict(bufferedReadback=True, endByCount=program.count_end) if t.mode in (0, 1) else {}),
             interval=interval,
             durationSeconds=duration,
             finalSeconds=single(t.interval * t.count),
@@ -53,7 +54,7 @@ def channel(native, rows):
         coeff["gain"],
         single(9.8),
         t.interval,
-        divider=1 if t.mode == 2 else t.low + 65536 * t.high,
+        divider=1 if t.mode <= 2 else t.low + 65536 * t.high,
     )
 
 
@@ -75,4 +76,14 @@ def execute(link, native, rows, ready, received, cancel):
             raise IOError("开路电位 ADC 已接近饱和，已停止并保留原码")
         received(raw, elapsed)
 
-    ocpt_run.receive(link, spec, native.setup, native.request, ready, checked, cancel, sample=True)
+    ocpt_run.receive(
+        link,
+        spec,
+        native.setup,
+        native.request,
+        ready,
+        checked,
+        cancel,
+        sample=True,
+        count_end=native.count_end,
+    )

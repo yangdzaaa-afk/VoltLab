@@ -32,8 +32,8 @@ def setup(interval):
     return filter_setup(FILTER[interval], FILTER[interval])
 
 
-def filter_setup(k, second):
-    filters = _packet(6, 1, 6, k)
+def filter_setup(k, second, *, band=6):
+    filters = _packet(6, 1, band, k)
     return (
         (filters, 100),
         (_packet(126, 0, second), 100),
@@ -260,6 +260,10 @@ def _collect(
         # The first word includes a startup conversion. Real arrival was
         # 188 ms at 100 ms/point and 989 ms at 500 ms/point.
         limit = perf_counter() + (2 if not index else 1) * frame.interval + 0.55
+        if timed_input and not index and spec.mode in (0, 1):
+            # The controller can hold every conversion until the last tick.
+            # Keep checking for cancellation on each bounded serial read.
+            limit += spec.length * spec.interval
         while len(partial) < frame.size:
             if cancel():
                 series.update(partial_bytes=len(partial), partial_hex=partial.hex())
@@ -380,9 +384,36 @@ def repeated_ocp_word(trace, spec, last):
     )
 
 
-def receive(link, spec, settings, request, ready, received, cancel, *, sample=False):
+def verify_count_end(trace):
+    """No ESC marker exists at the buffered count boundary. Require all fresh echoes."""
+    stop = trace["stop"]
+    packets = finish()
+    steps = trace["steps"][-len(packets) :]
+    if (
+        stop.get("sent") != 0
+        or stop.get("trailing_bytes") != 0
+        or stop.get("excess_bytes") != 0
+        or stop.get("partial_bytes", 0)
+        or stop.get("marker_bytes", 0)
+        or not 400 <= stop.get("quiet_ms", 0) <= 3500
+        or len(steps) != len(packets)
+        or any(
+            step.get("complete") is not True
+            or step.get("body_started") is not True
+            or step.get("request_hex") != packet.hex()
+            or [(pair.get("tx"), pair.get("rx")) for pair in step.get("echo", ())]
+            != [("55", "55"), ("AA", "AA")]
+            for step, (packet, _) in zip(steps, packets, strict=True)
+        )
+    ):
+        raise ValueError("缓冲开路采集收齐后仍有尾码或退出回显不符")
+
+
+def receive(link, spec, settings, request, ready, received, cancel, *, sample=False, count_end=False):
     """Shared OCPT protocol. The settings do not include a cell-on command."""
     series = link.trace["series"]
+    if count_end and not (sample and spec.method == "OCPT" and spec.mode in (0, 1)):
+        raise ValueError("只有开路缓冲采集可以按点数自然结束")
     ready(spec)
     if cancel():
         series["state"] = "cancelled"
@@ -408,19 +439,28 @@ def receive(link, spec, settings, request, ready, received, cancel, *, sample=Fa
         if link.aligned:
             try:
                 if launched:
-                    _stop(link)
+                    _stop(link, abort=not (count_end and completed))
                 for packet, delay in finish():
                     link.request(packet, wait_ms=delay)
+                if completed and count_end:
+                    verify_count_end(link.trace)
                 link.trace["exit_sequence"] = "sent"
             except BaseException:
                 series["state"] = "interrupted"
                 raise
-    if sample and launched and link.trace["stop"].get("marker_bytes") != len(MARKER):
+    if (
+        sample
+        and launched
+        and not (count_end and completed)
+        and link.trace["stop"].get("marker_bytes") != len(MARKER)
+    ):
         series["state"] = "review"
         raise IOError("开路采集终止标记不完整")
     if completed and link.trace["stop"]["excess_bytes"]:
-        if sample and repeated_ocp_word(
-            link.trace, spec, bytes.fromhex(series.get("final_input_hex", ""))
+        if (
+            sample
+            and not count_end
+            and repeated_ocp_word(link.trace, spec, bytes.fromhex(series.get("final_input_hex", "")))
         ):
             series["post_stop_input_hex"] = series["final_input_hex"]
         else:

@@ -124,7 +124,10 @@ def test_multistep_and_stop_rules():
     assert plan("be", ratio=0.5)["duration"] is None
     assert plan("psa", deposit=120)["duration"] is None
     assert plan("ecn", duration=100, dt=0.5)["samples"] == 200
+    assert plan("ecn", duration=10, dt=0.02)["samples"] == 500
+    assert plan("ecn", duration=10, dt=0.01)["samples"] == 1000
     assert plan("ocp", duration=12, dt=0.1)["samples"] == 120
+    assert plan("ocp", duration=0.001, dt=1e-6)["samples"] == 1000
 
 
 @pytest.mark.parametrize(
@@ -156,7 +159,9 @@ def test_multistep_and_stop_rules():
         ("ftacv", dict(points=1)),
         ("be", dict(ratio=101)),
         ("ocp", dict(el=1)),
-        ("ecn", dict(dt=0.02)),
+        ("ecn", dict(dt=0.00999)),
+        ("ocp", dict(dt=9.9e-7)),
+        ("ocp", dict(duration=0.00099, dt=0.0001)),
         ("psa", dict(current=-2)),
     ],
 )

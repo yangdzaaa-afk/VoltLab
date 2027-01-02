@@ -11,7 +11,7 @@ class OpenCircuitData:
         self.program = program
         self.offset = offset
         self.columns = [
-            f"原码字节 1–{program['mode']} / LE",
+            f"原码字节 1–{max(2, program['mode'])} / LE",
             "主机收到时间 / s",
             "ADC 校正电压 / V",
             "原厂采样时间 / s",
@@ -89,6 +89,9 @@ def verify(native, program, audit, items, envelope, summary, state):
     spec = sample_ocp.channel(native, trace["calibration"]["rows"])
     stop = trailer.inspect(trace["stop"])
     complete = state == "complete"
+    count_end = complete and native.count_end
+    if count_end:
+        ocpt_run.verify_count_end(trace)
     if (
         not 2 <= n <= spec.length
         or complete
@@ -108,6 +111,7 @@ def verify(native, program, audit, items, envelope, summary, state):
         or trace["firmware"]["revision"] != "2022-10-11"
         or meta.get("原码来源") != "sample-usb"
         or meta.get("有效点数") != n
+        or meta.get("每点字节数") != spec.size
         or meta.get("计划点数") != spec.length
         or meta.get("实验方案") != row
         or meta.get("测量条件") != measurement(SimpleNamespace(design=row))
@@ -121,8 +125,10 @@ def verify(native, program, audit, items, envelope, summary, state):
         or series.get("input_only") is not True
         or series.get("load") != "sample"
         or "rejected" in series
-        or trace["stop"]["sent"] != 2
-        or stop.marker != len(trailer.MARKER)
+        or trace["stop"]["sent"] != (0 if count_end else 2)
+        or stop.marker != (0 if count_end else len(trailer.MARKER))
+        or count_end
+        and stop.excess
         or stop.missing
         or complete
         and stop.interrupted
@@ -157,6 +163,8 @@ def verify(native, program, audit, items, envelope, summary, state):
         ocpt_run.validate_counts(raw, spec)
         data.append(spec, i, raw, stamp)
         previous = stamp
+    if count_end and series.get("final_input_hex") != raw.hex():
+        raise ValueError("开路缓存末点与收尾原码不一致")
     if complete and (stop.excess or "post_stop_input_hex" in series):
         if (
             series.get("post_stop_input_hex") != raw.hex()
