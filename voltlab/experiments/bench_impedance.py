@@ -87,12 +87,17 @@ def impedance(method, raw, *, external=False, sample=False):
     minimum = Decimal("0.1") if sample and method == "impt" else 1
     variable_ac = (amplitude == 2 and custom) or (external and fixed and minimum <= amplitude <= 1500)
     if sample and external and method == "eis":
-        if raw["bias"] != "off":
-            raise ValueError("IMP 交流扫频的直流电流偏置尚未核对")
         if not Decimal("0.01") <= amplitude <= 700:
             raise ValueError("IMP 交流有效值应在 0.01 至 700 mV 之间")
         variable_ac = True
-    if raw["bias"] != "off" or (amplitude != 5 and not variable_ac):
+    if sample and external:
+        from voltlab.acquisition.checks.impedance_bias import MODES
+
+        if raw["bias"] not in MODES:
+            raise ValueError("请按接收频段设置直流电流偏置，旧按量程选项只供模拟")
+        if method in ("impe", "impt") and not minimum <= amplitude <= 1500:
+            raise ValueError(f"定频阻抗交流幅值限 {minimum} 至 1500 mV")
+    if (raw["bias"] != "off" and not (sample and external)) or (amplitude != 5 and not variable_ac):
         if external and method in ("impe", "impt"):
             raise ValueError(f"外接定频阻抗要求关闭直流电流偏置，交流幅值限 {minimum} 至 1500 mV")
         if custom:

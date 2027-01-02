@@ -355,6 +355,8 @@ def compile_requests(audit, *, coeff=None):
         elif tech in ("eis", "impe", "impt"):
             if f["auto"] not in ("on", "off"):
                 raise ValueError("请明确阻抗量程设置")
+            from voltlab.acquisition.checks import impedance_bias
+
             cfg = impedance(tech, f, external=True, sample=True)
             if number(f["qt"]):
                 out.update(
@@ -372,6 +374,7 @@ def compile_requests(audit, *, coeff=None):
             if tech == "eis":
                 sweep = sample_impedance.sweep(f, cfg)
                 code, tones = sweep.range_code, sweep.tones
+                out.update(impedance_bias.options(f, tones, sweep=True))
                 out.update(
                     sample_impedance.synchronization(sweep),
                     **sample_impedance.averaging(sweep),
@@ -423,6 +426,7 @@ def compile_requests(audit, *, coeff=None):
             elif phase := cfg.get("phase"):
                 code = cfg.get("range_code", 4)
                 rx = phase.clock(code)
+                out.update(impedance_bias.options(f, (rx,), sweep=False))
                 ac = spectral.lockin.excitation(cfg.get("amplitude_mv", 5))
                 out.update(
                     primary(method, [rx.request()]),
@@ -441,6 +445,7 @@ def compile_requests(audit, *, coeff=None):
             else:
                 rx = spectral.fixed_fft.receiver(method, cfg["frequency"])
                 out.update(rx.details())
+                out.update(impedance_bias.options(f, (rx,), sweep=False))
                 ac = spectral.excitation(cfg.get("amplitude_mv", 5), timed=tech == "impt", fixed=rx)
                 out.update(
                     excitationWord=ac.word,

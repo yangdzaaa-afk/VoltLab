@@ -22,6 +22,8 @@ class SpectralHost(InternalHost):
     def check_transactions(self, expected, route, tables=None, *, pause=None):
         """Compare the native wire, including the WE1 route and both 1 ms waits."""
         tables = tables or {}
+        if hasattr(self, "reference_bias"):
+            expected = self.reference_bias(expected)
         if route is not None:
             expected.insert(route, (b"\x02\x00\x00\x00", 17))
         assert all(echo == ECHO for _, echo in self.records)
@@ -29,10 +31,12 @@ class SpectralHost(InternalHost):
         assert self.tx == b"".join(ECHO + cmd + tables.get(cmd, b"") for cmd, _ in expected)
         waits = []
         for i, (packet, ms) in enumerate(expected, 1):
-            if packet == quiet.CURRENT:
+            if packet == quiet.CURRENT and ms:
                 waits.append((i - 1, ms))
             elif ms:
                 parts = {}
+                if packet[0] == 11 and ms in (12, 112, 1012):
+                    parts = {12: (2, 10), 112: (2, 10, 100), 1012: (2, 10, 1000)}
                 if packet[0] == 117:
                     parts = {110 + t: (100, t, 10) for t in (5, 30, 300, 3000, 30000)}
                 elif packet[0] == 123:

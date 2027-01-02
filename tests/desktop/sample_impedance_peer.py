@@ -84,7 +84,7 @@ def transcript(row, fault=None, *, clock=None, window_ms=1250):
     wire = peer.wire
     del wire.events[33:]
     wire.primary = None
-    p, _, _ = sample_route.resolve(row)
+    p, program, _ = sample_route.resolve(row)
     sweep = p.method == "IMP"
     auto = sweep and p.automatic
     timed = p.method == "IMPT"
@@ -320,6 +320,41 @@ def transcript(row, fault=None, *, clock=None, window_ms=1250):
                 if timer.ended:
                     break
     wire.finish_at = len(wire.events)
+    if program.get("currentBias"):
+        # Independent exchange. Alternate a known 10 V residual and its
+        # inverse on the manual 100 µA/V input. Neutral auto-range trials.
+        events = wire.events
+        wire.events = []
+        mux = False
+        index = 0
+        count = 0
+        line = 8333 if row["fields"]["lineHz"] == "60" else 9999
+        first = program["firstBiasPoint"]
+        if auto and first > 1:
+            # Scout pilots select the gain before the first frequency.
+            first += len(probes)
+        for pkt, reply in events:
+            if len(pkt) >= 4 and pkt[0] not in (0x55, 0xAA):
+                if mux and pkt[0] in ((53, 99, 100) if sweep or phase else (38, 6, 116)):
+                    index += 1
+                    if index >= first:
+                        count += 1
+                        nonzero = not p.automatic and not sweep and p.range_code == 4 and phase
+                        delta = (256 if count % 2 else -256) if nonzero else 0
+                        if count == 3 and fault == "dc_trip":
+                            delta = 32700
+                        # Insert before the two echo bytes belonging to this command.
+                        echoes = wire.events[-2:]
+                        del wire.events[-2:]
+                        tx(_packet(7, 0, line), ((32768 + delta) * line).to_bytes(4, "little"))
+                        if count == 3 and fault in ("dc_stop", "dc_trip"):
+                            n = 2
+                            break
+                        tx(_packet(11, 32518 if delta > 0 else 32768))
+                        wire.events.extend(echoes)
+                mux = pkt[0] == 123
+            wire.events.append((pkt, reply))
+        wire.finish_at = len(wire.events)
     for pkt, _ in p.finish(n):
         tx(pkt)
     if fault in ("phase_delayed", "phase_echo_mismatch"):
@@ -343,11 +378,11 @@ def transcript(row, fault=None, *, clock=None, window_ms=1250):
             return write(pkt)
 
         wire.write = quiet_write
-    if fault in ("stop", "range_stop"):
+    if fault in ("stop", "range_stop", "dc_stop"):
         read = wire.read
 
         def pause(size):
-            if wire.at == wire.finish_at and size >= 50:
+            if wire.at == wire.finish_at and (size == 4 if fault == "dc_stop" else size >= 50):
                 wire.ready.set()
                 assert wire.release.wait(6)
             return read(size)

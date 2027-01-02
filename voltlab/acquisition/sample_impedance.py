@@ -234,6 +234,11 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
             progress,
         )
 
+    monitor = None
+    if program.get("currentBias"):
+        from .checks.impedance_bias import Monitor
+
+        monitor = Monitor(plan, program, ratio, rows, spec.current_limit)
     link.window_status = progress
     spectral.run_windows(
         link,
@@ -249,4 +254,5 @@ def execute(link, plan, program, envelope, rows, ratio, ready, received, cancel,
         check=CHECK,
         wave=wave,
         hold=hold if program.get("quietSeconds") else None,
+        bias=monitor,
     )

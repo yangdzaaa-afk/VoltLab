@@ -18,6 +18,7 @@ def main(
     current_stop=False,
     hold_stop=False,
     impedance=False,
+    impedance_bias=False,
     synchronized=False,
     sweep_auto=False,
     sweep_grid=False,
@@ -113,6 +114,7 @@ def main(
     fixed_fft = fixed_fft or fixed_phase or ("impt" if long_impt else None)
     impedance = (
         impedance
+        or impedance_bias
         or synchronized
         or sweep_auto
         or sweep_grid
@@ -160,6 +162,8 @@ def main(
         if long_impt:
             sweep["fields"].update(duration="86400", zdt="10800")
             sweep_count = 8
+    if impedance_bias:
+        sweep["fields"]["bias"] = "on"
     mp = MonkeyPatch()
 
     def deny(*a, **k):
@@ -625,6 +629,8 @@ def main(
                 if fixed_phase:
                     settings += ("zcycles", "lineHz")
                 settings += ("ef", "si") if fixed_fft == "impe" else ("zdt", "duration")
+            if impedance_bias:
+                settings += ("bias",)
             if sweep_average or sweep_stop or sweep_low:
                 settings += ("avgHigh", "avgLow", "n1")
             if sweep_low:
@@ -1175,6 +1181,10 @@ def main(
             if fixed_fft:
                 header = "设定频率 " + sweep["fields"]["freq"]
             assert ev(visible(header)) and not ev(visible("undefined"))
+            if impedance_bias:
+                assert ev(visible("直流电流偏置 · ")) and ev(
+                    visible("工频 " + sweep["fields"]["lineHz"] + " Hz")
+                )
             if sweep_grid:
                 assert ev(visible("起始电位静置 0.16 s")) and ev(visible("1 mA/V 单独监测电流"))
                 assert ev(visible("最长单窗积分约 5.18 秒")) and ev(visible("0.1930698"))
@@ -1238,6 +1248,11 @@ def main(
             assert state == "complete" and opts["conditionsFrom"]["basis"] == "rhe"
             kind = {"impe": "ZE", "impt": "ZT"}.get(fixed_fft, "Z")
             assert items[0][1][0] == kind and len(items[0][0].frames) == sweep_count
+            if impedance_bias and not long_impt:
+                evidence = items[0][0].metadata["样品采集核查"]
+                reads = [s for s in evidence["steps"] if s.get("bias_read")]
+                assert len(reads) == evidence["series"]["current_bias"]["count"] >= sweep_count
+                assert all(len(s["reply_hex"]) == 8 for s in reads)
             if fixed_fft:
                 assert len(items) == 3
                 if long_impt:
@@ -1752,6 +1767,11 @@ if __name__ == "__main__":
         "--sine-bias",
         action="store_true",
         help="Exercise current compensation, gain redistribution and same-potential repeats",
+    )
+    parser.add_argument(
+        "--impedance-bias",
+        action="store_true",
+        help="Check separate background ADC reads and current offsets",
     )
     parser.add_argument("--sine-auto", action="store_true", help="Exercise AC range changes")
     main(**vars(parser.parse_args()))

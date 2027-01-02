@@ -4,7 +4,15 @@ from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 from voltlab.acquisition import sample_impedance as driver
-from voltlab.acquisition.checks import fixed_phase, frequency, imp_range, lockin, quiet, spectral
+from voltlab.acquisition.checks import (
+    fixed_phase,
+    frequency,
+    imp_range,
+    impedance_bias,
+    lockin,
+    quiet,
+    spectral,
+)
 from voltlab.acquisition.checks.impt_buffer import Tail
 from voltlab.acquisition.ocpt_run import _packet
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
@@ -416,7 +424,7 @@ def verify(plan, program, audit, items, envelope, summary, state):
         driver.Hold(plan.method, spec.adc_zero, spec.adc_gain),
         spec.current_limit,
     )
-    reads = [s for s in trace["steps"] if s.get("slot") == 7]
+    reads = [s for s in trace["steps"] if s.get("slot") == 7 and not s.get("bias_read")]
     if seconds:
         if (
             trace.get("quiet_setpoint_V") != applied[0]
@@ -480,8 +488,9 @@ def verify(plan, program, audit, items, envelope, summary, state):
     ):
         raise ValueError("阻抗请求未完整退出")
     if complete or phase_code is not None:
+        ordinary = impedance_bias.original_steps(plan, program, trace, spec.current_limit)
         for packet, step in zip(
-            _commands(plan, setup, ratio, trace, spec, codes, n, tables), steps[4:], strict=True
+            _commands(plan, setup, ratio, trace, spec, codes, n, tables), ordinary, strict=True
         ):
             if step.get("request_hex") != packet.hex() or step.get("slot") != packet[0]:
                 raise ValueError("阻抗请求与实际频点或偏置参数不符")
@@ -490,5 +499,9 @@ def verify(plan, program, audit, items, envelope, summary, state):
             for retry in series["autorange"].get("repeats", ()):
                 n = max(n, retry["index"])
         suffix = [k.hex() for k, _ in plan.finish(n)]
+        for _ in impedance_bias.original_steps(
+            plan, program, trace, spec.current_limit, exit_at=len(steps) - len(suffix)
+        ):
+            pass
         if [s.get("request_hex") for s in steps[-len(suffix) :]] != suffix:
             raise ValueError("阻抗停止后缺少对应的退出序列")

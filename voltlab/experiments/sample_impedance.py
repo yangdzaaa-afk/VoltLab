@@ -3,7 +3,7 @@
 from decimal import Decimal
 from math import sqrt
 
-from voltlab.acquisition.checks import fixed_fft, frequency, impt_clock, spectral
+from voltlab.acquisition.checks import fixed_fft, frequency, impedance_bias, impt_clock, spectral
 from voltlab.data.impedance_program import legacy_biases
 
 from .bench_impedance import impedance, integer, number
@@ -185,6 +185,11 @@ def resolve(audit):
             details.update(
                 adcSpanV=rx.span, samplesPerChannel=rx.n, adcTicks=rx.ticks, analysisHz=rx.frequency
             )
+    details.update(
+        impedance_bias.options(
+            fields, plan.tones if method == "IMP" else (plan.receiver,), sweep=method == "IMP"
+        )
+    )
     return (
         plan,
         dict(

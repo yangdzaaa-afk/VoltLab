@@ -1750,3 +1750,138 @@ def test_long_timed_failure_preserves_first_fault_and_separate_shutdown(api, mon
 
     with closing(sqlite3.connect(run.path)) as db:
         assert db.execute("select count(*) from impt_log where lane=1").fetchone()[0] >= 1
+
+
+@pytest.mark.parametrize(
+    "tech,opts,n,first,reads",
+    [
+        ("impe", dict(freq="25", bias="on", lineHz="60", qt="0.08"), 5, 1, 5),
+        ("impt", dict(freq="487.75", bias="on", auto="on"), 2, 1, 4),
+        ("impe", dict(freq="100.1", bias="below100"), 5, None, 0),
+        ("impe", dict(freq="100", bias="below100"), 5, 1, 5),
+        ("eis", dict(high="1000", low="1", ppd="2", bias="below100"), 7, 4, 4),
+        ("eis", dict(high="1000", low="1", ppd="2", auto="on", bias="below100"), 7, 4, 4),
+        ("eis", dict(auto="on", bias="on"), 6, 1, 7),
+    ],
+)
+def test_current_bias_does_not_create_extra_points(api, sample, tech, opts, n, first, reads):
+    run = queued_sweep(api, sample, peer.experiment(tech, **opts))
+    items, _, state = sessions.load(run.path)
+    name = items[0][0]
+    trace = name.metadata["样品采集核查"]
+    assert state == "complete" and all(len(x.frames) == n for x, _ in items)
+    assert run.program["firstBiasPoint"] == first
+    monitors = [s for s in trace["steps"] if s.get("bias_read")]
+    outputs = [s for s in trace["steps"] if s.get("bias_write")]
+    assert len(monitors) == len(outputs) == reads
+    if reads:
+        assert all(len(s["reply_hex"]) == 8 for s in monitors)
+        assert trace["series"]["current_bias"]["count"] == reads
+    else:
+        assert "current_bias" not in trace["series"]
+    if "qt" in opts:
+        assert trace["quiet"]["count"] > 0
+        assert [int.from_bytes(bytes.fromhex(s["request_hex"])[4:], "little") for s in outputs] == [
+            32518,
+            32768,
+            32518,
+            32768,
+            32518,
+        ]
+
+
+@pytest.mark.parametrize("sample", ["dc_stop"], indirect=True)
+@pytest.mark.parametrize(
+    "tech,params",
+    [
+        ("impe", {}),
+        ("eis", {}),
+        ("eis", dict(high="1000000", low="1000", ppd="2")),
+        ("eis", dict(high="100", low="1", ppd="2")),
+    ],
+)
+def test_current_bias_cancel_between_read_and_write(api, sample, tech, params):
+    name = _stop_window(api, sample, peer.experiment(tech, bias="on", **params))
+    trace = name.metadata["样品采集核查"]
+    assert len(name.frames) == 2 and trace["series"]["current_bias"]["count"] == 3
+    assert sum(s.get("bias_write", False) for s in trace["steps"]) == 2
+    assert any(s.get("bias_cancelled") for s in trace["steps"])
+
+
+@pytest.mark.parametrize("sample", ["dc_trip"], indirect=True)
+def test_current_bias_trip_blocks_dac_and_next_experiment(api, sample):
+    calls, rows = sample
+    rows[:] = [peer.experiment("impe", bias="on", freq="25"), peer.experiment()]
+    g, p = prepare(api, rows)
+    _, out = finished(api, p, next_(api, p), timeout=15)
+    assert out["state"] == "stopped" and out["done"] == 0 and "偏置读数" in api._session.error, (
+        api._session.error,
+        out,
+    )
+    assert worklist.load(g["key"])["steps"][1]["state"] == "pending"
+    assert not api.call("deviceQueueAdvance", p)["ok"] and len(calls) == 1
+    assert calls[0].at == len(calls[0].events)
+    assert api._session.count == 2
+
+
+@pytest.mark.parametrize("damage", ["dc_raw", "dc_word", "dc_gap", "dc_count"])
+def test_current_bias_queue_blocks_damaged_records(api, sample, monkeypatch, damage):
+    calls, rows = sample
+    rows[:] = [peer.experiment("impe", freq="25", bias="on"), peer.experiment()]
+    _, p = prepare(api, rows)
+    start = next_(api, p)
+    api._session.thread.join(15)
+    assert api._session.state == "complete", api._session.error
+    original = sessions.load
+
+    def damaged(*args, **kwargs):
+        items, settings, state = original(*args, **kwargs)
+        trace = items[0][0].metadata["样品采集核查"]
+        steps = trace["steps"]
+        j = next(i for i, s in enumerate(steps) if s.get("bias_read"))
+        if damage == "dc_raw":
+            steps[j]["reply_hex"] = (
+                (1 + int.from_bytes(bytes.fromhex(steps[j]["reply_hex"]), "little"))
+                .to_bytes(4, "little")
+                .hex()
+            )
+        elif damage == "dc_word":
+            steps[j + 1]["request_hex"] = "0b0001000080"
+        elif damage == "dc_gap":
+            del steps[j : j + 2]
+        else:
+            trace["series"]["current_bias"]["count"] -= 1
+        return items, settings, state
+
+    monkeypatch.setattr(sessions, "load", damaged)
+    _, out = finished(api, p, start)
+    assert out["state"] == "stopped" and out["error"], out
+    assert len(calls) == 1 and not api.call("deviceQueueAdvance", p)["ok"]
+
+
+def test_current_bias_bound_includes_held_offset_and_gain():
+    from voltlab.acquisition.checks import impedance_bias as dc
+    from voltlab.acquisition.checks.current_bias import Compensation
+
+    request = dc.measure_request(50)
+    zero = (9999 * 32768).to_bytes(4, "little")
+    span = (10.0, 0.0, 1.0)
+    for sign in (1, -1):
+        held = Compensation(4, 0.5 * sign, 32768 + sign * 1600)
+        assert dc.adjustment(zero, request, 1.0, span, held, 4, 60e-6).level == sign * 0.5
+        with pytest.raises(IOError, match="样品电流限值"):
+            dc.adjustment(zero, request, 1.0, span, held, 4, 40e-6)
+        with pytest.raises(IOError, match="样品电流限值"):
+            dc.adjustment(zero, request, 1.0, span, held, 0x23, 60e-6)
+    with pytest.raises(ValueError, match="累加原码"):
+        dc.adjustment(bytes(4), request, 1.0, span, Compensation(4), 4, 60e-6)
+
+
+def test_current_bias_simulation_uses_requested_band():
+    from voltlab.acquisition.impedance_trial import _model
+
+    f = np.array([200.0, 100.0, 1.0, 0.01, 0.001])
+    for mode, kept in (("below001", 2), ("below1", 3), ("below100", 4)):
+        params = dict(amp=5, ei=0.05, impedance="ft", bias=mode)
+        *_, dc, removed = _model("eis", params, f, f)
+        assert np.all(removed[:-kept] == 0) and np.array_equal(dc[-kept:], removed[-kept:])

@@ -128,6 +128,9 @@ const planCatalogLabels = Object.freeze({
   "断开": "Disconnected",
   "按量程": "By range",
   "按量程（仅模拟）": "By range (simulation only)",
+  "0.01 Hz 低频段": "0.01 Hz low-frequency band",
+  "1 Hz 低频段": "1 Hz low-frequency band",
+  "100 Hz 低频段": "100 Hz low-frequency band",
   "低于 1 Hz": "Below 1 Hz",
   "低于 100 Hz": "Below 100 Hz",
   "傅里叶": "Fourier",
@@ -148,7 +151,11 @@ function planCatalogLabel(zh) {
 function planChoices(pairs, tech, key, saved) {
   if (key === 'bias') {
     const ac = ['acv', 'shacv'].includes(tech)
-    pairs = pairs.filter(([v]) => v === saved || (ac ? v !== 'range' : !v.startsWith('below')))
+    pairs = pairs.filter(([v]) => v === saved || !ac || (v !== 'range' && v !== 'below001'))
+    if (['eis', 'impe', 'impt'].includes(tech)) {
+      const bands = { below1: '1 Hz 低频段', below100: '100 Hz 低频段' }
+      pairs = pairs.map(([v, label]) => [v, bands[v] || label])
+    }
   }
   return pairs?.map(([value, label]) => [value, planCatalogLabel(label)])
 }

@@ -301,6 +301,16 @@ class Link:
             and phase_input
         ):
             raise ValueError("只允许在普通阻抗相位窗等待首字节时中止")
+        if (
+            impedance
+            and series.get("load") == "sample"
+            and series.get("state") == "receiving"
+            and slot == 7
+            and size == 4
+        ):
+            from .checks.impedance_bias import measure_request
+
+            current_monitor = packet in (measure_request(50), measure_request(60))
         finite_reply = current_monitor or (slot == 53 and size == 50)
         try:
             # Re-arm the Windows port before each normal command. Finite

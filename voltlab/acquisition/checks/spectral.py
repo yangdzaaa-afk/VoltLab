@@ -743,6 +743,7 @@ def run_windows(
     check,
     wave=None,
     hold=None,
+    bias=None,
 ):
     """Shared finite-window transport with the reviewed codec and routing."""
     external = spec.external
@@ -751,6 +752,8 @@ def run_windows(
         raise ValueError("缺少已核对的交流输出波形")
     automatic = plan.method == "IMP" and getattr(plan, "automatic", False)
     phased = sample and plan.method in METHODS and plan.phase is not None
+    if bias is not None and (not sample or not external):
+        raise ValueError("阻抗直流电流偏置需要已核对的普通样品输入")
     tracker = fixed_phase.Selection(plan, spec) if phased else None
     selection = (
         FixedRange(spec) if sample and plan.method in METHODS and plan.automatic and not phased else None
@@ -792,7 +795,13 @@ def run_windows(
         series["state"] = "cancelled"
         return
 
-    def configure(packet, delay):
+    def configure(packet, delay, index):
+        if bias is not None:
+            bias.observe(packet)
+            # 21.02 places the long integration settle after slot 11.
+            if packet[0] == 123 and delay > 5 and index >= bias.first:
+                bias.extra_wait = delay - 5
+                delay = 5
         # Finish the command itself before allowing an interrupt. The long
         # low-pass settle and extra synthesizer dwell have no inbound frame.
         if sample and (plan.method == "IMP" or phased) and delay > 300 and packet[0] in (117, 123):
@@ -893,6 +902,8 @@ def run_windows(
                 link.request(packet, wait_ms=delay)
                 series["baseline_slots"].append(int.from_bytes(packet[:2], "little"))
         for packet, delay in setup:
+            if bias is not None:
+                bias.observe(packet)
             if cancel():
                 series["state"] = "cancelled"
                 return
@@ -939,6 +950,9 @@ def run_windows(
                     if cancel():
                         series["state"] = "cancelled"
                         return
+                    if bias and not bias.before(link, packet[0], 1, cancel, _settle_phase):
+                        series["state"] = "cancelled"
+                        return
                     if packet[0] == 53:
                         probe = read_window(packet, lockin.LENGTH, plan.tones[0].timeout, 1, probing=True)
                         last = 1
@@ -950,7 +964,12 @@ def run_windows(
                         last = 1
                         evidence["pilots"].append(probe.hex())
                     else:
-                        configure(packet, delay + (10 if packet[:2] == b"\x78\x00" else 0))
+                        configure(packet, delay + (10 if packet[:2] == b"\x78\x00" else 0), 1)
+                if bias:
+                    checked = bias.guarded(feedback.active())
+                    feedback.limit = checked.current_limit
+                    if feedback.tone.integrated:
+                        checked.validate(probe, 1)
                 if not feedback.probe(probe, len(evidence["pilots"])):
                     break
             if cancel():
@@ -964,7 +983,10 @@ def run_windows(
                 )
             evidence["scout"] = scout.hex()
             evidence["sha256"] = imp_range.digest(evidence)
-            prior, _ = feedback.active().sample(scout, 1)
+            probe_spec = feedback.active()
+            if bias:
+                probe_spec = bias.guarded(probe_spec)
+            prior, _ = probe_spec.sample(scout, 1)
         for i, x in enumerate(plan.positions()):
             if timed and cancel():
                 series["state"] = "cancelled"
@@ -990,7 +1012,12 @@ def run_windows(
                 if cancel():
                     series["state"] = "cancelled"
                     return
+                if bias and not bias.before(link, packet[0], i + 1, cancel, _settle_phase):
+                    series["state"] = "cancelled"
+                    return
                 if packet[:2] == b"\x35\x00":
+                    if bias:
+                        active = bias.guarded(active)
                     tone = active.tone(i + 1)
                     if not tone.integrated or packet != tone.request():
                         raise ValueError("低频采集指令与计划不符")
@@ -1002,6 +1029,8 @@ def run_windows(
                     elapsed = perf_counter() - start
                     try:
                         if tracker:
+                            if bias:
+                                active.validate(raw, i + 1)
                             if tracker.changed(raw):
                                 active = tracker.spec
                                 continue
@@ -1030,13 +1059,16 @@ def run_windows(
                         and (external or i == 0 or plan.tones[i - 1].high)
                     ):
                         delay += 10
-                    configure(packet, delay)
+                    configure(packet, delay, i + 1)
                 elif spec.has_pilot and pilot is None:
                     pilot = read_window(packet, PILOT_SIZE, 0.8, i + 1)
                     series["last_pilot"] = pilot.hex()
                     if timed:
                         series["timed_pending_pilot"] = pilot.hex()
                     try:
+                        if bias:
+                            active = bias.guarded(active)
+                            active.pilot_values(pilot)
                         if selection is not None:
                             if selection.changed(i + 1, pilot):
                                 selection.record(series)
@@ -1054,6 +1086,8 @@ def run_windows(
                 else:
                     # The finite block takes just over 1 s at 115200 baud.
                     # Complete this read before another echo, even on cancel.
+                    if bias and not spec.has_pilot:
+                        active = bias.guarded(active)
                     size = spec.frame_size(i + 1) - (PILOT_SIZE if spec.has_pilot else 0)
                     timeout = plan.tones[i].timeout if plan.method == "IMP" else 2.6
                     data = read_window(packet, size, timeout, i + 1, pilot)

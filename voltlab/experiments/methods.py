@@ -161,6 +161,7 @@ for key, label, choices in [
         "直流电流偏置",
         [
             ("off", "关闭"),
+            ("below001", "0.01 Hz 低频段"),
             ("below1", "低于 1 Hz"),
             ("below100", "低于 100 Hz"),
             ("on", "开启"),

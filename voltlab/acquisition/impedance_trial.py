@@ -69,6 +69,11 @@ def _model(key, p, x, f):
     dc = bias / 1e5
     if p["bias"] == "off":
         removed = np.zeros_like(dc)
+    elif p["bias"] in ("below001", "below1", "below100"):
+        # The synthetic circuit uses the requested grid. Actual USB timing
+        # uses the native receiver band, including at the FFT transition.
+        edge = {"below001": 0.01, "below1": 1, "below100": 100}[p["bias"]]
+        removed = np.where(f <= edge, dc, 0)
     elif p["bias"] == "range":
         removed = np.where(abs(dc) > abs(current), dc, 0)
     else:
