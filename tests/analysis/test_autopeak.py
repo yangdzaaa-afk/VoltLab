@@ -90,6 +90,89 @@ def test_snapshot_recalculates(tmp_path, monkeypatch):
     assert a._dispatch("preview", dict(ids=ids, o=o))[5]["metrics"] == old
 
 
+def two_cycles():
+    name, (_, x, y, _) = demo()
+    name.technique = "CV"
+    name.scan = None
+    x = np.tile(np.r_[x, x[::-1]], 2)
+    y = np.r_[y, -y[::-1], 2 * y, -2 * y[::-1]]
+    return name, ("E", x, y, None)
+
+
+def test_selected_cv_cycle_keeps_detector_indices_and_full_original(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "home", lambda: tmp_path)
+    sample = two_cycles()
+    raw = [sample]
+    _, (_, x, y, _) = sample
+    o = dict(
+        mode="autopeak",
+        basis="raw",
+        ref=dict(kind="total", offset=0.61),
+        area=".2",
+        peakShape="gaussian",
+        scan="50",
+        paper={"unit": "mA"},
+    )
+    full = prepare(raw, dict(o))[1].metrics
+    o["cycle"] = "2"
+    result = prepare(raw, o)
+    selected = [m for _, m in result[1].metrics]
+    assert [m["扫描段"] for m in selected] == [3, 4]
+    assert [m["峰点序号"] for m in selected] == [1491, 2110]
+    assert all(m["CV 圈号"] == 2 and m["序号依据"] == "原始记录" for m in selected)
+    for m, (_, all_legs) in zip(selected, full[2:], strict=True):
+        for key in ("起点序号", "搜索终点序号", "Ep / V", "Eh / V", "ip / A", "面积 / (V A)"):
+            assert m[key] == all_legs[key]
+        j = m["峰点序号"] - 1
+        assert m["Ep / V"] == pytest.approx(x[j] + 0.61)
+        assert m["原始峰点电流 / A"] == y[j]
+        assert m["扫速来源"] == "手动输入"
+        assert m["电量 / C"] == pytest.approx(20 * m["面积 / (V A)"])
+        assert m["净峰高 / mA cm⁻²"] == pytest.approx(5000 * m["ip / A"])
+    np.testing.assert_array_equal(result[1][0][1], prepare(raw, dict(o, mode="raw"))[1][0][1])
+    wb = load_workbook(io.BytesIO(book(result, raw, o)))
+    assert wb["结果1"].max_row == 1202 and wb["原始1"].max_row == 2402
+    table = list(wb["自动寻峰"].values)
+    assert table[1][table[0].index("电量 / C")] == pytest.approx(selected[0]["电量 / C"])
+    assert table[2][table[0].index("CV 圈号")] == 2
+    assert wb["原始1"]["B2112"].value == pytest.approx(y[2109])
+    a = Api()
+    a._add(raw)
+    p = dict(ids=[0], o=o)
+    before = a._dispatch("preview", p)[5]["metrics"]
+    path = a._dispatch("snapshot", p)
+    a._dispatch("clear", None)
+    (_, ids), saved, _ = a._dispatch("restore", path)
+    assert saved["cycle"] == "2" and saved["scan"] == "50"
+    assert a._dispatch("preview", dict(ids=ids, o=saved))[5]["metrics"] == before
+
+
+def test_selected_cycle_invalid_limits_and_no_rate():
+    raw = [two_cycles()]
+    o = dict(mode="autopeak", peakShape="gaussian")
+    for cycle in ("bad", "-1", "1.5", "3", 0):
+        with pytest.raises(ValueError, match="圈号"):
+            prepare(raw, dict(o, cycle=cycle))
+    with pytest.raises(ValueError, match="圈号"):
+        prepare([demo()], dict(o, cycle="1"))
+    with pytest.raises(ValueError, match="单条"):
+        prepare(raw * 2, dict(o, scan="20"))
+    with pytest.raises(ValueError, match="积分扫速"):
+        prepare(raw, dict(o, scan="-20"))
+    assert all(m["电量 / C"] is None for _, m in prepare(raw, dict(o, cycle="1"))[1].metrics)
+
+
+def test_lsv_charge_scan_override_and_blank_preserve_original_metadata():
+    item = demo()
+    o = dict(mode="autopeak", peakShape="diffusion")
+    stored, entered = (prepare([item], dict(o, scan=rate))[1].metrics[0][1] for rate in ("  ", "25"))
+    assert stored["扫速来源"] == "记录" and stored["扫速 / (mV/s)"] == 100
+    assert entered["扫速来源"] == "手动输入" and entered["扫速 / (mV/s)"] == 25
+    assert entered["电量 / C"] == pytest.approx(4 * stored["电量 / C"])
+    assert entered["面积 / (V A)"] == stored["面积 / (V A)"]
+    assert item[0].scan == 100
+
+
 def test_original_text_example_if_available():
     path = Path.home() / "Desktop/chi660/chi660e/cv1.bin"
     if not path.exists():

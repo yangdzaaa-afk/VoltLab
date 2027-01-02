@@ -4,7 +4,8 @@ import numpy as np
 from scipy.stats import linregress
 
 from voltlab.analysis.convention import scan_direction
-from voltlab.analysis.core import charge_text, number, process
+from voltlab.analysis.core import charge_text, entered_rate, integration_rate, number, process
+from voltlab.analysis.sections import branches, cv_cycle, peak_sections
 from voltlab.data import phases
 from voltlab.data.units import scale_current
 
@@ -19,51 +20,6 @@ class MeasuredRows(list):
         self.fit = None
         self.warning = ""
         self.segments = 1
-
-
-def branches(x):
-    # A vertex is shared for drawing, but no integration interval is duplicated.
-    delta = np.diff(x)
-    valid = np.flatnonzero(delta)
-    if not len(valid):
-        raise ValueError("电位没有变化，无法分段")
-    turns = valid[1:][np.sign(delta[valid][1:]) != np.sign(delta[valid][:-1])]
-    edges = [0, *turns, len(x) - 1]
-    return [slice(int(a), int(b) + 1) for a, b in zip(edges, edges[1:])]
-
-
-def peak_sections(name, x):
-    """Assign each CHI reversal to one leg without discarding either midpoint."""
-    method = getattr(name, "technique", None)
-    if method not in ("CV", "SCV", "TAFEL"):
-        return branches(x)
-    source = getattr(name, "source", None) or {}
-    if "扫描段" in source and (getattr(name, "metadata", None) or {}).get("试读方案"):
-        tags = np.asarray(source["扫描段"])
-        if (
-            tags.shape == np.shape(x)
-            and len(tags)
-            and tags[0] == 1
-            and np.isin(np.diff(tags), [0, 1]).all()
-        ):
-            cuts = np.flatnonzero(np.diff(tags)) + 1
-            edges = [0, *map(int, cuts), len(x)]
-            return [slice(a, b) for a, b in zip(edges, edges[1:])]
-    # At a shared vertex the next scan owns the reading. For interval
-    # midpoints the short interval straddles the vertex instead.
-    cuts = [s.start for s in branches(x)[1:]]
-    if method == "CV" and cuts:
-        delta = np.abs(np.diff(x))
-        step = float(np.median(delta))
-        for i, t in enumerate(cuts):
-            if (
-                t + 1 < len(delta)
-                and delta[t] < 0.999 * step
-                and min(delta[t - 1], delta[t + 1]) >= 0.999 * step
-            ):
-                cuts[i] += 1
-    edges = [0, *cuts, len(x)]
-    return [slice(a, b) for a, b in zip(edges, edges[1:])]
 
 
 def clip(x, y, raw, lo, hi):
@@ -332,20 +288,36 @@ def automatic(items, o):
         return time_automatic(items, o)
     if any(d[0] != "E" for _, d in items):
         raise ValueError("自动寻峰适用于电位扫描或计时电流")
-    if number(o, "r") or o.get("cycle"):
-        raise ValueError("自动寻峰使用原始分段，请清空 iR 和圈号")
+    if number(o, "r"):
+        raise ValueError("自动寻峰使用原始分段，请清空 iR")
     span = number(o, "searchWidth", 0.5)
     if not 0 < span <= 100:
         raise ValueError("搜索宽度应大于 0 且不超过 100 V")
+    custom_rate = entered_rate(o)
+    if custom_rate and (
+        len(items) != 1 or getattr(items[0][0], "technique", None) not in ("CV", "LSV", "TAFEL")
+    ):
+        raise ValueError("手动积分扫速只适用于单条 CV、LSV 或 Tafel 曲线")
+    views, scans = [], []
+    for name, (kind, x, y, f) in items:
+        if o.get("cycle") not in (None, ""):
+            window, parts = cv_cycle(name, x, o["cycle"])
+            scans.append((window.start, parts))
+            views.append((name, (kind, x[window], y[window], None if f is None else f[window])))
+        else:
+            scans.append((0, enumerate(peak_sections(name, x), 1)))
+            views.append((name, (kind, x, y, f)))
     labels, lines, _ = scale_current(
-        process(items, dict(o, mode="raw", scan="")), o.setdefault("paper", {})
+        process(views, dict(o, mode="raw", cycle="", scan="")), o.setdefault("paper", {})
     )
     rows = MeasuredRows(lines)
     rows.peaks = []
     notes = []
     unit = labels[1].split("(")[-1].rstrip(")")
     gain = unit_factor(unit, number(o, "area"))
-    for index, ((name, (_, x, y, _)), (_, shown, ordinate, _)) in enumerate(zip(items, lines), 1):
+    for index, ((name, (_, x, y, _)), (_, shown, ordinate, _), (offset, parts)) in enumerate(
+        zip(views, lines, scans, strict=True), 1
+    ):
         technique = getattr(name, "technique", None)
         shape = o.get("peakShape", "method")
         if shape == "method":
@@ -358,9 +330,13 @@ def automatic(items, o):
             )
         diffusive = shape == "diffusion"
         label = "扩散峰" if diffusive else "高斯峰"
-        rate = getattr(name, "scan", None) if technique in ("CV", "LSV", "TAFEL") else None
+        rate = integration_rate(name, o) if technique in ("CV", "LSV", "TAFEL") else None
         found = []
-        for segment, sl in enumerate(peak_sections(name, x), 1):
+        cycle_text = f"第 {int(o['cycle'])} 圈 · " if o.get("cycle") else ""
+        for segment, sl in parts:
+            group = {"CV 圈号": (segment + 1) // 2} if technique == "CV" else {}
+            if o.get("cycle"):
+                group["序号依据"] = "处理后曲线" if o.get("recipe") else "原始记录"
             sx, sy = x[sl], y[sl]
             if len(sx) < 6:
                 continue
@@ -380,13 +356,14 @@ def automatic(items, o):
                     stats = {
                         "曲线": index,
                         "扫描段": segment,
+                        **group,
                         "方向": direction,
                         "找峰方向": "向上" if polarity == "up" else "向下",
                         "峰形": "S 形波",
                         "搜索宽度 / V": span,
-                        "波位序号": j + 1,
-                        "起点序号": left + 1,
-                        "搜索终点序号": right + 1,
+                        "波位序号": offset + j + 1,
+                        "起点序号": offset + left + 1,
+                        "搜索终点序号": offset + right + 1,
                         "原始 Ew / V": x[j],
                         "Ew / V": shown[j],
                         "四分之一波参考位置 / V": shown[q],
@@ -398,7 +375,7 @@ def automatic(items, o):
                     }
                     rows.metrics.append((str(name), stats))
                     notes.append(
-                        f"{index:02}  {name}  ·  第 {segment} 段 {direction} · S 形波 · "
+                        f"{index:02}  {name}  ·  {cycle_text}第 {segment} 段 {direction} · S 形波 · "
                         f"Ew {shown[j]:.6g} V · iw {p.current:.6g} A"
                     )
                     continue
@@ -414,13 +391,14 @@ def automatic(items, o):
                 stats = {
                     "曲线": index,
                     "扫描段": segment,
+                    **group,
                     "方向": direction,
                     "找峰方向": "向上" if polarity == "up" else "向下",
                     "峰形": label,
                     "搜索宽度 / V": span,
-                    "峰点序号": j + 1,
-                    "起点序号": left + 1,
-                    "搜索终点序号": right + 1,
+                    "峰点序号": offset + j + 1,
+                    "起点序号": offset + left + 1,
+                    "搜索终点序号": offset + right + 1,
                     "原始 Ep / V": x[j],
                     "Ep / V": shown[j],
                     "Eh / V": shown[h],
@@ -432,16 +410,17 @@ def automatic(items, o):
                     "峰面积类型": area,
                     "面积 / (V A)": p.area,
                     "扫速 / (mV/s)": rate,
+                    **({"扫速来源": "手动输入" if custom_rate else "记录"} if rate else {}),
                     "电量 / C": p.area * 1000 / rate if rate else None,
                 }
                 rows.metrics.append((str(name), stats))
                 value = charge_text(stats["电量 / C"]) if rate else f"{p.area:.6g} V·A"
                 notes.append(
-                    f"{index:02}  {name}  ·  第 {segment} 段 {direction} · {label} · "
+                    f"{index:02}  {name}  ·  {cycle_text}第 {segment} 段 {direction} · {label} · "
                     f"Ep {shown[j]:.6g} V · Eh {shown[h]:.6g} V · "
                     f"ip {p.current:.6g} A · {area} {value}"
                 )
         rows.peaks.append(found)
         if not found:
-            notes.append(f"{index:02}  {name}  ·  未检出符合条件的峰")
+            notes.append(f"{index:02}  {name}  ·  {cycle_text}未检出符合条件的峰")
     return labels, rows, notes

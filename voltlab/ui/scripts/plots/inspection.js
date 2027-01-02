@@ -837,11 +837,14 @@ function autoResults(metrics, names, colors) {
       const ep = timed ? fmt(m['tp / s']) + ' s' : fmt(m[wave ? 'Ew / V' : 'Ep / V']) + ' V'
       const heading = el('div', '')
       heading.className = 'peakHead'
+      const scan = timed
+        ? inspectionText('第 ' + m['峰序号'] + ' 峰', 'Peak ' + m['峰序号'])
+        : inspectionText('第 ' + m['扫描段'] + ' 段', 'Segment ' + m['扫描段'])
+      const cycle = m['CV 圈号']
+        ? inspectionText('第 ' + m['CV 圈号'] + ' 圈 · ', 'Cycle ' + m['CV 圈号'] + ' · ')
+        : ''
       heading.append(
-        el(
-          'small',
-          (timed ? inspectionText('第 ' + m['峰序号'] + ' 峰', 'Peak ' + m['峰序号']) : inspectionText('第 ' + m['扫描段'] + ' 段', 'Segment ' + m['扫描段'])) + ' · ' + peakClass(m['方向']),
-        ),
+        el('small', cycle + scan + ' · ' + peakClass(m['方向'])),
         el('small', peakClass(m['峰形'])),
       )
       section.append(heading)
@@ -867,6 +870,12 @@ function autoResults(metrics, names, colors) {
         if (unit.includes('cm')) entry(inspectionText('峰电流 ip', 'Peak current ip'), fmt(m['ip / A'] * 1e6) + ' µA')
         const q = m['电量 / C']
         const kind = m['峰面积类型']
+        if (m['扫速 / (mV/s)']) {
+          const origin = m['扫速来源'] === '手动输入'
+            ? inspectionText('手动积分扫速', 'Entered scan rate')
+            : inspectionText('记录扫速', 'Recorded scan rate')
+          entry(origin, fmt(m['扫速 / (mV/s)']) + ' mV/s')
+        }
         if (q == null) entry(kind + inspectionText(' 面积', ' area'), fmt(m['面积 / (V A)']) + ' V·A')
         else {
           const [scale, label] = [

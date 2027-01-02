@@ -518,7 +518,7 @@ function updateSelection() {
   graphs.sync(automatic && kind === 'E')
   $('timeOptions').hidden = !automatic || kind !== 't'
   $('handTools').hidden = $('mode').value !== 'manual'
-  options.r.parentElement.parentElement.hidden =
+  options.r.parentElement.hidden =
     passive ||
     kind !== 'E' ||
     automatic ||
@@ -532,20 +532,18 @@ function updateSelection() {
   $('relationship').parentElement.hidden =
     ids.length < 3 || !ids.every((i) => files[i][3] && ['CV', 'LSV'].includes(files[i][4]))
   if ($('relationship').parentElement.hidden) $('relationship').value = 'curve'
+  const autoCycle = automatic && cycle && techniques.length === ids.length
   options.cycle.parentElement.hidden =
-    !cycle ||
-    measuring ||
-    automatic ||
-    current === 'manual' ||
-    current === 'special' ||
-    current === 'cvmodel'
+    passive || !cycle || measuring || (options.r.parentElement.hidden && !autoCycle)
+  options.r.parentElement.parentElement.hidden =
+    options.r.parentElement.hidden && options.cycle.parentElement.hidden
   if (!cycle) options.cycle.value = ''
+  const scanInput = ids.length === 1 && ['CV', 'LSV', 'TAFEL'].includes(techniques[0])
+  const sweepRate = scanInput && (automatic || $('mode').value === 'raw')
   options.scan.parentElement.hidden =
     passive ||
     kind !== 'E' ||
-    !ids.some((i) => files[i][3]) ||
-    !['raw', 'transform'].includes($('mode').value)
-  if (options.scan.parentElement.hidden) options.scan.value = ''
+    (!sweepRate && (!ids.some((i) => files[i][3]) || !['raw', 'transform'].includes($('mode').value)))
   $('options').hidden = !kind
   $('export').hidden = !kind
   $('resultTitle').hidden = !kind

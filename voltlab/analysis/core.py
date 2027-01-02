@@ -3,6 +3,7 @@ from scipy.optimize import least_squares
 from scipy.stats import linregress
 
 from voltlab.analysis.convention import positive
+from voltlab.analysis.sections import cv_cycle
 from voltlab.data import phases
 from voltlab.data.units import extrema_text, impedance_axis
 
@@ -30,10 +31,16 @@ def charge_text(q):
     return small_value(q, "C")
 
 
-def split_cycles(x):
-    turns = np.flatnonzero(np.diff(np.sign(np.diff(x)))) + 1
-    turns = [j for j in turns if x[j] != x[j - 1]]
-    return [0] + turns[1::2] + [len(x) - 1]
+def entered_rate(options):
+    value = options.get("scan")
+    return value is not None and bool(str(value).strip())
+
+
+def integration_rate(name, options):
+    rate = number(options, "scan", getattr(name, "scan", None) or 0)
+    if rate < 0 or (entered_rate(options) and rate == 0):
+        raise ValueError("积分扫速必须为正")
+    return rate or None
 
 
 def number(options, key, default=0):
@@ -114,13 +121,11 @@ def process(items, o, *, trace_conditions=None):
         if k == "V":
             y = y + shift
         if k == "E":
-            if o.get("cycle"):
-                c = int(o["cycle"])
-                breaks = split_cycles(x)
-                if c < 1 or c >= len(breaks):
-                    raise ValueError(prefix + "圈号超出范围")
-                sl = slice(breaks[c - 1], breaks[c] + 1)
+            if o.get("cycle") not in (None, ""):
+                sl, _ = cv_cycle(name, x, o["cycle"])
                 x, y = x[sl], y[sl]
+                if f is not None:
+                    f = f[sl]
             correction = (1.0 if positive(name, o)[0] == "cathodic" else -1.0) if r else 0.0
             x = x + shift + correction * y * r
         if mode == "cap":
@@ -278,10 +283,8 @@ def process(items, o, *, trace_conditions=None):
             ):
                 # The axis may have been iR-corrected. Use raw potential steps.
                 raw = items[idx][1][1]
-                rate = number(o, "scan", getattr(name, "scan", None) or 0)
-                if rate < 0 or (o.get("scan") and rate == 0):
-                    raise ValueError("积分扫速必须为正")
-                if rate and len(raw) > 1 and (o.get("scan") or "接收累积电量 / C" not in source):
+                rate = integration_rate(name, o)
+                if rate and len(raw) > 1 and (entered_rate(o) or "接收累积电量 / C" not in source):
                     delta = abs(np.diff(raw))
                     interval = meta.get("电位间隔 / V") or float(np.median(delta))
                     if interval and np.allclose(delta, interval, atol=2.0e-6, rtol=5.0e-4):

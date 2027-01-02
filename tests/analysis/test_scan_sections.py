@@ -45,6 +45,22 @@ def test_legacy_midpoint_grid_assigns_each_reading_once(jitter):
     assert num == 2
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_cycle_view_preserves_vertex_and_detector_ownership(duplicate):
+    from voltlab.analysis.sections import cv_cycle
+
+    x = np.arange(31) * 0.002
+    pair = np.r_[x, x[::-1]] if duplicate else np.r_[x[:-1], x[:0:-1]]
+    x = np.tile(pair, 2)
+    first, parts = cv_cycle(trace(), x, "1")
+    second, rest = cv_cycle(trace(), x, "2")
+    assert first == slice(0, len(pair) + (0 if duplicate else 1))
+    assert second == slice(len(pair), len(x))
+    owned = [x[view][sl] for view, legs in [(first, parts), (second, rest)] for _, sl in legs]
+    np.testing.assert_array_equal(np.concatenate(owned), x)
+    assert [n for n, _ in parts + rest] == [1, 2, 3, 4]
+
+
 def test_shared_vertex_and_labelled_partial_leg():
     x = np.r_[np.arange(31) * 0.002, np.arange(29, -1, -1) * 0.002]
     n = trace()

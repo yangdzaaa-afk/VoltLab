@@ -84,7 +84,12 @@ function payload() {
   if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()
   if (o.mode === 'circuit') o.circuit = circuits.get()
   if (o.mode !== 'manual') delete o.manualData
-  if (['autopeak', 'manual', 'special', 'corrosion', 'cvmodel', 'fourier'].includes(o.mode)) {
+  if (o.mode === 'autopeak') {
+    if ($('options').elements.cycle.parentElement.hidden) o.cycle = ''
+    if ($('options').elements.scan.parentElement.hidden) o.scan = ''
+    o.r = ''
+  }
+  if (['manual', 'special', 'corrosion', 'cvmodel', 'fourier'].includes(o.mode)) {
     o.cycle = ''
     o.scan = ''
     o.r = ''
