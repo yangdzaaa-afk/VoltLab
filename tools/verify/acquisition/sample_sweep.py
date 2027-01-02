@@ -21,6 +21,7 @@ from .we1_range_native import ScanHost
 class Receiver(ScanHost):
     auxiliary = False
     header_only = False
+    turned_count = None
 
     def __init__(self, exe):
         super().__init__(exe)
@@ -52,7 +53,9 @@ class Receiver(ScanHost):
         per_mv = round(0.001 / self.f(0x1890)) if mode in (6, 46) else 1
         reads = 1 if mode in (1, 3) else self.plan.step_mv * per_mv
         assert abs(reads - round(reads)) < 1e-8
-        conversions = self.get(OBJ + 0x1B88) * round(reads)
+        # The synthetic input length changes after a manual turn. Never
+        # change the nominal count in the original request or host object.
+        conversions = (self.turned_count or self.get(OBJ + 0x1B88)) * round(reads)
         assert 0 < conversions <= 200000 and 0 < div < 1 << 24
         self.raw = b"".join(
             (bytes([3 + i % 4]) if mode in (14, 54) else b"")
@@ -127,7 +130,7 @@ def compare(h, row, ratio=1.0, *, center=None, buffered=False):
     check = round((32768 - target * 32768 / 10) * 50000).to_bytes(4, "little")
     h.replay(h.plan, internal=False, partial=True, check=check)
     n = h.get(OBJ + 0x1340)
-    assert not h.halted and h.cursor == len(h.rx) and n == program["points"]
+    assert not h.halted and h.cursor == len(h.rx) and n == (h.turned_count or program["points"])
     setup = sample_route.external_setup(native, program["method"])
     expected = (*setup, (native.request, 0 if buffered else 200), *native.finish)
     waits = [0] * len(expected)
@@ -135,9 +138,9 @@ def compare(h, row, ratio=1.0, *, center=None, buffered=False):
         waits[i - 1] += ms
     for (tx, rx), (pkt, ms), delay in zip(h.records, expected, waits, strict=True):
         assert tx == ECHO + pkt and rx == ECHO and delay == ms, (tx.hex(), pkt.hex(), delay, ms)
+    ending = (b"\x12" if h.turned_count else b"") + b"\x1b\x1b"
     assert h.tx == b"".join(
-        tx + (b"\x1b\x1b" if i == len(setup) and not buffered else b"")
-        for i, (tx, _) in enumerate(h.records)
+        tx + (ending if i == len(setup) and not buffered else b"") for i, (tx, _) in enumerate(h.records)
     )
     other = None
     if h.auxiliary:
@@ -147,7 +150,11 @@ def compare(h, row, ratio=1.0, *, center=None, buffered=False):
         voltage = struct.unpack(f"<{n}f", h.em.mem_read(pos, 4 * n))
     spec = sample_route.channel(native, audit, dict(zero=h.f(0x1820), gain=h.f(0x1828)), auxiliary=other)
     assert len(h.raw) == n * spec.size
-    assert list(sweep(spec, a, lo, hi, up)) == list(h.series(X, n))
+    axis = sweep(spec, a, lo, hi, up)
+    if h.turned_count:
+        h.check_turn(axis, fields)
+    else:
+        assert list(axis) == list(h.series(X, n))
     charge = 0.0
     for i, y in enumerate(h.series(Y, n)):
         frame = h.raw[i * spec.size : (i + 1) * spec.size]
@@ -159,6 +166,79 @@ def compare(h, row, ratio=1.0, *, center=None, buffered=False):
     if h.auxiliary:
         assert charge == h.f(0x1814), (charge, h.f(0x1814))
     return n, len(h.raw)
+
+
+class TurnReceiver(Receiver):
+    """Inject a UI request after 3 points and one queued window, never an X coordinate."""
+
+    def __init__(self, exe, auxiliary):
+        super().__init__(exe)
+        self.auxiliary = auxiliary
+        if auxiliary:
+            self.load(0x717540, 0x71B750)
+        self.put(0xBF8730, self.ui + 0x300)  # MessageBeep after host-side direction change
+        self.stub(self.ui + 0x300, 1)
+        pump = 0x719E85 if auxiliary else 0x71679B
+        self.em.hook_add(UC_HOOK_CODE, self.key, begin=pump, end=pump)
+
+    def key(self, em, address, *args):
+        if self.get(OBJ + 0x1340) == 3:
+            self.put(0xE175C8, 1)
+
+    def _windows(self, em, address, *args):
+        from unicorn.x86_const import UC_X86_REG_ESP
+
+        super()._windows(em, address, *args)
+        sp = em.reg_read(UC_X86_REG_ESP)
+        if self.api[address] == b"ClearCommError" and self.get(sp) in (0x716838, 0x719F20):
+            queued = len(self.raw) // self.turned_count if self.get(OBJ + 0x1340) == 4 else 0
+            self.put(self.get(sp + 12) + 4, queued)
+
+    def check_turn(self, axis, fields):
+        from voltlab.experiments.cv_reverse import Control
+
+        sent = bytearray()
+        port = SimpleNamespace(write=lambda data: sent.extend(data) or len(data))
+        control = Control(axis, fields)
+        for i, value in enumerate(self.series(X, self.turned_count), 1):
+            assert next(axis) == value
+            if i == 3:
+                control.request(0, 1)
+            port.in_waiting = len(self.raw) // self.turned_count if i == 4 else 0
+            assert control.boundary(port, i, lambda: False) == (i == self.turned_count)
+        assert sent == b"\x12" and control.events[0]["appliedAfter"] == 5
+
+
+def verify_reverse(exe):
+    from tests.desktop.test_sample_scan import scan
+
+    forbid_serial()
+    runs = points = size = 0
+    for auxiliary in (False, True):
+        h = TurnReceiver(exe, auxiliary)
+        for rate, auto, si in (
+            (0.5, False, 1),
+            (2, False, 1),
+            (20, False, 2),
+            (5, True, 2),
+            (200 if auxiliary else 500, False, 1),
+        ):
+            row = dict(scan("cv", auto), basis="raw")
+            row["fields"].update(
+                ei="0",
+                el="-.018",
+                eh=".018",
+                cl="2",
+                v=str(rate),
+                si=str(si),
+                aux="on" if auxiliary else "off",
+            )
+            h.turned_count = 29 if si == 1 else 21 if auxiliary and auto else 20
+            n, b = compare(h, row)
+            runs += 1
+            points += n
+            size += b
+    return runs, points, size
 
 
 def verify_center(exe):
@@ -507,11 +587,14 @@ if __name__ == "__main__":
     cases.add_argument("--fast", action="store_true")
     cases.add_argument("--auxiliary", action="store_true")
     cases.add_argument("--center", action="store_true")
+    cases.add_argument("--reverse", action="store_true")
     args = parser.parse_args()
     print(
         "Native 21.02 CV/LSV matched runs, points and raw bytes",
         (
-            verify_center
+            verify_reverse
+            if args.reverse
+            else verify_center
             if args.center
             else verify_auxiliary
             if args.auxiliary

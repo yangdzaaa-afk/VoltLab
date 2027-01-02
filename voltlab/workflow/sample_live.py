@@ -12,7 +12,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.paired_adc import VOLTAGE, conversion_width
 from voltlab.data import TraceName
-from voltlab.experiments import sample_route
+from voltlab.experiments import cv_reverse, sample_route
 from voltlab.workflow import (
     be_sample,
     current_sample,
@@ -50,6 +50,7 @@ class SampleStream(Stream):
         self.charge = 0.0
         self.native_time = 0.0
         self.method = self.program["method"]
+        self.reverse = None
         self.operator_stop = (
             run_control.OperatorStop(envelope["maxCurrentA"]) if self.method in ("i-t", "BE") else None
         )
@@ -483,6 +484,8 @@ class SampleStream(Stream):
             self.axis, self.first, self.span = sample_route.sample_linear.coordinates(
                 spec, fields, sample_route.scan_bounds(fields)
             )
+            if cv_reverse.available(spec, fields):
+                self.reverse = cv_reverse.Control(self.axis, fields)
         if self.program.get("auxiliaryVoltage") or self.program.get("controlCurrent"):
             self.info.update(
                 {
@@ -529,6 +532,7 @@ class SampleStream(Stream):
         while not self._armed.wait(0.025):
             if self._cancel():
                 return
+        return self.reverse
 
     def _cancel(self):
         return self.stop.is_set() or self._abort.is_set()
@@ -600,8 +604,28 @@ class SampleStream(Stream):
         self._updated.set()
         return state
 
+    def _can_reverse(self):
+        return bool(
+            self.reverse
+            and self.accepting
+            and self.state == "running"
+            and not self._cancel()
+            and "stop" not in self.trace
+            and self.trace.get("series", {}).get("state") == "receiving"
+        )
+
+    def reverse_cv(self, revision, segment):
+        if not self._can_reverse():
+            raise ValueError("此时不能请求 CV 反扫")
+        self.reverse.request(revision, segment)
+        self._rule_changed.set()
+        self._updated.set()
+        return self.reverse.status(self._can_reverse())
+
     def view(self):
         items, info, all_items, options = super().view()
+        if self.reverse:
+            info["capture"]["manualReverse"] = self.reverse.status(self._can_reverse())
         if self.operator_stop:
             with self._point_lock:
                 info["capture"]["operatorStop"] = self.operator_stop.status(self._can_change_stop())
@@ -718,6 +742,12 @@ class SampleStream(Stream):
             )
         else:
             self.native_time = single(self.native_time + self.spec.interval)
+            if self.scan:
+                segment = (
+                    self.axis.segment
+                    if self.reverse and self.reverse.applied
+                    else (1 if i < self.first else 2 + (i - self.first) // self.span)
+                )
             x = next(self.axis) if self.scan else (i + 1) * round(self.interval * 1_000_000) / 1_000_000
         self.matrix[i, :9] = (
             x,
@@ -732,7 +762,7 @@ class SampleStream(Stream):
         )
         if self.scan:
             self.matrix[i, 9:13] = (
-                1 if i < self.first else 2 + (i - self.first) // self.span,
+                segment,
                 point.sensitivity,
                 point.code or 0,
                 x + (self.audit["referenceOffsetV"] or 0),
@@ -753,6 +783,8 @@ class SampleStream(Stream):
         self._rule_changed.clear()
         counts = self._counts()
         items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        if self.reverse and self.reverse.events:
+            items[0][0].metadata[cv_reverse.FIELD] = self.reverse.record(counts[0])
         if self.operator_stop:
             with self._point_lock:
                 evidence = self.operator_stop.record(counts[-1])
@@ -980,7 +1012,12 @@ class SampleStream(Stream):
                     and series.get("timed_end") == "native-stored-time"
                     and 2 <= self.count <= self.total
                 )
-            if not done and not self.stop.is_set():
+            manual_end = (
+                self.reverse and self.reverse.end == self.count and series.get("manual_end") == self.count
+            )
+            if manual_end:
+                self.info["停止阶段"] = "手动反扫后达到扫描段数，提前结束，序列停止"
+            if not done and not self.stop.is_set() and not manual_end:
                 raise IOError("样品未确认完整退出")
         except Exception as exc:
             self._abort.set()
@@ -993,6 +1030,8 @@ class SampleStream(Stream):
             if worker.ident is not None:
                 worker.join()
             self.waiting = ""
+            if self.reverse and self.reverse.applied:
+                self.info["坐标来源"] = "按反扫指令及主机接收队列推算转向，非实测端子电位"
             if self.operator_stop and self.operator_stop.edits:
                 self.trace["operator_stop"] = self.operator_stop.record(self._counts()[-1])
                 if self.operator_stop.hit:

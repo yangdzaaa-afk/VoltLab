@@ -293,7 +293,8 @@ def _commands(rows, link):
         "",
         "|当前可用的操作|需继续核实或开发|",
         "|---|---|",
-        f"|{link('普通样品采集', 'voltlab/experiments/sample_route.py')}、停止、人工等待和序列恢复|运行中暂停与恢复、立即反扫、仪器电流和计时归零、动态修改截止条件|",
+        f"|{link('普通样品采集', 'voltlab/experiments/sample_route.py')}、停止、人工等待和序列恢复、i–t 与 BE 正式段修改截止条件、"
+        f"{link('CV 连续读数手动反扫', 'voltlab/experiments/cv_reverse.py')}（转向由主机推算）|运行中暂停与恢复、反扫实机时序、仪器电流和计时归零及其他方法的动态截止|",
         f"|{link('测量参数', 'voltlab/experiments/methods.py')}、开路记录、预电解和文件参数读入|在线 iR 测量与补偿、独立电解池开关、搅拌、吹扫、硬件滤波和外设状态|",
         f"|{link('自动寻峰', 'docs/verification/analysis/自动寻峰核查.md')}、{link('曲线处理', 'docs/verification/analysis/数据处理核查.md')}及拟合|特定方法的参数组合、机理求解数值一致性与{link('未覆盖方程', 'docs/verification/analysis/方程与帮助核查.md')}|",
         f"|{link('原始记录重开', FLOW)}、批量转换、绘图导出|原厂任意 BIN 写回及各方法交换互认，特殊图的原生编辑能力|",

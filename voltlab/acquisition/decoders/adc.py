@@ -327,19 +327,37 @@ def sweep(spec, start, low, high, up):
         raise ValueError("扫描起点、上下限和步长不匹配")
     first, delta = sweep_grid(step, getattr(spec, "wire_mode", spec.mode))
     pos += first if up else -first
-    tol = single(1.0e-6)
-    for _ in range(spec.length):
-        yield single(pos)
-        if up:
-            pos += delta
-            if pos > hi + tol:
-                pos = 2 * hi - pos
-                up = False
-        else:
-            pos -= delta
-            if pos < lo - tol:
-                pos = 2 * lo - pos
-                up = True
+    return SweepAxis(spec.length, pos, lo, hi, up, delta)
+
+
+class SweepAxis:
+    """21.02 advances X after each complete window, before polling for a manual turn."""
+
+    def __init__(self, length, pos, lo, hi, up, delta):
+        self.length, self.pos, self.lo, self.hi = length, pos, lo, hi
+        self.up, self.delta, self.tol = up, delta, single(1.0e-6)
+        self.count, self.segment = 0, 1
+
+    def __iter__(self):
+        return self
+
+    def reverse(self):
+        self.up = not self.up
+        self.segment += 1
+
+    def __next__(self):
+        if self.count >= self.length:
+            raise StopIteration
+        value = single(self.pos)
+        self.count += 1
+        self.pos += self.delta if self.up else -self.delta
+        if self.up and self.pos > self.hi + self.tol:
+            self.pos = 2 * self.hi - self.pos
+            self.reverse()
+        elif not self.up and self.pos < self.lo - self.tol:
+            self.pos = 2 * self.lo - self.pos
+            self.reverse()
+        return value
 
 
 def timed(spec):

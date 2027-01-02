@@ -763,8 +763,45 @@ const signalInput = (() => {
     value.focus()
   }
 
+  function reverseButton(control) {
+    const button = $('manualReverse')
+    if (!button) return
+    const run = active
+    button.hidden = !run?.device || !run.sample || !control
+    if (button.hidden) return
+    const t = streamLabel
+    if (run.turn && run.turn.revision > control.revision) control = run.turn
+    run.turn = control
+    const { revision, segment, segments, applied, state } = control
+    button.disabled = !control.editable || !!run.requestingTurn
+    button.textContent = state === 'queued' || state === 'sending'
+      ? t('等待完整采样点', 'Awaiting sample')
+      : state === 'draining'
+        ? t('反扫已发，接收中', 'Sent, draining')
+        : segment >= segments
+          ? t('反扫结束末段', 'End final leg')
+          : t('反扫', 'Reverse scan') + (applied ? ' · ' + segment + '/' + segments : '')
+    button.title = (state === 'late' ? t('上次已错过当前段，未发令。', 'Previous leg ended before the command was sent. ') : '') +
+      t('每次反扫消耗一段，按接收队列推算转向点，无独立回执。提前结束会停止后续序列。',
+        'Each turn uses one leg. The host infers the turn from the receive queue without device acknowledgement. Early completion stops the sequence.')
+    button.onclick = async () => {
+      if (run !== active || button.disabled || button.hidden) return
+      button.disabled = run.requestingTurn = true
+      try {
+        const updated = await api('manualReverse', { record: run.record, revision, segment })
+        if (active === run) run.turn = updated
+      } catch (e) {
+        if (active === run) status(e.message)
+      } finally {
+        run.requestingTurn = false
+        if (active === run && !button.hidden) reverseButton(run.turn)
+      }
+    }
+  }
+
   function progressText(info) {
     cutoffButton(info.capture?.operatorStop)
+    reverseButton(info.capture?.manualReverse)
     if (typeof showCurrentScales === "function") showCurrentScales(info.scaleView, info.scaleViewIssue)
     const s = info.capture
     const count = info.points.toLocaleString()
@@ -845,6 +882,7 @@ const signalInput = (() => {
     const { last, offset, device, internal, noise, we1, sample, replay } = active
     active = null
     cutoffButton(null)
+    reverseButton(null)
     lastProgress = null
     if (typeof showCurrentScales === "function") showCurrentScales(null)
     $('liveChannel').hidden = true
@@ -889,7 +927,10 @@ const signalInput = (() => {
       ? streamLabel('本次运行截止 · 正式段第 ', 'Temporary cutoff · main-stage reading ') +
         op.hit.index + streamLabel(' 点 · ', ' · ') + cutoffTitle(op.latest)
       : ''
-    const summary = triggered || holdStop || sweepStop || adcStop || preStop || (data
+    const turned = info?.capture?.manualReverse?.end && info.state === 'stopped' && !problem && !terminal.review
+      ? streamLabel('手动反扫后已到段数上限，序列停止', 'Leg limit reached after manual reversal. Sequence stopped.')
+      : ''
+    const summary = triggered || turned || holdStop || sweepStop || adcStop || preStop || (data
       ? terminal.text
       : single
         ? isolated

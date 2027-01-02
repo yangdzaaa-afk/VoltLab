@@ -111,7 +111,7 @@ def verify(items):
     if getattr(name, "technique", None) in ("i-t", "CV", "LSV", "CA", "CC", "STEP"):
         pending_window(name.metadata.get("样品采集核查", {}))
     digest = sha256()
-    if getattr(name,"technique",None) == "SSF":
+    if getattr(name, "technique", None) == "SSF":
         from .ssf_sample import frames
 
         for raw in frames(name, len(items[0][1][1])):
@@ -173,6 +173,10 @@ def verify(items):
             digest.update(data)
     if digest.hexdigest() != expected:
         raise ValueError("样品原码摘要与采集时不符")
+    if getattr(name, "technique", None) == "CV":
+        from voltlab.experiments import cv_reverse, sample_route
+
+        cv_reverse.verify_record(name, items[0][1][1], sample_route.scan_bounds)
     if getattr(name, "technique", None) in ("i-t", "BE"):
         from . import run_control
 

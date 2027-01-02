@@ -117,4 +117,24 @@ const evaluate = code => vm.runInContext(code, ctx)
   evaluate('signalInput.progress(info)')
   assert.equal(panels.at(-1).closed, true)
   assert.equal(trigger.disabled, true)
+  const reverse = node('manualReverse')
+  assert.equal(reverse.hidden, true)
+  delete info.capture.operatorStop
+  info.capture.manualReverse = {editable: true, revision: 0, segment: 1, segments: 3}
+  evaluate('signalInput.progress(info)')
+  assert.equal(reverse.hidden, false)
+  assert.equal(reverse.textContent, '反扫')
+  await Promise.all([reverse.onclick(), reverse.onclick()])
+  assert.deepEqual(calls.slice(2), [{cmd: 'manualReverse', record: start.record, revision: 0, segment: 1}])
+  info.capture.manualReverse = {editable: false, revision: 1, segment: 1, segments: 3, state: 'draining'}
+  evaluate('signalInput.progress(info)')
+  assert.equal(reverse.disabled, true)
+  assert.match(reverse.textContent, /反扫已发/)
+  english = true
+  info.capture.manualReverse = {editable: true, revision: 1, segment: 3, segments: 3, state: 'inferred'}
+  evaluate('signalInput.progress(info)')
+  assert.equal(reverse.textContent, 'End final leg')
+  delete info.capture.manualReverse
+  evaluate('signalInput.progress(info)')
+  assert.equal(reverse.hidden, true)
 })().catch(e => { console.error(e); process.exitCode = 1 })

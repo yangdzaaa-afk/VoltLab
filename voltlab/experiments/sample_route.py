@@ -20,6 +20,7 @@ from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
 from voltlab.experiments import (
+    cv_reverse,
     lsv_center,
     sample_be,
     sample_current,
@@ -86,7 +87,9 @@ def conversion_channel(spec):
     return replace(spec, reads=1, length=spec.length * spec.reads, step=step, interval=step / spec.rate)
 
 
-def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offset=0, origin=None):
+def collect_windows(
+    link, spec, received, cancel, limit, threshold=None, *, offset=0, origin=None, reverse=None
+):
     """Trip on every conversion, even if several are averaged into one plotted point."""
     series = link.trace["series"]
     unit = conversion_channel(spec)
@@ -94,10 +97,11 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
     count = 0
     charge = 0.0
     reached = False
+    manual_end = False
     last_word = None
 
     def accept(raw, elapsed):
-        nonlocal count, charge, reached, last_word
+        nonlocal count, charge, reached, last_word, manual_end
         last_word = perf_counter()
         point = unit.sample(raw, series["received"], charge)
         if point.overflow or abs(point.value) >= limit:
@@ -108,6 +112,9 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
             received(bytes(buffer), elapsed)
             buffer.clear()
             count += 1
+            if reverse and reverse.boundary(link.port, count, cancel):
+                manual_end = True
+                series["manual_end"] = count
             if spec.mode == 14 and count == spec.length:
                 # Keep the exact last conversion of the final display window.
                 # An intervening range byte is not a sample or part of one.
@@ -142,14 +149,16 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
             link,
             unit,
             accept,
-            lambda: reached or cancel(),
+            lambda: reached or manual_end or cancel(),
             retain_rejected=True,
             inspect_partial=inspect_current if isinstance(unit, AuxiliaryChannel) else None,
             offset=offset,
             origin=origin,
         )
-        return complete or reached
+        return (complete or reached) and not manual_end
     finally:
+        if reverse and (events := reverse.record(count, close=True)):
+            series["manual_reverse"] = events
         if last_word is not None and spec.method in ("CV", "LSV"):
             series["last_read_to_stop_ms"] = round(1000 * (perf_counter() - last_word), 3)
         series["conversions"] = series["received"]
@@ -743,7 +752,8 @@ def _execute_adc(
         request_hex=native.request.hex(),
         partial_hex="",
     )
-    ready(spec)
+    control = ready(spec)
+    reverse = control if spec.method == "CV" and isinstance(control, cv_reverse.Control) else None
     setup = external_setup(native, program["method"])
     launched = done = monitor_filter_pending = False
     trace["exit_sequence"] = "pending"
@@ -842,7 +852,13 @@ def _execute_adc(
                     done = sample_pulse.collect(link, spec, received, cancel, envelope["maxCurrentA"])
                 else:
                     done = collect_windows(
-                        link, spec, received, cancel, envelope["maxCurrentA"], program["chargeLimitC"]
+                        link,
+                        spec,
+                        received,
+                        cancel,
+                        envelope["maxCurrentA"],
+                        program["chargeLimitC"],
+                        reverse=reverse,
                     )
     except Exception as exc:
         # Preserve the original trip even if draining the port or the fresh

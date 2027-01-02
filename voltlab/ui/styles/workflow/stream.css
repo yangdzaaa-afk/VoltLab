@@ -189,6 +189,7 @@ body:not(.planView) #benchStart,
 header #ports.isReading em {
   background: #62ddba;
 }
+#transport #manualReverse,
 #transport #operatorStop {
   max-width: 178px;
   text-overflow: ellipsis;

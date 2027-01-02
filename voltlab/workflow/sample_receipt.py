@@ -15,7 +15,7 @@ from voltlab.acquisition.decoders.paired_adc import (
 )
 from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
-from voltlab.experiments import sample_route
+from voltlab.experiments import cv_reverse, sample_route
 from voltlab.experiments.native_program import adc
 
 
@@ -447,10 +447,16 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
     pair, words, width = _adc_words(spec, source, len(x))
     timed = spec.method == "i-t"
     linear = program.get("control") == sample_route.sample_linear.CONTROL
+    turns = {}
+    manual = False
     if not timed:
         axis, first, span = sample_route.sample_linear.coordinates(
             spec, raw, sample_route.scan_bounds(raw)
         )
+        if "manual_reverse" in series:
+            if not cv_reverse.available(spec, raw):
+                raise ValueError("此扫描不支持手动反扫")
+            turns = cv_reverse.verify_events(series["manual_reverse"], len(y))
     threshold, q = program["chargeLimitC"], 0.0
     if timed:
         dt_us = round(float(raw["dt"]) * 1_000_000)
@@ -497,7 +503,13 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
             ):
                 raise ValueError("样品 i–t 的序号、原厂时间、电压或电流密度与原码不符")
         else:
+            segment = axis.segment if manual else 1 if i < first else 2 + (i - first) // span
             expected = next(axis)
+            if i + 1 in turns:
+                if axis.segment != turns[i + 1]:
+                    raise ValueError("CV 反扫段号不符")
+                axis.reverse()
+                manual = True
         if (
             x[i] != expected
             or point.overflow
@@ -509,7 +521,7 @@ def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, a
             and (
                 linear
                 and "接收累积电量 / C" in source
-                or source["扫描段号"][i] != (1 if i < first else 2 + (i - first) // span)
+                or source["扫描段号"][i] != segment
                 or source["实际灵敏度 / (A/V)"][i] != point.sensitivity
                 or source["ADC 校正电压 / V"][i] != point.volts
                 or source["接收序号"][i] != i + 1
