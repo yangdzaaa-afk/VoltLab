@@ -82,6 +82,9 @@ class Profile:
                 raise ValueError("请填写" + self.label(key))
             if key in VOLTAGES:
                 self.volts(key)
+            elif (k, key, field) == ("eis", "impedance", "ft"):
+                # Older plans used ft for the single-frequency receiver.
+                self.notes.append("旧方案的傅里叶设置沿用逐频测量，高频逐点做 FFT，不切换为多频激励。")
             elif (choices := option_choices(k, key)) and field not in dict(choices):
                 raise ValueError("请核对" + self.label(key))
         self.quiet = self.num("qt", 0, 100000) if "qt" in self.opts else 0

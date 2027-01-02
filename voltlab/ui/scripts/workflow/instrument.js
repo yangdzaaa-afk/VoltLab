@@ -1177,8 +1177,20 @@ function showOpenCircuit(box, program) {
     ' s · ' + t('末点时间 ', 'Last sample ') + Number(program.finalSeconds.toPrecision(8)) + ' s'))
 }
 
-function showSampleImpedance(box, program) {
+function showSampleImpedance(box, program, raw) {
   const t = instrumentLabel
+  if (program.method === 'IMP' && ['single', 'ft'].includes(raw?.impedance)) {
+    box.append(
+      el(
+        'p',
+        (raw.impedance === 'ft' ? t('旧方案“傅里叶” · ', 'Legacy “Fourier” · ') : '') +
+          t(
+            '单频扫频 · 高频逐点做 FFT，低频按设定周期积分。',
+            'Single-frequency sweep · FFT per high-frequency tone and cycle integration at low frequencies.',
+          ),
+      ),
+    )
+  }
   const fmt = x => Number(x.toPrecision(7))
   const bias = program.lowV === program.highV
     ? fmt(program.initialPotentialV)
@@ -1482,7 +1494,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (typeof envelope.evidence === 'string' && envelope.evidence) box.append(el('p', instrumentLabel('设置来源  ', 'Settings source  ') + envelope.evidence))
     showTimedStorage(box, program)
     showScaleReview(box, program)
-    if (impedance) showSampleImpedance(box, program)
+    if (impedance) showSampleImpedance(box, program, reviewed.raw)
     if (program.control === 'pulse-time') showTimedPulse(box, program, reviewed.raw)
     if (program.control === 'linear-scan') showSampleLinear(box, program, reviewed.raw)
     if (program.control === 'pulse-scan') showSamplePulse(box, program, reviewed.raw)

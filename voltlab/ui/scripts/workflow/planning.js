@@ -106,7 +106,6 @@ const planCatalogLabels = Object.freeze({
   "起始极性": "Initial polarity",
   "切换优先级": "Switching priority",
   "电流量程": "Current range",
-  "阶跃时长处理": "Step duration policy",
   "采样间隔策略": "Sampling interval policy",
   "每步调制周期数": "Modulation cycles per step",
   "电解电位 / V": "Electrolysis potential / V",
@@ -139,8 +138,9 @@ const planCatalogLabels = Object.freeze({
   "100 Hz 低频段": "100 Hz low-frequency band",
   "低于 1 Hz": "Below 1 Hz",
   "低于 100 Hz": "Below 100 Hz",
-  "傅里叶": "Fourier",
-  "单频": "Single frequency",
+  "单频（逐频 FFT）": "Single frequency (FFT per tone)",
+  "多频傅里叶（未接入）": "Multisine FT (unavailable)",
+  "恒流（仅试读）": "Galvanostatic (simulation only)",
   "恒流": "Galvanostatic",
   "电位和电流": "Potential and current",
   "电位": "Potential",
@@ -149,8 +149,6 @@ const planCatalogLabels = Object.freeze({
   "阳极": "Anodic",
   "时间": "Time",
   "共用量程": "Shared range",
-  "保持输入时长": "Keep requested duration",
-  "按原厂取完整采样窗": "Use complete sampling periods",
   "保持输入间隔": "Keep requested interval",
   "计数超限时按原厂倍增": "Double the interval if the counter overflows",
   "分段切换": "Switch per segment",
@@ -164,6 +162,11 @@ function planChoices(pairs, tech, key, saved) {
       ['off', planLabel('关闭', 'Off')],
       ['on', planLabel('外部电压', 'External voltage')],
       ['current', planLabel('控制电流监视', 'Current control')],
+    ]
+  if (tech === 'eis' && key === 'impedance' && saved === 'ft')
+    return [
+      ...pairs.map(([value, label]) => [value, planCatalogLabel(label)]),
+      ['ft', planLabel('单频（旧方案“傅里叶”）', 'Single frequency (legacy “Fourier”)')],
     ]
   if (tech === 'step' && key === 'electrode' && saved === 'on')
     pairs = pairs.filter(([value]) => value === 'on')

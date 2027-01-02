@@ -42,6 +42,7 @@ def launch(api, monkeypatch, row, fault=None, *, window_ms=1250):
     "tech,fields,n",
     [
         ("eis", {}, 6),
+        ("eis", dict(impedance="ft"), 6),
         ("eis", dict(auto="on"), 6),
         ("impe", {}, 5),
         ("impt", {}, 2),
@@ -64,6 +65,8 @@ def test_sample_window_reopen(api, monkeypatch, tech, fields, n):
     if tech == "eis":
         assert len(items) == 1 and np.array_equal(f, run.program["frequencyHz"])
         assert len(name.frames[0]) == (50 if "low" in fields else 6144)
+        assert name.metadata["高频测量方式"] == "单频（逐频 FFT）"
+        assert ("原方案高频测量方式" in name.metadata) == (row["fields"]["impedance"] == "ft")
     else:
         assert [nm.metadata["通道"] for nm, _ in items] == ["|Z|", "Re", "Im"]
         assert len(name.frames[0]) == 12296
@@ -306,11 +309,12 @@ def test_high_gain_reopens_with_native_clock(api, sample, hz, cycles, adjusted):
         impedance_receipt.verify(plan, p, audit, items, envelope, summary, state)
 
 
-def test_impedance_old_design_and_clockless_record(api, sample):
+@pytest.mark.parametrize("mode", ["single", "ft"])
+def test_impedance_old_design_and_clockless_record(api, sample, mode):
     from voltlab.experiments import sample_route
     from voltlab.workflow import impedance_receipt
 
-    row = peer.experiment()
+    row = peer.experiment(impedance=mode)
     del row["fields"]["lineHz"]
     plan, p, audit = sample_route.resolve(row)
     run = queued_sweep(api, sample, row)
@@ -666,6 +670,38 @@ def test_custom_grid_synchronized_cutoff_and_reopen(api, sample):
     assert f[-1] != run.program["nominalFrequencyHz"][-1]
     assert len(run.program["nominalFrequencyHz"]) == len(f)
     assert f.tolist() == run.program["frequencyHz"]
+
+
+def test_single_frequency_and_legacy_ft_keep_the_same_physical_schedule():
+    from voltlab.experiments import sample_route
+    from voltlab.experiments.methods import OPTIONS
+    from voltlab.experiments.native_program import compile_requests
+
+    row = peer.experiment(high="80000", low="0.1", ppd="3,2,0,4,0,3,2,0,0,0,0")
+    assert row["fields"]["impedance"] == "single"
+    assert set(dict(OPTIONS["impedance"])) == {"single", "multisine", "galv"}
+    legacy = peer.experiment(**{**row["fields"], "impedance": "ft"})
+    plan, p, audit = sample_route.resolve(row)
+    old_plan, old, old_audit = sample_route.resolve(legacy)
+    assert old_audit["operationalPlan"]["fields"]["impedance"] == "ft"
+    assert audit["operationalPlan"]["fields"]["impedance"] == "single"
+    assert plan == old_plan and p == old
+    assert p["slots"] == [99] * 3 + [100] * 4 + [53] * 5
+    assert compile_requests(audit)["rangeRequests"] == compile_requests(old_audit)["rangeRequests"]
+
+
+@pytest.mark.parametrize(("mode", "message"), [("multisine", "多频"), ("galv", "恒流")])
+def test_unavailable_modes_never_fall_through_to_single(api, mode, message):
+    from voltlab.acquisition import impedance_trial
+    from voltlab.experiments import station
+
+    row = peer.experiment(impedance=mode)
+    reply = api.call("instrumentPlanReview", dict(row=row, scope="sample"))
+    assert not reply["ok"] and message in str(reply)
+    if mode == "multisine":
+        fields, count = station.resolve_trial(row, {"eis"})
+        with pytest.raises(ValueError, match="多频"):
+            impedance_trial.trial("eis", fields, count)
 
 
 def test_sweep_grid_rejects_unencoded_receiver_paths():

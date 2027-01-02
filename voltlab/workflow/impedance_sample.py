@@ -41,6 +41,12 @@ class Spectrum:
                 }[self.method],
             }
         )
+        if self.method == "IMP":
+            mode = self.audit["operationalPlan"]["fields"]["impedance"]
+            if mode in ("single", "ft"):
+                info["高频测量方式"] = "单频（逐频 FFT）"
+                if mode == "ft":
+                    info["原方案高频测量方式"] = "傅里叶（旧版逐频设置）"
         if self.method == "IMP" and p["sensitivityAV"] is None:
             info["分段灵敏度 / (A/V)"] = [b["sensitivityAV"] for b in p["bandSettings"]]
         else:

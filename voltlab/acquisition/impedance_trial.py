@@ -33,6 +33,8 @@ def _axes(key, p, n):
     if not 2 <= n <= 10000:
         raise ValueError(f"试读需要 2 至 10000 对完整的阻抗窗，当前 {n} 对。请调整时长、间隔、频率或步长")
     if key == "eis":
+        if p["impedance"] == "multisine":
+            raise ValueError("多频傅里叶激励不能使用逐频合成试读")
         if _segmented(p):
             from .checks.frequency import band_preview
 
@@ -56,7 +58,8 @@ def _cycles(key, p, f):
         return int(p["zcycles"]) if f < 10 else 1
     if f < 1:
         return int(p[f"n{schedule.band(f)}"])
-    # Trial convention for the high and low average factors, not a USB clock.
+    # Preserve the old ft simulation window length. Neither synthetic bin
+    # count selects a different instrument mode or USB clock.
     if f < 1000:
         return int(p["avgLow"])
     base = 32 if p["impedance"] == "ft" else 10

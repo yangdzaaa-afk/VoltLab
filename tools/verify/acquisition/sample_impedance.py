@@ -460,8 +460,34 @@ class Shift(RangeHost):
         )
 
 
-def verify(exe):
+def verify_modes(exe):
+    """Follow dialog 826's radio group through the document into method dispatch."""
+    from tools.verify.acquisition.routes import STACK, Routes
+
     forbid_serial()
+    r = Routes(exe)
+    # Relocate just the document field into this host's scratch page.
+    bp, doc = STACK - 0x2000, OBJ + 0x400 - 0x8008A0
+    parts = ((0x4A7520, 0x4A752A), (0x6CFFDB, 0x6CFFED), (0x4E4A29, 0x4E4A3B), (0x4E6A5A, 0x4E6A66))
+    for start, end in parts:
+        r.load(start, end)
+    r.run(parts[0][0], obj=doc, end=parts[0][1])
+    assert r.get(doc + 0x8008A0) == 1
+    for radio, last, entry in ((0, 1, 0x7B2FA0), (1, 1, 0x792080), (1, 99, 0x7A2430), (2, 1, 0x7BD050)):
+        # DDX_Radio(201) at 55A41D binds dialog+E8. The caller passes
+        # parameter storage at -2B4 and constructs the instrument at -325C.
+        r.put(bp - 0x16DC + 0xE8, radio)
+        r.put(bp - 0x25D8, bp - 0x2B4)
+        r.put(bp - 0x444, doc)
+        for start, end in parts[1:]:
+            r.run(start, obj=doc, end=end)
+        mode = r.get(bp - 0x325C + 0x1368)
+        assert mode == radio
+        assert r.dispatch("IMP", {0x1368: mode, 0x1398: last}) == entry
+
+
+def verify(exe):
+    verify_modes(exe)
     regular = [
         check(exe, row)
         for row in (

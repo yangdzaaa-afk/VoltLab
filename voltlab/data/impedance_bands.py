@@ -11,6 +11,16 @@ WIDTHS = {"ppd": 11, "avgHigh": 3, "avgLow": 3}
 LABELS = {"ppd": "每十倍频点数", "avgHigh": "高频平均因子", "avgLow": "中频平均数"}
 
 
+def require_single(mode):
+    """21.02: dialog 826 control 202. The former ft token also drove this path."""
+    if mode == "multisine":
+        raise ValueError("IMP 多频傅里叶激励尚未接入，不能用单频逐点测量代替")
+    if mode == "galv":
+        raise ValueError("IMP 恒流高频模式仅支持合成试读，不能下发测量")
+    if mode not in ("single", "ft"):
+        raise ValueError("请核对 IMP 高频测量方式")
+
+
 def parse(key, raw):
     parts = str(raw).replace("，", ",").split(",")
     many = len(parts) != 1

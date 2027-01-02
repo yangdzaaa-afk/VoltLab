@@ -402,3 +402,14 @@ def test_check_only_rejects_mixed_modes(monkeypatch, other):
     monkeypatch.setattr(dummy, "isolated", lambda *a, **kw: pytest.fail("no serial access"))
     with pytest.raises(SystemExit):
         main(["--imp-check", "--port", PORT, *other])
+
+
+def test_json_empty_gain_table_keeps_scalar_sweep_identity():
+    original = dummy.resolve(settings(fr.BANDS[3])).from_adc(CAL)
+    fields = asdict(original)
+    fields["manual_codes"] = []
+    assert fr.Input(**fields) == original
+    for invalid in (None, False, 0, "", {}, [4] * 11):
+        fields["manual_codes"] = invalid
+        with pytest.raises(ValueError, match="分频段灵敏度"):
+            fr.Input(**fields)

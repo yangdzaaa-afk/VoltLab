@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import NamedTuple
 
-from voltlab.data.impedance_bands import density_ok, expand, sensitivity_codes
+from voltlab.data.impedance_bands import density_ok, expand, require_single, sensitivity_codes
 
 from ..decoders.adc import single
 from ..ocpt_run import _packet
@@ -222,8 +222,7 @@ class Tone:
 
 def band_preview(fields):
     """Reuse the native sweep layout for a segmented design and offline trial."""
-    if fields["impedance"] != "ft":
-        raise ValueError("分段扫频当前适用于傅里叶模式")
+    require_single(fields["impedance"])
     auto = fields["auto"] == "on"
     code = sensitivity_codes(fields["sens"])
     if auto and isinstance(code, tuple):
@@ -287,7 +286,7 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
     averaging.validate()
     if not supports_grid(low, high, density):
         raise ValueError(
-            "IMP 傅里叶扫频低频限 10 µHz 至 100 kHz，高频限 0.1 mHz 至 1 MHz，每十倍频程 1 至 100 点"
+            "IMP 单频扫频低频限 10 µHz 至 100 kHz，高频限 0.1 mHz 至 1 MHz，每十倍频程 1 至 100 点"
         )
     bands = expand(density, 11)
     if low < 0.0001 and bands[-1] == 99:
@@ -776,14 +775,14 @@ class Input(spectral.WindowInput):
         if isinstance(self.density, list):
             object.__setattr__(self, "density", tuple(self.density))
         object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
+        # JSON turns the default empty tuple into []. Normalize before the
+        # exact planned-vs-received window comparison, including scalar gains.
+        if not isinstance(self.manual_codes, (tuple, list)):
+            raise ValueError("分频段灵敏度须为序列")
+        object.__setattr__(self, "manual_codes", tuple(self.manual_codes))
         if self.manual_codes:
-            if (
-                not self.external
-                or isinstance(self, TrackingInput)
-                or not isinstance(self.manual_codes, (tuple, list))
-            ):
+            if not self.external or isinstance(self, TrackingInput):
                 raise ValueError("分频段灵敏度仅适用于普通手动扫频")
-            object.__setattr__(self, "manual_codes", tuple(self.manual_codes))
             check_codes(self.manual_codes)
         if type(self.external) is not bool or self.method != "IMP":
             raise ValueError("阻抗采样路径与方法不符")

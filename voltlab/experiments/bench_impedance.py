@@ -58,12 +58,14 @@ def impedance(method, raw, *, external=False, sample=False):
     automatic = raw.get("auto", "off") == "on"
     fixed = method in ("impe", "impt")
     custom = False
+    if method == "eis":
+        bands.require_single(raw.get("impedance"))
     if external and method == "eis":
         low, high = number(raw["low"]), number(raw["high"])
         ppd = bands.parse("ppd", raw["ppd"]) if sample else integer(raw["ppd"], "每十倍频点数")
         if sample:
             if high > 1_000_000 or low > 100_000:
-                raise ValueError("IMP 傅里叶扫频起点最高 1 MHz，终点最高 100 kHz。未按较低频率代测。")
+                raise ValueError("IMP 单频扫频起点最高 1 MHz，终点最高 100 kHz。未按较低频率代测。")
             custom = dummy.frequency.supports_grid(float(low), float(high), ppd)
         elif low >= 100:
             custom = fft_clock.supports_sweep(
@@ -127,8 +129,6 @@ def impedance(method, raw, *, external=False, sample=False):
             raise ValueError("内阻路径仅核对了 0 V 起点")
         options["dc_mv"] = start
     if method == "eis":
-        if raw["impedance"] != "ft":
-            raise ValueError("IMP 目前支持傅里叶高频路径，单频和恒流模式尚未接入")
         if not (sample and external) and any(
             number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5")
         ):
