@@ -107,6 +107,15 @@ def exercise(host, active, source, initial_bytes, stage_file, release):
         " && !$('live').textContent.includes('已收齐')",
         "独立打开部分阻抗记录",
     )
+    press("#wave")
+    wait(
+        "view==='wave' && $('enqueue').offsetWidth>0 && "
+        "['ports','sampleConnection','samplePlanStatus','runPlanSample','sampleQueue']"
+        ".every(id=>!$(id).offsetWidth)",
+        "历史窗口仍可编排方案，不出现设备入口",
+    )
+    press("#curve")
+    wait("view==='curve' && files.length===1", "返回已打开的历史曲线")
     press("#clear")
     wait("files.length===0", "只清空历史分析窗口")
     press("#archive")

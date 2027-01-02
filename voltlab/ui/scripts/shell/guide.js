@@ -321,8 +321,47 @@ const helpDesk = (() => {
       tab.title = categoryLabel(categories[i])
     }
   }
+  // A late help response must never cover a queue hand-off or a start confirmation.
+  function queueActive() {
+    return typeof deviceQueue !== 'undefined' && deviceQueue.active
+  }
+  function busy() {
+    return $('helpWindow').open ||
+      (queueActive() && (!playing || !signalInput.device || $('box').open)) ||
+      ($('box').open && !!$('box').querySelector('.measurementReview, .confirmWiring'))
+  }
+  function exposeStop(dialogId, buttonId) {
+    const button = $(buttonId)
+    if (!button) return
+    const record = playing && signalInput.device && signalInput.record
+    button.hidden = !record
+    button.onclick = null
+    if (!record) return
+    button.textContent = queueActive()
+      ? guideLabel('停止序列', 'Stop sequence')
+      : guideLabel('停止测量', 'Stop measurement')
+    button.onclick = () => {
+      const finish = $('finish')
+      if (!$(dialogId).open || !playing || !signalInput.device || signalInput.record !== record ||
+          finish.hidden || finish.disabled) return
+      button.onclick = null
+      // Use the same record-bound stop handler as the transport bar.
+      finish.click()
+      if ($(dialogId).open) $(dialogId).close()
+    }
+  }
+  function transition() {
+    if ($('helpWindow').open) $('helpWindow').close()
+    for (const id of ['helpStop', 'boxStop']) {
+      const button = $(id)
+      if (button) {
+        button.hidden = true
+        button.onclick = null
+      }
+    }
+  }
   async function open(id) {
-    if ($('helpWindow').open) return
+    if (busy()) return
     const from = context()
     const language = guideLabel('zh-CN', 'en-navigation-preview')
     if (loadedLanguage !== language) {
@@ -340,7 +379,8 @@ const helpDesk = (() => {
     }
     if (loadedLanguage !== language || guideLabel('zh-CN', 'en-navigation-preview') !== language) return
     refreshCategories()
-    if ($('helpWindow').open) return
+    if (busy()) return
+    exposeStop('helpWindow', 'helpStop')
     current = byId.has(from) ? from : 'start'
     $('helpWindow').showModal()
     navigate(id || current)
@@ -390,5 +430,5 @@ const helpDesk = (() => {
       true,
     )
   }
-  return { attach, open }
+  return { attach, open, transition, exposeStop }
 })()

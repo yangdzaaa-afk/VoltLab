@@ -14,7 +14,7 @@ ARTICLES = {
             ),
             (
                 "View data",
-                "Press Ctrl+O to import BIN, TXT, CSV or supported Gamry DTA traces. Press F1 for CV examples or Method example at the top of Help. Click a file name to view one trace, or select traces with matching axes to overlay them.",
+                "Press Ctrl+O to import BIN, TXT, CSV or supported Gamry DTA traces. Press F1 for CV examples at the top of Help. Click a file name to view one trace, or select traces with matching axes to overlay them.",
             ),
             (
                 "Keep a reproducible record",

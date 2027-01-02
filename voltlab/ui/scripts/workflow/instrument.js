@@ -1368,6 +1368,8 @@ function showCurrentProgram(box, program, raw) {
   box.append(el('p', t('恒流段仅测电位，设定电流按仪器量程编码。请核对极性和负载。', 'Current control measures potential only. Review polarity, load and the instrument current ranges.')))
 }
 let sampleEntryRevision = 0
+// Initial method selection can request status before projectBoot identifies a history window.
+const inHistoryAnalysis = () => document.body?.classList?.contains?.('historyAnalysis')
 function sampleUnavailable(supported) {
   return supported
     ? instrumentLabel('请在「接线与保护」中选择 USB 端口并设置限值。', 'Choose USB and limits for this connection.')
@@ -1400,9 +1402,11 @@ async function refreshSampleEntry() {
   if (setup) setup.hidden = true
   button.hidden = button.disabled = true
   note.textContent = ''
+  if (inHistoryAnalysis()) return
+  const stale = () => revision !== sampleEntryRevision || tech !== method || inHistoryAnalysis()
   try {
     const state = await api('instrumentSampleStatus', { method })
-    if (revision !== sampleEntryRevision || tech !== method) return
+    if (stale()) return
     if (setup) setup.hidden = !state.supported
     const ready = state.supported && state.configured
     button.hidden = button.disabled = !ready
@@ -1416,11 +1420,12 @@ async function refreshSampleEntry() {
         ? instrumentLabel('请在「接线与保护」中选择 ECN 专用接线。', 'Select ECN wiring in USB & limits.')
         : sampleUnavailable(state.supported)
   } catch {
-    if (revision !== sampleEntryRevision || tech !== method) return
+    if (stale()) return
     note.textContent = instrumentLabel('无法读取样品驱动状态。请重新打开实验方法。', 'Cannot read sample driver status. Reopen the experiment method.')
   }
 }
 function assertPlanReady() {
+  if (inHistoryAnalysis()) throw Error(instrumentLabel('此窗口仅用于历史分析，请回到测量窗口。', 'Use the measurement window to operate the instrument.'))
   if (playing || watching || pendingScale || view !== 'wave') throw Error(instrumentLabel('请先结束采集并回到实验设计', 'Finish acquisition and return to experiment design'))
 }
 async function plannedSampleDialog() {

@@ -128,6 +128,7 @@ function dialog(title, body) {
   text('title', title)
   text('feedback', '')
   $('body').replaceChildren(...body)
+  if (typeof helpDesk !== 'undefined') helpDesk.exposeStop('box', 'boxStop')
   if (!$('box').open) $('box').showModal()
 }
 function line(label, node) {

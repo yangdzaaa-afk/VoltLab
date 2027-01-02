@@ -11,6 +11,7 @@ let stageFigure = null,
 const stageFigureText = (zh, en) =>
   typeof uiLanguage === 'undefined' ? zh : uiLanguage.label(zh, en)
 function freeze(on) {
+  if (typeof helpDesk !== 'undefined') helpDesk.transition()
   playing = on
   projectMenu.check()
   for (const id of [
@@ -277,8 +278,8 @@ function stageFigureDialog() {
     el(
       'p',
       stageFigureText(
-        '导出点击时已显示的阶段前缀。OPJU 保留当前可支持的原生图和原始数据；仅使用已验收的阶段独立模板或本机可用的 Orglab，不能导出时明确提示，不自动替换。PNG、SVG、PDF 保留当前图及坐标范围，Excel 含所见结果与所选通道原始数据，CSV 仅含所选通道原始数据。不会停止采集或将临时分析写入历史；全部通道请另存阶段 VLT。',
-        'Export the stage displayed when clicked. OPJU preserves native graphs within supported capabilities and raw data; an approved standalone stage template or local Orglab is required, and unavailable exports are not silently replaced. PNG, SVG and PDF retain the current plot and range; Excel includes plotted results and selected-channel raw data; CSV includes selected-channel raw data only. Acquisition and analysis history are unaffected. Save a stage VLT for all channels.',
+        '选择格式时保存当前画面，采集继续。OPJU 含可编辑图和原始数据，图片保留当前坐标范围，Excel 含图中结果和所选通道，CSV 仅含所选通道。要保留全部通道，请另存阶段 VLT。',
+        'The frame shown when you select a format is saved while acquisition continues. OPJU includes an editable graph and raw data. Images preserve the current axes. Excel includes plotted results and the selected channel. CSV includes the selected channel only. Save a stage VLT for all channels.',
       ),
     ),
     ...[

@@ -562,7 +562,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
       node.title = planLabel('10 至 100,000,000 s。只计正式电解，从首个完整窗起逐窗判断，留空不按时间截止。', '10 to 100,000,000 s. Main stage only, checked after each full window. Blank disables the timed endpoint.')
     }
     if (key === 'beGuard') {
-      node.title = planLabel('普通样品留空时，已设运行时间则按预计截止窗保护，否则取记录容量和原默认 500,000 s 的较小值。台架自检留空按 20 点保护。保护时长需填完整采样间隔的整数倍。未达到设定截止条件时停止并保留未完成记录。', 'Blank uses the predicted timed window or, without a run time, the lesser of recording capacity and the original 500,000 s default. Bench checks default to 20 readings. Use a whole number of intervals. The duration guard stops with an incomplete record if no endpoint is met.')
+      node.title = planLabel('留空时按设定的运行时间保护。未设运行时间时，取记录容量和默认 500,000 s 的较小值。保护时长需填完整采样间隔的整数倍。未达到设定截止条件时停止并保留未完成记录。', 'Blank uses the predicted timed window or, without a run time, the lesser of recording capacity and the original 500,000 s default. Use a whole number of intervals. The duration guard stops with an incomplete record if no endpoint is met.')
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')

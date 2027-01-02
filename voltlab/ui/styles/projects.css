@@ -122,6 +122,10 @@ header #project {
 
 /* The device commands are also refused by the history window's Python API. */
 body.historyAnalysis #ports,
+body.historyAnalysis #sampleConnection,
+body.historyAnalysis #samplePlanStatus,
+body.historyAnalysis #runPlanSample,
+body.historyAnalysis #sampleQueue,
 body.historyAnalysis #benchStart {
   display: none !important;
 }

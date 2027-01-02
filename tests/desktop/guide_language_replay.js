@@ -42,12 +42,13 @@ const btn=(content,fn)=>Object.assign(new Element('button',content),{click:fn})
 const controls={}
 for(const id of ['projectMenu','project','box','title','cvBox','eisBox','quantBox','styleForm',
   'mode','helpWindow','helpArticle','helpList','helpCategories','helpSearch','helpOpen',
-  'helpCurrent','helpClose','helpAbout'])controls[id]=el('div','')
+  'helpCurrent','helpClose','helpAbout','helpStop','boxStop','finish'])controls[id]=el('div','')
 controls.projectMenu.hidden=true
 const $=id=>controls[id]
 const bind=(id,fn)=>controls[id].click=fn
 let view='wave', tech='cv', playing=false
 const signalInput={active:false}
+const deviceQueue={active:false}
 const files=[['真实样品','E',1,null,'CV']]
 const checked=()=>[0]
 const row=()=>structuredClone(fixture.row)
@@ -77,6 +78,18 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
 ;(async()=>{
  await vm.runInContext(`(async()=>{
   helpDesk.attach()
+  // Never cover a pending operator action, including while a guide request resolves.
+  const waitForGuide=helpDesk.open()
+  deviceQueue.active=true
+  controls.box.open=true
+  await waitForGuide
+  assert(!controls.helpWindow.open)
+  await helpDesk.open()
+  assert(!controls.helpWindow.open)
+  controls.box.open=false
+  await helpDesk.open()
+  assert(!controls.helpWindow.open)
+  deviceQueue.active=false
   // The registered F1 action must display the correct active method in Chinese.
   document.handlers.keydown({key:'F1',preventDefault(){},stopPropagation(){}})
   await lastGuard;await delay()
@@ -131,7 +144,7 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
   assert.equal(JSON.stringify(fixture.row),experiment)
   assert.deepEqual(checked(),[0]);assert.equal(files[0][0],'真实样品')
   controls.helpClose.click()
-  signalInput.active=true;playing=true
+  signalInput.active=true;signalInput.device=true;signalInput.record='a';playing=true
   document.handlers.keydown({key:'F1',preventDefault(){},stopPropagation(){}})
   await lastGuard
   assert.equal(article().dataset.topic,'capture')
@@ -139,7 +152,27 @@ vm.runInContext(fs.readFileSync(path.join(root,'voltlab/ui/scripts/shell/guide.j
   assert.match(article().textContent,/标记当前时刻.*独立窗口.*等待设备退出确认/)
   assert.doesNotMatch(article().textContent,/离线分块接收|内置电阻检查/)
   assert(signalInput.active && playing) // Showing help does not stop or restart capture.
-  controls.helpClose.click()
+  let stops=0
+  controls.finish.click=()=>stops++
+  assert.equal(controls.helpStop.textContent,'停止测量')
+  controls.helpStop.onclick()
+  assert.equal(stops,1)
+  assert(!controls.helpWindow.open)
+  deviceQueue.active=true
+  await helpDesk.open()
+  assert.equal(controls.helpStop.textContent,'停止序列')
+  const oldStop=controls.helpStop.onclick
+  signalInput.record='b'
+  oldStop()
+  assert.equal(stops,1)
+  helpDesk.transition()
+  assert(!controls.helpWindow.open && controls.helpStop.hidden)
+  controls.box.open=true
+  helpDesk.exposeStop('box','boxStop')
+  await helpDesk.open()
+  assert(!controls.helpWindow.open && !controls.boxStop.hidden)
+  controls.boxStop.onclick()
+  assert(!controls.box.open && stops===2)
   assert.deepEqual(calls.filter(x=>x[0]==='guide').map(x=>x[1].language),
     ['zh-CN','en-navigation-preview','zh-CN'])
   controls.helpClose.click()

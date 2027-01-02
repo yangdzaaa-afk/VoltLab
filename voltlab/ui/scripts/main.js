@@ -11,7 +11,7 @@ async function init() {
   bind('offlineBlocks', () => signalInput.open())
   bind('offlineTests', receiveTests)
   $('helpWindow').addEventListener('click', event => {
-    if (event.target.closest('#demo,#trySignal')) $('helpWindow').close()
+    if (event.target.closest('#demo')) $('helpWindow').close()
   }, true)
   bind('sequenceHeading', () => expandSequence($('sequenceRows').hidden))
   $('stationTools').addEventListener('click', event => {

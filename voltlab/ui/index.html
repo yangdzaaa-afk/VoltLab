@@ -872,7 +872,7 @@
       <strong id="helpLabel" data-ui-text="Help and equations">使用帮助与方程</strong>
       <span class="spacer"></span>
       <button id="demo" data-ui-text="CV examples">CV 示例</button>
-      <button id="trySignal" type="button" data-ui-text="Method example">方法示例</button>
+      <button type="button" id="helpStop" class="dialogStop" hidden data-ui-text="Stop measurement">停止测量</button>
       <button id="helpCurrent" data-ui-text="Current operation">当前操作</button>
       <button id="helpAbout" data-ui-text="About VoltLab">关于 VoltLab</button>
       <button id="helpClose" aria-label="关闭帮助" data-ui-aria-label="Close help">×</button>
@@ -905,6 +905,7 @@
     <section id="exampleTools">
       <strong data-ui-text="Examples and playback">示例与回放</strong>
       <small data-ui-text="No instrument output.">不向工作站发送指令。</small>
+      <button id="trySignal" type="button" data-ui-text="Method input test">当前方法接收测试</button>
       <button type="button" id="offlineBlocks" data-ui-text="Chunked input">离线分块接收</button>
       <button type="button" id="offlineTests" data-ui-text="Inspect received samples">离线接收核对</button>
       <button id="matchQueue" data-ui-text="Match playback">配对回放</button>
@@ -914,6 +915,7 @@
   </dialog>
   <dialog id="box">
     <form method="dialog"><button class="close">×</button></form>
+    <button type="button" id="boxStop" class="dialogStop" hidden data-ui-text="Stop measurement">停止测量</button>
     <h3 id="title"></h3>
     <div id="body"></div>
     <p id="feedback"></p>

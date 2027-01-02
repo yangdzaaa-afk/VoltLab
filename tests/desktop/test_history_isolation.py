@@ -220,3 +220,44 @@ def test_history_button_routes_to_new_window_only_while_playing():
         check=True,
         timeout=15,
     )
+
+
+def test_history_design_never_offers_usb_even_after_late_status():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to run the sample controls")
+    script = Path(__file__).resolve().parents[2] / "voltlab/ui/scripts/workflow/instrument.js"
+    js = r"""
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
+const controls={}, get=id=>controls[id]??={}
+let history=false, calls=0, resolve, reject
+const ctx={ $:get, tech:'cv', queue:[{}], view:'wave', watching:false, playing:false, pendingScale:false,
+  document:{body:{classList:{contains:key=>key==='historyAnalysis'&&history}}},
+  api:cmd=>{ assert.equal(cmd,'instrumentSampleStatus'); calls++
+    return new Promise((ok,fail)=>{resolve=ok; reject=fail}) } }
+vm.createContext(ctx)
+vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),ctx)
+const refresh=()=>vm.runInContext('refreshSampleEntry()',ctx)
+const ready={supported:true,configured:true}
+function verifyHidden(){
+  for (const id of ['sampleConnection','runPlanSample','sampleQueue']) assert.equal(get(id).hidden,true,id)
+  assert.equal(get('samplePlanStatus').textContent,'')
+}
+;(async()=>{
+  const main=refresh();resolve(ready);await main
+  assert.equal(get('sampleConnection').hidden,false)
+  assert.equal(get('runPlanSample').disabled,false)
+  assert.equal(get('sampleQueue').disabled,false)
+  for(const finish of [()=>resolve(ready),()=>reject(Error('late'))]){
+    history=false
+    const pending=refresh()
+    history=true  // Project boot resolved while status was still pending.
+    finish();await pending;verifyHidden()
+  }
+  const before=calls
+  await refresh();verifyHidden()
+  await assert.rejects(vm.runInContext('plannedSampleDialog()',ctx),/历史分析/)
+  assert.equal(calls,before)
+})().catch(e=>{console.error(e);process.exitCode=1})
+"""
+    subprocess.run([node, "-e", js, str(script)], check=True, timeout=15)
