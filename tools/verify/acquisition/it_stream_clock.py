@@ -21,6 +21,7 @@ from voltlab.experiments.sample_route import external_setup
 
 class ClockHost(TimedHost):
     auxiliary = False
+    input_points = None
 
     def observe(self, em, addr, *args):
         if addr != 0x7CC592 or self.frames[-1][0] != 26:
@@ -62,7 +63,7 @@ class ClockHost(TimedHost):
                 if self.auxiliary
                 else b""
             )
-            for j in range(n)
+            for j in range(self.input_points or n)
         )
         self.rx += self.raw
         self.payload = True

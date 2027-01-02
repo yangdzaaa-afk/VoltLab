@@ -110,7 +110,7 @@ def inspect(group, step, items, settings, state, summary):
     trace = meta["样品采集核查"]
     series = trace["series"]
     binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
-    receipt = trailer.inspect(trace["stop"])
+    receipt = trailer.inspect_sample(trace)
     if nominal.get("openCircuitCenter"):
         native, raw = sample_route.lsv_center.compile_sweep(
             audit["operationalPlan"], nominal, trace, envelope
@@ -172,7 +172,7 @@ def inspect(group, step, items, settings, state, summary):
         or not extended
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
         or (mixed or steps or pulse or linear or timed or scan)
-        and trace["stop"]["sent"] != (2 if host_end else 0)
+        and trace["stop"]["sent"] != (1 if "paused_after" in trace["stop"] else 2 if host_end else 0)
         or receipt.missing
     ):
         raise ValueError("样品记录的点数、启动或退出证据不完整")
@@ -423,7 +423,7 @@ def _cancelled_prefix(stop, receipt, spec, count, stopped):
         and count < spec.length
         and 0 < len(receipt.interrupted) < spec.size
         and stop.get("format") == 1
-        and stop.get("sent") == 2
+        and stop.get("sent") == (1 if "paused_after" in stop else 2)
         and receipt.tail == trailer.MARKER
         and not receipt.excess
         and type(stop.get("quiet_ms")) in (int, float)

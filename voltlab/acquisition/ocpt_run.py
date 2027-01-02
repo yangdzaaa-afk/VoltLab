@@ -127,7 +127,7 @@ def finish():
     )
 
 
-def _stop(link, *, abort=True):
+def _stop(link, *, abort=True, paused_after=None):
     port = link.port
     stop = link.trace["stop"] = {"sent": 0, "format": 1}
     series = link.trace.get("series", {})
@@ -161,7 +161,11 @@ def _stop(link, *, abort=True):
     if observe_tail and abort:
         stop_clock = perf_counter()
         stop["before_esc"] = pending()
-    for _ in range(2 if abort else 0):
+    # The continuous pause loop at 0x70CD7A uses exactly one ESC. This
+    # exception never applies after a resume, or to a normal running stop.
+    if paused_after is not None:
+        stop["paused_after"] = paused_after
+    for _ in range(1 if paused_after is not None else 2 if abort else 0):
         if port.write(b"\x1b") != 1:
             raise IOError("中止字节未写入，请现场检查设备状态")
         stop["sent"] += 1
@@ -236,7 +240,16 @@ def validate_counts(raw, spec):
 
 
 def _collect(
-    link, spec, received, cancel, *, offset=0, origin=None, retain_rejected=False, inspect_partial=None
+    link,
+    spec,
+    received,
+    cancel,
+    *,
+    offset=0,
+    origin=None,
+    retain_rejected=False,
+    inspect_partial=None,
+    before_read=None,
 ):
     port = link.port
     port.timeout = 0.05
@@ -245,6 +258,8 @@ def _collect(
     ack_at = start + spec.interval
     timed_input = spec.method == "OCPT" and series.get("input_only") is True
     for index in range(spec.length):
+        if before_read is not None and not cancel():
+            before_read(port, index, start, cancel)
         frame = spec.at(index)[0] if spec.method == "SSF" else spec
         if spec.method == "SSF":
             series["ssf_frame_bytes"] = frame.size

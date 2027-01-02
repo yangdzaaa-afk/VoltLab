@@ -241,6 +241,93 @@ def verify_reverse(exe):
     return runs, points, size
 
 
+def verify_pause(exe):
+    """Pump the native common UI flags, never inject a serial pause or stop reply."""
+    from .it_stream_clock import ClockHost, PairedClock, timed_voltage_us
+
+    forbid_serial()
+    total = points = nbytes = 0
+    for method, hosts in (
+        ("CV", (Receiver, PairedReceiver)),
+        ("LSV", (Receiver, PairedReceiver)),
+        ("i-t", (ClockHost, PairedClock)),
+    ):
+        for host in hosts:
+            for resume in (False, True):
+                h = host(exe)
+                h.load(0x70CC30, 0x70CDFF)
+                times = []
+
+                def key(em, address, *args):
+                    if address == 0x70CBAF and h.payload and not times and h.get(OBJ + 0x1340) == 3:
+                        times.append((h.cursor, len(h.tx)))
+                        h.put(0xE175C4, 1)
+                    if address == 0x70CC6A:
+                        times.append((h.cursor, len(h.tx)))
+                        h.put(0xE175C4 if resume else 0xE175C0, 0 if resume else 1)
+
+                for site in (0x70CBAF, 0x70CC6A):
+                    h.em.hook_add(UC_HOOK_CODE, key, begin=site, end=site)
+                if method == "i-t":
+                    us = 6000 if h.auxiliary else 2000
+                    h.sens = single(0.0001)
+                    h.program = timed_voltage_us(0.005, us, 67, 4, ratio=1.0, auxiliary=h.auxiliary)
+                    h.input_points = None if resume else 3
+                    plan = SimpleNamespace(
+                        method=method, range_code=4, sensitivity=h.sens, mv=5, interval=us / 1e6, count=67
+                    )
+                    h.replay(plan, internal=False)
+                else:
+                    h.a = 0 if method == "CV" else -10
+                    h.lo, h.hi, h.up, h.legs, h.end, h.rate, h.ratio = (
+                        -10,
+                        10,
+                        True,
+                        2 if method == "CV" else 1,
+                        None,
+                        20.0,
+                        1.0,
+                    )
+                    h.turned_count = None if resume else 3
+                    plan = SimpleNamespace(
+                        method=method,
+                        range_code=3,
+                        sensitivity=single(0.001),
+                        mv=h.a,
+                        interval=0.001,
+                        count=32,
+                        rate=h.rate,
+                        width=10,
+                        up=True,
+                        step_mv=1,
+                        timing=SimpleNamespace(mode=4),
+                    )
+                    check = round((32768 - h.a * 32768 / 10000) * 50000).to_bytes(4, "little")
+                    h.replay(plan, internal=False, partial=True, check=check)
+                n = h.get(OBJ + 0x1340)
+                assert (
+                    not h.halted and h.cursor == len(h.rx) and n == (h.get(OBJ + 0x1B88) if resume else 3)
+                )
+                assert len(times) == 2 and times[0][0] == times[1][0] and times[1][1] == times[0][1] + 1
+                baseline = b"".join(tx for tx, _ in h.records)
+                k = times[0][1]
+                ending = b"\x13\x11\x1b\x1b" if resume else b"\x13\x1b"
+                assert h.tx == baseline[:k] + ending + baseline[k:]
+                slot = next(
+                    i
+                    for i, (tx, _) in enumerate(h.records, 1)
+                    if tx[2] == (26 if method == "i-t" else 13)
+                )
+                # One initial delay, then 100 ms after each pause-control
+                # write including the stop inside 0x70CC30. On resume the
+                # normal two-ESC termination contributes one final delay.
+                assert [ms for i, ms in h.waits if i == slot] == [100] * (4 if resume else 3)
+                total += 1
+                points += n
+                nbytes += len(h.raw)
+    return total, points, nbytes
+
+
 def verify_center(exe):
     from unittest.mock import patch
 
@@ -588,11 +675,16 @@ if __name__ == "__main__":
     cases.add_argument("--auxiliary", action="store_true")
     cases.add_argument("--center", action="store_true")
     cases.add_argument("--reverse", action="store_true")
+    cases.add_argument("--pause", action="store_true")
     args = parser.parse_args()
     print(
-        "Native 21.02 CV/LSV matched runs, points and raw bytes",
+        "Native 21.02 CV/LSV/i-t pause runs, points and raw bytes"
+        if args.pause
+        else "Native 21.02 CV/LSV matched runs, points and raw bytes",
         (
-            verify_reverse
+            verify_pause
+            if args.pause
+            else verify_reverse
             if args.reverse
             else verify_center
             if args.center

@@ -505,27 +505,25 @@ def revise(api, cmd, p):
     run = api._session
     if not run:
         raise ValueError("没有正在进行的记录")
-    if cmd == "manualReverse":
+    if cmd in ("manualReverse", "manualPause", "operatorStop"):
+        keys = {
+            "manualReverse": {"record", "revision", "segment"},
+            "manualPause": {"record", "revision", "action"},
+            "operatorStop": {"record", "revision", "mode", "value"},
+        }
         if (
             not isinstance(run, SampleStream)
             or getattr(api, "_history_of", None) is not None
             or not api._capture.pending
             or not isinstance(p, dict)
-            or set(p) != {"record", "revision", "segment"}
+            or set(p) != keys[cmd]
             or p["record"] != run.path.name
         ):
-            raise ValueError("记录已变更或不在普通样品采集窗口，未发出反扫请求")
-        return run.reverse_cv(p["revision"], p["segment"])
-    if cmd == "operatorStop":
-        if (
-            not isinstance(run, SampleStream)
-            or getattr(api, "_history_of", None) is not None
-            or not api._capture.pending
-            or not isinstance(p, dict)
-            or set(p) != {"record", "revision", "mode", "value"}
-            or p["record"] != run.path.name
-        ):
-            raise ValueError("记录已变更或不在普通样品采集窗口，未修改截止条件")
+            raise ValueError("记录已变更或不在普通样品采集窗口，未修改运行状态")
+        if cmd == "manualPause":
+            return run.pause_input(p["revision"], p["action"])
+        if cmd == "manualReverse":
+            return run.reverse_cv(p["revision"], p["segment"])
         return run.change_stop(p["revision"], p["mode"], p["value"])
     if cmd == "channelLive":
         if (
@@ -682,6 +680,7 @@ COMMANDS = {
     "channelLive": revise,
     "operatorStop": revise,
     "manualReverse": revise,
+    "manualPause": revise,
     "pin": revise,
     "poll": playback,
     "pause": playback,

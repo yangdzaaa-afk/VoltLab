@@ -12,7 +12,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.paired_adc import VOLTAGE, conversion_width
 from voltlab.data import TraceName
-from voltlab.experiments import cv_reverse, sample_route
+from voltlab.experiments import continuous_pause, cv_reverse, sample_route
 from voltlab.workflow import (
     be_sample,
     current_sample,
@@ -51,6 +51,7 @@ class SampleStream(Stream):
         self.native_time = 0.0
         self.method = self.program["method"]
         self.reverse = None
+        self.manual_pause = None
         self.operator_stop = (
             run_control.OperatorStop(envelope["maxCurrentA"]) if self.method in ("i-t", "BE") else None
         )
@@ -489,6 +490,10 @@ class SampleStream(Stream):
             )
             if cv_reverse.available(spec, fields):
                 self.reverse = cv_reverse.Control(self.axis, fields)
+        if self.method in ("CV", "LSV", "i-t") and continuous_pause.available(
+            spec, self.audit["operationalPlan"]["fields"]
+        ):
+            self.manual_pause = continuous_pause.Control(spec, self.reverse, self._rule_changed)
         if self.program.get("auxiliaryVoltage") or self.program.get("controlCurrent"):
             self.info.update(
                 {
@@ -535,7 +540,7 @@ class SampleStream(Stream):
         while not self._armed.wait(0.025):
             if self._cancel():
                 return
-        return self.reverse
+        return self.manual_pause or self.reverse
 
     def _cancel(self):
         return self.stop.is_set() or self._abort.is_set()
@@ -587,6 +592,7 @@ class SampleStream(Stream):
         series = self.trace.get("series", {})
         return bool(
             self.operator_stop
+            and (not self.manual_pause or self.manual_pause.phase == "running")
             and not self.operator_stop.closed
             and not self._cancel()
             and self.accepting
@@ -599,6 +605,8 @@ class SampleStream(Stream):
 
     def change_stop(self, revision, mode, value):
         with self._point_lock:
+            if self.manual_pause and self.manual_pause.phase not in ("running", "closed"):
+                raise ValueError("暂停或恢复期间不能修改运行截止条件，请先恢复采集")
             if not self._can_change_stop():
                 raise ValueError("仅可在 i-t 或正式电解接收完整读数后修改本次截止条件")
             count = self.bulk.counts[-1] if self.bulk else self.count
@@ -607,26 +615,63 @@ class SampleStream(Stream):
         self._updated.set()
         return state
 
-    def _can_reverse(self):
+    def _receiving_points(self):
         return bool(
-            self.reverse
-            and self.accepting
+            self.accepting
             and self.state == "running"
             and not self._cancel()
+            and 0 < self.count < self.total
             and "stop" not in self.trace
             and self.trace.get("series", {}).get("state") == "receiving"
         )
 
+    def _can_reverse(self):
+        return bool(
+            self.reverse
+            and self._receiving_points()
+            and (not self.manual_pause or self.manual_pause.phase == "running")
+        )
+
+    def _cutoff_active(self):
+        return bool(
+            self.program.get("chargeLimitC") is not None
+            or self.operator_stop
+            and self.operator_stop.edits
+            and self.operator_stop.edits[-1]["mode"] != "off"
+        )
+
+    def _pause_status(self):
+        blocked = self._cutoff_active()
+        return dict(
+            self.manual_pause.status(self._receiving_points() and not blocked),
+            cutoff=blocked,
+        )
+
+    def pause_input(self, revision, action):
+        with self._point_lock:
+            if not self.manual_pause or not self._receiving_points():
+                raise ValueError("当前不在可暂停或恢复的连续采集阶段")
+            if self._cutoff_active():
+                raise ValueError("已设电流或电量截止，需要连续接收读数，不能暂停")
+            self.manual_pause.request(action, revision, self.count)
+            status = self._pause_status()
+        self._updated.set()
+        return status
+
     def reverse_cv(self, revision, segment):
-        if not self._can_reverse():
-            raise ValueError("此时不能请求 CV 反扫")
-        self.reverse.request(revision, segment)
+        with self._point_lock:
+            if not self._can_reverse():
+                raise ValueError("此时不能请求 CV 反扫")
+            self.reverse.request(revision, segment)
         self._rule_changed.set()
         self._updated.set()
         return self.reverse.status(self._can_reverse())
 
     def view(self):
         items, info, all_items, options = super().view()
+        if self.manual_pause:
+            with self._point_lock:
+                info["capture"]["manualPause"] = self._pause_status()
         if self.reverse:
             info["capture"]["manualReverse"] = self.reverse.status(self._can_reverse())
         if self.operator_stop:
@@ -786,6 +831,11 @@ class SampleStream(Stream):
         self._rule_changed.clear()
         counts = self._counts()
         items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        if self.manual_pause and self.manual_pause.events:
+            items[0][0].metadata[continuous_pause.FIELD] = self.manual_pause.record(counts[0])
+            items[0][0].metadata["暂停说明"] = (
+                "指令无独立回执，电极仍可能带电。主机接收时钟包含暂停，采样时间及电量只按实际收到的采样窗计算。"
+            )
         if self.reverse and self.reverse.events:
             items[0][0].metadata[cv_reverse.FIELD] = self.reverse.record(counts[0])
         if self.operator_stop:

@@ -799,11 +799,53 @@ const signalInput = (() => {
     }
   }
 
+  function pauseButton(control) {
+    const button = $('manualPause')
+    const run = active
+    if (!button) return
+    button.hidden = !run?.device || !run.sample || !control
+    if (button.hidden) return
+    const t = streamLabel
+    if (run.pause && run.pause.revision > control.revision) control = run.pause
+    run.pause = control
+    const { revision, action, phase, held } = control
+    button.disabled = !action || !!run.requestingPause
+    button.textContent = control.cutoff
+      ? t('截止保护中', 'Cutoff active')
+      : phase === 'pausePending'
+      ? t('等待采样窗', 'Awaiting sample')
+      : phase === 'resumePending' || phase === 'resuming'
+        ? t('恢复中…', 'Resuming…')
+        : held ? t('恢复采集', 'Resume acquisition') : t('暂停采集', 'Pause acquisition')
+    button.title = control.cutoff
+      ? t('已设电流或电量截止，需要连续接收读数，不能暂停。', 'Current or charge cutoff requires uninterrupted readings. Pause is unavailable.')
+      : t('暂停后电极仍可能带电。指令无独立回执，无读数时无法核查电流或电量。要结束请点停止。',
+        'The cell may remain live. There is no acknowledgement. Without readings, current and charge cannot be checked. Use Stop to end the run.')
+    button.onclick = async () => {
+      if (run !== active || button.disabled || button.hidden || !action) return
+      button.disabled = run.requestingPause = true
+      try {
+        const update = await api('manualPause', { record: run.record, revision, action })
+        if (run === active && update.revision > run.pause.revision) run.pause = update
+      } catch (e) {
+        if (run === active) status(e.message)
+      } finally {
+        run.requestingPause = false
+        if (run === active && !button.hidden) pauseButton(run.pause)
+      }
+    }
+  }
+
   function progressText(info) {
     cutoffButton(info.capture?.operatorStop)
     reverseButton(info.capture?.manualReverse)
+    pauseButton(info.capture?.manualPause)
     if (typeof showCurrentScales === "function") showCurrentScales(info.scaleView, info.scaleViewIssue)
     const s = info.capture
+    const pauseNotice = s.manualPause && active.pause?.held
+      ? streamLabel('暂停指令已发，电极仍可能带电。无读数时无法核查电流和电量。',
+        'Pause sent. Cell may remain live. No current or charge checks without readings.')
+      : ''
     const count = info.points.toLocaleString()
     const measurement = liveMeasurementText(info.readout)
     const timing = s.timedWindow
@@ -833,6 +875,7 @@ const signalInput = (() => {
     text(
       'live',
       [
+        pauseNotice,
         active.sample && s.waiting ? streamNotice(s.waiting) : measurement.text,
         streamLabel('已存 ', "Saved ") +
           count +
@@ -854,6 +897,7 @@ const signalInput = (() => {
         .join(' · '),
     )
     $('live').title = [
+      pauseNotice,
       measurement.detail,
       timing ? streamLabel('末窗实收时间 ', 'Last window received at ') + seconds(timing.elapsed) : '',
       streamNotice(info.readoutIssue),
@@ -883,6 +927,7 @@ const signalInput = (() => {
     active = null
     cutoffButton(null)
     reverseButton(null)
+    pauseButton(null)
     lastProgress = null
     if (typeof showCurrentScales === "function") showCurrentScales(null)
     $('liveChannel').hidden = true

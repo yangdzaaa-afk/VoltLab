@@ -23,7 +23,7 @@ def test_live_language_change_preserves_capture_and_measurement(desk, tmp_path, 
     subprocess.run(
         [node, str(Path(__file__).with_name("live_english_ui.js")), str(root)],
         input=json.dumps({"start": start, "info": info}, ensure_ascii=False),
-        text=True,
+        encoding="utf-8",
         check=True,
         timeout=15,
     )

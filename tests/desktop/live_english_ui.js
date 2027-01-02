@@ -77,6 +77,9 @@ const evaluate = code => vm.runInContext(code, ctx)
     innerWidth: 960, innerHeight: 720,
     pywebview: {api: {call: async (cmd, p) => {
       calls.push({cmd, ...p})
+      if (cmd === 'manualPause') {
+        return {ok: true, value: {revision: p.revision+1, phase: 'pausePending', action: null}}
+      }
       const latest = {mode: p.mode, value: p.value, after: 28}
       return {ok: true, value: {editable: true, revision: p.revision + 1, latest}}
     }}},
@@ -137,4 +140,27 @@ const evaluate = code => vm.runInContext(code, ctx)
   delete info.capture.manualReverse
   evaluate('signalInput.progress(info)')
   assert.equal(reverse.hidden, true)
+  const pause = node('manualPause')
+  assert.equal(pause.hidden, true)
+  info.capture.manualPause = {revision: 0, phase: 'running', action: null, cutoff: true}
+  evaluate('signalInput.progress(info)')
+  assert.equal(pause.disabled, true)
+  assert.match(pause.title, /uninterrupted/)
+  assert.equal(pause.textContent, 'Cutoff active')
+  info.capture.manualPause = {revision: 0, phase: 'running', action: 'pause'}
+  evaluate('signalInput.progress(info)')
+  assert.equal(pause.textContent, 'Pause acquisition')
+  await Promise.all([pause.onclick(), pause.onclick()])
+  assert.deepEqual(calls.slice(3), [{cmd: 'manualPause',record: start.record,revision: 0,action: 'pause'}])
+  evaluate('signalInput.progress(info)')
+  assert.equal(pause.disabled, true)
+  english = false
+  info.capture.manualPause = {revision: 2,phase:'held',held:true,action:'resume'}
+  evaluate('signalInput.progress(info)')
+  assert.equal(pause.textContent, '恢复采集')
+  assert.match(node('live').textContent, /电极仍可能带电/)
+  assert.match(node('live').title, /无读数/)
+  delete info.capture.manualPause
+  evaluate('signalInput.progress(info)')
+  assert.equal(pause.hidden, true)
 })().catch(e => { console.error(e); process.exitCode = 1 })

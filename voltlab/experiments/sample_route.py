@@ -20,6 +20,7 @@ from voltlab.acquisition.requests import RDE_ZERO_EXTERNAL_ACK
 from voltlab.acquisition.sample_route import available
 from voltlab.acquisition.spot import reading
 from voltlab.experiments import (
+    continuous_pause,
     cv_reverse,
     lsv_center,
     sample_be,
@@ -88,7 +89,17 @@ def conversion_channel(spec):
 
 
 def collect_windows(
-    link, spec, received, cancel, limit, threshold=None, *, offset=0, origin=None, reverse=None
+    link,
+    spec,
+    received,
+    cancel,
+    limit,
+    threshold=None,
+    *,
+    offset=0,
+    origin=None,
+    reverse=None,
+    pause=None,
 ):
     """Trip on every conversion, even if several are averaged into one plotted point."""
     series = link.trace["series"]
@@ -152,11 +163,18 @@ def collect_windows(
             lambda: reached or manual_end or cancel(),
             retain_rejected=True,
             inspect_partial=inspect_current if isinstance(unit, AuxiliaryChannel) else None,
+            before_read=pause.before_read if pause else None,
             offset=offset,
             origin=origin,
         )
+        if complete and pause and pause.held:
+            # The last words may have been in flight when 0x13 was sent.
+            # Never treat that as permission to start the next experiment.
+            raise IOError("暂停指令发出后仍收至计划终点，未确认暂停。已保留实收点，序列已停止")
         return (complete or reached) and not manual_end
     finally:
+        if pause and (events := pause.close(series["received"])):
+            series["pauses"] = events
         if reverse and (events := reverse.record(count, close=True)):
             series["manual_reverse"] = events
         if last_word is not None and spec.method in ("CV", "LSV"):
@@ -753,6 +771,14 @@ def _execute_adc(
         partial_hex="",
     )
     control = ready(spec)
+    pause = (
+        control
+        if isinstance(control, continuous_pause.Control)
+        and continuous_pause.available(spec, audit["operationalPlan"]["fields"])
+        else None
+    )
+    if pause:
+        control = pause.reverse
     reverse = control if spec.method == "CV" and isinstance(control, cv_reverse.Control) else None
     setup = external_setup(native, program["method"])
     launched = done = monitor_filter_pending = False
@@ -859,6 +885,7 @@ def _execute_adc(
                         envelope["maxCurrentA"],
                         program["chargeLimitC"],
                         reverse=reverse,
+                        pause=pause,
                     )
     except Exception as exc:
         # Preserve the original trip even if draining the port or the fresh
@@ -872,8 +899,11 @@ def _execute_adc(
                 # DNPV is host-terminated even at full count. Other pulse scans
                 # and potential steps use ESC only on interrupted reception.
                 abort = not done or host_end(program)
-                ocpt_run._stop(link, abort=abort)
-                receipt = trailer.inspect(trace["stop"])
+                if pause and pause.held:
+                    ocpt_run._stop(link, abort=True, paused_after=pause.events[-1]["after"])
+                else:
+                    ocpt_run._stop(link, abort=abort)
+                receipt = trailer.inspect_sample(trace, before_finish=True)
                 extended = done and ft_scan.extended_boundary(native, trace, receipt)
                 if not extended and receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
                     raise IOError("样品停止标记未确认")
@@ -881,6 +911,8 @@ def _execute_adc(
             # residual bytes require a failed/incomplete record.
             for pkt, ms in native.finish:
                 link.request(pkt, wait_ms=ms)
+            if launched and pause and pause.held:
+                trailer.inspect_sample(trace)
             if launched and extended:
                 if not link.aligned or not ft_scan.idle_confirmed(native, trace):
                     raise IOError("FTACV 停止后独立回显未确认")

@@ -44,6 +44,46 @@ def _bytes(raw, count):
 
 def inspect(stop):
     """Check byte counts before reporting. Old records have a 64 byte prefix."""
+    return _inspect(stop, 2)
+
+
+def inspect_sample(trace, *, before_finish=False):
+    """Only a successful, unreleased 0x13 can select the one-ESC sample path."""
+    stop, series = trace["stop"], trace["series"]
+    events = series.get("pauses", [])
+    latest = events[-1] if events else {}
+    if "paused_after" not in stop and "stop" not in latest:
+        return inspect(stop)
+    spec = series.get("spec", {})
+    n = stop.get("paused_after")
+    if (
+        spec.get("method") not in ("CV", "LSV", "i-t")
+        or series.get("load") != "sample"
+        or series.get("external") is not True
+        or type(n) is not int
+        or not 1 <= n <= series["received"]
+        or latest.get("command") != "13"
+        or latest.get("after") != n
+        or "resume" in latest
+        or "stop" not in latest
+        or latest["stop"].get("afterConversions") != series["conversions"]
+        or stop.get("format") != 1
+        or stop.get("sent") != 1
+    ):
+        raise ValueError("暂停中止缺少本次已发且未恢复的暂停指令")
+    receipt = _inspect(stop, 1)
+    if not before_finish and (
+        receipt.marker != len(MARKER)
+        or receipt.excess
+        or receipt.missing
+        or not known_stop_echo(stop)
+        or not 400 <= stop.get("quiet_ms", 0) <= 3500
+    ):
+        raise ValueError("暂停中止标记、静默或退出回显不完整")
+    return receipt
+
+
+def _inspect(stop, escs):
     if not isinstance(stop, dict):
         raise ValueError("缺少串口收尾记录")
     n = stop.get("trailing_bytes")
@@ -83,9 +123,9 @@ def inspect(stop):
         raise ValueError("收尾记录字节数与结束标记不符")
     data = _bytes(stop.get("tail_hex", ""), n if version else min(n, 64))
     fragment = _bytes(stop.get("partial_hex", ""), partial)
-    if marker and (stop.get("sent") != 2 or data[excess:] != MARKER[: max(0, len(data) - excess)]):
+    if marker and (stop.get("sent") != escs or data[excess:] != MARKER[: max(0, len(data) - excess)]):
         raise ValueError("收尾记录的结束标记不符")
-    if version and stop.get("sent") == 2 and not marker and data.endswith(MARKER):
+    if version and stop.get("sent") == escs and not marker and data.endswith(MARKER):
         raise ValueError("收尾记录未区分结束标记")
     return Trailer(fragment, data, excess, marker)
 

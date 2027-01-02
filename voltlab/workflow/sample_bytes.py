@@ -97,7 +97,7 @@ def pending_window(trace):
         word = conversion_width(method, mode)
     except KeyError:
         raise ValueError("未完成采样窗模式无效") from None
-    partial = trailer.inspect(trace["stop"]).interrupted
+    partial = trailer.inspect_sample(trace).interrupted
     return (
         decode_pending(series, partial, spec.get("reads", 1), word, paired=mode != spec["mode"]) + partial
     )
@@ -173,6 +173,10 @@ def verify(items):
             digest.update(data)
     if digest.hexdigest() != expected:
         raise ValueError("样品原码摘要与采集时不符")
+    if getattr(name, "technique", None) in ("CV", "LSV", "i-t"):
+        from voltlab.experiments import continuous_pause
+
+        continuous_pause.verify(name)
     if getattr(name, "technique", None) == "CV":
         from voltlab.experiments import cv_reverse, sample_route
 
