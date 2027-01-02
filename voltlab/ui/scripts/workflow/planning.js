@@ -106,6 +106,7 @@ const planCatalogLabels = Object.freeze({
   "起始极性": "Initial polarity",
   "切换优先级": "Switching priority",
   "电流量程": "Current range",
+  "采样间隔策略": "Sampling interval policy",
   "每步调制周期数": "Modulation cycles per step",
   "电解电位 / V": "Electrolysis potential / V",
   "预览时段 / s": "Preview interval / s",
@@ -147,6 +148,8 @@ const planCatalogLabels = Object.freeze({
   "阳极": "Anodic",
   "时间": "Time",
   "共用量程": "Shared range",
+  "保持输入间隔": "Keep requested interval",
+  "计数超限时按原厂倍增": "Double the interval if the counter overflows",
   "分段切换": "Switch per segment",
 })
 function planCatalogLabel(zh) {

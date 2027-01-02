@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 from ..decoders.adc import single
 from ..decoders.potential_adc import CP_AUX_MODES, CP_CONTROL_MODES, Potential, cp_primary_mode
-from ..ocpt import Timing, _clock
+from ..ocpt import Timing
 from ..ocpt_run import _packet
 from . import current_ramp as cr
 from . import galvanostatic as g
@@ -180,8 +180,8 @@ def _paired_clock(dt):
 
 
 def _schedule(times, segments, first, sample_us, *, auxiliary=False):
-    if type(sample_us) is not int or not 100 <= sample_us <= 500000000:
-        raise ValueError("记录间隔须为 100 µs 至 500 s 的整微秒数")
+    if type(sample_us) is not int or not 10 <= sample_us <= 500000000:
+        raise ValueError("记录间隔须为 10 µs 至 500 s 的整微秒数")
     if type(segments) is not int or not 1 <= segments <= 65535 or first not in ("c", "a"):
         raise ValueError("需指定初始极性，段数不能超过 16 位字段")
     if any(not g._finite(v) or not (0 if i >= 2 else 0.005) <= v <= 1e5 for i, v in enumerate(times)):
@@ -205,12 +205,13 @@ def _schedule(times, segments, first, sample_us, *, auxiliary=False):
     elif dt < single(single(0.00199999) / 6):
         us = round(dt * 1e6)
         mode = 1
-        high = 5 + int(us >= 130) + int(us >= 258)
+        # 21.02 at 74FBE6 calls 725C30 after subtracting one 2 µs tick.
+        high = (us - 2).bit_length() - 2
         low = 1 << high
     else:
         mode, low = g.sample_mode(dt)
         high = 0
-    return Timing(dt, volt + amp, mode, *_clock(dt), low, high), counts, volt, amp
+    return Timing(dt, volt + amp, mode, *g.timer_words(dt), low, high), counts, volt, amp
 
 
 def _drives(cathodic, anodic, shared):

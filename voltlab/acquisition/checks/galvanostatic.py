@@ -62,6 +62,14 @@ def finish():
     return (seq[0], (_packet(41), 0), seq[0], (_packet(0, 3), 18), *seq[2:4], *seq[5:])
 
 
+def timer_words(dt):
+    """Check the final hardware timer, after any host count adjustment."""
+    words = _clock(dt)
+    if any(value is not None and not 0 <= value <= 0xFFFF for value in words):
+        raise ValueError("自动调整后超过恒流计时器的 16 位分频范围，请缩短程序或减少循环")
+    return words
+
+
 def sample_mode(dt, *, allow_two=True):
     # +1E48, +1E40, +181C for the 660E at the high-speed link.
     if dt < single(single(0.00199999) / 6):
@@ -195,13 +203,21 @@ def istep(rows, sample_ms, cycles, *, low=-1.0, high=1.0, shared=True, anodic=Tr
         for row in rows
     ):
         raise ValueError("请按完整的采样间隔设置")
-    p = sequence(rows, sample_ms * 1000, cycles, low=low, high=high, shared=shared, anodic=anodic)
+    p = sequence(
+        rows, sample_ms * 1000, cycles, low=low, high=high, shared=shared, anodic=anodic, legacy=True
+    )
     if p.timing.interval != single(sample_ms / 1000):
         raise ValueError("该计划会自动延长记录间隔，请核对实际时序")
     return p
 
 
-def sequence(rows, sample_us, cycles, *, low=-1.0, high=1.0, shared=True, anodic=True):
+# Initial +1348 and +134C from the 21.02 constructor. The reduced
+# windows are only for legacy schedules and reduced-buffer replays.
+INITIAL_WINDOWS = (256_000, 262_120)
+LEGACY_WINDOWS = (4_000, 60_000)
+
+
+def sequence(rows, sample_us, cycles, *, low=-1.0, high=1.0, shared=True, anodic=True, legacy=False):
     """Rows in mA and ms, interval in integer µs. Allow native adjustment."""
     if type(sample_us) is not int or not 10 <= sample_us <= 1000000:
         raise ValueError("记录间隔应为 10 µs 到 1 s 的整微秒数")
@@ -226,18 +242,22 @@ def sequence(rows, sample_us, cycles, *, low=-1.0, high=1.0, shared=True, anodic
     amps = []
     total = 0.0
     for ma, ms in rows:
-        if not _finite(ma) or abs(ma) > 400 or not _finite(ms) or not 0 <= ms <= 10000000:
+        if not _finite(ma) or abs(ma) > 400 or not _finite(ms) or not 0 <= ms <= 100_000_000:
             raise ValueError("电流或时长无效，请按完整的采样间隔设置")
         amps.append(single(ma / 1000))
         total = single(total + single(ms / 1000))
     # The capacity is picked once, before any interval change.
     dt = single(sample_us / 1e6)
-    capacity = 60000 if dt < single(single(0.00199999) / 6) else 4000
-    while total / dt * cycles > capacity:
-        dt *= 2
-    if dt > 32:
-        raise ValueError("记录间隔自动调整后超过 32 s，需核对计时字段")
+    normal, fast = LEGACY_WINDOWS if legacy else INITIAL_WINDOWS
+    capacity = fast if dt < single(single(0.00199999) / 6) else normal
     durations = [single(ms / 1000) for _, ms in rows]
+    # 7541BA selects host capacity once. At 75424B a second loop
+    # separately bounds each step's single-word repetition count.
+    longest = max(durations)
+    while total / dt * cycles > capacity or longest / dt > 65535:
+        dt *= 2
+        if legacy and dt > 32:
+            raise ValueError("记录间隔自动调整后超过 32 s，需核对计时字段")
     counts = [int(sec / dt + 0.001) if sec >= max(dt, 0.0009999) else 0 for sec in durations]
     n = sum(counts) * cycles
     if not 1 <= n <= capacity:
@@ -247,7 +267,7 @@ def sequence(rows, sample_us, cycles, *, low=-1.0, high=1.0, shared=True, anodic
     if mode == 1:
         shift = round(dt * 1e6).bit_length() - 2
         divider = 1 << shift
-    t = Timing(dt, n, mode, *_clock(dt), divider, shift)
+    t = Timing(dt, n, mode, *timer_words(dt), divider, shift)
     # Use the same maximum over all 12 entries as the native shared branch,
     # even for a row whose duration is zero. Never reproduce 0/0 in that path.
     peak = max(amps, key=abs)
@@ -276,7 +296,7 @@ def sequence(rows, sample_us, cycles, *, low=-1.0, high=1.0, shared=True, anodic
         steps.append(CurrentStep(j + 1, ma, ms, div, r, output))
     words[114:117] = [37, 32768, 32768]
     words[124:127] = [t.reload, t.prescale, t.factor or 0]
-    words[130:138] = [n, 0, 1, 1, t.mode, 0, t.low, t.high]
+    words[130:138] = [n & 0xFFFF, n >> 16, 1, 1, t.mode, 0, t.low, t.high]
     words[139] = cycles
     setup = prepare_us(sample_us, peak)
     setup = (*setup, *setup[9:11], setup[0], (_packet(40, words[122]), 0))

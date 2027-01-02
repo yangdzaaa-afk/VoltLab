@@ -114,7 +114,7 @@ def test_hold_status_without_a_hold_stops():
         (1, -1, 1, 1, 0, 1000),
         (1, -1, 0.004, 1, 1, 1000),
         (1, 401, 1, 1, 2, 50000),
-        (1, -1, 1, 1, 1, 99),
+        (1, -1, 1, 1, 1, 9),
     ],
 )
 def test_bounds(args):
@@ -153,3 +153,11 @@ def test_bad_status_keeps_only_the_preceding_complete_prefix():
             reader.finish()
         if reader.error:
             assert not reader.feed(sample(0))
+
+
+@pytest.mark.parametrize(
+    "us,shift", [(10, 2), (17, 2), (18, 3), (33, 3), (34, 4), (65, 4), (66, 5), (99, 5)]
+)
+def test_native_fast_clock_subtracts_one_tick_before_accumulation(us, shift):
+    p = cp.cp(1, -1, 0.005, 0.005, 1, us)
+    assert (p.timing.mode, p.timing.high, p.timing.low) == (1, shift, 1 << shift)

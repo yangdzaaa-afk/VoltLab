@@ -120,19 +120,50 @@ def test_fast_trace_preserves_violations(us, width, div):
 
 
 def test_interval_adjustment_and_skipped_rows():
+    # Keep the original reduced-window regression for old schedules.
+    from functools import partial
+
+    replay = partial(g.sequence, legacy=True)
     # 40 s / single(.01) is slightly greater than 4000.
-    assert g.sequence([(1, 40000)], 10000, 1).count == 2000
-    raw = g.sequence([(1, 39999)], 10000, 1)
+    assert replay([(1, 40000)], 10000, 1).count == 2000
+    raw = replay([(1, 39999)], 10000, 1)
     assert raw.count == 3999
-    assert g.sequence([(1, 5999)], 100, 1).count == 59990
-    assert g.sequence([(1, 6000)], 100, 1).count == 30000
+    assert replay([(1, 5999)], 100, 1).count == 59990
+    assert replay([(1, 6000)], 100, 1).count == 30000
     p = g.sequence([(0.005, 5), (-10, 0.5), (-0.1, 7)], 10, 1)
     assert [r.count for r in p.steps] == [500, 0, 700]
     assert p.steps[0].code == 2
-    p = g.sequence([(1, 10000000), (0.2, 1)], 1000, 1)
+    p = replay([(1, 10000000), (0.2, 1)], 1000, 1)
     assert p.count == 2441 and p.steps[1].count == 0
     assert p.timing.interval == pytest.approx(4.096)
     with pytest.raises(ValueError):
         g.sequence([(1, 0.8)], 10, 1)
     with pytest.raises(ValueError):
         g.sequence([(1, 10000000)], 1000, 10000)
+
+
+@pytest.mark.parametrize(
+    "us,cycles,count", [(10, 5, 250000), (10, 6, 150000), (1000000, 5, 250000), (1000000, 6, 150000)]
+)
+def test_constructor_windows_and_double_word_count(us, cycles, count):
+    p = g.sequence([(1, us * 50)], us, cycles)
+    assert p.count == count
+    assert int.from_bytes(p.request[4 + 130 * 2 : 4 + 132 * 2], "little") == count
+    assert p.steps[0].count == count // cycles
+
+
+def test_step_length_uses_one_word_even_inside_host_window():
+    p = g.sequence([(1, 100_000_000)], 1_000_000, 1)
+    assert (p.count, p.timing.interval) == (50_000, 2.0)
+    assert g.sequence([(1, 65_535_000)], 1_000_000, 1).count == 65_535
+    with pytest.raises(ValueError):
+        g.sequence([(1, 100_000_001)], 1_000_000, 1)
+
+
+def test_adjusted_clock_uses_final_prescaler_capacity():
+    rows = [(0.5, 98_304_000), (-0.3, 98_304_000)] * 6
+    p = g.sequence(rows, 1_000_000, 100)
+    assert p.timing.interval == 512 and p.timing.prescale == 3
+    assert p.count == 230400 and all(s.count == 192 for s in p.steps)
+    with pytest.raises(ValueError, match="16 位"):
+        g.sequence(rows, 1_000_000, 120)

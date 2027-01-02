@@ -61,6 +61,9 @@ const start=()=>body().all().find(n=>n.tag==='button'&&n.textContent==='Start sa
 const check=()=>body().all().find(n=>n.type==='checkbox')
 const normalized=x=>JSON.parse(JSON.stringify(x))
 ;(async()=>{
+  const clock = run("(()=>{const box=el('div','');showCurrentProgram(box,{method:'ISTEP',levels:[],interval:2,intervalFactor:2,voltagePoints:100000},{el:'-.1',eh:'.1',dt:'1'});return box.content})()")
+  assert.match(clock,/输入间隔 1 s × 2，实际采样间隔 2 s/)
+  assert.match(clock,/ · 2 s · 实测电位 100000 点/)
   await run('refreshSampleEntry()')
   assert.equal(byId('runPlanSample').hidden,true)
   assert.match(byId('samplePlanStatus').textContent,/实际关断/)

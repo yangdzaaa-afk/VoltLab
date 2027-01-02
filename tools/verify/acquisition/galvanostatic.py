@@ -21,7 +21,17 @@ class CurrentHost(InternalHost):
         for addr in (0x7C9A80, 0x7C9B30):
             self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
 
+    def run(self, entry, *args, **kw):
+        result = super().run(entry, *args, **kw)
+        if entry == 0x54C670:
+            # ocpt_run shrinks both windows after construction.
+            self.windows = self.get(OBJ + 0x1348), self.get(OBJ + 0x134C)
+            assert self.windows == g.INITIAL_WINDOWS
+        return result
+
     def settings_boundary(self):
+        self.put(OBJ + 0x1348, self.windows[0])
+        self.put(OBJ + 0x134C, self.windows[1])
         p = self.plan
         self.selector(self.internal)
         self.floats(
@@ -159,6 +169,13 @@ def sample(p):
 
 
 def adjusted_trials():
+    # The full program is encoded, only a short receive prefix is needed.
+    yield g.sequence([(1, 100_000_000)], 1_000_000, 1)
+    yield g.sequence([(1, 64_000_000), (-1, 64_000_000)], 1_000_000, 2)
+    yield g.sequence([(1, 64_000_000), (-1, 64_000_000)], 1_000_000, 3)
+    yield g.sequence([(1, 500)], 10, 5)
+    yield g.sequence([(1, 500)], 10, 6)
+    yield g.sequence([(0.5, 98_304_000), (-0.3, 98_304_000)] * 6, 1_000_000, 100)
     for us in (
         10,
         15,

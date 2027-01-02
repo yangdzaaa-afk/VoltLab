@@ -30,6 +30,8 @@ def test_measured_words_and_route():
 @pytest.mark.parametrize(
     "us,mode,divider",
     [
+        (10, 1, 1),
+        (99, 1, 1),
         (100, 1, 1),
         (208, 1, 1),
         (209, 2, 1),
@@ -117,6 +119,7 @@ def test_invalid_limits(extra):
         (10, 11, float("inf"), 1000),
         (0, 1, 101, 100),
         (0, 1, 1, 0),
+        (0, 1, 1, 9),
         (0, 1, 1, 1000.0),
         (-400, 400, 100, 1000),
     ],
@@ -124,3 +127,10 @@ def test_invalid_limits(extra):
 def test_invalid_plan(args):
     with pytest.raises(ValueError):
         cr.ramp(*args)
+
+
+def test_host_interval_can_double_beyond_input_limit_with_valid_prescaler():
+    t = cr.schedule(-1, 1, 2 / (512 * 38000), 1_000_000)
+    assert t.interval == 512 and t.prescale == 3 and t.count == 38000
+    with pytest.raises(ValueError, match="16 位"):
+        cr.schedule(-2, 2, 1e-7, 1_000_000)

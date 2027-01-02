@@ -34,7 +34,8 @@ def _draft(draft):
             set(draft["fields"]) != acquisition_fields(draft["tech"], draft["fields"])
             and not (
                 draft["tech"] in ("cp", "istep")
-                and set(draft["fields"]) == set(METHODS[draft["tech"]][1]) - {"controlRange"}
+                and set(draft["fields"])
+                == acquisition_fields(draft["tech"], draft["fields"]) - {"controlRange"}
             )
         )
     ):

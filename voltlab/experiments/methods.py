@@ -50,10 +50,10 @@ GROUPS = {
         (
             "cp",
             "计时电位",
-            "current anodic cathTime anTime el eh lowT highT initial switch segments dt controlRange aux",
+            "current anodic cathTime anTime el eh lowT highT initial switch segments dt controlRange aux clockPolicy",
         ),
-        ("cpcr", "电流斜坡", "current final rate el eh dt"),
-        ("istep", "多电流阶跃", "currents cycles el eh dt controlRange"),
+        ("cpcr", "电流斜坡", "current final rate el eh dt clockPolicy"),
+        ("istep", "多电流阶跃", "currents cycles el eh dt controlRange clockPolicy"),
         ("psa", "电位溶出", "ei deposit ef current dt qt duration psaGuard"),
     ],
 }
@@ -176,6 +176,7 @@ for key, label, choices in [
     ("gain", "电位增益", [(str(v), f"×{v}") for v in (1, 10, 100, 1000)]),
     ("initial", "起始极性", [("c", "阴极"), ("a", "阳极")]),
     ("switch", "切换优先级", [("time", "时间"), ("potential", "电位")]),
+    ("clockPolicy", "采样间隔策略", [("exact", "保持输入间隔"), ("native", "计数超限时按原厂倍增")]),
     ("controlRange", "电流量程", [("shared", "共用量程"), ("separate", "分段切换")]),
 ]:
     FIELDS[key] = (label, choices[0][0])
@@ -215,6 +216,9 @@ def acquisition_fields(tech, fields):
         "ipad": "scales",
         "lsv": "openCircuit",
         "ssf": "aux",
+        "cp": "clockPolicy",
+        "cpcr": "clockPolicy",
+        "istep": "clockPolicy",
     }.get(tech)
     if optional and isinstance(fields, dict):
         required -= set(optional.split()) - fields.keys()

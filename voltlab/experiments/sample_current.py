@@ -3,8 +3,7 @@
 from decimal import Decimal
 from hashlib import sha256
 
-from voltlab.acquisition.decoders.adc import single
-
+from .current_design import interval_factor, interval_label
 from .native_program import current
 
 METHODS = frozenset(("cp", "cpcr", "istep"))
@@ -43,15 +42,17 @@ def resolve(audit):
     variable = cp and not p.timed
     if not 2 <= t.count <= 5_000_000 or cp and p.voltage_count < 2:
         raise ValueError("本机电位记录需至少两个电位点，单流最多 5,000,000 次转换")
-    if t.interval != single(float(f["dt"])):
-        raise ValueError("原厂计数器需要延长采样间隔，请在方案中明确调整，不自动修改")
+    factor = interval_factor(f["dt"], t.interval)
+    dt = Decimal(str(f["dt"])) * factor
+    if factor > 1 and f.get("clockPolicy", "exact") != "native":
+        actual = interval_label(int(dt * 1_000_000))
+        raise ValueError(f"原厂计数器需要延长采样间隔至 {actual}，请修改间隔或明确选择按原厂倍增")
     # The present direct USB reader does not implement a deferred fast-buffer upload.
     width = p.frame_width if cp else max(t.mode, 2)
     if width * 10 > 115200 * t.interval:
         raise ValueError("该采样率需要快速缓存传输，当前逐点 USB 通路带宽不足")
     if not variable and audit["nominalPoints"] is not None and audit["nominalPoints"] != t.count:
         raise ValueError("计划点数与恒流程序不符")
-    dt = Decimal(str(f["dt"]))
     if cp:
         if not p.shared and p.primary_mode <= 2:
             raise ValueError("此时钟强制共用量程，不能执行分段切档")
@@ -82,6 +83,7 @@ def resolve(audit):
             control="current",
             mode=t.mode,
             interval=t.interval,
+            **(dict(requestedInterval=float(f["dt"]), intervalFactor=factor) if factor > 1 else {}),
             points=t.count,
             voltagePoints=t.count - holds,
             holdPoints=holds,

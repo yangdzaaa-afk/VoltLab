@@ -58,6 +58,9 @@ class Profile:
             )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
+        if k in ("cp", "cpcr", "istep"):
+            self.legacy_clock = "clockPolicy" not in self.d
+            self.d.setdefault("clockPolicy", FIELDS["clockPolicy"][1])
         # Pre-existing plans keep the exact legacy relay and monitor count.
         if k == "be":
             self.d = {"auto": "off", "sens": "1e-4", **self.d}
@@ -585,8 +588,8 @@ class Profile:
             for i, (ma, duration) in enumerate(rows, 1):
                 if abs(ma) > 400:
                     raise ValueError(f"第 {i} 步超过设定的 ±400 mA 范围")
-                if not 0 <= duration <= 10000:
-                    raise ValueError(f"第 {i} 步时长应在 0 到 10000 s 之间")
+                if not 0 <= duration <= 100000:
+                    raise ValueError(f"第 {i} 步时长应在 0 到 100000 s 之间")
             plan, dt = assessed_clock(self, dt, rows)
             self.current_plan = plan
             if plan:
@@ -597,7 +600,7 @@ class Profile:
                 self.warnings.append("工作电极 1 设为断开，图示仅表示设定序列")
         seq = []
         for i, (u, duration) in enumerate(rows, 1):
-            if not 0 <= duration <= 10000:
+            if not current and not 0 <= duration <= 10000:
                 raise ValueError(f"第 {i} 步时长应在 0 到 10000 s 之间")
             if not duration:
                 continue
@@ -911,7 +914,7 @@ class Profile:
             self.note = f"沉积 {deposit:g} s · 溶出 {a:g} mA"
             self.notes.append("仅画溶出电流幅值，达到终止电位时结束，预览时段不是限时")
             return
-        dt = self.num("dt", 0.0001, 500)
+        dt = self.num("dt", 1e-5, 32 if k == "cpcr" else 500)
         if k == "cpcr":
             b = self.current("final")
             if abs(a - b) < 1e-6:

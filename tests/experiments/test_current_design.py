@@ -9,7 +9,10 @@ from voltlab.workflow.projects import _draft
 
 
 def test_interval_increase_and_skipped_step_preserve_row_numbers():
-    p = plan("istep", dt=0.002, currents="1:0.003,10:10,-3:1.002")
+    row = setup_row("istep")
+    row["fields"].update(dt=0.002, currents="1:0.003,10:10,-3:1.002")
+    del row["fields"]["clockPolicy"]  # Prior version used a reduced history window.
+    p = program(row)
     assert p["samples"] == 2750 and p["duration"] == 11
     assert list(p["x"]) == [0, 10, 10, 11]
     assert list(p["y"]) == [10, 10, -3, -3]
@@ -97,3 +100,16 @@ def test_duration_threshold_uses_entry_before_rounding():
     d = plan("istep", dt=0.0009, currents="1:.0012,-1:.0009")
     assert d["samples"] == 1 and d["duration"] == pytest.approx(0.0009)
     assert list(d["y"]) == [1, 1]
+
+
+def test_istep_numerical_design_uses_native_memory_and_extended_seconds():
+    p = plan("istep", dt=0.002, currents="1:0.004,10:10,-3:1.002")
+    assert p["samples"] == 5503
+    assert dict(p["recording"])["预计间隔"] == "2 ms"
+    p = plan("istep", currents="1:100000,-1:100000", dt=1, clockPolicy="native")
+    assert p["samples"] == 100000 and p["duration"] == 200000
+    assert dict(p["recording"])["预计间隔"] == "2 s"
+    with pytest.raises(ValueError, match="100000"):
+        plan("istep", currents="1:100001", dt=1)
+    with pytest.raises(ValueError, match="采样间隔策略"):
+        plan("istep", clockPolicy="x")

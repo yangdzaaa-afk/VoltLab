@@ -101,6 +101,8 @@ class SampleStream(Stream):
             self.width, self.words = self.native.timing.mode, 1
             self.ocp = ocp_sample.OpenCircuitData(self.program, self.audit["referenceOffsetV"])
         elif self.program.get("control") == "current":
+            # Keep the entered decimal precision, as in the planned time axis.
+            self.interval *= self.program.get("intervalFactor", 1)
             self.current = current_sample.CurrentData(
                 self.program, self.interval, self.audit["referenceOffsetV"], self.area
             )
@@ -199,6 +201,10 @@ class SampleStream(Stream):
                 结束方式="电位换向" if self.program["variable"] else "按计划结束",
                 总保护点数=self.native.timing.count,
             )
+            if self.program.get("intervalFactor"):
+                self.info["输入间隔 / s"] = self.program["requestedInterval"]
+                self.info["间隔倍数"] = self.program["intervalFactor"]
+                self.info["坐标来源"] = "原厂倍增后的采样间隔乘以序号，另存接收时钟和原厂累加时间"
         else:
             self.info["名义设定电位 / V"] = float(fields["ei"])
             self.info["灵敏度 / (A/V)"] = float(fields["sens"])

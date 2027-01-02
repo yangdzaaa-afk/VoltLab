@@ -92,6 +92,15 @@ def verify(plan, program, audit, items, settings, envelope, summary, *, stopped)
             or not stopped
             and len(x) < (1 if j else 2)
             or meta.get("总保护点数") != program["points"]
+            or (
+                "intervalFactor" in program
+                and (
+                    meta.get("输入间隔 / s") != program["requestedInterval"]
+                    or meta.get("间隔倍数") != program["intervalFactor"]
+                    or meta.get("采样间隔 / s")
+                    != program["requestedInterval"] * program["intervalFactor"]
+                )
+            )
             or meta.get("通道") != ("保持电流" if j else "恒流电位")
             or meta.get("实验方案") != row
             or meta.get("测量条件") != expected
@@ -110,7 +119,7 @@ def verify(plan, program, audit, items, settings, envelope, summary, *, stopped)
 
 def _verify_words(items, program, audit, size, state):
     row = audit["inputPlan"]
-    interval = float(audit["operationalPlan"]["fields"]["dt"])
+    interval = float(audit["operationalPlan"]["fields"]["dt"]) * program.get("intervalFactor", 1)
     offset = audit["referenceOffsetV"]
     area = float(row["area"]) if str(row.get("area", "")).strip() else None
     labels = [columns(program, j, offset, area) for j in range(len(items))]

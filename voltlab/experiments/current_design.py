@@ -10,6 +10,16 @@ from voltlab.acquisition.checks.chronopotentiometry import cp
 from voltlab.acquisition.checks.current_ramp import ramp
 from voltlab.acquisition.checks.galvanostatic import sequence
 from voltlab.acquisition.checks.stripping import psa
+from voltlab.acquisition.decoders.adc import single
+
+
+def interval_factor(requested, actual):
+    """The host can only double the original binary32 interval."""
+    first = single(float(requested))
+    factor = int(actual / first)
+    if factor < 1 or factor & (factor - 1) or actual != first * factor:
+        raise ValueError("采样时钟与原厂倍增规则不符")
+    return factor
 
 
 def interval_label(us):
@@ -29,7 +39,11 @@ def _settings(form, us, rows):
     limits["shared"] = d["controlRange"] == "shared"
     if form.tech == "istep":
         return sequence(
-            [(ma, t * 1000) for ma, t in rows], us, form.num("cycles", 1, 10000, True), **limits
+            [(ma, t * 1000) for ma, t in rows],
+            us,
+            form.num("cycles", 1, 10000, True),
+            legacy=form.legacy_clock,
+            **limits,
         )
     return cp(
         form.current("current"),
@@ -59,11 +73,18 @@ def assessed_clock(form, dt, rows=None):
         form.warnings.append(f"仅显示设定值。{exc}")
         form.recording.append(("时序", "尚未核对"))
         return None, dt
-    actual = round(plan.timing.interval * 1e6)
+    actual = (
+        round(plan.timing.interval * 1e6)
+        if form.tech == "psa"
+        else us * interval_factor(dt, plan.timing.interval)
+    )
     if actual != us:
         form.warnings.append(
             f"按点数上限，记录间隔由 {interval_label(us)} 延长至 {interval_label(actual)}"
         )
+        if form.tech != "psa":
+            policy = "按原厂倍增" if form.d["clockPolicy"] == "native" else "保持输入间隔，需调整后采集"
+            form.recording.append(("采样间隔策略", policy))
     form.recording.append(("预计间隔", interval_label(actual)))
     if form.tech in ("istep", "cp"):
         forced = form.tech == "cp" and not plan.shared and plan.primary_mode <= 2

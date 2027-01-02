@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from ..decoders.adc import single
 from ..decoders.potential_adc import Potential
-from ..ocpt import Timing, _clock
+from ..ocpt import Timing
 from ..ocpt_run import _packet
 from . import galvanostatic as g
 
@@ -48,8 +48,8 @@ def schedule(start_ma, end_ma, rate, sample_us):
         raise ValueError("请核对斜坡起止电流，至少相差 1 nA")
     if not g._finite(rate) or not 1e-7 <= rate <= 100:
         raise ValueError("扫描速率应为 10⁻⁷ 至 100 mA/s")
-    if type(sample_us) is not int or not 100 <= sample_us <= 32000000:
-        raise ValueError("记录间隔须为 100 µs 至 32 s 的整微秒数")
+    if type(sample_us) is not int or not 10 <= sample_us <= 32000000:
+        raise ValueError("记录间隔须为 10 µs 至 32 s 的整微秒数")
     a, b = single(start_ma / 1000), single(end_ma / 1000)
     duration = single(abs(a - b) / single(rate / 1000))
     dt = single(sample_us / 1e6)
@@ -61,10 +61,8 @@ def schedule(start_ma, end_ma, rate, sample_us):
     while n > 65535:
         dt *= 2
         n = int(duration / dt + single(0.001))
-    if dt > 32:
-        raise ValueError("自动调整后的记录间隔超过 32 s")
     mode, divider = g.sample_mode(dt)
-    return Timing(dt, n, mode, *_clock(dt), divider, 0)
+    return Timing(dt, n, mode, *g.timer_words(dt), divider, 0)
 
 
 @dataclass(frozen=True)

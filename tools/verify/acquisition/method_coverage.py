@@ -140,7 +140,7 @@ class _Observed(Profile):
         """
         axes = {
             "step": ("steps", {"seconds": (1, 0, 10000)}),
-            "istep": ("currents", {"current": (0, -400, 400), "seconds": (1, 0, 10000)}),
+            "istep": ("currents", {"current": (0, -400, 400), "seconds": (1, 0, 100000)}),
             "ssf": ("sequence", {"v": (2, 0.1, 50000), "seconds": (4, 0, 10000)}),
         }
         if self.tech not in axes:

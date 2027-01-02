@@ -22,6 +22,54 @@ def launch(api, row, fault=None):
     return replay, check, body
 
 
+@pytest.mark.parametrize(
+    "tech,fields,n,factor,dt",
+    [
+        ("istep", dict(dt="1", currents="0.12:100000,-0.08:100000", cycles="1"), 100000, 2, 2.0),
+        ("cp", dict(dt="1", cathTime="100000", anTime="20000", lowT="0", highT="0"), 60000, 2, 2.0),
+        ("cpcr", dict(dt=".00001", rate=".005"), 62500, 256, 0.00256),
+    ],
+)
+def test_clock_extension_requires_explicit_selection(tech, fields, n, factor, dt):
+    from voltlab.experiments.native_program import describe
+
+    row = experiment(tech, **fields)
+    coeff = dict(channel=1, span=2.5, zero=0.0, gain=1.0)
+    initial = describe(row, coeff=coeff)
+    assert initial["clockPolicy"] == "exact" and initial["intervalFactor"] == factor
+    assert any("不会启动" in note for note in initial["notes"])
+    with pytest.raises(ValueError, match="延长采样间隔"):
+        sample_route.resolve(row)
+    del row["fields"]["clockPolicy"]
+    # Legacy ISTEP's reduced buffer would have exceeded even a 32 s clock.
+    with pytest.raises(ValueError, match="超过 32 s" if tech == "istep" else "延长采样间隔"):
+        sample_route.resolve(row)
+    row["fields"]["clockPolicy"] = "native"
+    p, summary, _ = sample_route.resolve(row)
+    assert summary["points"] == p.timing.count == n
+    preview = describe(row, coeff=coeff)
+    assert preview["clockPolicy"] == "native" and preview["intervalFactor"] == factor
+    assert preview["requestedIntervalS"] == summary["requestedInterval"] == float(fields["dt"])
+    assert preview["intervalS"] == summary["interval"]
+    assert initial["bodySha256"] == preview["bodySha256"]
+    assert summary["intervalFactor"] == factor and summary["interval"] == pytest.approx(dt)
+    assert row["fields"]["dt"] == fields["dt"]
+
+
+def test_clock_auto_retains_exposure_and_transfer_checks():
+    with pytest.raises(ValueError, match="完整采样"):
+        sample_route.resolve(experiment("istep", clockPolicy="native", currents="1:100000,1:1", dt="1"))
+    with pytest.raises(ValueError, match="完整采样"):
+        sample_route.resolve(experiment("cpcr", clockPolicy="native", dt=".00001", rate=".004"))
+    # 21.02 returns 39999 points despite a mathematical count of 40000.
+    with pytest.raises(ValueError, match="完整采样"):
+        sample_route.resolve(experiment("cpcr", clockPolicy="native", dt=".00001", rate=".00390625"))
+    for tech in ("cp", "cpcr"):
+        row = experiment(tech, clockPolicy="native", dt=".00001")
+        with pytest.raises(ValueError, match="快速缓存"):
+            sample_route.resolve(row)
+
+
 @pytest.mark.parametrize("tech", ["cp", "cpcr", "istep"])
 def test_editor_signed_current(api, tech, monkeypatch):
     from voltlab.desktop.controllers import capture
@@ -255,6 +303,7 @@ def test_user_stop_between_cp_tag_and_adc_rechecked_on_disk(api, sample):
         ("cp", 2, True),
         ("cpcr", 1, False),
         ("istep", 1, False),
+        ("long-istep", 1, False),
     ],
 )
 def test_early_current_stop(api, sample, monkeypatch, tech, points, hold):
@@ -270,7 +319,11 @@ def test_early_current_stop(api, sample, monkeypatch, tech, points, hold):
         if tech == "cp"
         else {}
     )
-    row = experiment(tech, **args)
+    row = (
+        experiment("istep", clockPolicy="native", currents=".12:100000,-.08:100000", dt="1", cycles="1")
+        if tech == "long-istep"
+        else experiment(tech, **args)
+    )
     rows[:] = [row, experiment("istep")]
     ready = Event()
 
@@ -319,6 +372,11 @@ def test_early_current_stop(api, sample, monkeypatch, tech, points, hold):
     items, _, state = sequence_receipt.inspect(stored, first, path)
     assert state == "stopped" and [len(d[1]) for _, d in items] == ([1, points - 1] if hold else [1])
     assert not path.with_suffix(".sample-usb.json").exists()
+    if tech == "long-istep":
+        assert items[0][1][1][0] == 2.0
+        assert sessions.load(path, single_input=True)[1]["conditionsFrom"] == row
+        assert items[0][0].metadata["采样间隔 / s"] == 2.0
+        assert items[0][0].metadata["输入间隔 / s"] == 1.0
     restored = history._read(api, path, {})
     values = dict(restored["single"])
     assert restored["closed"] and restored["points"] == points

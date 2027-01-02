@@ -332,6 +332,21 @@ def compile_requests(audit, *, coeff=None):
         elif tech in ("cp", "istep", "cpcr", "psa"):
             p = current(raw)
             out.update(mode=p.timing.mode, intervalS=p.timing.interval)
+            if tech != "psa":
+                from .current_design import interval_factor, interval_label
+
+                factor = interval_factor(f["dt"], p.timing.interval)
+                if factor > 1:
+                    policy = f.get("clockPolicy", "exact")
+                    out.update(
+                        requestedIntervalS=float(f["dt"]), intervalFactor=factor, clockPolicy=policy
+                    )
+                    effective = interval_label(round(float(f["dt"]) * factor * 1e6))
+                    out["notes"].append(
+                        f"按所选原厂策略，间隔倍增至 {effective}"
+                        if policy == "native"
+                        else f"当前选择保留输入间隔，样品采集不会启动。原厂计数需要 {effective}"
+                    )
             if tech == "cp":
                 out.update(holdSamples=p.current_count, segments=p.segments)
                 if p.control_current:

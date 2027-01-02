@@ -1319,9 +1319,14 @@ function showCurrentProgram(box, program, raw) {
   const levels = program.levels.map(s => number(s.requestedMA) + ' mA (' + t('档码 ', 'range code ') + s.rangeCode + ')')
   const title = program.method === 'CPCR' ? t('斜坡起止电流', 'Ramp endpoints') : t('设定电流', 'Commanded current')
   box.append(el('p', title + '　' + levels.join(' · ')))
+  const dt = sampleIntervalLabel(program.interval)
+  if (program.intervalFactor > 1) {
+    box.append(el('p', t('输入间隔 ', 'Requested interval ') + raw.dt + ' s × ' + program.intervalFactor +
+      t('，实际采样间隔 ', ', effective interval ') + dt))
+  }
   const limits = program.variable ? t('电位换向', 'Switch at') : t('电位保护', 'Potential limits')
   box.append(el('p', limits + '　' + raw.el + ' … ' + raw.eh + t(' V（相对原参比）', ' V vs. reference') +
-    ' · ' + raw.dt + ' s · ' + t('实测电位', 'Measured potential') + (program.variable ? t('最多 ', ' up to ') : ' ') +
+    ' · ' + dt + ' · ' + t('实测电位', 'Measured potential') + (program.variable ? t('最多 ', ' up to ') : ' ') +
     program.voltagePoints + t(' 点', ' points')))
   if (program.holdPoints) box.append(el('p', t('另存电位保持期间的实测电流，共 ', 'A separate hold current trace has ') +
     program.holdPoints + t(' 点，保留两路的接收次序。', ' points. Both channels retain their acquisition order.')))

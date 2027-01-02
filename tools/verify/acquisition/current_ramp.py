@@ -102,6 +102,10 @@ class RampHost(InternalHost):
 
 def trials():
     for us in (
+        10,
+        29,
+        30,
+        99,
         100,
         208,
         209,
