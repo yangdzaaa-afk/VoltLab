@@ -75,13 +75,13 @@ def resolve(audit):
     if seconds is not None:
         windows = be_history.run_windows(timing, seconds)
         if windows is None:
-            raise ValueError(f"BE 运行时间超过当前采集可保存的 {MAX_WORDS:,} 次转换，未更改间隔")
+            raise ValueError("BE 原厂单精度时钟在目标时间前停止递增，继续转换也无法到时，未更改间隔")
         timed = dict(timeLimitS=seconds, timeLimitPoints=windows)
         default = max(2, windows)  # A first-window hit retains raw data but cannot form a curve.
     else:
         # Blank new fields are also inserted on editing an old plan. Keep the
         # previous implicit guard unless a time or guard is explicitly set.
-        default = min(maximum, int(500_000 / spacing + 1e-8))
+        default = min(5_000_000 // timing.group, int(500_000 / spacing + 1e-8))
     points = round(guard / spacing) if guard else default
     if not 2 <= points <= maximum:
         raise ValueError(f"BE 主段保护时长需容纳 2 至 {maximum} 个完整记录窗")

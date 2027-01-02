@@ -79,6 +79,7 @@ def test_actual_length_and_endpoint(monkeypatch, tmp_path, sign, end, us):
         ("0.125", "65536", 524288, 524288, 4),
         ("1", "500000", 500000, 500000, 5),
         ("0.1", "500000", 5000000, 4999999, 4),
+        ("0.05", "500000", 10000000, 9999999, 4),
     ],
 )
 def test_long_duration_request_uses_all_integer_cycles(dt, duration, n, host_count, width):
@@ -104,11 +105,24 @@ def test_long_duration_request_uses_all_integer_cycles(dt, duration, n, host_cou
     assert spec.length == n and spec.size == width
 
 
-def test_long_series_still_rejects_partial_period_or_excessive_conversion_budget():
-    for spacing, duration in (("0.1", "86399.95"), ("0.05", "500000")):
+@pytest.mark.parametrize("count", [2**31 - 1, 2**31, 2**32 - 1, 2**32])
+def test_it_request_count_is_unsigned_and_never_wraps(count):
+    row = design()
+    row["fields"].update(dt="0.001", duration=f"{count // 1000}.{count % 1000:03}")
+    if count == 2**32:
+        with pytest.raises(ValueError, match="点数"):
+            sample_route.resolve(row)
+        return
+    native, program, audit = sample_route.resolve(row)
+    assert int.from_bytes(native.request[34:38], "little") == count
+    assert audit["nominalPoints"] == program["points"] == count
+
+
+def test_long_series_still_rejects_partial_period_or_unencodable_count():
+    for spacing, duration in (("0.1", "86399.95"), ("0.001", "5000000")):
         row = design()
         row["fields"].update(dt=spacing, duration=duration)
-        with pytest.raises(ValueError, match="duration / dt|单流容量"):
+        with pytest.raises(ValueError, match="duration / dt|点数|时长"):
             sample_route.resolve(row)
 
 

@@ -81,7 +81,12 @@ class Pulse:
             or self.mode not in WIDTH[key]
         ):
             raise ValueError("未核对的脉冲或阶跃采样模式")
-        _integer(self.length, "预期点数", 1, 5_000_000)
+        if key == "BE":
+            from ..checks.be_history import MAX_WORDS
+
+            _integer(self.length, "预期点数", 1, MAX_WORDS)
+        else:
+            _integer(self.length, "预期点数", 1, 5_000_000)
         if self.full_scale not in (2.5, 10.0):
             raise ValueError("ADC 满标度只识别 2.5 或 10 V")
         _check(self.adc_zero, "ADC 零点", -self.full_scale, self.full_scale)

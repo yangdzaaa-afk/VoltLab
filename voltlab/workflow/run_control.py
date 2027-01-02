@@ -143,12 +143,13 @@ def verify(items):
         start = edit["after"]
         end = edits[i + 1]["after"] if i + 1 < len(edits) else len(current)
         signal = q if edit["mode"] == "charge" else current
-        hits = crosses(signal[start:end], edit["limit"], edit["mode"])
-        if np.any(hits):
-            j = start + int(np.argmax(hits))
-            if j + 1 != len(current) or i + 1 != len(edits):
-                raise ValueError(_INVALID)
-            validation.hit = _hit(j + 1, current[j], q[j])
+        for at in range(start, end, 32768):
+            hits = crosses(signal[at : min(at + 32768, end)], edit["limit"], edit["mode"])
+            if np.any(hits):
+                j = at + int(np.argmax(hits))
+                if j + 1 != len(current) or i + 1 != len(edits):
+                    raise ValueError(_INVALID)
+                validation.hit = _hit(j + 1, current[j], q[j])
     index = validation.hit["index"] if validation.hit else None
     if record["hit"] != validation.hit or any(n.metadata.get("运行中截止点") != index for n, _ in items):
         raise ValueError(_INVALID)

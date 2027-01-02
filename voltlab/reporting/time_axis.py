@@ -70,7 +70,9 @@ def fixed_time_end(result):
     points, dt = meta.get("计划点数"), meta.get("采样间隔 / s")
     if (
         type(points) is not int
-        or not len(x) <= points <= 5_000_000
+        or not len(x)
+        <= points
+        <= (0xFFFFFFFF if getattr(name, "technique", None) == "i-t" else 5_000_000)
         or type(dt) not in (float, int)
         or not np.isfinite(dt)
         or dt <= 0
@@ -89,12 +91,33 @@ def fixed_time_end(result):
     return float(end)
 
 
+def increasing_finite(x, y):
+    for i in range(0, len(x), 32768):
+        a = x[max(0, i - 1) : i + 32768]
+        if not (np.isfinite(a).all() and (a[1:] > a[:-1]).all() and np.isfinite(y[i : i + 32768]).all()):
+            return False
+    return True
+
+
+def _extrema(values):
+    # A single time bin can itself exceed memory on a long, strided VLT view.
+    lo = hi = 0
+    for start in range(0, len(values), 32768):
+        part = values[start : start + 32768]
+        a, b = start + part.argmin(), start + part.argmax()
+        if values[a] < values[lo]:
+            lo = a
+        if values[b] > values[hi]:
+            hi = b
+    return lo, hi
+
+
 def visible_path(x, y, limits, *, bins=2048):
     """Bound only the live line. Keep both edges and both extrema per time bin."""
     if len(x) <= 4 * bins:
         return x, y
     x, y = np.asarray(x), np.asarray(y)
-    if not (np.all(np.isfinite(x)) and np.all(x[1:] > x[:-1]) and np.all(np.isfinite(y))):
+    if not increasing_finite(x, y):
         return x, y
     # One neighbour outside each edge is required to clip a crossing
     # segment correctly, even when there are no samples inside the zoom.
@@ -110,10 +133,22 @@ def visible_path(x, y, limits, *, bins=2048):
     end = len(y) // width * width
     blocks = y[:end].reshape(-1, width)
     left = np.arange(0, end, width)
-    keep = [left, left + blocks.argmin(axis=1), left + blocks.argmax(axis=1), left + width - 1]
+    # Reducing a strided matrix in one pass copies the entire current column.
+    minima = np.empty_like(left)
+    maxima = np.empty_like(left)
+    batch = max(1, 32768 // width)
+    for i in range(0, len(left), batch):
+        sl = slice(i, i + batch)
+        if width > 32768:
+            minima[i], maxima[i] = _extrema(blocks[i])
+        else:
+            minima[sl] = blocks[sl].argmin(axis=1)
+            maxima[sl] = blocks[sl].argmax(axis=1)
+    keep = [left, left + minima, left + maxima, left + width - 1]
     if end < len(y):
         tail = y[end:]
-        keep.append([end, end + tail.argmin(), end + tail.argmax(), len(y) - 1])
+        low_index, high_index = _extrema(tail)
+        keep.append([end, end + low_index, end + high_index, len(y) - 1])
     idx = np.unique(np.concatenate(keep))
     return x[idx], y[idx]
 
@@ -131,7 +166,9 @@ def choose(result, settings=None, *, extent=None):
         return Axis(requested)
     if requested != "auto":
         raise ValueError("不支持的时间显示单位")
-    magnitude = max((float(np.max(np.abs(row[1]))) for row in rows), default=0.0)
+    magnitude = max(
+        (max(abs(float(np.min(row[1]))), abs(float(np.max(row[1])))) for row in rows), default=0.0
+    )
     if extent is not None:
         magnitude = max(magnitude, abs(extent))
     elif len(rows) == 1:

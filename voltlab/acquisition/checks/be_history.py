@@ -46,7 +46,9 @@ def clock(interval, *, automatic=True):
 
 PRE = clock(0.1)
 _RUN_MARGIN = 0.001
-MAX_WORDS = 5_000_000  # Active receiver capacity per stage, independent of the method dialog.
+# Host guard covers the longest editor runtime at the fastest conversion clock.
+# No firmware count is transmitted. A binary32 time cutoff may stall much earlier.
+MAX_WORDS = 100_000_000 * 100
 
 
 def elapsed_limit(elapsed, seconds):
@@ -80,6 +82,8 @@ def _first_window(timing, target, limit, margin):
         a = values[: 1 + min(block, limit // g - start) * g]
         a[0], a[1:] = elapsed, timing.interval
         np.cumsum(a, out=a)
+        if float(a[-1]) == elapsed:
+            return None  # The next addition rounds back to the same binary32 time.
         elapsed = float(a[-1])
         if elapsed + margin > target:
             ends = a[g::g].astype(np.float64) + margin

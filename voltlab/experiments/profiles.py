@@ -1,6 +1,7 @@
 """Bounded previews of ideal setpoints. Never synthesize electrode responses."""
 
 import math
+from decimal import Decimal
 
 import numpy as np
 
@@ -760,7 +761,12 @@ class Profile:
                         self.warnings.append(
                             f"开路仪器缓存超过 262120 点，原设置未改变。选择按原厂倍增后使用 {label}，预计 {selection.timer.count:,} 点"
                         )
-        self.samples = intervals(duration, dt)
+        # Match the exact decimal cycle count used to encode long i-t requests.
+        self.samples = (
+            int(Decimal(str(self.d["duration"])) // Decimal(str(self.d["dt"])))
+            if k == "it"
+            else intervals(duration, dt)
+        )
         if k == "ocp":
             self.ocp_interval = dt
         if k == "ocp" and self.d["clockPolicy"] == "native":
@@ -805,7 +811,7 @@ class Profile:
                 windows = run_windows(timing, seconds)
                 if windows is None:
                     self.warnings.append(
-                        f"正式段到时前将超出当前接收容量 {MAX_WORDS:,} 次转换。未更改记录间隔。"
+                        "正式段原厂单精度时钟在目标时间前停止递增，继续转换也无法到时。未更改记录间隔。"
                     )
                 else:
                     self.notes.append(

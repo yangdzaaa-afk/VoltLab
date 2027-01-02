@@ -434,20 +434,21 @@ def test_it_form_range_does_not_silently_change_sampling_or_confuse_storage():
         assert native.timing.count == program["points"] == count
         assert audit["operationalPlan"]["fields"]["dt"] == str(dt)
     row["fields"]["dt"] = "1"
-    with pytest.raises(ValueError, match="转换"):
-        sample_route.resolve(row)
+    assert sample_route.resolve(row)[1]["points"] == 10_000_000
     row["fields"].update(duration="10000001", dt="50")
     with pytest.raises(ValueError, match="时长"):
         sample_route.resolve(row)
 
 
-def test_it_long_run_creation_and_recovery_without_full_preallocation(tmp_path):
+def test_it_long_run_creation_and_recovery_without_full_preallocation(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from voltlab.workflow.sample_live import SampleStream
+    from voltlab.workflow.storage import long_rows
 
+    monkeypatch.setattr(long_rows, "BLOCK_BYTES", 128)
     row = design()
-    row["fields"].update(duration="10000000", dt="2")
+    row["fields"].update(duration="10000000", dt="1")
     stream = SampleStream(
         row,
         SimpleNamespace(origin="sample-transport-replay"),
@@ -456,7 +457,7 @@ def test_it_long_run_creation_and_recovery_without_full_preallocation(tmp_path):
         settings={},
         folder=tmp_path,
     )
-    assert stream.total == 5_000_000 and len(stream.matrix) <= 4096
+    assert stream.total == 10_000_000 and len(stream.matrix) <= 4096
     stream.recorder = None
     stream.spec = sample_route.channel(stream.native, stream.audit, dict(zero=0.0, gain=1.0))
     divider = stream.spec.divider
@@ -466,13 +467,17 @@ def test_it_long_run_creation_and_recovery_without_full_preallocation(tmp_path):
             stream._point(word.to_bytes(stream.width, "little"), 0.01 * n)
             if n in (4094, 4098):
                 stream._save()
+                if n == 4094:
+                    old = stream.items[0][1][1]
     finally:
+        stream.growth.close()
         if stream.recorder is not None:
             stream.recorder.close()
     items, settings, state = sessions.load(stream.path, raw_sample_channels=True)
     assert state == "incomplete" and settings["conditionsFrom"] == row
     name, (_, x, y, _) = items[0]
-    assert np.array_equal(x, np.arange(1, 4100) * 2)
+    assert np.array_equal(x, np.arange(1, 4100))
+    assert np.array_equal(old, x[:4095])
     assert np.array_equal(y, stream.matrix[:4099, 1])
     assert np.array_equal(name.source["原码字节 1–5 / LE"], (32768 + np.arange(4099) % 97) * divider)
 

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .time_axis import visible_path
+from .time_axis import increasing_finite, visible_path
 
 
 def snapshot(program, selected, channel):
@@ -13,14 +13,12 @@ def snapshot(program, selected, channel):
         raise ValueError("电流监视坐标不匹配")
     x = np.asarray(x)
     y = np.asarray(y)
-    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
-        raise ValueError("电流监视数据不完整")
     # TPA can run from high to low potential. Keep potential increasing
     # on screen and the highlight at the most recent acquisition.
     last = [float(x[-1]), float(y[-1])]
     if x[-1] < x[0]:
         x, y = x[::-1], y[::-1]
-    if not np.all(x[1:] > x[:-1]):
+    if not increasing_finite(x, y):
         raise ValueError("电流监视坐标非单调")
     if axis == "t":
         low, high = 0.0, program["points"] * program["interval"]

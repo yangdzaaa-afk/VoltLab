@@ -1,8 +1,10 @@
 """Raw columns shared by incremental recordings and complete workspace snapshots."""
 
 import json
+import mmap
 import sqlite3
 import zlib
+from tempfile import SpooledTemporaryFile
 
 import numpy as np
 
@@ -10,7 +12,7 @@ from voltlab.data import TraceName, phases
 from voltlab.workflow.components import group_labels
 from voltlab.workflow.prefix import visible_name
 
-from . import waveforms, window_log
+from . import long_rows, waveforms, window_log
 
 
 def encode(value):
@@ -138,10 +140,25 @@ def _finite_values(raw):
             raise ValueError("记录包含非有限数值")
 
 
-def _read_matrix(chunks, series, cols, current, keep):
+def _read_matrix(chunks, series, cols, current, keep, *, paged=False):
     """Validate the entire recording, retaining only the requested numerical prefix."""
     width = 8 * cols
-    saved = bytearray()
+    if not paged:
+        saved = bytearray()
+        received = _copy_chunks(chunks, series, width, current, keep, saved.extend)
+        return np.frombuffer(saved, dtype="<f8").reshape(-1, cols), received
+    with SpooledTemporaryFile(max_size=long_rows.BLOCK_BYTES) as saved:
+        received = _copy_chunks(chunks, series, width, current, keep, saved.write)
+        if saved.tell() > long_rows.BLOCK_BYTES:
+            saved.flush()
+            data = mmap.mmap(saved.fileno(), 0, access=mmap.ACCESS_WRITE)
+        else:
+            saved.seek(0)
+            data = bytearray(saved.read())
+        return np.frombuffer(data, dtype="<f8").reshape(-1, cols), received
+
+
+def _copy_chunks(chunks, series, width, current, keep, write):
     tail = bytearray()
     received = 0
     for at, raw, crc in chunks:
@@ -151,10 +168,11 @@ def _read_matrix(chunks, series, cols, current, keep):
             raise ValueError(f"第 {series + 1} 条记录从第 {at + 1} 点起的数据块校验失败")
         received += len(raw) // width
         if keep is None or received <= keep:
-            saved.extend(raw)
+            _finite_values(raw)
+            write(raw)
             continue
         if at < keep:
-            saved.extend(memoryview(raw)[: (keep - at) * width])
+            write(memoryview(raw)[: (keep - at) * width])
         # A mark may fall inside a chunk. Check even the hidden rows and
         # coalesce small commits without keeping a copy of the entire tail.
         if len(raw) >= 65536:
@@ -165,8 +183,7 @@ def _read_matrix(chunks, series, cols, current, keep):
                 _finite_values(tail)
                 tail.clear()
     _finite_values(tail)
-    _finite_values(saved)
-    return np.frombuffer(saved, dtype="<f8").reshape(-1, cols), received
+    return received
 
 
 def read_channels(
@@ -231,7 +248,14 @@ def read_channels(
             keep = counts[i]
             if type(keep) is not int or not (0 if separate else 2) <= keep <= n:
                 raise ValueError("此时尚无完整数据点，请恢复设置到全部数据")
-        arr, received = _read_matrix(db.execute(query, (i,)), i, cols, current, keep)
+        arr, received = _read_matrix(
+            db.execute(query, (i,)),
+            i,
+            cols,
+            current,
+            keep,
+            paged=name.technique in ("i-t", "BE") and meta.get("格式") == "VoltLab 样品 USB",
+        )
         one = (
             single_input
             and recording

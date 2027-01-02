@@ -14,7 +14,12 @@ FIELD = "已存原码 SHA-256"
 WORD = re.compile(r"原码字节 ([0-9]+)–([0-9]+) / LE")
 
 
-def _words(name, count, width):
+def word_blocks(name, count, width):
+    for first in range(0, max(1, count), 32768):
+        yield _words(name, count, width, first=first)
+
+
+def _words(name, count, width, *, first=None):
     # Each ADC word <= 6 bytes has an exact integer representation in the VLT.
     parts = []
     for label, values in name.source.items():
@@ -22,12 +27,17 @@ def _words(name, count, width):
         if match:
             start, stop = map(int, match.groups())
             parts.append((start - 1, stop, values))
+    total = count
+    if first is not None:
+        count = min(count - first, 32768)
     data = np.empty((count, width), dtype=np.uint8)
     offset = 0
     for start, end, values in sorted(parts, key=lambda p: p[0]):
         n = end - start
-        if start != offset or not 1 <= n <= 6 or end > width or len(values) != count:
+        if start != offset or not 1 <= n <= 6 or end > width or len(values) != total:
             raise ValueError("样品原码分列不连续")
+        if first is not None:
+            values = values[first : first + count]
         if (
             not np.all(np.isfinite(values))
             or np.any(values < 0)
@@ -124,9 +134,14 @@ def verify(items):
         if type(width) is not int or not 1 <= width <= 65536 * 5:
             raise ValueError("样品原码列宽无效")
         total = sum(len(x) for _, (_, x, _, _) in items)
-        if width * total > 128 * 1024 * 1024:
+        long_it = name.technique == "i-t" and len(items) == 1 and width <= 10
+        bulk = name.technique == "BE" and name.metadata.get("电解阶段")
+        if not (long_it or bulk) and width * total > 128 * 1024 * 1024:
             raise ValueError("样品原码总长度异常")
-        if name.metadata.get("样品采集核查", {}).get("series", {}).get("spec", {}).get("method") in (
+        if long_it:
+            for block in word_blocks(name, total, width):
+                digest.update(block)
+        elif name.metadata.get("样品采集核查", {}).get("series", {}).get("spec", {}).get("method") in (
             "ECN",
             "SWV",
             "ACV",
@@ -143,13 +158,14 @@ def verify(items):
                 if type(size) is not int or size not in (4, 5):
                     raise ValueError("PSA 原码字宽不符")
                 digest.update(_words(nm, len(x), size))
-        elif name.metadata.get("电解阶段") and name.technique == "BE":
+        elif bulk:
             # Each phase uses a separate clock, group size and byte width.
             for nm, (_, x, _, _) in items:
                 size = nm.metadata["每点字节数"]
-                if type(size) is not int or not 3 <= size <= 60 or size * len(x) > 128 * 1024 * 1024:
+                if type(size) is not int or not 3 <= size <= 60:
                     raise ValueError("BE 原始记录窗长度异常")
-                digest.update(_words(nm, len(x), size))
+                for block in word_blocks(nm, len(x), size):
+                    digest.update(block)
         elif len(items) == 1:
             digest.update(_words(name, total, width))
         else:

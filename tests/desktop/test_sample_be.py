@@ -30,6 +30,7 @@ def prepare(api, sample, row, *, max_current=0.0003):
     "sample,changed",
     [
         (None, {}),
+        (None, dict(beRunTime="60000", beGuard="")),
         ("negative", dict(dt="0.15", auto="off", charge=".000025")),
         ("ratio", dict(charge="", ratio="50")),
         ("zero", dict(dt=".1", preTime="0", ratio="99")),
@@ -37,7 +38,11 @@ def prepare(api, sample, row, *, max_current=0.0003):
     ],
     indirect=["sample"],
 )
-def test_completed(api, sample, changed):
+def test_completed(api, sample, changed, monkeypatch):
+    if changed.get("beRunTime"):
+        from voltlab.workflow.storage import long_rows
+
+        monkeypatch.setattr(long_rows, "BLOCK_BYTES", 128)
     row = experiment(**changed)
     g, p = prepare(api, sample, row)
     _, out = finished(api, p, next_(api, p))
@@ -206,6 +211,14 @@ def test_be_timed_windows_match_21_02_host_and_keep_legacy_fields():
     assert be_history.run_windows(be_history.clock(0.1), 86400) == 856657
     assert be_history.run_windows(be_history.clock(1), 604800) == 604800
     assert be_history.run_windows(be_history.clock(1), 100000000) is None
+    timed = experiment(dt=".05", beRunTime="60000", beGuard="", preTime="0")
+    stages, plan, _ = sample_route.resolve(timed)
+    assert plan["timeLimitPoints"] == 1_133_809
+    assert stages.main.channel(dict(zero=0.0, gain=1.0)).length == 5_669_045
+    timed["fields"]["beGuard"] = "50000.05"
+    guarded, shorter, _ = sample_route.resolve(timed)
+    assert guarded.main.request == stages.main.request
+    assert shorter["guardPoints"] * shorter["group"] == 5_000_005
 
 
 def test_unversioned_be_receipt_and_implicit_guard_remain_readable(api, sample):
@@ -259,10 +272,11 @@ def test_sample_duration_and_limits():
     for row in (
         experiment(preTime="0.0001"),
         experiment(charge="", ratio="0"),
-        experiment(beGuard="100000", dt="0.01"),
+        experiment(beGuard="100000.001", dt="0.01"),
     ):
         with pytest.raises(ValueError):
             sample_route.resolve(row)
+    assert sample_route.resolve(experiment(dt=".01", beGuard="100000"))[1]["guardPoints"] == 10_000_000
     assert sample_route.resolve(experiment(dt=".1", beGuard="86400"))[1]["guardPoints"] == 864000
 
 

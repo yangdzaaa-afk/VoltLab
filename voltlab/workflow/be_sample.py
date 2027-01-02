@@ -8,6 +8,7 @@ from voltlab.data import TraceName, phases
 from voltlab.experiments.sample_be import requested_clock
 
 from . import record_quality, sample_bytes
+from .storage import long_rows
 
 
 def labels(timing, automatic, subtract, area, offset):
@@ -37,7 +38,11 @@ def labels(timing, automatic, subtract, area, offset):
 def row(point, elapsed, program, timing, area, offset):
     prior = 0 if point.pre else program["prePoints"]
     voltage = program["preV"] if point.pre else program["mainV"]
-    t = single(point.index * timing.spacing)
+    # Binary32 products can repeat after millions of windows. Preserve the
+    # original accumulated cutoff clock separately in point.elapsed.
+    t = point.index * timing.spacing
+    if point.index <= 2**23:
+        t = single(t)
     values = [
         t,
         point.current,
@@ -76,6 +81,7 @@ class ElectrolysisData:
             labels(t, program["automatic"], bool(i), area, self.offset)
             for i, t in enumerate(self.timings)
         ]
+        self.growth = [long_rows.Growth() for _ in self.lengths]
         self.rows = [
             np.empty((min(n, 256), 2 + len(lab)))
             for n, lab in zip(self.lengths, self.labels, strict=True)
@@ -89,9 +95,7 @@ class ElectrolysisData:
         a = self.rows[j]
         if n == len(a):
             # A long guard is a ceiling, never preallocate that many samples.
-            bigger = np.empty((min(n * 2, self.lengths[j]), a.shape[1]))
-            bigger[:n] = a
-            self.rows[j] = a = bigger
+            self.rows[j] = a = self.growth[j].extend(a, self.lengths[j])
         a[n] = row(point, elapsed, self.program, self.timings[j], self.area, self.offset)
         self.counts[j] += 1
 
@@ -141,7 +145,10 @@ class ElectrolysisData:
             return False
         for i, (nm, (_, x, y, _)) in enumerate(items):
             actual = [x, y, *[nm.source[k] for k in self.labels[i]]]
-            if not np.array_equal(np.asarray(actual).T, self.rows[i][: self.counts[i]]):
+            if any(
+                not long_rows.equal(col, self.rows[i][: self.counts[i], k])
+                for k, col in enumerate(actual)
+            ):
                 return False
         return True
 
@@ -165,7 +172,6 @@ def validate(items, *, complete):
         pre = j + 1 < len(items)
         n = len(x)
         prior = before if j else 0
-        order = np.arange(1, n + 1)
         if (
             kind != "t"
             or meta["电解阶段"] != ("预电解" if pre else "正式电解")
@@ -175,22 +181,33 @@ def validate(items, *, complete):
             and (n > before or (complete or len(items[-1][1][1])) and n != before)
             or not pre
             and (n > meta["保护点数"] or complete and n < 2)
-            or not np.array_equal(name.source["接收序号"], prior + order)
-            or not np.array_equal(x, (order * meta["记录间隔 / s"]).astype("f4"))
-            or not np.array_equal(
-                name.source["累计时间 / s"], single(prior * be_history.PRE.interval) + x
-            )
         ):
             raise ValueError("BE 记录窗时钟、阶段或接收顺序异常")
-        if prior and n:
-            src = name.source
-            bg = src["残余电流 / A"]
-            count = src["背景取点数"]
+        src = name.source
+        for start in range(0, n, 32768):
+            stop = min(start + 32768, n)
+            sl = slice(start, stop)
+            order = np.arange(start + 1, stop + 1)
+            expected = order * meta["记录间隔 / s"]
+            legacy = order <= 2**23
+            expected[legacy] = expected[legacy].astype("f4")
             if (
-                not np.all(bg == bg[0])
-                or not np.all(count == count[0])
-                or not np.array_equal(bg * x, src["扣除电量 / C"])
-                or not np.array_equal(src["接收累积电量 / C"] - bg * x, src["净电量 / C"])
+                not np.array_equal(src["接收序号"][sl], prior + order)
+                or not np.array_equal(x[sl], expected)
+                or not np.array_equal(
+                    src["累计时间 / s"][sl], single(prior * be_history.PRE.interval) + x[sl]
+                )
             ):
-                raise ValueError("BE 扣背景或净电量不一致")
+                raise ValueError("BE 记录窗时钟、阶段或接收顺序异常")
+            if prior:
+                bg = src["残余电流 / A"]
+                count = src["背景取点数"]
+                correction = bg[sl] * x[sl]
+                if (
+                    not np.all(bg[sl] == bg[0])
+                    or not np.all(count[sl] == count[0])
+                    or not np.array_equal(correction, src["扣除电量 / C"][sl])
+                    or not np.array_equal(src["接收累积电量 / C"][sl] - correction, src["净电量 / C"][sl])
+                ):
+                    raise ValueError("BE 扣背景或净电量不一致")
     verify_background(items)

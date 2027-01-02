@@ -138,7 +138,7 @@ def verify(program, audit, items, envelope, summary, state):
         ):
             raise ValueError("BE 电位、记录间隔或校准信息不一致")
         labels = be_sample.labels(timing, program["automatic"], bool(j), area, offset)
-        data = sample_bytes._words(name, len(x), width)
+        data = (raw for block in sample_bytes.word_blocks(name, len(x), width) for raw in block)
         columns = [x, y, *[name.source[k] for k in labels]]
         for i, raw in enumerate(data):
             if hit:

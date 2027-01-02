@@ -27,7 +27,7 @@ from voltlab.workflow import (
 )
 from voltlab.workflow.incoming import attach_measurement, offline_profile
 from voltlab.workflow.sessions import Recorder, describe_items, load
-from voltlab.workflow.storage import window_log
+from voltlab.workflow.storage import long_rows, window_log
 from voltlab.workflow.streaming import Stream
 
 
@@ -84,6 +84,7 @@ class SampleStream(Stream):
         self.ocp = None
         self.noise = None
         self.matrix = None
+        self.growth = long_rows.Growth()
         if self.method == "PSA":
             self.stripping = psa_sample.StrippingData(self.program, self.audit, self.area)
             self.width, self.words = self.stripping.width, 1
@@ -773,9 +774,7 @@ class SampleStream(Stream):
         i = self.count
         if self.method == "i-t" and i == len(self.matrix) and i < self.native.timing.count:
             # Grow on receipt, not at approval of e.g. a multi-day charge cutoff.
-            grown = np.empty((min(2 * i, self.native.timing.count), self.matrix.shape[1]))
-            grown[:i] = self.matrix
-            self.matrix = grown
+            self.matrix = self.growth.extend(self.matrix, self.native.timing.count)
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
         if self.steps:
@@ -880,14 +879,14 @@ class SampleStream(Stream):
         name, (_, x, y, _) = items[0]
         return (
             len(items) == 1
-            and np.array_equal(x, self.matrix[: self.count, 0])
-            and np.array_equal(y, self.matrix[: self.count, 1])
+            and long_rows.equal(x, self.matrix[: self.count, 0])
+            and long_rows.equal(y, self.matrix[: self.count, 1])
             and (
                 not self.program.get("auxiliaryVoltage")
-                or np.array_equal(name.source[VOLTAGE], self.matrix[: self.count, self.voltage_column])
+                or long_rows.equal(name.source[VOLTAGE], self.matrix[: self.count, self.voltage_column])
             )
             and all(
-                np.array_equal(
+                long_rows.equal(
                     name.source[label],
                     self.matrix[: self.count, 2 if not i else self.extra_start + i - 1],
                 )
@@ -1163,6 +1162,10 @@ class SampleStream(Stream):
                     with self.recorder.db:
                         self.recorder.db.execute("update run set state='incomplete'")
             finally:
+                self.growth.close()
+                if self.bulk:
+                    for growth in self.bulk.growth:
+                        growth.close()
                 if self.recorder is not None:
                     self.recorder.close()
                     if not self.count and self.journal is None:

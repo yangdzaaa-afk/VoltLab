@@ -11,7 +11,7 @@ from ..decoders.adc import single
 from ..decoders.pulse_adc import Pulse
 from ..ocpt import Timing, _clock
 from ..ocpt_run import _packet
-from .be_history import clock
+from .be_history import MAX_WORDS, clock
 from .common import RANGE, _finish, _setup, step_input
 from .dac import bias
 from .galvanostatic import dac
@@ -128,7 +128,7 @@ def continuous(mv, ms, budget, *, ratio, automatic=False, code=RANGE):
 
 def program(volts, interval, budget, *, ratio, automatic=False, after_pre=False, code=RANGE):
     """Build the unbounded device stream. The budget counts complete ADC words."""
-    if type(budget) is not int or not 2 <= budget <= 5_000_000:
+    if type(budget) is not int or not 2 <= budget <= MAX_WORDS:
         raise ValueError("BE 主机接收保护点数无效")
     hi, fields, packet = _encode(volts, interval, automatic, ratio, after_pre, code)
     timing = Timing(fields[0], budget, *fields[1:])
@@ -212,7 +212,7 @@ def preparation(main, mv, duration_ms, ratio):
 def pre_stage(main, volts, n, ratio):
     from .be_history import PRE
 
-    if type(n) is not int or not 1 <= n <= 5_000_000:
+    if type(n) is not int or not 1 <= n <= MAX_WORDS:
         raise ValueError("原厂跳过该预电解时长，或预电解点数过多")
     if type(volts) not in (float, int) or not -10 <= volts <= 10:
         raise ValueError("预电解电位超出原厂参比范围")
