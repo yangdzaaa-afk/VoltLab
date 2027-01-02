@@ -16,6 +16,14 @@ const recordBrowser = (() => {
   const sourceNames = { analysis: 'Analysis', replay: 'Playback', monitor: 'Folder monitoring',
     capture: 'Offline reception', instrument: 'Workstation' }
   const sourceLabel = key => historyLabel(sources[key] || key, sourceNames[key] || key)
+  function recordOrigin(item) {
+    if (item.we1) return historyLabel('外接 WE1 模拟电解池', 'External WE1 dummy cell')
+    if (item.internal) return historyLabel('内置电阻', 'Internal resistor')
+    if (item.captureOrigin === 'sample-usb') return historyLabel('样品测量', 'Sample measurement')
+    if (item.captureOrigin === 'sample-transport-replay') return historyLabel('样品传输回放', 'Sample replay')
+    if (item.captureOrigin === 'isolated') return historyLabel('空载检查', 'Open-load check')
+    return sourceLabel(item.source) || historyLabel('记录', 'Record')
+  }
   const statesEnglish = {
     '无法读取': 'Unreadable', '待核对': 'Review required', '已保存': 'Saved',
     '退出待核对': 'Device exit requires review', '阶段快照 · 未完成': 'Stage snapshot · Incomplete',
@@ -441,13 +449,7 @@ const recordBrowser = (() => {
           badge.className = 'recordWarning'
         lead.append(el('strong', name), badge)
         if (item.opened && !item.inFolder) node.classList.add('openedRecord')
-        const origin = item.we1
-          ? historyLabel('外接 WE1 模拟电解池', "External WE1 dummy cell")
-          : item.internal
-            ? historyLabel('内置电阻', "Internal resistor")
-            : ['OCPT', 'ECN'].includes(item.technique) && device
-              ? historyLabel('空载检查', "Open-load check")
-              : sourceLabel(item.source) || historyLabel('记录', 'Record')
+        const origin = recordOrigin(item)
         const parts = [
           stamp(item),
           item.archiveOriginal ? historyLabel('已归档', "Archived") : '',

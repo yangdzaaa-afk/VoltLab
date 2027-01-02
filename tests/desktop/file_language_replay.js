@@ -51,6 +51,7 @@ const record={file:'科研_，第1条.vlt',first:'真实样品',sample:'真实�
   points:14,expected:21,integrity:{storage:'complete',metadata:'ok',plan:'short',
     channels:[{recorded:14,planned:21}], device:{exit:'unknown',port:'closed'}},started:'2026-12-30T04:30:00',count:1}
 const originals=JSON.stringify(record)
+let listing=[record]
 const api=async(cmd,p)=>{
   calls.push([cmd,p])
   if(cmd==='readExportPreferences')return structuredClone(profile)
@@ -59,7 +60,7 @@ const api=async(cmd,p)=>{
   if(cmd==='temporaryRecords')return {active:false,records:[{file:'研究样品.vlt'}],retained:1,nonce:'same-nonce'}
   if(cmd==='setRecordRetention'){autoKeep=p.autoKeep;return {autoKeep}}
   if(cmd==='closeDiscardTemporary')return true
-  if(cmd==='recordings')return [record]
+  if(cmd==='recordings')return listing
   if(cmd==='chiExportPreview')return {name:'原始CV样品',points:100,method:'CV',token:'frozen-token',warning:'真实原厂验证尚待完成'}
   if(cmd==='chiExport')return chiReply
   if(cmd==='convertPick')return ['中文，原始样品.BIN']
@@ -167,6 +168,18 @@ for(const file of ['shell/library_filter.js','shell/export_preferences.js','shel
   assert.equal(modal.title,'历史记录')
   assert.equal($('recordStatus').value,'待核对')
   assert(JSON.stringify(record)===originals)
+  // The same method can mean a normal sample, a replay, or a detached check.
+  for(const technique of ['OCPT','ECN']){
+    for(const [captureOrigin,expected] of [['sample-usb','样品测量'],['isolated','空载检查'],
+      ['sample-transport-replay','样品传输回放'],[undefined,'工作站']]){
+      const source=captureOrigin==='sample-transport-replay'?'capture':'instrument'
+      listing=[{...record,source,technique,captureOrigin}]
+      modal.close();await recordBrowser.open()
+      const line=nodes().find(n=>n.className==='record').children[1].textContent
+      assert(line.includes(expected),line)
+      assert.equal(line.includes('空载检查'),captureOrigin==='isolated')
+    }
+  }
   libraryFilter.localize()
   assert.equal(controls.libraryScope.options[1].text,'本次接收 (1)')
   assert.deepEqual(selected,[0,1])

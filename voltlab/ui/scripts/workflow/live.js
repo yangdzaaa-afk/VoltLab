@@ -340,24 +340,34 @@ function startPlayback(name) {
   livePointCount = 0
   freeze(true)
   if (signalInput.active) {
-    status(signalInput.device ? 'USB 采集 · 电极夹保持断开' : '离线分块接收 · 完整采样点自动保存')
-    text(
-      'hint',
-      signalInput.device
-        ? '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。'
-        : '接收时可调整分析和标记时刻。暂停只影响文件读取。',
-    )
-    if (signalInput.noise) {
+    if (signalInput.sample) {
+      status(
+        signalInput.replay
+          ? stageFigureText('样品传输回放 · 未连接仪器', 'Sample replay · No instrument connected')
+          : stageFigureText('样品测量 · 采集中请保持接线', 'Sample acquisition · Keep leads connected'),
+      )
+      text(
+        'hint',
+        stageFigureText(
+          '原始数据自动保存。分析调整可随时预览，点击标记后保留当前分析。',
+          'Raw data is saved automatically. Preview analysis changes and mark the current analysis to save it.',
+        ),
+      )
+    } else if (signalInput.noise) {
       status('ECN 电流输入检查 · 电极夹保持断开')
       text('hint', '显示断夹输入的电流统计。逐点保存原码和到达时间，不代表真实样品。')
-    }
-    if (signalInput.internal) {
+    } else if (signalInput.internal) {
       status('内置电阻检查 · 电极夹保持断开')
       text('hint', '测试按设定电位显示，原码与到达时间逐点保存。')
-    }
-    if (signalInput.we1) {
+    } else if (signalInput.we1) {
       status('WE1 模拟电解池 · 采集中请保持接线')
       text('hint', '无源模拟电解池使用原始电位。采样时间与主机收到时间分别保存。')
+    } else if (signalInput.device) {
+      status('USB 采集 · 电极夹保持断开')
+      text('hint', '空载检查 · 原始电位和主机到达时间同时保存。图中 RHE 仅用于核对换算。')
+    } else {
+      status('离线分块接收 · 完整采样点自动保存')
+      text('hint', '接收时可调整分析和标记时刻。暂停只影响文件读取。')
     }
     text('source', '等待首批完整采样点')
     text('empty', '等待首批完整采样点…')
@@ -411,15 +421,12 @@ function pinLive() {
   if (signalInput.device) {
     return guard(async () => {
       const token = serial
-      const mark = await api('pin', {
-        note: signalInput.we1
-          ? 'WE1 采集标记'
-          : signalInput.internal
-            ? '内置电阻检查标记'
-            : signalInput.noise
-              ? '断夹电流标记'
-              : '空载采集标记',
-      })
+      let note = '空载采集标记'
+      if (signalInput.sample) note = signalInput.replay ? '样品传输回放标记' : '样品测量标记'
+      else if (signalInput.we1) note = 'WE1 采集标记'
+      else if (signalInput.internal) note = '内置电阻检查标记'
+      else if (signalInput.noise) note = '断夹电流标记'
+      const mark = await api('pin', { note })
       if (!playing || token !== serial) return
       liveSaveTarget = Math.max(liveSaveTarget, mark)
       status('已请求保存标记 ' + mark + ' · 采集继续，落盘后可从历史记录恢复')

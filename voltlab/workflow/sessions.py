@@ -209,6 +209,14 @@ def describe(path):
         o = json.loads(settings)
         rows = json.loads(meta)
         details = rows[0][6] if len(rows[0]) > 6 and isinstance(rows[0][6], dict) else {}
+        # Method names alone cannot distinguish detached checks from sample runs.
+        capture = o.get("capture")
+        origin = capture.get("origin") if isinstance(capture, dict) else None
+        known_input = (source, origin) in (
+            ("instrument", "isolated"),
+            ("instrument", "sample-usb"),
+            ("capture", "sample-transport-replay"),
+        )
         changes = marks = 0
         if versioned(db):
             changes, marks = db.execute("select count(*),sum(note!='') from revisions").fetchone()
@@ -219,6 +227,7 @@ def describe(path):
         return dict(
             file=path.name,
             **({"temporaryRecovery": True} if temporary else {}),
+            **({"captureOrigin": origin} if known_input else {}),
             finish=details.get("接收状态"),
             started=details.get("开始时间") if isinstance(details.get("开始时间"), str) else "",
             **record_quality.summarize(db, source, state, rows, o),

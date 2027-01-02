@@ -14,6 +14,7 @@ from types import SimpleNamespace
 def main(
     *,
     current=False,
+    daily=False,
     auxiliary_cp=False,
     current_stop=False,
     hold_stop=False,
@@ -93,6 +94,8 @@ def main(
         row = quiet_row(tech, seconds)
         if auxiliary_scans and tech in ("cv", "lsv"):
             row["fields"]["aux"] = "on"
+        if daily and tech == "it":
+            row["fields"].update(dt=it_dt, duration=it_duration)
         if auxiliary_it and tech == "it":
             row["fields"].update(aux="on", duration="3")
         if fine_lsv and tech == "lsv":
@@ -276,15 +279,24 @@ def main(
 
     next_window = Event()
     calls = []
+    if daily:
+        from .sample_daily import Day
+
+        day = Day(mp, home)
     clock_check = fast_it or long_it
     it_dt, it_duration, it_points = ("0.0025", "20", 8_000) if fast_it else ("0.1", "86400", 864_000)
     if auxiliary_it:
         quiet_seconds["it"] = "0.2"
     if clock_check or adc_stop:
         quiet_seconds["it"] = "0"
+    if daily:
+        # Allow time to open the history window within one ordinary read timeout.
+        it_dt, it_duration = "20", "240"
     if adc_stop:
         it_dt, it_duration = "2", "24"
         short_read = Event()
+    if not (clock_check or adc_stop or daily):
+        it_duration = "3" if auxiliary_it else "1.2"
 
     @contextmanager
     def synthetic(port, *, trace, expected_usb_serial):
@@ -416,6 +428,8 @@ def main(
             if technique == "it":
                 native, program, _ = sample_route.resolve(expected_row)
                 wire = Wire(native, program["points"], None)
+                if daily and len(calls) == 4:
+                    day.pause_wire(wire)
                 if auxiliary_it and not calls:
                     read = wire.read
 
@@ -722,7 +736,7 @@ def main(
         else:
             for k, v in dict(
                 ei="0.55",
-                duration=it_duration if clock_check or adc_stop else "3" if auxiliary_it else "1.2",
+                duration=it_duration,
                 dt=it_dt,
                 qt=quiet_seconds["it"],
             ).items():
@@ -739,12 +753,16 @@ def main(
         until("queue.length===1", "加入序列")
         click("#sampleConnection")
         for i in range(50):
+            if daily:
+                assert day.approved.wait(5)
+                break
             time.sleep(0.08)
             owner.Invoke(Action(operate_native))
             if native_result:
                 break
-        print("Native confirmation checked:", native_result)
-        assert native_result == [True]
+        if not daily:
+            print("Native confirmation checked:", native_result)
+            assert native_result == [True]
         until("!document.querySelector('#runPlanSample').hidden", "sample run")
         click("#runPlanSample")
         until(visible("Windows synthetic USB"), "profile")
@@ -1698,6 +1716,7 @@ def main(
         fill("#waitBeforeNote", "核实电极位置")
         button("保存等待")
         until("queue[1].waitBefore==='核实电极位置' && !$('box').open", "已设置等待")
+        previous = None
         for cancel in (True, False):
             until("!$('sampleQueue').hidden && !$('sampleQueue').disabled", "样品序列入口")
             click("#sampleQueue")
@@ -1706,6 +1725,9 @@ def main(
             assert all(ev(visible(f"起始电位静置 {q} s")) for q in quiet_seconds.values())
             click("#body input[type=checkbox]")
             button("开始样品序列")
+            if daily and not cancel:
+                assert previous is not None
+                day.during(host, api, previous)
             until(visible("确认接线并继续"), "CV 尚未开始")
             assert len(calls) == (4 if cancel else 5) and ev(visible("核实电极位置"))
             if cancel:
@@ -1713,11 +1735,14 @@ def main(
                 until("!deviceQueue.active && !$('box').open", "等待时停止")
                 assert len(calls) == 4
                 key = api._batch.group["key"]
-                assert [s["state"] for s in worklist.load(key)["steps"]] == [
+                stopped = worklist.load(key)["steps"]
+                assert [s["state"] for s in stopped] == [
                     "complete",
                     "pending",
                     "pending",
                 ]
+                if daily:
+                    previous = worklist.record_path(stopped[0])
                 print("Sample wait cancelled before CV", flush=True)
                 click("#wave")
             else:
@@ -1739,6 +1764,8 @@ def main(
                     counts.append(len(items[0][1][1]))
                 assert counts == [12, cv_points, lsv_points] and all(w.at == len(w.events) for w in calls)
                 print("Sample sequence reopened", counts, flush=True)
+                if daily:
+                    day.finish(host, api, g, counts)
 
     def start():
         try:
@@ -1746,7 +1773,7 @@ def main(
             res.append(True)
         except Exception:
             traceback.print_exc(limit=5)
-            if (long_impt or clock_check) and (failed_run := api._session):
+            if (long_impt or clock_check or daily) and (failed_run := api._session):
                 print(failed_run.method, failed_run.state, failed_run.count, failed_run.error, flush=True)
             try:
                 print(
@@ -1757,6 +1784,8 @@ def main(
             except Exception:
                 pass
         finally:
+            if daily:
+                day.resume.set()
             if (s := api._session) and s.thread.is_alive():
                 s.close()
             for wnd in reversed(list(webview.windows)):
@@ -1779,6 +1808,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--daily", action="store_true", help="Operator sequence, live analysis, history and PNG"
+    )
     mode.add_argument(
         "--wide-scans", action="store_true", help="Check both sweep DAC ranges with non-unit calibration"
     )

@@ -188,6 +188,31 @@ def test_wal_change_invalidates_snapshot(tmp_path):
     assert identity(path) == before
 
 
+@pytest.mark.parametrize(
+    "source,origin,expected",
+    [
+        ("instrument", "sample-usb", "sample-usb"),
+        ("capture", "sample-transport-replay", "sample-transport-replay"),
+        ("instrument", "isolated", "isolated"),
+        ("instrument", None, None),
+        ("capture", "sample-usb", None),
+        ("analysis", "isolated", None),
+    ],
+)
+def test_describe_distinguishes_sample_from_disconnected_input(tmp_path, source, origin, expected):
+    import json
+
+    path = tmp_path / "input.vlt"
+    recorded(path, 8)
+    with closing(sqlite3.connect(path)) as db, db:
+        (raw,) = db.execute("select settings from run").fetchone()
+        options = json.loads(raw)
+        if origin is not None:
+            options["capture"] = {"method": "OCPT", "origin": origin}
+        db.execute("update run set source=?,settings=?", (source, json.dumps(options)))
+    assert sessions.describe(path).get("captureOrigin") == expected
+
+
 def test_describe_tracks_collection_and_shutdown_independently(tmp_path):
     path = tmp_path / "record.vlt"
     # Fourteen actual stored rows, not merely a metadata claim of fourteen.

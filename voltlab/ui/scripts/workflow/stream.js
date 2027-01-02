@@ -848,6 +848,12 @@ const signalInput = (() => {
   return {
     open,
     present,
+    get sample() {
+      return !!active?.sample
+    },
+    get replay() {
+      return !!active?.replay
+    },
     get we1() {
       return !!active?.we1
     },
