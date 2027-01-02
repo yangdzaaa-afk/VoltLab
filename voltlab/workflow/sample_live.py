@@ -12,7 +12,7 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.paired_adc import VOLTAGE, conversion_width
 from voltlab.data import TraceName
-from voltlab.experiments import continuous_pause, cv_reverse, sample_route
+from voltlab.experiments import continuous_pause, cv_reverse, runtime_origin, sample_route
 from voltlab.workflow import (
     be_sample,
     current_sample,
@@ -50,6 +50,7 @@ class SampleStream(Stream):
         self.charge = 0.0
         self.native_time = 0.0
         self.method = self.program["method"]
+        self.origins = None
         self.reverse = None
         self.manual_pause = None
         self.operator_stop = (
@@ -472,6 +473,8 @@ class SampleStream(Stream):
 
     def _ready(self, spec):
         self.spec = spec
+        if self.method == "i-t" and runtime_origin.available(spec):
+            self.origins = runtime_origin.Origins()
         if self.steps:
             actual = self.trace.get("step_levels", {})
             self.positions = sample_route.sample_steps.positions({**self.program, **actual})
@@ -668,8 +671,27 @@ class SampleStream(Stream):
         self._updated.set()
         return self.reverse.status(self._can_reverse())
 
+    def _origin_status(self):
+        editable = self._receiving_points() and (
+            not self.manual_pause or self.manual_pause.phase == "running"
+        )
+        return self.origins.status(editable, self.count, *self.matrix[self.count - 1, :2])
+
+    def reset_origin(self, revision, axis):
+        with self._point_lock:
+            if not self.origins or not self.count or not self._origin_status()["editable"]:
+                raise ValueError("仅可在 i-t 连续接收完整读数时归零")
+            self.origins.change(revision, axis, self.count, *self.matrix[self.count - 1, :2])
+            status = self._origin_status()
+            self._rule_changed.set()
+        self._updated.set()
+        return status
+
     def view(self):
         items, info, all_items, options = super().view()
+        if self.origins and self.count:
+            with self._point_lock:
+                info["capture"]["runtimeOrigin"] = self._origin_status()
         if self.manual_pause:
             with self._point_lock:
                 info["capture"]["manualPause"] = self._pause_status()
@@ -830,6 +852,11 @@ class SampleStream(Stream):
         self._rule_changed.clear()
         counts = self._counts()
         items = self._items(description or ("正在采集" if state is None else state), counts=counts)
+        if self.origins and self.origins.events:
+            with self._point_lock:
+                origins = self.origins.record(counts[0])
+            if origins["events"]:
+                items[0][0].metadata[runtime_origin.FIELD] = origins
         if self.manual_pause and self.manual_pause.events:
             items[0][0].metadata[continuous_pause.FIELD] = self.manual_pause.record(counts[0])
             items[0][0].metadata["暂停说明"] = (
@@ -1163,6 +1190,8 @@ class SampleStream(Stream):
                         self.recorder.db.execute("update run set state='incomplete'")
             finally:
                 self.growth.close()
+                if self.ocp or self.noise:
+                    (self.ocp or self.noise).growth.close()
                 if self.bulk:
                     for growth in self.bulk.growth:
                         growth.close()

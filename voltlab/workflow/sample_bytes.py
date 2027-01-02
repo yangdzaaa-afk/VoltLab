@@ -134,15 +134,28 @@ def verify(items):
         if type(width) is not int or not 1 <= width <= 65536 * 5:
             raise ValueError("样品原码列宽无效")
         total = sum(len(x) for _, (_, x, _, _) in items)
-        long_it = name.technique == "i-t" and len(items) == 1 and width <= 10
+        streamed = name.technique in ("i-t", "OCPT") and len(items) == 1 and width <= 10
+        noise = name.technique == "ECN"
+        if noise and (len(items) not in (1, 2) or width != 5 * len(items)):
+            raise ValueError("ECN 原码字宽与通道数不一致")
         bulk = name.technique == "BE" and name.metadata.get("电解阶段")
-        if not (long_it or bulk) and width * total > 128 * 1024 * 1024:
+        if not (streamed or noise or bulk) and width * total > 128 * 1024 * 1024:
             raise ValueError("样品原码总长度异常")
-        if long_it:
+        if noise:
+            # Synchronous channels duplicate the raw frame, never concatenate them.
+            count = len(items[0][1][1])
+            for channel, (_, time, _, _) in items:
+                if len(time) != count or channel.metadata.get(FIELD) != expected:
+                    raise ValueError("ECN 同步通道的点数或原码摘要不一致")
+                digest = sha256()
+                for block in word_blocks(channel, count, width):
+                    digest.update(block)
+                if digest.hexdigest() != expected:
+                    raise ValueError("样品原码摘要与采集时不符")
+        elif streamed:
             for block in word_blocks(name, total, width):
                 digest.update(block)
         elif name.metadata.get("样品采集核查", {}).get("series", {}).get("spec", {}).get("method") in (
-            "ECN",
             "SWV",
             "ACV",
             "SHACV",

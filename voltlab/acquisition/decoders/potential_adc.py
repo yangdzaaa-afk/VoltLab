@@ -51,7 +51,7 @@ class Potential:
             or self.mode not in MODES[k]
         ):
             raise ValueError("未核对的计时采样模式")
-        _integer(self.length, "预期点数", 1, 5_000_000)
+        _integer(self.length, "预期点数", 1, 10_000_000 if k == "ECN" else 5_000_000)
         if self.channel not in CHANNELS.get(k, ("E",)):
             raise ValueError("请明确该数据块的信号类型")
         if self.full_scale not in (2.5, 10.0):

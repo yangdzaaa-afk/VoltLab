@@ -183,6 +183,7 @@ def test_corrupt_aligned_trace_and_baseline_reject_handoff(api, sample):
     [
         (".1", "100000", 1_000_000, 24750),
         (".02", "100000", 5_000_000, 4750),
+        (".01", "100000", 10_000_000, 2250),
         (".5", "86400", 172800, 124750),
         (".137", "11.645", 85, 34000),
     ],
@@ -212,11 +213,14 @@ def test_invalid_sampling_or_missing_second_point(fields):
         sample_route.resolve(experiment(**fields))
 
 
-def test_ecn_unabridged_clock_and_local_record_limit():
+def test_ecn_unabridged_clock_and_decoder_limit():
     from voltlab.experiments.sample_ecn import compile_fields
 
     row = experiment(dt=".01", duration="100000")
     p = compile_fields(row["fields"])
     assert p.count == 10_000_000 and p.divider == 2250
-    with pytest.raises(ValueError, match="500 万点"):
-        sample_route.resolve(row)
+    native, _, _ = sample_route.resolve(row)
+    spec = native.spec([dict(channel=j, span=10, zero=0.0, gain=1.0) for j in (1, 2)])
+    assert spec.length == p.count and spec.size == 10
+    with pytest.raises(ValueError, match="预期点数"):
+        replace(spec, length=p.count + 1)

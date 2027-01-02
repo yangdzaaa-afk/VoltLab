@@ -47,8 +47,6 @@ def resolve(audit):
     duration, interval = float(fields["duration"]), float(fields["dt"])
     program, changes = compile_fields(fields, audit["nominalPoints"])
     t = program.timing
-    if t.count > 5000000:
-        raise ValueError("开路记录超过当前本机 500 万点容量，未改变输入间隔或时长")
     low, high = float(fields["el"]), float(fields["eh"])
     if not -10 <= low < high <= 10:
         raise ValueError("开路电位提醒范围应按实际参比递增并在输入量程内")

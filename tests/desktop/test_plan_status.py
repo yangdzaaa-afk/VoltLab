@@ -228,7 +228,7 @@ def test_current_only_ecn_primary_uses_the_calibrated_driver_body():
         ("cv-cycles", dict(auto="on")),
         ("cv-automatic", dict(v="11")),
         ("cv-rate", dict(cl="321")),
-        ("cv-rate", dict(v="25001")),
+        ("cv-rate", dict(v="500001")),
         ("bias", dict(freq="26.5", zcycles="2")),
         ("be-limit", dict(preTime="0.0001")),
     ],
@@ -285,3 +285,17 @@ def test_sub_millisecond_pre_settings_use_the_native_elapsed_clock():
     plan, review, audit = sample_route.resolve(row)
     assert review["preSeconds"] == 0.5005 and plan.pre.count == 6
     assert audit["inputPlan"]["fields"]["preTime"] == "0.5005"
+
+
+def test_above_stream_rate_keeps_buffered_preview_separate_from_sample_dispatch():
+    from voltlab.experiments import sample_route
+
+    row = design("cv-rate")
+    row["fields"].update(v="25001")
+    result = preview(row)
+    assert (result["encoding"], result["primarySlots"]) == ("primary", [13])
+    assert (result["mode"], result["readout"], result["points"]) == (1, "buffered", 4000)
+    assert result["scanRateVPerS"] == pytest.approx(25.001, abs=1e-6)
+    assert result["dispatchable"] is False and not any(x["matches"] for x in result["routes"])
+    with pytest.raises(ValueError, match="缓冲回读"):
+        sample_route.resolve(row)

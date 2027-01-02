@@ -83,8 +83,7 @@ def verify(native, program, audit, items, envelope, summary, state):
     ):
         raise ValueError("ECN 量程、基线补偿或退出顺序异常")
 
-    source = sample_bytes._words(name, n, spec.size)
-    digest = sha256(source).hexdigest()
+    digest = sha256()
     for channel, (_, t, _, _) in items:
         meta = channel.metadata
         if (
@@ -98,19 +97,30 @@ def verify(native, program, audit, items, envelope, summary, state):
             or meta.get("计划点数") != spec.length
             or meta.get("每点字节数") != spec.size
             or meta.get("噪声通道") != spec.channel
-            or meta.get(sample_bytes.FIELD) != digest
+            or meta.get(sample_bytes.FIELD) != name.metadata.get(sample_bytes.FIELD)
         ):
             raise ValueError("ECN 同步通道的设置或原码摘要不一致")
     area = float(row["area"]) if str(row.get("area", "")).strip() else None
     data = ecn_sample.NoiseData(dict(program, points=n), area)
-    previous = 0
-    for index, (part, stamp) in enumerate(zip(source, name.source["主机收到时间 / s"], strict=True)):
-        if not np.isfinite(stamp) or stamp < previous:
-            raise ValueError("ECN 接收时间不连续")
-        raw = part.tobytes()
-        ocpt_run.validate_counts(raw, spec)
-        sample_ecn.decode(spec, raw, index + 1, data.charge, envelope)
-        data.append(spec, index, raw, stamp)
-        previous = stamp
-    if not data.matches(items, n):
-        raise ValueError("ECN 原码复算与曲线或同步通道不一致")
+    try:
+        previous = 0
+
+        def frames():
+            for block in sample_bytes.word_blocks(name, n, spec.size):
+                digest.update(block)
+                yield from block
+
+        for index, (part, stamp) in enumerate(
+            zip(frames(), name.source["主机收到时间 / s"], strict=True)
+        ):
+            if not np.isfinite(stamp) or stamp < previous:
+                raise ValueError("ECN 接收时间不连续")
+            raw = part.tobytes()
+            ocpt_run.validate_counts(raw, spec)
+            sample_ecn.decode(spec, raw, index + 1, data.charge, envelope)
+            data.append(spec, index, raw, stamp)
+            previous = stamp
+        if digest.hexdigest() != name.metadata.get(sample_bytes.FIELD) or not data.matches(items, n):
+            raise ValueError("ECN 原码复算与曲线或同步通道不一致")
+    finally:
+        data.growth.close()

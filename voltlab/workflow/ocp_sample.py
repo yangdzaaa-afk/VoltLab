@@ -5,6 +5,8 @@ import numpy as np
 from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName
 
+from .storage import long_rows
+
 
 class OpenCircuitData:
     def __init__(self, program, offset):
@@ -20,11 +22,14 @@ class OpenCircuitData:
         ]
         if offset is not None:
             self.columns.append("方案折算电位 / V vs. RHE")
-        self.rows = np.empty((program["points"], len(self.columns) + 2), dtype=float)
+        self.growth = long_rows.Growth()
+        self.rows = np.empty((min(4096, program["points"]), len(self.columns) + 2), dtype=float)
         self.alerts = 0
 
     def append(self, spec, index, raw, elapsed):
         p = self.program
+        if index == len(self.rows) and index < p["points"]:
+            self.rows = self.growth.extend(self.rows, p["points"])
         point = spec.sample(raw, index, 0)
         y = point.value
         direction = int(y > p["alertHighV"]) - int(y < p["alertLowV"])
@@ -61,11 +66,12 @@ class OpenCircuitData:
             kind == "V"
             and f is None
             and name.technique == "OCPT"
-            and np.array_equal(x, data[0])
-            and np.array_equal(y, data[1])
+            and long_rows.equal(x, data[0])
+            and long_rows.equal(y, data[1])
             and name.metadata.get("电位提醒点数") == self.alerts
             and all(
-                np.array_equal(name.source.get(k), v) for k, v in zip(self.columns, data[2:], strict=True)
+                long_rows.equal(name.source.get(k, ()), v)
+                for k, v in zip(self.columns, data[2:], strict=True)
             )
         )
 
@@ -157,30 +163,36 @@ def verify(native, program, audit, items, envelope, summary, state):
     ):
         raise ValueError("开路输入请求或退出序列异常")
     data = OpenCircuitData(dict(program, points=n), audit["referenceOffsetV"])
-    previous = -1
-    for i, (word, stamp) in enumerate(
-        zip(name.source[data.columns[0]], name.source[data.columns[1]], strict=True)
-    ):
-        if (
-            not 0 <= word < 1 << (8 * spec.size)
-            or int(word) != word
-            or not np.isfinite(stamp)
-            or not stamp >= 0
-            or stamp < previous
+    try:
+        previous = -1
+        for i, (word, stamp) in enumerate(
+            zip(name.source[data.columns[0]], name.source[data.columns[1]], strict=True)
         ):
-            raise ValueError("开路电位原码或接收时间异常")
-        raw = int(word).to_bytes(spec.size, "little")
-        ocpt_run.validate_counts(raw, spec)
-        data.append(spec, i, raw, stamp)
-        previous = stamp
-    if count_end and series.get("final_input_hex") != raw.hex():
-        raise ValueError("开路缓存末点与收尾原码不一致")
-    if complete and (stop.excess or "post_stop_input_hex" in series):
+            if (
+                not 0 <= word < 1 << (8 * spec.size)
+                or int(word) != word
+                or not np.isfinite(stamp)
+                or not stamp >= 0
+                or stamp < previous
+            ):
+                raise ValueError("开路电位原码或接收时间异常")
+            raw = int(word).to_bytes(spec.size, "little")
+            ocpt_run.validate_counts(raw, spec)
+            data.append(spec, i, raw, stamp)
+            previous = stamp
+        if count_end and series.get("final_input_hex") != raw.hex():
+            raise ValueError("开路缓存末点与收尾原码不一致")
+        if complete and (stop.excess or "post_stop_input_hex" in series):
+            if (
+                series.get("post_stop_input_hex") != raw.hex()
+                or series.get("final_input_hex") != raw.hex()
+                or not ocpt_run.repeated_ocp_word(trace, spec, raw)
+            ):
+                raise ValueError("开路停止后的额外字与原码或回执不一致")
         if (
-            series.get("post_stop_input_hex") != raw.hex()
-            or series.get("final_input_hex") != raw.hex()
-            or not ocpt_run.repeated_ocp_word(trace, spec, raw)
+            not data.matches(items, n)
+            or max(abs(data.rows[:, 1].min()), abs(data.rows[:, 1].max())) >= spec.overflow_at
         ):
-            raise ValueError("开路停止后的额外字与原码或回执不一致")
-    if not data.matches(items, n) or np.max(np.abs(data.rows[:, 1])) >= spec.overflow_at:
-        raise ValueError("开路电位原码复算与测量、标度或提醒记录不符")
+            raise ValueError("开路电位原码复算与测量、标度或提醒记录不符")
+    finally:
+        data.growth.close()

@@ -221,6 +221,8 @@ def test_wrapped_or_rounded_count_cannot_silently_shorten_or_extend_ocp():
 
 
 def test_grid_and_alert_conditions():
+    from voltlab.experiments import sample_ocp
+
     base = experiment()
     for dt, seconds, n, mode in [
         ("0.0027", "2.7", 1000, 2),
@@ -228,11 +230,20 @@ def test_grid_and_alert_conditions():
         ("0.0101", "1.01", 100, 4),
         ("9.998", "99.98", 10, 5),
         ("50", "500000", 10000, 5),
+        ("0.00035", "3500", 10_000_000, 2),
+        ("0.0011", "88000", 80_000_000, 2),
+        ("0.0625", "500000", 8_000_000, 4),
     ]:
         native, v, _ = sample_route.resolve(experiment(dt=dt, duration=seconds))
         assert native.timing.count == v["points"] == n and v["mode"] == mode
+        spec = sample_ocp.channel(native, [dict(channel=1, span=10, zero=0.0, gain=1.0)])
+        assert spec.length == int.from_bytes(native.request[34:38], "little") == n
         assert native.setup[0][0][0] == 6
-        assert native.setup[1][0][-2] == (4 if float(dt) < 0.01 else 5 if float(dt) < 0.1 else 8)
+        assert native.setup[1][0][-2] == (
+            3 if float(dt) < 0.001 else 4 if float(dt) < 0.01 else 5 if float(dt) < 0.1 else 8
+        )
+    with pytest.raises(ValueError, match="1000000068"):
+        sample_route.resolve(experiment(dt="0.0005", duration="500000"))
     with pytest.raises(ValueError, match="0.1 ms"):
         sample_route.resolve(experiment(dt="0.00251"))
     with pytest.raises(ValueError, match="262120"):

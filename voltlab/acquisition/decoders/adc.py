@@ -63,11 +63,12 @@ class Channel:
             raise ValueError("尚未核对这一方法的单通道数据格式")
         if type(self.mode) is not int or self.mode not in WIDTH[self.method]:
             raise ValueError("方法与采样模式不匹配")
-        _integer(self.length, "预期点数", 1, 0xFFFFFFFF if self.method == "i-t" else 5_000_000)
+        streamed = self.method in ("i-t", "OCPT")
+        _integer(self.length, "预期点数", 1, 0xFFFFFFFF if streamed else 5_000_000)
         _integer(self.reads, "每点读取次数", 1, 65536)
         if self.reads != 1 and not (self.method in ("CV", "LSV") and self.mode in (2, 4, 5, 6, 14)):
             raise ValueError("这一采样模式只读一次")
-        if self.method != "i-t" and self.length * self.size > 128 * 1024 * 1024:
+        if not streamed and self.length * self.size > 128 * 1024 * 1024:
             raise ValueError("数据量超过单次离线验证上限")
         if self.full_scale not in (2.5, 10.0):
             raise ValueError("ADC 满标度只识别 2.5 或 10 V")

@@ -254,7 +254,8 @@ def read_channels(
             cols,
             current,
             keep,
-            paged=name.technique in ("i-t", "BE") and meta.get("格式") == "VoltLab 样品 USB",
+            paged=name.technique in ("i-t", "BE", "OCPT", "ECN")
+            and meta.get("格式") == "VoltLab 样品 USB",
         )
         one = (
             single_input

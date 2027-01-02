@@ -51,9 +51,12 @@ def fixed_time_end(result):
         # SampleStream keeps the method on the trace. A charge cutoff
         # makes the duration a ceiling, not a predicted final time.
         plan = meta.get("实验方案")
-        fields = plan.get("fields") if isinstance(plan, dict) and plan.get("tech") == "it" else None
+        fields = plan.get("fields") if isinstance(plan, dict) else None
+        technique = getattr(name, "technique", None)
         if (
-            getattr(name, "technique", None) != "i-t"
+            not isinstance(plan, dict)
+            or technique not in ("i-t", "OCPT", "ECN")
+            or plan.get("tech") != {"i-t": "it", "OCPT": "ocp", "ECN": "ecn"}[technique]
             or meta.get("原码来源") not in ("sample-usb", "sample-transport-replay")
             or meta.get("接收状态") != "正在采集"
             or not isinstance(fields, dict)
@@ -68,11 +71,12 @@ def fixed_time_end(result):
     ):
         return None
     points, dt = meta.get("计划点数"), meta.get("采样间隔 / s")
+    maximum = {"i-t": 0xFFFFFFFF, "OCPT": 0xFFFFFFFF, "ECN": 10_000_000}.get(
+        getattr(name, "technique", None), 5_000_000
+    )
     if (
         type(points) is not int
-        or not len(x)
-        <= points
-        <= (0xFFFFFFFF if getattr(name, "technique", None) == "i-t" else 5_000_000)
+        or not len(x) <= points <= maximum
         or type(dt) not in (float, int)
         or not np.isfinite(dt)
         or dt <= 0

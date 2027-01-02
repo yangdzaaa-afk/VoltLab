@@ -836,6 +836,40 @@ const signalInput = (() => {
     }
   }
 
+  function originButtons(control) {
+    const run = active
+    if (control && run?.origin?.revision > control.revision) control = run.origin
+    if (control && run) run.origin = control
+    for (const [id, axis] of [['zeroCurrent', 'current'], ['zeroTime', 'time']]) {
+      const button = $(id)
+      if (!button) continue
+      button.hidden = !run?.device || !run.sample || !control
+      if (button.hidden) continue
+      button.disabled = !control.editable || !!run.settingOrigin
+      button.title = streamLabel(
+        '以最新完整点为零，仅改变相对读数。原曲线、输出、保护和结束时间不变。',
+        'Use the latest complete point for relative readings only. Trace, output, limits and end time stay unchanged.',
+      )
+      button.onclick = async () => {
+        if (run !== active || button.disabled || button.hidden || run.settingOrigin) return
+        run.settingOrigin = true
+        originButtons(control)
+        try {
+          const update = await api('runtimeOrigin', { record: run.record, revision: control.revision, axis })
+          if (run === active) run.origin = update
+        } catch (e) {
+          if (run === active) status(e.message)
+        } finally {
+          run.settingOrigin = false
+          if (run === active && !button.hidden) originButtons(run.origin)
+        }
+      }
+    }
+    if (!control?.revision) return ''
+    return streamLabel('相对读数', 'Relative') + ' ' + control.time_s.toFixed(6) +
+      ' s · ' + control.current_A.toPrecision(6) + ' A'
+  }
+
   function progressText(info) {
     cutoffButton(info.capture?.operatorStop)
     reverseButton(info.capture?.manualReverse)
@@ -876,6 +910,7 @@ const signalInput = (() => {
       'live',
       [
         pauseNotice,
+        originButtons(s.runtimeOrigin),
         active.sample && s.waiting ? streamNotice(s.waiting) : measurement.text,
         streamLabel('已存 ', "Saved ") +
           count +
@@ -926,6 +961,7 @@ const signalInput = (() => {
     const { last, offset, device, internal, noise, we1, sample, replay } = active
     active = null
     cutoffButton(null)
+    originButtons(null)
     reverseButton(null)
     pauseButton(null)
     lastProgress = null

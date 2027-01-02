@@ -761,10 +761,11 @@ class Profile:
                         self.warnings.append(
                             f"开路仪器缓存超过 262120 点，原设置未改变。选择按原厂倍增后使用 {label}，预计 {selection.timer.count:,} 点"
                         )
-        # Match the exact decimal cycle count used to encode long i-t requests.
+        # Avoid losing a whole cycle on long exact periods. Buffered OCPT uses
+        # the effective interval after applying the selected clock policy.
         self.samples = (
             int(Decimal(str(self.d["duration"])) // Decimal(str(self.d["dt"])))
-            if k == "it"
+            if k == "it" or (k == "ocp" and float(self.d["dt"]) >= 0.00035)
             else intervals(duration, dt)
         )
         if k == "ocp":
@@ -780,8 +781,6 @@ class Profile:
         self.note = f"每 {dt:g} s 记录一次"
         self.duration = self.quiet + duration
         if k in ("ocp", "ecn"):
-            if self.samples > 5_000_000:
-                self.warnings.append("超出本机单次采集 500 万点容量。请确认时长与采样间隔，原设置未改变")
             if k == "ocp" and dt < 0.00199999 / 6:
                 self.notes.append("高速开路电位先在仪器缓存，再回传读数。电位提醒依据收到的数据更新")
             self.add(self.quiet, 0)

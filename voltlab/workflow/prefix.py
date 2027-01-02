@@ -9,7 +9,11 @@ def visible_name(name, count, *, bookmark=False):
     source = getattr(name, "source", None) or {}
     info = getattr(name, "metadata", None) or {}
     vlrx = info.get("格式") in ("VoltLab 接收记录 VLRX/1", "VoltLab USB", phases.FORMAT)
-    partial = vlrx and (bookmark or info.get("有效点数") != count)
+    sampled_input = info.get("格式") == "VoltLab 样品 USB" and getattr(name, "technique", None) in (
+        "OCPT",
+        "ECN",
+    )
+    partial = (vlrx and (bookmark or info.get("有效点数") != count)) or (sampled_input and bookmark)
     if not partial and (not source or all(len(v) == count for v in source.values())):
         return name
     label = str(name)
@@ -28,6 +32,13 @@ def visible_name(name, count, *, bookmark=False):
         if info.get("格式") == phases.FORMAT:
             info.pop("分时总点数", None)
             info.pop("单独读数", None)
+        if sampled_input:
+            from .sample_bytes import FIELD
+
+            info.pop(FIELD, None)
+            info.pop("样品采集核查", None)
+            if "累计提醒点数" in title.source:
+                info["电位提醒点数"] = int(title.source["累计提醒点数"][-1]) if count else 0
         if info.get("格式") == "VoltLab USB":
             info.pop("分时总点数", None)
             for key in (
