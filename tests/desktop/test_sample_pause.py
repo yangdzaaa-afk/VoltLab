@@ -32,6 +32,9 @@ def test_pause_modes():
         assert not eligible(m, 4, 0)
 
 
+NO_MARKER = {"silent", "silentTail", "wrongVersion", "missingIdle", "badRecheck"}
+
+
 def peer_for_pause(monkeypatch, tech, fault):
     blocked, release, sent = Event(), Event(), Event()
     writes = []
@@ -40,14 +43,34 @@ def peer_for_pause(monkeypatch, tech, fault):
         binding = Replay(row, None) if tech == "it" else peer(row, None)
         wire = binding.wire
         group = sample_route.resolve(row)[0].reads
-        if fault in ("stop", "trip", "noMarker", "brokenResume", "partial", "continued"):
+        if fault in NO_MARKER or fault in (
+            "stop",
+            "trip",
+            "noMarker",
+            "brokenResume",
+            "partial",
+            "continued",
+        ):
             assert wire.events[wire.finish_at - 2 : wire.finish_at] == [
                 (b"\x1b", b""),
                 (b"\x1b", trailer.MARKER),
             ]
             wire.events[wire.finish_at - 2 : wire.finish_at] = [
-                (b"\x1b", b"" if fault == "noMarker" else trailer.MARKER)
+                (b"\x1b", b"" if fault == "noMarker" or fault in NO_MARKER else trailer.MARKER)
             ]
+        if fault in NO_MARKER:
+            i = wire.finish_at - 1
+            wire.events[i:i] = wire.events[:3]
+            wire.events.extend(wire.events[:3])
+            if fault == "silentTail":
+                wire.events[i - 1] = (b"\x1b", b"\x55")
+            if fault == "wrongVersion":
+                req, fw = wire.events[i + 2]
+                wire.events[i + 2] = (req, fw[:17] + b"\xa3" + fw[18:])
+            if fault == "missingIdle":
+                wire.events[i + 7] = (b"\xaa", b"")
+            if fault == "badRecheck":
+                wire.events[-1] = (wire.events[-1][0], wire.events[-1][1][:-1])
         original, write = wire.read, wire.write
 
         def read(count):
@@ -105,6 +128,9 @@ def peer_for_pause(monkeypatch, tech, fault):
         ("it", "brokenPause"),
         ("it", "brokenResume"),
         ("it", "noMarker"),
+        *(("it", name) for name in sorted(NO_MARKER)),
+        ("cv", "silent"),
+        ("lsv", "silent"),
         ("cv", "trip"),
         ("it", "partial"),
         ("it", "continued"),
@@ -157,7 +183,7 @@ def test_continuous_pause(api, sample, monkeypatch, tech, fault):
             assert not writes
     finally:
         release.set()
-    if fault in ("resume", "stop", "partial", "noMarker", "brokenResume"):
+    if fault in NO_MARKER or fault in ("resume", "stop", "partial", "noMarker", "brokenResume"):
         try:
             assert sent.wait(3), stream.error
             until = monotonic() + 1
@@ -177,6 +203,13 @@ def test_continuous_pause(api, sample, monkeypatch, tech, fault):
             raise
     info, result = finished(api, permit, start)
     assert len(wires) == 1 and stream.trace["closed"]
+    if fault in NO_MARKER - {"silent"}:
+        assert result["error"] and result["state"] == "stopped"
+        assert stream.trace["exit_sequence"] == "pending"
+        assert not api.call("deviceQueueAdvance", permit)["ok"]
+        assert ("pause_probe" in stream.trace["stop"]) == (fault != "silentTail")
+        assert ("pause_recheck" in stream.trace["stop"]) == (fault == "badRecheck")
+        return
     if fault in ("noMarker", "brokenPause", "brokenResume", "trip", "continued"):
         assert result["error"] and result["state"] == "stopped", result
         if fault == "continued":
@@ -210,8 +243,30 @@ def test_continuous_pause(api, sample, monkeypatch, tech, fault):
         assert "resume" not in event and "stop" in event
         assert len(x) == (4 if fault == "partial" else 5)
         assert not api.call("deviceQueueAdvance", permit)["ok"]
-        with pytest.raises(ValueError):
-            trailer.inspect(stream.trace["stop"])
+        if fault == "silent":
+            receipt = trailer.inspect_sample(stream.trace)
+            assert receipt.pause_verified and receipt.marker == 0 and not receipt.tail
+            for invalid in ("pre", "post", "queue", "echo", "body", "tail"):
+                copy = deepcopy(items)
+                trace = copy[0][0].metadata["样品采集核查"]
+                stop = trace["stop"]
+                if invalid == "pre":
+                    del stop["pause_probe"]
+                elif invalid == "post":
+                    stop["pause_recheck"]["firmware"]["received"] = 25
+                elif invalid == "queue":
+                    stop["after_esc"] = [1]
+                elif invalid == "echo":
+                    trace["steps"][-2]["echo"][0]["rx"] = "AA"
+                elif invalid == "body":
+                    trace["steps"][-3]["request_hex"] = ""
+                else:
+                    stop.update(trailing_bytes=1, excess_bytes=1, tail_hex="55")
+                with pytest.raises(ValueError):
+                    sample_bytes.verify(copy)
+        else:
+            with pytest.raises(ValueError):
+                trailer.inspect(stream.trace["stop"])
         forged = deepcopy(stream.trace)
         forged["stop"]["sent"] = 2
         with pytest.raises(ValueError, match="暂停"):

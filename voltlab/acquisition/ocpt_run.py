@@ -141,7 +141,8 @@ def _stop(link, *, abort=True, paused_after=None):
                     stop["ssf_inputs"] = 2
     method = series.get("spec", {}).get("method")
     observe_tail = (
-        series.get("external") is True
+        paused_after is not None
+        or series.get("external") is True
         and (
             method in ("CV", "LSV")
             or method in ("TAFEL", "FTACV", "ACV", "SHACV")

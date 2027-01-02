@@ -1,6 +1,6 @@
 """Receive boundary evidence. Never classify ESC drain bytes as data points."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 MAX_BYTES = 4096
 MARKER = b"\x55" + b"\xe0" * 10
@@ -13,6 +13,7 @@ class Trailer:
     tail: bytes
     excess: int
     marker: int
+    pause_verified: bool = False
 
     @property
     def missing(self):
@@ -47,6 +48,79 @@ def inspect(stop):
     return _inspect(stop, 2)
 
 
+def silent_pause(trace, receipt):
+    """Silence permits a *probe*, never a successful stop by itself."""
+    stop, series = trace["stop"], trace["series"]
+    if "paused_after" not in stop or receipt.marker:
+        return False
+    return (
+        stop.get("before_esc") == 0
+        and stop.get("after_esc") == [0]
+        and 400 <= stop.get("quiet_ms", 0) <= 3500
+        and not (receipt.interrupted or receipt.tail or receipt.excess or receipt.missing)
+        and "replies" not in stop
+        and "failure" not in series
+        and "rejected" not in series
+        and not series.get("partial_bytes")
+        and series["received"] < series["spec"]["length"]
+        and _supported_firmware(trace.get("firmware", {}))
+    )
+
+
+def _supported_firmware(fw):
+    return (
+        fw.get("version") == "22.02"
+        and fw.get("revision") == "2022-10-11"
+        and fw.get("received") == 26
+        and type(fw.get("ms")) in (int, float)
+        and 0 <= fw["ms"] <= 110
+    )
+
+
+def _fresh_echo(step):
+    echoes = step.get("echo")
+    return (
+        isinstance(echoes, list)
+        and len(echoes) == 2
+        and all(
+            isinstance(f, dict)
+            and f.get("tx") == f.get("rx") == token
+            and type(f.get("ms")) in (int, float)
+            and 0 <= f["ms"] <= 110
+            for f, token in zip(echoes, ("55", "AA"), strict=True)
+        )
+    )
+
+
+def _pause_exit(trace):
+    # Match the exit bodies as well as each independent exchange when
+    # reopening. A previously recorded firmware answer is not an exit.
+    from .checks.common import _finish
+
+    stop, steps = trace["stop"], trace["steps"]
+    finish = _finish()
+    for key in ("pause_probe", "pause_recheck"):
+        probe = stop.get(key, {})
+        if not _fresh_echo(probe) or not _supported_firmware(probe.get("firmware", {})):
+            return False
+    if len(steps) <= len(finish):
+        return False
+    launch = steps[-len(finish) - 1]
+    return (
+        launch.get("complete") is True
+        and launch.get("request_hex") == trace["series"]["request_hex"]
+        and all(
+            step.get("complete") is True
+            and step.get("body_started") is True
+            and step.get("request_hex") == packet.hex()
+            and step.get("slot") == int.from_bytes(packet[:2], "little")
+            and "extra_bytes" not in step
+            and _fresh_echo(step)
+            for step, (packet, _) in zip(steps[-len(finish) :], finish, strict=True)
+        )
+    )
+
+
 def inspect_sample(trace, *, before_finish=False):
     """Only a successful, unreleased 0x13 can select the one-ESC sample path."""
     stop, series = trace["stop"], trace["series"]
@@ -72,6 +146,10 @@ def inspect_sample(trace, *, before_finish=False):
     ):
         raise ValueError("暂停中止缺少本次已发且未恢复的暂停指令")
     receipt = _inspect(stop, 1)
+    if not before_finish and ("pause_probe" in stop or "pause_recheck" in stop):
+        if not silent_pause(trace, receipt) or not _pause_exit(trace):
+            raise ValueError("暂停中止缺少两次独立固件核对或逐条退出回显")
+        return replace(receipt, pause_verified=True)
     if not before_finish and (
         receipt.marker != len(MARKER)
         or receipt.excess

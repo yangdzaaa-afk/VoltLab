@@ -96,6 +96,32 @@ class Link:
             # exchange checks the queue before writing even the first token.
             exchange(self.port, frames=frames)
 
+    def check_paused_link(self, *, after):
+        """A silent single ESC must be bracketed by independent version reads around idle."""
+        from . import trailer
+
+        stop = self.trace["stop"]
+        receipt = trailer.inspect_sample(self.trace, before_finish=True)
+        key = "pause_recheck" if after else "pause_probe"
+        if (
+            not self.aligned
+            or self.stop_reply
+            or key in stop
+            or ("pause_probe" in stop) != after
+            or not trailer.silent_pause(self.trace, receipt)
+        ):
+            raise IOError("暂停中止的独立核对条件不符")
+        probe = stop[key] = {}
+        self.aligned = False
+        try:
+            self._exchange(probe, record_echo=True)
+            fw = probe["firmware"] = _firmware(self.port)
+            if any(fw[k] != self.trace["firmware"][k] for k in ("version", "revision")):
+                raise ValueError("固件不一致")
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise IOError(f"暂停中止后独立核对失败，未确认退出。{exc}") from exc
+        self.aligned = True
+
     def verify_idle(self, port_name):
         """No measurement, cell enable, restart or parameter download.
 

@@ -170,6 +170,7 @@ def inspect(group, step, items, settings, state, summary):
         or "rejected" in series
         or "failure" in series
         or not extended
+        and not (stopped and receipt.pause_verified)
         and receipt.marker != (len(trailer.MARKER) if host_end else 0)
         or (mixed or steps or pulse or linear or timed or scan)
         and trace["stop"]["sent"] != (1 if "paused_after" in trace["stop"] else 2 if host_end else 0)

@@ -905,13 +905,18 @@ def _execute_adc(
                     ocpt_run._stop(link, abort=abort)
                 receipt = trailer.inspect_sample(trace, before_finish=True)
                 extended = done and ft_scan.extended_boundary(native, trace, receipt)
-                if not extended and receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
+                silent = pause and pause.held and trailer.silent_pause(trace, receipt)
+                if silent:
+                    link.check_paused_link(after=False)
+                elif not extended and receipt.marker != (len(ocpt_run.MARKER) if abort else 0):
                     raise IOError("样品停止标记未确认")
             # A valid marker permits the native idle exchange even if
             # residual bytes require a failed/incomplete record.
             for pkt, ms in native.finish:
                 link.request(pkt, wait_ms=ms)
             if launched and pause and pause.held:
+                if silent:
+                    link.check_paused_link(after=True)
                 trailer.inspect_sample(trace)
             if launched and extended:
                 if not link.aligned or not ft_scan.idle_confirmed(native, trace):

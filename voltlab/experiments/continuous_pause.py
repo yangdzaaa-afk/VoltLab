@@ -220,6 +220,8 @@ def verify(name):
             raise ValueError(error)
         previous, earliest = position, end["at"] + DELAY - 1e-6
     receipt = trailer.inspect_sample(trace)
+    if receipt.pause_verified:
+        return
     if (
         receipt.marker != len(trailer.MARKER)
         or receipt.missing
