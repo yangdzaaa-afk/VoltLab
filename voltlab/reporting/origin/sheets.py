@@ -152,6 +152,8 @@ def _record(spec):
                 add("Parameters", str(param), setting)
         else:
             add("VoltLab", key, value)
+    for group, name, value in spec.get("extracted", ((), ()))[1]:
+        add(group, name, value)
     for i, (name, headers, _, meta) in enumerate(spec["raw"], 1):
         group = f"Raw {i}"
         add(group, "Source", name)
@@ -176,6 +178,11 @@ def _fit(spec):
                     ("r2", "R²"),
                 )
             ],
+        ]
+    if fit := spec["metadata"].get("linearFit"):
+        return [
+            text("Series", [spec["result"][0][1][1]]),
+            *[numeric(key, [value]) for key, value in fit.items()],
         ]
     if spec["metadata"]["parameters"].get("mode") == "cap":
         _, headers, (x, y), _ = spec["result"][0]
@@ -220,7 +227,7 @@ def sheets(spec):
     result = dict(
         Plot=plot,
         Raw=worksheet(spec["raw"]),
-        Results=worksheet(spec["result"]),
+        Results=worksheet(spec["result"]) + worksheet(spec.get("extracted", ((), ()))[0]),
         Record=_record(spec),
         View=[numeric("Value", view(native), "N"), text("Field", schema.FIELDS)],
         Style=[numeric(key, v, "N") for key, v in zip(schema.CURVES, zip(*spec["styles"]), strict=True)],

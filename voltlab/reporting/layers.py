@@ -64,6 +64,13 @@ def simulation(ax, rows, i, x, y, color, label):
         )
 
 
+def peak_marker(ax, rows, v, y, color, **options):
+    # The native solid symbol follows the edge colour after Origin's -cse.
+    # Use a single ink for all copies of the editable (unshaded) view.
+    edge = color if getattr(rows, "peak_outline", False) else "white"
+    ax.plot(v, y, "o", color=color, markeredgecolor=edge, **options)
+
+
 def manual(ax, rows, colors):
     for rec in rows.manual:
         color = colors[rec["trace"]]
@@ -74,20 +81,23 @@ def manual(ax, rows, colors):
         v, y, j, base, top = rec["v"], rec["y"], rec["j"], rec["base"], rec["top"]
         if top is None:
             stop = j + 1 if rec["diff"] else len(v)
-            ax.fill_between(
-                v[:stop],
-                y[:stop],
-                base[:stop],
-                where=(y[:stop] - base[:stop]) * rec["peak"] > 0,
-                color=color,
-                alpha=0.12,
-                interpolate=True,
-            )
+            if not getattr(rows, "peak_outline", False):
+                ax.fill_between(
+                    v[:stop],
+                    y[:stop],
+                    base[:stop],
+                    where=(y[:stop] - base[:stop]) * rec["peak"] > 0,
+                    color=color,
+                    alpha=0.12,
+                    interpolate=True,
+                )
             k = rec["half"]
             ax.plot(
                 v[k],
                 y[k],
                 marker="o",
+                color=color,
+                linestyle="none",
                 markerfacecolor="white",
                 markeredgewidth=1.4,
                 markeredgecolor=color,
@@ -97,8 +107,8 @@ def manual(ax, rows, colors):
         else:
             for line in (base, top):
                 ax.plot(v, line, ls="--", lw=1.5, color="#0c8272")
-        ax.vlines(v[j], base[j], base[j] + rec["peak"], color=color, linewidth=2, zorder=6)
-        ax.plot(v[j], y[j], marker="o", color=color, markersize=8, markeredgecolor="white", zorder=6)
+        ax.plot([v[j], v[j]], [base[j], base[j] + rec["peak"]], color=color, linewidth=2, zorder=6)
+        peak_marker(ax, rows, v[j], y[j], color, markersize=8, zorder=6)
 
 
 def baseline(ax, rows, i, x, y, label):

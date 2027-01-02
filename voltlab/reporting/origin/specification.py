@@ -9,7 +9,7 @@ import numpy as np
 from voltlab import __version__
 from voltlab.data.tables import table_of
 from voltlab.reporting import time_axis
-from voltlab.reporting.origin import schema
+from voltlab.reporting.origin import analysis, schema
 from voltlab.reporting.paper import chart
 
 
@@ -52,11 +52,19 @@ def build(result, items, options, *, bounds=None, partial=False, single_multicol
     )
     if getattr(result[1], "tafel", None):
         metadata["tafel"] = [dict(slope_mV_dec=m, intercept_mV=b, r2=r2) for m, b, r2 in result[1].tafel]
+    if getattr(result[1], "display_fit", None):
+        m, b, r2 = result[1].display_fit
+        suffix = " cm⁻²" if "area_cm2" in result[1].capacitance else ""
+        metadata["linearFit"] = {f"Slope (F{suffix})": m, f"Intercept (mA{suffix})": b, "R²": r2}
+    elif options.get("mode") == "window" and getattr(result[1], "fit", None):
+        m, b, r2 = result[1].fit
+        metadata["linearFit"] = {"Slope (Y/X)": m, "Intercept (Y)": b, "R²": r2}
     return dict(
         native=native,
         styles=styles,
         raw=deepcopy(table_of(items)),
         result=deepcopy(table_of(items, displayed)),
+        extracted=deepcopy(analysis.extracted(result)),
         metadata=metadata,
     ), preview
 

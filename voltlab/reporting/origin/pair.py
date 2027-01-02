@@ -12,10 +12,37 @@ SHEETS = sheets.SHEETS + tuple(name + "2" for name in sheets.SHEETS)
 MODES = ("tafel", "cap")
 
 
+def _related_xy(tables):
+    """The paired family supplies editable XY, but no approved auxiliary N columns."""
+    return sheets.worksheet(
+        [
+            (name, (labels[0], key), (arrays[0], data), {})
+            for name, labels, arrays, _ in tables
+            for key, data in zip(labels[1:], arrays[1:], strict=True)
+        ]
+    )
+
+
 def workbook(source, fit):
     """Map exactly two frozen specs; reject an unsupported graph before any write."""
     result = sheets.sheets(source)
-    result.update({name + "2": columns for name, columns in sheets.sheets(fit).items()})
+    tables, fields = fit.get("extracted", ((), ()))
+    second = sheets.sheets(dict(fit, extracted=((), fields)))
+    # Results2 has one XY group. Use a named slope summary there for
+    # multiple polarisation traces; keep every series separate in Results.
+    # Plot2 and Fit2 remain bound to the original independent fit series.
+    fits = fit["metadata"].get("tafel")
+    if fits and len(fits) > 1:
+        result["Results"].extend(_related_xy(fit["result"]))
+        second["Results"] = [
+            sheets.numeric("Source #", list(range(1, len(fits) + 1)), "X"),
+            sheets.numeric("Slope (mV/dec)", [row["slope_mV_dec"] for row in fits]),
+        ]
+    result["Results"].extend(_related_xy(tables))
+    for book, spec in ((result, source), (second, fit)):
+        if any(c[2] == "N" for c in book["Raw"]):
+            book["Raw"] = _related_xy(spec["raw"])
+    result.update({name + "2": columns for name, columns in second.items()})
     assert tuple(result) == SHEETS
     return result
 

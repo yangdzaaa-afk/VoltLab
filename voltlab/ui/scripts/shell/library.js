@@ -518,6 +518,7 @@ function updateSelection() {
   graphs.sync(automatic && kind === 'E')
   $('timeOptions').hidden = !automatic || kind !== 't'
   $('handTools').hidden = $('mode').value !== 'manual'
+  $('peakStyleOption').hidden = !['autopeak', 'manual', 'window'].includes($('mode').value)
   options.r.parentElement.hidden =
     passive ||
     kind !== 'E' ||

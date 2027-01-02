@@ -84,6 +84,7 @@ function payload() {
   if (o.mode === 'cvmodel') o.cvmodel = cvSim.get()
   if (o.mode === 'circuit') o.circuit = circuits.get()
   if (o.mode !== 'manual') delete o.manualData
+  if (!['autopeak', 'manual', 'window'].includes(o.mode) || o.peakStyle !== 'outline') delete o.peakStyle
   if (o.mode === 'autopeak') {
     if ($('options').elements.cycle.parentElement.hidden) o.cycle = ''
     if ($('options').elements.scan.parentElement.hidden) o.scan = ''

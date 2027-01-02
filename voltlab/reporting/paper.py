@@ -461,30 +461,33 @@ def chart(
                     if upper:
                         ax.plot(v[: j + 1], base[: j + 1], color=color, linestyle="--", linewidth=1.6)
                         ax.plot(v[j:], upper[0][j:], color=color, linestyle="--", linewidth=1.6)
-                        ax.vlines(v[j], base[j], upper[0][j], color=color, linewidth=1.7)
-                        ax.plot(v[j], w[j], "o", color=color, markeredgecolor="white", zorder=5)
+                        ax.plot([v[j], v[j]], [base[j], upper[0][j]], color=color, linewidth=1.7)
+                        layers.peak_marker(ax, rows, v[j], w[j], color, zorder=5)
                         continue
-                    ax.fill_between(
-                        v,
-                        w,
-                        base,
-                        where=(w - base) * sign >= 0,
-                        interpolate=True,
-                        color=color,
-                        alpha=0.10,
-                    )
+                    if not getattr(rows, "peak_outline", False):
+                        ax.fill_between(
+                            v,
+                            w,
+                            base,
+                            where=(w - base) * sign >= 0,
+                            interpolate=True,
+                            color=color,
+                            alpha=0.10,
+                        )
                     ax.plot(v, base, color=color, linestyle="--", linewidth=1.6)
-                    ax.vlines(v[j], base[j], w[j], color=color, linewidth=1.7)
-                    ax.plot(v[j], w[j], "o", color=color, markeredgecolor="white", zorder=5)
+                    ax.plot([v[j], v[j]], [base[j], w[j]], color=color, linewidth=1.7)
+                    layers.peak_marker(ax, rows, v[j], w[j], color, zorder=5)
             if getattr(rows, "overlay", None):
                 v, w, base, j = rows.overlay[i]
                 if base is not None:
-                    ax.fill_between(v, w, base, color=color, alpha=0.11)
+                    if not getattr(rows, "peak_outline", False):
+                        ax.fill_between(v, w, base, color=color, alpha=0.11)
                     ax.plot(v, base, color=color, linestyle="--", linewidth=1.6)
-                    ax.vlines(v[j], base[j], w[j], color=color, linewidth=1.6)
-                    ax.plot(v[j], w[j], "o", color=color, markeredgecolor="white", zorder=5)
+                    ax.plot([v[j], v[j]], [base[j], w[j]], color=color, linewidth=1.6)
+                    layers.peak_marker(ax, rows, v[j], w[j], color, zorder=5)
                 elif i == 0:
-                    ax.axvspan(v[0], v[-1], color="#197769", alpha=0.09)
+                    if not getattr(rows, "peak_outline", False):
+                        ax.axvspan(v[0], v[-1], color="#197769", alpha=0.09)
                     for edge in (v[0], v[-1]):
                         ax.axvline(edge, color="#197769", linewidth=1.4, linestyle="--")
             if getattr(rows, "windows", None) and len(rows.windows) <= 32:
@@ -530,7 +533,8 @@ def chart(
                     ax.plot(x[sl], y[sl], color=color, zorder=4)
             if name in ("ΔI/2", "Δj/2"):
                 xx = np.array([min(x), max(x)])
-                ax.plot(xx, np.polyval(np.polyfit(x, y, 1), xx), color=color)
+                line = rows.display_fit[:2] if hasattr(rows, "display_fit") else np.polyfit(x, y, 1)
+                ax.plot(xx, np.polyval(line, xx), color=color)
         if hasattr(rows, "ratio_threshold"):
             cutoff = rows.ratio_threshold
             ax.axhline(cutoff, color="#647982", linewidth=1.35, linestyle=(0, (5, 4)), zorder=1)
@@ -628,6 +632,14 @@ def chart(
         if native is not None:
             from voltlab.reporting.native_figure import capture
 
+            if (
+                (ax.collections or ax.patches)
+                and getattr(rows, "metrics", None)
+                and getattr(rows, "peak_outline", None) is False
+            ):
+                raise ValueError(
+                    "此图含填色。请将“峰区显示”设为“线与标记”再导出可编辑 OPJU，或使用 PNG、SVG、PDF 保留填色。"
+                )
             native.update(
                 capture(
                     ax,

@@ -14,6 +14,23 @@ class TafelRows(list):
     def __init__(self):
         super().__init__()
         self.tafel = []
+        self.fit_inputs = []
+        self.potential_label = ""
+
+
+class CapacitanceRows(list):
+    """Carry the actual branch interpolation and absolute fit alongside the chart."""
+
+    def __init__(self, points, branches, fit, target, area, cs):
+        super().__init__([points])
+        self.crossings = np.asarray(branches)
+        self.display_fit = (fit.slope / (area or 1), 1000 * fit.intercept / (area or 1), fit.rvalue**2)
+        self.target = target
+        self.capacitance = dict(Cdl_F=fit.slope, intercept_A=fit.intercept, r2=fit.rvalue**2)
+        if area:
+            self.capacitance.update(area_cm2=area, Cdl_F_cm2=fit.slope / area)
+        if cs:
+            self.capacitance.update(Cs_uF_cm2=cs, ECSA_cm2=fit.slope * 1e6 / cs)
 
 
 def small_value(q, symbol):
@@ -87,10 +104,11 @@ def process(items, o, *, trace_conditions=None):
         labels = labels[0], "Current density (mA cm⁻²)"
     if k in ("ZE", "ZT"):
         labels = labels[0], impedance_axis(n for n, _ in items)
-    out, notes, caps = [], [], []
+    out, notes, caps, branches = [], [], [], []
     mode = o.get("mode", "raw")
     if mode == "tafel":
         out = TafelRows()
+        out.potential_label = ("iR corrected " if r else "") + labels[0]
     methods = {n.technique for n, _ in items if getattr(n, "technique", None)}
     if (mode == "cap" or o.get("cycle")) and methods - {"CV"}:
         raise ValueError("圈号和双电层电容只适用于循环伏安数据")
@@ -136,6 +154,8 @@ def process(items, o, *, trace_conditions=None):
             if len(hits) != 2 or min(x) >= target or max(x) <= target:
                 raise ValueError(prefix + "请选单圈，确保目标电位有两次交点")
             current = y[hits] + (target - x[hits]) * np.diff(y)[hits] / np.diff(x)[hits]
+            # Keep increasing/decreasing branches in a fixed order regardless of scan direction.
+            branches.append(current if x[hits[0] + 1] > x[hits[0]] else current[::-1])
             caps.append(abs(current[1] - current[0]) / 2)
         if area and k in ("E", "t"):
             y = y * 1000 / area
@@ -153,6 +173,7 @@ def process(items, o, *, trace_conditions=None):
             a, b = x[mask], y[mask]
             if len(a) < 3 or np.ptp(np.sign(b)) or (np.diff(a).min() < 0 < np.diff(a).max()):
                 raise ValueError("请选择单向、同号的拟合段，至少 3 点")
+            out.fit_inputs.append((a, b))
             x, y = np.log10(abs(b)), 1000 * (a - eq)
             if not np.isfinite(x).all() or not np.isfinite(y).all() or np.ptp(x) == 0:
                 raise ValueError("拟合区间内的电流密度需有可辨识的变化")
@@ -314,6 +335,8 @@ def process(items, o, *, trace_conditions=None):
         # The regression is on absolute current so Cs always yields total
         # ECSA (cm²). A confirmed geometric area only changes presentation
         # and adds the areal capacitance; it must not change that result.
-        out = [("Δj/2" if area else "ΔI/2", np.array(rates), np.array(caps) * 1000 / (area or 1), None)]
+        points = ("Δj/2" if area else "ΔI/2", np.array(rates), np.array(caps) * 1000 / (area or 1), None)
+        out = CapacitanceRows(points, branches, fit, target, area, cs)
+        out.potential_label = labels[0]
         labels = ("Scan rate (mV/s)", "Δj / 2 (mA cm⁻²)" if area else "ΔI / 2 (mA)")
     return labels, out, notes

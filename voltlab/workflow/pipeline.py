@@ -153,6 +153,8 @@ def prepare(items, o, preview=False):
                 checks.append(detail["trace"] + " · " + "；".join(parts))
     else:
         result = analyze(items, o, preview)
+    if o.get("mode") in ("autopeak", "manual", "window") and hasattr(result[1], "metrics"):
+        result[1].peak_outline = o.get("peakStyle") == "outline"
     if mixed_original:
         labels, rows, notes = result
         labels = tuple(
