@@ -331,3 +331,96 @@ def test_early_current_stop(api, sample, monkeypatch, tech, points, hold):
         assert values["保持电流 · 接收序号"] == 2
     else:
         assert "保持电流 · 电流 / A" not in values
+
+
+def cp_pair(**kw):
+    return experiment(aux="on", lowT="0", highT="0", **kw)
+
+
+@pytest.mark.parametrize("dt,mode,nbytes", [(".000625", 11, 6), (".001", 13, 7), (".05", 14, 9)])
+def test_cp_pair_uses_calibrated_potential_and_preserves_both_adc_words(api, sample, dt, mode, nbytes):
+    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+    from voltlab.workflow import sample_bytes, sequence_receipt
+    from voltlab.workflow.live_readout import LiveReadout
+
+    wires, rows = sample
+    rows[:] = [cp_pair(dt=dt, cathTime=str(20 * float(dt)), anTime=str(10 * float(dt)))]
+    g = ok(api, "deviceQueueReview", dict(title="Two voltages", samples=rows))
+    p = confirmed(api, g)
+    _, r = finished(api, p, next_(api, p))
+    assert r["state"] == "complete", (r, api._session.error)
+    (wire,) = wires
+    group = worklist.load(g["key"])
+    step = group["steps"][0]
+    items, opts, state = sequence_receipt.inspect(group, step, worklist.record_path(step))
+    assert opts["conditionsFrom"] == rows[0] and state == "complete"
+    [(name, (kind, x, y, _))] = items
+    assert kind == "V" and len(x) == len(y) == 30
+    assert name.metadata["采样模式"] == mode and name.metadata["每点字节数"] == nbytes
+    assert sample_bytes._words(name, len(x), nbytes).tobytes() == b"".join(wire.words[:-1])
+    assert wire.words[-1] == b"\x63" and wire.at == len(wire.events)
+    assert name.source[VOLTAGE][-1] == pytest.approx(-260 * 10 / 32768, abs=1e-6)
+    assert list(name.source["恒流段号"]) == [1] * 20 + [2] * 10
+    assert y[0] == pytest.approx(-0.04, abs=0.0002) and y[-1] == pytest.approx(0.04, abs=0.0002)
+    reading = LiveReadout("check").values(items, dict(method="CP", channel=0))
+    assert reading["potential"]["rhe"] == pytest.approx(y[-1] + 0.3)
+    assert reading["auxiliaryVoltage"]["value"] == name.source[VOLTAGE][-1]
+    assert name.source["设定电流 / mA"][0] == -0.05
+
+
+@pytest.mark.parametrize("sample", ["primary-trip", "wrong-tag", "terminal", "split-stop"], indirect=True)
+def test_cp_pair_bad_prefix_or_split_cannot_launch_another_step(api, sample, request):
+    from time import monotonic, sleep
+
+    from voltlab.workflow import sequence_receipt
+
+    wires, rows = sample
+    fault = request.node.callspec.params["sample"]
+    rows[:] = [cp_pair(), experiment("istep")]
+    offer = ok(api, "deviceQueueReview", dict(title="CP stop", samples=rows))
+    p = confirmed(api, offer)
+    started = next_(api, p)
+    run = api._session
+    if fault == "split-stop":
+        deadline = monotonic() + 4
+        while not wires and monotonic() < deadline:
+            sleep(0.01)
+        assert wires and wires[0].ready.wait(4)
+        run.request_stop()
+    _, r = finished(api, p, started)
+    (wire,) = wires
+    assert run.trace["closed"] and wire.at == len(wire.events)
+    assert r["state"] == "stopped" and not api.call("deviceQueueAdvance", p)["ok"]
+    assert run.count == 4
+    group = worklist.load(offer["key"])
+    step = group["steps"][0]
+    assert group["steps"][1]["state"] == "pending"
+    if fault == "split-stop":
+        assert not r["error"], r
+        items, _, state = sequence_receipt.inspect(group, step, worklist.record_path(step))
+        assert state == "stopped" and len(items[0][1][1]) == 4
+        series = items[0][0].metadata["样品采集核查"]["series"]
+        assert series["partial_hex"] == "00" and len(series["undelivered_hex"]) == 18
+    else:
+        assert sessions.load(run.path)[2] == "incomplete"
+        if fault == "primary-trip":
+            rejected = run.trace["series"]["rejected"]
+            assert rejected["primary"] and rejected["raw_hex"] == wire.words[4].hex()
+            assert "超出方案限值" in run.error
+
+
+def test_cp_pair_rejects_conflicting_settings_and_missing_calibration(api, sample):
+    from voltlab.acquisition.sample_current import parameters
+
+    calls, _ = sample
+    for row, reason in [
+        (experiment(aux="on"), "保持"),
+        (cp_pair(dt="0.0004"), "0.5 ms"),
+        (cp_pair(dt=".0005"), "带宽"),
+    ]:
+        denied = api.call("instrumentPlanReview", dict(row=row, scope="sample"))
+        assert not denied["ok"] and reason in denied["error"], denied
+    assert not calls
+    plan, _, _ = sample_route.resolve(cp_pair())
+    with pytest.raises(ValueError, match="标定"):
+        parameters(plan, [dict(channel=1, span=10.0, zero=0, gain=1)], 1.0, {})

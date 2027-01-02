@@ -46,14 +46,14 @@ def resolve(audit):
     if t.interval != single(float(f["dt"])):
         raise ValueError("原厂计数器需要延长采样间隔，请在方案中明确调整，不自动修改")
     # The present direct USB reader does not implement a deferred fast-buffer upload.
-    width = max(t.mode, 2) + (1 + int(t.mode == 1) if cp else 0)
+    width = p.frame_width if cp else max(t.mode, 2)
     if width * 10 > 115200 * t.interval:
         raise ValueError("该采样率需要快速缓存传输，当前逐点 USB 通路带宽不足")
     if not variable and audit["nominalPoints"] is not None and audit["nominalPoints"] != t.count:
         raise ValueError("计划点数与恒流程序不符")
     dt = Decimal(str(f["dt"]))
     if cp:
-        if not p.shared and t.mode <= 2:
+        if not p.shared and p.primary_mode <= 2:
             raise ValueError("此时钟强制共用量程，不能执行分段切档")
         for j, key in enumerate(("cathTime", "anTime", "lowT", "highT")):
             if p.segments > 1 or j % 2 == int(p.first == "a"):
@@ -95,6 +95,7 @@ def resolve(audit):
             setupSha256=sha256(b"".join(q for q, _ in p.setup)).hexdigest(),
             hardwareVerified=False,
             requiresDeviceRatio=bool(holds),
+            **(dict(auxiliaryVoltage=True) if cp and p.auxiliary else {}),
         ),
         audit,
     )

@@ -125,8 +125,8 @@ def current(row):
     f = row["fields"]
     tech = row["tech"]
     if tech == "cp":
-        if f["aux"] != "off":
-            raise ValueError("aux 电位保持辅助通道尚未核对")
+        if f["aux"] not in ("off", "on"):
+            raise ValueError("请核对 CP 同步辅助输入设置")
         if number(f["current"]) >= 0 or number(f["anodic"]) <= 0:
             raise ValueError("current 须为负的阴极电流，anodic 须为正的阳极电流")
         wire = dict(f, current=str(-number(f["current"])), anodic=str(-number(f["anodic"])))
@@ -321,6 +321,9 @@ def compile_requests(audit, *, coeff=None):
             out.update(mode=p.timing.mode, intervalS=p.timing.interval)
             if tech == "cp":
                 out.update(holdSamples=p.current_count, segments=p.segments)
+                if p.auxiliary:
+                    out.update(auxiliaryVoltage=True)
+                    out["notes"].append("电极电位与辅助电压同步采样，辅助电压独立标定，不做参比换算")
                 out["notes"].append("原厂段数字和 22.02 定时分段修正分开核对")
                 if not p.timed:
                     out.update(switch="potential", nominalPoints=None)
@@ -343,6 +346,8 @@ def compile_requests(audit, *, coeff=None):
                 coeff is None or tech == "psa" and not {"channel", "span", "zero", "gain"} <= coeff.keys()
             ):
                 out.update(encoding="calibration", required="本机电位量程标定")
+                if tech == "cp" and p.auxiliary:
+                    out["required"] += "及辅助电压标定"
                 if tech == "cp" and p.current_count:
                     out["required"] += "及保持电位标定"
             else:

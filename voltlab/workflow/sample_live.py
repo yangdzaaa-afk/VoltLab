@@ -945,7 +945,8 @@ class SampleStream(Stream):
                                 other_words=self.matrix[
                                     : self.count, self.extra_start : self.voltage_column
                                 ].tolist()
-                                if self.scan or self.program.get("auxiliaryVoltage")
+                                if self.scan
+                                or (self.program.get("auxiliaryVoltage") and not self.current)
                                 else [],
                             ),
                             ensure_ascii=False,

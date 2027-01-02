@@ -6,6 +6,7 @@ from time import perf_counter
 
 from . import ocpt_run, trailer
 from .checks import chronopotentiometry, dac
+from .decoders.potential_adc import PairedPotential
 
 
 def parameters(plan, rows, ratio, envelope):
@@ -21,6 +22,18 @@ def parameters(plan, rows, ratio, envelope):
     hold = None
     if plan.method == "CP":
         packet = chronopotentiometry.firmware_request(plan, native)
+        if plan.auxiliary:
+            aux = [r for r in rows if r["channel"] == 2 and r["span"] == 10.0]
+            if len(aux) != 1:
+                raise ValueError("CP 同步辅助输入缺少独立的第二通道标定")
+            voltage = PairedPotential(
+                **asdict(voltage),
+                wire_mode=plan.timing.mode,
+                aux_zero=aux[0]["zero"],
+                aux_gain=aux[0]["gain"],
+            )
+            if voltage.size != plan.frame_width:
+                raise ValueError("CP 双路电压帧格式不一致")
         if plan.current_count:
             hold = plan.channel(coeff, True)
             for slot, count in ((4, plan.counts[3]), (6, plan.counts[2])):
@@ -50,6 +63,7 @@ class Reading:
     setpoint: float
     range_code: int
     monitor_transition: bool = False
+    auxiliary: float | None = None
 
 
 class CurrentState:
@@ -58,6 +72,7 @@ class CurrentState:
     def __init__(self, plan, voltage, hold, envelope):
         self.plan, self.voltage, self.hold = plan, voltage, hold
         self.envelope = envelope
+        self.paired = isinstance(voltage, PairedPotential)
         self.counts = [0, 0]
         self.segment = 1
         self.in_phase = self.remaining = 0
@@ -115,19 +130,14 @@ class CurrentState:
             raise ValueError(f"CP 第 {seg} 段达到保护时长，未收到换向证据")
         return seg, -(p.cathodic, p.anodic)[side], p.codes[side], transition
 
-    def accept(self, data):
+    def _validate(self, spec, point, channel, data):
         p = self.plan
-        index = sum(self.counts) + 1
-        if index > p.timing.count or len(data) != self.voltage.size:
-            raise ValueError("恒流采样超过计划或原码不完整")
-        channel = int(p.method == "CP" and data[0] in (2, 3))
-        spec = self.hold if channel else self.voltage
-        if spec is None:
-            raise ValueError("当前方案未安排保持电流测量")
-        word = int.from_bytes(data[-max(2, spec.mode) :], "little")
+        # Guard the exact integer as well as the rounded display value.
+        width = max(2, spec.mode)
+        end = spec.primary.size if isinstance(spec, PairedPotential) else spec.size
+        word = int.from_bytes(data[end - width : end], "little")
         if word > 65535 * spec.divider:
             raise ValueError("恒流原码超出 ADC 累加范围")
-        point = spec.sample(data, index, 0)
         measured = point.values[0]
         middle = spec.divider * 32768
         exact = ((word - middle) * spec.full_scale / middle - spec.adc_zero) / spec.adc_gain
@@ -142,6 +152,32 @@ class CurrentState:
                     raise ValueError("实测电位超出接线保护范围")
                 if (p.method != "CP" or p.timed) and not p.low <= v <= p.high:
                     raise ValueError("实测电位超出方案限值，保留触发原码")
+        if self.paired and len(point.volts) == 2 and abs(point.volts[1]) >= spec.full_scale * 0.98:
+            raise ValueError("CP 辅助电压超出 ADC 有效量程")
+
+    def inspect_prefix(self, data):
+        """Check the electrode before waiting for the auxiliary input."""
+        if not self.paired or not data:
+            return
+        if data[0] != self.side or self.segment > self.plan.segments:
+            raise ValueError("CP 双路恒流段状态不符")
+        primary = self.voltage.primary
+        if len(data) >= primary.size:
+            point = primary.sample(data[: primary.size], sum(self.counts) + 1, 0.0)
+            self._validate(primary, point, 0, data)
+
+    def accept(self, data):
+        p = self.plan
+        index = sum(self.counts) + 1
+        if index > p.timing.count or len(data) != self.voltage.size:
+            raise ValueError("恒流采样超过计划或原码不完整")
+        channel = int(p.method == "CP" and data[0] in (2, 3))
+        spec = self.hold if channel else self.voltage
+        if spec is None:
+            raise ValueError("当前方案未安排保持电流测量")
+        point = spec.sample(data, index, 0)
+        self._validate(spec, point, channel, data)
+        measured = point.values[0]
         cycle, transition = 1, False
         if p.method == "CP":
             phase, target, code, transition = self._cp(data[0], measured)
@@ -163,6 +199,7 @@ class CurrentState:
             target,
             code,
             transition,
+            point.values[1] if self.paired else None,
         )
 
     def finish(self):
@@ -194,12 +231,25 @@ def _frame(port, decoder, series, deadline, cancel):
             if cancel():
                 return None
             size = 1 if tagged and not pending else spec.size - len(pending)
+            previous = len(pending)
             pending.extend(port.read(size))
             if perf_counter() > deadline:
                 raise TimeoutError("等待恒流电位或状态字节超时")
             if tagged and pending == b"\x63":
                 pending.clear()
                 return b"\x63"
+            if (
+                isinstance(spec, PairedPotential)
+                and len(pending) < spec.size
+                and (not previous or previous < spec.primary.size <= len(pending))
+            ):
+                try:
+                    decoder.inspect_prefix(pending)
+                except (ValueError, ArithmeticError) as exc:
+                    series["rejected"] = dict(
+                        raw_hex=pending.hex(), index=series["received"] + 1, error=str(exc), primary=True
+                    )
+                    raise
         frame = bytes(pending)
         pending.clear()
         return frame
@@ -260,6 +310,15 @@ def interrupted_word(receipt, decoder, series, *, stopped):
     ):
         raise ValueError("停止回执与未交付的采样片段不一致")
     if not receipt.excess and not receipt.interrupted:
+        return None
+    if (
+        stopped
+        and not receipt.excess
+        and isinstance(decoder.voltage, PairedPotential)
+        and len(receipt.interrupted) < decoder.voltage.size
+        and not ("rejected" in series or "failure" in series)
+    ):
+        decoder.inspect_prefix(receipt.interrupted)
         return None
     lost = receipt.interrupted + receipt.tail[: receipt.excess]
     if (

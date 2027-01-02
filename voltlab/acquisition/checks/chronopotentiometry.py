@@ -160,7 +160,26 @@ def split_tagged(raw, voltage, current=None, *, capacity=4000):
     return Record(tuple(out), stored(out, "E", cap), stored(out, "I", cap), reader.complete)
 
 
-def _schedule(times, segments, first, sample_us):
+def frame_size(mode):
+    pair = mode in (11, 13, 14)
+    base = mode - 10 if pair else mode
+    if base not in (1, 2, 3, 4):
+        raise ValueError("未知 CP 帧格式")
+    return 1 + int(base == 1) + max(2, base) * (2 if pair else 1)
+
+
+def _paired_clock(dt):
+    # CHI 21.02 0x75235A. Two inputs share one interval and one tag.
+    if dt < single(single(0.00199999) / 6) * 2:
+        high = 6 + int(round(dt * 1e6) >= 516)
+        return 11, 1 << high, high
+    if dt < 0.006:
+        return 13, 255, 0
+    divisor = single((dt / 2 - 4 * single(0.0001)) / single(0.000002))
+    return 14, min(65535, int(divisor)), 0
+
+
+def _schedule(times, segments, first, sample_us, *, auxiliary=False):
     if type(sample_us) is not int or not 100 <= sample_us <= 500000000:
         raise ValueError("记录间隔须为 100 µs 至 500 s 的整微秒数")
     if type(segments) is not int or not 1 <= segments <= 65535 or first not in ("c", "a"):
@@ -181,7 +200,9 @@ def _schedule(times, segments, first, sample_us):
     amp = sum(x * y for x, y in zip(counts[2:], n, strict=True))
     if max(volt, amp) > 0x7FFFFFFF:
         raise ValueError("预计点数溢出有符号计数器")
-    if dt < single(single(0.00199999) / 6):
+    if auxiliary:
+        mode, low, high = _paired_clock(dt)
+    elif dt < single(single(0.00199999) / 6):
         us = round(dt * 1e6)
         mode = 1
         high = 5 + int(us >= 130) + int(us >= 258)
@@ -235,6 +256,18 @@ class Chronopotentiometry:
     finish: tuple
     method = "CP"
 
+    @property
+    def auxiliary(self):
+        return self.timing.mode in (11, 13, 14)
+
+    @property
+    def primary_mode(self):
+        return self.timing.mode - 10 if self.auxiliary else self.timing.mode
+
+    @property
+    def frame_width(self):
+        return frame_size(self.timing.mode)
+
     def channel(self, coeff, current=False):
         if coeff.get("channel") != 1 or coeff.get("span") != self.span:
             raise ValueError("标定与电位量程不符")
@@ -243,14 +276,14 @@ class Chronopotentiometry:
         t = self.timing
         return Potential(
             "CP",
-            t.mode,
+            self.primary_mode,
             min(5000000, t.count),
             self.span,
             coeff["zero"],
             coeff["gain"],
             t.interval,
             channel="I" if current else "E",
-            divider=t.low if t.mode > 2 else 1,
+            divider=t.low if self.primary_mode > 2 else 1,
             amplification=self.amp,
             positive=self.positive if current else None,
             codes=self.codes[::-1] if current else (),
@@ -279,6 +312,8 @@ class Chronopotentiometry:
         return _packet(28, *w)
 
     def decode(self, raw, coeff, *, capacity=4000):
+        if self.auxiliary:
+            raise ValueError("CP 同步辅助输入需按双路采样帧解码")
         return split_tagged(
             raw,
             self.channel(coeff),
@@ -303,15 +338,22 @@ def cp(
     timed=True,
     shared=True,
     positive="anodic",
+    auxiliary=False,
 ):
     """Signed mA as in the planner. The native second field has the opposite sign."""
     if type(timed) is not bool or type(shared) is not bool or positive not in ("anodic", "cathodic"):
         raise ValueError("请核对切换优先级、量程与显示方向")
     times = (cathodic_time, anodic_time, low_hold, high_hold)
-    t, counts, vcount, icount = _schedule(times, segments, first, sample_us)
-    codes, outputs, initial, peak = _drives(cathodic, anodic, shared or t.mode <= 2)
+    if type(auxiliary) is not bool:
+        raise ValueError("请核对 CP 辅助输入设置")
+    if auxiliary and (low_hold or high_hold):
+        raise ValueError("CP 同步辅助电压与电位保持共用输入，请取消辅助输入或将高低电位保持时间均设为零")
+    if auxiliary and (type(sample_us) is not int or sample_us < 500):
+        raise ValueError("CP 同步辅助输入要求记录间隔至少 0.5 ms")
+    t, counts, vcount, icount = _schedule(times, segments, first, sample_us, auxiliary=auxiliary)
+    codes, outputs, initial, peak = _drives(cathodic, anodic, shared or t.mode in (1, 2, 11))
     span, amp = cr.input_range(low, high)
-    if icount:
+    if icount or auxiliary:
         span, amp = 10.0, 1
     base = g.prepare_us(sample_us, peak)
     setup = (
@@ -323,6 +365,10 @@ def cp(
         base[0],
         (_packet(40, initial), 0),
     )
+    finish = g.finish()
+    if auxiliary:
+        setup = (*base, *base[9:11], (_packet(8, 0, 0, 0), 5), base[0], (_packet(40, initial), 0))
+        finish = (finish[0], (_packet(41), 3), (_packet(47), 0), *finish[2:])
     return Chronopotentiometry(
         cathodic,
         anodic,
@@ -345,7 +391,7 @@ def cp(
         outputs,
         initial,
         setup,
-        g.finish(),
+        finish,
     )
 
 

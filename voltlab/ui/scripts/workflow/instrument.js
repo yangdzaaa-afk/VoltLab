@@ -950,6 +950,13 @@ function sampleIntervalLabel(seconds) {
 
 function showTimedStorage(box, program) {
   if (program.auxiliaryVoltage) {
+    if (program.method === 'CP') {
+      box.append(el('p', instrumentLabel(
+        '同步记录辅助输入电压（V）。参比换算、电位保护与换向只使用电极电位。',
+        'The auxiliary input is recorded in volts. Only the electrode potential controls limits, switching and reference conversion.',
+      )))
+      return
+    }
     box.append(el('p', instrumentLabel(
       '同步记录辅助输入电压（V）。不加参比偏移，电流保护与电量截止仅使用主通道。',
       'Record auxiliary input voltage (V) without reference shift. Current and charge limits use the primary channel only.',

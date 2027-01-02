@@ -6,21 +6,30 @@ substituted for a measured current. The global order restores the wire stream.
 
 import numpy as np
 
+from voltlab.acquisition.checks.chronopotentiometry import frame_size
+from voltlab.acquisition.decoders.paired_adc import VOLTAGE
 from voltlab.data import TraceName
 
 
 def width(program):
     mode = program["mode"]
-    return max(2, mode) + (1 + int(mode == 1) if program["method"] == "CP" else 0)
+    return frame_size(mode) if program["method"] == "CP" else max(2, mode)
 
 
-def raw_label(program):
-    return f"原码字节 1–{width(program)} / LE"
+def raw_fields(program):
+    # A pair can occupy nine bytes, too many for a lossless float64.
+    size = width(program)
+    if program.get("auxiliaryVoltage"):
+        second = max(2, program["mode"] - 10)
+        first = size - second
+        return ((f"原码字节 1–{first} / LE", first), (f"原码字节 {first + 1}–{size} / LE", second))
+    return ((f"原码字节 1–{size} / LE", size),)
 
 
 def columns(program, channel, offset, area):
+    fields = raw_fields(program)
     result = {
-        raw_label(program): 2,
+        fields[0][0]: 2,
         "接收序号": 3,
         "主机收到时间 / s": 4,
         "ADC 校正电压 / V": 5,
@@ -30,6 +39,8 @@ def columns(program, channel, offset, area):
     }
     if program["method"] == "CP":
         result.update({"恒流段号": 9, "状态字节": 10})
+    if len(fields) == 2:
+        result.update({fields[1][0]: 13, VOLTAGE: 14})
     if program["method"] == "ISTEP":
         result.update({"阶跃序号": 9, "循环序号": 10})
     if area is not None:
@@ -42,10 +53,14 @@ def columns(program, channel, offset, area):
 def values(program, pt, elapsed, interval, offset, area):
     voltage = pt.setpoint if pt.channel else pt.value
     milliamps = pt.value * 1000 if pt.channel else pt.setpoint
-    return (
+    paired = bool(program.get("auxiliaryVoltage"))
+    if paired != (pt.auxiliary is not None):
+        raise ValueError("CP 同步电压与采样设置不一致")
+    cut = raw_fields(program)[0][1] if paired else len(pt.raw)
+    main = (
         pt.index * interval,
         pt.value,
-        int.from_bytes(pt.raw, "little"),
+        int.from_bytes(pt.raw[:cut], "little"),
         pt.order,
         elapsed,
         pt.adc,
@@ -57,6 +72,7 @@ def values(program, pt, elapsed, interval, offset, area):
         milliamps / area if area else 0.0,
         voltage + offset if offset is not None else 0.0,
     )
+    return main + (int.from_bytes(pt.raw[cut:], "little"), pt.auxiliary) if paired else main
 
 
 class CurrentData:
@@ -67,7 +83,7 @@ class CurrentData:
         if program["holdPoints"]:
             self.lengths += (program["holdPoints"],)
         self.counts = [0] * len(self.lengths)
-        self.rows = [np.empty((n, 13)) for n in self.lengths]
+        self.rows = [np.empty((n, 15 if program.get("auxiliaryVoltage") else 13)) for n in self.lengths]
         self.labels = [columns(program, channel, offset, area) for channel in range(len(self.rows))]
 
     def append(self, pt, elapsed):
@@ -97,7 +113,9 @@ class CurrentData:
         result = [0] * sum(self.counts)
         for a, n in zip(self.rows, self.counts):
             for row in a[:n]:
-                result[int(row[3]) - 1] = int(row[2])
+                result[int(row[3]) - 1] = (
+                    [int(row[2]), int(row[13])] if self.program.get("auxiliaryVoltage") else int(row[2])
+                )
         return result
 
     def matches(self, items):

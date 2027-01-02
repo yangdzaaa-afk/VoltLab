@@ -5,7 +5,8 @@ indicator is not a sample. ECN single-sample display is separate from
 the native accumulation prior to the system current-direction setting.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
+from functools import cached_property
 
 from voltlab.acquisition.decoders.adc import _check, _integer, offset_voltage, range_base, single, word
 from voltlab.acquisition.decoders.pulse_adc import Packet
@@ -188,3 +189,48 @@ class Potential:
         else:
             values = (single(-v / self.amplification),)
         return Packet(index, ns, vs, values, sens, code, over, q, extra)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PairedPotential(Potential):
+    """CP packs the tag once, followed by electrode and independent voltage words."""
+
+    wire_mode: int
+    aux_zero: float
+    aux_gain: float
+
+    def __post_init__(self):
+        super().__post_init__()
+        if (
+            self.method != "CP"
+            or self.channel != "E"
+            or self.wire_mode not in (11, 13, 14)
+            or self.wire_mode != self.mode + 10
+            or self.full_scale != 10.0
+            or self.amplification != 1
+        ):
+            raise ValueError("CP 双路电压标定或模式不匹配")
+        _check(self.aux_zero, "辅助 ADC 零点", -10.0, 10.0)
+        _check(self.aux_gain, "辅助 ADC 增益", 1e-6, 1e6)
+
+    @cached_property
+    def primary(self):
+        return Potential(**{f.name: getattr(self, f.name) for f in fields(Potential)})
+
+    @property
+    def widths(self):
+        return (*self.primary.widths, max(2, self.mode))
+
+    def sample(self, raw, index, charge):
+        if len(raw) != self.size:
+            raise ValueError("缺少 CP 电极电位或辅助电压")
+        pt = self.primary.sample(raw[: self.primary.size], index, charge)
+        n = word(raw[self.primary.size :])
+        if int.from_bytes(raw[self.primary.size :], "little") > 65535 * self.divider:
+            raise ValueError("CP 辅助电压原码超出 ADC 累加范围")
+        v = single(
+            offset_voltage(n, single(self.divider), self.full_scale, single(self.aux_zero))
+            / single(self.aux_gain)
+        )
+        # In the dual CP routine both voltage inputs have negative polarity.
+        return replace(pt, counts=pt.counts + (n,), volts=pt.volts + (v,), values=pt.values + (-v,))

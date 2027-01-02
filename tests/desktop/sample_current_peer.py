@@ -44,6 +44,8 @@ def transcript(row, fault=None):
     del wire.events[15 + 6 * 3 :]
     wire.fault = fault
     coeff = [dict(channel=1, zero=0.0, gain=1.0, span=s) for s in (10.0, 2.5)]
+    if program.get("auxiliaryVoltage"):
+        coeff.append(dict(channel=2, span=10.0, zero=0.0, gain=1.0))
     v, _, _, wire.primary = parameters(plan, coeff, 1.0, replay.review(row, program))
 
     def request(pkt):
@@ -52,7 +54,12 @@ def transcript(row, fault=None):
     def sample(volts, tag=None):
         adc = round((32768 + volts * 32768 / v.full_scale) * v.divider)
         head = bytes([tag]) + bytes(int(v.mode == 1)) if tag is not None else b""
-        return head + adc.to_bytes(max(2, v.mode), "little")
+        word = head + adc.to_bytes(max(2, v.mode), "little")
+        if program.get("auxiliaryVoltage"):
+            word += int((32768 + 256 + len(wire.words) % 5) * v.divider).to_bytes(
+                max(2, v.mode), "little"
+            )
+        return word
 
     for pkt, _ in plan.setup:
         request(pkt)
@@ -75,6 +82,16 @@ def transcript(row, fault=None):
         wire.words[4] = bytes([1]) + wire.words[4][1:]
     if fault == "overvoltage":
         wire.words[4] = sample(-0.15 * v.amplification, 0 if plan.method == "CP" else None)
+    if fault == "primary-trip":
+        wire.words[4:] = [sample(-0.15, 0)[: v.primary.size]]
+        read_word = wire.read
+
+        def limited_read(size):
+            if wire.index == 5 and not wire.data and getattr(wire, "streaming", False):
+                raise AssertionError("越限电位后不能等待辅助输入")
+            return read_word(size)
+
+        wire.read = limited_read
     if fault == "terminal":
         wire.words[4] = b"\x63"
     if fault == "partial":
@@ -99,6 +116,7 @@ def transcript(row, fault=None):
         "stop",
         "wrong-tag",
         "overvoltage",
+        "primary-trip",
         "terminal",
         "partial",
         "hold-limit",

@@ -9,7 +9,7 @@ from voltlab.acquisition import sample_current as driver
 from voltlab.acquisition import trailer
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.experiments import sample_route
-from voltlab.workflow.current_sample import columns, raw_label, values, width
+from voltlab.workflow.current_sample import columns, raw_fields, values, width
 from voltlab.workflow.incoming import measurement
 
 
@@ -114,7 +114,20 @@ def _verify_words(items, program, audit, size, state):
     offset = audit["referenceOffsetV"]
     area = float(row["area"]) if str(row.get("area", "")).strip() else None
     labels = [columns(program, j, offset, area) for j in range(len(items))]
-    field = raw_label(program)
+    parts = raw_fields(program)
+    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+    for name, (_, x, _, _) in items:
+        if bool(program.get("auxiliaryVoltage")) != (VOLTAGE in name.source):
+            raise ValueError("CP 辅助电压与计划不符")
+        if VOLTAGE in name.source and (
+            len(name.source[VOLTAGE]) != len(x)
+            or name.metadata.get("采样模式") != state.voltage.wire_mode
+            or name.metadata.get("辅助 ADC 零点 / V") != state.voltage.aux_zero
+            or name.metadata.get("辅助 ADC 增益") != state.voltage.aux_gain
+            or name.metadata.get("每点字节数") != width(program)
+        ):
+            raise ValueError("CP 辅助电压原码或独立标定不符")
     last = 0
     for order in range(1, size + 1):
         for j, (name, (_, x, y, _)) in enumerate(items):
@@ -123,10 +136,13 @@ def _verify_words(items, program, audit, size, state):
                 break
         else:
             raise ValueError("恒流接收次序不连续")
-        word = name.source[field][i]
-        if not 0 <= word < 1 << (8 * width(program)) or int(word) != word:
-            raise ValueError("恒流原码字无效")
-        pt = state.accept(int(word).to_bytes(width(program), "little"))
+        raw = bytearray()
+        for field, n in parts:
+            word = name.source[field][i]
+            if not 0 <= word < 1 << (8 * n) or int(word) != word:
+                raise ValueError("恒流原码字无效")
+            raw.extend(int(word).to_bytes(n, "little"))
+        pt = state.accept(bytes(raw))
         elapsed = name.source["主机收到时间 / s"][i]
         result = values(program, pt, elapsed, interval, offset, area)
         if (

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 def main(
     *,
     current=False,
+    auxiliary_cp=False,
     current_stop=False,
     hold_stop=False,
     impedance=False,
@@ -54,7 +55,7 @@ def main(
     sine_auto=False,
 ):
     current_stop = current_stop or hold_stop
-    current = current or current_stop
+    current = current or current_stop or auxiliary_cp
     root = tempfile.TemporaryDirectory(prefix="sample-window-", ignore_cleanup_errors=True)
     home = Path(root.name)
     for k in ["APPDATA", "LOCALAPPDATA", "TEMP", "MPLCONFIGDIR", "WEBVIEW2_USER_DATA_FOLDER"]:
@@ -73,6 +74,10 @@ def main(
     from tests.desktop import sample_steps_peer as step_peer
     from tests.desktop.sample_current_peer import experiment, transcript
     from tests.desktop.test_sample_quiet import row_for as quiet_row
+
+    cp_row = experiment(
+        switch="potential", **({"aux": "on", "lowT": "0", "highT": "0"} if auxiliary_cp else {})
+    )
 
     def row_for(tech, seconds):
         if wide_scans and tech in ("cv", "lsv"):
@@ -366,7 +371,16 @@ def main(
 
                 wire.read = pace_first
         elif current:
-            wire = transcript(experiment(switch="potential"), "stop" if current_stop else None).wire
+            wire = transcript(cp_row, "stop" if current_stop else None).wire
+            if auxiliary_cp:
+                read_pair = wire.read
+
+                def pair_read(size):
+                    if getattr(wire, "streaming", False):
+                        time.sleep(0.095)
+                    return read_pair(size)
+
+                wire.read = pair_read
             if current_stop:
                 from tests.desktop.sample_current_peer import stop_before
 
@@ -494,7 +508,7 @@ def main(
             click('#methods [data-method-key="cp"]')
             until("$('field_anodic') && $('currentBasis')?.value==='density'", "恒流密度输入")
             assert ev("Number($('field_current').value)<0 && Number($('field_anodic').value)>0")
-            expected = experiment(switch="potential")["fields"]
+            expected = cp_row["fields"]
             for k in (
                 "current",
                 "anodic",
@@ -507,6 +521,7 @@ def main(
                 "segments",
                 "dt",
                 "switch",
+                *(("aux",) if auxiliary_cp else ()),
             ):
                 selector = "#field_" + k
                 ev(
@@ -1297,7 +1312,8 @@ def main(
             print("EIS sequence accepted", api._session.count, flush=True)
             return
         if current:
-            assert not calls and ev(visible("保持期间的实测电流")) and ev(visible("-0.05 mA"))
+            label = "同步记录辅助输入电压" if auxiliary_cp else "保持期间的实测电流"
+            assert not calls and ev(visible(label)) and ev(visible("-0.05 mA"))
             assert ev(visible("接受 CP 按电位换向"))
             click("#body input[type=checkbox]")
             assert ev(
@@ -1333,8 +1349,15 @@ def main(
                 assert bool(ev(visible("保持电流 · 电流 / A"))) == hold_stop
                 print("Stopped CP reopened", run.count, flush=True)
                 return
+            if auxiliary_cp:
+                until(
+                    "playing && $('live').textContent.includes('辅助电压') && $('live').textContent.includes('V vs. RHE')",
+                    "恒流同步电压读数",
+                )
+                print("CP live", ev("$('live').innerText"), flush=True)
             until(
-                "!playing && !livePending && !$('png').disabled && $('status').innerText.includes('Potential (V vs. RHE)') && $('live').innerText.includes('保持电流 6 点') && $('plot').complete && $('plot').naturalWidth>0",
+                "!playing && !livePending && !$('png').disabled && $('status').innerText.includes('Potential (V vs. RHE)') && $('plot').complete && $('plot').naturalWidth>0"
+                + ("" if auxiliary_cp else " && $('live').innerText.includes('保持电流 6 点')"),
                 "恒流实窗曲线",
             )
             session = api._session
@@ -1342,7 +1365,13 @@ def main(
             assert len(calls) == 1 and calls[0].at == len(calls[0].events)
             items, opts, state = sessions.load(session.path)
             assert state == "complete" and opts["conditionsFrom"]["currentBasis"] == "density"
-            assert [len(d[1]) for _, d in items] == [10, 6]
+            if auxiliary_cp:
+                from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+                assert opts["conditionsFrom"]["fields"]["aux"] == "on"
+                assert len(items) == 1 and len(items[0][0].source[VOLTAGE]) == len(items[0][1][1]) == 10
+            else:
+                assert [len(d[1]) for _, d in items] == [10, 6]
             assert items[0][0].source["设定电流 / mA"][0] == -0.05
             assert opts["conditionsFrom"]["basis"] == "rhe"
             print("CP VLT reopened", session.count, ev("$('live').innerText"), flush=True)
@@ -1350,7 +1379,7 @@ def main(
             until("view==='wave' && queue.length===1 && !$('sampleQueue').disabled", "样品序列入口")
             click("#sampleQueue")
             until(visible("开始样品序列"), "核对恒流序列")
-            assert ev(visible("电位换向，最多")) and ev(visible("保持期间的实测电流"))
+            assert ev(visible("电位换向，最多")) and ev(visible(label))
             assert not ev(visible("undefined"))
             click("#body input[type=checkbox]")
             click("#body input[type=checkbox]:not(:checked)")
@@ -1638,6 +1667,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--current-stop", action="store_true", help="Reopen a CP stop after its first voltage reading"
     )
+    mode.add_argument("--auxiliary-cp", action="store_true", help="Check synchronous CP voltage pairs")
     mode.add_argument("--current", action="store_true", help="Exercise the two-channel CP window")
     mode.add_argument(
         "--sweep-grid", action="store_true", help="Check a fractional floor and a custom EIS grid"

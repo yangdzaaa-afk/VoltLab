@@ -42,6 +42,7 @@ def _settings(form, us, rows):
         low_hold=form.num("lowT", 0),
         high_hold=form.num("highT", 0),
         timed=d["switch"] == "time",
+        auxiliary=form.is_on("aux"),
         **limits,
     )
 
@@ -64,7 +65,7 @@ def assessed_clock(form, dt, rows=None):
         )
     form.recording.append(("预计间隔", interval_label(actual)))
     if form.tech in ("istep", "cp"):
-        forced = form.tech == "cp" and not plan.shared and plan.timing.mode <= 2
+        forced = form.tech == "cp" and not plan.shared and plan.primary_mode <= 2
         if forced:
             form.warnings.append("当前采样速度只支持共用量程。请延长记录间隔后再分段切换")
         fixed = plan.shared or forced
@@ -100,7 +101,7 @@ def assessed_clock(form, dt, rows=None):
                 ("限位保持", f"电流 · {plan.current_count:,} 点" if plan.timed else "记录电流")
             )
         if form.is_on("aux"):
-            form.warnings.append("辅助输入未计入当前通道预测")
+            form.recording.append(("辅助电压", "与电位同步 · 独立标定，不做参比换算"))
     elif form.tech == "psa":
         if plan.depositing:
             form.recording.append(("沉积", "按读数时刻记录电流"))

@@ -115,6 +115,107 @@ class TaggedHost(InternalHost):
         return len(out.points)
 
 
+class PairedHost(TaggedHost):
+    """Exercise native dual CP dispatch using synthetic input only."""
+
+    def __init__(self, exe):
+        super().__init__(exe)
+        for address in (0x7C9A80, 0x7C9B30):
+            self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=address, end=address)
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        self.put(OBJ + 0x19B4, 1)
+
+    def paired(self, p):
+        from voltlab.acquisition.sample_current import parameters
+
+        self.capacity, self.plan, self.internal = 4000, p, 0
+        self.partial = self.payload = False
+        self.coeff = calibration(p)
+        second = dict(channel=2, span=10.0, zero=single(0.008), gain=single(0.994))
+        spec, hold, request, _ = parameters(p, [self.coeff, second], 1.0, {})
+        assert hold is None
+        width = max(2, spec.mode)
+        frames = []
+        for j in range(p.segments):
+            tag = int(p.first == "a") ^ (j % 2)
+            for i in range(p.counts[tag]):
+                head = bytes([tag]) + (bytes([i % 256]) if spec.mode == 1 else b"")
+                body = b"".join(
+                    ((code + i % 100) * spec.divider + i % spec.divider).to_bytes(width, "little")
+                    for code in (32787, 34800)
+                )
+                frames.append(head + body)
+        self.init(method=NUMBER["CP"], raw=b"".join(frames) + b"\x63")
+        assert not self.halted and self.payload and self.cursor == len(self.rx)
+        expected = (*p.setup, (request, 0), *p.finish)
+        assert all(
+            tx == ECHO + packet and reply == ECHO
+            for (tx, reply), (packet, _) in zip(self.records, expected, strict=True)
+        )
+        assert self.tx == b"".join(ECHO + packet for packet, _ in expected)
+        assert self.waits == [(i, d) for i, (_, d) in enumerate(expected, 1) if d]
+        assert self.f(0x1824) == spec.aux_zero and self.f(0x182C) == spec.aux_gain
+        n = len(frames)
+        assert self.get(OBJ + 0x1340) == n and self.get(OBJ + 0x1344) == 0
+        t = self.series(X, n)
+        v = self.series(Y, n)
+        aux = self.series(Y + 2 * self.get(OBJ + 0x1348), n)
+        for i, frame in enumerate(frames):
+            pt = spec.sample(frame, i + 1, 0)
+            assert t[i] == single((i + 1) * spec.interval), (i, t[i], spec.interval)
+            assert (v[i], aux[i]) == pt.values, (i, v[i], aux[i], pt.values)
+        return n
+
+
+def verify_pairs(exe):
+    from .daily_native import forbid_serial
+
+    forbid_serial()
+    host = PairedHost(exe)
+    count = points = 0
+    for us in (
+        500,
+        515,
+        516,
+        600,
+        666,
+        667,
+        999,
+        1001,
+        5999,
+        6000,
+        6001,
+        6173,
+        15007,
+        20000,
+        262941,
+        263002,
+        500000000,
+    ):
+        for first in ("a", "c"):
+            for timed in (True, False):
+                dt = us / 1e6
+                plan = cp.cp(
+                    0.005,
+                    -0.095,
+                    12 * dt,
+                    10 * dt,
+                    3,
+                    us,
+                    first=first,
+                    low=-0.78,
+                    high=0.83,
+                    shared=us < 667 or first == "c",
+                    timed=timed,
+                    auxiliary=True,
+                )
+                points += host.paired(plan)
+                count += 1
+    return count, points
+
+
 def sample(p, cycles=1):
     t = p.timing
     divider = t.low if t.mode > 2 else 1
@@ -246,7 +347,9 @@ if __name__ == "__main__":
         raise SystemExit("核对依赖断言，请勿使用 -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    print(
-        "CP %d 组 %d 点，截断 %d 点，选择对照 %d 组，抽点 %d 组。未连接仪器。"
-        % verify(parser.parse_args().exe)
-    )
+    parser.add_argument("--auxiliary", action="store_true")
+    args = parser.parse_args()
+    if args.auxiliary:
+        print("CP dual input, runs and matched pairs (offline)", verify_pairs(args.exe))
+        raise SystemExit()
+    print("CP %d 组 %d 点，截断 %d 点，选择对照 %d 组，抽点 %d 组。未连接仪器。" % verify(args.exe))
