@@ -36,7 +36,7 @@ from voltlab.experiments import (
 )
 from voltlab.experiments.bench_impedance import number
 from voltlab.experiments.methods import acquisition_fields
-from voltlab.experiments.native_program import adc
+from voltlab.experiments.native_program import adc, buffered_summary
 from voltlab.experiments.operating_plan import compile_operating_plan
 
 SCOPE = "sample"
@@ -251,7 +251,8 @@ def resolve(row):
     t = native.timing
     if method in ("CV", "LSV") and t.mode == 1:
         raise ValueError(
-            f"{method} 此组合需缓冲回读，无法在扫描中逐点保护电流。请降低扫速或增大电位间隔，连续回传上限约为每秒 3000 点且扫速需低于 25 V/s"
+            f"{method} 缓冲回读无法在扫描中逐点保护电流，未启动。"
+            "连续回传需低于 25 V/s 且每秒约 3000 点以下。" + buffered_summary(native, f)
         )
     if method in ("CV", "LSV") and t.mode == 46:
         # 21.02 at 0x7193EA selects just 1/2/5/10 pairs in fine DAC mode
@@ -404,7 +405,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
         positive="anodic",
         sensitivity=None if mode == 14 else single(float(f["sens"])),
         step=step,
-        rate=float(f["v"]) / 1000 if scan else None,
+        rate=(native.buffered_rate or float(f["v"]) / 1000) if scan else None,
         reads=native.reads,
         divider=1 if tech == "it" and mode in (0, 1, 2) else t.low + 65536 * t.high,
         **pair,

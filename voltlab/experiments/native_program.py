@@ -167,6 +167,25 @@ def primary(method, packets):
     )
 
 
+def buffered_summary(p, fields, *, calibrated=False):
+    """Read-only text for both editor routes. No user-supplied packet is accepted."""
+    t = p.timing
+    summary = (
+        f"模式 1 · {p.buffered_rate:.8g} V/s，每 {t.interval * 1e6:.7g} µs 采一点，"
+        f"预计扫描 {t.count * t.interval:.7g} s（不含静置），结束后回读 {t.count:,} 点、"
+        f"{2 * t.count:,} 字节。"
+    )
+    if t.count > 65536:
+        summary += "超过原厂帮助所列高速 CV 的 64K 点容量，未截短计划。"
+    if fields.get("openCircuit") == "on":
+        return summary + "开路居中需实测开路电位后才能确定主请求。"
+    if not calibrated and step_levels.sweep_levels(p, 1.0).get("scanBias"):
+        summary += "以下按标称参考系数计算，实际偏置需本机标定。"
+    # Group each pair in wire order. Spaces allow wrapping in the existing
+    # design details panel. Include the slot and word count before the body.
+    return summary + "主请求（含槽位和长度，十六进制） " + p.request.hex(" ", 2).upper()
+
+
 def describe(row, *, coeff=None):
     return compile_requests(compile_operating_plan(row), coeff=coeff)
 
@@ -256,8 +275,20 @@ def compile_requests(audit, *, coeff=None):
                 return out
             if tech in ("cv", "lsv"):
                 if p.timing.mode == 1:
-                    out.update(readout="buffered")
-                    out["notes"].append("扫描结束后回传，无法在扫描中逐点核对电流。当前仅预览")
+                    out.update(
+                        readout="buffered",
+                        # The CV 6C help specifies 64K. LSV does not give a
+                        # capacity. The editor adds the unit after this label.
+                        bufferPoints=65536 if tech == "cv" else f"未核实，计划 {p.timing.count:,}",
+                        payloadBytes=2 * p.timing.count,
+                        endByCount=True,
+                        scanRateVPerS=p.buffered_rate,
+                        liveCurrentProtection=False,
+                    )
+                    out["notes"].append("扫描结束后按点数回读，无法在扫描中逐点核对电流。当前仅预览")
+                    out["notes"].append(
+                        buffered_summary(p, f, calibrated=bool(coeff and "ratio" in coeff))
+                    )
                 elif p.timing.mode == 3:
                     out.update(readout="stream")
                     out["notes"].append("仪器按电位间隔连续回传，每个间隔独立记录一条读数")

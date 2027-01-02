@@ -145,13 +145,15 @@ def sweep_levels(native, ratio, envelope=None):
     first, high, low = words[:3]
     coarse = coarse_range(native)
     scale = 5 if coarse else 10
-    if native.request[0] != 13 or words[20] != scale:
+    ticks = words[19] == 1 and words[22] == 0
+    expected = round(native.buffered_rate * native.timing.interval * 1000 * scale) if ticks else scale
+    if native.request[0] != 13 or words[20] != expected:
         raise ValueError("扫描电位档与主请求不符")
     check_pair(native)
     if not coarse and (high, low) == (32768, 0) and not native.legacy_lengths:
         return {}
     initial = _volts(first, coarse, high, low, ratio)
-    divisor = scale * 1000 if words[19] in (6, 46) else 1000
+    divisor = scale * 1000 if ticks or words[19] in (6, 46) else 1000
     distance = words[17] / divisor
     span = words[18] / divisor
     bottom = initial + distance - span if words[25] else initial - distance

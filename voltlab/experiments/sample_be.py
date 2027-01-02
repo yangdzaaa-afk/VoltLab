@@ -11,7 +11,10 @@ from voltlab.acquisition.ocpt_run import _packet
 from .bench_impedance import number
 from .methods import sensitivity_code
 
-HIGH_GAIN_NOTE = "BE 固定档 10–12 的原厂主机按第 9 档换算，附加增益尚待独立校验，仅可预览"
+HIGH_GAIN_NOTE = (
+    "BE 固定档 10–12 的附加增益控制字不同，但原厂 21.02 对预电解和主段均按第 9 档换算。"
+    "ADC 标定不能确认附加增益，仅可预览。自动档按每次返回的量程码换算"
+)
 
 # Receiver capacity per stage, independent of storage grouping or a verification load.
 MAX_WORDS = be_history.MAX_WORDS
@@ -133,17 +136,28 @@ def resolve(audit):
 
 
 def checked(program, envelope, *, calibrated=None, ratio=1.0):
-    if calibrated and calibrated.main.automatic != program["automatic"]:
+    stages = (calibrated.main, calibrated.pre) if calibrated else ()
+    if any(stage.automatic != program["automatic"] for stage in stages if stage):
         raise ValueError("BE 量程模式与核准条件不符")
     if not program["automatic"]:
         code = program.get("fixedRangeCode", electrolysis.RANGE)
         if (
             type(code) is not int
             or code not in range(1, 10)
-            or calibrated
-            and calibrated.main.range_code != code
+            or any(stage.range_code != code for stage in stages if stage)
         ):
             raise ValueError("BE 固定量程与核准的电流档位不符")
+        # Slot 27 alone cannot distinguish fixed 9, 10 and 11. Check the
+        # extra gain switches in the setup actually used before connection.
+        if calibrated:
+            setup = (calibrated.pre or calibrated.main).setup
+            if (
+                len(setup) < 4
+                or setup[2][0] != _packet(0, code)
+                or setup[3][0] != _packet(8, 0, 0, 0)
+                or any(stage.request[18:22] != bytes((code, 0, 0, 0)) for stage in stages if stage)
+            ):
+                raise ValueError("BE 固定档位或附加增益指令与核准条件不符")
         sense = 10.0**-code
         if ("fixedRangeCode" in program) != ("fixedSensitivityAV" in program) or program.get(
             "fixedSensitivityAV", sense

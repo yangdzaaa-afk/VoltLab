@@ -6,7 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
-from voltlab.acquisition.decoders.adc import single
+from voltlab.acquisition.checks import be_history
+from voltlab.acquisition.decoders.adc import offset_voltage, single, word
+from voltlab.acquisition.spot import reading
 from voltlab.experiments import sample_be, sample_route
 from voltlab.experiments.methods import FIELDS, METHODS
 from voltlab.workflow import sample_bytes
@@ -19,12 +21,37 @@ from .ocpt_run import OBJ, X, Y
 class Host(DualStage):
     def stage_bytes(self, main, generated):
         self.current_stage = int(main)
+        if self.gain_probe:
+            self.stage_raw = generated
+            if self.plan.automatic:
+                # Cross all three additional decades in both directions.
+                data = bytearray(generated)
+                width = (self.timing if main else be_history.PRE).width + 1
+                codes = (9, 10, 11, 12, 11, 10)
+                for i in range(0, len(data), width):
+                    data[i] = codes[(i // width) % len(codes)]
+                self.stage_raw = bytes(data)
+            return self.stage_raw
         if not self.records_in:
             return generated
         nm, (_, x, _, _) = self.records_in[-1 if main else 0]
         return sample_bytes._words(nm, len(x), nm.metadata["每点字节数"]).tobytes()
 
     def compare(self):
+        if self.gain_probe and not self.plan.automatic:
+            # Reconstruct the PE's displayed arrays only. No physical current
+            # calibration can be inferred from the host's relay coefficient.
+            _check_gain_mismatch(self, self.plan.range_code, len(self.store.display))
+            timing = self.timing if self.current_stage else be_history.PRE
+            self.store = be_history.Storage(timing)
+            self.metrics = []
+            for i in range(0, len(self.stage_raw), timing.width):
+                count = word(self.stage_raw[i : i + timing.width])
+                offset = offset_voltage(count, timing.divider, 10, self.f(0x1820))
+                volts = single(offset / self.f(0x1828))
+                point = self.store.feed(single(volts * single(1e-9)))
+                if point:
+                    self.metrics.append(point.ratio)
         super().compare()
         if self.records_in:
             n = self.get(OBJ + 0x1340)
@@ -40,8 +67,9 @@ def compare(h, row, *, records=None, ratio=1.0):
     return _compare(h, f, program["prePoints"], records, ratio)
 
 
-def _compare(h, f, pre_points, records, ratio, *, blocked_code=None):
+def _compare(h, f, pre_points, records, ratio, *, gain_probe=False, threshold=0):
     h.records_in = records
+    h.gain_probe = gain_probe
     h.pre_mv = float(f["pre"]) * 1000 if pre_points else 0
     h.pre, h.interval, h.sign, h.capacity = (
         float(f["preTime"]),
@@ -51,9 +79,12 @@ def _compare(h, f, pre_points, records, ratio, *, blocked_code=None):
     )
     h.timing = sample_be.requested_clock(f)
     n = len(records[-1][1][1]) if records else 13
-    h.main_count = h.planned = n * h.timing.group
+    if threshold:
+        n = 3
+    h.main_count = n * h.timing.group
+    h.planned = 13 * h.timing.group if threshold else h.main_count
     h.pre_count = pre_points
-    h.threshold, h.measured, h.ratios, h.accesses = 0, None, [], set()
+    h.threshold, h.measured, h.ratios, h.accesses = threshold, None, [], set()
     zero, gain = 0.0017, 0.993
     check = round((32768 - float(f["ei"]) * 32768 / 10) * 50000).to_bytes(4, "little")
     if records:
@@ -67,10 +98,13 @@ def _compare(h, f, pre_points, records, ratio, *, blocked_code=None):
     plans = sample_be.compile_stages(f, ratio, budget=h.main_count)
     main, pre = plans.main, plans.pre
     h.replay(main, zero=zero, gain=gain, check=check, internal=False)
-    if blocked_code is None:
-        h.compare()
-    else:
-        _check_gain_mismatch(h, blocked_code, n)
+    h.compare()
+    if gain_probe:
+        coeff = dict(channel=1, span=10.0, zero=single(zero), gain=single(gain))
+        assert h.start_V == reading(check, coeff)["potential_V"]
+        assert (h.f(0x1820), h.f(0x1828)) == (coeff["zero"], coeff["gain"])
+    if threshold:
+        assert h.metrics[-1] < threshold <= min(h.metrics[:-1])
     assert not h.halted and h.cursor == len(h.rx)
     assert not h.accesses and bool(pre) == bool(h.measured)
     if pre and records:
@@ -107,9 +141,9 @@ def _check_gain_mismatch(h, code, n):
 
 
 def verify_blocked_gains(h):
-    """Replay out-of-range controls only in the original PE, never on a device."""
+    """Compare blocked fixed gains and valid automatic prefixes in memory only."""
     for code in (10, 11, 12):
-        for dt in (".03", ".3", "10"):
+        for dt in (".03", ".1", ".3", "10"):
             fields = {k: FIELDS[k][1] for k in METHODS["be"][1]}
             fields.update(ei=".151", auto="off", sens=f"1e-{code}", dt=dt, preTime="0", duration="2000")
             try:
@@ -118,7 +152,14 @@ def verify_blocked_gains(h):
                 assert sample_be.HIGH_GAIN_NOTE in str(exc), str(exc)
             else:
                 raise AssertionError("BE unverified sensitivity was accepted")
-            _compare(h, fields, 0, None, 1.0, blocked_code=code)
+            _compare(h, fields, 0, None, 1.0, gain_probe=True)
+            fields.update(preTime="1.1", pre="-.04279", ratio="50")
+            before = be_history.pre_count(1.1)
+            _compare(h, fields, before, None, 0.9961, gain_probe=True, threshold=50)
+    for dt in (".03", ".1", "10"):
+        fields = {k: FIELDS[k][1] for k in METHODS["be"][1]}
+        fields.update(ei="-.151", auto="on", dt=dt, preTime="1.1", pre=".04279")
+        _compare(h, fields, be_history.pre_count(1.1), None, 1.011, gain_probe=True)
 
 
 def verify(exe):

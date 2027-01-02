@@ -114,7 +114,7 @@ _SCAN_EDGES = (
 )
 
 
-def _scan_input(speed, code, dac, automatic):
+def _scan_input(speed, code, dac, automatic, relay):
     band = sum(speed >= edge for edge in _SCAN_EDGES)
     pole = (7, 7, 7, 6, 6, 5, 5, 3, 3, 3, 3, 2)[band]
     if automatic:
@@ -125,7 +125,14 @@ def _scan_input(speed, code, dac, automatic):
         k = (7, 7, 7, 7, 6, 6, 5, 5, 3, 3, 3, 3)[band]
         channel = (13, 12, 12, 11, 11, 10, 10, 9, 9, 8, 8, 7)[band] - min(code, 9)
         second = (8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3)[band]
+        if speed >= 100.23056030273438:
+            pole, channel, k, second = 1, 0, 2, 2
+        elif 50.11528015136719 <= speed <= 100:
+            k = second = 2
         setup = input_setup(code, _setup(k, dac, max(0, min(6, channel)), pole, second_filter=second))
+    if code == 8 and relay == 7:
+        setup[2] = (ocpt_run._packet(0, relay), 18)
+        setup[3] = (ocpt_run._packet(8, 0, 0, 1), 5)
     setup[14] = (setup[14][0], (10000, 1000, 1000, 100, 100, 0, 0, 0, 0, 0, 0, 0)[band])
     return setup
 
@@ -173,6 +180,7 @@ class Sweep(Program):
     # Two length fields in 21.02 may lose the last increment although
     # the origin, step and full set of sampling windows are exact.
     legacy_lengths: tuple | None = None
+    buffered_rate: float | None = None
 
 
 def sweep(
@@ -210,10 +218,10 @@ def sweep(
         or not -10000 <= lo <= start <= hi <= 10000
         or not 1 <= legs <= 65535
         or type(rate) not in (float, int)
-        or not 0.001 <= rate <= 25_000
+        or not 0.001 <= rate <= 500_000
         or not (Fraction(1, 10) if fine else 1) <= step <= min(hi - lo, 65535)
     ):
-        raise ValueError("请核对扫描电位、段数和步长，超过 25 V/s 的高速缓存时钟尚未接入")
+        raise ValueError("请核对扫描电位、段数和步长，高速缓存预览已核对至 500 V/s")
     # CHI660E Auto Sens is documented below 0.01 V/s. The 10 mV/s
     # boundary was measured on this bench for both methods. Generating
     # a mode-14 body at a faster rate does not establish the actual clock.
@@ -249,8 +257,13 @@ def sweep(
     if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span or end is not None):
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
     speed = single(rate / 1000)
+    # 21.02 changes the relay for 10 nA/V at 59 V/s, retaining the
+    # entered sensitivity in its numerical conversion.
+    if speed >= 59 and code == 8:
+        relay = 7
     clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
     direct = speed > single(3.0006)
+    buffered_rate = None
     if direct:
         # 21.02 0x714CCC–0x715431. Both branches return one word per
         # interval. Only mode 3 keeps reading while the sweep progresses.
@@ -260,6 +273,16 @@ def sweep(
         low = int(step)
         high = 4 - sum(speed > edge for edge in (3.125, 6.25, 12.5))
         divisor = multiplier = 1
+        if mode == 1:
+            # 0x715021: replace the editor rate only beyond 0.5% error.
+            actual = single(1e8 / (65536 - clock) * single(0.001 / quantum_steps))
+            buffered_rate = actual if abs(actual - speed) > 0.005 * speed else speed
+            if buffered_rate > 25.1:
+                # 0x715251: lengths AND interval now count DAC ticks.
+                multiplier = quantum_steps
+                quantum_steps, low, high = int(step * multiplier), 1, 0
+                if span * multiplier > 65535:
+                    raise ValueError("高速扫描跨度超过单个长度字，不能截断")
     else:
         readout = _paired_scan_data if auxiliary else _scan_data
         mode, low, high, divisor, multiplier = readout(speed, automatic, quantum_steps, fine=fine)
@@ -285,13 +308,14 @@ def sweep(
     words[15:17] = [count & 0xFFFF, count >> 16]
     words[17:23] = [int(first * multiplier), int(span * multiplier), mode, quantum_steps, low, high]
     words[24:26] = [legs, int(up)]
-    setup = levels.settings(_scan_input(speed, code, levels.first, automatic))
+    setup = levels.settings(_scan_input(speed, code, levels.first, automatic, relay))
     if auxiliary:
         words[34] = 2
         setup = (*setup[:17], (ocpt_run._packet(9, 1, 1), 5), *setup[17:])
         if automatic:
             setup += ((ocpt_run._packet(126, 0, 5), 100),)
-    timing = Timing(single(step / rate), count, mode, clock, prescale, factor or 0, divisor, 0)
+    interval = sweep_increment(step, mode) / buffered_rate if buffered_rate else step / rate
+    timing = Timing(single(interval), count, mode, clock, prescale, factor or 0, divisor, 0)
     a, bottom, top = (single(v / 1000) for v in (origin, *targets))
     unit = single(0.001 / multiplier)
     legacy = (
@@ -308,6 +332,7 @@ def sweep(
         _finish(),
         1 if direct else int(step * multiplier),
         legacy if legacy != exact else None,
+        buffered_rate,
     )
 
 

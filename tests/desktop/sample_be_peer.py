@@ -53,6 +53,8 @@ def transcript(row, fault=None):
             if fault == "overcurrent" and not before and i == 3:
                 delta = 14000
             code = 5 if stage.automatic and i % 3 == 1 and fault != "ratio" else 4
+            if fault == "high_codes":
+                code = (9, 10, 11, 12, 11, 10)[i % 6]
             if fault == "range" and not before and i == 2:
                 code = 249
             word = int((32768 + delta) * spec.divider).to_bytes(spec.mode, "little")

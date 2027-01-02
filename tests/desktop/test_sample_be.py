@@ -357,6 +357,50 @@ def test_fixed_be_envelope_and_legacy():
         sample_be.checked(program, envelope, calibrated=old)
 
 
+@pytest.mark.parametrize("sample", ["high_codes"], indirect=True)
+@pytest.mark.parametrize(
+    "dt,ratio,charge,reason",
+    [(".03", "0", "6e-12", "charge"), (".1", ".5", "", "ratio"), (".3", ".5", "", "ratio")],
+)
+def test_auto_high_codes_reopen(api, sample, dt, ratio, charge, reason):
+    row = experiment(dt=dt, ratio=ratio, charge=charge, sens="1e-12")
+    g, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], out
+    step = worklist.load(g["key"])["steps"][0]
+    items, options, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    assert state == "complete" and options["conditionsFrom"] == row and len(items) == 2
+    for stage, (name, (_, x, y, _)) in enumerate(items):
+        group = 3 if stage and dt == ".03" else 1
+        codes = np.resize([9, 10, 11, 12, 11, 10], len(x) * group).reshape(len(x), group)
+        series = name.metadata["样品采集核查"]["series"]
+        spec = series["spec" if stage else "pre_spec"]
+        assert (spec["adc_zero"], spec["adc_gain"]) == (0, 1)
+        divider = spec["divider"]
+        count = (32768 + (1200 if stage else -250)) * divider
+        # 21.02 stores the running ADC sum at binary32 after each byte.
+        summed = 0.0
+        for i, byte in enumerate(count.to_bytes(spec["mode"], "little")):
+            summed = float(np.float32(summed + (byte << (8 * i))))
+        volts = (summed / divider - 32768) * 10 / 32768
+        expected = volts * 10.0**-codes
+        size = spec["mode"] + 1
+        for j in range(group):
+            raw = name.source[f"原码字节 {j * size + 1}–{(j + 1) * size} / LE"]
+            assert np.array_equal(raw, count * 256 + codes[:, j])
+            assert np.array_equal(name.source[f"量程码 {j + 1}"], codes[:, j])
+            np.testing.assert_allclose(
+                name.source[f"电流 {j + 1} / A"], expected[:, j], rtol=2e-7, atol=0
+            )
+        np.testing.assert_allclose(y, expected.mean(axis=1), rtol=3e-7, atol=0)
+        period = float(dt) if stage else 0.1
+        np.testing.assert_allclose(
+            name.source["接收累积电量 / C"], expected.mean(axis=1).cumsum() * period, rtol=5e-7, atol=0
+        )
+    assert len(items[-1][1][1]) == (3 if charge else 4)
+    assert items[-1][0].metadata["样品采集核查"]["series"]["endpoint"]["reasons"] == [reason]
+
+
 @pytest.mark.parametrize("code", [10, 11, 12])
 def test_fixed_be_unconfirmed_gain_preview_only(code):
     row = experiment(auto="off", sens=f"1e-{code}")
@@ -365,3 +409,15 @@ def test_fixed_be_unconfirmed_gain_preview_only(code):
     assert sample_be.HIGH_GAIN_NOTE in preview["notes"]
     with pytest.raises(ValueError, match="附加增益"):
         sample_route.resolve(row)
+    stages = sample_be.compile_stages(row["fields"], 1.0)
+    for stage in (stages.pre, stages.main):
+        assert stage.setup[3][0][4:] == bytes([int(code == 12), 0, int(code >= 11), 0, 1, 0])
+        assert stage.request[18:22] == bytes([9, 0, int(code == 12), 0])
+        with pytest.raises(ValueError, match="附加增益"):
+            stage.channel(dict(zero=0, gain=1))
+    ordinary, program, _ = sample_route.resolve(experiment(auto="off", sens="1e-9"))
+    envelope = dict(maxCurrentA=5e-9, minPotentialV=-0.5, maxPotentialV=0.5)
+    sample_be.checked(program, envelope, calibrated=ordinary)
+    for pre in (stages.pre, replace(stages.pre, range_code=9)):
+        with pytest.raises(ValueError, match="档位"):
+            sample_be.checked(program, envelope, calibrated=replace(ordinary, pre=pre))
