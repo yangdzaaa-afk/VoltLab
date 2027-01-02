@@ -4,6 +4,7 @@ from decimal import Decimal
 from math import sqrt
 
 from voltlab.acquisition.checks import fixed_fft, frequency, impedance_bias, impt_clock, spectral
+from voltlab.data import impedance_bands as bands
 from voltlab.data.impedance_program import legacy_biases
 
 from .bench_impedance import impedance, integer, number
@@ -35,15 +36,38 @@ def sweep(fields, cfg):
         range_code=sweep_code(fields),
         line_hz=int(hz),
         averaging=frequency.Averaging(
-            float(number(fields["avgHigh"])),
-            integer(fields["avgLow"], "低频平均数"),
+            bands.parse("avgHigh", fields["avgHigh"]),
+            bands.parse("avgLow", fields["avgLow"]),
             *(integer(fields[f"n{j}"], f"低频第 {j} 档周期数") for j in range(1, 6)),
         ),
     )
 
 
+def band_settings(plan):
+    """The original band is retained even for a bin rounded across an edge."""
+    a = plan.averaging
+    rows = [
+        dict(density=n, average=v, points=0)
+        for n, v in zip(
+            bands.expand(plan.density, 11),
+            (*bands.expand(a.high, 3), *bands.expand(a.low, 3), *a[2:]),
+            strict=True,
+        )
+    ]
+    for tone in plan.tones:
+        row = rows[frequency.receiver_band(tone)]
+        row["points"] += 1
+        if tone.integrated:
+            row["multiplier"] = tone.multiplier
+        else:
+            row["accumulations"] = tone.divider
+    return rows
+
+
 def averaging(plan):
     a = plan.averaging
+    if any(isinstance(x, tuple) for x in (plan.density, a.high, a.low)):
+        return dict(bandSettings=band_settings(plan))
     if a == frequency.Averaging() and plan.low >= 0.1:
         return {}
     tones = plan.tones

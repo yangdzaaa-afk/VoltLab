@@ -25,11 +25,20 @@ R0 = 180.0
 CAP = 80e-6
 
 
+def _segmented(p):
+    return any(isinstance(p[k], (tuple, list)) for k in ("ppd", "avgLow", "avgHigh"))
+
+
 def _axes(key, p, n):
     if not 2 <= n <= 10000:
         raise ValueError(f"试读需要 2 至 10000 对完整的阻抗窗，当前 {n} 对。请调整时长、间隔、频率或步长")
     if key == "eis":
-        freq = schedule.frequencies(p["high"], p["low"], p["ppd"])
+        if _segmented(p):
+            from .checks.frequency import band_preview
+
+            freq = np.asarray([t.frequency for t in band_preview(p)])
+        else:
+            freq = schedule.frequencies(p["high"], p["low"], p["ppd"])
         return {}, freq, freq
     if key == "impt":
         dt = schedule.spacing(p["zdt"], p["freq"], p["zcycles"])
@@ -119,7 +128,19 @@ def trial(key, p, n):
     model = _model(key, p, x, freq)
     _, _, u, i, *_ = model
     sens, gain = _limits(key, p, model)
-    cycles = [_cycles(key, p, f) for f in freq]
+    if key == "eis" and _segmented(p):
+        from voltlab.data.impedance_bands import expand
+
+        from .checks.frequency import band_preview, receiver_band
+
+        levels = (*expand(p["avgHigh"], 3), *expand(p["avgLow"], 3), *(p[f"n{i}"] for i in range(1, 6)))
+        base = 32 if p["impedance"] == "ft" else 10
+        cycles = [
+            max(1, round(levels[idx] * (base if idx < 3 else 1)))
+            for idx in map(receiver_band, band_preview(p))
+        ]
+    else:
+        cycles = [_cycles(key, p, f) for f in freq]
     settings = [
         (float(f), float(f"{c / (N * f):.9g}"), DIV, float(s), gain)
         for f, c, s in zip(freq, cycles, sens, strict=True)

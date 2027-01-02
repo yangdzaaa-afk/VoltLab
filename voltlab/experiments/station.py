@@ -330,8 +330,14 @@ def resolve_trial(row, methods):
         raise ValueError("请选择与试读类型相符的实验方法")
     plan = program(row, summary=True)
     raw = current_rebase(dict(row, fields=rebase(row, "raw")), "absolute")
+    from voltlab.data import impedance_bands as bands
+
     fields = {
-        key: raw[key] if key in OPTIONS else float(raw[key])
+        key: bands.parse(key, raw[key])
+        if key in bands.WIDTHS
+        else raw[key]
+        if key in OPTIONS
+        else float(raw[key])
         for key in METHODS[row["tech"]][1]
         if str(raw.get(key, "")).strip()
     }

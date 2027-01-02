@@ -63,25 +63,13 @@ class SweepHost(SpectralHost):
     def settings_boundary(self):
         InternalHost.settings_boundary(self)
         p = self.plan
+        densities = (p.density,) * 11 if isinstance(p.density, int) else p.density
         for k, value in (
             (0xFF0, 0),
             (0xFF4, 0),
             (0x135C, p.line_hz),
             (0x1368, 1),
-            (0x1370, p.density),
-            (0x1374, p.density),
-            (0x1378, p.density),
-            (0x137C, p.density),
-            (0x1380, p.density),
-            (0x1384, p.density),
-            (0x1388, p.density),
-            # Additional low decades, if used. 1398 is also the 708217
-            # reverse-sweep sentinel. Never set unused bands from the editor.
-            *(
-                (key, p.density)
-                for low, key in ((0.1, 0x138C), (0.01, 0x1390), (0.001, 0x1394), (0.0001, 0x1398))
-                if p.low < low
-            ),
+            *((0x1370 + 4 * i, n) for i, n in enumerate(densities) if i < 7 or p.low < 10.0 ** (6 - i)),
             # Manual IMP selectors are one-based and independent by decade.
             *((key, p.range_code + 1) for key in range(0x13CC, 0x13F8, 4)),
             (0x1994, 0x3140000),
@@ -92,18 +80,15 @@ class SweepHost(SpectralHost):
         # Seed the editor values, never the encoded accumulations. The
         # 21.02 receiver computes its own divisors, gates and cycle counts.
         hi, lo, sub, *lower = p.averaging
+        high = hi if isinstance(hi, tuple) else (hi,) * 3
+        middle = lo if isinstance(lo, tuple) else (lo,) * 3
         self.floats(
             {
                 0x1644: p.low,
                 0x1648: p.high,
                 0x1628: p.amplitude_mv / 1000,
                 0x162C: p.high,
-                0x1654: hi,
-                0x1658: hi,
-                0x165C: hi,
-                0x1660: lo,
-                0x1664: lo,
-                0x1668: lo,
+                **{0x1654 + 4 * i: v for i, v in enumerate((*high, *middle))},
                 0x166C: sub,
                 **{0x1670 + i * 4: cycles for i, cycles in enumerate(lower)},
             }

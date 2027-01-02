@@ -212,3 +212,108 @@ function editSequence(key) {
   table.oninput = check
   paint(initial)
 }
+
+const sweepLabels = [
+  '100 kHz–1 MHz', '10–100 kHz', '1–10 kHz', '100 Hz–1 kHz', '10–100 Hz', '1–10 Hz',
+  '0.1–1 Hz', '10–100 mHz', '1–10 mHz', '0.1–1 mHz', '10–100 µHz',
+]
+
+function editFrequencyBands() {
+  const t = steptableLabel
+  const frozen = JSON.stringify(row())
+  const source = (key) => $('field_' + key)
+  const split = (key, n) => {
+    const a = source(key).value.split(/[,，]/).map((s) => s.trim())
+    if (a.length === 1) return Array(n).fill(a[0])
+    if (a.length !== n) throw Error(fieldName(tech, key) + t('需要一个共用值或 ', ' needs one value or ') + n + t(' 个分段值', ' band values'))
+    return a
+  }
+  const table = el('table', '')
+  table.className = 'stepEditor sweepEditor'
+  const header = table.createTHead().insertRow()
+  for (const title of [t('频段', 'Band'), t('点数 / 十倍频', 'Points / decade'), t('平均或周期', 'Average or cycles'), t('单位', 'Setting')])
+    header.append(el('th', title))
+  const grid = table.createTBody()
+  const pane = el('div', '')
+  pane.className = 'stepPane'
+  pane.append(table)
+  const note = el('p', t('按高频到低频填写。点数填 0 跳过该频段。起止频率仍由实验参数决定。', 'High to low. Set the count to 0 to skip a band. The experiment limits still apply.'))
+  const feedback = el('p', '')
+  feedback.className = 'stepNotice'
+  feedback.setAttribute('role', 'status')
+  const original = split('ppd', 11)
+  const average = [...split('avgHigh', 3), ...split('avgLow', 3), ...Array.from({ length: 5 }, (_, i) => source('n' + (i + 1)).value)]
+  const cells = sweepLabels.map((name, i) => {
+    const tr = grid.insertRow()
+    tr.insertCell().textContent = name
+    const make = (col, value) => {
+      const field = el('input', '')
+      field.value = value
+      field.setAttribute('aria-label', name + ' ' + header.cells[col].textContent)
+      field.autocomplete = 'off'
+      field.inputMode = col === 1 || i >= 6 ? 'numeric' : 'decimal'
+      tr.insertCell().append(field)
+      return field
+    }
+    const count = make(1, original[i])
+    const factor = make(2, average[i])
+    tr.insertCell().textContent = i < 3 ? t('FFT 因子', 'FFT factor') : i < 6 ? t('平均设置', 'Average') : t('周期', 'Cycles')
+    return [count, factor]
+  })
+  const check = () => {
+    let msg = ''
+    const valid = (field, lo, hi, integer) => {
+      const s = field.value.trim()
+      const v = Number(s)
+      const ok = /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) && v >= lo && v <= hi && (!integer || Number.isInteger(v))
+      field.setAttribute('aria-invalid', String(!ok))
+      if (!ok && !msg) msg = field.getAttribute('aria-label') + '　' + lo + '–' + hi + (integer ? t('，整数', ', integer') : '')
+    }
+    cells.forEach(([count, average], i) => {
+      valid(count, 0, 100, true)
+      valid(average, i < 3 ? 0.1 : 1, i < 3 ? 4 : i < 6 ? 256 : i === 10 ? 4 : 25, i >= 6)
+      grid.rows[i].classList.toggle('skipBand', Number(count.value) === 0)
+    })
+    if (!msg && !cells.some(([v]) => Number(v.value) > 0)) msg = t('请保留至少一个扫频频段', 'Keep at least one active band')
+    feedback.textContent = msg
+    apply.disabled = !!msg
+    return !msg
+  }
+  const packed = (values, scalar) => {
+    const a = values.map((v) => v.value.trim())
+    return scalar && a.every((v) => v === a[0]) ? a[0] : a.join(',')
+  }
+  const apply = btn(t('应用频段设置', 'Apply bands'), () => {
+    if (!check()) return
+    if (tech !== 'eis' || JSON.stringify(row()) !== frozen) throw Error(t('实验参数已变动，请重新打开分频段设置', 'Reopen the band editor after changing the experiment'))
+    source('ppd').value = packed(cells.map(([v]) => v), true)
+    const values = cells.map(([, v]) => v)
+    source('avgHigh').value = packed(values.slice(0, 3), true)
+    source('avgLow').value = packed(values.slice(3, 6), Number.isInteger(Number(values[3].value)))
+    values.slice(6).forEach((v, i) => { source('n' + (i + 1)).value = v.value.trim() })
+    $('box').close()
+    refreshPlanningLabels({ includeSequence: false })
+    schedule(0)
+  })
+  apply.className = 'primary'
+  table.oninput = check
+  table.onpaste = (event) => {
+    const raw = event.clipboardData.getData('text/plain').trimEnd()
+    if (!/[\t\r\n]/.test(raw)) return
+    event.preventDefault()
+    const top = event.target.closest('tr').sectionRowIndex
+    const col = event.target.closest('td').cellIndex - 1
+    const rows = raw.split(/\r?\n/).map((s) => s.split('\t'))
+    if (top + rows.length > 11 || rows.some((r) => r.length + col > 2 || r.length !== rows[0].length)) {
+      feedback.textContent = t('超出表格或列数不一致，没有粘贴。', 'Block outside the table or rows have different widths. Nothing pasted.')
+      return
+    }
+    rows.forEach((r, i) => r.forEach((v, j) => { cells[top + i][col + j].value = v.trim() }))
+    check()
+  }
+  const actions = el('div', '')
+  actions.className = 'stepActions'
+  actions.append(btn(t('取消', 'Cancel'), () => $('box').close()), apply)
+  dialog(t('分频段设置', 'Frequency bands') + '　' + source('high').value + ' → ' + source('low').value + ' Hz', [note, pane, feedback, actions])
+  check()
+}

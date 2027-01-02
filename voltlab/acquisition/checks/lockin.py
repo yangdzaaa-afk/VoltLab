@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from hashlib import sha256
 
+from voltlab.data.impedance_bands import expand
+
 from ..decoders.adc import single
 from ..ocpt import _clock
 from ..ocpt_run import _packet
@@ -168,10 +170,10 @@ class Integration:
         )
 
     def steps(self, previous, dc_word=32768, *, code=4, amplitude_mv=5):
-        if previous and previous.interleaved:
+        if previous and not previous.integrated:
             yield previous.stop_drive(amplitude_mv), 0
             yield _packet(9, 1, 1), 5
-            yield from FILTERS
+            yield from self.filters
         elif previous and (previous.n != self.n or self.decade >= 4 and previous.decade != self.decade):
             yield from self.filters
         yield from imp_range.manual(self, code)
@@ -225,11 +227,12 @@ def tones(
         (0.0001, 0.000101, 0.000999, LONG),
         (0.00001, 0.0000101, 0.0000999, LONG),
     )
-    cycles = (average, average, sub_hz, *lower_cycles)
+    cycles = (*expand(average, 2), sub_hz, *lower_cycles)
+    points = expand(density, len(bands))
     for band, (scale, start, floor, n) in enumerate(bands, 1):
-        if high <= start or low >= floor:
+        if not points[band - 1] or high <= start or low >= floor:
             continue
-        for f in fft_clock.decade(scale, high, density):
+        for f in fft_clock.decade(scale, high, points[band - 1]):
             # 79A0CA, 79B3A9 and 79C69B test the preceding selector.
             # The first window on a phase-only sweep uses the initial gain.
             t = Integration(f, n, decade=band, multiplier=cycles[band - 1])

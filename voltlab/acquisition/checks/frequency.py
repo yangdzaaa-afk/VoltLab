@@ -9,6 +9,8 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import NamedTuple
 
+from voltlab.data.impedance_bands import density_ok, expand
+
 from ..decoders.adc import single
 from ..ocpt_run import _packet
 from . import dac, fft_clock, imp_range, lockin, spectral
@@ -49,8 +51,8 @@ MID_DIVISOR = 5
 
 
 class Averaging(NamedTuple):
-    high: float = 1.0
-    low: int = 1
+    high: float | tuple = 1.0
+    low: int | tuple = 1
     sub_hz: int = 1
     ten_mhz: int = 1
     one_mhz: int = 1
@@ -62,15 +64,19 @@ class Averaging(NamedTuple):
         # The JSON transport represents the immutable tuple as an array.
         if not isinstance(values, (list, tuple)) or len(values) not in (3, len(cls._fields)):
             raise ValueError("阻抗平均设置字段不完整")
-        result = cls(*values)
+        result = cls(*(tuple(v) if isinstance(v, list) else v for v in values))
         result.validate()
         return result
 
     def validate(self):
-        if type(self.high) not in (int, float) or not 0.1 <= self.high <= 4:
+        if not all(type(v) in (int, float) and 0.1 <= v <= 4 for v in expand(self.high, 3)):
             raise ValueError("高频平均因子应为 0.1 至 4")
-        if type(self.low) is not int or not 1 <= self.low <= 256:
-            raise ValueError("低频平均数应为 1 至 256 的整数")
+        if (
+            not isinstance(self.low, tuple)
+            and type(self.low) is not int
+            or not all(type(v) in (int, float) and 1 <= v <= 256 for v in expand(self.low, 3))
+        ):
+            raise ValueError("中频平均设置应为 1 至 256，单值请填整数")
         for band, (n, limit) in enumerate(zip(self[2:], (25, 25, 25, 25, 4), strict=True), 1):
             if type(n) is not int or not 1 <= n <= limit:
                 raise ValueError(f"低频第 {band} 档积分周期数应为 1 至 {limit} 的整数")
@@ -79,15 +85,19 @@ class Averaging(NamedTuple):
         # Preserve the original three-value VLT shape for an unchanged plan.
         return self[:3] if low >= 0.1 and self[3:] == (1, 1, 1, 1) else self
 
+    def split_at(self, band):
+        # Round once per receiver after conversion to binary32. Unlike the
+        # 21.02 manual path, do not read the first decade for all three.
+        return min(63, int(64 * single(expand(self.high, 3)[band]) + 0.5))
+
     @property
     def split(self):
-        # 21.02 797C98: round after converting the editor value to binary32.
-        return min(63, int(64 * single(self.high) + 0.5))
+        return self.split_at(0)
 
     @property
     def interleaved(self):
         # 79949B: one nominal 5 kHz FFT window takes 1024/5000 seconds.
-        return min(255, int(self.low / (MID_N * single(1 / 5000)) + 0.5))
+        return min(255, int(single(expand(self.low, 3)[0]) / (MID_N * single(1 / 5000)) + 0.5))
 
 
 @dataclass(frozen=True)
@@ -210,6 +220,32 @@ class Tone:
         )
 
 
+def band_preview(fields):
+    """Reuse the native sweep layout for a segmented design and offline trial."""
+    if fields["impedance"] != "ft":
+        raise ValueError("分段扫频当前适用于傅里叶模式")
+    auto = fields["auto"] == "on"
+    scale = float(fields["sens"])
+    try:
+        code = next(i for i in range(1, 13) if scale == 10.0**-i)
+    except StopIteration:
+        raise ValueError("分段扫频的手动灵敏度须为整十倍档位") from None
+    return program_tones(
+        float(fields["low"]),
+        float(fields["high"]),
+        fields["ppd"],
+        4 if auto else code,
+        int(fields.get("lineHz", 50)),
+        adaptive=auto and float(fields["low"]) < 100,
+    )
+
+
+def receiver_band(tone):
+    if tone.integrated:
+        return tone.decade + 3
+    return 3 if tone.interleaved else 0 if tone.fast else 1 if tone.high else 2
+
+
 def mid_tone(bin_):
     freq = bin_ * 5000 / MID_N
     word = int(freq * (10 if freq < 100 else 1) * MODULUS / CLOCK)
@@ -224,8 +260,7 @@ def supports_grid(low, high, density):
         and 0.00001 <= low < high <= 1_000_000
         and low <= 100_000
         and high >= 0.0001
-        and type(density) is int
-        and 1 <= density <= 100
+        and density_ok(density)
     )
 
 
@@ -241,16 +276,20 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
         raise ValueError(
             "IMP 傅里叶扫频低频限 10 µHz 至 100 kHz，高频限 0.1 mHz 至 1 MHz，每十倍频程 1 至 100 点"
         )
-    if low < 0.0001 and density == 99:
+    bands = expand(density, 11)
+    if low < 0.0001 and bands[-1] == 99:
         # 708217 dispatches 1398 == 99 to a different sweep routine.
         raise ValueError("最低频段每十倍 99 点使用另一原厂扫描模式，当前不支持")
     low, high = single(low), single(high)
     result = []
     # 7952B0, 796C1D. Each 2048-bin receiver first searches its own
     # logarithmic grid. The 28-bit synthesizer then quantizes a second time.
-    for scale in (100_000, 10_000, 1000):
+    for band, scale in enumerate((100_000, 10_000, 1000)):
+        if not bands[band]:
+            continue
+        count = averaging.split_at(band)
         if high > scale + 0.0001 and low < 10 * scale - 0.0001:
-            for target in fft_clock.split_targets(scale, low, high, density):
+            for target in fft_clock.split_targets(scale, low, high, bands[band]):
                 word, f, ticks = fft_clock.tune(target, fast=scale == 100_000)
                 result.append(
                     Tone(
@@ -259,11 +298,11 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
                         ticks,
                         scale >= 10_000,
                         fast=scale == 100_000,
-                        accumulations=averaging.split if averaging.split != spectral.DIVISOR else None,
+                        accumulations=count if count != spectral.DIVISOR else None,
                     )
                 )
-    if high > 100.0001 and low < 999.9999:
-        for nominal in fft_clock.decade(100, high, density):
+    if bands[3] and high > 100.0001 and low < 999.9999:
+        for nominal in fft_clock.decade(100, high, bands[3]):
             ideal = nominal * MID_N / 5000
             tone = mid_tone(int(ideal) + int(ideal - int(ideal) > 0.5))
             # 799C5C continues to bin 20. Keep the 100 Hz endpoint,
@@ -280,12 +319,12 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
             lockin.tones(
                 low,
                 high,
-                density,
+                bands[4:],
                 preceding=bool(result),
                 code=code,
                 line_hz=line_hz,
                 adaptive=adaptive,
-                average=averaging.low,
+                average=tuple(int(single(v) + 0.9) for v in expand(averaging.low, 3)[1:]),
                 sub_hz=averaging.sub_hz,
                 lower_cycles=averaging[3:],
             )
@@ -301,7 +340,7 @@ def program_tones(low, high, density, code, line_hz=50, *, adaptive=False, avera
 class Sweep:
     low: float
     high: float
-    density: int
+    density: int | tuple
     method = "IMP"
     interval = 1.0
     mv: float = 0
@@ -313,6 +352,8 @@ class Sweep:
     averaging: Averaging = field(default=Averaging(), kw_only=True)
 
     def __post_init__(self):
+        if isinstance(self.density, list):
+            object.__setattr__(self, "density", tuple(self.density))
         object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
         imp_range.manual_sensitivity(self.range_code)
         if type(self.line_hz) is not int or self.line_hz not in (50, 60):
@@ -452,8 +493,15 @@ class Sweep:
         # The initial front end is selected from the requested upper
         # frequency, before 100 kHz is mapped to the last 2048-bin target.
         top = single(self.high) >= 100_000
+        # The initial converter bandwidth follows the requested high
+        # limit even when its decade is explicitly skipped. At exactly
+        # 100 kHz the native receiver selects the special overlap path.
         if top:
-            bw = 1 if first.fast else 2
+            bw = 1 if single(self.high) > 100_000 else 2
+        elif single(self.high) > 10000.0001:
+            bw = 1
+        elif single(self.high) > 1000.0001:
+            bw = 2
         if first.fast:
             init = ((_packet(43, 1), 0), *HIGH, (_packet(74, first.carrier_band(self.amplitude_mv)), 3))
         fc = (_packet(6, 1, bw, 1), 100)
@@ -473,30 +521,29 @@ class Sweep:
         if self.automatic != (code is not None):
             raise ValueError("自动量程需要上一窗的实际阻抗")
         tone = self.clock(index, prior)
+        prior_tone = self.tones[index - 1] if index and not retry else None
+        if prior_tone and prior_tone.fast and not tone.fast:
+            yield from self.reset_carrier()
         if tone.integrated:
-            if (
-                index
-                and not retry
-                and tone.decade == 2
-                and getattr(self.tones[index - 1], "decade", None) == 1
-            ):
+            if prior_tone and prior_tone.high:
+                yield _packet(9, 1, 1), 5
+            if prior_tone and tone.decade == 2 and getattr(prior_tone, "decade", None) == 1:
                 yield from lockin.FILTERS
             yield from tone.steps(
-                self.tones[index - 1] if index and not retry else None,
+                prior_tone,
                 dac.bias(self.mv / 1000, ratio)[0],
                 code=code if self.automatic else self.range_code,
                 amplitude_mv=self.amplitude_mv,
             )
             return
-        if index and not retry and self.tones[index - 1].fast:
+        if prior_tone and prior_tone.fast:
             if tone.fast:
                 yield _packet(74, tone.carrier_band(self.amplitude_mv)), 3
-            else:
-                yield from self.reset_carrier()
+            elif tone.high:
                 yield from HIGH
-        if index and not retry and self.tones[index - 1].high != tone.high:
-            yield from LOW
-        if index and not retry and tone.interleaved and not self.tones[index - 1].interleaved:
+        if prior_tone and prior_tone.high and not tone.high:
+            yield from MID if tone.interleaved else LOW
+        elif prior_tone and tone.interleaved and not prior_tone.interleaved:
             yield from MID_FILTERS
         if self.automatic:
             yield from imp_range.select(tone, code)
@@ -532,7 +579,7 @@ class Sweep:
             # differently from one cut short inside the same decade.
             scale = 10_000 if tail.high else 1000
             if tail.word == fft_clock.tune(single(205 * 10 * scale / spectral.N))[0]:
-                if tail.high and single(self.low) < 9999.9999:
+                if tail.high and single(self.low) < 9999.9999 and expand(self.density, 11)[2]:
                     stop = LOW
                 else:
                     off = (_packet(9, 1, 1), 5)
@@ -593,7 +640,7 @@ class Input(spectral.WindowInput):
     length: int
     low: float
     high: float
-    density: int
+    density: int | tuple
     adc_zero: float
     adc_gain: float
     second_zero: float
@@ -680,6 +727,8 @@ class Input(spectral.WindowInput):
         return raw, tone.n, tone.divider
 
     def __post_init__(self):
+        if isinstance(self.density, list):
+            object.__setattr__(self, "density", tuple(self.density))
         object.__setattr__(self, "averaging", Averaging.from_fields(self.averaging))
         if type(self.external) is not bool or self.method != "IMP":
             raise ValueError("阻抗采样路径与方法不符")

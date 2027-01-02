@@ -1161,6 +1161,21 @@ function showSampleImpedance(box, program) {
       t(' s，按 1 mA/V 单独监测电流。阻抗采样和计时从静置结束后开始。',
         ' s at 1 mA/V. Keep the current readings separate and start the impedance clock after the hold.')))
   }
+  if (program.bandSettings) {
+    const body = el('details', '')
+    body.append(el('summary', t('查看频段、点数与实际平均设置', 'Frequency bands, points and effective averaging')))
+    const lines = program.bandSettings.map((band, i) => {
+      let result = sweepLabels[i] + '　'
+      if (band.density === 0) return result + t('跳过', 'Skipped')
+      if (!band.points) return result + t('扫描范围外', 'Outside sweep')
+      result += band.points + t(' 点', ' points') + ' · ' + band.density + ' / dec · ' + band.average
+      if (band.accumulations) result += ' → ' + band.accumulations + t(' 次累加', ' accumulations')
+      else if (band.multiplier) result += ' → ×' + band.multiplier + t(' 基础周期', ' base cycles')
+      return result
+    })
+    for (const value of lines) body.append(el('div', value))
+    box.append(body)
+  }
   if (program.averaging) {
     const avg = program.averaging
     const counts = []

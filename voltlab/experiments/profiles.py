@@ -8,6 +8,7 @@ from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
 from voltlab.acquisition.decoders.pulse_clock import third_count
 from voltlab.acquisition.decoders.scan_axis import intervals as step_count
+from voltlab.data import impedance_bands as bands
 from voltlab.data import impedance_program as impedance
 from voltlab.data.fourier import orders
 from voltlab.data.potential_program import intervals
@@ -746,17 +747,22 @@ class Profile:
             peak = max(abs(a - self.shift), abs(b - self.shift))
         else:
             high, low = self.num("high", 1e-4, 2e6), self.num("low", 1e-5, 1e5)
-            ppd = self.num("ppd", 1, 100, True)
+            grid = {k: bands.parse(k, self.d[k]) for k in bands.WIDTHS}
+            ppd = grid["ppd"]
             if low >= high:
                 raise ValueError("起始高频应大于低频")
-            self.y = impedance.frequencies(high, low, ppd)
+            if any(isinstance(v, tuple) for v in grid.values()):
+                from voltlab.acquisition.checks.frequency import band_preview
+
+                self.y = np.asarray([t.frequency for t in band_preview(dict(self.d, **grid))])
+                self.notes.append("按频段设置，0 点频段跳过。图示采样频率，自动选档时可随工频同步变化。")
+            else:
+                self.y = impedance.frequencies(high, low, ppd)
             n = len(self.y)
             self.unit, self.axis = "Point", "Frequency (Hz)"
             self.x = np.arange(1, n + 1)
             self.samples = n
             self.note = f"{n} 个频点 · {amp * 1000:g} mV"
-            self.num("avgHigh", 0.1, 4)
-            self.num("avgLow", 1, 256, True)
             cycles = [
                 self.num(f"n{j}", 1, maximum, True) for j, maximum in enumerate((25, 25, 25, 25, 4), 1)
             ]

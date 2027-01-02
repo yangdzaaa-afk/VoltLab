@@ -1885,3 +1885,86 @@ def test_current_bias_simulation_uses_requested_band():
         params = dict(amp=5, ei=0.05, impedance="ft", bias=mode)
         *_, dc, removed = _model("eis", params, f, f)
         assert np.all(removed[:-kept] == 0) and np.array_equal(dc[-kept:], removed[-kept:])
+
+
+@pytest.mark.parametrize("automatic", ["off", "on"])
+def test_segmented_sweep_acquires_only_selected_receivers_and_reopens(api, sample, automatic):
+    from voltlab.acquisition import impedance_trial
+    from voltlab.experiments import sample_route, station
+    from voltlab.experiments.native_program import compile_requests
+    from voltlab.workflow import impedance_receipt
+
+    row = peer.experiment(
+        high="80000",
+        low="0.1",
+        auto=automatic,
+        ppd="3,2,0,4,0,3,2,0,0,0,0",
+        avgHigh="1,0.5,0.3",
+        avgLow="1.75,2.2,3.5",
+        n1="2",
+    )
+    plan, p, audit = sample_route.resolve(row)
+    preview = compile_requests(audit)
+    assert preview["bandSettings"] == p["bandSettings"]
+    assert [b["points"] for b in p["bandSettings"]] == [0, 3, 0, 4, 0, 3, 2, 0, 0, 0, 0]
+    assert p["nominalPoints"] == p["points"] == 12
+    assert p["slots"] == [99] * 3 + [100] * 4 + [53] * 5
+    assert p["bandSettings"][1]["accumulations"] == 32
+    assert p["bandSettings"][3]["accumulations"] == 9
+    assert p["bandSettings"][5]["multiplier"] == 4
+    fields, n = station.resolve_trial(row, {"eis"})
+    assert n == 12
+    impedance_trial.trial("eis", fields, n)
+    run = queued_sweep(api, sample, row)
+    items, opts, state = sessions.load(run.path)
+    assert state == "complete" and opts["conditionsFrom"] == row
+    name = items[0][0]
+    assert len(name.frames) == 12
+    assert name.source["累积除数"][:7].tolist() == [32] * 3 + [9] * 4
+    saved = name.metadata["样品采集核查"]
+
+    def verify():
+        impedance_receipt.verify(
+            plan, p, audit, items, saved["envelope"], sessions.describe(run.path), state
+        )
+
+    verify()
+    for key, other in [("density", [3] * 11), ("averaging", [[1, 1, 1], 2, 1])]:
+        stored = saved["series"]["spec"]
+        original = stored[key]
+        stored[key] = other
+        with pytest.raises(ValueError, match="阻抗标定"):
+            verify()
+        stored[key] = original
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("ppd", "0,0,0,0,0,0,0,0,0,0,0"),
+        ("ppd", "2,3"),
+        ("ppd", "1,1,1,1,0.5,1,1,1,1,1,1"),
+        ("ppd", "1,1,1,1,101,1,1,1,1,1,1"),
+        ("ppd", "1,1,1,1,1,1,1,1,1,1,99"),
+        ("avgHigh", "1,0.001,1"),
+        ("avgLow", "0,1,1"),
+        ("avgHigh", "1,2,nan"),
+        ("avgLow", "1,,2"),
+    ],
+)
+def test_band_errors_do_not_fall_back_to_a_global_setting(key, value):
+    from voltlab.experiments import sample_route
+
+    with pytest.raises(ValueError):
+        sample_route.resolve(peer.experiment(high="800000", low=".00001", **{key: value}))
+
+
+def test_entire_sweep_search_clamps_each_receiver_instead_of_collapsing_microhertz_points():
+    from voltlab.experiments import sample_route
+
+    plan, p, _ = sample_route.resolve(
+        peer.experiment(high="80000", low=".00001", ppd="3,3,0,3,3,0,3,0,3,0,3")
+    )
+    assert plan.count == 19
+    assert p["frequencyHz"][-3:] == pytest.approx([4.6415887482e-5, 2.1544346964e-5, 1e-5])
+    assert p["bandSettings"][-1]["points"] == 3

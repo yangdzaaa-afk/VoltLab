@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from voltlab.acquisition import dummy, external_impedance
 from voltlab.acquisition.checks import fft_clock, fixed_fft, fixed_phase
+from voltlab.data import impedance_bands as bands
 
 from .methods import acquisition_fields
 from .operating_plan import compile_operating_plan
@@ -58,7 +59,8 @@ def impedance(method, raw, *, external=False, sample=False):
     fixed = method in ("impe", "impt")
     custom = False
     if external and method == "eis":
-        low, high, ppd = number(raw["low"]), number(raw["high"]), integer(raw["ppd"], "每十倍频点数")
+        low, high = number(raw["low"]), number(raw["high"])
+        ppd = bands.parse("ppd", raw["ppd"]) if sample else integer(raw["ppd"], "每十倍频点数")
         if sample:
             if high > 1_000_000 or low > 100_000:
                 raise ValueError("IMP 傅里叶扫频起点最高 1 MHz，终点最高 100 kHz。未按较低频率代测。")
@@ -131,9 +133,9 @@ def impedance(method, raw, *, external=False, sample=False):
             number(raw[k]) != 1 for k in ("avgHigh", "avgLow", "n1", "n2", "n3", "n4", "n5")
         ):
             raise ValueError("台架 IMP 仅核对了单次平均、单周期设置")
-        high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
         if sample and external:
             return dict(method="IMP", low=numeric_mv(low), high=numeric_mv(high), density=ppd, **options)
+        high, low, ppd = number(raw["high"]), number(raw["low"]), integer(raw["ppd"], "每十倍频点数")
         if (
             not custom
             and (low, high, ppd) not in dummy.frequency.BANDS

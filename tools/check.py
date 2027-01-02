@@ -178,6 +178,8 @@ def main(argv=None):
                 "tools.js",
                 "instrument.js",
                 "planning.js",
+                "state.js",
+                "step_table.js",
                 "device_queue.js",
                 "stream.js",
                 "current_scales.js",

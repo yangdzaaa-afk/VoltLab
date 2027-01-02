@@ -623,6 +623,12 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
       node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。真实样品电量截止尚未实测，运行能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Real sample cutoff has not been validated. Actual capability depends on the sample driver review.')
     }
+    if (tech === 'eis' && ['ppd', 'avgHigh', 'avgLow'].includes(key)) {
+      node.title = planLabel('输入一个共用值，或打开分频段设置。', 'Enter a common value or open Frequency bands.')
+      if (key === 'ppd' && $('editFrequencyBands')) {
+        $('editFrequencyBands').textContent = planLabel('分频段设置…', 'Frequency bands…')
+      }
+    }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       node.title = planLabel('可直接编辑，或打开表格', 'Edit directly or open the table')
       const button = node.parentElement.querySelector('.editSteps')

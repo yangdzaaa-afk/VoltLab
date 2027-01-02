@@ -118,6 +118,12 @@ function method(k, values = {}, entryBasis = null) {
     node.id = 'field_' + key
     const wrap = line(label, node)
     wrap.firstChild.htmlFor = node.id
+    if (k === 'eis' && key === 'ppd') {
+      const bands = btn('', () => editFrequencyBands())
+      bands.id = 'editFrequencyBands'
+      bands.className = 'editSteps'
+      wrap.append(bands)
+    }
     if (['steps', 'currents', 'sequence'].includes(key)) {
       const change = btn('', () => editSequence(key))
       change.className = 'editSteps'

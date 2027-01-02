@@ -66,6 +66,7 @@ def manual_one(exe, code, low, high, hz=50, ppd=5, cache=True, *, amplitude=5, *
     assert preview["frequencyHz"] == program["frequencyHz"]
     assert preview.get("integrationCycles") == program.get("integrationCycles")
     assert preview.get("averaging") == program.get("averaging")
+    assert preview.get("bandSettings") == program.get("bandSettings")
     p = ManualTrial(**asdict(plan))
     adc = dict(zero=0.0, gain=1.0)
     # Use identical, in-scale ADC patterns. Changing current sensitivity
@@ -271,6 +272,43 @@ def fast_sweeps(exe):
     print("To phase receiver", case(exe, 1, 1000000, 2, [1000]))
 
 
+def segmented_sweeps(exe):
+    """External 21.02, native windows and transitions including omitted receivers."""
+    from .imp_tracking import case
+
+    forbid_serial()
+    cases = [
+        (0.00001, 1000000, "2,3,2,4,3,2,4,3,2,4,3", "2,3,4"),
+        (0.00001, 80000, "3,3,0,3,3,0,3,0,3,0,3", "1,1,1"),
+        (0.1, 80000, "3,2,0,4,0,3,2,0,0,0,0", "1.75,2.2,3.5"),
+        (0.1, 800000, "3,0,0,0,0,0,4,0,0,0,0", "1,1,1"),
+        (0.1, 80000, "3,0,0,0,5,2,3,0,0,0,0", "2.5,1.01,2.1"),
+        (100, 80000, "2,3,0,0,3,3,0,0,0,0,0", "1,2,3"),
+        (100, 800000, "2,0,4,0,0,3,0,0,0,0,0", "1,1,1"),
+    ]
+    for low, high, counts, middle in cases:
+        print(
+            "Manual bands",
+            low,
+            high,
+            manual_one(exe, 4, low, high, ppd=counts, avgLow=middle, avgHigh="0.5"),
+        )
+    # In the manual 21.02 receiver, the first factor is used even in
+    # subsequent split FFT bands. Use equivalent single-band windows as
+    # the references for independent settings. Do not claim whole-sweep
+    # equality when that legacy program ignores the other two fields.
+    from voltlab.data.impedance_bands import parse
+
+    config = "0.5,0.25,0.75"
+    for index, (lo, hi) in enumerate(((100000, 800000), (12000, 80000), (1200, 8000))):
+        value = config.split(",")[index]
+        separate = fr.Sweep(lo, hi, 5, averaging=fr.Averaging(parse("avgHigh", config)))
+        flat = fr.Sweep(lo, hi, 5, averaging=fr.Averaging(float(value)))
+        assert separate.tones == flat.tones
+        print("Independent split", index, manual_one(exe, 4, lo, hi, ppd=5, avgHigh=value))
+    print("Automatic bands", case(exe, 0.1, 8000, "2,3,2,4,3,2,4,3,2,4,3", [1000], avgLow="1.75,2.2,3.5"))
+
+
 def average_sweeps(exe):
     from .imp_tracking import case
 
@@ -458,6 +496,9 @@ if __name__ == "__main__":
         action="store_true",
         help="Check all IMP averaging controls and feedback with synthetic signals",
     )
+    mode.add_argument(
+        "--bands", action="store_true", help="Check per-decade sampling and skipped receiver transitions"
+    )
     mode.add_argument("--fast", action="store_true", help="Compare the MHz IMP receiver")
     mode.add_argument("--slow", action="store_true", help="Compare IMP below 0.1 Hz")
     mode.add_argument("--quiet", action="store_true", help="Check impedance holds and stops")
@@ -465,6 +506,9 @@ if __name__ == "__main__":
     mode.add_argument("--manual", action="store_true", help="Check manual IMP against native 21.02")
     args = parser.parse_args()
     replay = amplitude_sweeps if args.amplitude else manual_ranges if args.manual else verify
+    if args.bands:
+        segmented_sweeps(args.exe)
+        raise SystemExit(0)
     if args.fast:
         fast_sweeps(args.exe)
         raise SystemExit(0)

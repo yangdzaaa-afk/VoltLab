@@ -188,3 +188,26 @@
 .stepNotice:empty {
   display: none;
 }
+
+#body .sweepEditor :is(td, th):first-child {
+  text-align: left;
+  white-space: nowrap;
+  width: 30%;
+}
+#body .sweepEditor :is(td, th):last-child {
+  width: 22%;
+}
+.sweepEditor tr.skipBand:not(:focus-within) {
+  background: #f6f8f9;
+  color: var(--dim);
+}
+#body .sweepEditor .skipBand input:not(:focus) {
+  color: var(--dim);
+}
+.sweepEditor td {
+  font-variant-numeric: tabular-nums;
+  padding-block: 3px;
+}
+.sweepEditor input {
+  padding-block: 4px;
+}

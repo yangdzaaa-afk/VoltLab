@@ -24,6 +24,7 @@ def main(
     sweep_grid=False,
     sweep_tracking=False,
     sweep_average=False,
+    sweep_bands=False,
     sweep_stop=False,
     sweep_low=False,
     sweep_fast=False,
@@ -121,6 +122,7 @@ def main(
         or sweep_grid
         or sweep_tracking
         or sweep_average
+        or sweep_bands
         or sweep_stop
         or sweep_low
         or sweep_fast
@@ -137,6 +139,16 @@ def main(
     if sweep_grid:
         sweep = spectrum.experiment(high="620", low="0.25", ppd="7", qt="0.16")
         sweep_count = 26
+    if sweep_bands:
+        sweep = spectrum.experiment(
+            high="80000",
+            low="0.1",
+            ppd="3,2,0,4,0,3,2,0,0,0,0",
+            avgHigh="1,0.5,0.3",
+            avgLow="1.75,2.2,3.5",
+            n1="2",
+        )
+        sweep_count = 12
     if sweep_average:
         sweep = spectrum.experiment(high="20000", low="0.1", ppd="2", avgHigh="0.5", avgLow="3", n1="4")
         sweep_count = 11
@@ -670,6 +682,8 @@ def main(
             if sweep_low:
                 settings += ("n2", "n3", "n4", "n5")
             for k in settings:
+                if sweep_bands and k == "ppd":
+                    continue
                 selector = "#field_" + k
                 ev(
                     "document.querySelector("
@@ -677,6 +691,34 @@ def main(
                     + ").closest('details')?.setAttribute('open','');true"
                 )
                 fill(selector, values[k] if k != "sens" or synchronized else "0.0001")
+            if sweep_bands:
+                before = ev("JSON.stringify(fields())")
+                click("#editFrequencyBands")
+                until("document.querySelectorAll('.sweepEditor input').length===22", "11 个频段")
+                assert ev("$('box').scrollWidth<=$('box').clientWidth+1")
+                target = ".sweepEditor tbody tr:first-child input"
+                fill(target, "101")
+                assert ev("document.querySelector('.stepActions .primary').disabled")
+                button("取消")
+                assert ev("JSON.stringify(fields())") == before
+                click("#editFrequencyBands")
+                until("document.querySelector('.sweepEditor')", "分频段编辑")
+                factors = (
+                    values["avgHigh"].split(",")
+                    + values["avgLow"].split(",")
+                    + [values["n" + str(i)] for i in range(1, 6)]
+                )
+                table = "\n".join(
+                    f"{n}\t{a}" for n, a in zip(values["ppd"].split(","), factors, strict=True)
+                )
+                ev(
+                    "(()=>{const data=new DataTransfer();data.setData('text/plain',"
+                    + json.dumps(table)
+                    + ");document.querySelector('.sweepEditor input').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))})();true"
+                )
+                button("应用频段设置")
+                for k in ("ppd", "avgHigh", "avgLow", "n1"):
+                    assert ev("fields()[" + json.dumps(k) + "]") == values[k], k
         else:
             for k, v in dict(
                 ei="0.55",
@@ -1210,6 +1252,15 @@ def main(
             if sweep_low:
                 assert ev(visible("最长单窗积分约 55")) and ev(visible("小时"))
                 assert ev(visible("10–100 µHz × 2")) and ev(visible("0.1–1 mHz × 5"))
+            if sweep_bands:
+                click("#body details summary")
+                for label in (
+                    "1–10 kHz　跳过",
+                    "0.5 → 32 次累加",
+                    "1.75 → 9 次累加",
+                    "3.5 → ×4 基础周期",
+                ):
+                    assert ev(visible(label)), label
             if sweep_average:
                 assert ev(visible("最长单窗积分约 40")) and ev(visible("有效累加次数"))
             if sweep_auto:
@@ -1329,6 +1380,11 @@ def main(
                 assert phase["elapsed_s"] >= 0.16
                 assert items[0][1][3].tolist() == session.program["frequencyHz"]
                 assert len(items[0][0].frames[-1]) == 50
+            if sweep_bands:
+                for k in ("ppd", "avgHigh", "avgLow", "n1"):
+                    assert opts["conditionsFrom"]["fields"][k] == sweep["fields"][k]
+                assert items[0][0].source["累积除数"][:7].tolist() == [32] * 3 + [9] * 4
+                assert items[0][1][3].tolist() == session.program["frequencyHz"]
             if sweep_average:
                 assert items[0][0].source["累积除数"][:5].tolist() == [32, 32, 32, 15, 15]
                 assert items[0][0].source["累加周期数"][-6:].tolist() == [96, 30, 9, 3, 4, 4]
@@ -1756,6 +1812,9 @@ if __name__ == "__main__":
         "--sweep-tracking",
         action="store_true",
         help="Verify automatic line synchronization and variable sweep count",
+    )
+    mode.add_argument(
+        "--sweep-bands", action="store_true", help="Edit, validate, cancel and paste eleven IMP bands"
     )
     mode.add_argument(
         "--sweep-average",

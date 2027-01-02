@@ -68,7 +68,10 @@ def split_grid(low, high, density):
 def decade(scale, high, density):
     # The native search excludes the common top boundary when the
     # requested start is at least one percent above it.
-    return nominal_grid(scale, high, density, include_top=high < 10.1 * scale)
+    # The search target is clamped for each receiver *after* the common
+    # endpoint decision. Without the clamp, subtracting microhertz candidates
+    # from a large start in binary32 can make all distances appear equal.
+    return nominal_grid(scale, min(high, single(scale * 10)), density, include_top=high < 10.1 * scale)
 
 
 def split_targets(scale, low, high, density):
