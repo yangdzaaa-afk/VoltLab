@@ -47,3 +47,25 @@ def test_probe_distinguishes_unsupported_options_from_compatible_combinations():
     assert "单频" in state("eis", "impedance", "single")
     assert "恒流" in state("eis", "impedance", "galv")
     assert "断开" in state("step", "electrode", "off")
+
+
+def test_controls_ledger_separates_representative_plan_and_physical_evidence():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        coverage.main(["--bindings", "--write"])
+    rows = json.loads(coverage._json(None))
+    assert len(rows) == 31 and sum(len(row["controls"]) for row in rows.values()) == 379
+    assert all(row["selectedRecordResults"] is None for row in rows.values())
+    cv = {c["id"]: c for c in rows["CV"]["controls"]}
+    assert cv[138]["native"] == ["float", 0.1, 64]
+    assert cv[138]["editor"][2] == 64
+    assert cv[1461]["operand"] == "endSwitch" and cv[1461]["editor"] is None
+    assert cv[134]["comparison"] == "电位边界"
+    assert rows["CV"]["nativeConditions"]["reverse"] == "附加条件"
+    bands = [c for c in rows["IMP"]["controls"] if c["key"] in {"ppd", "avgHigh", "avgLow"}]
+    assert len(bands) == 17 and all(c["native"] == c["editor"] for c in bands)
+    current = [c for c in rows["ISTEP"]["controls"] if c["operand"] == "current"]
+    assert len(current) == 12 and all(c["editor"] == ["float", -400, 400] for c in current)
+    assert all(c["native"] == ["float", -2000, 2000] for c in current)
+    assert all(c["comparison"] == "初检差异" for c in current)

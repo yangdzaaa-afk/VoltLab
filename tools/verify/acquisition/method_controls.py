@@ -183,3 +183,129 @@ def validate():
     for tech, key in SHARED:
         if list(DIALOGS[tech].controls.values()).count(key) < 2:
             raise ValueError(f"{tech}.{key} 已不再合并多项输入，请更新清单")
+
+
+# Reference facts only, acquired from the 21.02 MFC edit validators. Command
+# generation must never import this file. Keep the measured units explicit.
+_EDITS = {
+    "amp": (1, 500),
+    "dpv.amp": (-500, 500),
+    "impt.amp": (0.1, 1500),
+    "impe.amp": (1, 1500),
+    "eis.amp": (0.01, 700),
+    "anTime cathTime": (0.005, 100000),
+    "anodic current final": (-2000, 2000),
+    "avgHigh": (0.1, 4),
+    "avgLow": (1, 256),
+    "backward forward": (0.15, 1),
+    "cl cp.segments": (1, 1_000_000),
+    "clean clean2 e1 e2 e3 e4 ef eh ei el endE pre": (-10, 10),
+    "cleanT cleanT2 tpa.t1 tpa.t2": (0, 32),
+    "count": (1, 320),
+    "psa.current": (0, 2000),
+    "step.cycles istep.cycles": (1, 10000),
+    "hmv.cycles": (1, 10),
+    "deposit highT hold lowT preTime qt istep.seconds": (0, 100000),
+    "it.dt ocp.dt": (1e-06, 50),
+    "cp.dt cpcr.dt": (1e-05, 32),
+    "step.dt ssf.dt": (0.0001, 1),
+    "be.dt": (0.01, 100),
+    "psa.dt scv.sample": (0.0001, 50),
+    "istep.dt": (1e-05, 1),
+    "ecn.dt width1 width2": (0.01, 10),
+    "it.duration cv.v": (0.001, 10_000_000),
+    "be.duration": (10, 100_000_000),
+    "impt.duration": (1, 500000),
+    "ocp.duration": (0.001, 500000),
+    "ecn.duration dpa.repeat ddpa.repeat tpa.repeat": (10, 100000),
+    "ipad.ei ox peak red ret stay": (-3.276, 3.276),
+    "fast": (1e-06, 10),
+    "swv.freq": (1, 100000),
+    "acv.freq": (0.1, 10000),
+    "shacv.freq": (0.1, 5000),
+    "ftacv.freq acv.period": (0.1, 50),
+    "impt.freq high": (0.0001, 1e06),
+    "impe.freq": (0.0001, 100000),
+    "incr": (0, 20),
+    "low": (1e-05, 100000),
+    "modfreq": (1, 5),
+    "modulation": (0, 3600),
+    "n1 n2 n3": (1, 25),
+    "n4": (1, 16),
+    "n5": (1, 4),
+    "oxT redT stayT ipad.t1": (0.05, 1),
+    "dpv.period npv.period": (0.01, 50),
+    "scv.period": (0.001, 2500),
+    "dnpv.period": (0.05, 50),
+    "shacv.period si": (1, 50),
+    "ppd ratio": (0, 100),
+    "pulse": (0.0001, 1000),
+    "rate": (1e-09, 100),
+    "ipad.repeat": (5, 65535),
+    "rpm seconds ssf.seconds.first": (0, 10000),
+    "dpv.sample npv.sample": (0.0001, 10),
+    "dnpv.sample": (0.001, 0.5),
+    "step.seconds.first": (0.001, 10000),
+    "istep.seconds.first": (0.001, 100000),
+    "tafel.segments ftacv.segments": (1, 2),
+    "scv.segments": (1, 1000),
+    "cv.si lsv.si": (0.1, 64),
+    "hmv.si": (1, 20),
+    "impe.si": (1, 250),
+    "slow width": (0.001, 10),
+    "dpa.t1 ddpa.t1 dpa.t2 ddpa.t2 t3 t4": (0.01, 32),
+    "ssf.v": (0.1, 50000),
+    "lsv.v": (0.001, 20_000_000),
+    "zcycles": (1, 100),
+    "zdt": (1, 20000),
+}
+
+_NATIVE_LIMITS = {name: bounds for names, bounds in _EDITS.items() for name in names.split()}
+_INTEGER = set("cl count segments cycles modfreq zcycles ppd n1 n2 n3 n4 n5 repeat".split())
+_MILLI = set("amp si v slow incr current anodic final rate".split())
+
+
+def operand(key, code):
+    """A sequence widget owns several numeric axes. Final-E also has an enable switch."""
+    if key in ("steps", "sequence", "currents"):
+        if code in _TIME:
+            return "seconds.first" if code == 1072 else "seconds"
+        if 351 <= code <= 356:
+            return "v"
+        return "current" if key == "currents" else "ei"
+    if key == "endE" and code == 1461:
+        return "endSwitch"
+    return key
+
+
+def reference(tech, code):
+    """Kind and nominal edit limits in editor units, before all joint constraints."""
+    key = operand(DIALOGS[tech].controls[code], code)
+    if key in ("pn", "sens", "bias", "points", "total", "scales", "initial"):
+        return ("choice",)
+    if key in ("switch", "impedance", "signal", "gain") or (tech, key) == ("cp", "aux"):
+        return ("radio",)
+    if key in ("auto", "openCircuit", "endSwitch", "open1", "open2", "aux"):
+        return ("check",)
+    name = f"{tech}.{key}"
+    bounds = _NATIVE_LIMITS[name] if name in _NATIVE_LIMITS else _NATIVE_LIMITS[key]
+    return ("int" if key in _INTEGER else "float", *bounds)
+
+
+def check_native(tech, values):
+    """Check the cached field profile without using Python display strings as data."""
+    import math
+
+    for value in values:
+        key = operand(value.key, value.code)
+        factor = 1000 if key in _MILLI else 1
+        kind, *limits = reference(tech, value.code)
+        if DIALOGS[tech].controls[value.code] != value.key or value.kind != kind:
+            raise ValueError(f"{tech}/{value.code} 原厂绑定类型或字段不符")
+        if any(
+            not math.isclose(x * factor, y, rel_tol=6e-8)
+            for x, y in zip(
+                (value.lower, value.upper) if value.lower is not None else (), limits, strict=True
+            )
+        ):
+            raise ValueError(f"{tech}/{value.code} 原厂绑定或单位范围有变化")

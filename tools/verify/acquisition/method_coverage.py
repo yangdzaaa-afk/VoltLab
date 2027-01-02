@@ -5,16 +5,20 @@ view augments it with aggregate results from explicitly supplied local folders.
 """
 
 import argparse
+import json
 from collections import Counter
 from pathlib import Path
 
 from tests.desktop.method_cases import example
 from tools.check import FAMILIES, ROOT
+from voltlab.data import impedance_bands
 from voltlab.experiments import sample_route
-from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS, PAGES
+from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS, PAGES, VOLTAGES
 from voltlab.experiments.native_program import compile_requests
+from voltlab.experiments.profiles import Profile
 
 from . import method_controls as controls
+from . import method_dialogs as dialogs
 from .method_catalog import CATALOG
 from .method_evidence import collect
 
@@ -24,7 +28,10 @@ FLOW = "tests/desktop/test_sample_workflow_matrix.py"
 MODULE = "tools.verify.acquisition.method_coverage"
 
 
-def assess():
+COMMANDS = "docs/verification/命令覆盖.md"
+
+
+def assess(details=None):
     """Use the same forms, operating unit conversion and compiler as the sample entry."""
     controls.validate()
     registered = [m for names in FAMILIES for m in names.split()]
@@ -50,6 +57,8 @@ def assess():
             or not preview["editable"]
         ):
             raise ValueError(f"{tech} 预览和普通样品路由不一致")
+        if details is not None:
+            details[tech] = detail(tech, audit)
         result[tech] = (method, preview["fieldCount"], preview["encoding"])
     return result
 
@@ -80,6 +89,215 @@ def switches(tech):
             except ValueError as exc:
                 result = str(exc)
             yield key, value, label, result
+
+
+class _Observed(Profile):
+    """Observe actual editor validation on a synthetic, raw, absolute plan."""
+
+    def __init__(self, audit):
+        self.bounds = {}
+        self.source = audit["operationalPlan"]
+        super().__init__(audit["operationalPlan"], audit["referenceOffsetV"], True)
+        self.render()
+        self.table = self.table_fields()
+
+    def num(self, key, lo=1e-12, hi=1e10, integer=False):
+        value = super().num(key, lo, hi, integer)
+        self.bounds.setdefault(key, ("int" if integer else "float", lo, hi))
+        return value
+
+    @staticmethod
+    def matches(func, lower, upper):
+        for value, accept in ((lower, True), (upper, True), (lower - 1e-5, False), (upper + 1e-5, False)):
+            try:
+                func(value)
+            except ValueError:
+                if accept:
+                    return False
+            else:
+                if not accept:
+                    return False
+        return True
+
+    def table_fields(self):
+        """Probe the first row using the actual table editor and a valid second row.
+
+        Group rows sharing a validator. These nominal bounds are test inputs only.
+        Probe both sides because another row rule can also reject the endpoint.
+        """
+        axes = {
+            "step": ("steps", {"seconds": (1, 0, 10000)}),
+            "istep": ("currents", {"current": (0, -400, 400), "seconds": (1, 0, 10000)}),
+            "ssf": ("sequence", {"v": (2, 0.1, 50000), "seconds": (4, 0, 10000)}),
+        }
+        if self.tech not in axes:
+            return {}
+        key, tests = axes[self.tech]
+        source = self.source["fields"]
+        first, *rest = source[key].split(",")
+
+        def probe(index, value):
+            row = first.split(":")
+            row[index] = str(value)
+            series = ",".join([":".join(row), *rest])
+            plan = dict(self.source, fields={**source, key: series})
+            Profile(plan, self.shift, True).render()
+
+        return {
+            part: ("float", lo, hi)
+            for part, (column, lo, hi) in tests.items()
+            if self.matches(lambda value, col=column: probe(col, value), lo, hi)
+        }
+
+
+def _compare(tech, form, code, key):
+    part = controls.operand(key, code)
+    ref = controls.reference(tech, code)
+    title = LABELS.get(tech, {}).get(key, FIELDS.get(key, (key,))[0])
+    if part == "endSwitch":
+        title = "启用指定末段终点"
+    screen = form.bounds.get(key)
+    if key not in form.opts:
+        note = "未单列"
+        title = controls.UNMAPPED[tech, key]
+    elif len(ref) == 1:
+        # A radio group can have several choices, not necessarily all supported.
+        note = "选项另核"
+        screen = None
+    elif tech == "eis" and key in impedance_bands.WIDTHS:
+        # Exercise every position, including a zero-density skip. A single
+        # shared input (e.g. all zero) is a separate operation.
+        group = [k for k, field in controls.DIALOGS[tech].controls.items() if field == key]
+        column = group.index(code)
+
+        def parse(value):
+            values = ["1"] * len(group)
+            values[column] = str(value)
+            return impedance_bands.parse(key, ",".join(values))
+
+        if form.matches(parse, *ref[1:]):
+            try:
+                fractional = parse(ref[1] + 0.5)[column] == ref[1] + 0.5
+            except ValueError:
+                fractional = False
+            screen = ("float" if fractional else "int", *ref[1:])
+        note = "初检相同" if screen == ref else "独立约束"
+    elif part in VOLTAGES:
+        if key in ("steps", "sequence"):
+            title = "段电位 / V"
+        note = "电位边界" if form.matches(form.voltage, *ref[1:]) else "需核电位"
+        screen = ref if note == "电位边界" else None
+    elif key in ("steps", "sequence", "currents"):
+        screen = form.table.get(part.split(".")[0])
+        title = (
+            ("首段时长 / s" if part == "seconds.first" else "后续段时长 / s")
+            if part.startswith("seconds")
+            else FIELDS[part][0]
+        )
+        note = ("初检相同" if screen == ref else "初检差异") if screen is not None else "序列表待核"
+    elif not screen:
+        note = "独立约束"
+    else:
+        if (tech, part) == ("psa", "current"):
+            # controlled_current applies a non-negative magnitude after current().
+            screen = (screen[0], max(0, screen[1]), screen[2])
+        note = "初检相同" if ref == screen else "初检差异"
+    return dict(
+        id=code,
+        key=key,
+        operand=part,
+        label=title,
+        native=ref,
+        editor=screen,
+        comparison=note,
+        shared=(tech, key) in controls.SHARED,
+    )
+
+
+def detail(tech, audit):
+    dialog = controls.DIALOGS[tech]
+    form = _Observed(audit)
+    return [_compare(tech, form, code, key) for code, key in dialog.controls.items()]
+
+
+def _format_bounds(bounds):
+    kind, lo, hi = bounds
+    return f"{lo:.12g} 至 {hi:.12g}" + ("（整数）" if kind == "int" else "")
+
+
+def _differences(rows, details, link):
+    counts = Counter(field["comparison"] for fields in details.values() for field in fields)
+    numeric = sum(len(field["native"]) == 3 for fields in details.values() for field in fields)
+    counttext = "、".join(f"{k} {v}" for k, v in sorted(counts.items()))
+    result = [
+        "<details>",
+        "<summary>按相同单位比较原厂输入范围和当前表单</summary>",
+        "",
+        f"原厂窗口有 {numeric} 个数值绑定及 {sum(counts.values()) - numeric} 个选项绑定。{counttext}。"
+        f"使用合成方案运行{link('原始参比和绝对电流转换', 'voltlab/experiments/operating_plan.py')}，"
+        f"记录{link('编辑器校验', 'voltlab/experiments/profiles.py')}的第一道数值范围。电位及序列表另试两端及略超两端，"
+        "IMP 分段表逐列核对边界与小数，序列表保留第二行检验首行零时长。下表列出数值初检有差异或暂不能直接比较的字段。整组条件、量程及执行上限见逐方法说明。",
+        "",
+        "|方法|参数及单位|原厂初检|当前初检|",
+        "|---|---|---|---|",
+    ]
+    for tech, (method, _, _) in rows.items():
+        groups = Counter(
+            (f["label"], f["native"], f["editor"] or f["comparison"])
+            for f in details[tech]
+            if len(f["native"]) == 3 and f["native"] != f["editor"]
+        )
+        for (name, ref, current), n in groups.items():
+            count = f" × {n}" if n > 1 else ""
+            actual = current if isinstance(current, str) else _format_bounds(current)
+            result.append(f"|{method}|{name}{count}|{_format_bounds(ref)}|{actual}|")
+    return result + [
+        "",
+        "STEP、ISTEP 和 SSF 的零时长段可跳过，具体取决于相邻行及采样周期。BE 的预览时段与原窗运行时间语义不同。电流栏上限受硬件约束，表单上限不能代替器件额定值。"
+        "可输入不保证能测量，允许范围较宽也可能来自独立的原厂回放依据。",
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def _commands(rows, link):
+    page = (ROOT / COMMANDS).read_text(encoding="utf-8")
+    entries = dialogs.commands(page)
+    enabled = [(tech, dialogs.routing(tech)) for tech in rows]
+    total = len({code for code, _, _ in entries})
+    result = [
+        "## 参数窗外的命令和状态条件",
+        "",
+        f"{link('完整命令索引', COMMANDS)}包含 {len(entries)} 条映射、{total} 个编号。"
+        "21.02 静态菜单、工具栏和快捷键合计能找到其中 149 个编号，另 9 个须查动态菜单或内部处理。"
+        "127 个编号还关联状态更新处理。右键、快捷键和附件命令不能只按主菜单盘点。",
+        "",
+        "|当前可用的操作|需继续核实或开发|",
+        "|---|---|",
+        f"|{link('普通样品采集', 'voltlab/experiments/sample_route.py')}、停止、人工等待和序列恢复|运行中暂停与恢复、立即反扫、仪器电流和计时归零、动态修改截止条件|",
+        f"|{link('测量参数', 'voltlab/experiments/methods.py')}、开路记录、预电解和文件参数读入|在线 iR 测量与补偿、独立电解池开关、搅拌、吹扫、硬件滤波和外设状态|",
+        f"|{link('自动寻峰', 'docs/verification/analysis/自动寻峰核查.md')}、{link('曲线处理', 'docs/verification/analysis/数据处理核查.md')}及拟合|特定方法的参数组合、机理求解数值一致性与{link('未覆盖方程', 'docs/verification/analysis/方程与帮助核查.md')}|",
+        f"|{link('原始记录重开', FLOW)}、批量转换、绘图导出|原厂任意 BIN 写回及各方法交换互认，特殊图的原生编辑能力|",
+        "",
+        "<details>",
+        "<summary>原厂运行菜单逐方法条件</summary>",
+        "",
+        "下表只反映原厂菜单状态更新中的方法分支。常规分支也要求运行状态匹配。另核状态表示方法分支未排除，机型和附件仍可能使其不可用。"
+        "零点列指运行中的电流及计时归零。所有列均不能用于判断 VoltLab 已能发送对应命令。",
+        "",
+        "|方法|暂停及恢复|反扫|零点|iR|溶出设置|",
+        "|---|---|---|---|---|---|",
+    ]
+    for tech, flags in enabled:
+        if not all(flags.values()):
+            raise ValueError(f"{tech} 的运行菜单条件尚未核查")
+        result.append(
+            f"|{rows[tech][0]}|"
+            + "|".join(flags[k] for k in ("pause", "reverse", "zero", "ir", "strip"))
+            + "|"
+        )
+    return result + ["", "</details>", ""]
 
 
 def _bindings(rows, link):
@@ -178,13 +396,37 @@ def _local_table(rows, records):
     return lines + [""]
 
 
+def _json(records):
+    """Return one ledger with binding IDs, not 379 inferred verification results."""
+    details = {}
+    rows = assess(details)
+    result = {}
+    for tech, (name, _, encoding) in rows.items():
+        scope = CATALOG[tech]
+        result[name] = dict(
+            dialog=controls.DIALOGS[tech].resource,
+            controls=details[tech],
+            options=list(switches(tech)),
+            representativeEncoding=encoding,
+            operatorConstraints=scope.boundary,
+            runtimeControls=scope.controls,
+            nativeConditions=dialogs.routing(tech),
+            nativeReplayTool=scope.replay,
+            workflowSimulation=FLOW,
+            selectedRecordResults=None if records is None else records.rows.get(tech, {}),
+            needed=scope.next_check,
+        )
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
 def report(records=None):
     local = records is not None
 
     def link(title, path):
         return _link(title, path, local)
 
-    rows = assess()
+    details = {}
+    rows = assess(details)
     totals = Counter(x[2] for x in rows.values())
     lines = [
         "# CHI660E 普通样品功能清单",
@@ -235,11 +477,15 @@ def report(records=None):
             )
         lines.append("")
     lines += _bindings(rows, link)
+    lines += _differences(rows, details, link)
     lines += _fields(rows)
+    lines += _commands(rows, link)
     lines += [
         "## 如何复核",
         "",
         "- 本地有原厂 21.02、pefile 和 capstone 时，用 `python -m tools.verify.acquisition.method_dialogs <exe> --method eis --json` 只读提取原单位输入范围。省略方法和 JSON 参数可核对所有绑定。",
+        f"- 用 `python -X utf8 -m {MODULE} --bindings` 按控件编号查看各项换算后的原窗范围、设计约束、方法对应的回放入口和待验条件。实测只按方法列示，不能分摊到每个控件。",
+        f"- 用 `python -X utf8 -m {MODULE} --check --exe <exe>` 只读比对本地 21.02 的各项绑定、原始单位、命令处理入口及运行菜单分派。",
         f"- 用 `python -X utf8 -m {MODULE} --check` 比对清单、源码和代表方案。此命令不会发起采集。",
         f"- 用 `python -X utf8 -m pytest -q {FLOW}` 检查当前版本的全部代表方案。只查一个方法可指定用例，如 `{FLOW}::test_sample_to_reopened_figure[cv]`。",
         f"- 用 `python -X utf8 -m {MODULE} --records <验收目录>` 只读核对本机 VLT 与同目录原序列，可选多个目录。只向控制台输出，不会写入仓库。",
@@ -256,8 +502,18 @@ def main(argv=None):
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--records", type=Path, nargs="+")
+    parser.add_argument("--exe", type=Path, help="对照原厂 21.02 的参数绑定和菜单分派")
+    parser.add_argument("--bindings", action="store_true", help="按控件和方法输出 JSON 到控制台")
     args = parser.parse_args(argv)
-    body = report(collect(args.records) if args.records else None)
+    if args.bindings and (args.write or args.check):
+        parser.error("--bindings 仅向控制台输出")
+    if args.exe:
+        dialogs.Reader(args.exe).check_commands((ROOT / COMMANDS).read_text(encoding="utf8"))
+    records = collect(args.records) if args.records else None
+    if args.bindings:
+        print(_json(records))
+        return
+    body = report(records)
     if args.write:
         TARGET.write_text(body, encoding="utf-8", newline="\n")
     elif args.check:
