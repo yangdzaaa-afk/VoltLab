@@ -14,6 +14,7 @@ from voltlab.experiments import sample_route
 from voltlab.experiments.methods import CODES, FIELDS, GROUPS, LABELS, METHODS, OPTIONS, PAGES
 from voltlab.experiments.native_program import compile_requests
 
+from . import method_controls as controls
 from .method_catalog import CATALOG
 from .method_evidence import collect
 
@@ -25,6 +26,7 @@ MODULE = "tools.verify.acquisition.method_coverage"
 
 def assess():
     """Use the same forms, operating unit conversion and compiler as the sample entry."""
+    controls.validate()
     registered = [m for names in FAMILIES for m in names.split()]
     if len(registered) != len(set(registered)) or not all(
         set(source) == set(METHODS)
@@ -80,13 +82,39 @@ def switches(tech):
             yield key, value, label, result
 
 
+def _bindings(rows, link):
+    total = sum(len(d.controls) for d in controls.DIALOGS.values())
+    lines = [
+        "## 原厂参数窗对照",
+        "",
+        f"21.02 单工作电极分支的{link('参数窗核查', 'tools/verify/acquisition/method_dialogs.py')}覆盖 {len(rows)} 种方法、"
+        f"{total} 个数据绑定。{link('字段索引', 'tools/verify/acquisition/method_controls.py')}按方法和控件编号区分同名窗口。"
+        "数值上下限是原厂窗口的初步检查，不等于设备允许输出。联动、灰显、单选组中的各档和仅在运行时读取的设置另验。",
+        "",
+        "|方法|原厂窗编号|绑定数|当前差异|",
+        "|---|---:|---:|---|",
+    ]
+    notes = {
+        "step": ["12 组电位与时长。无 E1 独立断开开关，保留并拦截旧方案的断开值"],
+        "cp": ["辅助输入的电流控制选项待核，外部电压另验"],
+    }
+    for tech, (method, _, _) in rows.items():
+        form = controls.DIALOGS[tech]
+        missing = [value + "未单列" for (owner, _), value in controls.UNMAPPED.items() if owner == tech]
+        merged = [value for (owner, _), value in controls.SHARED.items() if owner == tech]
+        detail = "。".join(missing + merged + notes.get(tech, []))
+        if detail:
+            lines.append(f"|{method}|{form.resource}|{len(form.controls)}|{detail}|")
+    return lines + ["", "这里只列已识别的结构差异。其余方法的参数组合及实测缺口见上表。", ""]
+
+
 def _fields(rows):
     lines = [
         "<details>",
         "<summary>查看实际表单字段与选项核查结果</summary>",
         "",
         "依次切换表单的离散选项。CV、LSV 自动档使用 5 mV/s，"
-        "CP 辅助输入不叠加电位保持，ECN 电流单通道采用单位增益。排除仅模拟或该方法不显示的选项。"
+        "CP 辅助输入不叠加电位保持，ECN 电流单通道采用单位增益。排除仅模拟或该方法不显示的选项。STEP 的旧版断开值另做拒绝检查。"
         "通过表示存在可编译的组合。数值输入、完整取值范围、所有交叉组合及校准后的实物输出另验。",
         "",
         "|方法|表单字段|离散选项达到主请求或需标定 / 检查数|未通过的选项|",
@@ -94,9 +122,11 @@ def _fields(rows):
     ]
     for tech, (method, _, _) in rows.items():
         names = "、".join(
-            LABELS.get(tech, {}).get(key, FIELDS[key][0]).split(" /")[0] for key in METHODS[tech][1]
+            LABELS.get(tech, {}).get(key, FIELDS[key][0]).split(" /")[0]
+            for key in METHODS[tech][1]
+            if not (tech == "step" and key == "electrode")
         )
-        variants = list(switches(tech))
+        variants = [item for item in switches(tech) if not (tech == "step" and item[0] == "electrode")]
         failed = [
             f"{LABELS.get(tech, {}).get(k, FIELDS[k][0])} · {label}"
             for k, _, label, state in variants
@@ -204,10 +234,12 @@ def report(records=None):
                 f"|{entry} {title} · {PAGES[tech]}|{count}|{check}|{status.controls}|{status.boundary}|{status.next_check}|"
             )
         lines.append("")
+    lines += _bindings(rows, link)
     lines += _fields(rows)
     lines += [
         "## 如何复核",
         "",
+        "- 本地有原厂 21.02、pefile 和 capstone 时，用 `python -m tools.verify.acquisition.method_dialogs <exe> --method eis --json` 只读提取原单位输入范围。省略方法和 JSON 参数可核对所有绑定。",
         f"- 用 `python -X utf8 -m {MODULE} --check` 比对清单、源码和代表方案。此命令不会发起采集。",
         f"- 用 `python -X utf8 -m pytest -q {FLOW}` 检查当前版本的全部代表方案。只查一个方法可指定用例，如 `{FLOW}::test_sample_to_reopened_figure[cv]`。",
         f"- 用 `python -X utf8 -m {MODULE} --records <验收目录>` 只读核对本机 VLT 与同目录原序列，可选多个目录。只向控制台输出，不会写入仓库。",

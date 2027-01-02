@@ -22,7 +22,7 @@ def settings(row):
     start = float(number(f["ei"]) * 1000)
     if m == "STEP":
         if f["electrode"] != "on":
-            raise ValueError("STEP 尚未核对断开电极的阶段设置")
+            raise ValueError("660E 单电极 STEP 无独立断开项，旧设置已保留。请先核对工作电极状态")
         rows = str(f["steps"]).strip().replace("，", ",").replace("：", ":").replace("\n", ",").split(",")
         pairs = [tuple(number(v) for v in entry.split(":")) for entry in rows]
         if any(len(pair) != 2 for pair in pairs):

@@ -35,6 +35,7 @@ def main(
     auxiliary_it=False,
     auxiliary_scans=False,
     auxiliary_ca=False,
+    potential_steps=False,
     fast_steps=False,
     scan_clocks=False,
     fine_lsv=False,
@@ -184,7 +185,7 @@ def main(
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
-    steps = steps or fast_steps or wide_steps or auxiliary_ca
+    steps = steps or fast_steps or wide_steps or auxiliary_ca or potential_steps
     step_row = step_peer.experiment(
         "cc",
         qt="0.5",
@@ -192,6 +193,8 @@ def main(
         pulse="0.0405" if fast_steps else "1.25",
         count="4",
     )
+    if potential_steps:
+        step_row = step_peer.experiment("step", qt="0.12")
     if auxiliary_ca:
         step_row = step_peer.experiment("ca", qt="0.5", fast=".025", pulse="1.25", count="4", aux="on")
     if wide_steps:
@@ -562,6 +565,8 @@ def main(
                     if timed
                     else "SWV"
                     if pulse
+                    else "STEP"
+                    if potential_steps
                     else "CA"
                     if auxiliary_ca
                     else "CC"
@@ -594,6 +599,8 @@ def main(
                     if timed
                     else "$('field_freq')"
                     if pulse or sine
+                    else "$('field_steps')"
+                    if potential_steps
                     else "$('field_fast')"
                     if steps
                     else "$('field_el')"
@@ -602,6 +609,11 @@ def main(
                 "测量参数",
             )
             for k, v in (step_row if steps else open_row)["fields"].items():
+                if potential_steps and k == "electrode":
+                    assert v == "on" and ev(
+                        "$('field_electrode').value==='on' && !$('field_electrode').getClientRects().length"
+                    )
+                    continue
                 selector = "#field_" + k
                 ev(
                     "document.querySelector("
@@ -622,6 +634,28 @@ def main(
                 click('#methods [data-method-key="eis"]')
             field = "freq" if fixed_fft else "ppd"
             until(f"$('field_{field}') && !$('sampleConnection').hidden", "样品阻抗输入")
+            if impedance_bias:
+                # Refresh the options through the language settings, then verify
+                # the receiver-specific label and the selected value both survive.
+                ev("$('field_bias').closest('details').open=true; true")
+                fill("#field_bias", "below1")
+                for language, caption in (
+                    ("en-navigation-preview", "1 Hz low-frequency band"),
+                    ("zh-CN", "1 Hz 低频段"),
+                ):
+                    ev("uiLanguage.settings();true")
+                    until("$('body').querySelector('select[aria-label]')", "语言设置")
+                    ev(
+                        "$('body').querySelector('select[aria-label]').value="
+                        + json.dumps(language)
+                        + ";[...$('body').querySelectorAll('button')].find(b=>b.textContent==='保存 / Save').click();true"
+                    )
+                    until(
+                        "$('field_bias').selectedOptions[0].textContent===" + json.dumps(caption),
+                        "阻抗补偿频段",
+                    )
+                    assert ev("$('field_bias').value==='below1'")
+                    ev("$('box').close();true")
             values = sweep["fields"]
             settings = ("ei", "high", "low", "ppd", "amp", "qt", "auto", "sens", "lineHz")
             if fixed_fft:
@@ -876,6 +910,8 @@ def main(
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
+                elif potential_steps:
+                    assert ev(visible("阶跃设定")) and ev(visible("140 点"))
                 elif auxiliary_ca:
                     assert ev(visible("同步记录辅助输入电压")) and ev(visible("阶跃设定"))
                 elif wide_steps:
@@ -979,6 +1015,8 @@ def main(
                     if pulse
                     else "playing && $('live').textContent.includes('辅助电压') && $('live').textContent.includes('2 路输入') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
                     if auxiliary_ca
+                    else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q接收累计') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
+                    if potential_steps
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q记录') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')",
                     "方波实时电位与差值" if pulse else "实时阶跃",
                 )
@@ -1084,6 +1122,19 @@ def main(
                     assert [n.metadata["通道"] for n, d in items] == ["差值", "正向", "反向"]
                     assert [len(d[1]) for _, d in items] == [100, 100, 100]
                     print(code, "reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
+                    continue
+                if potential_steps:
+                    assert state == "complete" and kind == "t" and len(y) == 140
+                    assert opts["conditionsFrom"]["basis"] == "rhe"
+                    assert opts["conditionsFrom"]["fields"]["electrode"] == "on"
+                    assert opts["conditionsFrom"]["fields"]["steps"] == step_row["fields"]["steps"]
+                    assert list(name.source["原码字节 1–4 / LE"]) == [
+                        int.from_bytes(raw, "little") for raw in calls[-1].words
+                    ]
+                    assert list(name.source["设定电位 / V"][:70]) == list(
+                        name.source["设定电位 / V"][70:]
+                    )
+                    print(code, "reopened", len(y), flush=True)
                     continue
                 if auxiliary_ca:
                     from voltlab.acquisition.decoders.paired_adc import VOLTAGE
@@ -1725,6 +1776,11 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--auxiliary-scans", action="store_true", help="Synchronized fixed and automatic voltage sweeps"
+    )
+    mode.add_argument(
+        "--potential-steps",
+        action="store_true",
+        help="Check repeated STEP through the single-electrode form",
     )
     mode.add_argument("--auxiliary-ca", action="store_true", help="Current steps with external voltage")
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")

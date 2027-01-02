@@ -149,6 +149,8 @@ function planCatalogLabel(zh) {
   return planLabel(zh, Object.hasOwn(planCatalogLabels, zh) ? planCatalogLabels[zh] : zh)
 }
 function planChoices(pairs, tech, key, saved) {
+  if (tech === 'step' && key === 'electrode' && saved === 'on')
+    pairs = pairs.filter(([value]) => value === 'on')
   if (key === 'bias') {
     const ac = ['acv', 'shacv'].includes(tech)
     pairs = pairs.filter(([v]) => v === saved || !ac || (v !== 'range' && v !== 'below001'))
@@ -309,6 +311,7 @@ async function changeCurrentScale() {
 }
 let legacyFields = null
 function fieldName(k, key) {
+  if (k === 'step' && key === 'electrode') return planLabel('工作电极（旧方案）', 'Working electrode (legacy)')
   return planCatalogLabel(labelsByMethod[k]?.[key] || defs[key][0])
 }
 function rememberPlan() {
@@ -593,10 +596,12 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     const label = document.querySelector('label[for="' + node.id + '"]')
     if (label) label.textContent = fieldName(tech, key)
     if (node.tagName === 'SELECT') {
-      const known = new Map((choices[key] || []).map(([value, zh]) => [String(value), zh]))
+      const known = new Map(
+        planChoices(choices[key] || [], tech, key, node.value).map(([value, label]) => [String(value), label]),
+      )
       for (const option of node.options) {
-        const zh = known.get(option.value)
-        if (zh !== undefined) option.textContent = planCatalogLabel(zh)
+        const caption = known.get(option.value)
+        if (caption !== undefined) option.textContent = caption
         else if ([
           option.value + ' · 待核对',
           option.value + ' · Review required',

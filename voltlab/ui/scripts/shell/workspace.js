@@ -73,6 +73,12 @@ const desk = (() => {
     const captions = []
     for (const k of keys) {
       const n = $('field_' + k)
+      // Keep the legacy field for serialization. Never turn an imported
+      // disconnected plan into an active one by hiding or resetting it.
+      if (tech === 'step' && k === 'electrode' && n.value === 'on') {
+        n.parentElement.hidden = true
+        continue
+      }
       n.autocomplete = 'off'
       if (n.tagName === 'INPUT' && !['steps', 'sequence', 'currents'].includes(k)) n.spellcheck = false
       if (
