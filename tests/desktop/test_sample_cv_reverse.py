@@ -14,7 +14,8 @@ from tests.desktop.test_sample_scan import peer, scan
 from tests.desktop.test_sample_sequence import sample as sample
 from voltlab.acquisition.decoders.adc import sweep
 from voltlab.experiments import cv_reverse, sample_route
-from voltlab.workflow import sample_bytes, sequence_receipt, worklist
+from voltlab.workflow import sample_bytes, sequence_receipt, sessions, worklist
+from voltlab.workflow.prefix import quality_notes
 
 
 def test_original_menu_and_point_budget():
@@ -65,6 +66,16 @@ def test_repeated_turns_and_crash_prefix():
         assert cv_reverse.verify_events(turn.record(prefix), prefix) == {
             n: i for n, i in [(4, 1), (8, 2)] if n <= prefix
         }
+
+
+def test_interrupted_turn_does_not_leak_future_status_or_infer_a_vertex():
+    event = dict(requested=3, segment=1, state="interrupted", sentAfter=4, command="12", queuedBytes=[2])
+    for count, phase in ((3, "queued"), (4, "draining"), (5, "draining"), (6, "interrupted")):
+        visible = cv_reverse.prefix_events([event], count)
+        assert visible[0]["state"] == phase
+        assert cv_reverse.verify_events(visible, count) == {}
+        assert ("未确认换向" in cv_reverse.coordinate_source(visible)) == (phase != "queued")
+    assert event["state"] == "interrupted" and event["queuedBytes"] == [2]
 
 
 def test_manual_turn_must_not_cross_automatic_vertex_while_draining():
@@ -166,6 +177,7 @@ def test_reverse_stream(api, sample, monkeypatch, aux, auto, queued):
     assert "第 4 点后发令" in note and f"第 {n} 点后接收队列为空" in note
     assert "未逐点测量端子电位" in note and "末段电位可能偏移" in note
     assert np.argmax(x[: n + 3]) == n
+    assert any("主机推算反扫" in v for v in quality_notes(name))
     assert name.source["扫描段号"][n - 1 : n + 1].tolist() == [1, 2]
     np.testing.assert_allclose(name.source["方案折算电位 / V vs. RHE"], x + 0.300247)
     for bad in (dict(command="11"), dict(appliedAfter=n - 1), dict(queuedBytes=[2])):
@@ -175,6 +187,62 @@ def test_reverse_stream(api, sample, monkeypatch, aux, auto, queued):
         meta["样品采集核查"]["series"]["manual_reverse"][0].update(bad)
         with pytest.raises(ValueError, match="反扫"):
             sample_bytes.verify(copied)
+
+
+def test_cv_bookmarks_and_live_commit_keep_only_visible_turns(api, sample, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from time import monotonic, sleep
+
+    rows = sample[1]
+    rows[0] = scan("cv")
+    ready, release, _ = gate(monkeypatch, queued=True)
+    permit = confirmed(api, ok(api, "deviceQueueReview", dict(title="turn", samples=rows)))
+    launch = next_(api, permit)
+    run = api._session
+    try:
+        assert ready.wait(5)
+        ok(api, "manualReverse", dict(record=launch["record"], revision=0, segment=1))
+    finally:
+        release.set()
+    until = monotonic() + 5
+    while run.counts[0] < 7 and run.thread.is_alive() and monotonic() < until:
+        sleep(0.01)
+    live, _ = run.snapshot()
+    _, result = finished(api, permit, launch)
+    assert not result["error"] and result["state"] == "stopped"
+    assert live and "主机推算反扫" in live[0][0].metadata["坐标来源"]
+    with closing(sqlite3.connect(run.path)) as db, db:
+        options = db.execute("select settings from run").fetchone()[0]
+        for count in (2, 4, 5, 7):
+            db.execute(
+                "insert into revisions values(?,?,?,?,?)",
+                sessions.revision_row(count, [count], options, "prefix"),
+            )
+    before = run.path.read_bytes()
+    for count in (2, 4, 5, 7):
+        items, _, state = sessions.load(run.path, count, cut=True)
+        name, (_, x, _, _) = items[0]
+        meta = name.metadata
+        assert state == "bookmark" and len(x) == meta["有效点数"] == count
+        assert meta["接收状态"] == "标记时刻"
+        assert (
+            not {sample_bytes.FIELD, "样品采集核查", "停止阶段", "退出序列", "端口关闭", "采集退出"}
+            & meta.keys()
+        )
+        if count == 2:
+            assert cv_reverse.FIELD not in meta and "反扫" not in meta["坐标来源"]
+        elif count < 6:
+            (pending,) = meta[cv_reverse.FIELD]
+            assert pending["state"] == "draining" and "appliedAfter" not in pending
+            assert pending["queuedBytes"] == ([8] if count == 5 else [])
+            assert "未确认换向" in meta["坐标来源"]
+        else:
+            assert meta[cv_reverse.FIELD][0]["appliedAfter"] == 6
+            assert "主机推算反扫" in meta["坐标来源"] and "未逐点测量" in meta["坐标来源"]
+    full, _, state = sessions.load(run.path)
+    assert state == "stopped" and full[0][0].metadata[cv_reverse.FIELD][0]["appliedAfter"] == 6
+    assert sample_bytes.FIELD in full[0][0].metadata and run.path.read_bytes() == before
 
 
 @pytest.mark.parametrize("fault", ["trip", "write", "stop"])

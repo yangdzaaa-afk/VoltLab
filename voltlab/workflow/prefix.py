@@ -12,6 +12,7 @@ def visible_name(name, count, *, bookmark=False):
     sampled_input = info.get("格式") == "VoltLab 样品 USB" and getattr(name, "technique", None) in (
         "OCPT",
         "ECN",
+        "CV",
     )
     partial = (vlrx and (bookmark or info.get("有效点数") != count)) or (sampled_input and bookmark)
     if not partial and (not source or all(len(v) == count for v in source.values())):
@@ -37,6 +38,16 @@ def visible_name(name, count, *, bookmark=False):
 
             info.pop(FIELD, None)
             info.pop("样品采集核查", None)
+            if name.technique == "CV":
+                from voltlab.experiments import cv_reverse
+
+                for key in ("停止阶段", "端口关闭", "采集退出", "退出序列"):
+                    info.pop(key, None)
+                if cv_reverse.FIELD in info:
+                    events = cv_reverse.prefix_events(info.pop(cv_reverse.FIELD), count)
+                    if events:
+                        info[cv_reverse.FIELD] = events
+                    info["坐标来源"] = cv_reverse.coordinate_source(events)
             if "累计提醒点数" in title.source:
                 info["电位提醒点数"] = int(title.source["累计提醒点数"][-1]) if count else 0
         if info.get("格式") == "VoltLab USB":
@@ -97,6 +108,12 @@ def visible_name(name, count, *, bookmark=False):
 def quality_notes(name):
     """Data quality follows the same input columns as the figure and the exported workbook."""
     info = getattr(name, "metadata", None) or {}
+    if info.get("格式") == "VoltLab 样品 USB" and getattr(name, "technique", None) == "CV":
+        from voltlab.experiments import cv_reverse
+
+        note = cv_reverse.coordinate_source(info.get(cv_reverse.FIELD, ()))
+        if note != cv_reverse.SCAN_SOURCE:
+            yield f"{name} · {note}"
     if info.get("格式") == "VoltLab USB":
         yield f"{name} · {info.get('电位说明', '空载输入，不是样品电位。')}"
         at, extra = info.get("请求停止时已收点数"), info.get("停止后收齐点数")

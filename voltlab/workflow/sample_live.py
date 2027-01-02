@@ -329,7 +329,7 @@ class SampleStream(Stream):
                 else "起始电位下监测电流，静置读数不计入正式曲线、时间和电量。"
             )
         if self.scan:
-            self.info["坐标来源"] = "原厂扫描坐标，相对实际参比；非端子实测电位"
+            self.info["坐标来源"] = cv_reverse.SCAN_SOURCE
             self.info["扫描步长 / mV"] = float(fields["si"])
             if self.linear:
                 self.info["扫描段数"] = self.program["segments"]
@@ -863,7 +863,10 @@ class SampleStream(Stream):
                 "指令无独立回执，电极仍可能带电。主机接收时钟包含暂停，采样时间及电量只按实际收到的采样窗计算。"
             )
         if self.reverse and self.reverse.events:
-            items[0][0].metadata[cv_reverse.FIELD] = self.reverse.record(counts[0])
+            events = self.reverse.record(counts[0])
+            if events:
+                items[0][0].metadata[cv_reverse.FIELD] = events
+                items[0][0].metadata["坐标来源"] = cv_reverse.coordinate_source(events)
         if self.operator_stop:
             with self._point_lock:
                 evidence = self.operator_stop.record(counts[-1])

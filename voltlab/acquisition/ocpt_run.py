@@ -284,7 +284,13 @@ def _collect(
             if cancel():
                 series.update(partial_bytes=len(partial), partial_hex=partial.hex())
                 return False
-            chunk = port.read(frame.size - len(partial))
+            try:
+                chunk = port.read(frame.size - len(partial))
+            except Exception:
+                # A prior short read belongs to this window, not the later ESC tail.
+                if partial:
+                    series.update(partial_bytes=len(partial), partial_hex=partial.hex())
+                raise
             partial.extend(chunk)
             if inspect_partial is not None and chunk and len(partial) < frame.size:
                 # Do not defer multi-phase current protection until the final

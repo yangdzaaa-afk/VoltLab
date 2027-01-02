@@ -8,6 +8,42 @@ from voltlab.acquisition.decoders.adc import single
 
 FIELD = "CV 手动反扫"
 COMMAND = b"\x12"
+SCAN_SOURCE = "原厂扫描坐标，相对实际参比；非端子实测电位"
+
+
+def prefix_events(events, count):
+    """Events visible to a durable or bookmarked prefix, without editing the source."""
+    data = deepcopy([e for e in events if e["requested"] <= count])
+    if data and data[-1].get("sentAfter", 0) > count:
+        data[-1] = dict(requested=data[-1]["requested"], segment=data[-1]["segment"], state="queued")
+    elif data and "queuedBytes" in data[-1]:
+        event = data[-1]
+        clipped = count - event["sentAfter"]
+        if event["state"] == "interrupted" and clipped <= len(event["queuedBytes"]):
+            event["state"] = "draining"
+        event["queuedBytes"] = event["queuedBytes"][:clipped]
+        if event.get("appliedAfter", 0) > count:
+            del event["appliedAfter"]
+            event["state"] = "draining"
+    return data
+
+
+def coordinate_source(events):
+    """Describe host-side inference without attributing any measured terminal voltage."""
+    if events and events[-1]["state"] in ("sending", "draining", "interrupted", "write-failed"):
+        return (
+            f"第 {events[-1]['sentAfter']} 点后尝试发出反扫指令，未确认换向。"
+            "横轴由主机推算，非端子实测电位，请核对峰位。"
+        )
+    turns = [e for e in events if e["state"] == "inferred"]
+    if not turns:
+        return SCAN_SOURCE
+    turn = turns[-1]
+    return (
+        f"主机推算反扫 {len(turns)} 次。最近一次在第 {turn['sentAfter']} 点后发令，"
+        f"第 {turn['appliedAfter']} 点后接收队列为空，主机据此换向。"
+        "未逐点测量端子电位，实际转向点和末段电位可能偏移，请核对峰位。"
+    )
 
 
 def available(spec, fields):
@@ -74,32 +110,13 @@ class Control:
             self.events.append(self.pending)
 
     def coordinate_source(self):
-        """Describe the last host-side direction change, never infer voltage from current."""
         with self.lock:
-            turn = next(e for e in reversed(self.events) if e["state"] == "inferred")
-            return (
-                f"主机推算反扫 {self.applied} 次。最近一次在第 {turn['sentAfter']} 点后发令，"
-                f"第 {turn['appliedAfter']} 点后接收队列为空，主机据此换向。"
-                "未逐点测量端子电位，实际转向点和末段电位可能偏移，请核对峰位。"
-            )
+            return coordinate_source(self.events)
 
     def record(self, count, *, close=False):
         with self.lock:
             self.closed |= close
-            # The disk writer may trail reception by a few points. Do not
-            # advertise a turn beyond its own durable prefix.
-            data = deepcopy([e for e in self.events if e["requested"] <= count])
-            if data and data[-1].get("sentAfter", 0) > count:
-                data[-1] = dict(
-                    requested=data[-1]["requested"], segment=data[-1]["segment"], state="queued"
-                )
-            elif data and "queuedBytes" in data[-1]:
-                event = data[-1]
-                event["queuedBytes"] = event["queuedBytes"][: count - event["sentAfter"]]
-                if event.get("appliedAfter", 0) > count:
-                    del event["appliedAfter"]
-                    event["state"] = "draining"
-            return data
+            return prefix_events(self.events, count)
 
     def boundary(self, port, count, cancel):
         """Only on the USB reader, after every conversion in the displayed point passed."""

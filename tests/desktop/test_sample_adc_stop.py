@@ -16,7 +16,7 @@ from voltlab.experiments import sample_route
 from voltlab.workflow import sample_receipt, sessions, worklist
 
 
-def install(monkeypatch, tech, words, tail):
+def install(monkeypatch, tech, words, tail, *, read_error=False):
     seen = Event()
     step_transcript = sample_steps_peer.transcript
     steps = tech in ("ca", "cc", "step")
@@ -37,6 +37,8 @@ def install(monkeypatch, tech, words, tail):
                 if not seen.is_set():
                     seen.set()
                     return wire.words[words][:tail]
+                if read_error:
+                    raise OSError("synthetic partial ADC read failure")
                 wire.release.wait(0.01)
                 return b""
             return read(size)
@@ -124,3 +126,36 @@ def test_stop_keeps_only_full_windows(api, sample, monkeypatch, tech, points, sp
         series["conversions"] -= 1
         with pytest.raises(ValueError, match="采样窗"):
             sample_receipt.inspect(stored, current, items, opt, state, summary)
+
+
+@pytest.mark.parametrize("step,spare", [("1", 0), ("2", 1)])
+def test_cv_failed_read_retains_partial_before_escape(api, sample, monkeypatch, step, spare):
+    from hashlib import sha256
+
+    calls, rows = sample
+    row = scan("cv")
+    row["fields"].update(v="200", si=step)
+    native = sample_route.resolve(row)[0]
+    assert native.timing.mode == 4 and native.reads == 1 + spare
+    words = 3 * native.reads + spare
+    install(monkeypatch, "cv", words, 2, read_error=True)
+    rows[:] = [row, design()]
+    g = ok(api, "deviceQueueReview", dict(title="read failure", samples=rows))
+    p = confirmed(api, g)
+    _, result = finished(api, p, next_(api, p))
+    assert result["state"] == "stopped" and "synthetic partial ADC read failure" in result["error"]
+    assert result["done"] == 0 and not api.call("deviceQueueAdvance", p)["ok"]
+    (wire,) = calls
+    items, _, state = sessions.load(api._session.path)
+    assert state == "incomplete" and len(items[0][1][1]) == 3
+    trace = items[0][0].metadata["样品采集核查"]
+    series = trace["series"]
+    assert trace["closed"] and wire.at == len(wire.events)
+    assert series["failure"]["message"] == "synthetic partial ADC read failure"
+    prefix = b"".join(wire.words[words - spare : words])
+    split = wire.words[words][:2]
+    assert series.get("window_prefix_hex", "") == prefix.hex()
+    assert series["partial_bytes"] == trace["stop"]["partial_bytes"] == len(split)
+    assert series["partial_hex"] == trace["stop"]["partial_hex"] == split.hex()
+    assert series["unfinished_sha256"] == sha256(prefix + split).hexdigest()
+    assert series["conversions"] == words and series["received"] == 3
