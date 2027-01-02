@@ -30,6 +30,7 @@ function freeze(on) {
     'ports',
     'speed',
     'demo',
+    'trySignal',
   ])
     $(id).inert = on
   $('archive').title = on ? '在独立窗口浏览历史记录，当前记录保持原状态' : '浏览已保存的实验与分析记录'

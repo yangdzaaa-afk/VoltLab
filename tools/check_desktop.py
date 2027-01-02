@@ -468,7 +468,9 @@ def check_instrument(evaluate, until, click, loaded, request_close):
 def check_resistor(evaluate, until, click, loaded):
     click("#wave")
     evaluate("method('cv'); $('area').value='0.196'; $('ph').value='14'; true")
-    until(loaded + " && $('benchStart').getBoundingClientRect().height > 20", "可见的内置电阻入口")
+    until(loaded + " && $('benchStart').getBoundingClientRect().height === 0", "测量页不显示自检")
+    evaluate("$('stationTools').showModal(); true")
+    until("$('benchStart').getBoundingClientRect().height > 20", "在独立自检窗口选择内置电阻")
     click("#benchStart")
     until(
         "$('benchPort')?.value==='COM8' && $('benchBegin')?.disabled && $('benchSpot').hidden", "检查设置"

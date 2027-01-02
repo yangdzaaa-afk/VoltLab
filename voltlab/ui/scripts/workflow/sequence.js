@@ -1,6 +1,11 @@
 'use strict'
 const sequenceLabel = (zh, en) => typeof planLabel === 'function' ? planLabel(zh, en) : zh
 
+let sequenceRuntime = ''
+function sequenceTotal() {
+  return queue.length ? sequenceLabel(queue.length + ' 项', queue.length === 1 ? '1 item' : queue.length + ' items') + sequenceRuntime : ''
+}
+
 function openDesign(r, index = -1) {
   if (pendingScale) return
   rememberPlan()
@@ -13,8 +18,16 @@ function openDesign(r, index = -1) {
   associate(null)
   setBasis(r.basis)
   setPlanName(r.name)
-  text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
+  text('enqueue', edit < 0 ? sequenceLabel('加入序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
   switchView('wave')
+}
+
+function expandSequence(show) {
+  const list = $('sequenceRows')
+  const toggle = $('sequenceHeading')
+  if (!list || !toggle?.setAttribute) return
+  list.hidden = !show
+  toggle.setAttribute('aria-expanded', String(show))
 }
 
 function table(rows, info) {
@@ -22,12 +35,12 @@ function table(rows, info) {
   projectMenu.check()
   edit = -1
   macroOrigin = null
-  text('enqueue', sequenceLabel('加入实验序列', 'Add to sequence'))
+  text('enqueue', sequenceLabel('加入序列', 'Add to sequence'))
   $('queue').innerHTML = sequenceLabel('<tr><th>名称</th><th>方法</th><th>条件</th><th>时长</th><th>操作</th></tr>', '<tr><th>Name</th><th>Method</th><th>Conditions</th><th>Duration</th><th>Actions</th></tr>')
   if (!rows.length) {
     const td = $('queue').insertRow().insertCell()
     td.colSpan = 5
-    td.textContent = sequenceLabel('尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。', 'No experiments scheduled yet. Set parameters on the left, then add an experiment or multiple scan rates.')
+    td.textContent = sequenceLabel('用「加入序列」依次添加实验。', 'Use Add to sequence to queue experiments.')
   }
   rows.forEach((r, i) => {
     const tr = $('queue').insertRow()
@@ -64,7 +77,11 @@ function table(rows, info) {
         }),
       )
   })
-  text('total', sequenceLabel(rows.length + ' 项', rows.length + ' items'))
+  expandSequence(!!rows.length)
+  const seconds = info.every(s => Number.isFinite(s.duration))
+    ? info.reduce((sum, s, i) => sum + s.duration + Number(rows[i].delayBeforeS || 0), 0) : null
+  sequenceRuntime = seconds === null || !rows.length ? '' : ' · ' + time(seconds)
+  text('total', sequenceTotal())
   $('save').disabled = !rows.length
   $('trialQueue').disabled = !rows.length
   if ($('deviceQueue')) $('deviceQueue').disabled = !rows.length
@@ -95,7 +112,7 @@ function editWaiting(rows, index) {
     edit = draft.edit
     macroOrigin = draft.macroOrigin
     $('name').value = draft.name
-    text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
+    text('enqueue', edit < 0 ? sequenceLabel('加入序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
     projectMenu.check()
     $('box').close()
   }
@@ -103,7 +120,7 @@ function editWaiting(rows, index) {
   dialog(sequenceLabel('运行前人工等待', 'Manual wait before run'), [
     el(
       'p',
-      sequenceLabel('在第 ' + (index + 1) + ' 项（' + prior.name + '）之前等待人工确认。适用于连续试读和本机测量序列。', 'Wait for manual confirmation before item ' + (index + 1) + ' (' + prior.name + '). Applies to trials and local measurement sequences.'),
+      sequenceLabel('在第 ' + (index + 1) + ' 项（' + prior.name + '）开始前等待确认。', 'Wait for manual confirmation before item ' + (index + 1) + ' (' + prior.name + ').'),
     ),
     line(sequenceLabel('等待说明', 'Wait instruction'), note),
     el('p', sequenceLabel('确认准备就绪后再点击继续。关闭提示会停止序列。接线或保护范围变化时请重新核对方案。', 'Continue only when ready. Closing the prompt stops the sequence. Review the plan again if wiring or limits change.')),
@@ -196,7 +213,7 @@ function refreshSequenceLabels() {
     if (headers[i]) cell.textContent = sequenceLabel(...headers[i])
   })
   if (!queue.length && tableNode.rows[1]?.cells[0]) {
-    tableNode.rows[1].cells[0].textContent = sequenceLabel('尚未编排实验。设置左侧参数后，可加入单项或批量设置扫速。', 'No experiments scheduled yet. Set parameters on the left, then add an experiment or multiple scan rates.')
+    tableNode.rows[1].cells[0].textContent = sequenceLabel('用「加入序列」依次添加实验。', 'Use Add to sequence to queue experiments.')
   }
   queue.forEach((r, i) => {
     const row = tableNode.rows[i + 1]
@@ -217,6 +234,6 @@ function refreshSequenceLabels() {
     }
     if (removeButton) removeButton.textContent = sequenceLabel('移除', 'Remove')
   })
-  if ($('total')) text('total', sequenceLabel(queue.length + ' 项', queue.length + ' items'))
-  if ($('enqueue')) text('enqueue', edit < 0 ? sequenceLabel('加入实验序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
+  if ($('total')) text('total', sequenceTotal())
+  if ($('enqueue')) text('enqueue', edit < 0 ? sequenceLabel('加入序列', 'Add to sequence') : sequenceLabel('保存修改', 'Save changes'))
 }

@@ -548,7 +548,6 @@ function updateSelection() {
   $('options').hidden = !kind
   $('export').hidden = !kind
   $('resultTitle').hidden = !kind
-  $('next').hidden = !!kind
   $('same').title = libraryLabel('在搜索结果中选择同方法、同通道的曲线', "Select curves from the same method and channel in search results")
   $('connect').disabled = !kind || passive
   $('connect').hidden = passive

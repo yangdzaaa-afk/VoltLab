@@ -17,7 +17,6 @@ async function ports() {
   profile.hidden = true
   const nodes = [
     el('p', report),
-    btn(toolsLabel('工作站检查与方法进度…', "Workstation check and method status…"), instrumentDialog),
     el('p', toolsLabel('下方诊断使用本机 USB 串口。实测前请保持电极夹脱离电解池。', "The diagnostics below use the local USB serial port. Keep the electrode clips disconnected from the electrochemical cell before testing.")),
     btn(toolsLabel('无源电阻恢复空闲…', 'Restore idle with passive resistor…'), async () => {
       const result = await api('resistorIdleRecovery', {})
@@ -277,6 +276,18 @@ async function recordRetentionSettings() {
   )
   dialog(toolsLabel('记录与恢复设置', "Record and recovery settings"), nodes)
 }
+function instrumentMenu() {
+  const actions = []
+  if (view === 'wave' && !$('sampleConnection').hidden) {
+    actions.push(btn(toolsLabel('接线与保护…', 'Connection and limits…'), () => {
+      $('box').close()
+      $('sampleConnection').click()
+    }))
+  }
+  actions.push(btn(toolsLabel('USB 连接诊断…', 'USB diagnostics…'), ports))
+  dialog(toolsLabel('仪器 · CHI660E', 'Instrument · CHI660E'), actions)
+}
+
 function tools() {
   const exchange = btn(uiLanguage.label('CHI TXT 交换…（CV、LSV、i–t、EIS）', 'CHI TXT exchange… (CV, LSV, i–t, EIS)'), exportChiCvDialog)
   exchange.disabled = !chiExchangeAvailable()
@@ -295,12 +306,6 @@ function tools() {
     exchange,
     btn(uiLanguage.label('恢复中断的实验…', 'Recover interrupted experiment…'), recoveryDialog),
     btn(uiLanguage.label('查看原厂设置…', 'View CHI settings…'), inspectPreferences),
-    btn(uiLanguage.label('离线分块接收…', 'Offline chunked reception…'), signalInput.open),
-    btn(uiLanguage.label('离线接收核对…', 'Offline reception check…'), receiveTests),
-    btn(uiLanguage.label('USB 端口检查', 'USB port check'), ports),
     btn(uiLanguage.label('使用帮助与公式试算　F1', 'Help and calculations　F1'), () => helpDesk.open('start')),
-    el('p', toolsLabel('期刊图使用本机预设，图形设置中可以选择单栏或双栏，也可自定坐标范围。', "Publication figures use local presets. Choose single or double column and set custom axis ranges in Figure settings.")),
-    el('p', toolsLabel('回放使用已打开的数据。USB 可检查开路输入或内置电阻，请保持电极夹断开。', "Playback uses opened data. USB checks open-circuit inputs or internal resistors; keep electrode clips disconnected.")),
-    el('p', toolsLabel('预置参比按 0–60 °C 表值插算。实测总偏移已含 pH 项，不再重复换算。', "Preset reference conversion interpolates tabulated values from 0–60 °C. A measured total offset already includes pH; do not apply it again.")),
   ])
 }

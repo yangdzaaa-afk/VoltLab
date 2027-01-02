@@ -7,7 +7,16 @@ async function init() {
     text('pct', $('limit').value + '%')
     schedule(90)
   }
-  bind('ports', ports)
+  bind('ports', instrumentMenu)
+  bind('offlineBlocks', () => signalInput.open())
+  bind('offlineTests', receiveTests)
+  $('helpWindow').addEventListener('click', event => {
+    if (event.target.closest('#demo,#trySignal')) $('helpWindow').close()
+  }, true)
+  bind('sequenceHeading', () => expandSequence($('sequenceRows').hidden))
+  $('stationTools').addEventListener('click', event => {
+    if (event.target.closest('section button')) $('stationTools').close()
+  }, true)
   bind('benchStart', instrumentDialog)
   bind('runPlanBench', plannedInstrumentDialog)
   bind('runPlanSample', plannedSampleDialog)
@@ -26,7 +35,7 @@ async function init() {
   bind('curve', () => switchView('curve'))
   setupLibrary()
   bind('series', series)
-  bind('importMacro', () => importMacro())
+  bind('importMacro', () => { if (!playing && !pendingScale) return importMacro() })
   bind('save', async () => status(await api('savequeue', queue)))
   bind('load', async () => {
     if (queue.length && !confirm('替换当前实验序列？')) return

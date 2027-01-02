@@ -31,6 +31,10 @@ const projectMenu = (() => {
       queue.length + ' 项实验　' + files.length + ' 条曲线' + (dirty ? '　有更改' : ''),
     )
     $('projectSave').disabled = playing || busy || pendingScale
+    for (const id of ['bring', 'importMacro']) {
+      const control = $(id)
+      if (control) control.disabled = playing || busy || pendingScale || (historyAnalysis && id === 'importMacro')
+    }
     text(
       'projectHint',
       playing
@@ -176,6 +180,9 @@ const projectMenu = (() => {
         guard(() => open(true))
       }
     }
+    panel.addEventListener('click', event => {
+      if (event.target.closest?.('#bring,#importMacro')) close()
+    }, true)
     bind('projectSave', () => action(save))
     bind('projectOpen', () => action(() => api('projectOpen')))
     bind('projectNew', () => action(() => api('projectNew')))

@@ -184,21 +184,6 @@ body:not(.planView) #lower,
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#next {
-  margin-top: 24px;
-  border-top: 1px solid var(--line);
-}
-#next button {
-  width: 100%;
-  margin-bottom: 8px;
-}
-body:not(.planView) #next {
-  margin-top: 8px;
-}
-body:not(.planView) #next h2,
-body:not(.planView) #bring {
-  display: none;
-}
 #notes article > div {
   display: flex;
   gap: 10px;

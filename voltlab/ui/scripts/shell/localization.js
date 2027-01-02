@@ -193,13 +193,12 @@ const uiLanguage = (() => {
     const profile = await api('readUiLanguage')
     const choice = select([
       ['zh-CN', '简体中文（默认）'],
-      [preview, 'English interface preview · 部分英文'],
+      [preview, 'English'],
     ])
     choice.value = profile.language
     choice.setAttribute('aria-label', '界面语言 / Interface language')
     const nodes = [
-      el('p', '中文仍是完整界面。English interface preview translates the static workspace, controls and method names, with additional localized workflows.'),
-      el('p', '部分动态提示、仪器安全提示、后端分析结果和部分生成的帮助详情仍为中文。Some generated messages, instrument safety details, backend results and generated help details remain Chinese. Scientific data, axis units and sample names are not changed.'),
+      el('p', '部分仪器提示、分析结果和帮助仍以中文显示。Some instrument messages, analysis results and help are in Chinese.'),
       line('界面语言 / Interface language', choice),
     ]
     if (profile.warning) nodes.push(el('p', profile.warning))
@@ -207,6 +206,11 @@ const uiLanguage = (() => {
       const saved = await api('setUiLanguage', { language: choice.value })
       current = saved.language
       apply()
+      if (typeof refreshSampleEntry === 'function' && view === 'wave' && !playing && !watching) {
+        text('plotName', methodName(tech, methods[tech][0]) + label(' · 设定波形', ' · Set waveform'))
+        void refreshSampleEntry()
+        schedule(0)
+      }
       $('box').close()
       tools()
     }))

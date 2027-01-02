@@ -151,7 +151,8 @@ function method(k, values = {}, entryBasis = null) {
   const rememberStatus = el('small', '')
   rememberStatus.id = 'confirmedPlanStatus'
   const confirmation = line('', remember)
-  $('inputs').prepend(confirmation, rememberStatus)
+  confirmation.classList.add('planMemory')
+  $('inputs').append(confirmation, rememberStatus)
   syncConfirmedPlanConditions()
   if (['it', 'be'].includes(k)) {
     const cutoff = $('field_charge')
@@ -204,7 +205,7 @@ function pick(k) {
   // Fresh values default to RHE only if all relevant fields are present.
   // Preserve the tag of a saved draft, even if its reference is incomplete.
   setBasis(draft?.basis || (canUseRhe(planConditions().ref) ? 'rhe' : 'raw'))
-  text('enqueue', planLabel('加入实验序列', 'Add to sequence'))
+  text('enqueue', planLabel('加入序列', 'Add to sequence'))
   if (draft && !draft.automaticName && draft.name) setPlanName(draft.name)
   else setPlanName(nextPlanName(k), true)
   switchView('wave')

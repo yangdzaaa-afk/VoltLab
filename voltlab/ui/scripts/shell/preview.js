@@ -30,7 +30,6 @@ function switchView(v) {
     updateSelection()
   } else {
     showResistor(false)
-    $('next').hidden = false
     $('resultTitle').hidden = false
     $('measureNote').hidden = true
     text('plotName', previewMethodName(tech, methods[tech][0]) + previewLabel(' · 设定波形', " · Set waveform"))
@@ -192,7 +191,7 @@ function schedule(ms = 220, retain = false) {
   text('shift', internalSelection() ? previewLabel('内置电阻 · 不换算 RHE', "Internal resistor · No RHE conversion") : 'RHE …')
   clearMetrics()
   for (const line of $('files').children) line.style.removeProperty('--series')
-  text('source', view === 'wave' ? previewLabel('设定值 · 未采集', "Set values · No acquisition") : previewLabel('文件数据', "File data"))
+  text('source', view === 'wave' ? '' : previewLabel('文件数据', "File data"))
   $('play').disabled = view === 'wave' || !payload().ids.length
   timer = setTimeout(async () => {
     try {
@@ -233,26 +232,34 @@ function schedule(ms = 220, retain = false) {
         text(
           'shift',
           d.shift == null
-            ? previewLabel('原始参比电位 · RHE 偏移未知', "Raw reference potential · Unknown RHE offset")
+            ? previewLabel('相对参比电极', 'Potential vs. reference')
             : currentBasis === 'rhe'
               ? previewLabel('RHE 输入 · 实际 E参比 = RHE ', "RHE input · Actual E_ref = RHE ") + signed(-d.shift) + ' V'
               : previewLabel('原始参比输入 · RHE = E参比 ', "Raw reference input · RHE = E_ref ") + signed(d.shift) + ' V',
         )
         plotNav.shown(d.geometry, [d.unit, d.axis])
         image(d.img)
-        text('resultTitle', previewLabel('电位对照 / V', "Potential comparison / V"))
-        const table = el('table', '')
-        table.innerHTML = previewLabel('<tr><th>设定</th><th>RHE</th><th>参比</th></tr>', '<tr><th>Setting</th><th>RHE</th><th>Reference</th></tr>')
-        for (const [key, vs] of Object.entries(d.values)) {
-          const tr = table.insertRow()
-          for (const s of [
-            fieldName(tech, key).split(' /')[0],
-            ...vs.map((v) => (v == null ? '—' : (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4))),
-          ])
-            tr.insertCell().textContent = s
+        const keys = Object.keys(d.values)
+        const showRhe = keys.some(k => d.values[k][0] != null)
+        text('resultTitle', keys.length
+          ? previewLabel('电位 / V', 'Potential / V')
+          : previewLabel('采集参数', 'Acquisition'))
+        if (keys.length) {
+          const table = el('table', '')
+          table.className = 'setpointTable'
+          const header = el('tr', '')
+          header.append(el('th', previewLabel('设定', 'Setting')))
+          if (showRhe) header.append(el('th', 'RHE'))
+          header.append(el('th', previewLabel('参比', 'Reference')))
+          table.append(header)
+          for (const key of keys) {
+            const tr = table.insertRow()
+            tr.insertCell().textContent = fieldName(tech, key).split(' /')[0]
+            for (const v of d.values[key].slice(showRhe ? 0 : 1))
+              tr.insertCell().textContent = v == null ? '—' : String(Number(v.toFixed(6)))
+          }
+          $('notes').append(table)
         }
-        if (Object.keys(d.values).length) $('notes').append(table)
-        else text('notes', previewLabel('当前方法无固定电位设定', "No fixed potential setting for this method"))
         planReport(d)
         const duration =
           d.duration != null
@@ -265,8 +272,8 @@ function schedule(ms = 220, retain = false) {
                   ? previewLabel('正式段计时截止', 'Timed main stage')
                   : previewLabel('时长待定', "Duration undetermined")
         $('readout').append(el('b', code(tech)), el('span', d.note), el('b', duration))
-        text('hint', previewLabel('仅显示实验设定，未向仪器发送指令。', "Experiment settings only; no instructions were sent to the instrument."))
-        status(previewLabel('离线编排　·　', "Offline setup　·　") + previewMethodName(tech, methods[tech][0]) + '　·　' + d.axis)
+        text('hint', '')
+        status(previewLabel('实验设计　·　', 'Experiment　·　') + previewMethodName(tech, methods[tech][0]))
       } else {
         text('resultTitle', $('mode').value === 'window' ? previewLabel('区间结果', "Range results") : previewLabel('分析结果', "Analysis results"))
         $('measureNote').classList.remove('pending')

@@ -71,8 +71,9 @@ def test_every_authored_chinese_static_label_has_an_explicit_english_pair():
     for node in markup():
         attrs = node["attrs"]
         if attrs.get("id") == "languagePreview":
-            # The intentionally bilingual partial-coverage warning is not localized.
-            assert "English interface preview" in "".join(node["text"])
+            # Show the short language code, with the scope of translation in its tooltip.
+            assert "".join(node["text"]) == "EN"
+            assert "in Chinese" in attrs["title"]
             continue
         text = [part for part in node["text"] if HAN.search(part)]
         fields = dict((attr, attrs[attr]) for attr in ATTRS if HAN.search(attrs.get(attr) or ""))

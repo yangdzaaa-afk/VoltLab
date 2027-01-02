@@ -48,6 +48,9 @@ const planCatalogLabels = Object.freeze({
   "调制频率 / Hz": "Modulation frequency / Hz",
   "调制参数 / rpm": "Modulation parameter / rpm",
   "阶跃次数": "Number of steps",
+  "阶跃时长处理": "Step timing",
+  "保持输入时长": "Keep requested duration",
+  "按原厂取完整采样窗": "Use complete sampling windows",
   "每步时长 / s": "Step duration / s",
   "终止电流比 / %": "Current cutoff ratio / %",
   "预电解电位 / V": "Pre-electrolysis potential / V",
@@ -208,7 +211,7 @@ function syncConfirmedPlanConditions() {
     note.title = planLabel('上次确认 ' + when + '；再次确认才更新。', 'Last confirmed ' + when + '; confirm again to update.')
   } else {
     note.textContent =
-      planConditionsReadIssue || planLabel('尚未记住实验条件。原始参比可直接编排；RHE 需填写有效换算条件。', 'No experiment conditions remembered. Raw reference plans can be prepared directly; RHE requires valid conversion conditions.')
+      planConditionsReadIssue || ''
     note.title = planLabel('只记住明确确认的实验条件，不应用到历史数据。', 'Only explicitly confirmed experiment conditions are remembered; never applied to historical data.')
   }
 }
@@ -385,107 +388,39 @@ async function changeScale() {
   }
 }
 function planAcquisitionInfo(program) {
-  const box = el('details', '')
-  const labels = {
-    'internal-resistor-only': planLabel('内置电阻', 'Internal resistor'),
-    'external-we1-only': planLabel('WE1 模拟池', 'WE1 dummy'),
-    'we1-dummy-only': planLabel('WE1 模拟池', 'WE1 dummy'),
-    'detached-input-only': planLabel('断夹输入', 'Detached input'),
-  }
-  const matches = program.routes.filter(route => route.matches).map(route => labels[route.scope])
+  // A protocol description is not a user action. Only expose conditions that
+  // affect acquisition, including a rejected setting on an otherwise valid plan.
   const sample = program.samplePlan
-  const heading = sample
-    ? sample.matches
-      ? program.method === 'PSA'
-        ? planLabel('样品参数可审核 · 按仪器结束标记截止', 'Reviewable sample plan · device endpoint')
-        : planLabel('样品参数可审核 · 最多 ', 'Reviewable sample plan · up to ') + sample.points + planLabel(' 点', ' points')
-      : planLabel('样品参数暂不支持 · 查看原因', 'Unsupported sample settings · see why')
-    : matches.length
-    ? planLabel('参数匹配 · ', 'Settings match · ') + matches.join(' / ')
-    : planLabel('仅预览 · 查看未匹配原因', 'Preview only · see why')
-  box.append(el('summary', heading))
-  const info = el('dl', '')
-  info.className = 'planRecording'
-  const add = (name, value) => info.append(el('dt', name), el('dd', value))
-  add(planLabel('设计参数', 'Editor'), program.method + ' · ' + program.fieldCount + planLabel(' 项', ' fields'))
-  const encoding = program.encoding === 'primary'
-    ? planLabel('已生成 · 槽位 ', 'Encoded · slot ') + program.primarySlots.join(' / ')
-    : ['calibration', 'calibration-required'].includes(program.encoding)
-      ? planLabel('待本机标定', 'Calibration needed')
-      : planLabel('未映射', 'Unmapped')
-  add(planLabel('原厂主请求', 'Primary request'), encoding)
-  if (program.readout === 'buffered') {
-    add(planLabel('读数方式', 'Readout'), planLabel('仪器缓冲后回读', 'Instrument buffer'))
-    add(planLabel('缓冲上限', 'Buffer capacity'), program.bufferPoints.toLocaleString() + planLabel(' 点', ' points'))
-  }
-  if (program.method === 'HMV' && program.rotationTableWords) {
-    const rpm = value => Number(value.toPrecision(6))
-    add(planLabel('目标转速范围', 'Target rotation range'), rpm(program.rotationMinRPM) + ' – ' + rpm(program.rotationMaxRPM) + ' rpm')
-    add(planLabel('调制计划', 'Modulation'), program.rotationTableWords + planLabel(' 个设定值/周期 · 每步 ', ' settings/cycle · ') + program.periodCount + planLabel(' 周期', ' cycles/step'))
-  }
-  if (program.method === 'PSA' && program.ending === 'device-tagged-end') {
-    add(planLabel('原始参比电位', 'Original reference'), program.depositionV + ' → ' + program.endpointV + ' V')
-    add(planLabel('沉积时长', 'Deposition'), program.depositionSeconds + ' s')
-    add(planLabel('溶出电流幅值与间隔', 'Stripping magnitude and interval'), program.strippingCurrentMA + ' mA · ' + Number((program.strippingIntervalSeconds * 1000).toPrecision(9)) + ' ms')
-    add(planLabel('溶出截止', 'Stripping end'), planLabel('仪器结束包 · 仅预览 ', 'Device end marker · preview only ') + program.previewOnlySeconds + ' s')
-  }
-  if (sample) {
-    add(planLabel('样品测量', 'Sample measurement'), sample.matches
-      ? planLabel('请在样品测量区核对接线与保护', 'Check connection and limits in Sample measurement')
-      : sample.reason)
-    box.append(info)
-    return box
-  }
-  add(planLabel('台架检查', 'Fixture checks'), matches.length ? matches.join(' / ') : planLabel('暂无匹配驱动', 'No matching driver'))
-  const evidence = {
-    'editor-we1': program.method === 'HMV'
-      ? planLabel('WE1 零转速正反向及重开', 'WE1 both directions at 0 rpm and reopen')
-      : planLabel('WE1 方案采集及重开', 'WE1 editor run and reopen'),
-    'fixed-detached': planLabel('仅断夹检查', 'Detached test only'),
-  }
-  add(planLabel('本方法实测', 'Method tested'), evidence[program.methodEvidence] || planLabel('待验证', 'Pending'))
-  box.append(info)
-  for (const message of [program.reason, program.required, program.routeError, ...program.notes]) {
-    if (message) box.append(el('p', message))
-  }
-  for (const route of program.routes) {
-    if (!route.matches) box.append(el('p', labels[route.scope] + ' · ' + route.reason))
-  }
-  box.append(el('p', planLabel(
-    '这里仅列出台架验证范围。样品驱动状态见样品测量区。',
-    'Fixture results cover selected settings only. See Sample measurement for driver status.',
-  )))
-  return box
+  if (sample?.matches !== false) return null
+  const warn = el('p', sample.reason || planLabel('请调整当前参数后再测量。', 'Adjust the settings before measuring.'))
+  warn.className = 'caution'
+  return warn
 }
 
 function samplePreparation(nominal) {
   const info = el('dl', '')
   info.className = 'planRecording'
   const add = (zh, en, value) => info.append(el('dt', planLabel(zh, en)), el('dd', value))
-  const number = value => String(Number(value.toPrecision(12)))
-  const unit = (value, suffix) => number(value) + ' ' + suffix
+  const unit = (value, suffix) => Number(value.toPrecision(10)) + ' ' + suffix
+  const seconds = value => value > 0 && value < 1 ? unit(value * 1000, 'ms') : unit(value, 's')
   if (nominal.cutoff) {
-    add('实际恒电位（原始参比）', 'Hold potential (raw reference)', unit(nominal.setpointV, 'V'))
-    const cutoff = nominal.cutoff
-    add('采集截止目标', 'Acquisition cutoff target', unit(cutoff.timeS, 's') +
-      (cutoff.chargeC == null
-        ? ''
-        : planLabel(' 或 |Q| ≥ ', ' or |Q| ≥ ') + unit(cutoff.chargeC, 'C') + planLabel('（先达到）', ' (whichever comes first)')))
+    if (nominal.cutoff.chargeC != null)
+      add('截止电量 |Q|', 'Charge limit |Q|', unit(nominal.cutoff.chargeC, 'C'))
   } else {
     if (nominal.openCircuitCenter)
-      add('实测开路电位居中 · 扫描跨度', 'Span centered on measured OCP', unit(Math.abs(nominal.openCircuitSpanV), 'V'))
-    else add('实际起点 → 最终终点（原始参比）', 'Start → final endpoint (raw reference)', unit(nominal.startV, 'V') + ' → ' + unit(nominal.endV, 'V'))
-    if (nominal.segments != null)
-      add('设定扫描下限 / 上限（原始参比）', 'Configured lower / upper sweep limits (raw reference)', unit(nominal.lowV, 'V') + ' / ' + unit(nominal.highV, 'V'))
-    add('起始扫描方向', 'Initial scan direction', nominal.direction === 'increasing'
-      ? planLabel('正向（电位升高）', 'Increasing potential')
-      : planLabel('反向（电位降低）', 'Decreasing potential'))
-    add('扫速 · 步长', 'Scan rate · increment', unit(nominal.scanRateVPerS * 1000, 'mV/s') + ' · ' + unit(nominal.stepV * 1000, 'mV'))
+      add('开路电位居中 · 跨度', 'Span about OCP', unit(Math.abs(nominal.openCircuitSpanV), 'V'))
+    else
+      add('起止电位（参比）', 'Start / end vs. ref.', Number(nominal.startV.toPrecision(10)) + ' → ' + unit(nominal.endV, 'V'))
+    add('起扫方向', 'Direction', nominal.direction === 'increasing'
+      ? planLabel('正向', 'Increasing') : planLabel('负向', 'Decreasing'))
+    add('扫速', 'Scan rate', unit(nominal.scanRateVPerS * 1000, 'mV/s'))
+    add('电位间隔', 'Increment', unit(nominal.stepV * 1000, 'mV'))
   }
-  add('名义采样间隔', 'Nominal sample interval', unit(nominal.intervalS, 's'))
-  add('名义采集时间上限（不含静置）', 'Nominal acquisition limit (excluding quiet time)', unit(nominal.acquisitionDurationS, 's'))
-  add('静置 · 总时长上限', 'Quiet time · total time limit', unit(nominal.quietS, 's') + ' · ' + unit(nominal.durationS, 's'))
-  add('名义点数上限（每通道）', 'Nominal point limit (per channel)', nominal.sampleCount.toLocaleString())
+  add('采样间隔', 'Sampling interval', seconds(nominal.intervalS))
+  if (nominal.quietS > 0) add('静置', 'Quiet time', seconds(nominal.quietS))
+  const limited = nominal.cutoff?.chargeC != null
+  add(limited ? '最长采集' : '采集时间', limited ? 'Time limit' : 'Acquisition', seconds(nominal.acquisitionDurationS))
+  add(limited ? '最多采样点' : '预计采样点', limited ? 'Max. points' : 'Expected points', nominal.sampleCount.toLocaleString())
   return info
 }
 
@@ -500,35 +435,11 @@ function planReport(d) {
       old.append(el('p', (planCatalogLabel(defs[key]?.[0] || key)) + '　' + value))
     extra.append(old)
   }
-  if (d.nativeProgram) extra.append(planAcquisitionInfo(d.nativeProgram))
-  if (d.coordinateAudit) {
-    const audit = d.coordinateAudit
-    const summary = el('details', '')
-    summary.open = Boolean(d.samplePreparation)
-    summary.append(el('summary', planLabel('实际设定与默认显示标度（仅预览）', 'Physical setpoints and default display scales (preview only)')))
-    if (d.samplePreparation) {
-      summary.append(samplePreparation(d.samplePreparation))
-      summary.append(el('p', planLabel('此处仅预览计划，尚未检查接线、量程和保护条件。', 'Plan preview only. Wiring, range and limits have not been checked.')))
-    }
-    summary.append(el('p', audit.referenceOffsetV == null
-      ? planLabel('参比条件未完整：原始电位，不推断 RHE。', 'Reference incomplete: original volts, no inferred RHE.')
-      : planLabel('E_RHE = E_raw + ', 'E_RHE = E_raw + ') + audit.referenceOffsetV.toPrecision(8) + ' V'))
-    summary.append(el('p', (audit.displayCurrentBasis === 'density'
-      ? planLabel('默认按记录的面积显示电流密度。', 'Default display uses the recorded area for current density.')
-      : planLabel('没有面积：默认绝对电流。', 'No area: default absolute current.')) +
-      planLabel(' 以下为原始参比及绝对电流设定，不代表已获真实样品采集授权。', ' Below are raw-reference and absolute-current setpoints, not authorization for sample acquisition.')))
-    const resolved = el('dl', '')
-    resolved.className = 'planRecording'
-    for (const [key, value] of Object.entries(audit.operationalPlan.fields)) {
-      if (String(value).trim() === '') continue
-      resolved.append(el('dt', planCatalogLabel(defs[key]?.[0] || key)), el('dd', String(value)))
-    }
-    if (d.samplePreparation) {
-      const all = el('details', '')
-      all.append(el('summary', planLabel('完整原始参比参数', 'All raw-reference settings')), resolved)
-      summary.append(all)
-    } else summary.append(resolved)
-    extra.append(summary)
+  const issue = d.nativeProgram && planAcquisitionInfo(d.nativeProgram)
+  if (issue) extra.append(issue)
+  const audit = d.coordinateAudit
+  if (d.samplePreparation) {
+    extra.append(el('h3', planLabel('采集参数', 'Acquisition')), samplePreparation(d.samplePreparation))
   }
   if (d.recording.length) {
     const details = el('dl', '')
@@ -537,22 +448,39 @@ function planReport(d) {
     extra.append(details)
   }
   for (const warning of d.warnings) {
+    if (warning === issue?.textContent) continue
     const p = el('p', warning)
     p.className = 'caution'
     extra.append(p)
   }
-  if (d.samples != null)
-    extra.append(
-      el(
-        'strong',
-        (d.stopCondition?.timeLimitS != null ? planLabel('最多预览记录 ', 'Preview limit: ') : planLabel('预计记录 ', 'Expected: ')) +
-          d.samples.toLocaleString('zh-CN') +
-          (d.recording.length ? planLabel(' 点', ' points') : planLabel(' 点 / 通道', ' points / channel')),
-      ),
-    )
+  if (!d.samplePreparation && d.samples != null) {
+    const count = d.samples.toLocaleString()
+    extra.append(el('strong', d.stopCondition?.timeLimitS != null
+      ? planLabel('预计上限 ' + count + ' 点', 'Up to ' + count + ' points')
+      : planLabel('预计采样 ' + count + ' 点', 'Expected ' + count + ' points')))
+  }
+  if (audit) {
+    const all = el('details', '')
+    const resolved = el('dl', '')
+    resolved.className = 'planRecording'
+    for (const [key, value] of Object.entries(audit.operationalPlan.fields)) {
+      if (String(value).trim() === '') continue
+      const text = typeof value === 'string' && String(Number(value)) !== 'NaN'
+        ? String(Number(value)) : String(value)
+      const option = choices[key]?.find?.(pair => pair[0] === value)
+      resolved.append(el('dt', fieldName(tech, key)), el('dd', option ? planCatalogLabel(option[1]) : text))
+    }
+    all.append(el('summary', planLabel('仪器参数', 'Instrument settings')))
+    if (audit.referenceOffsetV != null)
+      all.append(el('p', 'E (RHE) = E (ref) ' + signed(audit.referenceOffsetV) + ' V'))
+    if (audit.displayCurrentBasis === 'density')
+      all.append(el('p', planLabel('按电极面积显示电流密度。', 'Current density uses the electrode area.')))
+    all.append(resolved)
+    extra.append(all)
+  }
   if (d.phases.length) {
     const phases = el('details', '')
-    phases.open = d.phases.length <= 6
+    phases.open = !d.samplePreparation && d.phases.length <= 4
     const summary = el('summary', planLabel('时序 · ' + d.phases.length + ' 个阶段', 'Timing · ' + d.phases.length + ' phases'))
     phases.append(summary)
     for (const [title, sec, desc, count] of d.phases) {
@@ -566,22 +494,12 @@ function planReport(d) {
     }
     extra.append(phases)
   }
-  if (d.nativeLongItAudit) {
-    const a = d.nativeLongItAudit
-    const detail = el('details', '')
-    detail.open = true
-    detail.append(el('summary', planLabel('24 小时 i-t · 离线核对', '24 h i-t · offline verification')))
-    detail.append(el('p', planLabel('点数 ', 'Points ') + a.plannedCount.toLocaleString() + planLabel(' · 模式5 · 5字节读数 · 除数 ', ' · Mode 5 · 5-byte readings · Divider ') + a.adcDivider))
-    if (a.chargeRequested) {
-      detail.append(el('p', planLabel('设有电量截止，实际点数可能更少。此阈值未按 24 小时方案验证。', 'A charge cutoff can reduce the number of readings. This threshold has not been verified for the 24 h plan.')))
-    } else if (a.syntheticVltRawRoundTrip) {
-      detail.append(el('p', planLabel('合成数据已逐点核对原厂计算结果。VLT 重开保留全部原码。', 'Synthetic data matched the native calculations point by point. The reopened VLT retained every raw word.')))
-    }
-    detail.append(el('p', planLabel('真机长时采集、停止和故障恢复待验证。此方案仅供预览。', 'Long runs, stop and recovery on hardware are pending verification. This plan is preview only.')))
-    extra.append(detail)
+  if (d.notes.length) {
+    const tips = el('details', '')
+    tips.append(el('summary', planLabel('方法说明', 'Method notes')))
+    for (const msg of d.notes) tips.append(el('p', msg))
+    extra.append(tips)
   }
-  for (const msg of d.notes) extra.append(el('p', msg))
-  extra.append(el('small', planLabel('600E 系列手册 · PDF 第 ' + d.page + ' 页', '600E series manual · PDF page ' + d.page)))
   box.append(extra)
   $('detail').hidden = ![
     'cv',
@@ -645,7 +563,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
-      node.title = planLabel('主机逐点累积有符号电量，绝对值达到此值即请求停止。真实样品电量截止尚未实测，运行能力以样品驱动审核为准。', 'The host sums signed charge and requests a stop when its magnitude reaches this limit. Real sample cutoff has not been validated. Actual capability depends on the sample driver review.')
+      node.title = planLabel('累计电量绝对值达到设定值时停止。', 'Stops when net charge reaches this magnitude.')
     }
     if (tech === 'eis' && ['ppd', 'avgHigh', 'avgLow', 'sens'].includes(key)) {
       node.title = planLabel('输入一个共用值，或打开分频段设置。', 'Enter a common value or open Frequency bands.')
@@ -679,7 +597,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   }
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
-    ? planLabel('时长和累计电量截止可同时设置。运行时须核对实际驱动是否支持电量截止。', 'Duration and accumulated charge cutoff can both be set. The acquisition driver must support the selected charge limit.')
+    ? planLabel('达到时长或累计电量时结束。', 'Stops at the first time or charge limit.')
     : planLabel('正式段逐窗判断运行时间、电流比和电量，任一达到即截止。预览时长和保护上限分开设置。', 'The first run-time, current-ratio or charge limit reached at a complete main-stage window ends the run. Preview duration and guard are separate.')
   const current = $('currentBasis')
   if (current) {

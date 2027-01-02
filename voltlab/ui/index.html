@@ -53,9 +53,9 @@
       aria-haspopup="true"
       aria-expanded="false"
       aria-controls="projectMenu"
-      title="项目 · 新建、打开或保存整个工作区" data-ui-title="New, open or save a project" data-ui-text="Project"
+      title="项目 · 新建、打开或保存整个工作区" data-ui-title="New, open or save a project" data-ui-text="File"
     >
-      项目
+      文件
     </button>
     <nav>
       <button id="wave" title="实验设计  Alt+1" data-ui-title="Experiment design  Alt+1" data-ui-text="Experiment">实验设计</button
@@ -65,13 +65,15 @@
     ><button id="archive" data-ui-text="History">历史记录</button> <i class="divider"></i><button id="quant" data-ui-text="Quantitation">定量分析</button
     ><button id="circuits" data-ui-text="Circuits">等效电路</button><button id="cvSim" data-ui-text="CV simulation">CV 模拟</button
     ><button id="more" data-ui-text="Tools">工具</button> <span class="spacer"></span
-    ><button id="ports" title="查看连接、诊断与空载采集" data-ui-title="Inspect connection, diagnostics and open-input acquisition"><em></em><span>CHI660E　</span>USB</button>
+    ><button id="ports" title="连接与保护设置、USB 诊断" data-ui-title="Connection, limits and USB diagnostics"><em></em><span data-ui-text="Instrument">仪器</span>CHI660E</button>
   </header>
   <section id="projectMenu" hidden aria-label="项目" data-ui-aria-label="Project">
     <div><strong id="projectName"></strong><small id="projectSummary"></small></div>
     <button id="projectNew" data-ui-text="New project">新建项目<kbd>Ctrl+N</kbd></button>
     <button id="projectOpen" data-ui-text="Open file…">打开文件…<kbd>Ctrl+Shift+O</kbd></button>
     <button id="projectSave" data-ui-text="Save project as…">项目另存为…<kbd>Ctrl+S</kbd></button>
+    <button id="bring" data-ui-text="Import data…">导入数据…</button>
+    <button id="importMacro" data-ui-text="Import macro…">导入宏…</button>
     <div id="projectList" hidden></div>
     <p id="projectHint"></p>
   </section>
@@ -143,17 +145,8 @@
       <form id="form">
         <div id="planIdentity">
           <h2 id="caption"></h2>
-          <button type="button" id="trySignal" title="用该方法的合成数据体验接收和分析，不连接仪器" data-ui-title="Try reception and analysis with synthetic data; no instrument connection" data-ui-text="Try simulated curve">
-            试读曲线
-          </button>
+          <button type="button" id="sampleConnection" hidden data-ui-text="USB &amp; limits">接线与保护</button>
         </div>
-        <section id="sampleEntry" aria-labelledby="sampleHeading">
-          <strong id="sampleHeading" data-ui-text="Sample measurement">样品测量</strong>
-          <button type="button" id="sampleConnection" hidden data-ui-text="Connection and limits…">接线与保护…</button>
-          <button type="button" id="runPlanSample" class="primary" hidden disabled data-ui-text="Review and acquire sample…">核对并测量样品…</button>
-          <button type="button" id="sampleQueue" hidden disabled data-ui-text="Review sample sequence…">核对样品序列…</button>
-          <small id="samplePlanStatus" role="status" aria-live="polite" data-ui-text="Checking measurement readiness…">正在核对样品测量条件…</small>
-        </section>
         <div class="line planName">
           <label for="name" data-ui-text="Experiment name">实验名称</label><input id="name" value="CV-1" />
         </div>
@@ -161,22 +154,24 @@
           <label data-ui-text="Input scale">输入标度</label
           ><select id="basis">
             <option value="rhe">V vs RHE</option>
-            <option value="raw" data-ui-text="V vs reference">V vs 参比</option>
+            <option value="raw" data-ui-text="V vs. ref.">V vs 参比</option>
           </select>
         </div>
         <div id="inputs"></div>
       </form>
-      <div class="foot" id="planActions">
-        <button id="enqueue" class="primary" type="submit" form="form" title="加入或修改  Ctrl+Enter" data-ui-title="Add or edit  Ctrl+Enter" data-ui-text="Add to experiment sequence">
-          加入实验序列</button
-        ><button type="button" id="series" data-ui-text="Batch setup">批量设置</button>
-      </div>
+      <section id="sampleEntry" aria-label="测量" data-ui-aria-label="Measurement">
+        <small id="samplePlanStatus" role="status" aria-live="polite"></small>
+        <div class="foot" id="planActions">
+          <button type="button" id="runPlanSample" class="primary" hidden disabled title="查看本次参数并确认启动" data-ui-title="Review settings before starting" data-ui-text="Measure">开始测量</button>
+          <button id="enqueue" type="submit" form="form" title="加入或修改  Ctrl+Enter" data-ui-title="Add or edit  Ctrl+Enter" data-ui-text="Add to sequence">加入序列</button>
+        </div>
+      </section>
     </aside>
     <div id="middle">
       <div class="bar">
         <div class="plotHeading">
           <strong id="plotName" data-ui-text="Programmed waveform">设定波形</strong>
-          <small id="source" data-ui-text="Offline preview">离线预览</small>
+          <small id="source"></small>
         </div>
         <div id="viewTools" role="toolbar" aria-label="坐标范围" hidden data-ui-aria-label="Axis range">
           <button id="copyChart" aria-label="复制当前图" title="复制当前图像 · Ctrl+Shift+C" data-ui-aria-label="Copy current figure" data-ui-title="Copy current image · Ctrl+Shift+C"></button>
@@ -266,14 +261,14 @@
       </div>
       <div id="lower">
         <div class="bar">
-          <strong id="sequenceHeading" data-ui-text="Sequence">实验序列</strong><small id="total"></small><span class="spacer"></span
-          ><button id="batchHistory" data-ui-text="Sequence history">序列记录</button><button id="importMacro" data-ui-text="Import macro">导入宏</button
-          ><button id="save" data-ui-text="Save plan">保存方案</button><button id="matchQueue" data-ui-text="Match playback">配对回放</button
-          ><button id="trialQueue" disabled title="按序列条件逐项生成模拟信号，自动保存和分析" data-ui-title="Generate simulated signals sequentially, saving and analyzing automatically" data-ui-text="Sequential simulation">
-            连续试读
-          </button><button id="frameQueue" disabled title="使用冻结的内阻方案和合成 USB 采样帧，不开端口" data-ui-title="Rehearse frozen plans with synthetic USB frames; no port is opened" data-ui-text="Acquisition rehearsal">采集序列演练</button><button id="deviceQueue" disabled title="核对端口、接线和每项参数" data-ui-title="Review the port, fixture and each program" data-ui-text="Bench sequence">连续台架采集</button>
+          <button type="button" id="sequenceHeading" aria-controls="sequenceRows" aria-expanded="false" data-ui-text="Sequence">实验序列</button>
+          <small id="total"></small><span class="spacer"></span>
+          <button type="button" id="series" data-ui-text="Batch">批量设置</button>
+          <button id="batchHistory" data-ui-text="History">序列记录</button>
+          <button id="save" data-ui-text="Save">保存方案</button>
+          <button type="button" id="sampleQueue" hidden disabled data-ui-text="Run sequence">运行序列</button>
         </div>
-        <div class="scroll"><table id="queue"></table></div>
+        <div class="scroll" id="sequenceRows" hidden><table id="queue"></table></div>
       </div>
     </div>
     <aside id="analyze">
@@ -865,26 +860,19 @@
         </div>
       </div>
       <div id="hint"></div>
-      <div id="next">
-        <section id="fixtureEntry" aria-labelledby="fixtureHeading">
-          <strong id="fixtureHeading" data-ui-text="Instrument self-check (not sample measurement)">仪器自检（非样品测量）</strong>
-          <button type="button" id="runPlanBench" title="使用当前方案进行内阻、断夹或测试夹具检查；不接真实样品" data-ui-title="Check the current plan with a resistor, disconnected clips or test fixture; no real sample" data-ui-text="Plan-based self-check…">按方案台架自检…</button>
-          <button id="benchStart" type="button" hidden data-ui-text="Fixed instrument self-check…">固定仪器自检…</button>
-        </section>
-        <button id="bring" title="导入 BIN、TXT、CSV、DTA、TMP 等文件" data-ui-title="Import BIN, TXT, CSV, DTA, TMP and other files" data-ui-text="Import data…">导入数据…</button>
-        <button id="demo" title="试用三组 CV 示例" data-ui-title="Try three sample CV datasets" data-ui-text="CV examples">查看 CV 示例</button>
-      </div>
     </aside>
   </main>
   <footer>
     <span id="status" data-ui-text="Ready">就绪</span><span class="spacer"></span>
-    <small id="languagePreview" hidden>English interface preview · 部分动态内容仍为中文</small><span id="live" data-ui-text="Acquisition not started">未开始采集</span>
+    <small id="languagePreview" hidden title="Some instrument messages and analysis results are in Chinese">EN</small><span id="live" data-ui-text="Acquisition not started">未开始采集</span>
     <button id="helpOpen" title="查看当前操作的帮助与公式" data-ui-title="Help and formulas for the current operation" data-ui-text="Help">帮助 <kbd>F1</kbd></button>
   </footer>
   <dialog id="helpWindow" aria-labelledby="helpLabel">
     <div class="guideTop">
       <strong id="helpLabel" data-ui-text="Help and equations">使用帮助与方程</strong>
       <span class="spacer"></span>
+      <button id="demo" data-ui-text="CV examples">CV 示例</button>
+      <button id="trySignal" type="button" data-ui-text="Method example">方法示例</button>
       <button id="helpCurrent" data-ui-text="Current operation">当前操作</button>
       <button id="helpAbout" data-ui-text="About VoltLab">关于 VoltLab</button>
       <button id="helpClose" aria-label="关闭帮助" data-ui-aria-label="Close help">×</button>
@@ -903,6 +891,26 @@
       </nav>
       <article id="helpArticle" tabindex="0"></article>
     </div>
+  </dialog>
+  <dialog id="stationTools" aria-labelledby="stationToolsTitle">
+    <form method="dialog"><button class="close" aria-label="关闭" data-ui-aria-label="Close">×</button></form>
+    <h2 id="stationToolsTitle" data-ui-text="Developer diagnostics">开发自检</h2>
+    <section id="fixtureEntry" aria-labelledby="fixtureHeading">
+      <strong id="fixtureHeading" data-ui-text="Instrument diagnostics">仪器自检</strong>
+      <small data-ui-text="Disconnect the sample. Follow the wiring instructions for the selected check.">先断开真实样品，按所选检查的接线说明操作。</small>
+      <button type="button" id="runPlanBench" data-ui-text="Check current plan">按当前方案自检</button>
+      <button id="benchStart" type="button" hidden data-ui-text="Resistor check">电阻检查</button>
+      <button id="deviceQueue" disabled data-ui-text="Sequence self-check">序列自检</button>
+    </section>
+    <section id="exampleTools">
+      <strong data-ui-text="Examples and playback">示例与回放</strong>
+      <small data-ui-text="No instrument output.">不向工作站发送指令。</small>
+      <button type="button" id="offlineBlocks" data-ui-text="Chunked input">离线分块接收</button>
+      <button type="button" id="offlineTests" data-ui-text="Inspect received samples">离线接收核对</button>
+      <button id="matchQueue" data-ui-text="Match playback">配对回放</button>
+      <button id="trialQueue" disabled data-ui-text="Simulate sequence">模拟序列</button>
+      <button id="frameQueue" disabled data-ui-text="Rehearse acquisition">采集演练</button>
+    </section>
   </dialog>
   <dialog id="box">
     <form method="dialog"><button class="close">×</button></form>

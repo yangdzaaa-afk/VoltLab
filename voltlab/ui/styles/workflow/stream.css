@@ -45,21 +45,6 @@
   border-top: 1px solid var(--line);
 }
 
-.planView #next {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-#next #benchStart {
-  grid-column: 1 / -1;
-  width: 100%;
-  height: 36px;
-  font-weight: 600;
-}
-.planView #next > button {
-  margin: 0;
-  min-width: 0;
-}
 body:not(.planView) #benchStart,
 #strip.resistor > :not(#resistorStatus, .spacer, #shift),
 #strip.we1Voltage > :not(#we1Status, .spacer, #shift),

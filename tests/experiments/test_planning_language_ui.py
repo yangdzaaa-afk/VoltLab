@@ -128,7 +128,7 @@ for(const [k,[name,keys]] of Object.entries(methods)){
   })
   if(k==='cp')assert(document.querySelector('label[for="field_current"]').textContent.includes('Cathodic current / mA cm⁻²'))
   if(k==='be')assert.equal(document.querySelector('label[for="field_ei"]').textContent,'Electrolysis potential / V')
-  if(k==='it')assert($('field_charge').title.includes('has not been validated'))
+  if(k==='it')assert($('field_charge').title.includes('net charge reaches this magnitude'))
   if(k==='be'){
     assert($('field_beGuard').title.includes('whole number of intervals'))
     assert.equal($('field_beRunTime').value,'86400')

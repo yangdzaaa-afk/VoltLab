@@ -227,43 +227,63 @@ aside .head h2 {
   gap: 8px;
   margin: 14px 0 11px;
 }
-#trySignal {
+#sampleConnection {
+  flex-shrink: 0;
   margin-left: auto;
-  white-space: nowrap;
   color: var(--key);
   font-size: 12px;
-  font-weight: 600;
-  padding: 4px 8px;
-  min-height: 26px;
+  padding: 4px;
+  border: none;
+  white-space: nowrap;
 }
 #sampleEntry {
-  display: grid;
-  gap: 5px;
-  padding: 8px 0;
-  margin-bottom: 7px;
-  border-bottom: 1px solid var(--line);
+  flex: none;
+  padding: 10px var(--pad);
+  margin-inline: calc(-1 * var(--pad));
+  border-top: 1px solid var(--line);
 }
-#samplePlanStatus {
-  line-height: 1.45;
-}
-#samplePlanStatus:empty {
-  display: none;
-}
-#sampleEntry button[hidden] {
-  display: none;
-}
-#fixtureEntry {
-  margin-bottom: 7px;
-}
-#fixtureEntry strong {
+#samplePlanStatus:not(:empty) {
   display: block;
-  font-size: 13px;
-  margin-bottom: 5px;
+  color: var(--dim);
+  line-height: 1.5;
+  padding-bottom: 7px;
 }
-#runPlanBench {
-  width: 100%;
-  margin-bottom: 5px;
-  font-size: 12px;
+#sampleEntry #planActions {
+  margin: 0;
+  gap: 7px;
+}
+#sampleEntry button {
+  height: 36px;
+  padding: 0 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#runPlanSample {
+  flex: 1.25;
+}
+#runPlanSample::before {
+  content: '';
+  display: inline-block;
+  border-block: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  margin-right: 7px;
+}
+#form .planMemory {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+#confirmedPlanStatus:empty {
+  display: none;
+}
+#stationTools section {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+#stationTools :is(strong, small) {
+  grid-column: 1 / -1;
 }
 #caption {
   margin: 0;
@@ -278,6 +298,7 @@ aside .head h2 {
   align-items: center;
 }
 #form .line label {
+  min-width: 0;
   font-size: 13px;
   color: #425a6b;
 }
@@ -346,24 +367,6 @@ aside .head h2 {
 #extraSettings[open] summary {
   padding-bottom: 2px;
 }
-#planActions {
-  flex: none;
-  margin: 0 calc(-1 * var(--pad));
-  padding: 13px var(--pad);
-  border-top: 1px solid var(--line);
-  background: #fff;
-}
-#planActions button {
-  height: 36px;
-  padding: 0 8px;
-  font-weight: 600;
-}
-#planActions button:first-child {
-  flex: 1.25;
-}
-#planActions .deskIcon {
-  width: 15px;
-}
 #middle > .bar,
 #analyze > .bar {
   height: var(--mainHead);
@@ -418,6 +421,9 @@ aside .head h2 {
 }
 .planView #middle {
   grid-template-rows: var(--mainHead) minmax(0, 1fr) 40px clamp(136px, 21%, 220px);
+}
+.planView #middle:has(#sequenceRows:not([hidden]) #queue tr:nth-child(3)) {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 40px clamp(157px, 30%, 246px);
 }
 #canvas {
   background: #fff;
@@ -673,24 +679,11 @@ aside .head h2 {
   text-align: left;
   font-size: 13px;
 }
-#export,
-#next {
+#export {
   flex: none;
   padding: 11px 0 13px;
   border-top: 1px solid var(--line);
   margin: 0;
-}
-#next h2 {
-  margin: 0 0 7px;
-  font-size: 13px;
-}
-#next button {
-  height: 34px;
-  font-size: 13px;
-  line-height: 1;
-}
-#next button:last-child {
-  margin-bottom: 0;
 }
 #snapshot {
   font-weight: 600;
@@ -802,13 +795,8 @@ footer {
   #methods {
     padding-bottom: 9px;
   }
-  #planActions,
-  #export,
-  #next {
+  #export {
     padding-block: 9px;
-  }
-  #next h2 {
-    display: none;
   }
 }
 @media (max-width: 1270px) {
@@ -977,8 +965,14 @@ footer {
     display: none;
   }
 }
-#form #trySignal:lang(en),
-#form:has(#trySignal:lang(en)) #rememberPlanConditions {
+#form .planMemory {
+  flex-wrap: wrap;
+}
+#form .planMemory label {
+  display: none;
+}
+#form #rememberPlanConditions {
+  width: 100%;
   white-space: normal;
   line-height: 1.25;
   height: auto;
@@ -1006,3 +1000,218 @@ body:has(#languagePreview:not([hidden])) #options #modes .deskIcon {
   }
 }
 
+.planView #middle:has(#sequenceRows[hidden]) {
+  grid-template-rows: var(--mainHead) minmax(0, 1fr) 38px 43px;
+}
+.planView #middle #source:empty,
+.planView #hint:empty,
+#lower #sampleQueue:disabled,
+#lower:has(#sequenceRows[hidden]) #sampleQueue,
+#lower:has(#sequenceRows[hidden]) #save,
+#lower #save:disabled,
+.planView #live:empty {
+  display: none;
+}
+#middle #sequenceHeading {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+  padding: 0 4px 0 0;
+}
+#sequenceHeading::before {
+  content: '';
+  display: inline-block;
+  border-inline-end: 1.5px solid;
+  border-bottom: 1.5px solid;
+  width: 6px;
+  height: 6px;
+  transform: translateY(-1px) rotate(45deg);
+  margin-inline: 4px 9px;
+}
+#sequenceHeading[aria-expanded=true]::before {
+  transform: translateY(2px) rotate(225deg);
+}
+#lower .bar {
+  gap: 4px;
+  white-space: nowrap;
+}
+#middle #lower .bar button {
+  flex-shrink: 0;
+}
+#middle #lower #total {
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#middle #lower #sampleQueue {
+  background: var(--key);
+  color: white;
+  font-weight: 600;
+  padding-inline: 12px;
+}
+#middle #lower #sampleQueue:hover {
+  background: #005752;
+}
+#sampleEntry #runPlanSample[hidden],
+#sampleEntry #runPlanSample[disabled],
+#sampleEntry #runPlanSample[hidden]::before,
+body:has(#sampleQueue:not([hidden]):enabled):has(#sequenceRows:not([hidden])) #runPlanSample {
+  display: none;
+}
+.planView #analysisBody #notes .setpointTable :is(td, th) {
+  padding: 5px 3px;
+  line-height: 1.65;
+  font-size: 13px;
+}
+.planView .planInfo h3 {
+  margin: 5px 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.planView .planRecording {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 7px 9px;
+  font-size: 13px;
+}
+.planView .planRecording dd {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.planView .planInfo details {
+  margin: 4px 0;
+}
+#box:has(.measurementReview) {
+  width: min(530px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.measurementReview {
+  line-height: 1.55;
+}
+.measurementReview p {
+  margin: 5px 0;
+}
+.measurementReview p:empty {
+  display: none;
+}
+.measurementReview .instrumentValues {
+  margin-block: 14px;
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
+}
+.instrumentValues summary {
+  color: var(--key);
+  cursor: pointer;
+}
+.instrumentValues dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.instrumentValues dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.confirmWiring {
+  display: block;
+  margin-block: 12px;
+}
+.measurementActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+#body .measurementActions button {
+  margin: 0;
+  min-height: 35px;
+  padding-inline: 14px;
+}
+@media (max-width: 1150px) {
+  #middle #lower .bar button {
+    padding-inline: 4px;
+  }
+  #lower .bar #total {
+    display: inline-block;
+    margin-left: 0;
+  }
+}
+
+#middle #lower .bar > button {
+  white-space: nowrap;
+}
+#middle #sequenceHeading::before {
+  transform: translateY(1px) rotate(-135deg);
+}
+#middle #sequenceHeading[aria-expanded=true]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+#transport:has(#finish.stopUSB) {
+  gap: 5px;
+  overflow-x: auto;
+}
+#transport #finish.stopUSB {
+  position: sticky;
+  left: 0;
+  flex: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+#stationTools[open] {
+  overflow-y: auto;
+}
+.measurementReview > strong {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+#projectMenu #bring .deskIcon,
+#projectMenu #importMacro .deskIcon {
+  display: none;
+}
+
+#form .line:has(#editFrequencyBands) {
+  flex-wrap: wrap;
+}
+#form #editFrequencyBands {
+  margin-left: auto;
+  width: auto;
+  height: auto;
+  padding: 4px 8px;
+}
+#planIdentity #caption {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#strip #area:lang(en) {
+  min-width: 78px;
+}
+#sampleEntry:has(#runPlanSample:lang(en)) button {
+  font-size: 12px;
+  padding-inline: 4px;
+}
+#sampleEntry #enqueue:lang(en) {
+  min-width: 112px;
+}
+#all:lang(en) {
+  flex-shrink: 0;
+}
+#form #basisWrap select:has(option:lang(en)) {
+  min-width: 105px;
+}
+@media (max-width: 1150px) {
+  #all:lang(en) .deskIcon {
+    display: none;
+  }
+  body:has(#wave:lang(en)) #strip {
+    gap: 6px;
+  }
+  body:has(#wave:lang(en)) #strip #area {
+    width: 78px;
+  }
+}
+#ports span::after {
+  content: " · ";
+}
