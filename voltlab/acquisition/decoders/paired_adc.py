@@ -7,7 +7,7 @@ from .adc import WIDTH, ExtendedChannel, _check, offset_voltage, single, word
 
 VOLTAGE = "同步辅助电压 / V"
 _SWEEP = {42: 2, 44: 4, 45: 5, 46: 6, 54: 14}
-PAIR_MODES = {"i-t": {22: 2, 24: 4, 25: 5}, "CV": _SWEEP, "LSV": _SWEEP}
+PAIR_MODES = {"i-t": {22: 2, 24: 4, 25: 5}, "CV": _SWEEP, "LSV": _SWEEP, "CA": {24: 4, 25: 5}}
 
 
 def is_paired_sweep(wire_mode):
@@ -20,6 +20,8 @@ def primary_mode(method, wire_mode):
 
 def conversion_width(method, wire_mode):
     mode = primary_mode(method, wire_mode)
+    if method in ("CC", "STEP") and mode in (3, 4, 5):
+        return mode
     if mode == 14 and wire_mode == 54:
         return 10
     return WIDTH[method][mode] * (2 if mode != wire_mode else 1)

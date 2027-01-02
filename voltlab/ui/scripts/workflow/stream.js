@@ -675,7 +675,9 @@ const signalInput = (() => {
           streamLabel(' 点', " points"),
         timing ? streamLabel('已收 ', 'Received ') + timing.complete.toLocaleString() + streamLabel(' 个完整窗', ' complete windows') : '',
         timing ? streamLabel('逻辑时间 ', 'Logical time ') + seconds(timing.logical) + ' / ' + seconds(timing.target) : '',
-        separate ? phaseSummary(s) : s.channels + streamLabel(' 路', " channels"),
+        separate ? phaseSummary(s) : Number.isFinite(info.readout?.auxiliaryVoltage?.value)
+          ? streamLabel('2 路输入 · 1 条主曲线', '2 inputs · 1 primary curve')
+          : s.channels + streamLabel(' 路', " channels"),
         s.waiting && s.pendingBytes ? streamLabel('下个点 ', "Next point ") + s.pendingBytes + '/' + s.sampleBytes + streamLabel(' 字节', " bytes") : '',
         s.waiting && s.remaining != null && !paused ? streamLabel('等待上限还剩 ', "Wait limit remaining ") + s.remaining + streamLabel(' 秒', " s") : '',
         s.overflows ? streamLabel('溢出 ', "Overflow: ") + s.overflows + streamLabel(' 点', " points") : '',

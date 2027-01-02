@@ -28,11 +28,21 @@ class Program(Internal):
         )
 
 
-def clock(ms, count):
+def clock(ms, count, *, auxiliary=False):
     # The host rounds the fast clock before computing the ADC divisor.
     # 0x7227b1..0x72289a uses the stored float, truncates, then splits it.
     us = int(ms * 1000)
     dt = single((us // 10) * single(1e-5)) if us < 1000 else _round_interval(single(ms / 1000))
+    if auxiliary:
+        # 0x7236E0. Current and external voltage each have a four- or
+        # five-byte word. The transfer time is shared by the two inputs.
+        divisor = single((dt - 8 * single(1e-4)) / single(2e-6))
+        mode = 24
+        if divisor > 65536:
+            mode = 25
+            divisor = single((dt - 10 * single(1e-4)) / single(2e-6))
+        high, low = divmod(int(divisor), 65536)
+        return Timing(dt, count, mode, *_clock(dt), low, high)
     # 0x722709 and 0x722740 test strictly below and above 255.
     # At equality the constructor's initialized divisor remains one.
     short = single((dt - 3 * single(1e-4)) / single(2e-6))
@@ -47,7 +57,24 @@ def clock(ms, count):
     return Timing(dt, count, mode, *_clock(dt), low, high)
 
 
-def compile_plan(cfg, *, code=None, ratio=1.0):
+def _minimum_interval(seconds, available):
+    """21.02 0x725B10 rounds the minimum spacing to the next leading digit."""
+    value = single(seconds / available)
+    power = 0
+    while value > single(10.0001):
+        value = single(value / 10)
+        power += 1
+    while value < single(0.999999):
+        value = single(value * 10)
+        power -= 1
+    if 1 < value < 10 and value > int(value):
+        value = float(int(value) + 1)
+    for _ in range(abs(power)):
+        value = single(value * 10 if power > 0 else value / 10)
+    return value
+
+
+def compile_plan(cfg, *, code=None, ratio=1.0, auxiliary=False):
     """Existing diagnostics keep their exact integer-mV identity. A selected
     decade builds the physical ADC request without selecting either relay path.
     """
@@ -81,6 +108,8 @@ def compile_plan(cfg, *, code=None, ratio=1.0):
             raise ValueError("阶跃幅度在 DAC 编码后过小")
     ms, hold, n = cfg["sample_ms"], cfg["hold_ms"], cfg["segments"]
     us = int(ms * 1000)
+    if type(auxiliary) is not bool or auxiliary and (m != "CA" or code is None or us < 5000):
+        raise ValueError("CA 同步辅助输入的采样间隔至少为 5 ms")
     if (
         us != ms * 1000
         or not (340 if code is not None else 1000) <= us <= 10_000_000
@@ -100,10 +129,15 @@ def compile_plan(cfg, *, code=None, ratio=1.0):
     if not minimum <= per <= 65500:
         raise ValueError(f"当前 {n} 段方案每段需 {minimum}–65500 点，以避免原机改变采样间隔")
     seconds, requested = single(hold / 1000), single(ms / 1000)
-    capacity = 256000 if m == "CA" else 128000
-    if count > capacity or seconds * n / requested > capacity or seconds / requested > 65500:
-        raise ValueError("原厂缓存会改变采样间隔，请减小总点数或每段点数")
-    t = clock(ms, count)
+    capacity = 256000 if m == "CA" and not auxiliary else 128000
+    if count > capacity or (
+        seconds * n / requested > capacity
+        and _minimum_interval(seconds * n, capacity) > requested
+        or seconds / requested > 65500
+        and _minimum_interval(seconds, 65500) > requested
+    ):
+        raise ValueError(f"原厂缓存会改变采样间隔，每路最多 {capacity} 点，请减小总点数或每段点数")
+    t = clock(ms, count, auxiliary=auxiliary)
     # Native stores the adjusted pulse duration as float and calculates
     # the count a second time (0x7224fa..0x722562).
     ticks = int(seconds / t.interval + single(0.001))
@@ -116,6 +150,8 @@ def compile_plan(cfg, *, code=None, ratio=1.0):
     args[15:20] = [count & 65535, count >> 16, per, 1, t.mode]
     args[21:23] = [t.low, t.high]
     args[24:26] = [n, int(up)]
+    if auxiliary:
+        args[34] = 2
     edges = (1000, 9998, 99978, 999771, 9997701)
     adjust = 8 + sum(us >= edge for edge in edges)
     k = (3, 3, 5, 6, 7, 7)[adjust - 8]

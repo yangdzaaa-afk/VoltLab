@@ -425,7 +425,7 @@ def _read(api, path, options):
         cols.extend([key, float(values[0])] for key, values in name.source.items())
         extra = {}
         if (
-            name.technique in ("i-t", "CV", "LSV")
+            name.technique in ("i-t", "CV", "LSV", "CA", "CC", "STEP")
             and state == "stopped"
             and meta.get("格式") == "VoltLab 样品 USB"
         ):

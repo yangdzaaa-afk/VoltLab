@@ -32,6 +32,7 @@ def main(
     fast_it=False,
     auxiliary_it=False,
     auxiliary_scans=False,
+    auxiliary_ca=False,
     fast_steps=False,
     scan_clocks=False,
     fine_lsv=False,
@@ -173,7 +174,7 @@ def main(
     mp.setattr(capture.device_gate, "blocked", lambda p: False)
     from tests.desktop.test_sample_scan import peer
 
-    steps = steps or fast_steps or wide_steps
+    steps = steps or fast_steps or wide_steps or auxiliary_ca
     step_row = step_peer.experiment(
         "cc",
         qt="0.5",
@@ -181,6 +182,8 @@ def main(
         pulse="0.0405" if fast_steps else "1.25",
         count="4",
     )
+    if auxiliary_ca:
+        step_row = step_peer.experiment("ca", qt="0.5", fast=".025", pulse="1.25", count="4", aux="on")
     if wide_steps:
         step_row["fields"].update(ei="-2.81", ef="7.7")
     if pulse:
@@ -536,6 +539,8 @@ def main(
                     if timed
                     else "SWV"
                     if pulse
+                    else "CA"
+                    if auxiliary_ca
                     else "CC"
                 )
                 fill("#methodQuery", code)
@@ -844,6 +849,8 @@ def main(
                     assert ev(visible("四路电流")) and ev(visible("采样")) and ev(visible("100 周期"))
                 elif pulse:
                     assert ev(visible("三条曲线")) and ev(visible("15 Hz")) and ev(visible("25 mV"))
+                elif auxiliary_ca:
+                    assert ev(visible("同步记录辅助输入电压")) and ev(visible("阶跃设定"))
                 elif wide_steps:
                     assert ev(visible("阶跃预览")) and ev(visible("电位分辨率 0.2 mV"))
                     assert ev(visible("按本机标定")) and ev(visible("累计电量"))
@@ -943,6 +950,8 @@ def main(
                     if timed
                     else "playing && $('live').textContent.includes('ΔI差值') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
                     if pulse
+                    else "playing && $('live').textContent.includes('辅助电压') && $('live').textContent.includes('2 路输入') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')"
+                    if auxiliary_ca
                     else "playing && $('live').textContent.includes('I原始') && $('live').textContent.includes('Q记录') && $('live').textContent.includes('E设定') && $('live').textContent.includes('V vs. RHE')",
                     "方波实时电位与差值" if pulse else "实时阶跃",
                 )
@@ -1040,6 +1049,18 @@ def main(
                     assert [n.metadata["通道"] for n, d in items] == ["差值", "正向", "反向"]
                     assert [len(d[1]) for _, d in items] == [100, 100, 100]
                     print(code, "reopened", len(y), ev("$('status').innerText.slice(0,110)"), flush=True)
+                    continue
+                if auxiliary_ca:
+                    from voltlab.acquisition.decoders.paired_adc import VOLTAGE
+
+                    assert state == "complete" and kind == "t" and len(x) == 200
+                    assert (
+                        opts["conditionsFrom"]["basis"] == "rhe"
+                        and opts["conditionsFrom"]["fields"]["aux"] == "on"
+                    )
+                    assert len(name.source[VOLTAGE]) == 200 and name.metadata["每点字节数"] == 8
+                    assert len(name.source["原码字节 5–8 / LE"]) == 200
+                    print(code, "two channels reopened", len(y), flush=True)
                     continue
                 assert (
                     state == "complete"
@@ -1646,6 +1667,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--auxiliary-scans", action="store_true", help="Synchronized fixed and automatic voltage sweeps"
     )
+    mode.add_argument("--auxiliary-ca", action="store_true", help="Current steps with external voltage")
     mode.add_argument("--fast-it", action="store_true", help="Check short-interval i-t streams")
     mode.add_argument("--long-it", action="store_true", help="Check long i-t storage and stop")
     mode.add_argument("--long-impt", action="store_true", help="Exercise a day of virtual IMPT time")

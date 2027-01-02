@@ -93,7 +93,8 @@ def load(path, revision=None, cut=False, *, single_input=False, raw_sample_chann
                 if single_input
                 and current
                 and isinstance(context, dict)
-                and context.get("method") in ("CV", "LSV", "i-t", "CP", "CPCR", "ISTEP")
+                and context.get("method")
+                in ("CV", "LSV", "i-t", "CP", "CPCR", "ISTEP", "CA", "CC", "STEP")
                 and (source, context.get("origin"))
                 in (("capture", "sample-transport-replay"), ("instrument", "sample-usb"))
                 else None

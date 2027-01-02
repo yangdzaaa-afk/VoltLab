@@ -85,7 +85,7 @@ def pending_window(trace):
     spec = series.get("spec")
     if (
         not isinstance(spec, dict)
-        or spec.get("method") not in ("CV", "LSV", "i-t")
+        or spec.get("method") not in ("CV", "LSV", "i-t", "CA", "CC", "STEP")
         or type(spec.get("mode")) is not int
         or not isinstance(series["unfinished_sha256"], str)
     ):
@@ -108,7 +108,7 @@ def verify(items):
     expected = (name.metadata or {}).get(FIELD)
     if expected is None:
         return
-    if getattr(name, "technique", None) in ("i-t", "CV", "LSV"):
+    if getattr(name, "technique", None) in ("i-t", "CV", "LSV", "CA", "CC", "STEP"):
         pending_window(name.metadata.get("样品采集核查", {}))
     digest = sha256()
     if getattr(name,"technique",None) == "SSF":

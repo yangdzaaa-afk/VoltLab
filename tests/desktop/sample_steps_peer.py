@@ -65,7 +65,12 @@ def transcript(row, fault=None, *, ratio_bytes=None):
         ratio = chi660.ratio_value(ratio_bytes)
         native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
         wire.events[:] = [(p, ratio_bytes if p == chi660.RATIO_QUERY else r) for p, r in wire.events]
-    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0, channel=1, span=10.0))
+    auxiliary = (
+        dict(zero=0.0, gain=1.0, channel=2, span=10.0) if program.get("auxiliaryVoltage") else None
+    )
+    spec = sample_route.channel(
+        native, audit, dict(zero=0.0, gain=1.0, channel=1, span=10.0), auxiliary=auxiliary
+    )
     wire.primary = native.request
     startup = round((32768 - program["previewSetpointV"] * 32768 / 10) * 50000).to_bytes(4, "little")
 
@@ -88,6 +93,8 @@ def transcript(row, fault=None, *, ratio_bytes=None):
         else spec.size
     )
     words = program.get("words", 1)
+    if auxiliary:
+        width, words = spec.size // 2, 2
     divisors = (1,) if row["tech"] == "ssf" else getattr(spec, "divisors", ()) or (spec.divider,) * words
     wire.words = [
         b"".join(

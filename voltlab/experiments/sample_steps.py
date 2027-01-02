@@ -36,8 +36,12 @@ def settings(row):
             cycles=integer(f["cycles"], "循环次数"),
         )
     if m == "CA":
-        if f["aux"] != "off" or f["pn"] not in ("p", "n") or number(f["el"]) >= number(f["eh"]):
-            raise ValueError("CA 需要有效的上下限、方向和单主通道")
+        if (
+            f["aux"] not in ("off", "on")
+            or f["pn"] not in ("p", "n")
+            or number(f["el"]) >= number(f["eh"])
+        ):
+            raise ValueError("CA 需要有效的上下限、方向和辅助输入设置")
         low, high = (float(number(f[k]) * 1000) for k in ("el", "eh"))
         first, second = (high, low) if f["pn"] == "p" else (low, high)
     elif m == "CC":
@@ -57,8 +61,9 @@ def settings(row):
 
 def compile_adc(row, code, *, ratio=1.0):
     cfg = settings(row)
-    encoder = multistep if cfg["method"] == "STEP" else chrono
-    return encoder.compile_plan(cfg, code=code, ratio=ratio)
+    if cfg["method"] == "STEP":
+        return multistep.compile_plan(cfg, code=code, ratio=ratio)
+    return chrono.compile_plan(cfg, code=code, ratio=ratio, auxiliary=row["fields"].get("aux") == "on")
 
 
 def start(native, ratio=1.0):

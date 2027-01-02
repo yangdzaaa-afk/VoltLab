@@ -4,6 +4,7 @@ from threading import Event
 
 import pytest
 
+from tests.desktop import sample_steps_peer
 from tests.desktop import test_sample_sequence as sequence
 from tests.desktop.test_device_sequence import api as api
 from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
@@ -75,9 +76,10 @@ def test_independent_gain_and_missing_second_calibration():
     assert spec.sample(raw, 0, 0).value == 0.0
 
 
-def test_auxiliary_edited_voltage_cannot_advance(api, sample, monkeypatch):
+@pytest.mark.parametrize("tech", ["it", "ca"])
+def test_auxiliary_edited_voltage_cannot_advance(api, sample, monkeypatch, tech):
     calls, rows = sample
-    rows[:] = [paired(10000), design()]
+    rows[:] = [paired(10000) if tech == "it" else sample_steps_peer.experiment("ca", aux="on"), design()]
     g = ok(api, "deviceQueueReview", dict(title="Compare", samples=rows))
     p = confirmed(api, g)
     launch = next_(api, p)
@@ -288,3 +290,67 @@ def test_incompatible_auxiliary_timing_cannot_fall_back(api, sample, tech, rate,
     assert not denied["ok"] and reason in denied["error"], denied
     assert not api.call("deviceQueueReview", dict(title="Unsupported", samples=rows))["ok"]
     assert not calls and row["fields"]["aux"] == "on"
+
+
+@pytest.mark.parametrize("us,mode", [(5000, 24), (131872, 24), (131873, 25), (260000, 25)])
+def test_ca_pair_reopens_both_inputs(api, sample, us, mode):
+    calls, rows = sample
+    rows[:] = [sample_steps_peer.experiment("ca", aux="on", fast=str(us / 1e6), pulse=str(us * 12 / 1e6))]
+    g = ok(api, "deviceQueueReview", dict(title="CA", samples=rows))
+    p = confirmed(api, g)
+    _, r = finished(api, p, next_(api, p))
+    assert not r["error"] and r["done"] == 1, r
+    (wire,) = calls
+    assert wire.index == 36 and wire.at == len(wire.events)
+    step = worklist.load(g["key"])["steps"][0]
+    items, opt, state = sessions.load(worklist.record_path(step))
+    assert state == "complete" and opt["conditionsFrom"] == rows[0]
+    name, (kind, x, y, _) = items[0]
+    assert kind == "t" and name.metadata["采样模式"] == mode
+    width = mode - 20
+    assert len(x) == len(y) == len(name.source[VOLTAGE]) == 36
+    dt = single(us / 1e6)
+    q = 0
+    for i, raw in enumerate(wire.words):
+        assert x[i] == single(dt * (i + 1))
+        assert name.source[f"原码字节 1–{width} / LE"][i] == int.from_bytes(raw[:width], "little")
+        assert name.source[f"原码字节 {width + 1}–{2 * width} / LE"][i] == int.from_bytes(
+            raw[width:], "little"
+        )
+        assert name.source["阶跃序号"][i] == 1 + i // 12
+        assert name.source[VOLTAGE][i] == pytest.approx(
+            (28 if (i // 5) % 2 == 0 else 5) * 10 / 32768, abs=2e-6
+        )
+        q = single(q + y[i] * dt)
+        assert name.source["接收累积电量 / C"][i] == q
+    readout = LiveReadout("synthetic").values(items, dict(method="CA", channel=0))
+    assert readout["auxiliaryVoltage"]["value"] == name.source[VOLTAGE][-1]
+
+
+def test_ca_pair_keeps_user_interval_and_cannot_drop_second_input():
+    ca = sample_steps_peer.experiment
+    n, _, a = sample_route.resolve(ca("ca", aux="on", fast=".01", pulse="640", count="2"))
+    assert n.timing.count == 128000 and n.timing.mode == 24
+    with pytest.raises(ValueError, match="标定"):
+        sample_route.channel(n, a, dict(zero=0, gain=1))
+    with pytest.raises(ValueError, match="128000"):
+        sample_route.resolve(ca("ca", aux="on", fast=".005", pulse="250", count="4"))
+    with pytest.raises(ValueError):
+        sample_route.resolve(ca("ca", aux="on", fast=".00499"))
+
+
+@pytest.mark.parametrize("sample", ["part_trip"], indirect=True)
+def test_ca_first_word_overcurrent_stops_before_next_read(api, sample):
+    calls, rows = sample
+    rows[:] = [sample_steps_peer.experiment("ca", aux="on"), design()]
+    g = ok(api, "deviceQueueReview", dict(title="CA trip", samples=rows))
+    p = confirmed(api, g)
+    _, r = finished(api, p, next_(api, p))
+    assert r["state"] == "stopped" and "电流限值" in r["error"], r
+    (wire,) = calls
+    run = api._session
+    assert run.count == 4 and wire.at == len(wire.events)
+    rejected = run.trace["series"]["rejected"]
+    assert rejected["primary"] and rejected["raw_hex"] == wire.fragment.hex()
+    assert run.trace["closed"] and run.trace["exit_sequence"] == "sent"
+    assert not api.call("deviceQueueAdvance", p)["ok"]

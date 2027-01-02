@@ -155,7 +155,9 @@ def collect_windows(link, spec, received, cancel, limit, threshold=None, *, offs
         series["received"] = offset + count
         if buffer:
             series["window_prefix_hex"] = buffer.hex()
-        if spec.method in ("CV", "LSV", "i-t") and (buffer or series.get("partial_hex")):
+        if spec.method in ("CV", "LSV", "i-t", "CA", "CC", "STEP") and (
+            buffer or series.get("partial_hex")
+        ):
             # These bytes predate ESC. They never contribute a point or charge.
             series["unfinished_sha256"] = sha256(
                 buffer + bytes.fromhex(series.get("partial_hex", ""))
@@ -207,7 +209,7 @@ def resolve(row):
     method = "i-t" if row["tech"] == "it" else row["tech"].upper()
     quiet_seconds = float(number(f["qt"]))
     auxiliary = f.get("aux", "off") == "on"
-    if f.get("aux", "off") not in ("off", "on") or auxiliary and method not in ("i-t", "CV", "LSV"):
+    if f.get("aux", "off") not in ("off", "on") or auxiliary and method not in ("i-t", "CV", "LSV", "CA"):
         raise ValueError("此方法尚未接入同步辅助输入")
     scales = int(f.get("scales", "1"))
     charge = (
@@ -316,7 +318,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
         return native.channel(coeff)
     if tech in sample_pulse.METHODS:
         return sample_pulse.channel(native, audit["operationalPlan"], coeff)
-    if tech in sample_steps.METHODS:
+    if tech in sample_steps.METHODS and f.get("aux") != "on" and auxiliary is None:
         return Steps(
             tech.upper(),
             t.mode,
@@ -335,7 +337,7 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
         # Store the grouped binary32 increment before taking half a window.
         # The first coordinate of a 10 mV group is 5 mV from the origin.
         step = single(step) if step < 0.001 else single(single(0.001) * int(number(f["si"])))
-    method = tech.upper() if scan or tech in sample_linear.METHODS else "i-t"
+    method = "i-t" if tech == "it" else tech.upper()
     mode = primary_mode(method, t.mode)
     pair = {}
     if mode != t.mode:

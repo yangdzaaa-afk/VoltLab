@@ -5,6 +5,7 @@ from threading import Event
 
 import pytest
 
+from tests.desktop import sample_steps_peer
 from tests.desktop import test_sample_sequence as sequence
 from tests.desktop.test_device_sequence import api as api
 from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
@@ -17,9 +18,17 @@ from voltlab.workflow import sample_receipt, sessions, worklist
 
 def install(monkeypatch, tech, words, tail):
     seen = Event()
+    step_transcript = sample_steps_peer.transcript
+    steps = tech in ("ca", "cc", "step")
 
     def start(row, fault):
-        transport = Replay(row, None) if tech == "it" else peer(row, None)
+        transport = (
+            step_transcript(row, "stop")
+            if steps
+            else Replay(row, None)
+            if tech == "it"
+            else peer(row, None)
+        )
         wire = transport.wire
         read = wire.read
 
@@ -35,7 +44,10 @@ def install(monkeypatch, tech, words, tail):
         wire.read = interrupt
         return transport
 
-    monkeypatch.setattr(sequence, "Replay" if tech == "it" else "peer", start)
+    if steps:
+        monkeypatch.setattr(sample_steps_peer, "transcript", start)
+    else:
+        monkeypatch.setattr(sequence, "Replay" if tech == "it" else "peer", start)
     return seen
 
 
@@ -48,11 +60,18 @@ def install(monkeypatch, tech, words, tail):
         ("cv", 2, 0, 0),
         ("it", 0, 0, 1),
         ("it", 1, 0, 2),
+        ("ca", 0, 0, 4),
+        ("ca", 1, 0, 7),
+        ("cc", 1, 0, 1),
+        ("step", 1, 0, 3),
     ],
 )
 def test_stop_keeps_only_full_windows(api, sample, monkeypatch, tech, points, spare, tail):
     calls, rows = sample
-    row = design() if tech == "it" else scan(tech, tech == "lsv")
+    if tech in ("ca", "cc", "step"):
+        row = sample_steps_peer.experiment(tech, **({"aux": "on"} if tech == "ca" else {}))
+    else:
+        row = design() if tech == "it" else scan(tech, tech == "lsv")
     if tech == "cv":
         row["fields"].update(v=".65")
     native, _, _ = sample_route.resolve(row)

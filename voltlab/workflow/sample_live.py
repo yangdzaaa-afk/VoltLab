@@ -108,18 +108,14 @@ class SampleStream(Stream):
         else:
             mode = self.native.timing.mode
             inputs = 2 if self.program.get("auxiliaryVoltage") else 1
-            if self.method in ("CV", "LSV", "i-t"):
+            if self.method in ("CV", "LSV", "i-t", "CA"):
                 self.width = conversion_width(self.method, mode) // inputs
             else:
                 self.width = 3 if mode == 14 else mode
             self.words = self.native.reads * inputs
-            self.extra_start = 13 if self.scan else 9
+            self.extra_start = 14 if self.steps else 13 if self.scan else 9
             self.voltage_column = self.extra_start + self.words - 1
-            columns = (
-                14
-                if self.steps
-                else self.voltage_column + int(bool(self.program.get("auxiliaryVoltage")))
-            )
+            columns = self.voltage_column + int(bool(self.program.get("auxiliaryVoltage")))
             self.matrix = np.empty((self.native.timing.count, columns))
         self.phases = self.current or self.bulk or self.stripping
         self.names = [
@@ -508,7 +504,7 @@ class SampleStream(Stream):
     def empty_adc_stopped(self):
         series = self.trace.get("series", {})
         return (
-            (self.phases is not None or self.method in ("i-t", "CV", "LSV"))
+            (self.phases is not None or self.steps or self.method in ("i-t", "CV", "LSV"))
             and not self.quiet_stopped
             and self.state == "stopped"
             and self.stop.is_set()
@@ -578,7 +574,7 @@ class SampleStream(Stream):
             info["capture"]["sweepEmpty"] = True
         elif self.empty_adc_stopped:
             info["capture"]["adcEmpty"] = True
-        if self.method in ("CV", "LSV", "i-t") and info["state"] == "stopped":
+        if (self.steps or self.method in ("CV", "LSV", "i-t")) and info["state"] == "stopped":
             series = self.trace.get("series", {})
             incomplete = len(series.get("window_prefix_hex", "")) // 2 + series.get("partial_bytes", 0)
             if incomplete:
@@ -916,7 +912,7 @@ class SampleStream(Stream):
                     self._save(final, description="异常中断" if self.error else None, terminal=True)
                 longest = max(self._counts())
                 lone_adc = longest == 1 and (
-                    self.phases is not None or self.method in ("CV", "LSV", "i-t")
+                    self.phases is not None or self.steps or self.method in ("CV", "LSV", "i-t")
                 )
                 if longest >= 2 or lone_adc:
                     items, settings, result = load(

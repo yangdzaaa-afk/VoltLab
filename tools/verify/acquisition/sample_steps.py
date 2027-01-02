@@ -32,6 +32,40 @@ class Host(WithQuiet, PulseHost):
             )
 
 
+class AuxiliaryHost(Host):
+    def __init__(self, exe):
+        from unicorn import UC_HOOK_CODE
+
+        super().__init__(exe)
+        self.load(0x722F20, 0x727200)
+        for addr in (0x7C9A80, 0x7C99F0, 0x7C9B30):
+            self.em.hook_add(UC_HOOK_CODE, self.next_byte, begin=addr, end=addr)
+
+    def settings_boundary(self):
+        super().settings_boundary()
+        self.put(OBJ + 0x19B4, 1)
+
+    def observe(self, em, addr, *args):
+        if addr != 0x7CC592 or self.frames[-1][0] != 16:
+            return super().observe(em, addr, *args)
+        from .dummy import Host as Transport
+
+        Transport.observe(self, em, addr, *args)
+        n = self.get(OBJ + 0x1B88)
+        mode = self.get(OBJ + 0x1B94)
+        d = int(self.f(0x1E3C))
+        assert mode in (24, 25) and n == self.plan.count and self.cursor == len(self.rx)
+        if self.raw is None:
+            self.raw = b"".join(
+                ((b + i % 100) * d + i % d).to_bytes(mode - 20, "little")
+                for i in range(n)
+                for b in (32200, 36452)
+            )
+        assert len(self.raw) == 2 * n * (mode - 20)
+        self.payload = True
+        self.rx += self.raw
+
+
 def original(row, count):
     """Transfer the user fields, never the compiled ADC counts or DAC codes."""
     cfg = sample_steps.settings(row)
@@ -57,13 +91,15 @@ def compare(host, row, abort=False, *, record=None, ratio=1.0):
     source = original(audit["operationalPlan"], program["points"])
     host.seconds, host.abort = program.get("quietSeconds", 0.0), abort
     check = round((32768 - source.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+    paired = bool(program.get("auxiliaryVoltage"))
+    assert paired == isinstance(host, AuxiliaryHost)
     if record is not None:
         from voltlab.workflow import sample_bytes
 
         name, (_, saved_x, saved_y, _) = record
         t = name.metadata["样品采集核查"]["series"]
         assert t["request_hex"] == native.request.hex() and t["received"] == source.count
-        raw = sample_bytes._words(name, source.count, t["spec"]["mode"]).tobytes()
+        raw = sample_bytes._words(name, source.count, name.metadata["每点字节数"]).tobytes()
         host.replay(
             source,
             raw=raw,
@@ -78,17 +114,31 @@ def compare(host, row, abort=False, *, record=None, ratio=1.0):
     assert host.get(OBJ + 0x19A8) == int(abort)
     count = host.get(OBJ + 0x1340)
     assert count == (0 if abort else source.count)
-    spec = sample_route.channel(native, audit, dict(zero=host.f(0x1820), gain=host.f(0x1828)))
+    aux = dict(zero=host.f(0x1824), gain=host.f(0x182C)) if paired else None
+    if paired:
+        offset = host.get(OBJ + 0x1348) // 2
+        voltage = (
+            struct.unpack(f"<{count}f", host.em.mem_read(host.get(OBJ + 0x1980) + 4 * offset, 4 * count))
+            if count
+            else ()
+        )
+    spec = sample_route.channel(
+        native, audit, dict(zero=host.f(0x1820), gain=host.f(0x1828)), auxiliary=aux
+    )
     check_control(host, native, program, spec, abort)
     charge = 0.0
     for i, (x, y) in enumerate(zip(host.series(X, count), host.series(Y, count), strict=True)):
         point = spec.sample(host.raw[i * spec.size : (i + 1) * spec.size], i, charge)
+        if paired:
+            assert spec.voltage(host.raw[i * spec.size : (i + 1) * spec.size]) == voltage[i], i
         charge = point.charge
         assert x == single((i + 1) * spec.interval), (i, x, spec.interval)
         expected_y = charge if source.method == "CC" else point.value
         assert expected_y == y, (i, y, expected_y)
         if record is not None:
             assert (x, y) == (saved_x[i], saved_y[i]), (i, x, y, saved_x[i], saved_y[i])
+    if paired and count:
+        assert charge == host.f(0x1814)
     return count
 
 
@@ -142,6 +192,24 @@ def design(tech, code, ms, quiet_seconds=0.0, start=0.007954):
         else:
             f.update(ef="-0.05411" if code % 2 else "0.04826")
     return dict(name="Native " + tech, tech=tech, basis="raw", area="", fields=f)
+
+
+def verify_auxiliary(exe):
+    forbid_serial()
+    host = AuxiliaryHost(exe)
+    runs = total = 0
+    for us in (5000, 5100, 10000, 10001, 29994, 99978, 131871, 131872, 131873, 200000, 9997000, 10000000):
+        for code in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) if us in (5000, 200000) else (3, 4):
+            row = design("ca", code, Decimal(us) / 1000)
+            row["fields"]["aux"] = "on"
+            total += compare(host, row, ratio=1.001)
+            runs += 1
+    for abort in (False, True):
+        row = design("ca", 5, 15, 0.07, start=-0.00705)
+        row["fields"]["aux"] = "on"
+        total += compare(host, row, abort)
+        runs += 1
+    return runs, total
 
 
 def verify_wide(exe):
@@ -270,8 +338,17 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true")
     mode.add_argument("--wide", action="store_true")
+    mode.add_argument("--auxiliary", action="store_true")
     args = parser.parse_args()
     print(
         "21.02 potential steps, runs and matching points:",
-        (verify_fast if args.fast else verify_wide if args.wide else verify)(args.exe),
+        (
+            verify_auxiliary
+            if args.auxiliary
+            else verify_fast
+            if args.fast
+            else verify_wide
+            if args.wide
+            else verify
+        )(args.exe),
     )

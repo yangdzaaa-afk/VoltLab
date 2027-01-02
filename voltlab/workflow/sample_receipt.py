@@ -109,7 +109,7 @@ def inspect(group, step, items, settings, state, summary):
     native = adc(audit["operationalPlan"], ratio=trace["ratio"])
     unfinished, extra = (
         _adc_remainder(series, receipt, native, nominal["method"], size, stopped)
-        if scan or timed
+        if scan or timed or steps
         else (b"", 0)
     )
     extended = False
@@ -125,7 +125,7 @@ def inspect(group, step, items, settings, state, summary):
             raise ValueError("FTACV 余码或停止后独立回显不符")
     if (
         summary["points"] != size
-        or not (1 if stopped and (scan or timed) else 2) <= size <= step["count"]
+        or not (1 if stopped and (scan or timed or steps) else 2) <= size <= step["count"]
         or summary["closed"] is not True
         or summary["exitSent"] is not True
         or summary["integrity"]["storage"] != "contiguous"
@@ -406,14 +406,19 @@ def _cancelled_prefix(stop, receipt, spec, count, stopped):
     )
 
 
-def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, area=None):
-    unit = sample_route.conversion_channel(spec)
+def _adc_words(spec, source, count):
     pair = isinstance(spec, AuxiliaryChannel)
     nwords = spec.reads * (2 if pair else 1)
     width = spec.size // nwords
     words = [source[f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"] for i in range(nwords)]
-    if pair != (VOLTAGE in source) or pair and len(source[VOLTAGE]) != len(x):
+    if pair != (VOLTAGE in source) or pair and len(source[VOLTAGE]) != count:
         raise ValueError("同步辅助电压记录与采样计划不符")
+    return pair, words, width
+
+
+def _verify_points(spec, raw, source, x, y, program, series, *, stopped=False, area=None):
+    unit = sample_route.conversion_channel(spec)
+    pair, words, width = _adc_words(spec, source, len(x))
     timed = spec.method == "i-t"
     linear = program.get("control") == sample_route.sample_linear.CONTROL
     if not timed:
@@ -512,7 +517,7 @@ def _verify_steps(spec, item, audit, program, stopped):
     name, (kind, x, y, _) = item
     charge = 0.0
     source = name.source
-    data = source[f"原码字节 1–{spec.size} / LE"]
+    pair, words, width = _adc_words(spec, source, len(x))
     shift = audit["referenceOffsetV"]
     area = float(audit["inputPlan"].get("area") or 0)
     cc = spec.method == "CC"
@@ -521,9 +526,11 @@ def _verify_steps(spec, item, audit, program, stopped):
     schedule = positions(program)
     for i, value in enumerate(y):
         cycle, step, target = next(schedule)
-        if not 0 <= data[i] < 1 << (8 * spec.size) or data[i] != int(data[i]):
+        if any(not 0 <= data[i] < 1 << (8 * width) or data[i] != int(data[i]) for data in words):
             raise ValueError("阶跃原码不是有效整数")
-        raw = int(data[i]).to_bytes(spec.size, "little")
+        raw = b"".join(int(data[i]).to_bytes(width, "little") for data in words)
+        if pair and spec.voltage(raw) != source[VOLTAGE][i]:
+            raise ValueError("阶跃辅助电压与原码不符")
         validate_counts(raw, spec)
         point = spec.sample(raw, i, charge)
         charge = point.charge

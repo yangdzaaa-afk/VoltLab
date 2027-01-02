@@ -226,7 +226,8 @@ def read_channels(
             and len(rows) == 1
             and (
                 (k == "E" and name.technique in ("CV", "LSV"))
-                or (k == "t" and name.technique == "i-t")
+                or (k == "t" and name.technique in ("i-t", "CA", "STEP"))
+                or (k == "C" and name.technique == "CC")
                 or (k == "V" and name.technique in ("CP", "CPCR", "ISTEP"))
             )
             and meta.get("格式") == "VoltLab 样品 USB"
