@@ -69,6 +69,7 @@ PROTECTIONS = (
     "tests/acquisition/test_device_gate.py",
     "tests/acquisition/test_trailer.py",
     "tests/desktop/test_check_scopes.py",
+    "tests/desktop/test_method_dialogs.py",
 )
 SHARED = (
     "tests/desktop/test_sample_boundary.py",
@@ -89,7 +90,7 @@ SHARED = (
 
 def sample_selection(methods=(), *, shared=False):
     """Select whole test modules, never a substring of a pytest name."""
-    groups = {key: names for group, names in FAMILIES.items() for key in group.split()}
+    groups = {key: group for group in FAMILIES for key in group.split()}
     aliases = {"i-t": "it", "imp": "eis", "ocpt": "ocp"}
     selected = list(PROTECTIONS)
     if not methods and not shared:
@@ -102,7 +103,13 @@ def sample_selection(methods=(), *, shared=False):
         key = aliases.get(key, key)
         if key not in groups:
             raise ValueError(f"没有已登记的方法专项 {raw}，请指定方法代码或执行完整样品回归")
-        selected.extend(f"tests/desktop/test_sample_{name}.py" for name in groups[key])
+        group = groups[key]
+        selected.extend(f"tests/desktop/test_sample_{name}.py" for name in FAMILIES[group])
+        # Keep the user workflow in scope without rerunning every other family.
+        selected.extend(
+            "tests/desktop/test_sample_workflow_matrix.py::test_sample_to_reopened_figure[" + member + "]"
+            for member in group.split()
+        )
     # Pytest can run the same test twice if both a module and a node are passed.
     unique = dict.fromkeys(selected)
     return tuple(p for p in unique if "::" not in p or p.split("::", 1)[0] not in unique)

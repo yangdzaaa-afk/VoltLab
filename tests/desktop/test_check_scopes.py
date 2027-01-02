@@ -30,6 +30,17 @@ def test_method_scope_preserves_protections_and_groups_without_duplicate_runs():
     assert check.sample_selection(["i-t", "IMP", "OCPT"]) == check.sample_selection(["it", "eis", "ocp"])
 
 
+def test_reopen_and_export_follow_the_receiver_family_exactly_once():
+    module = "tests/desktop/test_sample_workflow_matrix.py"
+    case = module + "::test_sample_to_reopened_figure"
+    for group in check.FAMILIES:
+        members = group.split()
+        for shared in (True, False):
+            targets = check.sample_selection([*members, members[0]], shared=shared)
+            assert [t for t in targets if t.startswith(module)] == [f"{case}[{k}]" for k in members]
+    assert [t for t in check.sample_selection() if t.startswith(module)] == [module]
+
+
 def test_shared_selection_unifies_full_modules_and_individual_protection_cases():
     core = check.sample_selection(shared=True)
     union = check.sample_selection(["hmv"], shared=True)
