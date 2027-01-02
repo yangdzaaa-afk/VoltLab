@@ -1149,6 +1149,10 @@ function showSampleSteps(box, program, raw) {
     ? t('阶跃预览（相对参比） ', 'Nominal steps vs. reference ')
     : t('阶跃设定（相对参比） ', 'Step settings vs. reference ')
   box.append(el('p', heading + levels.join(' → ') + ' · ' + sequence))
+  if (program.actualDurationsS) {
+    const durations = program.actualDurationsS.map((v,i) => program.requestedDurationsS[i] + ' → ' + v)
+    box.append(el('p', t('按完整采样窗执行，输入 → 执行时长 (s) ', 'Whole sampling periods, requested → applied duration (s) ') + durations.join(' · ')))
+  }
   if (program.stepResolutionMV) {
     box.append(el('p', t('电位分辨率 ', 'Potential resolution ') + program.stepResolutionMV + ' mV' +
       (program.stepBias ? t(' · 接通前按本机标定重算每段偏置并核对保护窗口。', ' · The device calibration and potential limits are checked before connection.') : '')))

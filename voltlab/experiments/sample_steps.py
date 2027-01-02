@@ -61,9 +61,13 @@ def settings(row):
 
 def compile_adc(row, code, *, ratio=1.0):
     cfg = settings(row)
+    policy = row["fields"].get("durationPolicy", "exact")
+    if policy not in ("exact", "native"):
+        raise ValueError("阶跃时长处理选项无效")
+    options = dict(code=code, ratio=ratio, whole_windows=policy == "native")
     if cfg["method"] == "STEP":
-        return multistep.compile_plan(cfg, code=code, ratio=ratio)
-    return chrono.compile_plan(cfg, code=code, ratio=ratio, auxiliary=row["fields"].get("aux") == "on")
+        return multistep.compile_plan(cfg, **options)
+    return chrono.compile_plan(cfg, auxiliary=row["fields"].get("aux") == "on", **options)
 
 
 def start(native, ratio=1.0):
@@ -91,8 +95,17 @@ def describe(native, row, *, ratio=1.0):
         segments = words[24]
     if sum(sizes[i % len(sizes)] for i in range(segments)) * cycles != native.timing.count:
         raise ValueError("阶跃起点或时序与主请求不一致")
+    durations = cfg["durations_ms"] if cfg["method"] == "STEP" else [cfg["hold_ms"]]
+    effective = [sizes[i] * cfg["sample_ms"] for i in range(len(durations))]
+    timing = {}
+    if effective != durations:
+        timing.update(
+            requestedDurationsS=[float(t / 1000) for t in durations],
+            actualDurationsS=[float(t / 1000) for t in effective],
+        )
     return dict(
         control="potential-steps",
+        **timing,
         requestedStartV=cfg["start_mv"] / 1000,
         requestedLevelsV=[v / 1000 for v in targets],
         **step_levels.describe(native, levels, ratio),

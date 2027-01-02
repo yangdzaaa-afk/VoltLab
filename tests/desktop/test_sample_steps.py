@@ -10,6 +10,7 @@ from tests.desktop.test_device_sequence import api as api
 from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
 from tests.desktop.test_sample_sequence import sample as sample
 from voltlab.experiments import sample_route
+from voltlab.experiments.profiles import Profile
 from voltlab.workflow import sessions, worklist
 
 
@@ -206,3 +207,50 @@ def test_no_implicit_step_clock_change(method, us):
 def test_ignored_short_step_is_rejected_before_output():
     with pytest.raises(ValueError, match="至少 1 ms"):
         sample_route.resolve(experiment("step", dt="0.0004", steps="0.25:0.0008,0.35:0.004"))
+
+
+@pytest.mark.parametrize("method", ("ca", "cc", "step"))
+def test_whole_sampling_periods_preserve_entered_durations(api, sample, method):
+    if method == "step":
+        row = experiment(method, steps="0.32:0.125,0.24:0.137", dt="0.01", qt="0")
+        requested, effective, count = [0.125, 0.137], [0.12, 0.13], 50
+    else:
+        row = experiment(method, pulse="0.127", fast="0.01", qt="0")
+        requested, effective, count = [0.127], [0.12], 36
+    assert row["fields"].pop("durationPolicy") == "exact"
+    with pytest.raises(ValueError, match="完整采样窗"):
+        sample_route.resolve(row)
+    row["fields"]["durationPolicy"] = "native"
+    preview = Profile(row, 0.3, "").render()
+    assert preview["duration"] == pytest.approx(count * 0.01)
+    assert preview["samples"] == count
+    group, p = prepare(api, sample, row)
+    program = group["steps"][0]["plan"]["program"]
+    assert program["requestedDurationsS"] == requested
+    assert program["actualDurationsS"] == effective and program["points"] == count
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], out
+    step = worklist.load(group["key"])["steps"][0]
+    items, o, state = sessions.load(worklist.record_path(step))
+    name, (_, x, y, _) = items[0]
+    assert state == "complete" and o["conditionsFrom"] == row
+    assert len(y) == count and x[-1] == pytest.approx(count * 0.01)
+    assert name.metadata["输入阶跃时长 / s"] == requested
+    assert name.metadata["执行阶跃时长 / s"] == effective
+    assert np.array_equal(
+        name.source["原码字节 1–4 / LE"],
+        [int.from_bytes(r, "little") for r in sample[0][0].words],
+    )
+
+
+@pytest.mark.parametrize("method", ("ca", "cc", "step"))
+def test_whole_windows_reject_binary32_round_up(method):
+    # The host adds .001 to a window ratio. Never turn this case into a
+    # longer pulse than the user requested, even on the opt-in path.
+    fields = (
+        dict(steps="0.32:0.129999,0.24:0.14", dt="0.01")
+        if method == "step"
+        else dict(pulse="0.129999", fast="0.01")
+    )
+    with pytest.raises(ValueError, match="改变.*点数"):
+        sample_route.resolve(experiment(method, durationPolicy="native", **fields))

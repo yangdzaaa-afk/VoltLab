@@ -17,8 +17,8 @@ GROUPS = {
     ],
     "计时与电解": [
         ("it", "恒电位 i-t", "ei duration dt charge qt sens scales aux"),
-        ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux"),
-        ("cc", "计时电量", "ei ef count pulse fast qt sens"),
+        ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux durationPolicy"),
+        ("cc", "计时电量", "ei ef count pulse fast qt sens durationPolicy"),
         ("be", "控制电位电解", "ei beRunTime ratio dt pre preTime duration charge beGuard sens auto"),
         ("dpa", "差分脉冲电流", "ei clean cleanT open1 e1 t1 e2 t2 repeat qt sens scales"),
         (
@@ -32,7 +32,7 @@ GROUPS = {
             "积分脉冲检测",
             "ei t1 peak forward ret backward stay stayT ox oxT red redT repeat qt sens scales",
         ),
-        ("step", "多电位阶跃", "ei steps cycles dt qt sens electrode"),
+        ("step", "多电位阶跃", "ei steps cycles dt qt sens electrode durationPolicy"),
         ("ssf", "扫描与阶跃", "ei sequence si dt qt sens aux"),
     ],
     "阻抗与噪声": [
@@ -176,6 +176,7 @@ for key, label, choices in [
     ("gain", "电位增益", [(str(v), f"×{v}") for v in (1, 10, 100, 1000)]),
     ("initial", "起始极性", [("c", "阴极"), ("a", "阳极")]),
     ("switch", "切换优先级", [("time", "时间"), ("potential", "电位")]),
+    ("durationPolicy", "阶跃时长处理", [("exact", "保持输入时长"), ("native", "按原厂取完整采样窗")]),
     ("clockPolicy", "采样间隔策略", [("exact", "保持输入间隔"), ("native", "计数超限时按原厂倍增")]),
     ("controlRange", "电流量程", [("shared", "共用量程"), ("separate", "分段切换")]),
 ]:
@@ -216,6 +217,9 @@ def acquisition_fields(tech, fields):
         "ipad": "scales",
         "lsv": "openCircuit",
         "ssf": "aux",
+        "ca": "durationPolicy",
+        "cc": "durationPolicy",
+        "step": "durationPolicy",
         "cp": "clockPolicy",
         "cpcr": "clockPolicy",
         "ocp": "clockPolicy",

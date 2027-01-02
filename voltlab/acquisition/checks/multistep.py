@@ -76,7 +76,18 @@ def legacy(p):
     )
 
 
-def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, code=None, ratio=1.0):
+def _compile(
+    levels,
+    durations_ms,
+    sample_ms,
+    cycles,
+    start_mv,
+    variable,
+    *,
+    code=None,
+    ratio=1.0,
+    whole_windows=False,
+):
     units = (int,) if code is None else (int, Fraction)
     if (
         type(sample_ms) not in units
@@ -101,10 +112,14 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
         physical = step_levels.encode(start_mv, levels, ratio, multi=True)
         dac, codes = physical.first, physical.values[: len(levels)]
     if any(
-        type(t) not in units or not max(1, sample_ms) <= t <= 10000000 or t % sample_ms
+        type(t) not in units
+        or not max(1, sample_ms) <= t <= 10000000
+        or (t % sample_ms and not (code is not None and whole_windows))
         for t in durations_ms
     ):
-        raise ValueError("各段时长至少 1 ms 且须为采样间隔的正整数倍")
+        raise ValueError(
+            "各段时长至少 1 ms 且不短于采样间隔，请使用间隔的正整数倍或选择按原厂取完整采样窗"
+        )
     dt = single(sample_ms / 1000)
     counts = tuple(t // sample_ms for t in durations_ms)
     # 0x74d40b..0x74d442 truncates the ratio after binary32 conversion.
@@ -174,7 +189,7 @@ def _compile(levels, durations_ms, sample_ms, cycles, start_mv, variable, *, cod
 FIELDS = {"method", "levels", "durations_ms", "cycles", "sample_ms"}
 
 
-def compile_plan(settings, *, code=None, ratio=1.0):
+def compile_plan(settings, *, code=None, ratio=1.0, whole_windows=False):
     if set(settings) != FIELDS | {"start_mv"} or settings["method"] != "STEP":
         raise ValueError("STEP 计划不完整或有多余选项")
     return _compile(
@@ -186,6 +201,7 @@ def compile_plan(settings, *, code=None, ratio=1.0):
         True,
         code=code,
         ratio=ratio,
+        whole_windows=whole_windows,
     )
 
 

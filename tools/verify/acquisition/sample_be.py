@@ -37,8 +37,12 @@ class Host(DualStage):
 def compare(h, row, *, records=None, ratio=1.0):
     _, program, audit = sample_route.resolve(row)
     f = audit["operationalPlan"]["fields"]
+    return _compare(h, f, program["prePoints"], records, ratio)
+
+
+def _compare(h, f, pre_points, records, ratio, *, blocked_code=None):
     h.records_in = records
-    h.pre_mv = float(f["pre"]) * 1000 if program["prePoints"] else 0
+    h.pre_mv = float(f["pre"]) * 1000 if pre_points else 0
     h.pre, h.interval, h.sign, h.capacity = (
         float(f["preTime"]),
         float(f["dt"]),
@@ -48,7 +52,7 @@ def compare(h, row, *, records=None, ratio=1.0):
     h.timing = sample_be.requested_clock(f)
     n = len(records[-1][1][1]) if records else 13
     h.main_count = h.planned = n * h.timing.group
-    h.pre_count = program["prePoints"]
+    h.pre_count = pre_points
     h.threshold, h.measured, h.ratios, h.accesses = 0, None, [], set()
     zero, gain = 0.0017, 0.993
     check = round((32768 - float(f["ei"]) * 32768 / 10) * 50000).to_bytes(4, "little")
@@ -63,7 +67,10 @@ def compare(h, row, *, records=None, ratio=1.0):
     plans = sample_be.compile_stages(f, ratio, budget=h.main_count)
     main, pre = plans.main, plans.pre
     h.replay(main, zero=zero, gain=gain, check=check, internal=False)
-    h.compare()
+    if blocked_code is None:
+        h.compare()
+    else:
+        _check_gain_mismatch(h, blocked_code, n)
     assert not h.halted and h.cursor == len(h.rx)
     assert not h.accesses and bool(pre) == bool(h.measured)
     if pre and records:
@@ -87,11 +94,39 @@ def compare(h, row, *, records=None, ratio=1.0):
     return h.main_count + h.pre_count, n + h.pre_count
 
 
+def _check_gain_mismatch(h, code, n):
+    # 21.02 keeps the dialog's gain in +1608 but scales I and Q using
+    # +1e5c. The actual analog gain still needs an independent reference.
+    assert h.get(OBJ + 0x1340) == n
+    assert h.f(0x1608) == single(10.0**-code)
+    assert h.f(0x1E5C) == single(1e-9)
+    for offset, field in ((Y, "charge"), (Y + 4 * n, "current")):
+        predicted = np.array([getattr(item, field) for item in h.store.display])
+        assert np.any(predicted)
+        np.testing.assert_allclose(h.series(offset, n), predicted * 10 ** (code - 9), rtol=1e-5, atol=0)
+
+
+def verify_blocked_gains(h):
+    """Replay out-of-range controls only in the original PE, never on a device."""
+    for code in (10, 11, 12):
+        for dt in (".03", ".3", "10"):
+            fields = {k: FIELDS[k][1] for k in METHODS["be"][1]}
+            fields.update(ei=".151", auto="off", sens=f"1e-{code}", dt=dt, preTime="0", duration="2000")
+            try:
+                sample_route.resolve(dict(tech="be", name="BE", basis="raw", area="", fields=fields))
+            except ValueError as exc:
+                assert sample_be.HIGH_GAIN_NOTE in str(exc), str(exc)
+            else:
+                raise AssertionError("BE unverified sensitivity was accepted")
+            _compare(h, fields, 0, None, 1.0, blocked_code=code)
+
+
 def verify(exe):
     if not __debug__:
         raise RuntimeError("不能关闭比对断言")
     forbid_serial()
     h = Host(exe)
+    verify_blocked_gains(h)
     timings = [
         0.01,
         0.015,

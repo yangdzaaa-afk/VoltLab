@@ -313,6 +313,9 @@ class SampleStream(Stream):
                 阶跃段数=self.program["segments"],
                 循环次数=self.program["cycles"],
             )
+            if "actualDurationsS" in self.program:
+                self.info["输入阶跃时长 / s"] = self.program["requestedDurationsS"]
+                self.info["执行阶跃时长 / s"] = self.program["actualDurationsS"]
         if "quietSeconds" in self.program:
             self.info["静置时间 / s"] = self.program["quietSeconds"]
             if "quietSensitivityAV" in self.program:

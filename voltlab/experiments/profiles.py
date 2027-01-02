@@ -59,6 +59,8 @@ class Profile:
             )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
+        if k in ("ca", "cc", "step"):
+            self.d = {"durationPolicy": "exact", **self.d}
         if k in ("cp", "cpcr", "istep", "ocp"):
             self.legacy_clock = "clockPolicy" not in self.d
             self.d.setdefault("clockPolicy", FIELDS["clockPolicy"][1])
@@ -466,6 +468,17 @@ class Profile:
         if f * pts > 3000:
             self.warnings.append("按手册说明，超过 3 kHz 时可能在实验结束后才传输数据")
 
+    def step_duration(self, duration, dt, label):
+        points = intervals(duration, dt)
+        actual = round(points * dt, 12)
+        if math.isclose(actual, duration, rel_tol=1e-12, abs_tol=1e-12):
+            return duration
+        if self.d["durationPolicy"] != "native":
+            self.warnings.append(f"{label}时长不能整除采样间隔。可选择按原厂取完整采样窗。")
+            return duration
+        self.recording.append((label + "时长", f"{duration:.12g} s → {actual:.12g} s · {points} 点"))
+        return actual
+
     def chrono(self):
         k = self.tech
         a = self.volts("ei")
@@ -484,6 +497,7 @@ class Profile:
         points = intervals(duration, dt)
         if not points:
             raise ValueError("采样间隔不能长于阶跃")
+        duration = self.step_duration(duration, dt, "每步")
         minimum = 100 if n <= 2 else 5
         if points < minimum:
             self.warnings.append(f"当前 {n} 段方案每步不足 {minimum} 点，原机可能调整采样间隔")
@@ -626,6 +640,8 @@ class Profile:
                     self.warnings.append(f"第 {i} 步短于 1 ms 或一个采样周期，已跳过")
                     continue
                 raise ValueError(f"第 {i} 步短于采样间隔")
+            if not current:
+                duration = self.step_duration(duration, dt, f"第 {i} 步")
             v = u if current else self.voltage(u)
             seq.append((v, duration))
             if not current:

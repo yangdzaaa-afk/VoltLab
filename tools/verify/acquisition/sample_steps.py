@@ -30,6 +30,14 @@ class Host(WithQuiet, PulseHost):
                     0x15E0: min(p.first_mv, p.second_mv) / 1000,
                 }
             )
+        elif p.method == "STEP":
+            # Feed requested widths to the original parser, never n × dt.
+            self.floats(
+                {
+                    0x1728 + 4 * (i % 6) + (0x60 if i >= 6 else 0): float(t / 1000)
+                    for i, t in enumerate(p.durations_ms)
+                }
+            )
 
 
 class AuxiliaryHost(Host):
@@ -309,10 +317,35 @@ def verify_fast(exe):
     return runs, total
 
 
+def verify_durations(exe):
+    """Off-grid pulse widths, including high gains and both voltage inputs."""
+    forbid_serial()
+    host, pair = Host(exe), AuxiliaryHost(exe)
+    total = runs = 0
+    for tech in ("ca", "cc", "step", "paired"):
+        for us in (5_000, 10_000, 300_000) if tech == "paired" else (350, 1_100, 10_000, 300_000):
+            for code in (4, 9, 10, 11, 12):
+                row = design("ca" if tech == "paired" else tech, code, Decimal(us) / 1000)
+                f = row["fields"]
+                f["durationPolicy"] = "native"
+                if tech == "step":
+                    f["steps"] = ",".join(
+                        f"{v}:{(n * us + us // 2) / 1e6}"
+                        for n, v in ((12, 0.0591), (13, -0.042), (16, 0.007))
+                    )
+                else:
+                    f["pulse"] = str((12 * us + us // 2) / 1e6)
+                    if tech == "paired":
+                        f["aux"] = "on"
+                total += compare(pair if tech == "paired" else host, row)
+                runs += 1
+    return runs, total
+
+
 def verify(exe):
     forbid_serial()
     host = Host(exe)
-    total = runs = 0
+    runs, total = verify_durations(exe)
     for tech in ("ca", "cc", "step"):
         intervals = (
             (1, 2, 3, 29, 30, 299, 300, 1000)

@@ -74,7 +74,7 @@ def _minimum_interval(seconds, available):
     return value
 
 
-def compile_plan(cfg, *, code=None, ratio=1.0, auxiliary=False):
+def compile_plan(cfg, *, code=None, ratio=1.0, auxiliary=False, whole_windows=False):
     """Existing diagnostics keep their exact integer-mV identity. A selected
     decade builds the physical ADC request without selecting either relay path.
     """
@@ -115,9 +115,11 @@ def compile_plan(cfg, *, code=None, ratio=1.0, auxiliary=False):
         or not (340 if code is not None else 1000) <= us <= 10_000_000
         or not ms <= hold <= 1_000_000
         or not 1 <= n <= 320
-        or hold % ms
+        or (hold % ms and not (code is not None and whole_windows))
     ):
-        raise ValueError("CA/CC 实时采样从 340 µs 至 10 s，每段不超过 1000 s 且整除采样间隔，共 1–320 段")
+        raise ValueError(
+            "CA/CC 实时采样从 340 µs 至 10 s，每段不超过 1000 s，共 1–320 段，请整除采样间隔或选择按原厂取完整采样窗"
+        )
     step = 10 if us < 1000 else 100 if us <= 10_000 else 1
     if us % step:
         raise ValueError(f"CA/CC 在该时段的采样步长为 {step} µs，不自动调整")
