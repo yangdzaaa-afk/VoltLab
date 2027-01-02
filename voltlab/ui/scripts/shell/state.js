@@ -102,7 +102,7 @@ function method(k, values = {}, entryBasis = null) {
             segments: [1, 2],
           }
         : {}
-    if (['ftacv', 'hmv'].includes(k)) presets.sens = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
+    if (['ftacv', 'hmv', 'be'].includes(k)) presets.sens = Array.from({ length: 12 }, (_, i) => '1e-' + (i + 1))
     const value =
       fresh && currentEntryBasis === 'density'
         ? currentDefault(key, initial, area)
@@ -134,6 +134,16 @@ function method(k, values = {}, entryBasis = null) {
     $('inputs').append(wrap)
   }
   desk.groupInputs(keys, values)
+  if (k === 'be') {
+    const automatic = $('field_auto')
+    const manual = $('field_sens').parentElement
+    // Preserve the fixed setting in FormData for switching back to manual.
+    const sync = () => {
+      manual.hidden = automatic.value === 'on'
+    }
+    automatic.addEventListener('change', sync)
+    sync()
+  }
   // The confirmation applies only to the experimental draft, not to the
   // condition strip when it is displaying selected analysis data.
   const remember = btn('', rememberCurrentPlanConditions)

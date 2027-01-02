@@ -140,6 +140,26 @@ def verify(exe):
                 total += a
                 windows += b
                 count += 1
+    # 725/321 selects both pre- and main-stage relays. Compare each usable
+    # fixed decade on both sides of the gain-dependent filter transitions.
+    for code in range(1, 10):
+        for dt, pre in ((".05", "0"), (".3", ".7"), ("3", "1.1"), ("100", "0")):
+            fields = {k: FIELDS[k][1] for k in METHODS["be"][1]}
+            fields.update(
+                ei=".151",
+                pre="-.04279",
+                auto="off",
+                sens=f"1e-{code}",
+                dt=dt,
+                preTime=pre,
+                duration="2000",
+                ratio="5",
+            )
+            row = dict(tech="be", name="native BE", basis="raw", area="", fields=fields)
+            a, b = compare(h, row, ratio=0.9961)
+            total += a
+            windows += b
+            count += 1
     print(
         f"Ordinary BE: {count} command/wait sequences, {total} conversions and {windows} current/charge points. No serial access."
     )

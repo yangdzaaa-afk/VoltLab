@@ -11,15 +11,15 @@ from tests.desktop.test_device_sequence import api as api
 from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
 from tests.desktop.test_sample_sequence import sample as sample
 from voltlab.acquisition import sample_route as bindings
-from voltlab.experiments import sample_route
+from voltlab.experiments import native_program, sample_be, sample_route
 from voltlab.workflow import coulometry, sequence_receipt, sessions, worklist
 
 
-def prepare(api, sample, row):
+def prepare(api, sample, row, *, max_current=0.0003):
     calls, rows = sample
     rows[:] = [row, rows[0]]
     api._capture.sample_binding = bindings.LocalBinding(
-        replace(api._capture.sample_binding.profile, max_current=0.0003)
+        replace(api._capture.sample_binding.profile, max_current=max_current)
     )
     g = ok(api, "deviceQueueReview", dict(title="BE", samples=rows))
     assert not calls and g["steps"][0]["plan"]["program"]["control"] == "electrolysis"
@@ -178,3 +178,56 @@ def test_be_protection_pre_and_main(api, sample):
     for row in (experiment(pre="-1.2"), experiment(ei="1.2"), experiment(auto="off")):
         assert not api.call("deviceQueueReview", dict(title="BE", samples=[row]))["ok"]
     assert not sample[0]
+
+
+@pytest.mark.parametrize("sample", ["ratio"], indirect=True)
+@pytest.mark.parametrize("code", [3, 8])
+def test_fixed_sensitivity_both_stages(api, sample, code):
+    row = experiment(auto="off", sens=f"1e-{code}", ratio="50", charge="")
+    stages, program, _ = sample_route.resolve(row)
+    assert program["fixedRangeCode"] == code
+    assert program["fixedSensitivityAV"] == 10.0**-code
+    for stage in (stages.pre, stages.main):
+        assert stage.range_code == code
+        assert int.from_bytes(stage.request[18:20], "little") == code
+    g, p = prepare(api, sample, row, max_current=3 * 10.0**-code)
+    _, out = finished(api, p, next_(api, p))
+    assert out["done"] == 1 and not out["error"], (out, api._session.error)
+    step = worklist.load(g["key"])["steps"][0]
+    items, options, state = sequence_receipt.inspect(g, step, worklist.record_path(step))
+    assert state == "complete" and options["conditionsFrom"] == row
+    assert len(items) == 2
+    for name, (_, x, y, _) in items:
+        assert len(x) and np.all(name.source["量程码 1"] == code)
+    _, (_, _, main_current, _) = items[-1]
+    assert main_current[0] == pytest.approx(1200 * 10 / 32768 * 10.0**-code, rel=1e-5, abs=0)
+    assert sample[0][0].at == len(sample[0][0].events)
+
+
+def test_fixed_be_envelope_and_legacy():
+    row = experiment(auto="off", sens="1e-8")
+    stages, program, _ = sample_route.resolve(row)
+    envelope = dict(maxCurrentA=9.8e-8, minPotentialV=-0.5, maxPotentialV=0.5)
+    sample_be.checked(program, envelope, calibrated=stages)
+    with pytest.raises(ValueError, match="电流限值"):
+        sample_be.checked(program, dict(envelope, maxCurrentA=9.81e-8))
+    with pytest.raises(ValueError, match="档位"):
+        sample_be.checked(dict(program, fixedSensitivityAV=1e-4), envelope, calibrated=stages)
+    row = experiment(auto="off")
+    current, _, _ = sample_route.resolve(row)
+    row["fields"].pop("sens")
+    old, old_program, _ = sample_route.resolve(row)
+    assert old == current
+    assert not {"fixedRangeCode", "fixedSensitivityAV"}.intersection(old_program)
+    with pytest.raises(ValueError, match="档位"):
+        sample_be.checked(program, envelope, calibrated=old)
+
+
+@pytest.mark.parametrize("code", [10, 11, 12])
+def test_fixed_be_unconfirmed_gain_preview_only(code):
+    row = experiment(auto="off", sens=f"1e-{code}")
+    preview = native_program.describe(row, coeff={"ratio": 1.0})
+    assert preview["fixedRangeCode"] == code and not preview["dispatchable"]
+    assert sample_be.HIGH_GAIN_NOTE in preview["notes"]
+    with pytest.raises(ValueError, match="附加增益"):
+        sample_route.resolve(row)

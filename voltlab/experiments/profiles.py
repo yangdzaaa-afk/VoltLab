@@ -55,9 +55,11 @@ class Profile:
             )
         if k in ("cp", "istep"):
             self.d.setdefault("controlRange", FIELDS["controlRange"][1])
-        if k == "be" and "auto" not in self.d:
-            # Historical BE plans have no range field and used fixed code 4.
-            self.d = dict(self.d, auto="off")
+        # Pre-existing plans keep the exact legacy relay and monitor count.
+        if k == "be":
+            self.d = {"auto": "off", "sens": "1e-4", **self.d}
+        if k == "ipad":
+            self.d = {"scales": "1", **self.d}
         if k in ("eis", "impe", "impt") and "lineHz" not in self.d:
             self.d = dict(self.d, lineHz="50")
         self.opts = METHODS[k][1]

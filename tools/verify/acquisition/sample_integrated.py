@@ -123,8 +123,16 @@ def verify(exe):
                     name="Integrated",
                     area="",
                 )
-                count += compare(host, row, ratio=0.997 if reverse else 1.011)
-                cases += 1
+                # 656/377 selects display scales. For identical acquisition
+                # settings, additional monitors must never change the wire.
+                baseline = None
+                for scales in ("1", "2", "3") if code == 4 else ("1",):
+                    f["scales"] = scales
+                    count += compare(host, row, ratio=0.997 if reverse else 1.011)
+                    if baseline is None:
+                        baseline = bytes(host.tx)
+                    assert baseline == host.tx
+                    cases += 1
     return cases, count
 
 

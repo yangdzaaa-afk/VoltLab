@@ -160,9 +160,7 @@ DIALOGS = {
 # The resource, data exchange and operational branches are separate evidence.
 UNMAPPED = {
     ("lsv", "openCircuit"): "开路电位选项",
-    ("be", "sens"): "独立手动灵敏度",
     ("ssf", "aux"): "辅助输入",
-    ("ipad", "scales"): "多标度选择",
 }
 SHARED = {
     ("eis", "ppd"): "11 段独立选点，0 跳段",

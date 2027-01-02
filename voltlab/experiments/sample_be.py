@@ -8,6 +8,11 @@ from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.ocpt_run import _packet
 
+from .bench_impedance import number
+from .methods import sensitivity_code
+
+HIGH_GAIN_NOTE = "BE 固定档 10–12 的原厂主机按第 9 档换算，附加增益尚待独立校验，仅可预览"
+
 # Receiver capacity per stage, independent of storage grouping or a verification load.
 MAX_WORDS = 5_000_000
 
@@ -23,13 +28,16 @@ def compile_stages(fields, ratio, *, budget=2):
     before = be_history.pre_count(seconds)
     if seconds and not before:
         raise ValueError("该时长会使原厂跳过预电解，请延长或设为 0")
+    automatic = fields.get("auto", "off") == "on"
+    code = sensitivity_code(number(fields.get("sens", "1e-4")))
     main = electrolysis.program(
         float(fields["ei"]),
         float(fields["dt"]),
         budget,
         ratio=ratio,
-        automatic=fields.get("auto", "off") == "on",
+        automatic=automatic,
         after_pre=bool(before),
+        code=electrolysis.RANGE if automatic else code,
     )
     pre = electrolysis.pre_stage(main, float(fields["pre"]), before, ratio) if before else None
     return Stages(main, pre)
@@ -69,6 +77,8 @@ def resolve(audit):
         raise ValueError(f"请按实际记录间隔 {spacing:g} s 的整数倍填写保护时长")
     stages = compile_stages(f, 1.0, budget=points * timing.group)
     main, pre = stages.main, stages.pre
+    if not main.automatic and main.range_code > 9:
+        raise ValueError(HIGH_GAIN_NOTE)
     before = pre.count if pre else 0
     target = float(f["ei"])
     initial = float(f["pre"]) if before else None
@@ -79,6 +89,11 @@ def resolve(audit):
             control="electrolysis",
             mode=timing.width,
             automatic=main.automatic,
+            **(
+                dict(fixedRangeCode=main.range_code, fixedSensitivityAV=10.0**-main.range_code)
+                if "sens" in f and not main.automatic
+                else {}
+            ),
             interval=spacing,
             requestedInterval=float(f["dt"]),
             group=timing.group,
@@ -105,8 +120,24 @@ def resolve(audit):
 
 
 def checked(program, envelope, *, calibrated=None, ratio=1.0):
-    if not program["automatic"] and envelope["maxCurrentA"] > 9.8e-4:
-        raise ValueError("BE 固定档 100 µA/V 不能核验该电流限值，请检查保护条件或选自动档")
+    if calibrated and calibrated.main.automatic != program["automatic"]:
+        raise ValueError("BE 量程模式与核准条件不符")
+    if not program["automatic"]:
+        code = program.get("fixedRangeCode", electrolysis.RANGE)
+        if (
+            type(code) is not int
+            or code not in range(1, 10)
+            or calibrated
+            and calibrated.main.range_code != code
+        ):
+            raise ValueError("BE 固定量程与核准的电流档位不符")
+        sense = 10.0**-code
+        if ("fixedRangeCode" in program) != ("fixedSensitivityAV" in program) or program.get(
+            "fixedSensitivityAV", sense
+        ) != sense:
+            raise ValueError("BE 固定灵敏度与核准的电流档位不符")
+        if envelope["maxCurrentA"] > 9.8 * sense:
+            raise ValueError(f"BE 固定档 {sense:g} A/V 不能核验该电流限值，请检查保护条件或选自动档")
     targets = [program["mainV"]]
     if program["prePoints"]:
         targets.append(program["preV"])

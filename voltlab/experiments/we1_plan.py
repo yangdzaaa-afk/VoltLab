@@ -68,12 +68,14 @@ def resolve(row):
     fields = row.get("fields")
     required = set(METHODS[tech][1])
     if tech == "be" and type(fields) is dict:
-        required -= {"beGuard", "auto"} - fields.keys()
+        required -= {"beGuard", "auto", "sens"} - fields.keys()
     if type(fields) is not dict or fields.keys() != required:
         raise ValueError("WE1 方案缺少参数或含未知实验参数")
     if any(type(x) not in (str, int, float) for x in fields.values()):
         raise ValueError("WE1 实验参数格式无效")
     if tech == "be":
+        if fields.get("auto") != "on" and "sens" in fields and not _exact(fields, "sens", 0.0001):
+            raise ValueError("此项 BE 台架诊断只核对过默认灵敏度。其他固定档请使用普通样品入口")
         validate([row])
         f, _ = resolve_trial(row, TECH)
 

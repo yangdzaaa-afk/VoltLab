@@ -922,8 +922,10 @@ function showSampleBE(box, p) {
       t(' 点。每 0.1 s 记录，首次超过设定时长时切换。中止后不会开始正式电解。', ' readings at 0.1 s. Switch when elapsed time exceeds the setting. Stopping here cancels the main stage.'))
     add(t('预段残余电流、原始电量和扣背景后的净电量分别保存。', 'Residual current, raw charge and background-corrected charge are saved separately.'))
   }
-  add(t('正式电解 ', 'Main electrolysis ') + p.mainV + ' V · ' +
-    (p.automatic ? t('自动量程', 'Auto range') : t('固定档 100 µA/V', 'Fixed 100 µA/V')) +
+  const sensitivity = p.fixedSensitivityAV ?? 1e-4 // Legacy fixed-range designs.
+  const [factor, unit] = sensitivity >= 1e-3 ? [1e3, 'mA/V'] : sensitivity >= 1e-6 ? [1e6, 'µA/V'] : [1e9, 'nA/V']
+  const range = p.automatic ? t('自动量程', 'Auto range') : t('固定档 ', 'Fixed ') + fmt(sensitivity * factor) + ' ' + unit
+  add(t('正式电解 ', 'Main electrolysis ') + p.mainV + ' V · ' + range +
     t(' · 记录间隔 ', ' · Record interval ') + fmt(p.interval) + ' s' +
     (p.group > 1 ? t(' · 每点平均 ', ' · Average of ') + p.group + t(' 次读数', ' readings per point') : ''))
   if (p.requestedInterval !== p.interval) add(t('输入记录间隔 ', 'Requested interval ') + p.requestedInterval +
@@ -981,7 +983,10 @@ function showScaleReview(box, program) {
   if (!program.currentScales) return
   const t = instrumentLabel
   const scales = program.currentScales === 2 ? '1%, 10%' : '1%, 10%, 100%'
-  box.append(el('p', t('原始电流监视 · 满量程的 ', 'Raw current monitor · fractions of full scale ') +
+  const caption = program.method === 'IPAD'
+    ? t('积分窗平均电流监视 · 满量程的 ', 'Window mean current monitor · fractions of full scale ')
+    : t('原始电流监视 · 满量程的 ', 'Raw current monitor · fractions of full scale ')
+  box.append(el('p', caption +
     scales + t('。仅影响实时显示，灵敏度与保护阈值保持不变。', '. Display only. Sensitivity and protection limits are unchanged.')))
 }
 

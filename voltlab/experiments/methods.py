@@ -19,7 +19,7 @@ GROUPS = {
         ("it", "恒电位 i-t", "ei duration dt charge qt sens scales aux"),
         ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux"),
         ("cc", "计时电量", "ei ef count pulse fast qt sens"),
-        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard auto"),
+        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard sens auto"),
         ("dpa", "差分脉冲电流", "ei clean cleanT open1 e1 t1 e2 t2 repeat qt sens scales"),
         (
             "ddpa",
@@ -30,7 +30,7 @@ GROUPS = {
         (
             "ipad",
             "积分脉冲检测",
-            "ei t1 peak forward ret backward stay stayT ox oxT red redT repeat qt sens",
+            "ei t1 peak forward ret backward stay stayT ox oxT red redT repeat qt sens scales",
         ),
         ("step", "多电位阶跃", "ei steps cycles dt qt sens electrode"),
         ("ssf", "扫描与阶跃", "ei sequence si dt qt sens"),
@@ -183,10 +183,27 @@ VOLTAGES = "ei el eh ef endE pre clean clean2 e1 e2 e3 e4 peak ret stay ox red".
 METHODS = {k: (name, keys.split()) for group in GROUPS.values() for k, name, keys in group}
 
 
+def sensitivity_code(sensitivity):
+    """Resolve a validated Decimal in A/V to an exact physical decade."""
+    from decimal import Decimal
+
+    for code in range(1, 13):
+        if sensitivity == Decimal(10) ** -code:
+            return code
+    raise ValueError("sens 尚无对应的固定十进制量程编码")
+
+
 def acquisition_fields(tech, fields):
     """New form controls can be absent on designs from older versions."""
     required = set(METHODS[tech][1])
-    optional = {"eis": "lineHz", "impt": "lineHz", "impe": "lineHz", "psa": "psaGuard"}.get(tech)
+    optional = {
+        "eis": "lineHz",
+        "impt": "lineHz",
+        "impe": "lineHz",
+        "psa": "psaGuard",
+        "be": "sens",
+        "ipad": "scales",
+    }.get(tech)
     if optional and isinstance(fields, dict) and optional not in fields:
         required.remove(optional)
     return required

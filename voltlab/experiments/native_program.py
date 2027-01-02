@@ -19,7 +19,7 @@ from voltlab.data.impedance_program import legacy_biases
 from . import sample_be, sample_impedance, sample_linear, sample_pulse, sample_ssf, sample_steps
 from .bench_impedance import impedance, integer, number
 from .bench_program import configuration
-from .methods import CODES, METHODS, acquisition_fields
+from .methods import CODES, METHODS, acquisition_fields, sensitivity_code
 from .operating_plan import compile_operating_plan
 from .station import resolve_drive, resolve_modulation, resolve_phases
 
@@ -29,17 +29,15 @@ def _whole(fields, key, scale=1):
 
 
 def _code(fields):
-    sens = number(fields["sens"])
-    for code in range(1, 13):
-        if sens == Decimal(10) ** -code:
-            return code
-    raise ValueError("sens 尚无对应的固定十进制量程编码")
+    return sensitivity_code(number(fields["sens"]))
 
 
 def adc(row, *, ratio=1.0):
     # This option selects host display scales. It never changes the
     # physical relay, the ADC conversion or the instantaneous cutoff.
-    if row["tech"] in ("it", "dpa", "ddpa", "tpa") and str(row["fields"]["scales"]) not in (
+    if row["tech"] in ("it", "dpa", "ddpa", "tpa", "ipad") and str(
+        row["fields"].get("scales", "1")
+    ) not in (
         "1",
         "2",
         "3",
@@ -509,6 +507,10 @@ def compile_requests(audit, *, coeff=None):
                 out["notes"].append("预电解按 100 ms 采样，正式电解单独累计，背景校正仅另列")
             if main.automatic:
                 out.update(automatic=True, initialRangeCode=3, rangePrefixBytes=1)
+            elif "sens" in f:
+                out.update(fixedRangeCode=main.range_code, fixedSensitivityAV=10.0**-main.range_code)
+                if main.range_code > 9:
+                    out["notes"].append(sample_be.HIGH_GAIN_NOTE)
             group = sample_be.requested_clock(f).group
             out.update(
                 points=None,

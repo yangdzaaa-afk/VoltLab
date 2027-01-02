@@ -12,13 +12,16 @@ from tests.desktop.test_sample_chrono_pulse import prepare
 from tests.desktop.test_sample_sequence import sample as sample
 from voltlab.acquisition.decoders.adc import single
 from voltlab.experiments import sample_route
+from voltlab.reporting.live_current import snapshot
 from voltlab.workflow import sample_bytes, sequence_receipt, worklist
 from voltlab.workflow.live_readout import LiveReadout
 
 
-@pytest.mark.parametrize("start,qt", [(".31512", ".08"), (".22", "0")])
-def test_ipad(api, sample, start, qt):
-    row = experiment("ipad", ei=start, qt=qt)
+@pytest.mark.parametrize(
+    "start,qt,scales", [(".31512", ".08", "1"), (".22", "0", "1"), (".31512", ".08", "3")]
+)
+def test_ipad(api, sample, start, qt, scales):
+    row = experiment("ipad", ei=start, qt=qt, scales=scales)
     native, program, audit = sample_route.resolve(row)
     assert program["connectedV"] == (0.0151 if start == ".31512" else -0.08)
     assert program["requestedLevelsV"][1:] == [0.15, -0.1181, -0.065, 0.18357, -0.11746]
@@ -48,6 +51,30 @@ def test_ipad(api, sample, start, qt):
     assert values["current"]["windowMean"] and values["current"]["value"] == y[-1]
     assert values["charge"]["kind"] == "window_sum"
     assert values["charge"]["value"] == src["各窗累计电量 / C"][-1]
+    if scales == "3":
+        view = snapshot(program, items[0], 0)
+        assert view["fractions"] == [0.01, 0.1, 1] and view["fullScale"] == 0.01
+        assert view["last"] == [x[-1], y[-1]]
+    else:
+        assert "currentScales" not in program
+
+
+def test_ipad_scales_legacy_and_unchanged_adc():
+    row = experiment("ipad")
+    row["fields"].pop("scales")
+    old, legacy, _ = sample_route.resolve(row)
+    assert "currentScales" not in legacy
+    for scales in ("1", "2", "3"):
+        row["fields"]["scales"] = scales
+        native, program, _ = sample_route.resolve(row)
+        assert native == old
+        assert program.get("currentScales", 1) == int(scales)
+        assert {
+            k: v for k, v in program.items() if k not in ("currentScales", "nominalFullScaleA")
+        } == legacy
+    row["fields"]["scales"] = "4"
+    with pytest.raises(ValueError):
+        sample_route.resolve(row)
 
 
 @pytest.mark.parametrize(
