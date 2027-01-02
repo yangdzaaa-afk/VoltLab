@@ -4,6 +4,24 @@ TERMINAL = ("complete", "stopped")
 VARIABLE_END = "包边界终止标记"
 
 
+def be_ending(program):
+    return ("运行时间/" if "timeLimitS" in program else "") + "实测电流比/累计电量截止"
+
+
+def _be_endpoint(program, detail):
+    if detail.get("结束方式") != be_ending(program):
+        return False
+    if "timeLimitS" not in program:
+        return "正式电解运行时间 / s" not in detail
+    seconds = program["timeLimitS"]
+    return (
+        type(seconds) in (int, float)
+        and 10 <= seconds <= 100_000_000
+        and seconds == detail.get("正式电解运行时间 / s")
+        and _count(program.get("timeLimitPoints"), 1) is not None
+    )
+
+
 def _count(value, minimum=0):
     return value if type(value) is int and value >= minimum else None
 
@@ -145,7 +163,7 @@ def summarize(db, source, state, rows, options):
         and sample["program"].get("channels") == len(details)
         and len(details) in (1, 2)
         and details[-1].get("电解阶段") == "正式电解"
-        and details[-1].get("结束方式") == "实测电流比/累计电量截止"
+        and _be_endpoint(sample["program"], details[-1])
         and _count(details[-1].get("保护点数"), 2) is not None
         and details[-1]["保护点数"] == sample["program"].get("guardPoints")
         and details[-1].get("计划点数") is None

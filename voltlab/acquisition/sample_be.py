@@ -6,7 +6,20 @@ from voltlab.acquisition import ocpt_run, trailer
 from voltlab.acquisition.checks import be_history
 from voltlab.acquisition.checks.common import CHECK
 from voltlab.acquisition.checks.native_adc import timed_setpoint
+from voltlab.acquisition.checks.pulse_scan import ScanInput
 from voltlab.acquisition.spot import reading
+
+ARITHMETIC = "21.02-x87-offset-v1"
+
+
+def channel(stage, coeff, arithmetic=ARITHMETIC):
+    """Use native precision for new reads and preserve historical VLT arithmetic."""
+    spec = stage.channel(coeff)
+    if arithmetic is None:
+        return spec
+    if arithmetic != ARITHMETIC:
+        raise ValueError("未识别的 BE 电流换算版本")
+    return ScanInput(**asdict(spec))
 
 
 @dataclass(frozen=True)
@@ -77,12 +90,21 @@ def endpoint(program, point):
     if point.pre:
         return None
     reasons = []
+    seconds = program.get("timeLimitS")
+    if seconds is not None and be_history.elapsed_limit(point.elapsed, seconds):
+        reasons.append("time")
     if point.ratio is not None and point.ratio < program["ratioPercent"]:
         reasons.append("ratio")
     if program["chargeLimitC"] is not None and abs(point.charge) >= program["chargeLimitC"]:
         reasons.append("charge")
     if reasons:
-        return dict(index=point.index, ratio_pct=point.ratio, charge_C=point.charge, reasons=reasons)
+        return dict(
+            index=point.index,
+            ratio_pct=point.ratio,
+            charge_C=point.charge,
+            reasons=reasons,
+            **(dict(elapsed_s=point.elapsed, limit_s=seconds) if seconds is not None else {}),
+        )
     return None
 
 
@@ -152,13 +174,14 @@ def _stop(link):
 def execute(link, program, stages, envelope, rows, ratio, ready, received, cancel, baseline, target):
     main, pre = stages.main, stages.pre
     coeff = next(r for r in rows if r["channel"] == 1 and r["span"] == 10.0)
-    spec = main.channel(coeff)
+    spec = channel(main, coeff)
     trace = link.trace
     series = trace["series"] = dict(
         load="sample",
         external=True,
         state="initializing",
         spec=asdict(spec),
+        arithmetic=ARITHMETIC,
         received=0,
         conversions=0,
         windows=0,
@@ -170,7 +193,7 @@ def execute(link, program, stages, envelope, rows, ratio, ready, received, cance
     )
     if pre:
         series["pre_V"] = timed_setpoint(pre, ratio)
-        series["pre_spec"] = asdict(pre.channel(coeff))
+        series["pre_spec"] = asdict(channel(pre, coeff))
     ready(spec)
     launched = stopping = False
     background, n = 0.0, 0
@@ -181,7 +204,7 @@ def execute(link, program, stages, envelope, rows, ratio, ready, received, cance
         if not _setup(link, (*baseline, *(pre or main).setup), coeff, target, envelope, cancel):
             return
         if pre:
-            before = Reduction(pre.channel(coeff), be_history.PRE, limit, True)
+            before = Reduction(channel(pre, coeff), be_history.PRE, limit, True)
             series.update(phase="pre", pre_request_hex=pre.request.hex())
             link.request(pre.request, stream=True)
             launched = True

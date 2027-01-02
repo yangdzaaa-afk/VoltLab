@@ -5,7 +5,7 @@ from math import exp, expm1, floor, log10
 
 from voltlab.data.potential_program import intervals
 
-from ..checks.be_history import PRE, Clock, Storage, clock, pre_count
+from ..checks.be_history import PRE, Clock, Storage, clock, pre_count, run_windows
 from ..decoders.adc import single
 from ..decoders.pulse_adc import Pulse
 
@@ -82,10 +82,12 @@ class Stage:
         return self.groups
 
 
-def program(*, interval, duration, level, pre_level, pre_time, ratio):
+def program(*, interval, duration, level, pre_level, pre_time, ratio, run_time=None):
     timing = clock(interval)
     step = timing.group / 100 if timing.width == 3 else interval
     n = intervals(duration, step)
+    if run_time is not None:
+        n = run_windows(timing, run_time, limit=min(n * timing.group, MAX_READS)) or n
     if n < 2:
         raise ValueError("请延长预览时段，正式电解试读至少需要两个完整记录间隔")
     if n * timing.group > MAX_READS:

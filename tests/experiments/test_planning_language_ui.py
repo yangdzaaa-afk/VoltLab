@@ -54,6 +54,11 @@ class Node {
   }
   replaceChildren(...nodes){this.children=[];this.childNodes=[];this.append(...nodes)}
   add(n){this.append(n)}
+  addEventListener(k,handler){
+    this.listeners ??= {}
+    ;(this.listeners[k] ??= []).push(handler)
+  }
+  dispatchEvent(e){for(const handler of this.listeners?.[e.type]||[])handler.call(this,e)}
   contains(n){return !!n&&(n===this||this.children.some(c=>c.contains(n)))}
   setAttribute(k,v){this.attributes[k]=v}
   matches(q){
@@ -96,6 +101,7 @@ for(const [k,[name,keys]] of Object.entries(methods)){
   const values=Object.fromEntries(keys.map(key=>[key,defs[key][1]]))
   if('ei' in values)values.ei='-0.625'
   if(k==='ftacv')values.total='12288'
+  if(k==='be')values.beRunTime='86400'
   method(k,values,currentMethod(k)?'density':null)
   const capture=()=>keys.map(key=>{
     const n=$('field_'+key), label=document.querySelector('label[for="'+n.id+'"]')
@@ -123,7 +129,19 @@ for(const [k,[name,keys]] of Object.entries(methods)){
   if(k==='cp')assert(document.querySelector('label[for="field_current"]').textContent.includes('Cathodic current / mA cm⁻²'))
   if(k==='be')assert.equal(document.querySelector('label[for="field_ei"]').textContent,'Electrolysis potential / V')
   if(k==='it')assert($('field_charge').title.includes('has not been validated'))
-  if(k==='be')assert($('field_beGuard').title.includes('whole number of intervals'))
+  if(k==='be'){
+    assert($('field_beGuard').title.includes('whole number of intervals'))
+    assert.equal($('field_beRunTime').value,'86400')
+    assert($('inputs').querySelector('.cutoffNote').textContent.includes('run-time'))
+    const auto=$('field_auto'), manual=$('field_sens')
+    const before=auto.value
+    for(const mode of ['on','off',before]){
+      auto.value=mode
+      auto.dispatchEvent({type:'change'})
+      assert.equal(manual.parentElement.hidden,mode==='on')
+      assert.equal($('field_beRunTime').value,'86400')
+    }
+  }
   if(k==='ftacv'){
     const explicit=$('field_total').options.find(o=>o.value==='12288')
     assert.equal(explicit.textContent,'12288 · Review required')

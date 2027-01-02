@@ -1,6 +1,6 @@
 """Two distinct BE clocks. Preserve every current group and its original ADC words."""
 
-from voltlab.acquisition.checks.be_history import Storage
+from voltlab.acquisition.checks.be_history import Storage, run_windows
 from voltlab.acquisition.decoders.adc import Receiver, single
 
 from .capture import ColumnBuffer, trial_meta
@@ -159,6 +159,11 @@ class Source(TimedSource):
             self.note = "原厂此时长跳过预电解。" + self.note
         if last.groups < self.maximum:
             self.note += f"按电流比结束，最多预览 {self.maximum:,} 点。"
+        elif (
+            settings.get("run_time") is not None
+            and run_windows(timing, settings["run_time"], limit=self.maximum * timing.group) is not None
+        ):
+            self.note += "按正式电解运行时间结束，预电解另行计时。"
         elif settings["ratio"]:
             self.note += "按终止电流比或预览时段结束。"
         else:

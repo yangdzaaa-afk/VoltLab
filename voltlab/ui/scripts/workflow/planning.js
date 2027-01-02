@@ -22,6 +22,8 @@ const planCatalogLabels = Object.freeze({
   "采样周期 / s": "Sampling interval / s",
   "累计电量截止 / C": "Charge cutoff / C",
   "未达截止时保护时长 / s": "Guard duration / s",
+  "溶出保护时长 / s": "Stripping guard duration / s",
+  "低频积分工频": "Mains frequency for low-frequency integration",
   "高频 / Hz": "High frequency / Hz",
   "低频 / Hz": "Low frequency / Hz",
   "点数 / 十倍频": "Points / decade",
@@ -107,6 +109,7 @@ const planCatalogLabels = Object.freeze({
   "每步调制周期数": "Modulation cycles per step",
   "电解电位 / V": "Electrolysis potential / V",
   "预览时段 / s": "Preview interval / s",
+  "正式电解运行时间 / s": "Main electrolysis run time / s",
   "记录间隔 / s": "Recording interval / s",
   "阴极电流 / mA": "Cathodic current / mA",
   "沉积电位 / V": "Deposition potential / V",
@@ -621,12 +624,15 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
         }
       }
     }
-    if (['charge', 'endE', 'beGuard', 'psaGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
+    if (['charge', 'endE', 'beGuard', 'beRunTime', 'psaGuard'].includes(key)) node.placeholder = planLabel('选填', 'Optional')
     if (key === 'psaGuard') {
       node.title = planLabel('只计溶出阶段，按采样间隔的整数倍填写。留空按记录容量保护。未收到结束标记时停止并保留未完成记录。', 'Stripping only. Use whole sampling intervals. Blank uses the recording capacity. No end marker leaves the record incomplete.')
     }
+    if (key === 'beRunTime') {
+      node.title = planLabel('10 至 100,000,000 s。只计正式电解，从首个完整窗起逐窗判断，留空不按时间截止。', '10 to 100,000,000 s. Main stage only, checked after each full window. Blank disables the timed endpoint.')
+    }
     if (key === 'beGuard') {
-      node.title = planLabel('普通样品留空按记录容量和最长时长保护，台架自检留空按 20 点保护。保护时长需填完整采样间隔的整数倍。未达到电量或电流比时停止并保留未完成记录。', 'Blank uses the sample recording capacity and time limit or 20 readings for the bench check. Use a whole number of intervals. The duration guard stops with an incomplete record if neither threshold is met.')
+      node.title = planLabel('普通样品留空时，已设运行时间则按预计截止窗保护，否则取记录容量和原默认 500,000 s 的较小值。台架自检留空按 20 点保护。保护时长需填完整采样间隔的整数倍。未达到设定截止条件时停止并保留未完成记录。', 'Blank uses the predicted timed window or, without a run time, the lesser of recording capacity and the original 500,000 s default. Bench checks default to 20 readings. Use a whole number of intervals. The duration guard stops with an incomplete record if no endpoint is met.')
     }
     if (key === 'charge') {
       node.placeholder = planLabel('留空不设限', 'Blank for no limit')
@@ -665,7 +671,7 @@ function refreshPlanningLabels({ includeSequence = true } = {}) {
   const cutoff = $('inputs').querySelector('.cutoffNote')
   if (cutoff) cutoff.textContent = tech === 'it'
     ? planLabel('时长和累计电量截止可同时设置。运行时须核对实际驱动是否支持电量截止。', 'Duration and accumulated charge cutoff can both be set. The acquisition driver must support the selected charge limit.')
-    : planLabel('电流比和电量先达到哪项就按哪项截止。预览时长只影响预览，采集另设保护时长。', 'The first current-ratio or charge limit reached ends the run. The preview duration and acquisition guard are separate.')
+    : planLabel('正式段逐窗判断运行时间、电流比和电量，任一达到即截止。预览时长和保护上限分开设置。', 'The first run-time, current-ratio or charge limit reached at a complete main-stage window ends the run. Preview duration and guard are separate.')
   const current = $('currentBasis')
   if (current) {
     const label = current.parentElement.querySelector('label')

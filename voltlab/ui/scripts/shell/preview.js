@@ -260,7 +260,9 @@ function schedule(ms = 220, retain = false) {
               ? previewLabel('时长随电位变化', "Duration depends on potential")
               : tech === 'psa'
                 ? previewLabel('达到终止电位结束', "End at cutoff potential")
-                : previewLabel('时长待定', "Duration undetermined")
+                : tech === 'be' && d.stopCondition?.timeLimitS != null
+                  ? previewLabel('正式段计时截止', 'Timed main stage')
+                  : previewLabel('时长待定', "Duration undetermined")
         $('readout').append(el('b', code(tech)), el('span', d.note), el('b', duration))
         text('hint', previewLabel('仅显示实验设定，未向仪器发送指令。', "Experiment settings only; no instructions were sent to the instrument."))
         status(previewLabel('离线编排　·　', "Offline setup　·　") + previewMethodName(tech, methods[tech][0]) + '　·　' + d.axis)

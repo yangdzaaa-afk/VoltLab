@@ -116,7 +116,8 @@ class SampleStream(Stream):
             self.extra_start = 14 if self.steps else 13 if self.scan else 9
             self.voltage_column = self.extra_start + self.words - 1
             columns = self.voltage_column + int(bool(self.program.get("auxiliaryVoltage")))
-            self.matrix = np.empty((self.native.timing.count, columns))
+            n = self.native.timing.count
+            self.matrix = np.empty((min(n, 4096) if self.method == "i-t" else n, columns))
         self.phases = self.current or self.bulk or self.stripping
         self.names = [
             f"原码字节 {i * self.width + 1}–{(i + 1) * self.width} / LE" for i in range(self.words)
@@ -179,6 +180,11 @@ class SampleStream(Stream):
                 自动量程=self.program["automatic"],
                 截止依据="主段原始电量或相对首窗的电流比。扣背景仅供分析。",
             )
+            if "timeLimitS" in self.program:
+                self.info["正式电解运行时间 / s"] = self.program["timeLimitS"]
+                self.info["截止依据"] = (
+                    "主段逐次累计时间、原始电量或相对首窗的电流比，逐窗判断。扣背景仅供分析。"
+                )
             if not self.program["automatic"]:
                 self.info["灵敏度 / (A/V)"] = 10.0**-self.native.main.range_code
         elif self.current:
@@ -633,6 +639,11 @@ class SampleStream(Stream):
             self._updated.set()
             return
         i = self.count
+        if self.method == "i-t" and i == len(self.matrix) and i < self.native.timing.count:
+            # Grow on receipt, not at approval of e.g. a multi-day charge cutoff.
+            grown = np.empty((min(2 * i, self.native.timing.count), self.matrix.shape[1]))
+            grown[:i] = self.matrix
+            self.matrix = grown
         point = self.spec.sample(raw, i, self.charge)
         self.charge = point.charge
         if self.steps:
@@ -817,6 +828,8 @@ class SampleStream(Stream):
                 self.info["截止原因"] = endpoint["reasons"]
                 self.info["截止电量 / C"] = endpoint["charge_C"]
                 self.info["截止电流比 / %"] = endpoint["ratio_pct"]
+                if "elapsed_s" in endpoint:
+                    self.info["截止累计时间 / s"] = endpoint["elapsed_s"]
                 if self.bulk.counts[-1] < 2:
                     raise IOError("电解首个记录窗已达到截止，保留原码和电量，未补造第二点")
             variable = self.method == "i-t" and self.program["chargeLimitC"] is not None

@@ -229,6 +229,11 @@ def _compare(tech, form, code, key):
 
 def detail(tech, audit):
     dialog = controls.DIALOGS[tech]
+    if tech == "be" and not audit["operationalPlan"]["fields"].get("beRunTime"):
+        # Exercise optional native control 1681 without changing the base example.
+        case = example(tech)
+        case["fields"]["beRunTime"] = "10"
+        _, _, audit = sample_route.resolve(case)
     form = _Observed(audit)
     return [_compare(tech, form, code, key) for code, key in dialog.controls.items()]
 

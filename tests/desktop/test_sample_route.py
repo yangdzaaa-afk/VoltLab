@@ -421,6 +421,62 @@ def test_sample_live_durable_prefix_and_history(monkeypatch, tmp_path, interval,
         api._shutdown()
 
 
+def test_it_form_range_does_not_silently_change_sampling_or_confuse_storage():
+    row = design()
+    for duration, dt, count in [
+        (604800, 1, 604800),
+        (2592000, 1, 2592000),
+        (10000000, 50, 200000),
+        (10000000, 2, 5000000),
+    ]:
+        row["fields"].update(duration=str(duration), dt=str(dt))
+        native, program, audit = sample_route.resolve(row)
+        assert native.timing.count == program["points"] == count
+        assert audit["operationalPlan"]["fields"]["dt"] == str(dt)
+    row["fields"]["dt"] = "1"
+    with pytest.raises(ValueError, match="转换"):
+        sample_route.resolve(row)
+    row["fields"].update(duration="10000001", dt="50")
+    with pytest.raises(ValueError, match="时长"):
+        sample_route.resolve(row)
+
+
+def test_it_long_run_creation_and_recovery_without_full_preallocation(tmp_path):
+    from types import SimpleNamespace
+
+    from voltlab.workflow.sample_live import SampleStream
+
+    row = design()
+    row["fields"].update(duration="10000000", dt="2")
+    stream = SampleStream(
+        row,
+        SimpleNamespace(origin="sample-transport-replay"),
+        "simulated",
+        dict(maxCurrentA=0.001),
+        settings={},
+        folder=tmp_path,
+    )
+    assert stream.total == 5_000_000 and len(stream.matrix) <= 4096
+    stream.recorder = None
+    stream.spec = sample_route.channel(stream.native, stream.audit, dict(zero=0.0, gain=1.0))
+    divider = stream.spec.divider
+    try:
+        for n in range(4100):
+            word = (32768 + n % 97) * divider
+            stream._point(word.to_bytes(stream.width, "little"), 0.01 * n)
+            if n in (4094, 4098):
+                stream._save()
+    finally:
+        if stream.recorder is not None:
+            stream.recorder.close()
+    items, settings, state = sessions.load(stream.path, raw_sample_channels=True)
+    assert state == "incomplete" and settings["conditionsFrom"] == row
+    name, (_, x, y, _) = items[0]
+    assert np.array_equal(x, np.arange(1, 4100) * 2)
+    assert np.array_equal(y, stream.matrix[:4099, 1])
+    assert np.array_equal(name.source["原码字节 1–5 / LE"], (32768 + np.arange(4099) % 97) * divider)
+
+
 def test_display_scales_keep_spikes_without_changing_sampling():
     from voltlab.reporting.live_current import snapshot
 

@@ -136,6 +136,125 @@ def test_first_window_and_guard_are_never_fabricated(api, sample, charge, guard,
     assert out["error"] and name.metadata["端口关闭"] and name.metadata["采集退出"] == "sent"
 
 
+def test_main_time_limit_from_full_windows_reopens_with_original_bytes(api, sample):
+    from voltlab.workflow import sample_receipt
+
+    row = experiment(
+        beRunTime="10.001",
+        beGuard="",
+        charge="",
+        ratio="0",
+        dt="1",
+        duration="2",
+        auto="off",
+        sens="1e-5",
+    )
+    g, p = prepare(api, sample, row, max_current=3e-5)
+    _, status = finished(api, p, next_(api, p))
+    assert status["done"] == 1 and not status["error"]
+    step = worklist.load(g["key"])["steps"][0]
+    path = worklist.record_path(step)
+    items, settings, state = sequence_receipt.inspect(g, step, path)
+    assert state == "complete" and len(items) == 2
+    name, (_, x, _, _) = items[-1]
+    assert len(x) == 11 and x[-1] == 11
+    assert name.metadata["截止原因"] == ["time"]
+    assert name.metadata["正式电解运行时间 / s"] == 10.001
+    summary = sessions.describe(path)
+    assert summary["integrity"]["plan"] == "variable"
+    ending = name.metadata.pop("结束方式")
+    with pytest.raises(ValueError):
+        sample_receipt.inspect(g, step, items, settings, state, summary)
+    name.metadata["结束方式"] = ending
+    assert name.metadata["灵敏度 / (A/V)"] == 1e-5
+    for n, _ in items:
+        series = n.metadata["样品采集核查"]["series"]
+        assert series["endpoint"]["elapsed_s"] == 11
+        assert series["pre_stop"]["sent"] == 2
+        series["endpoint"]["elapsed_s"] = 10
+    with pytest.raises(ValueError):
+        sample_receipt.inspect(g, step, items, settings, state, sessions.describe(path))
+
+
+def test_be_timed_windows_match_21_02_host_and_keep_legacy_fields():
+    from voltlab.acquisition.checks import be_history
+    from voltlab.experiments.station import program
+
+    # At 1 s the 21.02 main-stage comparator is strictly > after adding 1 ms.
+    for interval, seconds, expected in [
+        (1, 10, 10),
+        (1, 10.0009, 10),
+        (1, 10.001, 11),
+        (0.05, 10, 200),
+        (0.03, 10, 334),
+        (0.1, 10.07, 101),
+        (0.01, 10, 1000),
+        (3, 11, 4),
+        (0.125, 10, 80),
+    ]:
+        row = experiment(dt=str(interval), beRunTime=str(seconds), beGuard="", charge="", ratio="0")
+        request, compiled, audit = sample_route.resolve(row)
+        assert compiled["guardPoints"] == compiled["timeLimitPoints"] == expected
+        assert compiled["timeLimitS"] == seconds
+        assert program(row, summary=True)["stopCondition"]["timeLimitS"] == seconds
+        assert native_program.compile_requests(audit)["timeLimitS"] == seconds
+        old = experiment(dt=str(interval), beGuard="")
+        del old["fields"]["sens"], old["fields"]["beRunTime"]
+        legacy, desc, _ = sample_route.resolve(old)
+        assert legacy.main.request == request.main.request and "timeLimitS" not in desc
+    # Binary32 addition at each conversion drifts from a simple duration/dt.
+    assert be_history.run_windows(be_history.clock(0.1), 86400) == 856657
+    assert be_history.run_windows(be_history.clock(1), 604800) == 604800
+    assert be_history.run_windows(be_history.clock(1), 100000000) is None
+
+
+def test_unversioned_be_receipt_and_implicit_guard_remain_readable(api, sample):
+    from voltlab.workflow import sample_receipt
+
+    row = experiment(auto="off", dt="1", beGuard="", charge=".00025")
+    default = sample_route.resolve(row)[1]
+    del row["fields"]["sens"], row["fields"]["beRunTime"]
+    legacy = sample_route.resolve(row)[1]
+    assert legacy["guardPoints"] == default["guardPoints"] == 500_000
+    g, p = prepare(api, sample, row)
+    _, status = finished(api, p, next_(api, p))
+    assert status["done"] == 1 and not status["error"]
+    step = worklist.load(g["key"])["steps"][0]
+    path = worklist.record_path(step)
+    items, settings, state = sequence_receipt.inspect(g, step, path)
+    # This synthetic peer's ADC zero is exactly zero, so both versions agree.
+    for name, _ in items:
+        name.metadata["样品采集核查"]["series"].pop("arithmetic", None)
+    sample_receipt.inspect(g, step, items, settings, state, sessions.describe(path))
+
+
+def test_main_adc_native_rounding_preserves_legacy_arithmetic():
+    from voltlab.acquisition import sample_be as driver
+    from voltlab.acquisition.decoders.adc import single
+
+    stages, _, _ = sample_route.resolve(experiment(beRunTime="10", dt=".01", beGuard="", auto="on"))
+    coeff = dict(zero=single(0.0017), gain=single(0.993))
+    # A synthetic 10 ms input from the 21.02 grouped-window replay.
+    raw = bytes.fromhex("06b00005")
+    new = driver.channel(stages.main, coeff)
+    old = driver.channel(stages.main, coeff, None)
+    assert new.sample(raw, 111, 0).values[0] == 3.69697272795122e-09
+    assert old.sample(raw, 111, 0).values[0] == 3.696972505906615e-09
+    with pytest.raises(ValueError, match="换算版本"):
+        driver.channel(stages.main, coeff, "unknown")
+
+
+def test_be_runtime_range_separate_from_storage_and_guard():
+    full = experiment(beRunTime="100000000", duration="100000000", dt="100", beGuard="")
+    assert sample_route.resolve(full)[1]["timeLimitS"] == 100000000
+    for f in (dict(beRunTime="9.99"), dict(beRunTime="100000001"), dict(preTime="100001")):
+        with pytest.raises(ValueError):
+            sample_route.resolve(experiment(**f))
+    with pytest.raises(ValueError, match="转换"):
+        sample_route.resolve(experiment(beRunTime="100000000", dt="1", beGuard=""))
+    assert sample_route.resolve(experiment(beGuard="604800", dt="1"))[1]["guardPoints"] == 604800
+
+
 def test_sample_duration_and_limits():
     for row in (
         experiment(preTime="0.0001"),

@@ -531,6 +531,9 @@ def compile_requests(audit, *, coeff=None):
                 out.update(fixedRangeCode=main.range_code, fixedSensitivityAV=10.0**-main.range_code)
                 if main.range_code > 9:
                     out["notes"].append(sample_be.HIGH_GAIN_NOTE)
+            if str(f.get("beRunTime", "")).strip():
+                out.update(timeLimitS=float(f["beRunTime"]))
+                out["notes"].append("按正式段逐次累积的采样时间判断运行时间，由主机在完整记录窗后停止。")
             group = sample_be.requested_clock(f).group
             out.update(
                 points=None,

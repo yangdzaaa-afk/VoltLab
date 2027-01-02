@@ -248,6 +248,10 @@ def resolve(row):
     if mixed and native.deferred:
         raise ValueError("SSF 高速段需事后回读，无法逐点执行电流保护，未启动")
     if (native.conversions if mixed else t.count * native.reads) > 5_000_000:
+        if method == "i-t":
+            raise ValueError(
+                f"i-t 需 {t.count * native.reads:,} 次原始 ADC 转换，超过当前单流容量 5,000,000，未更改采样间隔"
+            )
         raise ValueError("原始 ADC 转换数超过单流容量")
     if t.count != audit["nominalPoints"] or t.count < 2:
         raise ValueError("采样点数与完整计划不一致或不足两点")

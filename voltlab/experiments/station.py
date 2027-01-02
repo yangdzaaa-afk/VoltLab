@@ -310,6 +310,7 @@ def resolve_timed(row):
             pre_level=float(raw["pre"]),
             pre_time=form.num("preTime", 0),
             ratio=form.num("ratio", 0, 100),
+            **(dict(run_time=form.num("beRunTime")) if str(form.d.get("beRunTime", "")).strip() else {}),
         )
     settings.update(points=form.samples, quiet=form.quiet)
     if form.tech == "ocp":

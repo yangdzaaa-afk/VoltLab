@@ -44,6 +44,17 @@ def read(z):
 
 
 @pytest.mark.parametrize(
+    "dt,preview,seconds,expected,timed",
+    [(1, 60, 10.001, 11, True), (1, 4, 10, 4, False), (0.03, 30, 10, 334, True)],
+)
+def test_be_preview_and_main_clock_are_independent(dt, preview, seconds, expected, timed):
+    z = source(dt=dt, preTime=1.1, duration=preview, beRunTime=seconds, ratio=0)
+    pre, main = read(z)
+    assert len(pre[1][1]) == 11 and len(main[1][1]) == expected
+    assert ("运行时间结束" in z.note) == timed
+
+
+@pytest.mark.parametrize(
     "dt", [0.01, 0.035, 0.0599, 0.075, 0.099, 0.1, 0.136, 0.14, 0.2, 0.5, 1.0, 10, 30.0, 99.0]
 )
 def test_grouped_current_charge_and_residual_from_original_words(dt):

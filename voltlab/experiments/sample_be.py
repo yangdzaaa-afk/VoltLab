@@ -14,7 +14,7 @@ from .methods import sensitivity_code
 HIGH_GAIN_NOTE = "BE 固定档 10–12 的原厂主机按第 9 档换算，附加增益尚待独立校验，仅可预览"
 
 # Receiver capacity per stage, independent of storage grouping or a verification load.
-MAX_WORDS = 5_000_000
+MAX_WORDS = be_history.MAX_WORDS
 
 
 @dataclass(frozen=True)
@@ -64,13 +64,25 @@ def resolve(audit):
     timing = requested_clock(f)
     ratio = single(float(f["ratio"]))
     charge = single(float(f["charge"])) if str(f["charge"]).strip() else None
-    if not ratio and not charge:
-        raise ValueError("电解需要正的电流比或电量作为截止条件")
+    seconds = float(f["beRunTime"]) if str(f.get("beRunTime", "")).strip() else None
+    if not ratio and not charge and seconds is None:
+        raise ValueError("电解需要运行时间、正的电流比或电量作为截止条件")
     # All actual intervals below 100 ms comprise full 10 ms conversions.
     spacing = timing.group / 100 if timing.width == 3 else float(f["dt"])
     guard = float(f["beGuard"]) if str(f["beGuard"]).strip() else None
-    maximum = min(MAX_WORDS // timing.group, int(500000 / spacing + 1e-8))
-    points = int(guard / spacing + 1e-8) if guard else maximum
+    maximum = MAX_WORDS // timing.group
+    timed = {}
+    if seconds is not None:
+        windows = be_history.run_windows(timing, seconds)
+        if windows is None:
+            raise ValueError(f"BE 运行时间超过当前采集可保存的 {MAX_WORDS:,} 次转换，未更改间隔")
+        timed = dict(timeLimitS=seconds, timeLimitPoints=windows)
+        default = max(2, windows)  # A first-window hit retains raw data but cannot form a curve.
+    else:
+        # Blank new fields are also inserted on editing an old plan. Keep the
+        # previous implicit guard unless a time or guard is explicitly set.
+        default = min(maximum, int(500_000 / spacing + 1e-8))
+    points = round(guard / spacing) if guard else default
     if not 2 <= points <= maximum:
         raise ValueError(f"BE 主段保护时长需容纳 2 至 {maximum} 个完整记录窗")
     if guard and abs(guard - points * spacing) > 1e-8:
@@ -102,6 +114,7 @@ def resolve(audit):
             guardPoints=points,
             guardSeconds=points * spacing,
             guardExplicit=bool(guard),
+            **timed,
             chargeLimitC=charge,
             ratioPercent=ratio,
             mainV=target,

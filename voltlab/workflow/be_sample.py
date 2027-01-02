@@ -7,7 +7,7 @@ from voltlab.acquisition.decoders.adc import single
 from voltlab.data import TraceName, phases
 from voltlab.experiments.sample_be import requested_clock
 
-from . import sample_bytes
+from . import record_quality, sample_bytes
 
 
 def labels(timing, automatic, subtract, area, offset):
@@ -126,7 +126,10 @@ class ElectrolysisData:
                 },
             )
             if not pre:
-                name.metadata.update(结束方式="实测电流比/累计电量截止", 保护点数=self.lengths[j])
+                name.metadata.update(
+                    结束方式=record_quality.be_ending(self.program),
+                    保护点数=self.lengths[j],
+                )
             a = self.rows[j][:n].T.view()
             a.flags.writeable = False
             name.source = dict(zip(self.labels[j], a[2:], strict=True))

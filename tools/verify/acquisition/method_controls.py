@@ -75,7 +75,7 @@ DIALOGS = {
     "shacv": _form(650, _AC),
     "ftacv": _form(784, _SCAN, segments=128, amp=154, freq=157, total=1629, points=1630),
     "it": _form(644, _S, aux=1062, dt=138, duration=158, scales=377),
-    "be": _form(725, ei=134, pre=503, preTime=504, ratio=477, dt=138, sens=321, auto=523, duration=1681),
+    "be": _form(725, ei=134, pre=503, preTime=504, ratio=477, dt=138, sens=321, auto=523, beRunTime=1681),
     "hmv": _form(641, _PULSE, rpm=155, modulation=154, modfreq=157, cycles=465),
     "cp": _form(
         713,
@@ -211,7 +211,7 @@ _EDITS = {
     "istep.dt": (1e-05, 1),
     "ecn.dt width1 width2": (0.01, 10),
     "it.duration cv.v": (0.001, 10_000_000),
-    "be.duration": (10, 100_000_000),
+    "be.beRunTime": (10, 100_000_000),
     "impt.duration": (1, 500000),
     "ocp.duration": (0.001, 500000),
     "ecn.duration dpa.repeat ddpa.repeat tpa.repeat": (10, 100000),

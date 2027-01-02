@@ -70,7 +70,7 @@ class Profile:
         for key in self.opts:
             field = self.d.get(key)
             if field is None or not str(field).strip():
-                if key in ("charge", "endE", "beGuard", "psaGuard"):
+                if key in ("charge", "endE", "beGuard", "beRunTime", "psaGuard"):
                     continue
                 raise ValueError("请填写" + self.label(key))
             if key in VOLTAGES:
@@ -652,7 +652,9 @@ class Profile:
     def hold(self):
         k = self.tech
         duration = self.num(
-            "duration", {"ecn": 10, "ocp": 1, "impt": 1}.get(k, 0.001), 100000 if k == "ecn" else 500000
+            "duration",
+            {"ecn": 10, "ocp": 1, "impt": 1}.get(k, 0.001),
+            {"it": 10_000_000, "be": 100_000_000, "ecn": 100_000}.get(k, 500_000),
         )
         dt = (
             self.num("zdt", 1, 20000)
@@ -661,7 +663,7 @@ class Profile:
                 "dt", *{"it": (1e-6, 50), "ocp": (0.0025, 50), "ecn": (0.1, 10), "be": (0.01, 100)}[k]
             )
         )
-        if dt > duration:
+        if dt > duration and k != "be":
             raise ValueError("采样周期超过时长")
         self.samples = intervals(duration, dt)
         if k == "ecn":
@@ -683,28 +685,46 @@ class Profile:
             return
         u = self.volts("ei")
         if k == "be":
-            pre = self.num("preTime", 0, 1e6)
+            from voltlab.acquisition.checks.be_history import MAX_WORDS, clock, run_windows
+
+            timing = clock(dt)
+            spacing = timing.group / 100 if timing.width == 3 else dt
+            pre = self.num("preTime", 0, 100_000 if "beRunTime" in self.d else 1e6)
             if pre:
                 self.level(0, pre, self.volts("pre"))
                 self.phase("预电解", pre, f"{self.volts('pre'):g} V")
+            if str(self.d.get("beRunTime", "")).strip():
+                seconds = self.num("beRunTime", 10, 100_000_000)
+                self.note += f" · 正式电解 {seconds:g} s 截止"
+                windows = run_windows(timing, seconds)
+                if windows is None:
+                    self.warnings.append(
+                        f"正式段到时前将超出当前接收容量 {MAX_WORDS:,} 次转换。未更改记录间隔。"
+                    )
+                else:
+                    self.notes.append(
+                        f"正式段逐次累加采样时间，不计预电解。按原厂时钟，预计第 {windows:,} 个完整记录窗到时，"
+                        f"按记录间隔折算 {windows * spacing:.9g} s。"
+                    )
+                    if windows < 2:
+                        self.warnings.append("首个记录窗即达运行时间，只能保留原始读数，无法形成曲线。")
+            if duration < 2 * spacing:
+                self.notes.append("预览时段不足两个完整记录窗，离线试读需延长预览。")
             if str(self.d.get("beGuard", "")).strip():
-                guard = self.num("beGuard", 2 * dt, 500000)
-                if abs(round(guard / dt) * dt - guard) > 1e-9:
-                    raise ValueError("保护时长须为完整采样间隔的整数倍")
+                guard = self.num("beGuard", 2 * spacing, spacing * (MAX_WORDS // timing.group))
+                if abs(round(guard / spacing) * spacing - guard) > 1e-8:
+                    raise ValueError(f"保护时长须为实际记录间隔 {spacing:g} s 的整数倍")
                 self.notes.append(f"实测截止优先。{guard:g} s 的计划点数用尽仍未达限时，保留不完整记录。")
             ratio = self.num("ratio", 0, 100)
             self.level(pre, duration, u)
             self.phase("电解", None, f"终止电流比 {ratio:g}%")
-            from voltlab.acquisition.checks.be_history import clock
-
-            timing = clock(dt)
             if abs(timing.spacing - dt) > dt * 1e-7:
                 self.notes.append(
                     f"记录间隔设置为 {dt:g} s。按 21.02 的合并规则，试读每 {timing.spacing:.7g} s 存一次，共 {timing.group} 个读数。"
                 )
             if 0 < pre <= 0.0001:
                 self.notes.append("原厂 21.02 及试读在此时长跳过预电解。")
-            self.notes.append(f"图中预览 {duration:g} s 电解，结束取决于实测电流")
+            self.notes.append(f"图中预览 {duration:g} s 电解，正式段按所设截止条件中先满足的条件结束")
             self.duration = None
             self.samples = None
             return
@@ -983,10 +1003,13 @@ class Profile:
             self.y = np.asarray(self.y) / self.area
             self.axis = self.axis.replace("(mA)", "(mA cm⁻²)").replace("Current", "Current density")
         stop_condition = None
-        if self.charge_limit is not None:
+        run_time = (
+            self.num("beRunTime") if k == "be" and str(self.d.get("beRunTime", "")).strip() else None
+        )
+        if self.charge_limit is not None or run_time is not None:
             stop_condition = dict(
                 chargeC=self.charge_limit,
-                timeLimitS=self.num("duration") if self.tech == "it" else None,
+                timeLimitS=self.num("duration") if self.tech == "it" else run_time,
                 previewMaxDurationS=self.duration,
                 previewMaxSamples=self.samples,
                 verifiedHardwareStop=False,

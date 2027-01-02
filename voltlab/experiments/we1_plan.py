@@ -70,7 +70,9 @@ def resolve(row):
     if tech == "lsv" and isinstance(fields, dict) and fields.get("openCircuit", "off") != "off":
         raise ValueError("实测开路电位居中需使用普通样品采集")
     if tech == "be" and type(fields) is dict:
-        required -= {"beGuard", "auto", "sens"} - fields.keys()
+        required -= {"beGuard", "beRunTime", "auto", "sens"} - fields.keys()
+        if str(fields.get("beRunTime", "")).strip():
+            raise ValueError("此项台架诊断不支持运行时间截止，请使用普通样品电解入口")
     if type(fields) is not dict or fields.keys() != required:
         raise ValueError("WE1 方案缺少参数或含未知实验参数")
     if any(type(x) not in (str, int, float) for x in fields.values()):

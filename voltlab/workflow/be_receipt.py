@@ -12,7 +12,7 @@ from voltlab.acquisition.checks.native_adc import timed_setpoint
 from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
 from voltlab.acquisition.spot import reading
 from voltlab.experiments import sample_be, sample_route
-from voltlab.workflow import be_sample, sample_bytes
+from voltlab.workflow import be_sample, record_quality, sample_bytes
 
 
 def _packets(trace, stages, started):
@@ -74,6 +74,8 @@ def verify(program, audit, items, envelope, summary, state):
         or s.get("external") is not True
         or s["state"] != ("cancelled" if stopped else "complete")
         or s["load"] != "sample"
+        or "beRunTime" in row["fields"]
+        and s.get("arithmetic") != driver.ARITHMETIC
         or "failure" in s
         or "rejected" in s
         or summary["closed"] is not True
@@ -111,7 +113,7 @@ def verify(program, audit, items, envelope, summary, state):
     for j, (name, (_, x, y, _)) in enumerate(items):
         pre = j + 1 < len(items)
         plan = plans.pre if pre else plans.main
-        spec = plan.channel(coeff)
+        spec = driver.channel(plan, coeff, s.get("arithmetic"))
         timing = be_history.PRE if pre else sample_be.requested_clock(f)
         calc = driver.Reduction(spec, timing, envelope["maxCurrentA"], pre, bg, taken)
         phase = "pre" if pre else "main"
@@ -122,10 +124,14 @@ def verify(program, audit, items, envelope, summary, state):
             or s["pre_spec" if pre else "spec"] != json.loads(json.dumps(asdict(spec)))
             or name.metadata["每点字节数"] != width
             or name.metadata["每组读数"] != timing.group
+            or name.metadata.get("正式电解运行时间 / s") != program.get("timeLimitS")
             or name.metadata["记录间隔 / s"] != timing.spacing
             or name.metadata["累积除数"] != spec.divider
             or not pre
-            and name.metadata["保护点数"] != program["guardPoints"]
+            and (
+                name.metadata["保护点数"] != program["guardPoints"]
+                or name.metadata.get("结束方式") != record_quality.be_ending(program)
+            )
             or not pre
             and not started
             and len(x)
@@ -173,12 +179,13 @@ def verify(program, audit, items, envelope, summary, state):
             hit
             and (
                 hit["reasons"] != name.metadata["截止原因"]
+                or hit.get("elapsed_s") != name.metadata.get("截止累计时间 / s")
                 or hit["charge_C"] != name.metadata["截止电量 / C"]
                 or hit["ratio_pct"] != name.metadata["截止电流比 / %"]
             )
         )
     ):
-        raise ValueError("BE 原始电流比或电量不能证明截止")
+        raise ValueError("BE 主段时间、电流比或电量不能证明截止")
     if not started and "pre_stop" in s:
         if "stop" in trace or s["conversions"] != conversions:
             raise ValueError("BE 段间中止依据冲突")

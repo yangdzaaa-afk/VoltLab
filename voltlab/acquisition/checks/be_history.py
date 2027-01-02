@@ -6,7 +6,10 @@ never a request to stop an instrument.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from math import isfinite
+
+import numpy as np
 
 from voltlab.acquisition.decoders.adc import single
 
@@ -42,9 +45,49 @@ def clock(interval, *, automatic=True):
 
 
 PRE = clock(0.1)
+_RUN_MARGIN = 0.001
+MAX_WORDS = 5_000_000  # Active receiver capacity per stage, independent of the method dialog.
 
 
-def pre_count(seconds, *, limit=5_000_000):
+def elapsed_limit(elapsed, seconds):
+    """21.02 0x75B2F9, checked after a complete main-stage window."""
+    return elapsed + _RUN_MARGIN > single(seconds)
+
+
+def run_windows(timing, seconds, *, limit=MAX_WORDS):
+    if type(seconds) not in (int, float) or not 10 <= seconds <= 100_000_000:
+        raise ValueError("正式电解运行时间应为 10 至 100,000,000 s")
+    if type(limit) is not int or not 0 <= limit <= MAX_WORDS:
+        raise ValueError("正式电解转换次数超出当前接收范围")
+    return _first_window(timing, single(seconds), limit, _RUN_MARGIN)
+
+
+@lru_cache(maxsize=32)
+def _first_window(timing, target, limit, margin):
+    """Predict the first cutoff from the same binary32 clock as Storage.feed.
+
+    0x75A9A6 rounds on every conversion, including those inside a group. A
+    quotient or a float64 sum changes the stop point on long experiments.
+    Only retain a bounded block of counters. No conversion data is cached.
+    """
+    g = timing.group
+    block = min(limit // g, 65536 // g)
+    if not block:
+        return None
+    values = np.empty(1 + block * g, dtype=np.float32)
+    elapsed = 0.0
+    for start in range(0, limit // g, block):
+        a = values[: 1 + min(block, limit // g - start) * g]
+        a[0], a[1:] = elapsed, timing.interval
+        np.cumsum(a, out=a)
+        elapsed = float(a[-1])
+        if elapsed + margin > target:
+            ends = a[g::g].astype(np.float64) + margin
+            return start + int(np.searchsorted(ends, target, side="right")) + 1
+    return None
+
+
+def pre_count(seconds, *, limit=MAX_WORDS):
     """Count conversions through the first elapsed time strictly greater than the setting."""
     if type(seconds) not in (float, int) or not 0 <= seconds <= 1e6:
         raise ValueError("预电解时长无效")
@@ -53,11 +96,9 @@ def pre_count(seconds, *, limit=5_000_000):
         return 0
     if type(limit) is not int or limit <= 0 or target >= limit * PRE.interval * 1.25:
         raise ValueError("预电解除以采样间隔后的点数过多，请缩短时长")
-    t = 0.0
-    for i in range(1, limit + 1):
-        t = single(t + PRE.interval)
-        if t > target:
-            return i
+    before = _first_window(PRE, target, limit, 0.0)
+    if before is not None:
+        return before
     raise ValueError("预电解点数超过试读上限，请缩短时长")
 
 

@@ -19,7 +19,7 @@ GROUPS = {
         ("it", "恒电位 i-t", "ei duration dt charge qt sens scales aux"),
         ("ca", "计时电流", "ei el eh pn count pulse fast qt sens aux"),
         ("cc", "计时电量", "ei ef count pulse fast qt sens"),
-        ("be", "控制电位电解", "ei ratio dt pre preTime duration charge beGuard sens auto"),
+        ("be", "控制电位电解", "ei beRunTime ratio dt pre preTime duration charge beGuard sens auto"),
         ("dpa", "差分脉冲电流", "ei clean cleanT open1 e1 t1 e2 t2 repeat qt sens scales"),
         (
             "ddpa",
@@ -73,6 +73,7 @@ FIELDS = {
     "dt": ("采样周期 / s", "0.1"),
     "charge": ("累计电量截止 / C", ""),
     "psaGuard": ("溶出保护时长 / s", ""),
+    "beRunTime": ("正式电解运行时间 / s", ""),
     "beGuard": ("未达截止时保护时长 / s", ""),
     "high": ("高频 / Hz", "100000"),
     "low": ("低频 / Hz", "0.1"),
@@ -210,13 +211,13 @@ def acquisition_fields(tech, fields):
         "impt": "lineHz",
         "impe": "lineHz",
         "psa": "psaGuard",
-        "be": "sens",
+        "be": "sens beRunTime",
         "ipad": "scales",
         "lsv": "openCircuit",
         "ssf": "aux",
     }.get(tech)
-    if optional and isinstance(fields, dict) and optional not in fields:
-        required.remove(optional)
+    if optional and isinstance(fields, dict):
+        required -= set(optional.split()) - fields.keys()
     return required
 
 

@@ -281,7 +281,13 @@ def main(
     if bulk:
         from tests.desktop import sample_be_peer
 
-        step_row = sample_be_peer.experiment(charge="0.000036", preTime="1.3")
+        step_row = (
+            sample_be_peer.experiment(
+                charge="", ratio="0", dt="0.25", preTime="1.3", beRunTime="10", beGuard=""
+            )
+            if bulk == "time"
+            else sample_be_peer.experiment(charge="0.000036", preTime="1.3")
+        )
         steps = True
     open_row = open_peer.experiment(duration="5", dt="0.025")
     quiet_seconds = {"it": "2", "cv": "0.15", "lsv": "0.25"}
@@ -929,8 +935,8 @@ def main(
                         "正式电解",
                         "0.0435 V",
                         "实测截止",
-                        "主段保护上限 3 s",
-                        "60 个记录窗",
+                        "主段保护上限 10 s" if bulk == "time" else "主段保护上限 3 s",
+                        "按原厂时钟预计第 40 个记录窗到时" if bulk == "time" else "60 个记录窗",
                     ):
                         assert ev(visible(label)), label
                     assert not ev(visible("20点/4秒")) and not ev(visible("最长时长"))
@@ -1075,6 +1081,11 @@ def main(
                     assert opts["conditionsFrom"]["basis"] == "rhe" and state == "complete"
                     assert [n.metadata["电解阶段"] for n, _ in items] == ["预电解", "正式电解"]
                     assert "净电量 / C" in items[1][0].source and len(items[1][1][1]) > 20
+                    if bulk == "time":
+                        assert opts["conditionsFrom"]["fields"]["beRunTime"] == "10"
+                        assert len(items[1][1][1]) == 40
+                        assert items[1][0].metadata["截止原因"] == ["time"]
+                        assert items[1][0].metadata["正式电解运行时间 / s"] == 10
                     assert sessions.describe(record.path)["integrity"]["plan"] == "variable"
                     assert not ev("$('live').innerText.includes('计划点数未记录')")
                     print(code, "reopened", [len(d[1]) for _, d in items], flush=True)
@@ -1954,6 +1965,13 @@ if __name__ == "__main__":
     )
     mode.add_argument("--linear", choices=("scv", "tafel"), help="Exercise SCV or Tafel acquisition")
     mode.add_argument("--bulk", action="store_true", help="Verify staged BE and automatic range")
+    mode.add_argument(
+        "--bulk-time",
+        dest="bulk",
+        action="store_const",
+        const="time",
+        help="Check that pre-electrolysis is excluded from the BE running time",
+    )
     mode.add_argument("--ocp", action="store_true", help="Exercise the sample OCP window")
     mode.add_argument(
         "--steps", action="store_true", help="Exercise the charge and potential step window"

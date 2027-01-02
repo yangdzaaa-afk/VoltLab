@@ -931,6 +931,17 @@ function showSampleBE(box, p) {
   if (p.requestedInterval !== p.interval) add(t('输入记录间隔 ', 'Requested interval ') + p.requestedInterval +
     t(' s，原厂按完整 10 ms 采样窗合并。', ' s. Native grouping uses complete 10 ms inputs.'))
   const limits = []
+  if (p.timeLimitS !== undefined) {
+    limits.push(t('正式电解 ', 'Main electrolysis ') + p.timeLimitS + ' s')
+    add(t('按原厂时钟预计第 ', 'Native clock reaches this limit at window ') + p.timeLimitPoints +
+      t(' 个记录窗到时，不计预电解。', ' of the main stage, excluding pre-electrolysis.'))
+    const estimated = p.timeLimitPoints * p.interval
+    if (Math.abs(estimated - p.timeLimitS) > 1e-6)
+      add(t('按记录间隔折算约 ', 'Nominal interval span ≈ ') +
+        Number(estimated.toPrecision(9)) + t(' s。原厂逐次单精度计时与等间隔时间轴会有偏差。', ' s. Native single-precision accumulation can differ from the uniform time axis.'))
+    if (p.guardPoints < p.timeLimitPoints)
+      add(t('保护上限早于运行时间。若未先达到其他截止条件，将保留未完成记录。', 'The guard precedes the run time. Without an earlier endpoint this record will be incomplete.'))
+  }
   if (p.ratioPercent > 0) limits.push('|I / I₀| < ' + fmt(p.ratioPercent) + '%')
   if (p.chargeLimitC !== null) limits.push('|Q| ≥ ' + fmt(p.chargeLimitC) + ' C')
   add(t('实测截止  ', 'Measured endpoint  ') + limits.join(t(' 或 ', ' or ')) +
@@ -1699,7 +1710,7 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
   }
   const verified = el('dl', '')
   for (const [key, val] of Object.entries(reviewed.raw)) {
-    if ((key === 'charge' || key === 'beGuard' || key === 'psaGuard') && val === '') continue
+    if ((key === 'charge' || key === 'beGuard' || key === 'beRunTime' || key === 'psaGuard') && val === '') continue
     const name = (psaEndpoint || beEndpoint) && key === 'duration' ? (beEndpoint ? instrumentLabel('图形预览 / s（非限时）', 'Plot preview / s (not a time limit)') : instrumentLabel('溶出图预览 / s（非限时）', 'Stripping plot preview / s (not a time limit)')) : (defs[key]?.[0] || key)
     verified.append(el('dt', typeof planCatalogLabel === 'function' ? planCatalogLabel(name) : name), el('dd', String(val)))
   }

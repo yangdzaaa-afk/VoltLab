@@ -38,7 +38,9 @@ function table(rows, info) {
       r.name,
       code(r.tech),
       condition,
-      (info[i].stopCondition?.timeLimitS != null ? '≤ ' : '') + time(info[i].duration),
+      r.tech === 'be' && info[i].stopCondition?.timeLimitS != null
+        ? sequenceLabel('正式段 ', 'Main stage ') + info[i].stopCondition.timeLimitS + ' s'
+        : (info[i].stopCondition?.timeLimitS != null ? '≤ ' : '') + time(info[i].duration),
     ])
       tr.insertCell().textContent = t
     if (tr.cells[2].dataset) tr.cells[2].dataset.planNote = info[i].note
