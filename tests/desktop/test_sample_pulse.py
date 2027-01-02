@@ -187,3 +187,118 @@ def test_large_physical_program_not_fixture_size(method):
     row = experiment(method, ei="-2.2", ef="2.8", si="1")
     _, p, _ = sample_route.resolve(row)
     assert p["points"] == 5000 and p["conversions"] == (1 if method == "npv" else 2)
+
+
+@pytest.mark.parametrize(
+    "freq,mode,divisor",
+    [
+        ("1", 5, 125000),
+        ("1.9073486328125", 5, 65536),
+        ("83.3525", 4, 1499),
+        ("500.5", 3, 249),
+        ("1200", 3, 104),
+    ],
+)
+def test_square_window_storage_and_timer(api, sample, freq, mode, divisor):
+    from voltlab.experiments import sample_route
+
+    row = experiment("swv", freq=freq)
+    native, program, audit = sample_route.resolve(row)
+    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+    assert spec.mode == mode and spec.divider == divisor
+    assert program["automatic"] is False and spec.widths == (mode, mode)
+    g, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "running" and not out["error"] and out["done"] == 1, out
+    stored = worklist.load(g["key"])
+    step = stored["steps"][0]
+    items, settings, state = sessions.load(worklist.record_path(step), raw_sample_channels=True)
+    assert state == "complete" and len(items) == 3 and settings["conditionsFrom"] == row
+    for name, (_, x, y, _) in items:
+        assert len(x) == len(y) == 20
+        assert name.metadata["输入频率 / Hz"] == float(freq)
+        assert (
+            name.metadata["定时器折算频率 / Hz"]
+            == program["clockHz"]
+            == pytest.approx(float(freq), rel=3e-5)
+        )
+        assert sample_bytes._words(name, len(x), spec.size).tobytes() == b"".join(sample[0][0].words)
+    assert np.array_equal(items[0][1][2], (items[1][1][2] - items[2][1][2]).astype("f"))
+
+
+@pytest.mark.parametrize("freq,mode", [("1200.0063", 1), ("10000", 1), ("10001", 0), ("100000", 0)])
+def test_square_buffered_compile_but_no_live_preflight(api, sample, freq, mode):
+    from voltlab.experiments.native_program import describe
+
+    row = experiment("swv", freq=freq)
+    d = describe(row)
+    assert d["primarySlots"] == [22] and d["mode"] == mode and d["readout"] == "buffered"
+    result = api.call("deviceQueueReview", dict(title="Buffered", samples=[row]))
+    assert not result["ok"] and "快速缓存" in str(result)
+    assert not sample[0]
+
+
+@pytest.mark.parametrize(
+    "freq,code,relay",
+    [(99.9, 8, 8), (100, 8, 7), (999, 7, 7), (1000, 7, 6), (10000, 6, 5), (100000, 5, 4)],
+)
+def test_square_sensitivity_is_decoupled_from_relay(freq, code, relay):
+    from voltlab.experiments import sample_pulse
+
+    row = experiment("swv", freq=str(freq), sens=f"1e-{code}")
+    native = sample_pulse.compile_adc(row, code, ratio=1.0)
+    assert int.from_bytes(native.request[18:20], "little") == relay
+    assert int.from_bytes(native.setup[2][0][4:6], "little") == relay
+    assert int.from_bytes(native.setup[3][0][-2:], "little") == int(code != relay)
+    spec = sample_pulse.channel(native, row, dict(zero=0.0, gain=1.0))
+    assert spec.sensitivity == pytest.approx(10**-code)
+
+
+@pytest.mark.parametrize(
+    "method,width,period,window,mode,ticks",
+    [
+        ("dpv", 1000, 10000, 100, 3, 50),
+        ("npv", 1001, 10001, 500, 3, 250),
+        ("dpv", 1020, 10000, 510, 4, 255),
+        ("npv", 3510, 12345, 510, 4, 255),
+        ("dpv", 1022, 12300, 511, 4, 255),
+        ("npv", 500000, 1100000, 131072, 5, 65536),
+        ("dpv", 10000000, 50000000, 5000000, 5, 2500000),
+    ],
+)
+def test_pulse_integration_window(api, sample, method, width, period, window, mode, ticks):
+    from voltlab.experiments import sample_route
+
+    row = experiment(method, width=str(width / 1e6), period=str(period / 1e6), sample=str(window / 1e6))
+    native, program, audit = sample_route.resolve(row)
+    spec = sample_route.channel(native, audit, dict(zero=0.0, gain=1.0))
+    assert spec.mode == mode and spec.divider == ticks
+    assert int.from_bytes(native.request[46:50], "little") == ticks
+    assert bool(program.get("correctedWindowUS")) == (window == 510)
+    g, p = prepare(api, sample, row)
+    _, out = finished(api, p, next_(api, p))
+    assert out["state"] == "running" and out["done"] == 1 and not out["error"], out
+    first = worklist.load(g["key"])["steps"][0]
+    items, settings, state = sessions.load(worklist.record_path(first), raw_sample_channels=True)
+    assert state == "complete" and settings["conditionsFrom"] == row
+    name, (_, x, y, _) = items[0]
+    assert len(x) == len(y) == 20
+    assert name.metadata["输入采样窗 / µs"] == window
+    assert name.metadata["实际积分窗 / µs"] == program["integrationUS"] == ticks * 2
+    assert ("采样窗修正" in name.metadata) == (window == 510)
+    assert sample_bytes._words(name, len(x), spec.size).tobytes() == b"".join(sample[0][0].words)
+
+
+@pytest.mark.parametrize("sample", ["part_trip"], indirect=True)
+@pytest.mark.parametrize("freq,width", [("1", 5), ("500.5", 3)])
+def test_variable_swv_detects_trip_on_first_half(api, sample, freq, width):
+    g, p = prepare(api, sample, experiment("swv", freq=freq))
+    _, out = finished(api, p, next_(api, p))
+    assert out["error"] and len(sample[0]) == 1
+    first, second = worklist.load(g["key"])["steps"]
+    assert second["state"] == "pending"
+    items, _, state = sessions.load(worklist.record_path(first), raw_sample_channels=True)
+    assert state == "incomplete" and len(items) == 3
+    rejected = items[0][0].metadata["样品采集核查"]["series"]["rejected"]
+    assert rejected["component"] == 1 and rejected["index"] == 5
+    assert len(bytes.fromhex(rejected["raw_hex"])) == width

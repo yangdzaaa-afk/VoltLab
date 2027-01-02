@@ -226,6 +226,15 @@ class SampleStream(Stream):
                     if self.pulses.timed
                     else "每周期的基底开路，接通和静置仍有电位设定，两个脉冲均采样"
                 )
+            if self.method in ("DPV", "NPV", "DNPV"):
+                self.info["输入采样窗 / µs"] = round(float(fields["sample"]) * 1e6)
+                self.info["实际积分窗 / µs"] = self.program["integrationUS"]
+                if self.program.get("correctedWindowUS"):
+                    self.info["采样窗修正"] = "原厂 510 µs 计数缺失，使用四字节模式积分 255 次"
+            if self.method == "SWV":
+                self.info["输入频率 / Hz"] = float(fields["freq"])
+                self.info["定时器折算频率 / Hz"] = self.program["clockHz"]
+                self.info["定时器半周期 / s"] = self.program["halfPeriodS"]
             if self.pulses.hmv:
                 self.info.update(
                     转速表="零转速，RDE 接口空置，无电机转速反馈",

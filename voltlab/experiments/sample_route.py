@@ -231,6 +231,10 @@ def resolve(row):
                 raise ValueError("双路 CV 的原厂接收窗与宽量程慢扫步长不符，请核对电位跨度或关闭辅助输入")
             valid = "0.2" if coarse else "1" if method == "CV" else "0.1、0.2、0.5 或 1"
             raise ValueError(f"双路逐级扫描的原厂接收窗与指定步长不符。在此量程和扫速下请选 {valid} mV")
+    if method == "SWV" and t.mode in (0, 1):
+        raise ValueError(
+            "方波快速缓存模式不能逐点检查两个半周期电流，未启动。请在实时采集时使用不高于 1200 Hz 的频率"
+        )
     if method == "i-t" and t.mode in (0, 1):
         raise ValueError(
             "i-t 仪器缓冲回读期间无法逐点执行电流保护和电量截止。实时采集请使用 350 µs 或更长间隔"

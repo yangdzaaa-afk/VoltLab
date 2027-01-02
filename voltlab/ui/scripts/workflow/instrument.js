@@ -1081,12 +1081,20 @@ function showSamplePulse(box, program, raw) {
       'Magnitude, in-phase and quadrature share one raw frame. Limits apply to four phase groups and two auxiliary readings.')))
     return
   }
-  if (program.method === 'SWV') labels.push(raw.freq + ' Hz')
-  else {
+  if (program.method === 'SWV') {
+    labels.push(raw.freq + ' Hz')
+    if (program.clockHz) labels.push(t('时钟折算 ', 'Clock frequency ') + Number(program.clockHz.toPrecision(8)) + ' Hz')
+  } else {
     const widths = program.method === 'DNPV' ? raw.width1 + ' + ' + raw.width2 : raw.width
     labels.push(t('脉宽 ', 'Width ') + widths + ' s', t('采样窗 ', 'Window ') + raw.sample + ' s', t('周期 ', 'Period ') + raw.period + ' s')
   }
   box.append(el('p', t('相对参比 ', 'vs. reference ') + raw.ei + ' → ' + raw.ef + ' V · ' + labels.join(' · ')))
+  if (program.integrationUS) {
+    const actual = t('实际积分窗 ', 'Effective integration ') + program.integrationUS + ' µs'
+    const count = program.integrationUS / 2 + t(' 次转换', ' conversions')
+    box.append(el('p', actual + ' · ' + count))
+    if (program.correctedWindowUS) box.append(el('p', t('将使用四字节模式，避免 510 µs 边界漏写积分次数。', 'Four-byte mode preserves the integration count at the 510 µs boundary.')))
+  }
   if (program.openPhases?.length) box.append(el('p', t('每周期基底开路，接通和静置仍有电位设定。两个脉冲均采样。', 'Open baseline each cycle. Connection and quiet time retain a bias. Both pulses are sampled.')))
   if (program.words > 1) box.append(el('p', t('按两次采样电流分别检查越限。', 'Current limits apply to both readings separately.')))
   if (program.channels === 3) box.append(el('p', t('差值、正向和反向三条曲线同时保存。', 'Save difference, forward and reverse together.')))

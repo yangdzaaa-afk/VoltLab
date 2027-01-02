@@ -89,26 +89,59 @@ def _double(cfg, dac, sign, inc, period, divider, *, product):
     return args, clk
 
 
+# First binary32 frequencies on each 21.02 SWV filter branch. The
+# sensitivity relays have separate thresholds, including a x10 gain switch.
+_SQUARE_POLES = (8.335249900817871, 83.35252380371094, 833.5252685546875, 8335.251953125, 83352.515625)
+_SQUARE_RELAY = {8: 99.99998474121094, 7: 999.999755859375, 6: 9999.9951171875, 5: 99999.953125}
+
+
+def _adc_mode(ticks):
+    # The host selects the word width before truncating the divider.
+    return 5 if ticks > 65535 else 4 if ticks > 255 else 3
+
+
+def _square_timing(hz, count):
+    # 729F27: quarter-cycle integration versus the half-cycle timer.
+    quarter = single(0.25 / hz)
+    ticks = single(quarter / single(2e-6))
+    if hz > 10000.001:
+        mode, low, high = 0, 1, 0
+    elif hz > single(1200.0061):
+        # 725C30 chooses a power-of-two oversampling length for buffered ADC.
+        high = int(single(quarter / single(2e-6) + single(0.0001))).bit_length() - 1
+        mode, low = 1, 1 << high
+    else:
+        mode = _adc_mode(ticks)
+        low, high = int(ticks) & 0xFFFF, int(ticks) >> 16
+    return Timing(single(1 / hz), count, mode, *clock(0.5 / hz), low, high)
+
+
+def _square_filters(hz):
+    pole = 5 - sum(hz >= threshold for threshold in _SQUARE_POLES)
+    return (3 if pole == 4 else pole, pole + 1 if pole >= 2 else -4, pole)
+
+
 def resolve(cfg, *, code=None, monitored=False):
     k = cfg["method"]
+    fractional = {"start_mv", "end_mv", "frequency"}
+    if k in ("DPV", "NPV"):
+        fractional.update(("period_ms", "width_ms"))
     keys = {"method", "start_mv", "end_mv", "step_mv"}
     keys |= {"frequency"} if k == "SWV" else {"width_ms", "period_ms", "sample_us"}
     if k != "NPV":
         keys.add("amplitude_mv")
     if k == "DNPV":
+        fractional.update(("period_ms", "width_ms", "second_ms"))
         keys.add("second_ms")
         if code is not None and "open1" in cfg:
             if type(cfg["open1"]) is not bool:
                 raise ValueError("DNPV 开路字段须为布尔值")
             keys.add("open1")
-    real = {"start_mv", "end_mv"}
-    if k == "DNPV":
-        real |= {"period_ms", "width_ms", "second_ms"}
     if (
         k not in ("DPV", "NPV", "SWV", "DNPV")
         or set(cfg) != keys
         or any(
-            type(cfg[key]) not in ((int, float) if code is not None and key in real else (int,))
+            type(cfg[key]) not in ((int, float) if code is not None and key in fractional else (int,))
             for key in keys - {"method", "open1"}
         )
     ):
@@ -141,18 +174,22 @@ def resolve(cfg, *, code=None, monitored=False):
     args[24:26] = [1, int(sign > 0)]
     if k == "SWV":
         hz = cfg["frequency"]
-        if not 2 <= hz <= 100:
-            raise ValueError("当前方波模式支持 2 至 100 Hz 整数频率")
+        if code is None and not 2 <= hz <= 100:
+            raise ValueError("诊断方波模式支持 2 至 100 Hz 整数频率")
+        if not 1 <= hz <= 100000:
+            raise ValueError("方波频率应为 1 至 100000 Hz")
+        hz = single(hz)
         slot = 22
         period = 1 / hz
         args[0] += sign * 10 * (step - amp)
         args[3:7] = [*delta(sign * (inc - 2 * amplitude)), *delta(sign * 2 * amplitude)]
         args[7] = RANGE
-        clk = clock(0.5 / hz)
-        args[9:12] = clk
+        t = _square_timing(hz, n)
+        args[9:12] = [t.reload, t.prescale, t.factor or 0]
         args[15] = n
-        divider = 125000 // hz
-        filters = (5, 6, 5) if hz <= 8 else (3, 5, 4) if hz <= 83 else (3, 4, 3)
+        args[19] = t.mode
+        args[21:23] = [t.low, t.high]
+        filters = _square_filters(hz)
     else:
         ms, width, sample = (cfg[key] for key in ("period_ms", "width_ms", "sample_us"))
         minimum_period, minimum_width = (50, 2) if k == "DNPV" else (100, 10)
@@ -165,6 +202,16 @@ def resolve(cfg, *, code=None, monitored=False):
             ):
                 raise ValueError(
                     "DNPV 周期 0.05–50 s、脉宽 2 ms 至 10 s、采样窗 1–500 ms，须符合半周期和半脉宽条件"
+                )
+        elif code is not None and k in ("DPV", "NPV"):
+            if (
+                not 10 <= ms <= 50000
+                or not 1 <= width <= min(ms / 2, 10000)
+                or sample < 100
+                or sample / 500 > width
+            ):
+                raise ValueError(
+                    f"{k} 周期需为 10 ms 至 50 s，脉宽 1 ms 至 10 s 且不超过半周期，采样窗至少 100 µs 且不超过半脉宽"
                 )
         elif (
             not minimum_period <= ms <= 500
@@ -187,31 +234,45 @@ def resolve(cfg, *, code=None, monitored=False):
             clk = clock(single(period) - single(width / 1000))
             args[8:11] = clk
             args[12:15] = clock(width / 1000)
+            # 7261F3 and 72623E write both timers using the same scratch
+            # words. A non-prescaled pulse leaves the prior factor intact.
+            args[14] = args[14] or clk[2]
             args[16] = n
             args[20] = int(k == "NPV")
-        divider = int(single(single(sample / 1_000_000) / single(2e-6)))
+        ticks = single(single(sample / 1_000_000) / single(2e-6))
+        divider = int(ticks)
         filters = (5, 6, 5) if width * 1000 - sample >= 30000 else (3, 5, 4)
-    mode = 4
     if k == "DNPV":
         if width * 1000 - sample < 3000:
             filters = (3, 4, 3)
         slot = 72
         args, clk = _double(cfg, dac, sign, inc, period, divider, product=code is not None)
-        mode = args[5]
-    else:
-        args[21] = divider
-    t = Timing(single(period), n, mode, *clk, divider & 65535, divider >> 16)
+    elif k != "SWV":
+        # 725F77 and 725FAE both skip the write for exactly 255 ticks.
+        # The adjacent 511 µs path encodes all 255 ticks as a 4-byte
+        # accumulation, preserving precisely the requested 510 µs.
+        args[19] = 4 if sample == 510 else _adc_mode(ticks)
+        args[21:23] = [divider & 65535, divider >> 16]
+    if k != "SWV":
+        mode = args[5] if k == "DNPV" else args[19]
+        t = Timing(single(period), n, mode, *clk, divider & 65535, divider >> 16)
     first, band, second = filters
     if code is not None:
         # 21.02 changes relay 8 to 7 plus x10 for a short first pulse.
-        # DNPV slot 72 word 5 is the ADC width. Only setup selects its range.
-        fast = hz == 100 if k == "SWV" else width <= 10
-        special = fast and code == 8
-        relay = 7 if special else min(code, 9)
-        setting_code = 7 if special else code
         band += 4
-        if k == "DNPV":
+        if k == "SWV":
+            special = code in _SQUARE_RELAY and hz >= _SQUARE_RELAY[code]
+        elif k in ("DPV", "NPV"):
+            special = (code == 8 and width <= 10) or (code == 7 and width <= 1)
+            selection = 511 if sample == 510 else sample
+            held = single(single(width / 1000) - single(selection / 1e6))
+            first, band, second = step_filters(held)
+        else:
+            # Slot 72 uses word 5 for the ADC width; only the setup selects range.
             first, band, second = step_filters(single(width / 1000) - single(sample / 1e6))
+            special = width <= 10 and code == 8
+        setting_code = code - 1 if special else code
+        relay = min(setting_code, 9)
         base = list(native_adc.step_input(first, dac, band, second, setting_code))
         if special:
             base[3] = (_packet(8, 0, 0, 1), 5)

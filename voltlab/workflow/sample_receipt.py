@@ -40,6 +40,11 @@ def inspect(group, step, items, settings, state, summary):
         # Older i-t plans already sent the requested count, but did not
         # display a comparison with the original host's rounded count.
         nominal.pop("timedStorage", None)
+    if nominal.get("control") == "pulse-scan":
+        # Older reviews only saved request/setup hashes and commanded times.
+        for key in ("integrationUS", "clockHz", "halfPeriodS"):
+            if key not in frozen["program"]:
+                nominal.pop(key, None)
     program = dict(nominal, sampleEnvelope=envelope)
     raw = audit["operationalPlan"]["fields"]
     check = dict(row=row, scope="sample", raw=raw, coordinateAudit=audit, program=program)

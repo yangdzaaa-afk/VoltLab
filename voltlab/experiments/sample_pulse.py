@@ -28,22 +28,19 @@ def settings(row):
     if tech != "npv":
         cfg["amplitude_mv"] = integer(f["amp"], "脉冲幅度 mV")
     if tech == "swv":
-        cfg["frequency"] = integer(f["freq"], "方波频率 Hz")
-    elif tech == "dnpv":
-        # Preserve the existing millisecond keys. Each timer accepts a
-        # distinct fractional millisecond and the ADC is clocked separately.
-        for field, key in (("period", "period_ms"), ("width1", "width_ms"), ("width2", "second_ms")):
-            us = integer(number(f[field]) * 1_000_000, "DNPV 脉冲时序 µs")
+        cfg["frequency"] = float(number(f["freq"]))
+    else:
+        keys = (
+            (("width1", "width_ms"), ("width2", "second_ms"))
+            if tech == "dnpv"
+            else (("width", "width_ms"),)
+        )
+        for field, key in (("period", "period_ms"), *keys):
+            us = integer(number(f[field]) * 1_000_000, "脉冲时序 µs")
             cfg[key] = us // 1000 if us % 1000 == 0 else us / 1000
         cfg["sample_us"] = integer(number(f["sample"]) * 1_000_000, "采样窗 µs")
-        if f["open1"] == "on":
+        if tech == "dnpv" and f["open1"] == "on":
             cfg["open1"] = True
-    else:
-        cfg.update(
-            period_ms=integer(number(f["period"]) * 1000, "周期 ms"),
-            width_ms=integer(number(f["width"]) * 1000, "脉宽 ms"),
-            sample_us=integer(number(f["sample"]) * 1_000_000, "采样窗 µs"),
-        )
     return cfg
 
 
@@ -217,7 +214,16 @@ def describe(native, row):
     # trajectory. Do not interpret the plotted staircase as the whole waveform.
     lo = min(a, b) + min(shift, 0) - abs(delta)
     hi = max(a, b) + max(shift, 0) + abs(delta)
+    clock = native.timing
+    details = {}
+    if row["tech"] == "swv":
+        ticks = (65536 - clock.reload) * (12 if clock.prescale in (1, 3) else 1)
+        half = ticks * (clock.factor or 1) / 1e8
+        details.update(clockHz=0.5 / half, halfPeriodS=half)
+    else:
+        details.update(integrationUS=2 * (clock.low + 65536 * clock.high))
     return dict(
+        **details,
         control="pulse-scan",
         lowV=lo,
         highV=hi,
@@ -229,8 +235,13 @@ def describe(native, row):
         words=1 if row["tech"] == "npv" else 2,
         hostEnd=row["tech"] == "dnpv",
         **(
-            {"frameBytes": 2 * native.timing.mode}
-            if row["tech"] == "dnpv" and native.timing.mode == 5
+            dict(frameBytes=(1 if row["tech"] == "npv" else 2) * max(2, native.timing.mode))
+            if native.timing.mode != 4
+            else {}
+        ),
+        **(
+            dict(correctedWindowUS=510)
+            if row["tech"] in ("dpv", "npv") and cfg["sample_us"] == 510
             else {}
         ),
         **({"openPhases": [1]} if cfg.get("open1") else {}),
@@ -273,7 +284,7 @@ def channel(native, row, coeff):
         interval=t.interval,
         positive="anodic",
         sensitivity=single(float(f["sens"])),
-        divider=t.low + 65536 * t.high,
+        divider=1 if method == "SWV" and t.mode < 3 else t.low + 65536 * t.high,
         divisors=phases(row).divisors if row["tech"] in TIMED else (),
         pulse=single(float(f["amp"]) / 1000) if method == "DPV" else None,
     )

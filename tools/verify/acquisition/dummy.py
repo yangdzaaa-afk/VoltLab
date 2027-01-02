@@ -299,6 +299,9 @@ class InternalHost(Host):
                 else 4000
             )
         )
+        if self.plan.method == "SWV" and size in (0, 1):
+            # Rapid mode transmits two unscaled 16-bit conversions per point.
+            size, divider = 2, 1
         if size == 14:
             assert self.plan.method in ("CV", "LSV", "TAFEL") and self.plan.timing.mode == 14
             size = 3
@@ -308,7 +311,11 @@ class InternalHost(Host):
                 )
         else:
             assert (
-                size in (4, 5) or size == 3 and self.plan.method in ("SCV", "CA", "CC", "STEP")
+                size in (4, 5)
+                or size == 3
+                and self.plan.method in ("SCV", "CA", "CC", "STEP", "SWV", "DPV", "NPV")
+                or size == 2
+                and self.plan.method == "SWV"
             ) and divider > 0
         if self.raw is None:
             self.raw = b"".join(

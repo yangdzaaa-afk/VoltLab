@@ -61,6 +61,10 @@ const start=()=>body().all().find(n=>n.tag==='button'&&n.textContent==='Start sa
 const check=()=>body().all().find(n=>n.type==='checkbox')
 const normalized=x=>JSON.parse(JSON.stringify(x))
 ;(async()=>{
+  const pulse = run("(()=>{const box=el('div','');showSamplePulse(box,{method:'NPV',integrationUS:510,correctedWindowUS:510},{ei:0,ef:1,sens:1e-5,si:1,width:0.01,sample:0.00051,period:0.1});return box.content})()")
+  assert.match(pulse,/实际积分窗 510 µs · 255 次转换/)
+  assert.match(pulse,/四字节模式/)
+  assert.doesNotMatch(pulse,/undefined/)
   const clock = run("(()=>{const box=el('div','');showCurrentProgram(box,{method:'ISTEP',levels:[],interval:2,intervalFactor:2,voltagePoints:100000},{el:'-.1',eh:'.1',dt:'1'});return box.content})()")
   assert.match(clock,/输入间隔 1 s × 2，实际采样间隔 2 s/)
   assert.match(clock,/ · 2 s · 实测电位 100000 点/)

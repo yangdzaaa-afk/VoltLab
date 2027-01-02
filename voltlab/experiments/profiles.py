@@ -7,6 +7,7 @@ import numpy as np
 from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
 from voltlab.acquisition.checks.linear_adc import MAX_STAIR_WINDOW, staircase_clock
+from voltlab.acquisition.decoders.adc import single
 from voltlab.acquisition.decoders.pulse_clock import third_count
 from voltlab.acquisition.decoders.scan_axis import intervals as step_count
 from voltlab.data import impedance_bands as bands
@@ -319,6 +320,17 @@ class Profile:
                 raise ValueError("脉宽不可超过周期的一半，且需保留基底时间")
             if sw > min(w1, w2 or w1) / 2:
                 raise ValueError("采样窗不能超过最短脉宽的一半")
+            if k in ("dpv", "npv"):
+                ticks = int(single(single(sw) / single(2e-6)))
+                self.recording.append(("实际积分窗", f"{ticks * 2} µs · {ticks} 次转换"))
+                if sw == 0.00051:
+                    self.notes.append(
+                        "原厂在 510 µs 边界会漏写计数。将使用四字节模式积分 255 次，保留 510 µs。"
+                    )
+                elif abs(sw * 1e6 - ticks * 2) > 1e-6:
+                    self.warnings.append(
+                        f"按原厂 2 µs 采样时钟，输入窗 {sw * 1e6:g} µs 实际积分 {ticks * 2} µs"
+                    )
         if k == "scv" and sw > period / 2:
             raise ValueError("采样窗不能超过阶梯周期的一半")
         if k == "scv" and period > 50:

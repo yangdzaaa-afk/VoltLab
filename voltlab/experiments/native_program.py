@@ -238,6 +238,9 @@ def compile_requests(audit, *, coeff=None):
                 and "ratio" in coeff
                 else 1.0,
             )
+            if tech == "swv" and p.timing.mode in (0, 1):
+                out.update(readout="buffered")
+                out["notes"].append("高速方波需要缓冲回读，不能实时执行两个半周期的电流保护")
             if tech == "it":
                 out.update(native_adc.timed_storage(p.timing, f["duration"]))
                 if p.timing.mode in (0, 1):

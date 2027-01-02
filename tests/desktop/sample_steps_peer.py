@@ -88,7 +88,7 @@ def transcript(row, fault=None, *, ratio_bytes=None):
     width = (
         5
         if program.get("control") == "pulse-time"
-        else program["mode"]
+        else spec.widths[0]
         if program.get("control") == "pulse-scan"
         else spec.size
     )
