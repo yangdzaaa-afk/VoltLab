@@ -20,6 +20,7 @@ from .we1_range_native import ScanHost
 
 class Receiver(ScanHost):
     auxiliary = False
+    header_only = False
 
     def __init__(self, exe):
         super().__init__(exe)
@@ -40,12 +41,16 @@ class Receiver(ScanHost):
             return super().observe(em, addr, *args)
         Host.observe(self, em, addr, *args)
         assert self.cursor == len(self.rx) and not self.payload
+        if self.header_only:
+            self.halted = "before raw"
+            em.emu_stop()
+            return
         mode = self.get(OBJ + 0x1B94)
         assert (mode >= 40) == self.auxiliary
-        width = {2: 2, 4: 4, 5: 5, 6: 5, 14: 2, 42: 2, 44: 4, 45: 5, 46: 5, 54: 4}[mode]
+        width = {1: 2, 2: 2, 3: 2, 4: 4, 5: 5, 6: 5, 14: 2, 42: 2, 44: 4, 45: 5, 46: 5, 54: 4}[mode]
         div = int(self.f(0x1E3C)) if mode in (4, 5, 6, 44, 45, 46, 54) else 1
         per_mv = round(0.001 / self.f(0x1890)) if mode in (6, 46) else 1
-        reads = self.plan.step_mv * per_mv
+        reads = 1 if mode in (1, 3) else self.plan.step_mv * per_mv
         assert abs(reads - round(reads)) < 1e-8
         conversions = self.get(OBJ + 0x1B88) * round(reads)
         assert 0 < conversions <= 200000 and 0 < div < 1 << 24
@@ -72,8 +77,17 @@ class PairedReceiver(Receiver):
         self.load(0x717540, 0x71B750)
 
 
-def compare(h, row, ratio=1.0, *, center=None):
-    native, program, audit = sample_route.resolve(row)
+def compare(h, row, ratio=1.0, *, center=None, buffered=False):
+    if buffered:
+        from voltlab.experiments.native_program import compile_requests
+
+        audit = sample_route.compile_operating_plan(row)
+        program = compile_requests(audit)
+        assert program["readout"] == "buffered" and not program["dispatchable"]
+        native = sample_route.adc(audit["operationalPlan"])
+        assert native.timing.mode == 1
+    else:
+        native, program, audit = sample_route.resolve(row)
     if ratio != 1.0:
         native = sample_route.adc(audit["operationalPlan"], ratio=ratio)
     fields = audit["operationalPlan"]["fields"]
@@ -115,14 +129,15 @@ def compare(h, row, ratio=1.0, *, center=None):
     n = h.get(OBJ + 0x1340)
     assert not h.halted and h.cursor == len(h.rx) and n == program["points"]
     setup = sample_route.external_setup(native, program["method"])
-    expected = (*setup, (native.request, 200), *native.finish)
+    expected = (*setup, (native.request, 0 if buffered else 200), *native.finish)
     waits = [0] * len(expected)
     for i, ms in h.waits:
         waits[i - 1] += ms
     for (tx, rx), (pkt, ms), delay in zip(h.records, expected, waits, strict=True):
         assert tx == ECHO + pkt and rx == ECHO and delay == ms, (tx.hex(), pkt.hex(), delay, ms)
     assert h.tx == b"".join(
-        tx + (b"\x1b\x1b" if i == len(setup) else b"") for i, (tx, _) in enumerate(h.records)
+        tx + (b"\x1b\x1b" if i == len(setup) and not buffered else b"")
+        for i, (tx, _) in enumerate(h.records)
     )
     other = None
     if h.auxiliary:
@@ -310,6 +325,109 @@ def verify_fine(exe):
     return runs + 1, points + n, size + b
 
 
+def verify_fast(exe):
+    """Compare fine vertices, grouped measurements and both sides of the buffer switch."""
+    from tests.desktop.test_sample_scan import scan
+
+    forbid_serial()
+    h, dual = Receiver(exe), PairedReceiver(exe)
+    matches = []
+    for tick in range(1, 10):
+        unit = Decimal(tick) / 10000
+        a = Decimal(".25")
+        for j, rate in enumerate((0.57, 19.25, 199)):
+            row = scan("cv")
+            sign = (-1) ** (j + tick)
+            leg = 12 + 60 // tick
+            row["fields"].update(
+                v=str(rate),
+                si=str(unit * 1000),
+                cl=str(j + 2),
+                pn="p" if sign > 0 else "n",
+                eh=str(a + unit * leg),
+                el=str(a - unit * (leg + 2)),
+                endE=str(a + sign * (-1) ** (j + 1) * 3 * unit),
+            )
+            matches.append(compare(h, row))
+            if j == 1 and tick in (1, 2, 5):
+                row["fields"].update(aux="on")
+                matches.append(compare(dual, row))
+    cases = (
+        (3000.5, 2, 2),
+        (3000.6, 2, 4),
+        (3000.7, 2, 3),
+        (3125, 2, 3),
+        (3126, 2, 3),
+        (5000, 1, 1),
+        (5011.53, 2, 3),
+        (6000, 2, 3),
+        (6000.01, 2, 1),
+        (6250, 3, 3),
+        (6250.1, 4, 3),
+        (10000, 2, 1),
+        (10023.06, 10, 3),
+        (12500, 5, 3),
+        (12501, 8, 3),
+        (15000, 5, 3),
+        (15000.002, 5, 1),
+        (24000, 64, 3),
+        (24999, 10, 3),
+        (25000, 10, 1),
+    )
+    for tech in ("cv", "lsv"):
+        for i, (rate, step, mode) in enumerate(cases):
+            row = scan(tech)
+            unit = Decimal(step) / 1000
+            a = Decimal(".25")
+            f = row["fields"]
+            f.update(si=str(step), v=str(rate), sens=f"1e-{1 + i % 12}")
+            sign = (-1) ** i
+            if tech == "cv":
+                f.update(
+                    pn="p" if sign > 0 else "n",
+                    cl=str(i % 4 + 1),
+                    el=str(a - 11 * unit),
+                    eh=str(a + 10 * unit),
+                    endE=str(a + 4 * unit),
+                )
+            else:
+                f.update(ef=str(a + sign * 22 * unit))
+            matches.append(compare(h, row, buffered=mode == 1))
+            assert h.get(OBJ + 0x1B94) == mode
+    # A short first leg reaches the coarse DAC range without having to
+    # replay tens of thousands of points. Include both single and dual ADC.
+    for host, step, rate in ((dual, ".2", 13), (h, ".8", 63), (h, "10", 23000)):
+        row = scan("cv")
+        row["fields"].update(
+            v=str(rate), si=step, cl="1", eh=".33", el="-6.27", aux="on" if host.auxiliary else "off"
+        )
+        matches.append(compare(host, row))
+    # 0x713E21 and 0x717765 select full/half PC history, respectively.
+    # Check the original step rewrite before any ADC input. This is
+    # evidence about 21.02's memory limit, not about firmware capacity.
+    for host, turns in ((dual, 1600), (h, 3200)):
+        host.header_only = True
+        host.ratio, host.up, host.rate, host.end = 1.0, True, 20, None
+        for extra in (0, 1):
+            host.legs = turns + extra
+            host.a, host.lo, host.hi = 0, -79 * extra, 80 - 79 * extra
+            p = SimpleNamespace(
+                method="CV",
+                range_code=3,
+                sensitivity=single(0.001),
+                mv=0,
+                interval=0.001,
+                count=32,
+                rate=20,
+                width=10,
+                up=True,
+                step_mv=1,
+            )
+            host.replay(p, internal=False, partial=True)
+            assert host.halted == "before raw" and host.f(0x15FC) == single(0.001 * (1 + extra))
+    return len(matches), sum(x for x, _ in matches), sum(y for _, y in matches)
+
+
 def verify_auxiliary(exe):
     from tests.desktop.test_sample_scan import scan
     from tests.desktop.test_sample_sweep_levels import design
@@ -386,6 +504,7 @@ if __name__ == "__main__":
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--wide", action="store_true")
     cases.add_argument("--fine", action="store_true")
+    cases.add_argument("--fast", action="store_true")
     cases.add_argument("--auxiliary", action="store_true")
     cases.add_argument("--center", action="store_true")
     args = parser.parse_args()
@@ -396,6 +515,8 @@ if __name__ == "__main__":
             if args.center
             else verify_auxiliary
             if args.auxiliary
+            else verify_fast
+            if args.fast
             else verify_fine
             if args.fine
             else verify_wide

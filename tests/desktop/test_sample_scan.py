@@ -66,7 +66,7 @@ def peer(row, fault, *, ratio_bytes=None):
         elif t.mode == 14:
             word = bytes([254 if fault == "tag" and j == 4 else 3 + j % 3]) + level.to_bytes(2, "little")
         else:
-            word = (level * t.low).to_bytes(5 if t.mode == 6 else t.mode, "little")
+            word = (level * t.low).to_bytes({3: 2, 6: 5}.get(t.mode, t.mode), "little")
         w.words.append(word)
     return binding
 
@@ -353,6 +353,7 @@ def test_fixed_scan_keeps_extended_precision_until_zero_correction():
         ("lsv", ".125", 6, 640, "", None),
         ("lsv", "2.125", 14, 2, "", None),
         ("lsv", "3000", 2, 2, "", "stop"),
+        ("cv", "5000", 3, 1, ".23", "stop"),
     ],
 )
 def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mode, reads, end, fault):
@@ -406,7 +407,9 @@ def test_scan_window_across_native_clocks(monkeypatch, tmp_path, tech, rate, mod
             "incomplete" if fault == "trip" else run.state
         )
         name, (axis, x, y, _) = items[0]
-        assert axis == "E" and len(x) == len(y) == (1 if fault == "trip" else 2 if fault else p["points"])
+        assert axis == "E" and len(x) == len(y) == (
+            1 if fault == "trip" else 4 // reads if fault else p["points"]
+        )
         if fault == "trip":
             series = run.trace["series"]
             assert series["window_prefix_hex"] == b"".join(w.words[reads : reads + 3]).hex()

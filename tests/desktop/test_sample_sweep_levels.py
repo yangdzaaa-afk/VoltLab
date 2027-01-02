@@ -130,6 +130,101 @@ def test_sweep_step_rounding_keeps_legacy_records_readable():
     assert next(sweep(old, *bounds)) == pytest.approx(bounds[0] - 0.004)
 
 
+@pytest.mark.parametrize(
+    "tech,fields,mode,reads,n,first,last",
+    [
+        ("cv", dict(si=".3", v="50", eh=".2602", el=".2362", endE=".2521"), 6, 3, 167, 0.25, 0.2518),
+        ("cv", dict(si="2", v="5000", endE=".23"), 3, 1, 130, 0.251, 0.229),
+        ("lsv", dict(si="10", v="24000"), 3, 1, 20, 0.246, 0.056),
+    ],
+)
+def test_fine_and_direct_sweeps_reopen_all_words(api, sample, tech, fields, mode, reads, n, first, last):
+    calls, rows = sample
+    row = scan(tech)
+    row["fields"].update(fields)
+    rows[:] = [row]
+    offer = ok(api, "deviceQueueReview", dict(title="Ramp", samples=rows))
+    program = offer["steps"][0]["plan"]["program"]
+    assert (program["mode"], program["points"], program["conversions"]) == (mode, n, reads)
+    assert not program["hardwareVerified"]
+    permit = confirmed(api, offer)
+    _, result = finished(api, permit, next_(api, permit))
+    assert result["done"] == 1 and not result["error"], result
+    (wire,) = calls
+    assert wire.index == n * reads and wire.at == len(wire.events)
+    step = worklist.load(offer["key"])["steps"][0]
+    items, opts, state = sessions.load(worklist.record_path(step))
+    assert state == "complete" and opts["conditionsFrom"] == row
+    [(nm, (_, x, _, _))] = items
+    plotted = nm.source["方案折算电位 / V vs. RHE"]
+    assert len(x) == n and (plotted[0], plotted[-1]) == pytest.approx((first, last), abs=2e-7)
+    for i in range(reads):
+        width = 5 if mode == 6 else 2
+        key = f"原码字节 {i * width + 1}–{(i + 1) * width} / LE"
+        assert [int(v).to_bytes(width, "little") for v in nm.source[key]] == wire.words[i::reads]
+    if tech == "cv":
+        assert set(nm.source["扫描段号"]) == {1, 2, 3}
+
+
+@pytest.mark.parametrize("sample", ["trip"], indirect=True)
+@pytest.mark.parametrize("rate,step,full", [("21", ".2", 2), ("5000", "2", 5)])
+def test_window_trip_blocks_queue(api, sample, rate, step, full):
+    calls, rows = sample
+    rows[0] = scan("cv")
+    rows[0]["fields"].update(si=step, v=rate)
+    offer = ok(api, "deviceQueueReview", dict(title="Trip", samples=rows))
+    permit = confirmed(api, offer)
+    _, result = finished(api, permit, next_(api, permit))
+    (wire,) = calls
+    assert result["state"] == "stopped" and result["error"]
+    assert not api.call("deviceQueueAdvance", permit)["ok"]
+    trace = api._session.trace
+    assert trace["closed"] and trace["exit_sequence"] == "sent"
+    assert wire.at == len(wire.events) and api._session.count == full
+    assert trace["series"]["rejected"]["raw_hex"] == wire.words[5].hex()
+    if step == ".2":
+        assert trace["series"]["window_prefix_hex"] == wire.words[4].hex()
+
+
+@pytest.mark.parametrize("tech", ["cv", "lsv"])
+def test_fast_buffer_has_preview_but_no_live_current_protection(api, sample, tech):
+    calls, rows = sample
+    row = scan(tech)
+    row["fields"].update(si="2", v="6000.01")
+    rows[:] = [row]
+    p = native_program.describe(row)
+    assert p["mode"] == 1 and p["readout"] == "buffered" and not p["dispatchable"]
+    assert p["encoding"] == "primary" and p["reads"] == 1
+    for method, args in (
+        ("deviceQueueReview", dict(title="No output", samples=rows)),
+        ("instrumentPlanReview", dict(row=row, scope="sample")),
+    ):
+        denied = api.call(method, args)
+        assert not denied["ok"] and "缓冲回读" in denied["error"], denied
+    assert not calls
+    row["fields"]["v"] = "6000"
+    assert sample_route.resolve(row)[1]["mode"] == 3
+
+
+@pytest.mark.parametrize(
+    "fields,reason",
+    [
+        (dict(si=".25"), "0.1 mV"),
+        (dict(si=".5", auto="on", v="5"), "固定灵敏度"),
+        (dict(si=".5", v="200"), "逐级采样窗"),
+        (dict(si=".5", endE=".2501"), "指定终点"),
+        (dict(si=".1", eh="3.55", el="-3.05"), "0.2 mV"),
+        (dict(si=".4", aux="on"), "接收窗"),
+    ],
+)
+def test_fine_cv_incompatible_fields_are_not_snapped(fields, reason):
+    row = scan("cv")
+    row["fields"].update(fields)
+    with pytest.raises(ValueError, match=reason):
+        sample_route.resolve(row)
+    assert fields.items() <= row["fields"].items()
+
+
 def test_program_keeps_exact_integer_distance_when_binary32_shortens_a_leg():
     row = scan("lsv")
     row["fields"].update(ei="6.179454", ef="9.049454", si="10", v=".5")

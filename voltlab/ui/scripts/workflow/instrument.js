@@ -1478,6 +1478,13 @@ async function reviewPlannedInstrument(draft, scope, owner = null) {
     if (program.control === 'hydrodynamic') showHydrodynamic(box, program, reviewed.raw)
     if (program.control === 'sweep-step') showSweepAndHold(box, program, reviewed.raw)
     if (program.control === 'potential-steps') showSampleSteps(box, program, reviewed.raw)
+    if (program.method === 'CV' || program.method === 'LSV') {
+      if (program.mode === 3)
+        box.append(el('p', instrumentLabel('高速连续采样，按设定电位间隔回传，每个读数均检查电流。', 'Fast continuous scan. The instrument returns one reading per potential interval. Each reading is checked against the current limit.')))
+      if (program.conversions > 1 && !program.automatic)
+        box.append(el('p', instrumentLabel('每点合并 ', 'Each point averages ') + program.conversions +
+          instrumentLabel(' 次读数。每次读数均检查电流并保存原码。', ' readings. Each reading is checked against the current limit and saved in raw form.')))
+    }
     if (program.openCircuitCenter) {
       box.append(el('p', instrumentLabel('以本次开路电位为中心。起止输入只确定扫描方向和跨度 ', 'Center on the measured open-circuit potential. Endpoints specify only direction and span ') +
         (program.openCircuitSpanV > 0 ? '+' : '') + Number(program.openCircuitSpanV.toPrecision(8)) +

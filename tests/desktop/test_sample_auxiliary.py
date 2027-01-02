@@ -167,6 +167,7 @@ def test_first_word_is_protected_even_when_second_word_is_late(api, sample, monk
         ("lsv", "97", "2", False, 44, 4),
         ("cv", "1.25", "2", False, 45, 5),
         ("lsv", "13", ".2", False, 46, 5),
+        ("cv", "13", ".5", False, 46, 5),
         ("cv", "0.25", "1", False, 46, 5),
         ("lsv", "1.4", "2", True, 54, 5),
         ("cv", "9.7", "2", True, 54, 5),

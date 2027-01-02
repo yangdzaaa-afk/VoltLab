@@ -79,18 +79,18 @@ def _primary_adc(row, *, ratio, centered=None):
             auxiliary=f.get("aux") == "on",
         )
     # RHE translation shifts every absolute level by the same fractional mV.
-    # Check distances independently of that offset. Fractional LSV
+    # Check distances independently of that offset. Fractional CV/LSV
     # windows are integer groups of the underlying DAC increment.
     start = number(f["ei"])
     origin = float(start) if centered is None else centered[0]
     a = int(round(start * 1000 if centered is None else origin * 1000))
-    fine = tech == "lsv" and number(f["si"]) < 1
+    fine = number(f["si"]) < 1
 
     def distance(mv, key):
         if not fine:
             return integer(mv, key)
         if mv * 10 != (mv * 10).to_integral_value():
-            raise ValueError("LSV 小步长和扫描跨度须匹配 0.1 mV 的电位增量，不自动取整")
+            raise ValueError(f"{tech.upper()} 小步长和扫描跨度须匹配 0.1 mV 的电位增量，不自动取整")
         return Fraction(mv)
 
     def relative(key):
@@ -255,6 +255,12 @@ def compile_requests(audit, *, coeff=None):
                 out["notes"].append("宽量程电位需开机读取参考系数后编码")
                 return out
             if tech in ("cv", "lsv"):
+                if p.timing.mode == 1:
+                    out.update(readout="buffered")
+                    out["notes"].append("扫描结束后回传，无法在扫描中逐点核对电流。当前仅预览")
+                elif p.timing.mode == 3:
+                    out.update(readout="stream")
+                    out["notes"].append("仪器按电位间隔连续回传，每个间隔独立记录一条读数")
                 if tech == "lsv" and f.get("openCircuit") == "on":
                     out.update(
                         encoding="calibration",

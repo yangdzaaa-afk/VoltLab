@@ -226,7 +226,7 @@ class Profile:
             if k == "tafel"
             else self.num("v", 0.001, 1e7 if k == "cv" else 2e7)
         ) / 1000
-        step = self.num("si", 0.001 if k == "lsv" else 1, 50 if k == "tafel" else 64) / 1000
+        step = self.num("si", {"cv": 0.1, "lsv": 0.001, "tafel": 1}[k], 50 if k == "tafel" else 64) / 1000
         if (
             step
             > min(full, abs(last - (targets[(n - 2) % 2] if n > 1 else a)), abs(a - targets[0])) + 1e-10
@@ -254,6 +254,11 @@ class Profile:
         self.notes.append(f"名义点间隔 {step / rate:.6g} s")
         if self.is_on("auto") and k in ("cv", "lsv") and rate > 0.01:
             self.warnings.append(f"{k.upper()} 自动量程仅核对至 10 mV/s。更快扫描请明确选择固定灵敏度")
+        if k == "cv" and self.is_on("aux"):
+            from voltlab.acquisition.checks.native_adc import MAX_SCAN_POINTS
+
+            if self.samples > MAX_SCAN_POINTS // 2:
+                self.warnings.append("双路扫描超过原厂显示容量，原厂可能放大采样间隔。此处保留输入的步长")
         if self.is_on("aux") and rate >= 0.25:
             self.warnings.append("高速扫描下需核对辅助输入及延迟传输")
 

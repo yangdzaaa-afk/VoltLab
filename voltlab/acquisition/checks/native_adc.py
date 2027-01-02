@@ -43,7 +43,14 @@ def _range(mv, code):
 MAX_SCAN_POINTS = 256_000
 
 
-def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None, centered_end_v=None):
+def sweep_increment(step_mv, mode):
+    """21.02 rounds the editor step, then rewrites it once more in mode 3."""
+    if mode == 3 or step_mv < 1:
+        return single(step_mv / 1000)
+    return single(single(0.001) * step_mv)
+
+
+def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None, centered_end_v=None, mode=None):
     """The editor grid and 21.02 slot 13 must agree without losing points."""
     first = hi - start if up else start - lo
     span = hi - lo
@@ -63,18 +70,18 @@ def scan_count(start, lo, hi, legs, up, step, *, origin_v=None, end=None, center
     a, low, high = map(absolute, (start, lo, hi))
     lead = single(high - a if up else a - low)
     width = high - low
-    if count > MAX_SCAN_POINTS or single(lead + width * (legs - 1)) > MAX_SCAN_POINTS * single(
-        step / 1000
+    if count > MAX_SCAN_POINTS or single(lead + width * (legs - 1)) > MAX_SCAN_POINTS * sweep_increment(
+        step, None
     ):
         raise ValueError("扫描超过原厂未合并缓冲区，未改动输入。请明确调整步长或段数")
-    delta = single(step / 1000) if step < 1 else single(single(0.001) * step)
+    delta = sweep_increment(step, mode)
     native = int(lead / delta + width / delta * (legs - 1) + single(0.001))
     if end is not None:
         # 21.02 0x715D06. Only the count changes. Do not shrink the
         # vertices in the waveform or insert an artificial endpoint.
         last_up = up == bool(legs % 2)
         prev = start if legs == 1 else lo if last_up else hi
-        if type(end) is not int or not (prev < end <= hi if last_up else lo <= end < prev):
+        if type(end) not in (int, Fraction) or not (prev < end <= hi if last_up else lo <= end < prev):
             raise ValueError("指定终点必须落在末段扫描方向内")
         stop = hi if last_up else lo
         skip = abs(stop - end)
@@ -102,22 +109,24 @@ _SCAN_EDGES = (
     0.10023053735494614,
     0.5011526942253113,
     1.0023056268692017,
+    5.011528491973877,
+    10.023056030273438,
 )
 
 
 def _scan_input(speed, code, dac, automatic):
     band = sum(speed >= edge for edge in _SCAN_EDGES)
-    pole = (7, 7, 7, 6, 6, 5, 5, 3, 3, 3)[band]
+    pole = (7, 7, 7, 6, 6, 5, 5, 3, 3, 3, 3, 2)[band]
     if automatic:
         setup = input_setup(3, _setup(3, dac, 0, pole, second_filter=4))
         setup[6] = (ocpt_run._packet(145, 1), 0)
         setup.append((ocpt_run._packet(6, pole, 4, 5), 100))
     else:
-        k = (7, 7, 7, 7, 6, 6, 5, 5, 3, 3)[band]
-        channel = (13, 12, 12, 11, 11, 10, 10, 9, 9, 8)[band] - min(code, 9)
-        second = (8, 8, 7, 7, 6, 6, 5, 5, 4, 4)[band]
+        k = (7, 7, 7, 7, 6, 6, 5, 5, 3, 3, 3, 3)[band]
+        channel = (13, 12, 12, 11, 11, 10, 10, 9, 9, 8, 8, 7)[band] - min(code, 9)
+        second = (8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3)[band]
         setup = input_setup(code, _setup(k, dac, max(0, min(6, channel)), pole, second_filter=second))
-    setup[14] = (setup[14][0], (10000, 1000, 1000, 100, 100, 0, 0, 0, 0, 0)[band])
+    setup[14] = (setup[14][0], (10000, 1000, 1000, 100, 100, 0, 0, 0, 0, 0, 0, 0)[band])
     return setup
 
 
@@ -144,7 +153,7 @@ def _scan_data(speed, automatic, quantum_steps, *, fine=False):
     if automatic:
         power = 16 - sum(speed > edge for edge in (0.00051, 0.0011, 0.0021, 0.0051))
         return 14, (1 << power) & 65535, power, 1, 1
-    if speed > 0.2001:
+    if 0.2001 < speed < single(3.0006):
         power = 6 - sum(speed > edge for edge in (0.78125, 1.5625))
         return 2, 1, power, 1, 1
     # 0x715852 and 0x715A52. Preserve each binary32 store before
@@ -185,11 +194,11 @@ def sweep(
     ratio=1.0,
 ):
     # Distances are exact mV, independent of the shared RHE offset.
-    # A fine LSV stores each DAC change, then averages whole ADC words.
-    fine = method == "LSV" and type(step) in (Fraction, float) and 0 < step < 1
+    # Fine CV and LSV store each DAC change, then average whole ADC words.
+    fine = type(step) in (Fraction, float) and 0 < step < 1
     if fine:
-        lo, hi, step = (
-            Fraction(str(x)) if type(x) is float and isfinite(x) else x for x in (lo, hi, step)
+        lo, hi, step, end = (
+            Fraction(str(x)) if type(x) is float and isfinite(x) else x for x in (lo, hi, step, end)
         )
     grid = (int, Fraction) if fine else (int,)
     if (
@@ -201,10 +210,10 @@ def sweep(
         or not -10000 <= lo <= start <= hi <= 10000
         or not 1 <= legs <= 65535
         or type(rate) not in (float, int)
-        or not 0.001 <= rate <= 3000
+        or not 0.001 <= rate <= 25_000
         or not (Fraction(1, 10) if fine else 1) <= step <= min(hi - lo, 65535)
     ):
-        raise ValueError("请核对扫描电位、段数和步长，实时扫速范围为 0.001–3000 mV/s")
+        raise ValueError("请核对扫描电位、段数和步长，超过 25 V/s 的高速缓存时钟尚未接入")
     # CHI660E Auto Sens is documented below 0.01 V/s. The 10 mV/s
     # boundary was measured on this bench for both methods. Generating
     # a mode-14 body at a faster rate does not establish the actual clock.
@@ -213,7 +222,7 @@ def sweep(
     if type(auxiliary) is not bool or auxiliary and rate >= 250:
         raise ValueError(f"{method} 同步辅助输入要求扫速低于 250 mV/s")
     _, relay = _range(0, code)
-    origin = start if origin_v is None else 1000 * origin_v
+    origin = float(start) if origin_v is None else 1000 * origin_v
     if not isfinite(origin) or abs(origin - start) > 0.500000001:
         raise ValueError("扫描起点与实际参比换算不符")
     targets = origin + (lo - start), origin + (hi - start)
@@ -228,24 +237,46 @@ def sweep(
     quantum_steps = 5 if levels.coarse else 10
     if fine:
         if (step * quantum_steps).denominator != 1:
-            raise ValueError(f"LSV 当前电位跨度使用 {1 / quantum_steps:g} mV 档，采样步长应为其整数倍")
+            raise ValueError(
+                f"{method} 当前电位跨度使用 {1 / quantum_steps:g} mV 档，采样步长应为其整数倍"
+            )
         if automatic:
-            raise ValueError("LSV 小于 1 mV 的采样窗需要固定灵敏度，自动量程按整毫伏读数")
+            raise ValueError(f"{method} 小于 1 mV 的采样窗需要固定灵敏度，自动量程按整毫伏读数")
     if automatic:
         code = relay = 3
     first = hi - start if up else start - lo
     span = hi - lo
     if span <= 10 or first <= 0 or method == "LSV" and (legs != 1 or first != span or end is not None):
         raise ValueError("扫描首段或跨度与方向不符，当前已核对跨度大于 10 mV")
-    count = scan_count(
-        start, lo, hi, legs, up, step, origin_v=origin_v, end=end, centered_end_v=centered_end_v
-    )
     speed = single(rate / 1000)
     clock, prescale, factor = _clock(single(single(0.0002 if levels.coarse else 0.0001) / speed))
-    readout = _paired_scan_data if auxiliary else _scan_data
-    mode, low, high, divisor, multiplier = readout(speed, automatic, quantum_steps, fine=fine)
-    if fine and (mode not in (6, 46) or not divisor):
-        raise ValueError("LSV 小步长在此扫速无法组成有效的逐级采样窗，请降低扫速或使用整毫伏步长")
+    direct = speed > single(3.0006)
+    if direct:
+        # 21.02 0x714CCC–0x715431. Both branches return one word per
+        # interval. Only mode 3 keeps reading while the sweep progresses.
+        # Decide before 0x714D97 rewrites the increment. At 15 V/s and
+        # 5 mV, reversing the two operations selects the wrong route.
+        mode = 3 if speed < 25 and speed / sweep_increment(step, None) < 3000 else 1
+        low = int(step)
+        high = 4 - sum(speed > edge for edge in (3.125, 6.25, 12.5))
+        divisor = multiplier = 1
+    else:
+        readout = _paired_scan_data if auxiliary else _scan_data
+        mode, low, high, divisor, multiplier = readout(speed, automatic, quantum_steps, fine=fine)
+    if fine and (mode not in (6, 46) or divisor < 1):
+        raise ValueError(f"{method} 小步长在此扫速无法组成有效的逐级采样窗，请降低扫速或使用整毫伏步长")
+    count = scan_count(
+        start,
+        lo,
+        hi,
+        legs,
+        up,
+        step,
+        origin_v=origin_v,
+        end=end,
+        centered_end_v=centered_end_v,
+        mode=mode,
+    )
     words = [0] * 37
     words[:3] = [levels.first, levels.high, levels.low]
     words[7] = relay
@@ -275,7 +306,7 @@ def sweep(
         tuple(setup),
         ocpt_run._packet(13, *words),
         _finish(),
-        int(step * multiplier),
+        1 if direct else int(step * multiplier),
         legacy if legacy != exact else None,
     )
 

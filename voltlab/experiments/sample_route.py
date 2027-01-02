@@ -11,7 +11,7 @@ from voltlab.acquisition import sample_impedance as impedance_driver
 from voltlab.acquisition import sample_linear as linear_driver
 from voltlab.acquisition.checks import chrono_pulse, ft_scan, hmv_scan, quiet, sine, step_levels
 from voltlab.acquisition.checks.common import CHECK
-from voltlab.acquisition.checks.native_adc import timed_setpoint, timed_storage
+from voltlab.acquisition.checks.native_adc import sweep_increment, timed_setpoint, timed_storage
 from voltlab.acquisition.chi660 import Link
 from voltlab.acquisition.decoders.adc import Channel, ExtendedChannel, single
 from voltlab.acquisition.decoders.paired_adc import AuxiliaryChannel, is_paired_sweep, primary_mode
@@ -222,14 +222,16 @@ def resolve(row):
     )
     native = adc(raw)
     t = native.timing
+    if method in ("CV", "LSV") and t.mode == 1:
+        raise ValueError(
+            f"{method} 此组合需缓冲回读，无法在扫描中逐点保护电流。请降低扫速或增大电位间隔，连续回传上限约为每秒 3000 点且扫速需低于 25 V/s"
+        )
     if method in ("CV", "LSV") and t.mode == 46:
         # 21.02 at 0x7193EA selects just 1/2/5/10 pairs in fine DAC mode
         # or one pair on the coarse DAC. Refuse an ambiguous time axis.
         coarse = step_levels.coarse_range(native)
         if native.reads not in ((1,) if coarse else (1, 2, 5, 10)):
-            if coarse and method == "CV":
-                raise ValueError("双路 CV 的原厂接收窗与宽量程慢扫步长不符，请核对电位跨度或关闭辅助输入")
-            valid = "0.2" if coarse else "1" if method == "CV" else "0.1、0.2、0.5 或 1"
+            valid = "0.2" if coarse else "0.1、0.2、0.5 或 1"
             raise ValueError(f"双路逐级扫描的原厂接收窗与指定步长不符。在此量程和扫速下请选 {valid} mV")
     if method == "SWV" and t.mode in (0, 1):
         raise ValueError(
@@ -355,9 +357,8 @@ def channel(native, audit, coeff, *, arithmetic=_CURRENT, auxiliary=None):
     scan = tech in ("cv", "lsv")
     step = float(f["si"]) / 1000 if scan else None
     if arithmetic == SCAN_ARITHMETIC:
-        # Store the grouped binary32 increment before taking half a window.
-        # The first coordinate of a 10 mV group is 5 mV from the origin.
-        step = single(step) if step < 0.001 else single(single(0.001) * int(number(f["si"])))
+        # 10 mV starts 5 mV from the origin in grouped mode, 4 mV in mode 3.
+        step = sweep_increment(float(f["si"]), t.mode)
     method = "i-t" if tech == "it" else tech.upper()
     mode = primary_mode(method, t.mode)
     pair = {}
