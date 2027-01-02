@@ -26,9 +26,18 @@ def hex_bytes(value):
 
 def correlate(trace, state, capture, digest):
     """Exact byte-offset mapping; timings are host USB observations, not firmware clocks."""
-    cfg, series, stop = (trace[k] for k in ("configuration", "series", "stop"))
-    require(state == "incomplete" and cfg["method"] == "CV", "not a rejected CV")
-    require(trace["closed"] is True and trace["exit_sequence"] == "sent", "exit not confirmed")
+    series, stop = trace["series"], trace["stop"]
+    sample = trace.get("source") == "sample-usb"
+    method = series["spec"]["method"] if sample else trace["configuration"]["method"]
+    require(state == "incomplete" and method == "CV", "not a rejected CV")
+    require(trace["closed"] is True, "port closure not confirmed")
+    require(
+        trace["exit_sequence"] == "sent"
+        or sample
+        and series["state"] == "review"
+        and trace["exit_sequence"] == "pending",
+        "missing exit status",
+    )
     require(capture["schema"] == 1 and capture["vlt_sha256"] == digest, "wrong capture/VLT identity")
     receipt = trailer.inspect(stop)
     require(
@@ -41,22 +50,26 @@ def correlate(trace, state, capture, digest):
         and 0 <= before <= mid == receipt.excess < end == len(receipt.tail),
         "unsupported queue snapshot",
     )
-    rows = series["readings"]
-    require(type(series["received"]) is int and len(rows) == series["received"] > 0, "row count mismatch")
-    raw = bytearray()
-    times = []
-    for i, row in enumerate(rows, 1):
-        data = hex_bytes(row["raw_hex"])
-        elapsed = row["elapsed_s"]
-        require(row["index"] == i and len(data) == 4, "not one four-byte conversion per point")
+    if sample:
+        raw, times = trace["sample_stream"]
+        require(len(raw) == 4 * len(times), "sample byte count mismatch")
+    else:
+        raw, times = bytearray(), []
+        for i, row in enumerate(series["readings"], 1):
+            data = hex_bytes(row["raw_hex"])
+            require(row["index"] == i and len(data) == 4, "not one four-byte conversion per point")
+            times.append(row["elapsed_s"])
+            raw.extend(data)
+    require(
+        type(series["received"]) is int and len(times) == series["received"] > 0, "row count mismatch"
+    )
+    for i, elapsed in enumerate(times):
         require(
             type(elapsed) in (float, int)
             and math.isfinite(elapsed)
-            and elapsed >= (times[-1] if times else 0),
+            and elapsed >= (times[i - 1] if i else 0),
             "invalid host read times",
         )
-        times.append(elapsed)
-        raw.extend(data)
     # Only exact complete streams, starting at the first conversion, are accepted.
     # No searching for a magic prefix, no decoding or removal of extra conversions.
     target = bytes(raw) + receipt.tail
@@ -87,6 +100,7 @@ def correlate(trace, state, capture, digest):
     last_ns = last_frame = -1
     tail_batches = []
     last_read_batch = None
+    delivered = [0, 0]
     counts = {"before_first_submit": 0, "overlaps_first_urb": 0, "after_first_complete": 0}
     marker_counts = counts.copy()
     for batch in batches:
@@ -104,6 +118,9 @@ def correlate(trace, state, capture, digest):
         last_ns, last_frame = ns, frame
         payload = hex_bytes(batch["payload_hex"])
         limit = offset + len(payload)
+        for i, (submitted, _) in enumerate(intervals):
+            if ns <= submitted:
+                delivered[i] = limit
         require(
             limit <= len(target) and target[offset:limit] == payload,
             f"USB/VLT byte mismatch at batch frame {frame}, stream offset {offset}",
@@ -147,9 +164,17 @@ def correlate(trace, state, capture, digest):
         last_read_batch["complete_ns"] <= intervals[0][0],
         "last planned point completion occurs after first ESC submission",
     )
+    # The two snapshots precede the respective writes. USB delivery may
+    # precede visibility to the serial driver, so these are lower bounds.
+    for i, queued in enumerate((before, mid)):
+        require(
+            delivered[i] >= len(raw) + queued,
+            f"contradictory USB completion and host queue before ESC {i + 1}",
+        )
     return dict(
         vlt_state=state,
-        points=len(rows),
+        exit_sequence=trace["exit_sequence"],
+        points=len(times),
         excess_bytes=receipt.excess,
         host_queue={"before_esc": before, "after_esc": [mid, end]},
         host_last_read_s=times[-1],
@@ -165,11 +190,95 @@ def correlate(trace, state, capture, digest):
     )
 
 
+def _sample_trace(title, x, y):
+    """Verify a closed sample-port trace without treating review as a clean exit."""
+    from dataclasses import asdict
+
+    from voltlab.acquisition.sample_route import LocalBinding, LocalProfile
+    from voltlab.experiments import sample_route
+    from voltlab.workflow import sample_bytes, sample_receipt
+    from voltlab.workflow.sine_receipt import verify_packets
+
+    meta = title.metadata
+    trace = meta["样品采集核查"]
+    series = trace["series"]
+    stop = trace["stop"]
+    require(
+        all(
+            type(v) in (int, float) and math.isfinite(v) and v >= 0
+            for v in (series["last_read_to_stop_ms"], stop["first_esc_write_ms"])
+        ),
+        "missing or invalid host stop clocks",
+    )
+    _, program, audit = sample_route.resolve(meta["实验方案"])
+    require(
+        trace["source"] == "sample-usb"
+        and series["load"] == "sample"
+        and series["external"] is True
+        and series["state"] == "review"
+        and title.technique == program["method"] == "CV"
+        and program["mode"] == 4
+        and not program.get("auxiliaryVoltage")
+        and not series.get("partial_hex")
+        and not series.get("partial_bytes")
+        and not series.get("window_prefix_hex")
+        and not any(
+            k in series for k in ("failure", "rejected", "manual_reverse", "pauses", "unfinished_sha256")
+        )
+        and trace["connection_check"]["passed"] is True,
+        "not an uninterrupted sample CV with a disputed tail",
+    )
+    plan = audit["operationalPlan"]
+    native = sample_route.adc(plan, ratio=trace["ratio"])
+    verify_packets(trace, native, "CV")
+    binding = LocalBinding(LocalProfile(**trace["sample_profile"]))
+    envelope = sample_route.checked(binding, meta["实验方案"], program)
+    rows = trace["calibration"]["rows"]
+    (coeff,) = [c for c in rows if c["channel"] == 1 and c["span"] == 10.0]
+    spec = sample_route.channel(native, audit, coeff, arithmetic=series["arithmetic"])
+    require(
+        envelope == trace["envelope"]
+        and series["spec"] == asdict(spec)
+        and series["request_hex"] == native.request.hex()
+        and trace["applied_request_sha256"] == hashlib.sha256(native.request).hexdigest()
+        and trace["applied_setup_sha256"]
+        == hashlib.sha256(b"".join(p for p, _ in native.setup)).hexdigest()
+        and spec.size == meta["每点字节数"] == 4
+        and spec.reads == 1
+        and len(x) == len(y) == series["received"] == series["conversions"] == spec.length
+        and meta["计划点数"] == spec.length
+        and stop["format"] == 1
+        and stop["replies"] in (["55", "aa"], ["e0e0e0e0e055", "aa"])
+        and 400 <= stop["quiet_ms"] <= 3500
+        and trace["exit_sequence"]
+        == ("sent" if sample_route.scan_tail_predates_stop(trace, native) else "pending"),
+        "sample scan, calibration or terminal evidence mismatch",
+    )
+    sample_receipt._verify_points(
+        spec, plan["fields"], title.source, x, y, dict(program, sampleEnvelope=envelope), series
+    )
+    raw = sample_bytes._words(title, len(x), 4).tobytes()
+    return dict(trace, sample_stream=(raw, title.source["主机收到时间 / s"].tolist()))
+
+
 def read_vlt(path):
     from voltlab.acquisition import we1_record
     from voltlab.workflow import sessions
 
-    [(title, (_, x, y, _))], _, state = sessions.load(path, single_input=True)
+    [(title, (axis, x, y, _))], settings, state = sessions.load(path, single_input=True)
+    if "样品采集核查" in title.metadata:
+        require(
+            state == "incomplete"
+            and axis == "E"
+            and "WE1 原始记录" not in title.metadata
+            and settings.get("capture", {}).get("origin") == "sample-usb",
+            "not a rejected sample CV",
+        )
+        try:
+            return _sample_trace(title, x, y), state
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise ValueError("missing or malformed sample evidence") from exc
+    require("WE1 原始记录" in title.metadata, "missing sample or WE1 trace")
     trace = title.metadata["WE1 原始记录"]
     cfg, series = trace["configuration"], trace["series"]
     require(cfg["method"] == "CV", "not CV")

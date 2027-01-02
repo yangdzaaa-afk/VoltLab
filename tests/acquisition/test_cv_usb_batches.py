@@ -5,6 +5,10 @@ import sys
 
 import pytest
 
+from tests.desktop import test_sample_sequence as replay
+from tests.desktop.test_device_sequence import api as api
+from tests.desktop.test_device_sequence import confirmed, next_, ok
+from tests.desktop.test_sample_sequence import sample as sample
 from tools.verify.acquisition import cv_usb_batches as audit
 from voltlab.acquisition.trailer import MARKER
 
@@ -87,6 +91,27 @@ def test_overlap_not_called_before_or_after():
     assert result["usb_excess_completion_counts"]["overlaps_first_urb"] == 3
 
 
+@pytest.mark.parametrize("esc", [1, 2])
+def test_queue_snapshot_requires_enough_usb_bytes_by_each_submission(esc):
+    trace, data = fixture(8, 2, 3)
+    batches = data["in_complete"]
+    if esc == 1:
+        # The point arrived, but two bytes seen before ESC have no matching IN completion.
+        second = batches[1]["payload_hex"]
+        batches[1]["payload_hex"] = second[:-4]
+        batches[2]["payload_hex"] = second[-4:] + batches[2]["payload_hex"]
+    else:
+        batches[2].update(frame=10, complete_ns=225)
+        batches[3]["frame"] = 11
+    with pytest.raises(ValueError, match=f"ESC {esc}"):
+        audit.correlate(trace, "incomplete", data, "synthetic")
+    # The exact same timestamp cannot establish ordering.
+    batches[2]["complete_ns"] = data["esc"][esc - 1]["submit_ns"]
+    batches[2]["frame"] = 5 if esc == 1 else 7
+    report = audit.correlate(trace, "incomplete", data, "synthetic")
+    assert report["usb_tail_batches"][-2]["relative_to_esc"][esc - 1] == "overlaps_urb"
+
+
 @pytest.mark.parametrize("damage", ["byte", "truncated", "duplicate", "identity", "esc", "late", "state"])
 def test_reject(damage):
     trace, data = fixture(1400, 9, 12)
@@ -121,3 +146,70 @@ def test_cli_read_only(tmp_path, monkeypatch, capsys):
     audit.main()
     assert json.loads(capsys.readouterr().out)["usb_excess_completion_counts"]["before_first_submit"] == 9
     assert hashlib.sha256(vlt.read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize("before,exit_sequence", [(2, "pending"), (3, "sent")])
+def test_sample_vlt_preserves_exit_status(api, sample, monkeypatch, before, exit_sequence):
+    """Use the ordinary sample adapter over the existing in-memory serial fixture."""
+    from voltlab.workflow import sessions
+
+    wires, rows = sample
+    row = replay.scan("cv")
+    row["fields"].update(si="1", v="200")
+    rows[:] = [row]
+    original = replay.peer
+
+    def residual(row, fault):
+        link = original(row, fault)
+        wire = link.wire
+        extra = b"\x01\x02\x03"
+        initial = wire.read
+
+        def read(n):
+            previous = wire.index
+            data = initial(n)
+            if previous < wire.index == len(wire.words):
+                wire.data.extend(extra[:before])
+            return data
+
+        wire.read = read
+        wire.events[wire.finish_at - 2] = (b"\x1b", extra[before:])
+        return link
+
+    monkeypatch.setattr(replay, "peer", residual)
+    group = ok(api, "deviceQueueReview", dict(title="synthetic CV", samples=rows))
+    next_(api, confirmed(api, group))
+    run = api._session
+    run.thread.join(8)
+    assert not run.thread.is_alive() and run.state == "error"
+    digest = hashlib.sha256(run.path.read_bytes()).hexdigest()
+    trace, state = audit.read_vlt(run.path)
+    raw = b"".join(wires[0].words)
+    _, capture = fixture(run.count, before, 3)
+    capture["vlt_sha256"] = digest
+    capture["in_complete"][0]["payload_hex"] = raw[:-4].hex()
+    last = capture["in_complete"][1]
+    last["payload_hex"] = raw[-4:].hex() + last["payload_hex"][8:]
+    if before == 3:
+        del capture["in_complete"][2]
+    report = audit.correlate(trace, state, capture, digest)
+    assert report["vlt_state"] == "incomplete" and report["exit_sequence"] == exit_sequence
+    assert report["points"] == run.count and report["excess_bytes"] == 3
+    # Damage only copies in memory. Never edit the VLT or claim the lock was released.
+    items, settings, state = sessions.load(run.path)
+    for field in ("clock", "request", "exit", "raw"):
+        damaged = copy.deepcopy(items)
+        label = damaged[0][0]
+        evidence = label.metadata["样品采集核查"]
+        if field == "clock":
+            del label.source["主机收到时间 / s"]
+        elif field == "request":
+            evidence["series"]["request_hex"] = ""
+        elif field == "exit":
+            evidence["steps"][-1]["complete"] = False
+        else:
+            label.source["原码字节 1–4 / LE"][0] += 1000
+        monkeypatch.setattr(sessions, "load", lambda *args, **kw: (damaged, settings, state))
+        with pytest.raises(ValueError):
+            audit.read_vlt(run.path)
+    assert hashlib.sha256(run.path.read_bytes()).hexdigest() == digest
