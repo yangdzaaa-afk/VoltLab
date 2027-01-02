@@ -70,7 +70,7 @@ def compare(host, row, abort=False, *, records=None):
         name = records[0][0]
         t = name.metadata["样品采集核查"]["series"]
         assert t["request_hex"] == native.request.hex() and t["received"] == source.count
-        raw = sample_bytes._words(name, source.count, program["words"] * 4).tobytes()
+        raw = sample_bytes._words(name, source.count, program["words"] * program["mode"]).tobytes()
         host.replay(
             source,
             raw=raw,
@@ -147,6 +147,21 @@ def verify(exe):
             for abort in (False, True):
                 total += compare(host, design(m, code, start=0.02099, end=-0.03901, qt=0.07), abort)
                 runs += 1
+    for us, w1, w2, period in (
+        (1000, ".024999", ".025", ".05"),
+        (8001, ".016002", ".016002", ".05"),
+        (2006, ".032", ".035", ".1"),
+        (2069, ".302", ".51", "1.1"),
+        (131070, ".51", ".42", "1.25"),
+        (131071, "1.210007", "1.5", "4.556321"),
+        (131072, "3.478", "1.11", "10"),
+        (500000, "10", "9", "50"),
+    ):
+        row = design("dnpv", 8, sample=us, qt=0.07)
+        row["fields"].update(width1=w1, width2=w2, period=period, open1="on")
+        for abort in (False, True):
+            total += compare(host, row, abort)
+            runs += 1
     return runs, total
 
 

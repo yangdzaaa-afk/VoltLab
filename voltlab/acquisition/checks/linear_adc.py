@@ -41,6 +41,24 @@ _FILTERS = (
     2.9993104934692383,
     29.99310302734375,
 )
+_MAX_STAIR_DIVIDER = 0xFFFF00
+MAX_STAIR_WINDOW = _MAX_STAIR_DIVIDER / 500_000
+
+
+def step_filters(seconds):
+    """SCV uses the full step, DNPV uses pulse one before its ADC window."""
+    ix = sum(single(seconds) >= bound for bound in _FILTERS)
+    return (3, 3, 5, 6, 7, 7)[ix], 8 + ix, 3 + ix
+
+
+def staircase_clock(period):
+    reload, prescale, factor = _clock(single(period))
+    # The 21.02 timer wraps the dividend, not the multiplier, at 2**32
+    # prescaled ticks. 600 s then means 84.5947872 s. The full-width
+    # correction still needs an independently timed controller trace.
+    if (factor or 0) > 65536:
+        raise ValueError("SCV 原厂长周期时钟溢出。超过约 515.396 s 的周期只可预览，未启动采集")
+    return (65536 - reload) * (factor or 1) * (12 if prescale in (1, 3) else 1) / 1e8
 
 
 def _staircase(p, w):
@@ -49,8 +67,8 @@ def _staircase(p, w):
         or p.hold
         or p.rate_uv_s
         or not 1 <= p.legs <= 1000
-        or not 0.001 <= p.period <= 50
-        or not 0.0001 <= p.sample <= p.period / 2
+        or not 0.001 <= p.period <= 2500
+        or not 0.0001 <= p.sample <= min(50, p.period / 2)
     ):
         raise ValueError("SCV 请核对段数、周期和采样窗，采样窗不得超过半周期")
     per = intervals("SCV", p.start, p.end, p.step)
@@ -60,16 +78,17 @@ def _staircase(p, w):
     w[3:7] = [*delta(p.step), *delta(-p.step)]
     w[15], w[17], w[18] = per, 1, count
     tick, window = single(p.period), single(p.sample)
-    div = int(single(window / single(2e-6)))
+    staircase_clock(tick)
+    div = min(_MAX_STAIR_DIVIDER, int(single(window / single(2e-6))))
     # The original host chooses the width from the window BEFORE integer
     # division. 511 microseconds still integrates 255 ticks, but uses 4 bytes.
     mode = 3 if window <= single(0.00051) else 4 if window <= single(0.13107) else 5
     if not 1 <= div <= 0xFFFFFF or div * 65535 >= 1 << (mode * 8):
         raise ValueError("阶梯采样窗超出 ADC 累积范围")
-    ix = sum(tick >= bound for bound in _FILTERS)
+    pole, band, second = step_filters(tick)
     # 10 nA/V uses relay 7 plus the extra decade at the 1 ms boundary.
     fast = p.code == 8 and tick < 0.001000000280328095
-    setup = step_input((3, 3, 5, 6, 7, 7)[ix], w[0], 8 + ix, 3 + ix, 7 if fast else p.code)
+    setup = step_input(pole, w[0], band, second, 7 if fast else p.code)
     if fast:
         w[7] = 7
         setup = (*setup[:3], (packet(8, 0, 0, 1), 5), *setup[4:])
@@ -144,7 +163,7 @@ def encode(p):
     if n < 2:
         raise ValueError("至少需要两个完整的采样点")
     r, prescale, factor = _clock(tick)
-    w[9:12] = [r, prescale, factor or 0]
+    w[9:13] = [r, prescale, (factor or 0) & 65535, (factor or 0) >> 16]
     w[19], w[21] = mode, div & 65535
     if mode != 14:
         w[22] = div >> 16

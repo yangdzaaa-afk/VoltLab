@@ -57,6 +57,13 @@ def describe(native):
             start + excursion + ((p.legs - 1) // 2) * drift,
         ]
         extra = dict(periodS=p.period, sampleWindowS=p.sample)
+        if p.period > 50:
+            t = native.timing
+            extra.update(
+                timerPeriodS=linear_adc.staircase_clock(p.period),
+                effectiveSampleWindowS=(t.low + 65536 * t.high) / 500_000,
+                sampleWindowLimited=p.sample > linear_adc.MAX_STAIR_WINDOW,
+            )
     else:
         levels = [start, start + sign * per / 1000]
         extra = dict(vertexHoldS=p.hold, returnRangeFromLast=bool(p.automatic and native.turnaround))

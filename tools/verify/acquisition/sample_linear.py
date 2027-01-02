@@ -235,12 +235,35 @@ def cases():
             yield row("tafel", code, segments="1", slow=rate, auto=auto)
     for sw in (".000494", ".001002", ".002006"):
         yield row("scv", 5, sample=sw)
+    for period, sw in (("50.001", "25"), ("120", "33.55392"), ("300", "40"), ("515.39", "50")):
+        yield row("scv", 8, period=period, sample=sw, ei=".1", ef=".15", si="5", segments="1")
     yield row("scv", 6, ei="-1.34", ef="1.16", si="1", segments="2")
+
+
+def verify_wrapped_clock(host):
+    """Native periods beyond the 32-bit dividend are unsafe to dispatch."""
+    row = next(cases())
+    row["fields"].update(ei=".1", ef=".15", si="5", segments="1", sample=".0167", sens="1e-5")
+    host.seconds, host.second = 0.0, None
+    for period, expected in (("600", (56296, 3, 10758, 1)), ("2500", (54044, 3, 55748, 4))):
+        row["fields"]["period"] = period
+        p = original(row, 10)
+        check = round((32768 - p.mv / 1000 * 32768 / 10) * 50000).to_bytes(4, "little")
+        host.replay(p, internal=False, check=check, zero=0.0037, gain=0.991)
+        tx = next(tx for tx, _ in host.records if tx[2] == 20)
+        assert unpack("<4H", tx[24:32]) == expected
+        try:
+            sample_route.resolve(row)
+        except ValueError as exc:
+            assert "时钟溢出" in str(exc)
+        else:
+            raise AssertionError("不能派发溢出后的原厂时钟")
 
 
 def main(exe):
     forbid_serial()
     h = Host(exe)
+    verify_wrapped_clock(h)
     count = 0
     for i, row in enumerate(cases(), 1):
         try:

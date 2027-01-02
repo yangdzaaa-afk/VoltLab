@@ -1,4 +1,4 @@
-"""Native 21.02 four-byte DPV, NPV, DNPV and SWV scans. No load selection."""
+"""Native 21.02 DPV, NPV, DNPV and SWV scans. No load selection."""
 
 from dataclasses import asdict, dataclass
 
@@ -10,6 +10,7 @@ from ..requests import packet as _packet
 from . import galvanostatic, native_adc
 from .common import RANGE, Internal, _finish, _setup
 from .dac import delta
+from .linear_adc import step_filters
 from .pulses import clock
 
 
@@ -57,18 +58,26 @@ class Scan(Internal):
         return data
 
 
-def _double(cfg, dac, sign, inc, period, divider):
+def _double(cfg, dac, sign, inc, period, divider, *, product):
     first, second = cfg["width_ms"], cfg["second_ms"]
+    max_width = 10_000 if product else 100
     if (
-        not 2 <= second <= min(100, cfg["period_ms"] // 2)
-        or cfg["sample_us"] > 500 * second
-        or cfg["period_ms"] - first - second < 10
+        not 2 <= second <= min(max_width, cfg["period_ms"] / 2)
+        or cfg["sample_us"] / 500 > second
+        or cfg["period_ms"] - first - second < (0 if product else 10)
     ):
-        raise ValueError("双脉冲须各自容纳采样窗，第二脉宽 2–100 ms 且不超过半周期，周期余量至少 10 ms")
+        raise ValueError(
+            f"双脉冲须各自容纳采样窗，第二脉宽 2–{max_width} ms 且不超过半周期"
+            + ("，须保留基底时间" if product else "，周期余量至少 10 ms")
+        )
     a, b, window = single(first / 1000), single(second / 1000), single(cfg["sample_us"] / 1e6)
-    clk = clock(single(period) - a - b)
+    base = single(period) - a - b
+    if base <= 0 or single(base) < 1e-8:
+        raise ValueError("DNPV 计时器量化后未保留基底时间")
+    clk = clock(base)
     args = [0] * 37
-    args[:6] = [dac, dac, dac + sign * 10 * cfg["amplitude_mv"], *delta(sign * inc), RANGE]
+    mode = 4 if window <= single(0.13107) else 5
+    args[:6] = [dac, dac, dac + sign * 10 * cfg["amplitude_mv"], *delta(sign * inc), mode]
     args[6] = int(cfg.get("open1", False))
     args[8:11] = clk
     # 21.02 reuses the last timer factor when a short interval switches
@@ -76,7 +85,7 @@ def _double(cfg, dac, sign, inc, period, divider):
     for offset, duration in ((12, a - window), (16, b - window), (20, window)):
         ticks = clock(duration)
         args[offset : offset + 3] = [ticks[0], ticks[1], ticks[2] or args[offset - 2]]
-    args[24] = divider
+    args[24:26] = [divider & 65535, divider >> 16]
     return args, clk
 
 
@@ -92,12 +101,14 @@ def resolve(cfg, *, code=None, monitored=False):
             if type(cfg["open1"]) is not bool:
                 raise ValueError("DNPV 开路字段须为布尔值")
             keys.add("open1")
+    real = {"start_mv", "end_mv"}
+    if k == "DNPV":
+        real |= {"period_ms", "width_ms", "second_ms"}
     if (
         k not in ("DPV", "NPV", "SWV", "DNPV")
         or set(cfg) != keys
         or any(
-            type(cfg[key])
-            not in ((int, float) if code is not None and key in ("start_mv", "end_mv") else (int,))
+            type(cfg[key]) not in ((int, float) if code is not None and key in real else (int,))
             for key in keys - {"method", "open1"}
         )
     ):
@@ -145,7 +156,17 @@ def resolve(cfg, *, code=None, monitored=False):
     else:
         ms, width, sample = (cfg[key] for key in ("period_ms", "width_ms", "sample_us"))
         minimum_period, minimum_width = (50, 2) if k == "DNPV" else (100, 10)
-        if (
+        if k == "DNPV" and code is not None:
+            if (
+                not 50 <= ms <= 50_000
+                or not 2 <= width <= min(ms / 2, 10_000)
+                or not 1000 <= sample <= 500_000
+                or sample / 500 > width
+            ):
+                raise ValueError(
+                    "DNPV 周期 0.05–50 s、脉宽 2 ms 至 10 s、采样窗 1–500 ms，须符合半周期和半脉宽条件"
+                )
+        elif (
             not minimum_period <= ms <= 500
             or not minimum_width <= width <= min(ms // 2, 100)
             or not 1000 <= sample <= min(20000, 500 * width)
@@ -170,24 +191,28 @@ def resolve(cfg, *, code=None, monitored=False):
             args[20] = int(k == "NPV")
         divider = int(single(single(sample / 1_000_000) / single(2e-6)))
         filters = (5, 6, 5) if width * 1000 - sample >= 30000 else (3, 5, 4)
+    mode = 4
     if k == "DNPV":
         if width * 1000 - sample < 3000:
             filters = (3, 4, 3)
         slot = 72
-        args, clk = _double(cfg, dac, sign, inc, period, divider)
+        args, clk = _double(cfg, dac, sign, inc, period, divider, product=code is not None)
+        mode = args[5]
     else:
         args[21] = divider
-    t = Timing(single(period), n, 4, *clk, divider, 0)
+    t = Timing(single(period), n, mode, *clk, divider & 65535, divider >> 16)
     first, band, second = filters
     if code is not None:
         # 21.02 changes relay 8 to 7 plus x10 for a short first pulse.
-        # DNPV slot 72 keeps its literal word 4 across all twelve decades.
-        # Only the setup packets select its range.
+        # DNPV slot 72 word 5 is the ADC width. Only setup selects its range.
         fast = hz == 100 if k == "SWV" else width <= 10
         special = fast and code == 8
         relay = 7 if special else min(code, 9)
         setting_code = 7 if special else code
-        base = list(native_adc.step_input(first, dac, band + 4, second, setting_code))
+        band += 4
+        if k == "DNPV":
+            first, band, second = step_filters(single(width / 1000) - single(sample / 1e6))
+        base = list(native_adc.step_input(first, dac, band, second, setting_code))
         if special:
             base[3] = (_packet(8, 0, 0, 1), 5)
         v = single(start / 1000)

@@ -10,6 +10,7 @@ from tests.desktop.test_device_sequence import api as api
 from tests.desktop.test_device_sequence import confirmed, finished, next_, ok
 from tests.desktop.test_sample_sequence import sample as sample
 from voltlab.experiments import sample_route
+from voltlab.experiments.station import program
 from voltlab.workflow import sessions, worklist
 
 
@@ -28,6 +29,7 @@ def prepare(api, sample, row):
         ("scv", dict(sample=".00051")),
         ("scv", dict(sample=".000511", qt=".07")),
         ("scv", dict(period=".7", sample=".131071", segments="4")),
+        ("scv", dict(period="515.39", sample="50", segments="2")),
         ("tafel", dict(segments="1", hold="0", slow="10", auto="off")),
         ("tafel", dict(auto="off", qt=".08")),
         ("tafel", dict(qt=".06")),
@@ -54,6 +56,12 @@ def test_sequence(api, sample, method, fields):
     trace = name.metadata["样品采集核查"]
     assert trace["stop"]["sent"] == (2 if method == "tafel" else 0)
     assert trace["exit_sequence"] == "sent" and trace["closed"]
+    if fields.get("period") == "515.39":
+        assert pr["periodS"] == 515.39 and pr["sampleWindowS"] == 50
+        assert pr["sampleWindowLimited"] and pr["effectiveSampleWindowS"] == 33.55392
+        assert pr["timerPeriodS"] == pytest.approx(515.3882112)
+        assert native.request[22:30] == bytes.fromhex("0100 0300 0000 0100")
+        assert native.request[46:50] == bytes.fromhex("00ff ff00")
     if native.turnaround:
         assert calls[0].returned and trace["vertex"]["count"] == calls[0].vertex_count > 0
         turn = trace["series"]["tafel_turn"]
@@ -64,19 +72,20 @@ def test_sequence(api, sample, method, fields):
 
 
 @pytest.mark.parametrize(
-    "sample,method,got",
+    "sample,method,got,fields",
     [
-        ("stop", "scv", 4),
-        ("stop", "tafel", 4),
-        ("hold-stop", "tafel", 60),
-        ("range-hold-stop", "tafel", 60),
-        ("return-stop", "tafel", 64),
+        ("stop", "scv", 4, {}),
+        ("stop", "scv", 4, dict(period="120", sample="31")),
+        ("stop", "tafel", 4, {}),
+        ("hold-stop", "tafel", 60, {}),
+        ("range-hold-stop", "tafel", 60, {}),
+        ("return-stop", "tafel", 64, {}),
     ],
     indirect=["sample"],
 )
-def test_stop(api, sample, method, got):
+def test_stop(api, sample, method, got, fields):
     calls, _ = sample
-    row = experiment(method)
+    row = experiment(method, **fields)
     if method == "tafel":
         row["fields"]["hold"] = "3" if got == 60 else "0"
     g, p = prepare(api, sample, row)
@@ -95,6 +104,19 @@ def test_stop(api, sample, method, got):
     assert calls[0].at == len(calls[0].events) and calls[0].returned == (got > 60)
     if got == 60:
         assert items[0][0].metadata["停止阶段"] == "首段已结束，返程未启动"
+
+
+@pytest.mark.parametrize("period", ["515.4", "600", "2500"])
+def test_scv_timer_wrap_is_visible_before_start(period):
+    row = experiment("scv", period=period, sample="50", qt="0")
+    preview = program(row)
+    assert any("时钟溢出" in message for message in preview["warnings"])
+    assert any("33.55392" in message for message in preview["warnings"])
+    np.testing.assert_allclose(preview["windows"][0], [float(period) - 33.55392, float(period)])
+    with pytest.raises(ValueError, match="时钟溢出"):
+        sample_route.resolve(row)
+    with pytest.raises(ValueError, match="2500"):
+        program(experiment("scv", period="2500.01"))
 
 
 @pytest.mark.parametrize(

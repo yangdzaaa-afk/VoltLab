@@ -29,16 +29,21 @@ def settings(row):
         cfg["amplitude_mv"] = integer(f["amp"], "脉冲幅度 mV")
     if tech == "swv":
         cfg["frequency"] = integer(f["freq"], "方波频率 Hz")
+    elif tech == "dnpv":
+        # Preserve the existing millisecond keys. Each timer accepts a
+        # distinct fractional millisecond and the ADC is clocked separately.
+        for field, key in (("period", "period_ms"), ("width1", "width_ms"), ("width2", "second_ms")):
+            us = integer(number(f[field]) * 1_000_000, "DNPV 脉冲时序 µs")
+            cfg[key] = us // 1000 if us % 1000 == 0 else us / 1000
+        cfg["sample_us"] = integer(number(f["sample"]) * 1_000_000, "采样窗 µs")
+        if f["open1"] == "on":
+            cfg["open1"] = True
     else:
         cfg.update(
             period_ms=integer(number(f["period"]) * 1000, "周期 ms"),
-            width_ms=integer(number(f["width1" if tech == "dnpv" else "width"]) * 1000, "脉宽 ms"),
+            width_ms=integer(number(f["width"]) * 1000, "脉宽 ms"),
             sample_us=integer(number(f["sample"]) * 1_000_000, "采样窗 µs"),
         )
-        if tech == "dnpv":
-            if f["open1"] == "on":
-                cfg["open1"] = True
-            cfg["second_ms"] = integer(number(f["width2"]) * 1000, "第二脉宽 ms")
     return cfg
 
 
@@ -223,6 +228,11 @@ def describe(native, row):
         channels=3 if row["tech"] == "swv" else 1,
         words=1 if row["tech"] == "npv" else 2,
         hostEnd=row["tech"] == "dnpv",
+        **(
+            {"frameBytes": 2 * native.timing.mode}
+            if row["tech"] == "dnpv" and native.timing.mode == 5
+            else {}
+        ),
         **({"openPhases": [1]} if cfg.get("open1") else {}),
     )
 
@@ -263,7 +273,7 @@ def channel(native, row, coeff):
         interval=t.interval,
         positive="anodic",
         sensitivity=single(float(f["sens"])),
-        divider=t.low,
+        divider=t.low + 65536 * t.high,
         divisors=phases(row).divisors if row["tech"] in TIMED else (),
         pulse=single(float(f["amp"]) / 1000) if method == "DPV" else None,
     )

@@ -1036,6 +1036,10 @@ function showSampleLinear(box, program, raw) {
   ]
   if (program.method === 'SCV') {
     details.push(t('阶梯周期 ', 'Step period ') + raw.period + ' s', t('采样窗 ', 'Sampling window ') + raw.sample + ' s')
+    if (program.timerPeriodS != null) {
+      details.push(t('计时器周期约 ', 'Timer period ≈ ') + program.timerPeriodS + ' s', t('有效采样窗 ', 'Effective sampling window ') + program.effectiveSampleWindowS + ' s')
+      if (program.sampleWindowLimited) box.append(el('p', t('设置的采样窗超过原厂 ADC 累积上限，每步只采样末尾 ', 'Sampling window exceeds the ADC limit. Each step records only the final ') + program.effectiveSampleWindowS + ' s.'))
+    }
   } else {
     details.push(t('扫速 ', 'Scan rate ') + raw.slow + ' mV/s')
   }

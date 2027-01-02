@@ -246,7 +246,7 @@ class InternalHost(Host):
         if self.plan.method == "STEP":
             divider = self.get(OBJ + 0x1B78)
         if self.plan.method == "DNPV":
-            divider = int.from_bytes(self.records[-1][0][54:56], "little")  # 2 echo + 4 header + 24 words
+            divider = int.from_bytes(self.records[-1][0][54:58], "little")  # 2 echo + 4 header + 24 words
         parts = 2 if self.plan.method in ("DPV", "SWV", "DNPV") else 1
         if self.plan.method in dummy.amperometric.MEASURED:
             # In slots 69–71 the shared object word is the first open

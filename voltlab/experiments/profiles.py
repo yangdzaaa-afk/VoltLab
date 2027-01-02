@@ -6,6 +6,7 @@ import numpy as np
 
 from voltlab.acquisition.checks.fourier import ftacv
 from voltlab.acquisition.checks.hydrodynamic import hmv
+from voltlab.acquisition.checks.linear_adc import MAX_STAIR_WINDOW, staircase_clock
 from voltlab.acquisition.decoders.pulse_clock import third_count
 from voltlab.acquisition.decoders.scan_axis import intervals as step_count
 from voltlab.data import impedance_bands as bands
@@ -281,12 +282,16 @@ class Profile:
             period = 1 / freq
         else:
             period = self.num(
-                "period", {"scv": 0.001, "dnpv": 0.05, "acv": 0.1, "shacv": 0.1}.get(k, 0.01), 50
+                "period",
+                {"scv": 0.001, "dnpv": 0.05, "acv": 0.1, "shacv": 0.1}.get(k, 0.01),
+                2500 if k == "scv" else 50,
             )
         if sine:
             freq = self.num("freq", 0.1, 5000 if k == "shacv" else 10000)
             if period * freq < 1:
                 raise ValueError("单个采样周期无法容纳一次完整交流振荡")
+            if k == "shacv" and period < 1:
+                self.notes.append("周期短于原厂参数窗的 1 s 下限，采集时按可容纳的整周期数核对")
         sw = (
             self.num("sample", 0.001 if k == "dnpv" else 0.0001, 50 if k == "scv" else 10)
             if "sample" in self.opts
@@ -294,15 +299,16 @@ class Profile:
         )
         if k in ("dpv", "npv", "dnpv"):
             if k == "dnpv":
-                # 21.02's 660 parameter page stops at 20 ms, but its PW1/PW2
-                # macro specification allows 10 s. Keep preview independent
-                # of the encoder and the selected electrical load.
                 w1 = self.num("width1", 0.001, 10)
                 w2 = self.num("width2", 0.001, 10)
                 if max(w1, w2) > 0.02:
                     self.warnings.append(
-                        "双脉冲超过 660 参数页的 20 ms，按原厂宏范围预览。采集前另核对时钟、量程及负载"
+                        "脉宽超过默认的 20 ms，请核对周期与采样窗。原厂参数窗允许每段 10 ms 至 10 s"
                     )
+                if min(w1, w2) < 0.01:
+                    self.notes.append("脉宽短于原厂参数窗的 10 ms 下限，采集前按实际采样窗核对")
+                if sw > 0.5:
+                    self.warnings.append("DNPV 采样窗超过原厂参数窗的 0.5 s，仅可预览")
             else:
                 w1 = self.num("width", 0.001, 10)
                 w2 = 0.0
@@ -312,6 +318,18 @@ class Profile:
                 raise ValueError("采样窗不能超过最短脉宽的一半")
         if k == "scv" and sw > period / 2:
             raise ValueError("采样窗不能超过阶梯周期的一半")
+        if k == "scv" and period > 50:
+            try:
+                tick = staircase_clock(period)
+            except ValueError as exc:
+                self.warnings.append(str(exc))
+            else:
+                self.notes.append(f"按计时器字段换算，每步约 {tick:.9g} s")
+            if sw > MAX_STAIR_WINDOW:
+                self.warnings.append(
+                    f"采样窗设置 {sw:g} s。原厂 ADC 累积上限为 {MAX_STAIR_WINDOW} s，按此上限采样"
+                )
+                sw = MAX_STAIR_WINDOW
         if amp:
             first = a + sign * min(abs(b - a), step)
             for base in (first, min(turn, b) if sign > 0 else max(turn, b)):
@@ -825,6 +843,8 @@ class Profile:
         a, b = self.sweep()
         step = self.num("si", 1, 20) / 1000
         f = self.num("modfreq", 1, 5)
+        if f != int(f):
+            self.notes.append("原厂参数窗只接收整数 Hz，调制时钟支持小数频率。转速输出需另行核验")
         rpm = self.num("rpm", 0, 10000)
         amp = self.num("modulation", 0, 3600)
         periods = self.num("cycles", 1, 10, True)
